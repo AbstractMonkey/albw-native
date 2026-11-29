@@ -34,6 +34,8 @@
  *                             to 200 (twice as much each way); PageUp / PageDown
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
+ *   ss_items 1                single_screen: the equipped items (X / Y / B) in the bottom-right corner
+ *                             of the top screen, copied from the bottom screen
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */
@@ -90,6 +92,7 @@ typedef struct {
     int language;            /* game language: 0 = the computer's, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish (read at start-up) */
     int show_bottom;         /* single_screen: the bottom screen is up (runtime only, not saved) */
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
+    int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

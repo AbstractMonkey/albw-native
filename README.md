@@ -131,6 +131,8 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
   selected one – no mouse needed.
 - At the file select the save list (bottom screen) is shown by itself; the game switches back to
   the top screen when you start playing.
+- Your equipped items (the X, Y and B slots from the bottom screen) are shown on the right edge
+  of the top screen, above the A-button prompt. Turn this off with Esc > Video > **Items shown**.
 
 Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.config/albw-port/`.
 

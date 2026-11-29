@@ -949,6 +949,29 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
         menu_title_hint(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
 }
 
+/* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen (its
+ * right edge: the X and Y slots and the B sword, 3DS pixels x 254..320, y 30..206), which is not
+ * shown. That strip is copied from the bottom screen's target onto the right edge of the top screen,
+ * above the A-button prompt, at 60 % of the top screen's scale (layout.cfg ss_items, Esc > Video > Items shown). */
+static void items_composite(GLuint fbo, const Layout *l) {
+    if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
+    if (!l->visible[SCREEN_TOP] || at_title()) return;
+    const Target *bt = &screens[SCREEN_BOTTOM];
+    if (bt->w <= 0 || bt->h <= 0) return;
+    enum { SX0 = 254, SY0 = 30, SX1 = 320, SY1 = 206 };   /* 3DS pixels, y down */
+    const LayoutRect *r = &l->r[SCREEN_TOP];
+    /* right edge, its foot 58 3DS pixels above the bottom: clear of the game's A-button prompt
+       ("Pick up", "Throw", ...) in the corner below */
+    float u = r->h / 240.0f, k = u * 0.6f;   /* window pixels per 3DS pixel; the strip's scale */
+    int dw = (int)((SX1 - SX0) * k + 0.5f), dh = (int)((SY1 - SY0) * k + 0.5f);
+    int dx1 = (int)(r->x + r->w - 3 * u), dy0 = (int)(l->wh - (r->y + r->h) + 58 * u);   /* window: y up */
+    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+    glBindFramebuffer(0x8CA9 /* GL_DRAW_FRAMEBUFFER */, fbo);
+    glBlitFramebuffer(SX0 * bt->w / 320, bt->h - SY1 * bt->h / 240, SX1 * bt->w / 320, bt->h - SY0 * bt->h / 240,
+                      dx1 - dw, dy0, dx1, dy0 + dh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+}
+
 static void plat_single_screen_set(int on) {
     g_layout_cfg.single_screen = on != 0;
     g_layout_cfg.show_bottom = 0;
@@ -1835,6 +1858,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     }
     sel_composite(l);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
+    items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
     if (fbo == 0 && !g_menu_open && g_zoom_shown_ns && l->visible[SCREEN_TOP]) {
         if (plat_ticks_ns() - g_zoom_shown_ns > 1500000000ull) g_zoom_shown_ns = 0;
         else menu_zoom_overlay(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
