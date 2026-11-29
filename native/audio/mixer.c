@@ -5,6 +5,7 @@
  * accumulate into the main stereo mix and the two 4-channel aux buses. */
 #define _GNU_SOURCE
 #include <math.h>
+#include "fastround.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <pthread.h>

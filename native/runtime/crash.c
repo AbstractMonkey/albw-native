@@ -123,10 +123,25 @@ static void report(int fd, int sig, siginfo_t *si, void *uc_v) {
     put(fd, "==== end of crash report\n");
 }
 
+/* the path as runtime_install_crash_handler made it: absolute, printable, ending in ".log". A save
+ * state loaded from another build can leave other bytes here (its data is written at the old
+ * addresses before it is moved); a report then must not create a file with a garbage name (Android:
+ * hundreds of them, one over 1 GB, in the app's folder) */
+static int log_path_ok(void) {
+    size_t n = 0;
+    if (g_log_path[0] != '/') return 0;
+    while (n < sizeof g_log_path && g_log_path[n]) {
+        if (g_log_path[n] < 0x20 || g_log_path[n] > 0x7e) return 0;
+        n++;
+    }
+    return n < sizeof g_log_path && n > 4 && !memcmp(g_log_path + n - 4, ".log", 4);
+}
+
 static void on_crash(int sig, siginfo_t *si, void *uc) {
     int saved = errno;
+    int log_ok = log_path_ok();
     /* the log file first: if writing the report faults again, the file still has it */
-    if (g_log_path[0]) {
+    if (log_ok) {
         int fd = open(g_log_path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (fd >= 0) {
             report(fd, sig, si, uc);
@@ -134,7 +149,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
         }
     }
     report(2, sig, si, uc);
-    if (g_log_path[0]) {
+    if (log_ok) {
         put(2, "crash report appended to ");
         put(2, g_log_path);
         put(2, "\n");

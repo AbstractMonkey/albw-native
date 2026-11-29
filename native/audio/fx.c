@@ -10,6 +10,7 @@
  *        with feedback from the fused (decay) time, and two all-pass diffusers. A simple
  *        approximation of nn::snd::FxReverb, not a bit-exact port. */
 #include <math.h>
+#include "fastround.h"
 #include <stdlib.h>
 #include <string.h>
 

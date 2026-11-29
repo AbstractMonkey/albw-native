@@ -27,6 +27,10 @@ if os.environ.get("ALBW_ARCH") == "x86_64":
     _DIRS = ["/usr/lib", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib64", "/lib64"]
 elif os.environ.get("ALBW_ARCH") == "armhf":   # built on a 32-bit ARM system (tools/link.sh ALBW_ARCH=armhf)
     _DIRS = ["/usr/lib", "/usr/lib/arm-linux-gnueabihf", "/lib/arm-linux-gnueabihf"]
+elif os.environ.get("ALBW_ARCH") == "android":   # NDK sysroot (API 24) + build/deps/sdl3-android-armeabi-v7a
+    _NDK = os.environ.get("ANDROID_NDK_HOME") or os.path.join(os.path.expanduser("~"), "Android", "Sdk", "ndk", "30.0.14904198")
+    _DIRS = [os.path.join(_NDK, "toolchains", "llvm", "prebuilt", "linux-x86_64", "sysroot", "usr", "lib", "arm-linux-androideabi", "24"),
+             os.path.join(_ROOT, "build", "deps", "sdl3-android-armeabi-v7a", "lib")]
 else:
     _DIRS = [os.path.join(_ROOT, "build", "deps", "sdl3-i686", "lib"), "/usr/lib32",
              "/usr/lib/i386-linux-gnu", "/lib/i386-linux-gnu"]
@@ -42,7 +46,10 @@ def _find(name):
     sys.exit("gen_stubs: %s not found in %s (32-bit library missing?)" % (name, ", ".join(_DIRS)))
 
 
-SYSTEM_LIBS = [_find(n) for n in ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")]  # libz: save states
+if os.environ.get("ALBW_ARCH") == "android":
+    SYSTEM_LIBS = [_find(n) for n in ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so")]
+else:
+    SYSTEM_LIBS = [_find(n) for n in ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")]  # libz: save states
 
 
 def system_symbols():
@@ -51,6 +58,16 @@ def system_symbols():
     for lib in SYSTEM_LIBS:
         r = subprocess.run(["llvm-nm", "-D", "--defined-only", "--format=just-symbols", lib], capture_output=True, text=True)
         out |= {x.split("@")[0] for x in r.stdout.split()}
+    # Android: what every NDK library links statically (atexit in crtbegin_so.o, __emutls_get_address
+    # for thread-locals below API 29, the ARM EABI helpers, the unwinder)
+    if os.environ.get("ALBW_ARCH") == "android":
+        import glob
+        tc = os.path.join(_NDK, "toolchains", "llvm", "prebuilt", "linux-x86_64")
+        for a in (glob.glob(os.path.join(tc, "lib", "clang", "*", "lib", "linux", "libclang_rt.builtins-arm-android.a"))
+                  + glob.glob(os.path.join(tc, "lib", "clang", "*", "lib", "linux", "arm", "libunwind.a"))
+                  + [os.path.join(_DIRS[0], "crtbegin_so.o")]):
+            r = subprocess.run(["llvm-nm", "--defined-only", "--format=just-symbols", a], capture_output=True, text=True)
+            out |= set(r.stdout.split())
     # and the static part of the C library every program links (ARM glibc has atexit only there)
     for d in _DIRS:
         nonshared = os.path.join(d, "libc_nonshared.a")

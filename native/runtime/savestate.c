@@ -89,6 +89,14 @@ static int load_ssmap(void) {
     snprintf(g_exe, sizeof g_exe, "%s", albw_exe_path());
     if (!g_exe[0]) { snprintf(g_ranges_err, sizeof g_ranges_err, "cannot find the binary"); return -1; }
     snprintf(path, sizeof path, "%s.ssmap", g_exe);
+#ifdef ALBW_ANDROID
+    /* Android: the map is an asset of the APK (packaging/android/build_apk.sh); a relative path reads
+     * the APK's assets through SDL */
+    if (!g_ssmap_text) {
+        void *SDL_LoadFile(const char *file, size_t *datasize);
+        g_ssmap_text = SDL_LoadFile("libmain.so.ssmap", &g_ssmap_len);
+    }
+#endif
     /* the copy read at startup (ss_preload): the file may be gone by now (relinked meanwhile) */
     FILE *f = g_ssmap_text ? fmemopen(g_ssmap_text, g_ssmap_len, "r") : fopen(path, "r");
     if (!f) { snprintf(g_ranges_err, sizeof g_ranges_err, "no %s (relink with tools/link.sh)", path); return -1; }

@@ -91,7 +91,7 @@ static atomic_int g_ss_phase;   /* 0 run, 1 every game thread parks at its next 
 static void ss_park(pthread_mutex_t *held);
 static void ss_thread_register(int slot, uintptr_t base);
 static int slot_thread_create(pthread_t *pt, void *(*fn)(void *), void *arg, int *slot_out);
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
 static void slot_pin_tls(int slot);   /* see its definition: thread-local variables at fixed addresses */
 #define PINNED_ENTRY __attribute__((noinline))   /* nothing of the entry runs before the pin */
 #else
@@ -778,7 +778,7 @@ static PINNED_ENTRY void *thread_main(void *p) {
      * run (callee-saved registers restored from the saved frames) */
     pthread_exit(NULL);
 }
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
 static void *thread_main_pinned(void *p) {
     slot_pin_tls(((OsObject *)p)->u.th.slot);
     return thread_main(p);
@@ -1699,7 +1699,7 @@ static struct { bool used; bool joinable; pthread_t pt; } g_slots[MAX_SLOTS];   
 static bool g_slots_volatile;   /* a thread had no fixed slot: states cannot be written to disk */
 void albw_os_ss_release_all(void);
 
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
 /* Windows: thread-local variables are emulated and would live at addresses that differ in every run,
  * while saved stacks hold such addresses (a state loaded after a restart crashed in ss_park: GitHub
  * issue 6). A game thread moves its copies into its slot data before anything else uses them, hence
@@ -2028,7 +2028,7 @@ static PINNED_ENTRY void *vessel_main(void *p) {
     atomic_store(&v->ready, 1);
     albw_ctx_run_on(t->alt + SS_ALT_STACK, ss_restore_tramp, t);
 }
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
 static void *vessel_main_pinned(void *p) {
     slot_pin_tls(((Vessel *)p)->slot);
     return vessel_main(p);

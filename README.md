@@ -80,6 +80,16 @@ bottom panel (leased from gamescope), with its touchscreen. `ALBW_DRM_LEASE=<con
 `ALBW_TOUCH_DEVICE=/dev/input/eventN` set this by hand. `albw.sh` sets both from Armada's device
 profile.
 
+### Android (experimental)
+
+Download `ALBW-native-v<version>-armeabi-v7a.apk` from the [latest release](https://github.com/spacestate1/albw-native/releases/latest)
+and install it (allow installs from your browser or file manager). On first start, choose your
+decrypted `.3ds`; it is copied into the app once (about a minute). It is a 32-bit app: the phone must
+still run 32-bit apps (Pixel 6 and older, many other phones; GrapheneOS shows a warning, tap OK).
+On-screen buttons sit below the screens; MENU opens the same menu as Esc on PC. In-game saves carry
+over between versions; save states do not. Build it yourself with `packaging/android/build_apk.sh`
+after `python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
+
 ### Windows (experimental)
 
 `windows/build_windows.sh`, run on Linux after a normal build, makes `build/ALBW-windows.zip`:

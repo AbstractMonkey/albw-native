@@ -26,12 +26,43 @@ EXCLUDE = [
     r"/native/sdk/(os|gfx|fs|memory|snd|light)\.o$",
 ]
 
+def lld_ranges(lines):
+    """LLVM lld's map (the Android build): "VMA LMA Size Align Out/In/Symbol", the output section,
+    input section ("<object>:(<section>)") and symbol in columns indented by 0, 8 and 16."""
+    out_sec, ranges, albw_data = None, [], None
+    for line in lines[1:]:
+        m = re.match(r"^([0-9a-f]+) +[0-9a-f]+ +([0-9a-f]+) +\d+ (.*)$", line)
+        if not m:
+            continue
+        addr, size, rest = int(m.group(1), 16), int(m.group(2), 16), m.group(3)
+        name = rest.lstrip(" ")
+        indent = len(rest) - len(name)
+        if indent == 0:
+            out_sec = name
+        elif out_sec not in (".data", ".bss", ".albw_rw", ".albw_zi"):
+            continue
+        elif indent >= 16:
+            if name == "albw_data":
+                albw_data = addr
+        else:
+            mi = re.match(r"^(.*):\((\S+)\)$", name)
+            if mi and size:
+                ranges.append((addr, size, mi.group(1), mi.group(2)))
+    return ranges, albw_data
+
+
 def main():
     mp, binary = sys.argv[1], sys.argv[2]
     lines = open(mp, errors="replace").read().split("\n")
+    if lines and lines[0].split()[:3] == ["VMA", "LMA", "Size"]:
+        lld, albw_data = lld_ranges(lines)
+        lines = []
+    else:
+        lld = None
     out_sec = None
     ranges = []
-    albw_data = None
+    if lld is None:
+        albw_data = None
     pending = None
     num = r"0x[0-9a-fA-F]+"
     for line in lines:
@@ -74,6 +105,12 @@ def main():
             continue
         rel = "/" + obj
         if any(re.search(p, rel) for p in EXCLUDE):
+            continue
+        ranges.append([addr, size, os.path.basename(obj)])
+    for addr, size, obj, sec in lld or []:
+        if not (sec.startswith(".data") or sec.startswith(".bss") or sec in (".albw_rw", ".albw_zi") or sec == "COMMON"):
+            continue
+        if not obj.startswith("build/") or any(re.search(p, "/" + obj) for p in EXCLUDE):
             continue
         ranges.append([addr, size, os.path.basename(obj)])
     if albw_data is None:

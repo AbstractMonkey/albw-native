@@ -139,7 +139,7 @@
     X(void, BindFragDataLocation, (GLuint, GLuint, const GLchar *)) \
     X(void, DrawBuffers, (GLsizei, const GLenum *))
 
-#define RGL_DEFINE(ret, name, args) static ret(*rgl##name) args;
+#define RGL_DEFINE(ret, name, args) static ret(GLPCS *rgl##name) args;
 RGL_FUNCS(RGL_DEFINE)
 #undef RGL_DEFINE
 
@@ -774,6 +774,14 @@ static const char *SCAN_FS =
     "void main(){ vec2 t = rot == 0 ? uv : rot == 1 ? vec2(uv.y, 1.0 - uv.x) : vec2(uv.y, uv.x);\n"
     "  o = vec4(texture(img, t).rgb, 1.0); }\n";
 
+static void (GLPCS *rgl_depth_rangef)(GLfloat, GLfloat);
+static void *(*rgl_map_range)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+static GLboolean (*rgl_unmap)(GLenum);
+static void GLPCS depth_range_es(double n, double f) { rgl_depth_rangef((GLfloat)n, (GLfloat)f); }
+static int rgl_es_optional(const char *name) {
+    return !strcmp(name, "glLogicOp") || !strcmp(name, "glBindFragDataLocation") || !strcmp(name, "glDepthRange");
+}
+
 static void reset_state(void);
 static int g_light_trace;
 static uint64_t g_light_digest;
@@ -787,11 +795,20 @@ int render_ready(void) {
     if (R.ready) { unlock(); return 1; }
     g_trace = getenv("ALBW_RENDER_TRACE") != NULL;
     int missing = 0;
+    /* OpenGL ES: no glLogicOp / glBindFragDataLocation (not called there), glDepthRangef for glDepthRange */
 #define RGL_LOAD(ret, name, args) \
-    rgl##name = (ret(*) args)SDL_GL_GetProcAddress("gl" #name); \
-    if (!rgl##name) { rlog("GL: missing gl%s", #name); missing++; }
+    rgl##name = (ret(GLPCS *) args)SDL_GL_GetProcAddress("gl" #name); \
+    if (!rgl##name && !(g_gl_es && rgl_es_optional("gl" #name))) { rlog("GL: missing gl%s", #name); missing++; }
     RGL_FUNCS(RGL_LOAD)
 #undef RGL_LOAD
+    if (g_gl_es) {
+        rgl_map_range = (void *(*)(GLenum, GLintptr, GLsizeiptr, GLbitfield))SDL_GL_GetProcAddress("glMapBufferRange");
+        rgl_unmap = (GLboolean (*)(GLenum))SDL_GL_GetProcAddress("glUnmapBuffer");
+        if (!rgl_unmap) rgl_map_range = NULL;
+        rgl_depth_rangef = (void (GLPCS *)(GLfloat, GLfloat))SDL_GL_GetProcAddress("glDepthRangef");
+        if (!rgl_depth_rangef) { rlog("GL: missing glDepthRangef"); missing++; }
+        rglDepthRange = depth_range_es;
+    }
     if (missing) {
         R.failed = true;
         unlock();
@@ -1451,7 +1468,7 @@ static void sampler_params(GLenum target, const RTexUnit *u, int *ws, int *wt, i
     {   /* experiment: ALBW_TEX_LODBIAS=<f> added to every texture's LOD bias */
         static float xb = -1e9f;
         if (xb == -1e9f) { const char *e = getenv("ALBW_TEX_LODBIAS"); xb = e ? (float)atof(e) : 0.0f; }
-        rglTexParameterf(target, GL_TEXTURE_LOD_BIAS, u->lod_bias + xb);
+        if (!g_gl_es) rglTexParameterf(target, GL_TEXTURE_LOD_BIAS, u->lod_bias + xb);  /* ES: no LOD bias parameter */
     }
 }
 
@@ -1563,12 +1580,24 @@ static const uint8_t LOGIC[16] = {0x0, 0x1, 0x2, 0x3, 0xF, 0xC, 0x5, 0xA, 0xE, 0
 
 static void apply_frag(void) {
     const RFragState *f = &R.frag;
-    if (f->logic_enable) {
+    if (f->logic_enable && g_gl_es) {
+        /* ES has no logic ops: those a blend can give (clear, no-op, copy); the rest draw as copy */
+        unsigned op = LOGIC[f->logic_op & 15];
+        if (op == 0x0 || op == 0x5) {   /* GL_CLEAR: 0; GL_NOOP: destination kept */
+            glEnable(GL_BLEND);
+            rglBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+            rglBlendFuncSeparate(GL_ZERO, op ? GL_ONE : GL_ZERO, GL_ZERO, op ? GL_ONE : GL_ZERO);
+        } else {
+            static unsigned warned;
+            if (op != 0x3 && !(warned & 1u << op)) { warned |= 1u << op; rlog("GL ES: logic op %#x drawn as copy", op); }
+            glDisable(GL_BLEND);
+        }
+    } else if (f->logic_enable) {
         glDisable(GL_BLEND);
         glEnable(GL_COLOR_LOGIC_OP);
         rglLogicOp(GL_CLEAR + LOGIC[f->logic_op & 15]);
     } else {
-        glDisable(GL_COLOR_LOGIC_OP);
+        if (!g_gl_es) glDisable(GL_COLOR_LOGIC_OP);
         if (f->blend_enable) {
             glEnable(GL_BLEND);
             rglBlendEquationSeparate(BEQ[f->eq_rgb < 5 ? f->eq_rgb : 0], BEQ[f->eq_a < 5 ? f->eq_a : 0]);
@@ -2014,10 +2043,25 @@ static void upload_uniforms(Program *p) {
     R.vsf_dirty = R.tev_dirty = false;
 }
 
+/* OpenGL ES (Mali, Adreno): glBufferSubData into a buffer the GPU still reads makes the driver copy the
+ * whole buffer; appending through an unsynchronised mapping writes only the new bytes (the ring is
+ * never rewritten before the buffer is orphaned on wrap) */
+
 /* append to a streaming buffer, orphaning it when full; returns the offset */
 static size_t stream(GLenum target, GLuint buf, size_t *off, size_t cap, const void *data, size_t n) {
     glBindBuffer(target, buf);
     size_t o = (*off + 15) & ~(size_t)15;
+    if (g_gl_es && rgl_map_range && n) {
+        GLbitfield fl = 0x0002 /* MAP_WRITE */ | 0x0020 /* MAP_UNSYNCHRONIZED */ | 0x0004 /* MAP_INVALIDATE_RANGE */;
+        if (o + n > cap) { o = 0; fl = 0x0002 | 0x0008 /* MAP_INVALIDATE_BUFFER */; }
+        void *p = rgl_map_range(target, (GLintptr)o, (GLsizeiptr)n, fl);
+        if (p) {
+            memcpy(p, data, n);
+            rgl_unmap(target);
+            *off = o + n;
+            return o;
+        }
+    }
     if (o + n > cap) {
         glBufferData(target, (GLsizeiptr)cap, NULL, GL_STREAM_DRAW);
         o = 0;

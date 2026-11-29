@@ -1,11 +1,11 @@
-/* Emulated thread-local storage for the Windows build (windows/README.md).
+/* Emulated thread-local storage for the Windows and Android builds (windows/README.md).
  *
  * The Windows variant compiles the native layer with -femulated-tls: every _Thread_local variable
  * (sdk/os.c, runtime/intrinsics.c) is reached through __emutls_get_address(control) instead of the
  * Linux thread pointer (%gs), which Windows does not provide. The compiler's runtime that normally
  * supplies this function is not part of the link, so here it is: one pthread key holds, per thread,
  * an array of the thread's copies, indexed by a number given to each variable on first use. */
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>

@@ -459,12 +459,12 @@ size_t h3d_ss_state(void *buf, size_t n, int restore) {
 #define GL_TRIANGLE_FAN_ 0x0006
 #define GL_BYTE_ 0x1400
 #define GL_SHORT_ 0x1402
-static void (*pVertexAttrib4f)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat);
+static void (GLPCS *pVertexAttrib4f)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat);
 static void (*pDisableVertexAttribArray)(GLuint);
 
 static int gl_ok(void) {
     if (pVertexAttrib4f) return 1;
-    pVertexAttrib4f = (void (*)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glVertexAttrib4f");
+    pVertexAttrib4f = (void (GLPCS *)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glVertexAttrib4f");
     pDisableVertexAttribArray = (void (*)(GLuint))SDL_GL_GetProcAddress("glDisableVertexAttribArray");
     return pVertexAttrib4f && pDisableVertexAttribArray;
 }

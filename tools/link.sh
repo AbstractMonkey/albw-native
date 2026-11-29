@@ -16,6 +16,21 @@ if [[ $ARCH == armhf ]]; then
     FPFLAGS=(-march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=hard -fsigned-char -ffp-contract=off)
     MFLAGS=() DEC=$B/decomp-armhf ASFLAGS=(-march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=hard) LDEMU=armelf_linux_eabi
 fi
+# ALBW_ARCH=android: 32-bit ARM Android (armeabi-v7a) -> build/android/libmain.so, loaded by SDL's Java
+# activity (packaging/android/build_apk.sh). Built hard-float like armhf (the game's ABI; see
+# build_decomp.py ANDROID_FLAGS) with the NDK's headers; Android's soft-float libraries are reached
+# through pcs("aapcs") declarations (SDL: SDLCALL, OpenGL: GLPCS in platform/gl.h) and, for the C
+# library's float functions, tools/hf_thunks.py. Position-independent, OpenGL ES 3.2.
+NDK=${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/30.0.14904198}
+NDK_SYSROOT=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+ANDROID_TRIPLE=armv7a-linux-androideabi24
+if [[ $ARCH == android ]]; then
+    FPFLAGS=(-march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=hard -fsigned-char -ffp-contract=off -fPIC -femulated-tls)
+    MFLAGS=(--target=armv7a-linux-gnueabihf --sysroot=$NDK_SYSROOT -isystem $NDK_SYSROOT/usr/include/arm-linux-androideabi
+            -D__ANDROID__ -D__ANDROID_API__=24 -D__ANDROID_MIN_SDK_VERSION__=24)
+    DEC=$B/decomp-android LDEMU=armelf_linux_eabi
+    ASFLAGS=(--target=armv7a-linux-gnueabihf -march=armv8-a -mfpu=neon-fp-armv8 -mfloat-abi=hard -fPIC)
+fi
 export ALBW_ARCH=$ARCH
 CFLAGS=("${MFLAGS[@]}" -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing "${FPFLAGS[@]}")
 # ALBW_SANITIZE=1: AddressSanitizer + UndefinedBehaviorSanitizer on the native layer (platform,
@@ -24,6 +39,9 @@ CFLAGS=("${MFLAGS[@]}" -std=gnu11 -O2 -g -Wall -Wextra -Wno-unused-parameter -fn
 # calls). The normal build/albw is untouched.
 NOBJ=$B/nobj OUT=$B/albw LDSAN=()
 [[ $ARCH == armhf ]] && NOBJ=$B/nobj-armhf
+[[ $ARCH == android ]] && NOBJ=$B/nobj-android OUT=$B/android/libmain.so
+[[ $ARCH == android ]] && CFLAGS+=(-DALBW_ANDROID -DALBW_GLES -include native/include/android_compat.h
+                                   '-DSDLCALL=__attribute__((pcs("aapcs")))')
 # ALBW_LINK_OUT=<path>: link a debug / experimental binary there instead of build/albw (the binary the
 # player runs: relinking it mid-session means save states taken meanwhile come from a build that
 # later disappears; its <path>.ssmap is written next to it)
@@ -47,6 +65,9 @@ PCP=${ALBW_PKG_CONFIG_PATH:-$PWD/build/deps/sdl3-i686/lib/pkgconfig:/usr/lib32/p
 SDL=$(PKG_CONFIG_LIBDIR=$PCP pkg-config --cflags --libs sdl3)
 # SDL3 built by build.sh: found at run time without installing it
 [[ -d build/deps/sdl3-i686/lib ]] && SDL+=" -Wl,-rpath,$PWD/build/deps/sdl3-i686/lib"
+# Android: SDL3 cross-built for armeabi-v7a (packaging/android/build_apk.sh builds it)
+[[ $ARCH == android ]] && PCP=$PWD/build/deps/sdl3-android-armeabi-v7a/lib/pkgconfig
+[[ $ARCH == android ]] && SDL="-I$PWD/build/deps/sdl3-android-armeabi-v7a/include -L$PWD/build/deps/sdl3-android-armeabi-v7a/lib -lSDL3"
 # game inputs: the decomp repository next to this one (development) or the in-repo snapshot +
 # the .code extracted from your ROM (tools/extract_code.py, build.sh)
 DECOMP_MAP=../albw-decomp-ai/shared/eu_usa_map.json; [[ -f $DECOMP_MAP ]] || DECOMP_MAP=decomp/eu_usa_map.json
@@ -58,8 +79,13 @@ mkdir -p $B/native
 if [[ $ARCH == x86 && "${ALBW_FCONV_INTERIM:-1}" == 1 && ( ! -f $B/fconv_interim.stamp || $B/decomp/report.json -nt $B/fconv_interim.stamp ) ]]; then
     python3 tools/fconv_interim.py | tail -1
 fi
+if [[ $ARCH == android && "${ALBW_FCONV_INTERIM:-1}" == 1 && ( ! -f $B/fconv_interim_android.stamp || $DEC/report.json -nt $B/fconv_interim_android.stamp ) ]]; then
+    python3 tools/fconv_interim.py --arch android | tail -1
+fi
 NATIVE=()
-for f in native/platform/platform.c native/platform/drmlease.c native/platform/lease_touch.c third_party/wayland/drm-lease-v1-protocol.c native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$"); do
+PLATFORM_SRC="native/platform/platform.c native/platform/drmlease.c native/platform/lease_touch.c third_party/wayland/drm-lease-v1-protocol.c"
+[[ $ARCH == android ]] && PLATFORM_SRC="native/platform/platform.c native/platform/android.c"
+for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$"); do
     # one object per source path (native/render/h3d.c and native/sdk/h3d.c share a basename)
     o=$NOBJ/${f%.c}.o
     mkdir -p "$(dirname "$o")"
@@ -78,7 +104,7 @@ for f in native/platform/platform.c native/platform/drmlease.c native/platform/l
     [[ -f "$o" && "$o" -nt "$f" && ( ${#EXTRA[@]} == 0 || "$o" -nt tools/link.sh ) ]] || stale=1
     # platform.c #includes layout.c, input.c, menu.c (+ menu_font.h): rebuild when any changed
     if [[ "$f" == native/platform/platform.c && $stale == 0 ]]; then
-        for inc in native/platform/{layout,input,menu,selector,debugtools}.c native/platform/{menu_font,layout,gl,selector_img,drmlease,debug_enemies}.h native/render/render.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
+        for inc in native/platform/{layout,input,menu,selector,debugtools,vpad}.c native/platform/{menu_font,layout,gl,selector_img,drmlease,debug_enemies}.h native/render/render.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
     fi
     # the leased panel (drmlease.c): Wayland's client headers and the drm-lease protocol, vendored
     [[ "$f" == native/platform/drmlease.c || "$f" == third_party/wayland/* ]] && EXTRA=(-Ithird_party/wayland)
@@ -102,6 +128,11 @@ llvm-nm -A --defined-only @$B/objs_pre.txt 2>/dev/null | awk '$3 ~ /^[VvWw]$/ &&
 python3 tools/gen_data.py --addr-taken $B/addr_taken_pool.txt --code "$CODE_BIN" --report $DEC/report.json \
     --map "$DECOMP_MAP" --extra $B/native_syms.txt >/dev/null
 clang "${ASFLAGS[@]}" -c $B/data/gamedata.s -o $B/data/gamedata.o
+# Android: a shared library is relocated at load time, and the game's read-only data (vtables, tables of
+# function pointers) holds addresses: writable, so the loader can fill them in (no text relocations)
+[[ $ARCH == android ]] && llvm-objcopy --set-section-flags .albw_ro=alloc,load,contents,data \
+    --rename-section .rodata.albw_pool=.data.albw_pool,alloc,load,contents,data \
+    --rename-section .rodata.albw_init=.data.albw_init,alloc,load,contents,data $B/data/gamedata.o
 # exactly the objects of the current source selection (stale ones from older selections excluded)
 python3 -c "import json;print('\n'.join(json.load(open('$DEC/report.json'))['objects']))" > $B/objs.txt
 echo $B/data/gamedata.o >> $B/objs.txt
@@ -147,7 +178,7 @@ llvm-nm --defined-only --format=just-symbols "${NATIVE[@]}" | sort -u > $B/nativ
 llvm-nm --defined-only --format=just-symbols $B/albw_game.o | grep '__impl$' | sort -u | python3 -c "
 import sys
 native = set(open('$B/native_defs.txt').read().split())
-arm = '$ARCH' == 'armhf'
+arm = '$ARCH' in ('armhf', 'android')
 out = ['.text'] + (['.arm'] if arm else [])
 for impl in sys.stdin.read().split():
     f = impl[:-len('__impl')]
@@ -180,10 +211,30 @@ NAMES=($(python3 tools/gen_names.py native/names.txt $B/defined_syms.txt))
 # the game's generated data at fixed addresses (tools/gen_data.py sections .albw_ro / .albw_rw /
 # .albw_zi): pointers into it keep their values across builds (save states, runtime/ss_convert.c)
 # (not in the sanitizer build: i386 ASan needs 0x20000000-0x3FFFFFFF for its shadow memory)
-[[ "${ALBW_SANITIZE:-0}" == 1 ]] || \
+# (not on Android either: a shared library is placed where the system loads it)
+[[ "${ALBW_SANITIZE:-0}" == 1 || $ARCH == android ]] || \
 NAMES+=(-Wl,--section-start=.albw_ro=0x30000000 -Wl,--section-start=.albw_rw=0x30100000
         -Wl,--section-start=.albw_zi=0x30200000)
+if [[ $ARCH == android ]]; then
+    # a shared library for SDL's activity: every symbol stays visible (crash reports name functions via
+    # dladdr) but binds inside the library (-Bsymbolic: the position-independent game objects may then
+    # reach their own globals directly); the C++ runtime statically
+    mkdir -p "$(dirname $OUT)"
+    # hard-float code -> soft-float C library: every float function it calls goes through a thunk
+    # (--wrap: the symbols our objects need and do not define)
+    llvm-nm -u --format=just-symbols "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o 2>/dev/null | sort -u > $B/android_undef_all.txt
+    comm -23 $B/android_undef_all.txt $B/defined_syms.txt > $B/android_undef.txt
+    python3 tools/hf_thunks.py $B/android_undef.txt $B/hf_thunks.s $B/hf_wrap.txt
+    clang "${ASFLAGS[@]}" -c $B/hf_thunks.s -o $B/native/hf_thunks.o
+    # at a fixed address (--image-base; packaging/android/boot.c reserves it and loads the library
+    # there): pointers into the game's code and data keep their values across runs (save states)
+    $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=$ANDROID_TRIPLE --sysroot=$NDK_SYSROOT -fuse-ld=lld -shared \
+        -Wl,-Bsymbolic -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 -Wl,--image-base=0x60000000 -Wl,--build-id=sha1 \
+        -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $B/native/hf_thunks.o $SDL -lm -lz -llog -landroid -ldl \
+        $(cat $B/hf_wrap.txt) "${NAMES[@]}" -Wl,-Map=$OUT.map
+else
 clang "${MFLAGS[@]}" -no-pie "${LDSAN[@]}" -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $SDL -lm -lz -rdynamic "${NAMES[@]}" -Wl,-Map=$OUT.map
+fi
 # i386 only: float results come back in x87 st(0); direct calls that ignore one (void/int
 # prototype of a float-returning function) would leak x87 slots until every float is NaN.
 # Relink with pop adapters and redirect those call sites (tools/x87check.py; ALBW_X87FIX=0: off)
@@ -193,6 +244,9 @@ if [[ $ARCH == x86 && "${ALBW_X87FIX:-1}" != 0 ]]; then
     clang -m32 -no-pie "${LDSAN[@]}" -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $B/native/x87pop.o $SDL -lm -lz -rdynamic "${NAMES[@]}" -Wl,-Map=$OUT.map
     python3 tools/x87check.py --patch $OUT
 fi
+# Android: hard-float fixes patched into the linked library in place (an integer argument Ghidra typed
+# float; tools/armpatch.py): nothing moves, so save states of the previous build keep loading
+if [[ $ARCH == android ]]; then python3 tools/armpatch.py $OUT || exit 1; fi
 # functions that run on into the next one (uninitialised Ghidra register stand-ins, BOOT_LOG 137)
 python3 tools/fallthrough_bin.py $OUT || echo "link: WARNING: functions without a return (above)"
 # save states: the static ranges that hold game state (native/runtime/savestate.c, tools/gen_ssmap.py)

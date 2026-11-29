@@ -745,7 +745,14 @@ static int menu_hit(float mx, float my) {
     return i < menu_defs[g_menu_cur].n ? i : -1;
 }
 
+#ifdef ALBW_ANDROID
+static int vpad_menu_event(const SDL_Event *e);
+#endif
 static void menu_event(const SDL_Event *e) {
+#ifdef ALBW_ANDROID
+    if (vpad_menu_event(e)) return;   /* fingers act as the mouse */
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) { g_menu_open = 0; return; }   /* Back closes */
+#endif
     if (g_bind_wait >= 0) {   /* Controls: waiting for the new key / button */
         if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return; }
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_ESCAPE) { g_bind_wait = -1; return; }

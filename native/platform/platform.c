@@ -41,14 +41,14 @@ __attribute__((weak)) void prof_frame(void) {}
 #include "input.h"
 #endif
 
-#define GL_DEFINE(ret, name, args) ret (*name) args;
+#define GL_DEFINE(ret, name, args) ret (GLPCS *name) args;
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
 int gl_load(void *(*get_proc)(const char *)) {
     int missing = 0;
 #define GL_LOAD(ret, name, args) \
-    name = (ret(*) args)get_proc(#name); \
+    name = (ret(GLPCS *) args)get_proc(#name); \
     if (!name) { fprintf(stderr, "GL: missing %s\n", #name); missing++; }
     GL_FUNCS(GL_LOAD)
 #undef GL_LOAD
@@ -75,8 +75,29 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
     fprintf(stderr, "GL: debug output enabled\n");
 }
 
+int g_gl_es;
+
+/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader) */
+static const char *es_source(const char *src, char **owned) {
+    static const char V[] = "#version 330 core\n";
+    static const char ES[] = "#version 320 es\n"
+        "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp samplerCube;\n"
+        "precision highp usampler2D;\nprecision highp isampler2D;\nprecision highp sampler2DArray;\n"
+        "precision highp sampler3D;\nprecision highp sampler2DShadow;\n";
+    *owned = NULL;
+    if (!g_gl_es || strncmp(src, V, sizeof V - 1)) return src;
+    size_t n = strlen(src) - (sizeof V - 1);
+    char *o = malloc(sizeof ES + n);
+    if (!o) return src;
+    memcpy(o, ES, sizeof ES - 1);
+    memcpy(o + sizeof ES - 1, src + sizeof V - 1, n + 1);
+    return *owned = o;
+}
+
 static GLuint shader(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
+    char *owned;
+    src = es_source(src, &owned);
     glShaderSource(s, 1, &src, NULL);
     glCompileShader(s);
     GLint ok;
@@ -85,8 +106,10 @@ static GLuint shader(GLenum type, const char *src) {
         char log[1024];
         glGetShaderInfoLog(s, sizeof log, NULL, log);
         fprintf(stderr, "shader compile failed:\n%s\n", log);
+        if (g_gl_es) fprintf(stderr, "source:\n%s\n", src);
         abort();
     }
+    free(owned);
     return s;
 }
 
@@ -192,6 +215,17 @@ static void target_init(Target *t, int w, int h) {
 }
 
 static void plat_composite_to(GLuint fbo, const Layout *l);
+#ifdef ALBW_ANDROID
+#include <jni.h>   /* plat_restart: the activity's albwRestart */
+/* on-screen controls (vpad.c, #included after menu.c) */
+static void vpad_layout(int ww, int wh, Layout *l);
+static int vpad_event(const SDL_Event *e);
+static uint32_t vpad_keys(void);
+static int vpad_stick(int16_t *sx, int16_t *sy);
+static int vpad_touch(int *tx, int *ty);
+static void vpad_draw(void);
+static int vpad_menu_tap(void);
+#endif
 
 /* ------------------------------------------------------------------ leased bottom panel (drmlease.h)
  * Armada's Game Mode on the AYN Thor: gamescope shows the top panel only and leases the bottom one to
@@ -443,10 +477,15 @@ sdl_ok:
 #endif
     input_init();  /* keyboard + controllers: config, mapping DB, already connected pads */
     int debug = getenv("ALBW_GL_DEBUG") != NULL;
+#ifdef ALBW_GLES
+    g_gl_es = 1;
+#else
+    g_gl_es = getenv("ALBW_GLES") && strcmp(getenv("ALBW_GLES"), "0");
+#endif
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG |
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, g_gl_es ? 2 : 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, g_gl_es ? SDL_GL_CONTEXT_PROFILE_ES : SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, (g_gl_es ? 0 : SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG) |
                                               (debug ? SDL_GL_CONTEXT_DEBUG_FLAG : 0));
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     /* the window needs no depth/stencil: the game renders into the screen targets */
@@ -504,7 +543,11 @@ sdl_ok:
             fprintf(stderr, "GL: WARNING: software rasteriser (%s): expect ~20-25 fps and every core busy.\n"
                     "    On NVIDIA + Wayland the 32-bit EGL needs lib32 egl-wayland; or run with SDL_VIDEO_DRIVER=x11.\n", rnd);
     }
-    if (major * 10 + minor < 33) {
+    if (g_gl_es && major * 10 + minor < 32) {
+        fprintf(stderr, "OpenGL ES %d.%d is too old: 3.2 is required.\n", major, minor);
+        return -1;
+    }
+    if (!g_gl_es && major * 10 + minor < 33) {
         fprintf(stderr, "OpenGL %d.%d is too old: 3.3 is required.\n", major, minor);
         return -1;
     }
@@ -815,6 +858,9 @@ static void plat_layout_update(void) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     layout_compute(&g_layout_cfg, ww, wh, &g_layout);
+#ifdef ALBW_ANDROID
+    vpad_layout(ww, wh, &g_layout);   /* portrait: screens at the top, controls below */
+#endif
 }
 
 static void plat_layout_title(void) {
@@ -1003,6 +1049,21 @@ static void plat_restart(void) {
     fprintf(stderr, "menu: restarting\n");
     fflush(NULL);
     plat_shutdown();
+#ifdef ALBW_ANDROID
+    {   /* the activity's albwRestart (packaging/android/java): another process ends this one and
+         * starts the game again; wait for it */
+        JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+        jobject act = (jobject)SDL_GetAndroidActivity();
+        jclass cls = env && act ? (*env)->GetObjectClass(env, act) : NULL;
+        jmethodID m = cls ? (*env)->GetMethodID(env, cls, "albwRestart", "()V") : NULL;
+        if (m) {
+            (*env)->CallVoidMethod(env, act, m);
+            for (int i = 0; i < 100; i++) SDL_Delay(100);
+        }
+        fprintf(stderr, "menu: restart failed: start the game again\n");
+        _exit(0);
+    }
+#endif
     const char *exe = getenv("ALBW_EXE");
     if (exe && *exe) {   /* started through a bundled loader (/proc/self/exe): the loader again, then the program */
         int argc = 0;
@@ -1528,6 +1589,9 @@ int plat_poll(void) {
     uint32_t prev = in.held;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+#ifdef ALBW_ANDROID
+        if (vpad_event(&e)) continue;   /* fingers: on-screen controls and the stylus */
+#endif
         if (plat_layout_event(&e)) continue;  /* layout keys (F2-F4) and layout editing with the mouse */
         if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return 0;  /* either window */
         input_handle_event(&e);  /* controller hotplug, MENU/QUIT keys, binding capture */
@@ -1546,6 +1610,9 @@ int plat_poll(void) {
     }
     /* QUIT binding (Escape): the Esc menu, not an exit. The MENU binding (controller: Guide, or both
      * sticks clicked; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
+#ifdef ALBW_ANDROID
+    if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
+#endif
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
         if (esc_quits < 0) esc_quits = getenv("ALBW_ESC_QUITS") != NULL;
@@ -1596,6 +1663,19 @@ int plat_poll(void) {
         in.touch_x = tx;
         in.touch_y = ty;
     }
+#ifdef ALBW_ANDROID
+    {   /* on-screen controls: buttons, circle pad, and a finger on the bottom screen as the stylus */
+        int vx, vy;
+        if (vpad_touch(&vx, &vy)) in.touch = 1, in.touch_x = vx, in.touch_y = vy;
+        int16_t px, py;
+        if (vpad_stick(&px, &py) && abs(px) + abs(py) >= abs(in.cpad_x) + abs(in.cpad_y)) {
+            in.cpad_x = px, in.cpad_y = py;
+            cp = (px > 40 ? KEY_CPAD_RIGHT : 0) | (px < -40 ? KEY_CPAD_LEFT : 0) | (py > 40 ? KEY_CPAD_UP : 0) |
+                 (py < -40 ? KEY_CPAD_DOWN : 0);
+        }
+        kb |= vpad_keys();
+    }
+#endif
     uint32_t sk = scripted_keys();
     if (sk & (KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT)) {  /* scripted circle pad */
         in.cpad_x = (int16_t)((sk & KEY_CPAD_RIGHT ? 156 : 0) - (sk & KEY_CPAD_LEFT ? 156 : 0));
@@ -1793,6 +1873,9 @@ static void plat_composite(const Layout *l) { plat_composite_to(0, l); }
 
 
 #include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
+#ifdef ALBW_ANDROID
+#include "vpad.c"   /* on-screen controls */
+#endif
 
 /* debug: ALBW_FRAME_MS (kept out of plat_end_frame: its stack frame must stay as in older builds,
  * save states resume inside it) */
@@ -1864,6 +1947,9 @@ void plat_end_frame(void) {
         }
 #endif
         plat_composite(&g_layout);
+#ifdef ALBW_ANDROID
+        vpad_draw();
+#endif
 #ifdef ALBW_DRM_LEASE
         if (g_lease) plat_lease_draw();   /* after the top screen: the GPU draws the window first */
 #endif

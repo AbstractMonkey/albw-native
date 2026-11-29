@@ -66,6 +66,27 @@ int albw_thread_create_low(pthread_t *out, const pthread_attr_t *attr_in, void *
 /* Run fn(arg) on the calling thread on the fixed main-thread stack (pmem.c slot 0: at the same
  * address in every run, for persistent save states; low memory, as x86-64 also needs). Same thread:
  * SDL / Qt keep their main-thread state. */
+#ifdef __ANDROID__
+/* bionic has no getcontext / makecontext / swapcontext: a thread on the fixed stack instead, joined
+ * here. SDL already runs SDL_main on a thread of its own on Android, so no main-thread state is lost. */
+struct LowRun { int (*fn)(void *); void *arg; int result; };
+static void *low_thread(void *p) { struct LowRun *r = p; r->result = r->fn(r->arg); return NULL; }
+int albw_run_on_low_stack(int (*fn)(void *), void *arg, size_t stack_size) {
+    void *lo = NULL;
+    uint8_t *top = pmem_stack_slot(0, &lo, NULL);
+    if (!top) runtime_fatal("main stack: no fixed stack slot");
+    struct LowRun r = {fn, arg, 0};
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstack(&attr, lo, (size_t)(top - (uint8_t *)lo));
+    pthread_t t;
+    if (pthread_create(&t, &attr, low_thread, &r)) runtime_fatal("main stack: thread not created");
+    pthread_attr_destroy(&attr);
+    pthread_join(t, NULL);
+    (void)stack_size;
+    return r.result;
+}
+#else
 static ucontext_t g_ret_ctx, g_low_ctx;
 static int (*g_low_fn)(void *);
 static void *g_low_arg;
@@ -87,3 +108,4 @@ int albw_run_on_low_stack(int (*fn)(void *), void *arg, size_t stack_size) {
     swapcontext(&g_ret_ctx, &g_low_ctx);
     return g_low_result;
 }
+#endif

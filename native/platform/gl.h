@@ -127,10 +127,20 @@ typedef void GLvoid;
     X(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) \
     X(void, glDeleteRenderbuffers, (GLsizei, const GLuint *))
 
-#define GL_DECLARE(ret, name, args) extern ret (*name) args;
+/* Android build: the game is hard-float, Android's OpenGL ES library soft-float: every GL function
+ * pointer is called with the soft-float convention (empty elsewhere: no change) */
+#if defined(__ANDROID__) && defined(__ARM_PCS_VFP)
+#define GLPCS __attribute__((pcs("aapcs")))
+#else
+#define GLPCS
+#endif
+#define GL_DECLARE(ret, name, args) extern ret (GLPCS *name) args;
 GL_FUNCS(GL_DECLARE)
 #undef GL_DECLARE
 
+/* OpenGL ES 3.2 instead of desktop 3.3 core: always on Android (ALBW_GLES), else ALBW_GLES=1 at run time.
+ * The GLSL stays 330 core text; shaders are given an ES version line and default precisions. */
+extern int g_gl_es;
 int gl_load(void *(*get_proc)(const char *));   /* returns number of missing functions */
 GLuint gl_program(const char *vs, const char *fs);  /* compile + link, aborts with the log on error */
 void gl_enable_debug(void *(*get_proc)(const char *)); /* KHR_debug messages to stderr if available */

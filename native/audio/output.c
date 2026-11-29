@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <math.h>
+#include "fastround.h"
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,6 +120,25 @@ bool aud_out_open(void) {
         return false;
     }
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, AUD_RATE};
+#ifdef ALBW_ANDROID
+    /* Android: the device at its own rate (48 kHz), so SDL's stream is the one resampler; asked for
+     * 32728 Hz, AAudio resampled a second time behind SDL (a tenth of a core on a Pixel 6) */
+    {
+        SDL_AudioSpec dev = {SDL_AUDIO_F32, 2, 48000};
+        SDL_AudioDeviceID id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &dev);
+        if (id) {
+            g_stream = SDL_CreateAudioStream(&spec, NULL);
+            if (g_stream && SDL_SetAudioStreamGetCallback(g_stream, stream_cb, NULL) && SDL_BindAudioStream(id, g_stream)) {
+                SDL_ResumeAudioDevice(id);
+            } else {
+                if (g_stream) SDL_DestroyAudioStream(g_stream);
+                g_stream = NULL;
+                SDL_CloseAudioDevice(id);
+            }
+        }
+    }
+    if (!g_stream)
+#endif
     g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
     if (!g_stream) {
         fprintf(stderr, "audio: no playback device: %s (no sound)\n", SDL_GetError());

@@ -85,6 +85,11 @@ extern uintptr_t __stack_chk_guard;
 uintptr_t albw_canary_get(void) { return __stack_chk_guard; }
 void albw_canary_set(uintptr_t v) {
     if (__stack_chk_guard == v) return;
+#ifdef ALBW_ANDROID
+    /* Android: the game library's own guard (platform/android.c), plain data; bionic's stays as it is */
+    __stack_chk_guard = v;
+    return;
+#endif
     uintptr_t page = (uintptr_t)&__stack_chk_guard & ~(uintptr_t)(sysconf(_SC_PAGESIZE) - 1);
     if (mprotect((void *)page, (size_t)sysconf(_SC_PAGESIZE), PROT_READ | PROT_WRITE))
         runtime_fatal("albw_canary_set: mprotect of the stack guard page failed");

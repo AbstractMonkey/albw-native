@@ -43,7 +43,7 @@ static void (*pglCullFace)(GLenum);
 static void (*pglFrontFace)(GLenum);
 static void (*pglBlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
 static void (*pglBlendEquationSeparate)(GLenum, GLenum);
-static void (*pglBlendColor)(GLfloat, GLfloat, GLfloat, GLfloat);
+static void (GLPCS *pglBlendColor)(GLfloat, GLfloat, GLfloat, GLfloat);
 
 /* ------------------------------------------------------------------ loading */
 static uint8_t *load_file(const char *spec, size_t *out_n, uint8_t **owner) {
@@ -336,7 +336,7 @@ int main(int argc, char **argv) {
     pglFrontFace = (void (*)(GLenum))SDL_GL_GetProcAddress("glFrontFace");
     pglBlendFuncSeparate = (void (*)(GLenum, GLenum, GLenum, GLenum))SDL_GL_GetProcAddress("glBlendFuncSeparate");
     pglBlendEquationSeparate = (void (*)(GLenum, GLenum))SDL_GL_GetProcAddress("glBlendEquationSeparate");
-    pglBlendColor = (void (*)(GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glBlendColor");
+    pglBlendColor = (void (GLPCS *)(GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glBlendColor");
     if (!pglReadPixels || !pglCullFace || !pglFrontFace || !pglBlendFuncSeparate || !pglBlendEquationSeparate || !pglBlendColor) {
         fprintf(stderr, "viewer: missing GL functions\n");
         return 1;

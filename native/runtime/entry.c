@@ -11,6 +11,10 @@
 #include <unistd.h>
 #include "../platform/platform.h"
 #include "runtime.h"
+#ifdef ALBW_ANDROID
+#include <SDL3/SDL_main.h>   /* main() becomes SDL_main, called by SDL's Java activity */
+void albw_android_setup(void);   /* platform/android.c */
+#endif
 
 typedef void (*InitFn)(void);
 extern const InitFn albw_ctors[];
@@ -36,10 +40,19 @@ const char *albw_exe_path(void) {
     if (!path[0]) {
         const char *env = getenv("ALBW_EXE");
         if (env && *env) snprintf(path, sizeof path, "%s", env);
+#ifdef ALBW_ANDROID
+        /* the game is libmain.so (extracted to the app's library folder: the manifest's
+         * extractNativeLibs), not /proc/self/exe (app_process) */
+        else {
+            Dl_info di;
+            if (dladdr((void *)albw_exe_path, &di) && di.dli_fname) snprintf(path, sizeof path, "%s", di.dli_fname);
+        }
+#else
         else {
             ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
             path[n > 0 ? n : 0] = 0;
         }
+#endif
     }
     return path;
 }
@@ -95,7 +108,12 @@ static void albw_portable_dirs(void) {
 
 int main(int argc, char **argv) {
     albw_argv = argv;
+#ifdef ALBW_ANDROID
+    albw_android_setup();   /* data folder, log, ROM (instead of portable mode) */
+    (void)albw_portable_dirs;
+#else
     albw_portable_dirs();
+#endif
     /* x86-64 low-4GB mode: the game runs on a low stack (game code keeps stack addresses in
      * 32-bit words), same thread; on i386 game_main is called directly (runtime/lowmem.c) */
     struct MainArgs a = {argc, argv};
@@ -125,7 +143,7 @@ static int game_main(void *p) {
     albw_fp_set_3ds_mode();
     /* this is the game's main thread: it owns the app core from here on (native/sdk/os.md,
      * "App-core scheduling"; ALBW_SCHED=parallel turns the model off) */
-#ifdef ALBW_WINDOWS
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
     { void albw_os_pin_main_tls(void); albw_os_pin_main_tls(); }   /* native/sdk/os.c: before they are used */
 #endif
     albw_sched_main_thread();

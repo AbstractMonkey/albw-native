@@ -37,6 +37,18 @@ TARGET = "i686-linux-gnu"
 # unfused). armhf: ARMv8 in AArch32 (the AYN Thor runs it), char stays signed as on i686, the build the port is tested with.
 FPFLAGS = ["-msse2", "-mfpmath=sse", "-ffp-contract=off"]
 ARM_FLAGS = ["-march=armv8-a", "-mfpu=neon-fp-armv8", "-mfloat-abi=hard", "-fsigned-char", "-ffp-contract=off"]
+# android: 32-bit ARM Android (armeabi-v7a), built HARD-float like armhf (the game's own ABI: Ghidra's
+# prototypes rely on floats travelling in VFP registers, e.g. a float result left in s0 by a function
+# declared void). clang refuses -mfloat-abi=hard for an Android triple, so the generic ARM Linux triple
+# with the NDK's headers; calls into Android's soft-float libraries go through thunks (tools/hf_thunks.py)
+# or pcs("aapcs") declarations (SDL, OpenGL). ARMv8 in AArch32: every Android device that runs 32-bit apps.
+NDK = os.environ.get("ANDROID_NDK_HOME") or os.path.join(os.path.expanduser("~"), "Android", "Sdk", "ndk", "30.0.14904198")
+ANDROID_API = "24"
+_NDK_SYSROOT = os.path.join(NDK, "toolchains", "llvm", "prebuilt", "linux-x86_64", "sysroot")
+ANDROID_TARGET = "armv7a-linux-gnueabihf"
+ANDROID_FLAGS = ["-march=armv8-a", "-mfpu=neon-fp-armv8", "-mfloat-abi=hard", "-fsigned-char", "-ffp-contract=off",
+                 "-fPIC", "-femulated-tls", "-D__ANDROID__", "-D__ANDROID_API__=" + ANDROID_API, "-D__ANDROID_MIN_SDK_VERSION__=" + ANDROID_API,
+                 "--sysroot=" + _NDK_SYSROOT, "-isystem", os.path.join(_NDK_SYSROOT, "usr", "include", "arm-linux-androideabi")]
 ARCH64 = False  # --arch x86_64 (build/decomp64): low-4GB mode, see native/64BIT.md
 COMPAT = os.path.join(ROOT, "native", "albw_native.h")
 
@@ -1028,14 +1040,17 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--snapshot", default="",
                     help="build from a source snapshot (tools/export_snapshot.py: decomp/), no Ghidra dump or decomp repo")
-    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf"), default="x86",
+    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android"), default="x86",
                     help="x86 = 32-bit intermediate build; x86_64 = the release target (tracks 64-bit health). "
-                         "armhf = 32-bit ARM Linux (build/decomp-armhf)")
+                         "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android)")
     a = ap.parse_args()
     global OUT, TARGET, CTORS, ARCH64, FPFLAGS
     if a.arch == "armhf":
         OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-armhf"), "armv7a-linux-gnueabihf", ARM_FLAGS
         os.environ["ALBW_ARCH"] = "armhf"
+    if a.arch == "android":
+        OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-android"), ANDROID_TARGET, ANDROID_FLAGS
+        os.environ["ALBW_ARCH"] = "android"
     if a.arch == "x86_64":
         OUT, TARGET, ARCH64 = os.path.join(ROOT, "build", "decomp64"), "x86_64-linux-gnu", True
         os.environ["ALBW_ARCH"] = "x86_64"  # gen_stubs.system_symbols(): 64-bit libraries

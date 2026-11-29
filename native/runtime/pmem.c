@@ -256,6 +256,28 @@ const void *ss_peek(SsBuf *b, size_t n) {   /* the next n bytes in place (advanc
     if (b->err || b->rd + n > b->n) { b->err = 1; return NULL; }
     const void *p = b->p + b->rd;
     b->rd += n;
+#if defined(__arm__)
+    /* ARM: sections sit at any byte offset of a state, and readers take structures straight from
+     * them (8-byte loads fault when misaligned): a misaligned one up to 4 MiB as an aligned copy
+     * (the large ones, game memory and VRAM, are only memcpy'd). Copies live until a peek into
+     * another buffer (the next save / load). */
+    if (((uintptr_t)p & 7) && n && n <= (4u << 20)) {
+        static void *copies[256];
+        static int ncopies;
+        static const uint8_t *owner;
+        if (owner != b->p) {
+            for (int i = 0; i < ncopies; i++) free(copies[i]);
+            ncopies = 0;
+            owner = b->p;
+        }
+        void *q = ncopies < 256 ? malloc(n) : NULL;   /* malloc: 8-byte aligned */
+        if (q) {
+            memcpy(q, p, n);
+            copies[ncopies++] = q;
+            p = q;
+        }
+    }
+#endif
     return p;
 }
 void ss_put_u32(SsBuf *b, uint32_t v) { ss_put(b, &v, 4); }

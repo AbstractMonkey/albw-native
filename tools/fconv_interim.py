@@ -40,12 +40,13 @@ DEFAULT = ["00100000-006FFFFF"]
 def main():
     args = sys.argv[1:]
     grep = None
-    arch64 = False
+    arch64 = android = False
     while args[:1] in (["--grep"], ["--arch"]):
         if args[0] == "--grep":
             grep = re.compile(args[1])
         else:
             arch64 = args[1] == "x86_64"
+            android = args[1] == "android"
         args = args[2:]
     ranges = [tuple(int(x, 16) for x in r.split("-")) for r in (args or DEFAULT)]
     os.environ["ALBW_CONVERT_V4"] = "1"   # the build's own settings: -DALBW_V4, and since the
@@ -59,6 +60,9 @@ def main():
     if arch64:  # as build_decomp.main() --arch x86_64
         bd.OUT, bd.TARGET, bd.ARCH64 = os.path.join(ROOT, "build", "decomp64"), "x86_64-linux-gnu", True
         os.environ["ALBW_ARCH"] = "x86_64"
+    if android:  # as build_decomp.main() --arch android
+        bd.OUT, bd.TARGET, bd.FPFLAGS = os.path.join(ROOT, "build", "decomp-android"), bd.ANDROID_TARGET, bd.ANDROID_FLAGS
+        os.environ["ALBW_ARCH"] = "android"
     rt3 = os.path.join(ROOT, "native", "returns_this3.json")
     if os.path.exists(rt3):
         bd.RETURNS_THIS = set(json.load(open(rt3)))
@@ -75,7 +79,7 @@ def main():
 
     def has_sites(path):
         src = os.path.join(bd.OUT, path)
-        r = subprocess.run(["clang", "--target=" + bd.TARGET, "-fsyntax-only", "-Wno-everything",
+        r = subprocess.run(["clang", "--target=" + bd.TARGET, *(bd.ANDROID_FLAGS if android else []), "-fsyntax-only", "-Wno-everything",
                             "-Wfloat-conversion", "-Wimplicit-int-float-conversion", "-std=gnu11",
                             "-I", os.path.dirname(src)] + inc + [src], capture_output=True, text=True)
         text = open(src).read()
@@ -97,7 +101,8 @@ def main():
     print("fconv_interim: %d sources in range, %d with float<->int copies rebuilt, %d failed"
           % (len(jobs), len(todo) - len(bad), len(bad)))
     if not bad and not args:
-        open(os.path.join(ROOT, "build", "fconv_interim64.stamp" if arch64 else "fconv_interim.stamp"), "w").write("%d\n" % (len(todo)))
+        open(os.path.join(ROOT, "build", "fconv_interim64.stamp" if arch64 else "fconv_interim_android.stamp" if android
+                          else "fconv_interim.stamp"), "w").write("%d\n" % (len(todo)))
     return 1 if bad else 0
 
 
