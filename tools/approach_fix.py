@@ -17,7 +17,7 @@ native/compilefix/func_X.c with `D = albw_approach(V, T, S)` (exact, see the hel
 import bisect, glob, json, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCK = re.compile(
-    r'^(?P<ind>[ \t]*)(?P<x>\w+) = (?P<v>[^;\n]+?) \+ (?P<s>\w+);[ \t]*\n'
+    r'^(?P<ind>[ \t]*)(?P<x>\w+) = (?P<v>[^;\n]+?) \+ (?P<s>\w+|ALBW_AS_F32\(\w+\));[ \t]*\n'
     r'[ \t]*if \(\((?P<t>[^()\n]+?) <= (?P=x)\) \|\| \((?P=x) < (?P=v)\)\) \{[ \t]*\n'
     r'[ \t]*(?P<d1>[^;\n]+?) = (?P<e1>[^;\n]+);[ \t]*\n'
     r'[ \t]*\}[ \t]*\n[ \t]*else \{[ \t]*\n'

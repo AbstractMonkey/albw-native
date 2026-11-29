@@ -83,6 +83,16 @@ extern char s_SE_OBJ_FALL_WATER_FLAT_L_004c2d88[];
 /* WARNING: Removing unreachable block (ram,0x004c283c) */
 /* WARNING: Removing unreachable block (ram,0x004c284c) */
 
+#ifndef ALBW_APPROACH_DEFINED
+#define ALBW_APPROACH_DEFINED
+/* inlined two-sided approach (tools/approach_fix.py, BOOT_LOG 150): v -> t by s, no overshoot */
+static float albw_approach(float v, float t, float s) {
+    float n;
+    if (v < t) { n = v + s; return (t <= n || v > n) ? t : n; }
+    if (v > t) { n = v - s; if (n <= t) return t; return n <= v ? n : t; }
+    return v;
+}
+#endif
 undefined4 func_004C2650(int *param_1)
 
 {
@@ -152,13 +162,7 @@ undefined4 func_004C2650(int *param_1)
      (pcVar13 = pcVar15, ALBW_AS_F32(param_1[0x15f]) < ALBW_AS_F32(pcVar15))) {
     pcVar13 = (char *)param_1[0x15f];
   }
-  fVar11 = fVar8 + ALBW_AS_F32(pcVar13);
-  if ((fVar9 <= fVar11) || (fVar11 < fVar8)) {
-    param_1[0xf8] = (int)ALBW_AS_U32(fVar9);
-  }
-  else {
-    param_1[0xf8] = (int)ALBW_AS_U32(fVar11);
-  }
+  param_1[0xf8] = (int)ALBW_AS_U32(albw_approach(fVar8, fVar9, ALBW_AS_F32(pcVar13)));   /* two-sided approach restored (approach_fix) */
   func_00115C54((float *)(param_1 + 0xf4),(float *)(param_1 + 0xf4),(float *)(param_1 + 0xf7));
   pcVar15 = DAT_004c296c;
   fVar9 = (fVar10 * ((ALBW_AS_F32(param_1[0xf5]) - ALBW_AS_F32(param_1[0x15c])) - ALBW_AS_F32(pcVar12))) /
@@ -190,13 +194,7 @@ undefined4 func_004C2650(int *param_1)
          (pcVar14 = pcVar13, ALBW_AS_F32(DAT_004c2970) < ALBW_AS_F32(pcVar13))) {
         pcVar14 = DAT_004c2970;
       }
-      fVar9 = fVar10 + ALBW_AS_F32(pcVar14);
-      if ((DAT_004c2974 <= fVar9) || (fVar9 < fVar10)) {
-        *pfVar4 = DAT_004c2974;
-      }
-      else {
-        *pfVar4 = fVar9;
-      }
+      *pfVar4 = albw_approach(fVar10, DAT_004c2974, ALBW_AS_F32(pcVar14));   /* two-sided approach restored (approach_fix) */
       fVar10 = ALBW_AS_F32(param_1[0xf9]) * DAT_004c2978;
       param_1[0xf7] = (int)ALBW_AS_U32((ALBW_AS_F32(param_1[0xf7]) * DAT_004c2978));
       param_1[0xf9] = (int)ALBW_AS_U32(fVar10);
