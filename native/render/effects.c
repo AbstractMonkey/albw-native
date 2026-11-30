@@ -25,6 +25,10 @@
  * Colour = clamp(c1) * c82. Texcoord t (t = 0, 1; angle a = c2.z / c2.w wrapped to [-pi, pi]):
  * r = rotate(v0.xy, a); u = (0.5 + r.x) c83.x + c3.x - (1 - c3.z) r.x;
  * v = 1 - ((-0.5 + r.y) (-c83.y) + c3.y + (1 - c3.w) r.y)  (c4 / c83.zw for texture 1).
+ * Checked against all 20 programs (BOOT_LOG 202, dumped from the running game, tools/pica_disasm.py): orientations as in
+ * TABLE (16 and 21 are directional along the velocity about the emitter's y column, not polygon XY); the dir-view
+ * programs (5, 6, 18) offset the depth along c5 - c85, all others along c85 - c5; the instanced texture coordinate
+ * routine rotates by the negated angle (min(c81.x, -wrap(c2.z))), the non-instanced one by the angle itself.
  * Not written: the stripe / complex-shape family (3 programs, entry 0x79). */
 #include "effects.h"
 
@@ -53,7 +57,7 @@ const char RENDER_VS_EFT[] =
     "  float v = (-0.5 + r.y) * -rep.y + t.y + (1.0 - t.w) * r.y;\n"
     "  return vec2(u, 1.0 - v);\n"
     "}\n"
-    /* primitive emitters (b bit 32: a non-instanced draw of more than one quad, the Fire / Tornado Rod cones and rings): the
+    /* non-instanced programs (b bit 32: every non-instanced eft draw, e.g. the Fire / Tornado Rod cones and rings): the
        programs 1, 3, 7, 12, 13, 16, 18, 21, 22 of JackAll.ptcl (disassembled) read all of v0 as the position (z scaled by c2.x
        like x), the texture coordinate from v1 and multiply the colour by v2 (the instanced ones take z for the register offset) */
     "vec2 tex_uv_prim(vec2 s, float ang, vec4 t, vec2 rep){\n"
@@ -88,7 +92,7 @@ const char RENDER_VS_EFT[] =
     "    vec3 z = cross(x, vel);\n"
     "    w = P5.xyz + x * q.x + vel * q.y + z * q.z;\n"
     "  }\n"
-    "  vec3 toeye = c[85].xyz - P5.xyz;\n"
+    "  vec3 toeye = type == 4 ? P5.xyz - c[85].xyz : c[85].xyz - P5.xyz;\n"   /* dir-view (5, 6, 18): c5 - c85 */
     "  if (dot(toeye, toeye) > 0.0) w += normalize(toeye) * c[84].z;\n"
     "  vec4 vw = vec4(dot(c[90], vec4(w, 1.0)), dot(c[91], vec4(w, 1.0)), dot(c[92], vec4(w, 1.0)), 1.0);\n"
     "  gl_Position = pica_out(vec4(dot(c[86], vw), dot(c[87], vw), dot(c[88], vw), dot(c[89], vw)));\n"
@@ -98,8 +102,8 @@ const char RENDER_VS_EFT[] =
     "    v_tc0 = vec4(tex_uv_prim(v1.xy, P2.z, P3, c[83].xy), 0.0, 1.0);\n"
     "    v_tc1 = tex_uv_prim(v1.xy, P2.w, P4, c[83].zw); v_tc2 = v_tc1;\n"
     "  } else {\n"
-    "  v_tc0 = vec4(tex_uv(v0.xy, P2.z, P3, c[83].xy), 0.0, 1.0);\n"
-    "  v_tc1 = tex_uv(v0.xy, P2.w, P4, c[83].zw); v_tc2 = v_tc1;\n"
+    "  v_tc0 = vec4(tex_uv(v0.xy, -wrap_pi(P2.z), P3, c[83].xy), 0.0, 1.0);\n"   /* instanced: angle negated (167: min(c81.x, -r2)) */
+    "  v_tc1 = tex_uv(v0.xy, -wrap_pi(P2.w), P4, c[83].zw); v_tc2 = v_tc1;\n"
     "  }\n"
     "  v_normal = vec3(0.0, 0.0, 1.0); v_view = -vw.xyz;\n"
     "}\n";
@@ -120,8 +124,8 @@ static const struct { uint8_t index; uint8_t variant; } TABLE[] = {
     {3, EFT_POLY_XY}, {4, EFT_BILLBOARD | EFT_INST}, {5, EFT_DIR_VIEW | EFT_ROT | EFT_INST},
     {6, EFT_DIR_VIEW | EFT_INST}, {7, EFT_BILLBOARD | EFT_ROT}, {8, EFT_DIR_EMITTER | EFT_INST},
     {9, EFT_DIR_EMITTER | EFT_ROT | EFT_INST}, {10, EFT_POLY_XZ | EFT_INST}, {11, EFT_POLY_XY | EFT_ROT | EFT_INST},
-    {12, EFT_POLY_XZ | EFT_ROT}, {13, EFT_POLY_XZ}, {15, EFT_YBILLBOARD | EFT_INST}, {16, EFT_POLY_XY | EFT_ROT},
-    {18, EFT_DIR_VIEW | EFT_ROT}, {20, EFT_POLY_XY | EFT_INST}, {21, EFT_POLY_XY}, {22, EFT_BILLBOARD},
+    {12, EFT_POLY_XZ | EFT_ROT}, {13, EFT_POLY_XZ}, {15, EFT_YBILLBOARD | EFT_INST}, {16, EFT_DIR_EMITTER | EFT_ROT},
+    {18, EFT_DIR_VIEW | EFT_ROT}, {20, EFT_POLY_XY | EFT_INST}, {21, EFT_DIR_EMITTER}, {22, EFT_BILLBOARD},
 };
 
 static uint32_t g_hash[23];

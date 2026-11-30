@@ -2249,10 +2249,11 @@ void render_draw_indexed(int prim, const void *indices, int index_u16, uint32_t 
         if (v < mn) mn = v;
         if (v > mx) mx = v;
     }
-    /* eft "primitive" emitters (Fire / Tornado Rod cones and rings): the same programs as the quads with a real mesh
-     * (h3d.c binds its arrays: base 0, absolute addresses); b bit 32 tells effects.c. ALBW_EFT_PRIM_SKIP=1 skips them as before. */
+    /* eft non-instanced programs (JackAll 1, 3, 7, 12, 13, 16, 18, 21, 22, disassembled, BOOT_LOG 202) read the vertex
+     * as a mesh vertex: v0.xyz position, v1 texture coordinate, v2 colour - whatever the draw's size (the old
+     * "more than one quad" test was a guess); b bit 32 tells effects.c. ALBW_EFT_PRIM_SKIP=1 skips them as before. */
     uint16_t prim_vsb = R.vsb;
-    if (R.prog_id == RPROG_EFT && !(R.vsb & 16) && count > 6) {
+    if (R.prog_id == RPROG_EFT && !(R.vsb & 16)) {
         static int ok = -1;
         if (ok < 0) ok = getenv("ALBW_EFT_PRIM_SKIP") == NULL;
         if (!ok) { unlock(); return; }

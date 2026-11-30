@@ -856,9 +856,45 @@ static void draw(const ROp *op) {
         if (pr == RPROG_H3D_DEFAULT && wv == noat) { render_frag_state()->alpha_test = 0; render_frag_dirty(); }
         (void)pr;
     }
+    /* eft non-instanced programs (Fire / Tornado Rod rings and cones, BOOT_LOG 162 / 202): since 162 their meshes
+     * come here (flag 2, base-0 layout), not through render_draw_indexed, which is where b bit 32 was set. Without it
+     * effects.c ran the quad path: z dropped, texture coordinate from the corner, no vertex colour - the Tornado Rod's
+     * swirl rings became dark striped spikes. JackAll's non-instanced programs (1, 3, 7, 12, 13, 16, 18, 21, 22,
+     * disassembled) all read v0.xyz / v1 / v2, so every non-instanced eft draw takes that path; the instanced ones
+     * (bit 16) keep the quad path. Set before render_draw_bind (it uploads b), restored right after.
+     * ALBW_EFT_PRIM_TRACE=1 prints every live eft draw with its layout. */
+    uint16_t eft_vsb = 0;
+    int eft_prim = 0;
+    if ((op->flags & 2) && render_current_program(NULL) == RPROG_EFT) {
+        render_vs_floats(&eft_vsb);
+        if (!(eft_vsb & 16)) { render_set_vs_bool((uint16_t)(eft_vsb | 32)); eft_prim = 1; }
+        static int tr = -1;
+        if (tr < 0) tr = getenv("ALBW_EFT_PRIM_TRACE") != NULL;
+        if (tr) {
+            fprintf(stderr, "eft-prim: count %u base %#x nbuf %u stride %u nattr %u bools %#x -> %s\n", (unsigned)op->u.ext.b,
+                    (unsigned)v->base, (unsigned)v->nbuffers, (unsigned)v->stride, (unsigned)v->nattr, eft_vsb, eft_prim ? "mesh" : "quads");
+            static int detail;   /* ALBW_EFT_PRIM_TRACE=2: the layout of the first 3 mesh draws, with their first vertex */
+            if (eft_prim && detail < 3 && !strcmp(getenv("ALBW_EFT_PRIM_TRACE"), "2")) {
+                detail++;
+                for (int i = 0; i < v->nattr; i++) {
+                    const H3dAttr *a = &v->attr[i];
+                    uint32_t ba = h3d_vtx_ext(v) && a->buf < H3D_MAX_VBUF ? v->baddr[a->buf] : v->addr;
+                    fprintf(stderr, "eft-prim:   v%u type %u comps %u fixed %u buf %u off %u (buffer %#x stride %u)", a->reg, a->type,
+                            a->comps, a->fixed, a->buf, a->offset, (unsigned)ba, h3d_vtx_ext(v) ? v->bstride[a->buf & 3] : v->stride);
+                    if (!a->fixed && a->type == RATTR_FLOAT && ba) {
+                        const float *f = (const float *)(uintptr_t)(ba + a->offset);
+                        fprintf(stderr, " vertex 0: %g %g %g %g", f[0], a->comps > 1 ? f[1] : 0.0f, a->comps > 2 ? f[2] : 0.0f, a->comps > 3 ? f[3] : 0.0f);
+                    }
+                    fputc('\n', stderr);
+                }
+            }
+        }
+    }
     if (!render_draw_bind()) {
+        if (eft_prim) render_set_vs_bool(eft_vsb);
         if (getenv("ALBW_H3D_DROPTRACE")) fprintf(stderr, "h3d-drop: render_draw_bind failed\n");
         pthread_mutex_unlock(&g_mx); g_st.dropped++; return; }
+    if (eft_prim) render_set_vs_bool(eft_vsb);
     glBindVertexArray(v->vao);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->ibo);
     /* constant attributes, and (0, 0, 0, 1) for inputs the mesh does not provide */
