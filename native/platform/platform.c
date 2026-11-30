@@ -949,27 +949,81 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
         menu_title_hint(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
 }
 
-/* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen (its
- * right edge: the X and Y slots and the B sword, 3DS pixels x 254..320, y 30..206), which is not
- * shown. That strip is copied from the bottom screen's target onto the right edge of the top screen,
- * above the A-button prompt, at 60 % of the top screen's scale (layout.cfg ss_items, Esc > Video > Items shown). */
+/* Single-screen mode, top screen up, in the game: the equipped items are on the bottom screen, which
+ * is not shown. Each slot (the round X and Y slots, the B sword) is drawn as a round icon cut out of
+ * the bottom screen's target, with its small button-letter badge, in a row in the bottom-right
+ * corner of the top screen, left of the game's A-button prompt ("Pick up", "Throw", ...); the
+ * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown).
+ * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. The X slot
+ * opens later in the game (before that the spot is plain wood): it is drawn only while its dark
+ * ring is there (counted every 20 frames). */
+static GLuint icon_prog;
+static const char *ICON_FS =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n"
+    "void main(){ float a = clamp((1.0 - length(uv * 2.0 - 1.0)) * 10.0, 0.0, 1.0); if (a <= 0.0) discard;\n"
+    "  o = vec4(texture(tex, src.xy + uv * src.zw).rgb, a); }\n";
+typedef struct { float cx, cy, r, lx, ly, lr; } ItemSlot;   /* slot centre / radius, badge centre / radius */
+static const ItemSlot item_slots[3] = {
+    {289, 72, 25, 265, 49, 8},     /* X */
+    {289, 137, 25, 265, 113, 8},   /* Y */
+    {299, 191, 14, 286, 179, 6},   /* B */
+};
+
+/* source circle (cx, cy, r) of the bottom screen -> window circle centre (x, y) (window pixels, y down), radius rd */
+static void icon_disc(const Layout *l, float cx, float cy, float r, float x, float y, float rd) {
+    float src[4] = {(cx - r) / 320.0f, 1.0f - (cy + r) / 240.0f, 2 * r / 320.0f, 2 * r / 240.0f};
+    float rect[4] = {(x - rd) / l->ww * 2 - 1, 1 - (y + rd) / l->wh * 2, 2 * rd / l->ww * 2, 2 * rd / l->wh * 2};
+    glUniform4fv(glGetUniformLocation(icon_prog, "src"), 1, src);
+    glUniform4fv(glGetUniformLocation(icon_prog, "rect"), 1, rect);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
 static void items_composite(GLuint fbo, const Layout *l) {
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
     if (!l->visible[SCREEN_TOP] || at_title()) return;
     const Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) return;
-    enum { SX0 = 254, SY0 = 30, SX1 = 320, SY1 = 206 };   /* 3DS pixels, y down */
+    if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
+    if (!icon_prog) return;
+    static int have_x;
+    static unsigned frame;
+    if (frame++ % 20 == 0) {   /* X slot there? its dark ring: ~1100 dark pixels of the 47 x 47 square, plain wood ~3 */
+        int x0 = 266 * bt->w / 320, y0 = bt->h - 96 * bt->h / 240, w = 47 * bt->w / 320, h = 47 * bt->h / 240;
+        uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
+        if (px) {
+            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+            glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            int dark = 0;
+            for (int i = 0; i < w * h; i++) dark += px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 120;
+            have_x = dark * 10 > w * h;   /* over 10 % */
+            free(px);
+        }
+    }
     const LayoutRect *r = &l->r[SCREEN_TOP];
-    /* right edge, its foot 58 3DS pixels above the bottom: clear of the game's A-button prompt
-       ("Pick up", "Throw", ...) in the corner below */
-    float u = r->h / 240.0f, k = u * 0.6f;   /* window pixels per 3DS pixel; the strip's scale */
-    int dw = (int)((SX1 - SX0) * k + 0.5f), dh = (int)((SY1 - SY0) * k + 0.5f);
-    int dx1 = (int)(r->x + r->w - 3 * u), dy0 = (int)(l->wh - (r->y + r->h) + 58 * u);   /* window: y up */
-    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-    glBindFramebuffer(0x8CA9 /* GL_DRAW_FRAMEBUFFER */, fbo);
-    glBlitFramebuffer(SX0 * bt->w / 320, bt->h - SY1 * bt->h / 240, SX1 * bt->w / 320, bt->h - SY0 * bt->h / 240,
-                      dx1 - dw, dy0, dx1, dy0 + dh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
+    float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the A prompt, 5 px above the bottom */
+    float cx[3], cy[3];
+    cx[2] = right - item_slots[2].r * k, cy[2] = base - item_slots[2].r * k;
+    cx[1] = cx[2] - (item_slots[2].r + 4 + item_slots[1].r) * k, cy[1] = base - item_slots[1].r * k;
+    cx[0] = cx[1] - (item_slots[1].r + 4 + item_slots[0].r) * k, cy[0] = base - item_slots[0].r * k;
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(icon_prog);
+    glBindVertexArray(blit_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, bt->color);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    for (int i = have_x ? 0 : 1; i < 3; i++) {
+        const ItemSlot *s = &item_slots[i];
+        icon_disc(l, s->cx, s->cy, s->r, cx[i], cy[i], s->r * k);
+        icon_disc(l, s->lx, s->ly, s->lr, cx[i] + (s->lx - s->cx) * k, cy[i] + (s->ly - s->cy) * k, s->lr * k);
+    }
+    glDisable(GL_BLEND);
+    glUseProgram(blit_prog);
 }
 
 static void plat_single_screen_set(int on) {
