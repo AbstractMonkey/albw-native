@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Launch the native ALBW port.
 #
-#   ./run.sh                 run the last built game
-#   ./run.sh --link          relink first (after code changes; ~10 s), then run
+#   ./run.sh                 run the last built game (says so when sources changed since the last link)
+#   ./run.sh --link          relink first (after code changes; a few minutes), then run
 #   ./run.sh --gdb           run under gdb (shows where it stops)
 #   ./run.sh --viewer [model [index]]   asset viewer: draws a model + texture decoded from your ROM
 #                            e.g. the title tree (textures in a second file):
@@ -76,6 +76,12 @@ if [[ ! -f "$ALBW_ROM" ]]; then
     echo "ROM not found: $ALBW_ROM"
     echo "Set ALBW_ROM=/path/to/your/decrypted.3ds"
     exit 1
+fi
+# only a note when a source of the port changed after build/albw was linked (./run.sh --link relinks)
+if [[ $LINK -eq 0 && -x build/albw ]]; then
+    newer=$(find native third_party/wayland tools/link.sh build/decomp/report.json -newer build/albw -type f \
+                 \( -name '*.c' -o -name '*.h' -o -name '*.json' -o -name '*.txt' -o -name '*.sh' \) 2>/dev/null | head -1)
+    [[ -n "$newer" ]] && echo "== note: sources changed since build/albw was linked (./run.sh --link to rebuild)"
 fi
 if [[ $LINK -eq 1 || ! -x build/albw ]]; then
     if [[ ! -f build/decomp/report.json ]]; then
