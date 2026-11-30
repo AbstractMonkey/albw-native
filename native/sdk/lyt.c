@@ -192,7 +192,42 @@ uint32_t *func_0041F3C0(uint8_t *drawer, uint32_t *p, const void *src, uint32_t 
 /* USA 0041F54C  draw `n` rects (drawer, p, n) -> p': index config 0x227 (with the vertex-cache
  * 4 KiB boundary workaround on the vertex buffer address +0x28) and vertex count 0x228 = 6n;
  * the kick block follows from 0056F468 (raw words, ignored). Callers 004010C8, 00401D90. High. */
+/* Single-screen item icons (platform.c items_composite) stay off while a game window covers their
+ * corner of the top screen: talk / sign / item-get text boxes. Each rect's corners in layout space
+ * (pixels, origin at the screen centre, y up; the shader's pane path: record c9+i -> modelview rows
+ * at pool[ia], geometry (size, pos) at pool[ib], pools at drawer +0x1F8) are checked here: a pane
+ * at least 340 wide (wider than the 320-pixel bottom screen, so a top-screen window, not the HUD),
+ * inside the 400 x 240 screen (a shop draws a 512 x 512 backdrop pane reaching far off it) and
+ * reaching into the corner x > 110, y < -70 marks the frame (albw_ui_corner_frame). */
+long albw_ui_corner_frame = -100;
+static void corner_check(const uint8_t *drawer, int n) {
+    extern long g_plat_frames;
+    for (int i = 0; i < n && i < 23; i++) {
+        const float *r0 = (const float *)(drawer + 0x88 + 16 * i);
+        int ia = (int)r0[0], ib = (int)r0[1];
+        if (ia < 0 || ia > 61 || ib < 0 || ib > 63) continue;
+        const float *g = (const float *)(drawer + 0x1F8 + 16 * ib), *m = (const float *)(drawer + 0x1F8 + 16 * ia);
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (int k = 0; k < 4; k++) {
+            float px = (float)(k & 1) * g[0] + g[2], py = -(float)(k >> 1) * g[1] + g[3];
+            float qx = m[0] * px + m[1] * py + m[3], qy = m[4] * px + m[5] * py + m[7];
+            if (qx < x0) x0 = qx;
+            if (qx > x1) x1 = qx;
+            if (qy < y0) y0 = qy;
+            if (qy > y1) y1 = qy;
+        }
+        if (x1 - x0 >= 340.0f && x0 >= -210.0f && x1 <= 210.0f && y0 >= -130.0f && y1 <= 125.0f &&   /* on screen */
+            x1 > 110.0f && y0 < -70.0f) {
+            if (getenv("ALBW_CORNER_TRACE") && albw_ui_corner_frame != g_plat_frames)
+                fprintf(stderr, "corner: f=%ld window pane x[%.0f,%.0f] y[%.0f,%.0f]\n", g_plat_frames, x0, x1, y0, y1);
+            albw_ui_corner_frame = g_plat_frames;
+            return;
+        }
+    }
+}
+
 uint32_t *func_0041F54C(uint8_t *drawer, uint32_t *p, int32_t n) {
+    if (n > 0) corner_check(drawer, n);
     return n > 0 ? font_rec_draw(p, n) : p;
 }
 

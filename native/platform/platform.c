@@ -953,7 +953,8 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * is not shown. Each slot (the round X and Y slots, the B sword) is drawn as a round icon cut out of
  * the bottom screen's target, with its small button-letter badge, in a row in the bottom-right
  * corner of the top screen, left of the game's A-button prompt ("Pick up", "Throw", ...); the
- * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown).
+ * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown). Hidden while a
+ * game text box (talk, sign, item get) covers that corner (sdk/lyt.c albw_ui_corner_frame).
  * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. The X slot
  * opens later in the game (before that the spot is plain wood): it is drawn only while its dark
  * ring is there (counted every 20 frames). */
@@ -982,6 +983,8 @@ static void icon_disc(const Layout *l, float cx, float cy, float r, float x, flo
 static void items_composite(GLuint fbo, const Layout *l) {
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
     if (!l->visible[SCREEN_TOP] || at_title()) return;
+    extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
+    if (g_plat_frames - albw_ui_corner_frame <= 1) return;
     const Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) return;
     if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
