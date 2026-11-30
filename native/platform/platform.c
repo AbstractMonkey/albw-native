@@ -955,9 +955,10 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * corner of the top screen, left of the game's A-button prompt ("Pick up", "Throw", ...); the
  * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown). Hidden while a
  * game text box (talk, sign, item get) covers that corner (sdk/lyt.c albw_ui_corner_frame).
- * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. The X slot
- * opens later in the game (before that the spot is plain wood): it is drawn only while its dark
- * ring is there (counted every 20 frames). */
+ * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. A slot is
+ * drawn only while it holds an item (its inside is not one flat colour, checked every 20 frames):
+ * the X / Y slots open later in the game (plain wood before), B is a bare ring until the sword;
+ * with nothing equipped (start of the game) no icon is drawn. */
 static GLuint icon_prog;
 static const char *ICON_FS =
     "#version 330 core\n"
@@ -984,26 +985,44 @@ static void items_composite(GLuint fbo, const Layout *l) {
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
     if (!l->visible[SCREEN_TOP] || at_title()) return;
     extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
-    if (g_plat_frames - albw_ui_corner_frame <= 1) return;
+    long since = g_plat_frames - albw_ui_corner_frame;   /* a save state restores the mark but not the frame count: */
+    if (since >= 0 && since <= 1) return;               /* a mark "ahead" is stale (icons were hidden for minutes) */
     const Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) return;
     if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
     if (!icon_prog) return;
-    static int have_x;
+    /* which slots hold an item (every 20 frames): the inside of an empty slot is one flat colour (plain wood where
+       the X / Y slot has not opened yet, the bare ring of B before the sword; brightness spread <= 3 of 255), an item
+       is not (spread 34-74 measured with sword, hookshot, Tornado Rod). Nothing equipped: no icons at all */
+    static int have[3];
     static unsigned frame;
-    if (frame++ % 20 == 0) {   /* X slot there? its dark ring: ~1100 dark pixels of the 47 x 47 square, plain wood ~3 */
-        int x0 = 266 * bt->w / 320, y0 = bt->h - 96 * bt->h / 240, w = 47 * bt->w / 320, h = 47 * bt->h / 240;
-        uint8_t *px = (uint8_t *)malloc((size_t)w * h * 4);
-        if (px) {
-            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+    if (frame++ % 20 == 0) {
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+        for (int i = 0; i < 3; i++) {
+            const ItemSlot *s = &item_slots[i];
+            float rr = s->r * 0.7f;   /* inside the ring */
+            int x0 = (int)((s->cx - rr) * bt->w / 320), y0 = bt->h - (int)((s->cy + rr) * bt->h / 240);
+            int w = (int)(2 * rr * bt->w / 320), h = (int)(2 * rr * bt->h / 240);
+            uint8_t *px = w > 0 && h > 0 ? (uint8_t *)malloc((size_t)w * h * 4) : NULL;
+            have[i] = 0;
+            if (!px) continue;
             glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
-            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-            int dark = 0;
-            for (int i = 0; i < w * h; i++) dark += px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2] < 120;
-            have_x = dark * 10 > w * h;   /* over 10 % */
+            double sum = 0, sq = 0;
+            int n = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    float dx = (x + 0.5f) / w * 2 - 1, dy = (y + 0.5f) / h * 2 - 1;
+                    if (dx * dx + dy * dy > 1) continue;
+                    const uint8_t *q = px + ((size_t)y * w + x) * 4;
+                    double v = (q[0] + q[1] + q[2]) / 3.0;
+                    sum += v; sq += v * v; n++;
+                }
+            if (n) { double m = sum / n, var = sq / n - m * m; have[i] = var > 12.0 * 12.0; }
             free(px);
         }
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     }
+    if (!have[0] && !have[1] && !have[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
     float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the A prompt, 5 px above the bottom */
@@ -1020,7 +1039,8 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glBindTexture(GL_TEXTURE_2D, bt->color);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    for (int i = have_x ? 0 : 1; i < 3; i++) {
+    for (int i = 0; i < 3; i++) {
+        if (!have[i]) continue;
         const ItemSlot *s = &item_slots[i];
         icon_disc(l, s->cx, s->cy, s->r, cx[i], cy[i], s->r * k);
         icon_disc(l, s->lx, s->ly, s->lr, cx[i] + (s->lx - s->cx) * k, cy[i] + (s->ly - s->cy) * k, s->lr * k);
