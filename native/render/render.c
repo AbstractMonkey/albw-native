@@ -365,7 +365,7 @@ static const char FS_TEV[] =
     "#if FL\n"
     "  fl_compute(t0, t1, t2, fprim, fsec);\n"
     "#endif\n"
-    "  prev = vec4(0.0); buf = vec4(0.0); vec4 next = tev_bufcol;\n"
+    "  prev = vec4(0.0); buf = tev_bufcol; vec4 next = tev_bufcol;\n"   /* the buffer starts as the buffer colour (0xFD), stage 0 included */
     "  for (int i = 0; i < 6; i++) {\n"
     "    ivec4 s = tev_src[i]; ivec4 m = tev_cmb[i]; k = tev_const[i];\n"
     "    vec3 a = op_rgb(s.z & 15, src(s.x & 15)), b = op_rgb(s.z >> 4 & 15, src(s.x >> 4 & 15)),\n"

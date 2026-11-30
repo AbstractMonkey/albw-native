@@ -394,23 +394,21 @@ uint32_t *func_00563918(const uint8_t *c, uint32_t *p) {
  * `slot` (obj, u32 *p, r, g, b, a, slot) -> p'. Stage mask = obj[+0x28 + 4*slot] bits 0-5 (stage
  * 0..5 const registers 0xC3/0xCB/0xD3/0xDB/0xF3/0xFB); for stage 0 the original writes 0xFFFFFFFF
  * (white), not the colour (EU 005647AC: `mvn r6, #0`). Callers 003F0080, 003F2E98, 003F31AC (eft).
- * 2 words per stage. High. */
+ * 2 words per stage, as the original writes them (EU 005647AC-0056487C: colour word, then the
+ * header 0x000F00C3 / CB / D3 / DB / F3 / FB from the literal pool 0056488C-005648A0).
+ * BOOT_LOG 203: this used to record a native ROP_TEV_CONST op instead. The eft command lists are
+ * translated afterwards (sdk/h3d.c h3d_translate_live), and at each draw the translator emits the
+ * combiner stages from its register file - where these registers were never written, so every
+ * particle's constant colour became 0 (Tornado Rod swirl dull and dark, glows faint). As raw words
+ * the translator takes them like any other register write. High. */
 uint32_t *func_005647D4(const uint8_t *obj, uint32_t *p, uint32_t r, uint32_t g, uint32_t b, uint32_t a, int32_t slot) {
-    uint32_t mask = U32(obj, 0x28 + 4 * slot) & 0x3F;
-    if (mask & 1) {
-        ROp op = op_new(ROP_TEV_CONST);
-        op.u.tev_const.stage_mask = 1;
-        memset(op.u.tev_const.rgba, 0xFF, 4);
-        p = render_rec(p, &op);
-    }
-    if (mask & 0x3E) {
-        ROp op = op_new(ROP_TEV_CONST);
-        op.u.tev_const.stage_mask = (uint8_t)(mask & 0x3E);
-        op.u.tev_const.rgba[0] = (uint8_t)r;
-        op.u.tev_const.rgba[1] = (uint8_t)g;
-        op.u.tev_const.rgba[2] = (uint8_t)b;
-        op.u.tev_const.rgba[3] = (uint8_t)a;
-        p = render_rec(p, &op);
+    static const uint16_t reg[6] = {0xC3, 0xCB, 0xD3, 0xDB, 0xF3, 0xFB};
+    uint32_t mask = U32(obj, 0x28 + 4 * slot);
+    uint32_t col = r | g << 8 | b << 16 | a << 24;
+    for (int s = 0; s < 6; s++) {
+        if (!(mask >> s & 1)) continue;
+        *p++ = s == 0 ? 0xFFFFFFFFu : col;
+        *p++ = 0x000F0000u | reg[s];
     }
     return p;
 }
