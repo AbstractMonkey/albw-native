@@ -265,10 +265,16 @@ static int eft_texture_repair(uint8_t *base, size_t bytes, const EftTex *t, size
     uint32_t *w = (uint32_t *)base;
     size_t n = bytes / 4;
     int fixed = 0;
+    static int off = -1, log = -1;   /* debug: ALBW_SS_NO_EFT_REPAIR=1 skips it, ALBW_SS_EFT_REPAIR_LOG=1 lists each block */
+    if (off < 0) { off = getenv("ALBW_SS_NO_EFT_REPAIR") != NULL; log = getenv("ALBW_SS_EFT_REPAIR_LOG") != NULL; }
     for (size_t k = 0; k < count; k++) {
         size_t i = t[k].off / 4;
         if (!eft_block_at(w, i, n) || w[i] == t[k].addr) continue;
         if (w[i - 6] != t[k].size || w[i - 4] != t[k].samp || w[i + 2] != t[k].fmt) continue;
+        if (log)
+            fprintf(stderr, "savestate: eft repair at +%#x (%p): address %#x -> %#x (size %#x fmt %#x)%s\n", t[k].off,
+                    (void *)(base + t[k].off), w[i] << 3, t[k].addr << 3, t[k].size, t[k].fmt, off ? " - skipped" : "");
+        if (off) continue;
         w[i] = t[k].addr;
         fixed++;
     }
