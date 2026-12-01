@@ -3,12 +3,21 @@
 What each GitHub issue is, what the evidence says, and what was done. Newest work at the top of each entry.
 Updated as issues are worked through. (Status: **fixed in master** = in the repository, not yet in a release.)
 
-Last updated: 2026-11-26. Pull requests: #15 merged; #16 first commit (ARM build) merged, Thor panel commits held (GPL-derived code in an MIT part); #17 (specialised fragment programs) merged; #16 closed by its author and resent without GPL code as #18 (AYN Thor bottom panel), merged (excluded from the Windows build). Issue numbers are those of github.com/spacestate1/albw-native.
+Last updated: 2026-12-01 (issues 19-25 pulled in, not yet worked on). Pull requests: #15 merged; #16 first commit (ARM build) merged, Thor panel commits held (GPL-derived code in an MIT part); #17 (specialised fragment programs) merged; #16 closed by its author and resent without GPL code as #18 (AYN Thor bottom panel), merged (excluded from the Windows build). Issue numbers are those of github.com/spacestate1/albw-native.
 
 ## Summary
 
 | # | Title | Kind | Status |
 |---|---|---|---|
+| 27 | Crash after 12 s (Windows, RecompLauncher) | user error | USA release (log: CTR-P-BZLE). Same as 21: the popup in master explains it |
+| 26 | Crash after 2 s (Windows, RecompLauncher) | user error | USA release in `roms\` (log: CTR-P-BZLE). Same as 21 |
+| 25 | Option to remove the touch controls | Android request | **done in master (not pushed)**: Esc > Video > Touch controls: On / Auto / Off |
+| 24 | Android: app crashes after importing the game, never opens again | Android bug | **fixed in master (not pushed)**: a bad file is now explained in a popup and deleted, so the app asks again |
+| 23 | AYN Thor: two-screen layout, auto-hide touch controls | Android request | **done in master (not pushed)**: Esc > Video > Second screen (Auto / On / Off) and Touch controls: Auto. Tested on a Pixel 6 with a simulated second display; not on a real Thor |
+| 22 | 21:9 / 32:9 support | request | open: widescreen is 16:9 only (`widescreen` 0/1) |
+| 21 | Crash 3 s after start (Windows, RecompLauncher) | user error | USA release. Master (not pushed) now says so in a popup instead of a crash box |
+| 20 | RecompLauncher support (`recomplauncher.json`) | request | **done in master (not pushed)**: `packaging/recomplauncher.json`, shipped in the zip and AppImage |
+| 19 | Low FPS in cutscenes / NPC dialogue at 3x+ scale | performance | open: v0.2.19 faster overall; not looked into |
 | 14 | No way to choose the game language | feature | closed 2026-11-26 (in v0.2.15 and later: Esc > File > Language, `language` line in layout.cfg, follows the computer's language) |
 | 13 | Game won't start (two reports: crash, freeze) | Windows hang / crash | closed by the reporter 2026-11-26 (their copy of the game); the freeze fix is in v0.2.15 |
 | 12 | Crash after file selection screen | Windows hang | closed 2026-11-26: the reporter confirms the fix works (same cause as 13 / 10 / 7, in v0.2.15) |
@@ -23,6 +32,116 @@ Last updated: 2026-11-26. Pull requests: #15 merged; #16 first commit (ARM build
 | 3 | 120+ FPS | request | not started |
 | 2 | ARM64 Linux build | request | 32-bit ARM (armhf) build merged from pull request #16 and the AYN Thor panel from #18 (not tested on ARM by us) |
 | 1 | Stereoscopic 3D with texture packs | request | not started |
+
+## Replies to post (drafts, 2026-12-01)
+
+Short replies to issues waiting on an answer. "Next release" = the changes in master that are not pushed yet: post
+those only after the release is out.
+
+- **#25** (touch controls): "Added for the next release: Menu > Video > Touch controls: On, Off, or Auto (hidden
+  while a controller is connected). Until then: a file named `env.txt` in
+  `Android/data/io.github.spacestate1.albwnative/files/` with the line `ALBW_VPAD=0` hides them." -> close after the release
+- **#24** (Android crash after import): "This happens when the game file isn't the decrypted European (EUR) release:
+  the app keeps the bad copy and stops on every start. To fix it now: clear the app's storage (or reinstall) and
+  pick a decrypted EUR .3ds. In the next release the app says what's wrong with the file and deletes it, so it just
+  asks again. The log is `albw.log` in `Android/data/io.github.spacestate1.albwnative/files/`."
+- **#23** (AYN Thor): "Added for the next release: on the Thor the bottom screen goes to the bottom panel
+  (Menu > Video > Second screen: Auto, On or Off; Auto uses a built-in second screen), and the touch controls
+  can hide themselves while a controller is connected (Touch controls > Auto). Tested with a simulated second
+  display, not on a Thor: please tell me how it works on yours. The Thor two-screen layout came in from pull request #18; which layout did you try, and on which
+  version?"
+- **#22** (21:9 / 32:9): "Only 16:9 so far (Esc > Video > Widescreen, or F10). Wider ratios need more work (things
+  at the edges of the screen). Noted as a request."
+- **#26, #27** (crash after 2 s / 12 s): same reply as #21 (both logs say CTR-P-BZLE, the USA release). -> close
+- **#21** (crash after 3 s): "Your log says the file is the American (USA) release. Only the decrypted European
+  (EUR) one works. In the next release this shows as a clear message instead of a crash. Closing; reopen if a EUR
+  file fails too." -> close
+- **#20** (RecompLauncher): "Added: the next release ships `recomplauncher.json` in the Windows zip and the
+  AppImage." -> close after the release
+- **#19** (FPS in cutscenes): "Thanks for the comparison videos. Confirmed as something to look at: the slowdown
+  only at high resolution scales points at one effect used in cutscenes. Not fixed yet."
+- **#11** (Steam Deck AppImage): no reply needed; waiting for the reporter since v0.2.16. Close if they don't
+  answer.
+- **#10** (Windows black screen): "Is this still happening on the latest release (v0.2.25)? If yes, please
+  attach `albw.log` from the game folder." Close if they don't answer.
+- **#6** (launcher / portable): "Portable mode works (v0.2.17 fixes). A launcher window isn't planned for now;
+  RecompLauncher support is coming (#20)." Your call whether to close it.
+- **#3** (120 FPS): "Noted. Not started yet." (first reply on the issue)
+- **#2** (ARM64): "A 32-bit ARM build (armhf) and the AYN Thor panel came in from #16 / #18. 64-bit ARM isn't
+  done." Also answer @cerroverb's question about the Ghidra output (yes / no is your call).
+- **#1** (3D / texture packs): "Texture packs work since v0.2.13. Stereoscopic 3D isn't started." (first reply)
+
+## Checks before v0.2.26 (2026-12-01)
+
+- Linux: links; fake USA file -> exit 3 with the FATAL line; 40 s boot with the EUR ROM, 1440 frames, no errors.
+- Android: the APK has every change (tests on the Pixel 6 above).
+- Windows: zip builds (VERSION, recomplauncher.json inside). Not run: Wine here cannot make an OpenGL window
+  ("No matching GL pixel format", software GL too), so the popup / exit 3 / `--rom` are checked by reading the
+  loader only (`_exit` -> `lx__exit`; ALBW.exe passes the child's exit code on).
+
+## RecompLauncher support (issue 20, master, not pushed)
+
+- `packaging/recomplauncher.json` (checked against the launcher's schema): asks for the decrypted EUR .3ds / .cci,
+  starts `ALBW.exe` or the AppImage with `--rom <file>` and `ALBW_DATA_DIR={data}`, backs up the save folder and
+  layout.cfg / input.cfg, opens the save and log folders, explains exit code 3.
+- Shipped at the top of the Windows zip (`windows/build_windows.sh`) and at the AppImage root
+  (`tools/make_appimage.sh`).
+- `ALBW.exe --rom <file>` added (windows/loader.c), as the AppImage already had.
+- AppRun keeps its remembered-ROM file and log under `ALBW_DATA_DIR` when that is set.
+- Not done: settings in the launcher (layout.cfg is `key value`, not INI/TOML/JSON); not tried in the launcher
+  itself (its Developer tab can check a build folder). The release AppImage's file name has the version in it;
+  the launcher is said to match any `.AppImage` entry to the installed file, to check.
+
+## Second screen (issue 23; master, not pushed)
+
+Android: `layout.cfg` `second_screen auto|on|off` (default auto), Esc > Video > Second screen. Java
+(packaging/android/java/.../SecondScreen.java) shows a Presentation with a SurfaceView on a presentation display
+(auto: built in, i.e. maker AYN / model Thor or Display type internal; on: any), the game draws the bottom screen
+into it through an EGL window surface on its own context (native/platform/screen2.c); the window shows the top
+screen alone, the panel's touches are the stylus. Started on the bottom panel: moved to the main display once
+(RestartActivity). The approach follows doctor-utsugi/smz3-universe (no code taken: that repo has no license).
+Tested on the Pixel 6 with Android's simulated display (overlay 1240x1080): bottom screen there, top screen alone
+on the phone; display removed and added while running; Auto ignores the simulated display. Not tested: touch on
+the panel (the simulated display has none), a real Thor. Needed tools/gen_stubs.py to know libandroid / libEGL
+(the first APK stubbed ANativeWindow_fromSurface and stopped).
+
+Issue 24 checked on the phone: a fake USA file gives the plain popup, the app's copy is deleted, the app closes.
+
+## Touch controls setting (issues 25, 23; master, not pushed)
+
+`layout.cfg` `touch_controls on|off|auto` (default on, as before), Esc > Video > Touch controls (Android builds
+only). Auto hides them while a controller is connected (`input_pad_count`) and brings them back when it goes.
+Hidden, the bottom screen still works as the touch screen and Back opens the menu. `ALBW_VPAD=0` still hides them
+always. Tested on the phone: On -> Auto -> Off in the menu, the controls disappear, saved in layout.cfg. Auto with a controller not tried.
+
+## Wrong game file popup (master, not pushed)
+
+`native/sdk/fs.c` `rom_reject`: a game file the port cannot use (USA, Japanese, another game, encrypted, cut off,
+not a 3DS file) now gives a plain popup ("This is the American (USA) version of the game. It won't work. Use the
+European (EUR) version ..."), forgets the file and quits with code 3. No crash box after it (Windows: `_exit`;
+AppRun skips code 3). On Android the app's copied `rom.3ds` is deleted (issue 24). `ALBW_NO_POPUP=1` skips the
+popup (tests). Tested on Linux with fake USA and encrypted files (exit 3, popup waits); Windows loader only
+compiled, not run.
+
+## New issues (pulled in 2026-12-01, v0.2.25)
+
+- **#24 Android crash after import.** `native/platform/android.c` `choose_rom` copies the chosen file to
+  `<data folder>/rom.3ds` once and, on later starts, only checks that this file exists and is over 16 KiB (`file_ok`). If
+  the file is the wrong release, encrypted or not a 3DS image, `fs.c` `ROM_FATAL` stops the game, but `rom_forget` only
+  removes `.config/albw-port/rom_path` (the desktop setting), not the copy. So every start loads the same bad `rom.3ds`
+  and crashes, which fits "the app takes 1.14 GB and does not open anymore". Possible fix: on Android, have `ROM_FATAL`
+  delete the copied `rom.3ds` too (or check the title ID before copying). The data folder is the app's external files
+  folder (`Android/data/io.github.spacestate1.albwnative/files`), where `albw.log` is written, and it is in logcat (tag
+  `albw`). Reporter's ROM not yet known; the commenter's question (European/decrypted?) is the likely cause.
+- **#25 / #23 touch controls.** `native/platform/vpad.c` `vp_enabled` reads only `ALBW_VPAD`. Asked for: a menu toggle,
+  and hiding the pad on its own when a controller is connected (#23, AYN Thor). #23 also asks for a two-screen layout on
+  the Thor (its second panel: PR #18).
+- **#22 ultrawide.** `layout.c` / `platform.c`: `widescreen` is on/off, with a 16:9 top screen (`LAYOUT_WIDE_TOP_W`,
+  `albw_ws_factor`). 21:9 / 32:9 would need a choice of widths and checks for objects culled or drawn off the old edges.
+- **#21** is the USA release: the log ends with the clear "only the European one (CTR-P-BZLP) works" message. Nothing to fix.
+- **#19** cutscene / dialogue slowdown that grows with the resolution scale: probably a full-resolution pass (depth of
+  field, blur or the text-box effects) used only in those scenes. Needs a profile at 5x in a cutscene.
+- **#20** RecompLauncher: a JSON manifest in releases; reviewing what the linked agent file asks for comes before any change.
 
 ## Old save states after an update
 
