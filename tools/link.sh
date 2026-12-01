@@ -230,7 +230,7 @@ if [[ $ARCH == android ]]; then
     # there): pointers into the game's code and data keep their values across runs (save states)
     $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --target=$ANDROID_TRIPLE --sysroot=$NDK_SYSROOT -fuse-ld=lld -shared \
         -Wl,-Bsymbolic -Wl,-soname,libmain.so -Wl,-z,max-page-size=16384 -Wl,--image-base=0x60000000 -Wl,--build-id=sha1 \
-        -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $B/native/hf_thunks.o $SDL -lm -lz -llog -landroid -ldl \
+        -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $B/native/hf_thunks.o $SDL -lm -lz -llog -landroid -lEGL -ldl \
         $(cat $B/hf_wrap.txt) "${NAMES[@]}" -Wl,-Map=$OUT.map
 else
 clang "${MFLAGS[@]}" -no-pie "${LDSAN[@]}" -o $OUT "${NATIVE[@]}" $B/native/stubs.o $B/albw_game.o $SDL -lm -lz -rdynamic "${NAMES[@]}" -Wl,-Map=$OUT.map

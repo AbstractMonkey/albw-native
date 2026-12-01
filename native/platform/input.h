@@ -164,6 +164,7 @@ union SDL_Event;
 int input_init(void);                                   /* after SDL_Init(SDL_INIT_GAMEPAD) */
 void input_shutdown(void);
 void input_handle_event(const union SDL_Event *e);      /* every event plat_poll() receives */
+int input_pad_count(void);                              /* controllers connected now */
 /* Once per frame: fills in->cpad_*, cstick_*, menu, motion, accel, gyro, controllers and
  * returns the 3DS button bits from the keyboard (*kb), controllers (*gp) and the circle-pad
  * direction bits (*cp). Returns 0 when QUIT was pressed. */

@@ -550,6 +550,13 @@ static void in_capture(const char *name, uint32_t id) {
     in_cap_new = 1;
 }
 
+int input_pad_count(void) {
+    pthread_mutex_lock(&in_mu);
+    int n = in_npads;
+    pthread_mutex_unlock(&in_mu);
+    return n;
+}
+
 void input_handle_event(const union SDL_Event *ev) {
     const SDL_Event *e = (const SDL_Event *)ev;
     pthread_mutex_lock(&in_mu);

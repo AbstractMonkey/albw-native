@@ -30,6 +30,10 @@
  *   custom_front bottom       screen drawn last (on top) where custom rectangles overlap
  *   language system           system | en | fr | de | it | es (read at start-up)
  *   widescreen 0              1 = 16:9 top screen: the game draws a wider view (F10)
+ *   touch_controls on         Android on-screen controls: on | off | auto (hidden while a controller is
+ *                             connected). ALBW_VPAD=0 hides them whatever this says. Esc > Video
+ *   second_screen auto        Android: the bottom screen on a second display (the AYN Thor's bottom panel):
+ *                             auto (a built-in second screen only) | on (any presentation display) | off
  *   zoom 100                  how much of the world the top screen shows, percent: 100 (the game's own)
  *                             to 200 (twice as much each way); PageUp / PageDown
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
@@ -44,6 +48,8 @@
 extern "C" {
 #endif
 
+enum { LAYOUT_TOUCH_OFF, LAYOUT_TOUCH_ON, LAYOUT_TOUCH_AUTO };   /* LayoutConfig.touch_controls */
+enum { LAYOUT_S2_OFF, LAYOUT_S2_ON, LAYOUT_S2_AUTO };            /* LayoutConfig.second_screen */
 #define LAYOUT_TOP_W (layout_top_w())   /* 400, or wider in widescreen */
 int layout_top_w(void);
 void layout_set_top_w(int w);
@@ -93,6 +99,8 @@ typedef struct {
     int show_bottom;         /* single_screen: the bottom screen is up (runtime only, not saved) */
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
+    int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
+    int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

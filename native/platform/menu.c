@@ -72,7 +72,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -80,7 +80,12 @@ static int menu_controls_items[2 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_BIND_RESE
 static const char *const menu_controls_notes[] = {"Enter: press the new key / button   - or Delete: clear",
                                                   "Several keys: edit input.cfg (\"A, B\" or \"Ctrl&X\")", NULL};
 static const int menu_file_items[] = {MI_RESUME, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_CONTROLS, MI_RESET, MI_QUIT};
-static const int menu_video_items[] = {MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
+static const int menu_video_items[] = {
+#ifdef ALBW_ANDROID
+    MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
+    MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
+#endif
+    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -227,6 +232,18 @@ static void menu_label(int i, char *buf, size_t n) {
         break;
     }
     case MI_ZOOM: snprintf(buf, n, "Zoom out%*s%3d %%", ZOOM_BAR_AT - 8 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.zoom); break;
+    case MI_TOUCH:
+        snprintf(buf, n, "Touch controls < %s >", g_layout_cfg.touch_controls == LAYOUT_TOUCH_OFF ? "Off"
+                 : g_layout_cfg.touch_controls == LAYOUT_TOUCH_AUTO ? "Auto (off with a controller)" : "On");
+        break;
+#ifdef ALBW_ANDROID
+    case MI_SCREEN2: {
+        int m = g_layout_cfg.second_screen;
+        snprintf(buf, n, "Second screen  < %s >", m == LAYOUT_S2_OFF ? "Off" : m == LAYOUT_S2_ON ? (s2_active() ? "On" : "On (none found)")
+                 : s2_active() ? "Auto (in use)" : "Auto (none found)");
+        break;
+    }
+#endif
     case MI_WIDE: snprintf(buf, n, "Widescreen (F10)  < %s >", g_layout_cfg.widescreen ? "16:9" : "Off (5:3)"); break;
     case MI_PRESET: snprintf(buf, n, "Layout         < %s >", layout_preset_name(g_layout_cfg.preset)); break;
     case MI_SWAP: snprintf(buf, n, "Swap screens   < %s >", g_layout_cfg.swap ? "On" : "Off"); break;
@@ -585,6 +602,14 @@ static void menu_activate(int i, int dir) {
         break;
     case MI_ZOOM:   /* Enter: a step further out, and from the end back to the game's own view */
         menu_zoom_set(dir > 0 && g_layout_cfg.zoom >= LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MIN : g_layout_cfg.zoom + 10 * dir);
+        break;
+    case MI_TOUCH:   /* On -> Auto -> Off (Left: the other way) */
+        g_layout_cfg.touch_controls = (g_layout_cfg.touch_controls + (dir < 0 ? 2 : 1)) % 3;
+        plat_layout_changed();
+        break;
+    case MI_SCREEN2:   /* Auto -> On -> Off (Left: the other way); screen2.c tells Java at the next frame */
+        g_layout_cfg.second_screen = (g_layout_cfg.second_screen + (dir < 0 ? 1 : 2)) % 3;
+        plat_layout_changed();
         break;
     case MI_WIDE: plat_widescreen_set(!g_layout_cfg.widescreen); break;
     case MI_SWAP: g_layout_cfg.swap ^= 1; plat_layout_changed(); break;

@@ -52,6 +52,8 @@ void layout_defaults(LayoutConfig *c) {
     c->render_scale = 1;
     c->zoom = LAYOUT_ZOOM_MIN;
     c->ss_items = 1;
+    c->touch_controls = LAYOUT_TOUCH_ON;
+    c->second_screen = LAYOUT_S2_AUTO;
     c->large_ratio = 2.5f;
     c->keep_aspect = 1;
     c->snap = 1;
@@ -539,6 +541,12 @@ int layout_load(LayoutConfig *c, const char *path) {
         else if (!strcmp(key, "single_screen")) c->single_screen = iv != 0;
         else if (!strcmp(key, "widescreen")) c->widescreen = iv != 0;
         else if (!strcmp(key, "ss_items")) c->ss_items = iv != 0;
+        else if (!strcmp(key, "touch_controls"))
+            c->touch_controls = !strcmp(arg, "off") || !strcmp(arg, "0") ? LAYOUT_TOUCH_OFF
+                              : !strcmp(arg, "auto") ? LAYOUT_TOUCH_AUTO : LAYOUT_TOUCH_ON;
+        else if (!strcmp(key, "second_screen"))
+            c->second_screen = !strcmp(arg, "off") || !strcmp(arg, "0") ? LAYOUT_S2_OFF
+                             : !strcmp(arg, "on") || !strcmp(arg, "1") ? LAYOUT_S2_ON : LAYOUT_S2_AUTO;
         else if (!strcmp(key, "zoom")) c->zoom = iv < LAYOUT_ZOOM_MIN ? LAYOUT_ZOOM_MIN : iv > LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MAX : iv;
         else if (!strcmp(key, "language")) {
             static const char *const k[] = {"system", "en", "fr", "de", "it", "es"};
@@ -570,10 +578,12 @@ int layout_save(const LayoutConfig *c, const char *path) {
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
     fprintf(f, "# ALBW native port: screen layout (shared by the SDL and Qt frontends; see native/platform/layout.h)\n"
                "windows %s\npreset %s\nswap %d\ninteger_scale %d\nlinear_filter %d\nlarge_ratio %s\nkeep_aspect %d\nsnap %d\n"
-               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nlanguage %s\n",
+               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\n",
             c->separate ? "separate" : "joined", layout_preset_key(c->preset), c->swap, c->integer_scale, c->linear_filter, r, c->keep_aspect, c->snap,
             c->render_scale < 1 ? 1 : c->render_scale, c->menu_centered ? "centered" : "bar", c->custom_front ? "bottom" : "top", c->single_screen, c->ss_items, c->widescreen, c->zoom,
-            (const char *const[]){"system", "en", "fr", "de", "it", "es"}[(unsigned)c->language < 6 ? c->language : 0]);
+            (const char *const[]){"system", "en", "fr", "de", "it", "es"}[(unsigned)c->language < 6 ? c->language : 0],
+            (const char *const[]){"off", "on", "auto"}[(unsigned)c->touch_controls < 3 ? c->touch_controls : 1],
+            (const char *const[]){"off", "on", "auto"}[(unsigned)c->second_screen < 3 ? c->second_screen : 2]);
     for (int s = 0; s < 2; s++) {
         char v[4][32];
         layout_fmt_float(v[0], 32, c->custom[s].x);

@@ -5,14 +5,17 @@
  * below. Landscape: both screens in the middle, the controls in the side bars (left: circle pad, L,
  * Select; right: A B X Y, R, Start). Every finger is tracked on its own, so the circle pad can be held
  * while a button or the touch screen is pressed. A finger that lands on the bottom screen is the
- * stylus (SDL's touch-to-mouse emulation is off). ALBW_VPAD=0 hides the controls. */
+ * stylus (SDL's touch-to-mouse emulation is off). layout.cfg touch_controls (Esc > Video > Touch controls:
+ * on / off / auto = hidden while a controller is connected; GitHub issues 23, 25); ALBW_VPAD=0 hides them
+ * always. Hidden, the bottom screen still takes the finger as the stylus and Back opens the menu. */
 
 enum { VP_PAD = 100, VP_STYLUS = 200, VP_MAXF = 10 };
 typedef struct { float x, y, w, h; uint32_t key; const char *label; int round; } VBtn;
 static VBtn vp_btn[12];
 static int vp_nbtn;
 static float vp_px, vp_py, vp_pr;   /* circle pad centre / radius (pixels) */
-static int vp_on = -1, vp_portrait;
+static int vp_portrait;
+static int vp_shown = -1;   /* what the last vpad_layout used (vpad_poll: re-layout when it changes) */
 static int vp_ww, vp_wh;
 static struct { SDL_FingerID id; int what; float x, y; } vp_f[VP_MAXF];
 static int vp_nf;
@@ -20,8 +23,19 @@ static int vp_menu_tap;   /* the MENU button was touched (taken by vpad_menu_tap
 #define VP_MENU_KEY 0u    /* MENU: no game key; opens the port's menu */
 
 static int vp_enabled(void) {
-    if (vp_on < 0) { const char *e = getenv("ALBW_VPAD"); vp_on = !(e && !strcmp(e, "0")); }
-    return vp_on;
+    const char *e = getenv("ALBW_VPAD");
+    if (e && !strcmp(e, "0")) return 0;
+    switch (g_layout_cfg.touch_controls) {
+    case LAYOUT_TOUCH_OFF: return 0;
+    case LAYOUT_TOUCH_AUTO: return input_pad_count() == 0;
+    default: return 1;
+    }
+}
+
+/* once a frame: a controller came or went (auto), or the setting changed: lay the screens out again
+ * (portrait puts the controls under the screens) */
+static void vpad_poll(void) {
+    if (vp_enabled() != vp_shown) plat_layout_update();
 }
 
 static void vp_add(float cx, float cy, float w, float h, uint32_t key, const char *label, int round) {
@@ -42,9 +56,12 @@ static void vpad_layout(int ww, int wh, Layout *l) {
     vp_ww = ww, vp_wh = wh;
     vp_nbtn = 0;
     vp_pr = 0;
-    if (!vp_enabled()) return;
+    int show = vp_enabled();
+    if (show != vp_shown) vp_nf = 0;   /* shown / hidden: fingers on controls that went away */
+    vp_shown = show;
+    if (!show) return;
     vp_portrait = wh > ww;
-    if (vp_portrait) {
+    if (vp_portrait && !s2_active()) {   /* (bottom screen on a second display: the window keeps the top one) */
         LayoutConfig d = g_layout_cfg;
         d.single_screen = 0;
         d.show_bottom = 0;
@@ -176,9 +193,12 @@ static uint32_t vpad_keys(void) {
 static int vpad_stick(int16_t *sx, int16_t *sy) {
     for (int i = 0; i < vp_nf; i++) {
         if (vp_f[i].what != VP_PAD) continue;
-        float dx = (vp_f[i].x - vp_px) / vp_pr, dy = (vp_py - vp_f[i].y) / vp_pr, m = hypotf(dx, dy);
+        /* full deflection at 60 % of the way to the rim, where the knob is drawn at full tilt: a short thumb
+         * movement walks at full speed (the rim needed too much travel, user report) */
+        float r = vp_pr * 0.6f;
+        float dx = (vp_f[i].x - vp_px) / r, dy = (vp_py - vp_f[i].y) / r, m = hypotf(dx, dy);
         if (m > 1) dx /= m, dy /= m;
-        if (m < 0.12f) dx = dy = 0;   /* dead zone */
+        if (m < 0.15f) dx = dy = 0;   /* dead zone (9 % of the radius) */
         *sx = (int16_t)lrintf(dx * 156), *sy = (int16_t)lrintf(dy * 156);
         return 1;
     }
@@ -222,7 +242,7 @@ static void vp_label(float cx, float cy, float size, const char *t, float a) {
 }
 
 static void vpad_draw(void) {
-    if (!vp_enabled() || vp_nbtn == 0) return;
+    if (!vp_shown || vp_nbtn == 0) return;
     menu_gl_init();
     menu_nv = 0;
     uint32_t held = vpad_keys();

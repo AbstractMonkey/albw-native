@@ -225,6 +225,12 @@ static int vpad_stick(int16_t *sx, int16_t *sy);
 static int vpad_touch(int *tx, int *ty);
 static void vpad_draw(void);
 static int vpad_menu_tap(void);
+static void vpad_poll(void);
+/* the bottom screen on a second display (screen2.c, #included after vpad.c) */
+static int s2_active(void);
+static void s2_apply(void);
+static void s2_draw(void);
+static int s2_touch(int *tx, int *ty);
 #endif
 
 /* ------------------------------------------------------------------ leased bottom panel (drmlease.h)
@@ -859,6 +865,7 @@ static void plat_layout_update(void) {
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
     layout_compute(&g_layout_cfg, ww, wh, &g_layout);
 #ifdef ALBW_ANDROID
+    if (s2_active()) layout_compute_single(&g_layout_cfg, SCREEN_TOP, ww, wh, &g_layout);   /* bottom: second display */
     vpad_layout(ww, wh, &g_layout);   /* portrait: screens at the top, controls below */
 #endif
 }
@@ -1711,6 +1718,7 @@ int plat_poll(void) {
     /* QUIT binding (Escape): the Esc menu, not an exit. The MENU binding (controller: Guide, or both
      * sticks clicked; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
 #ifdef ALBW_ANDROID
+    vpad_poll();   /* touch_controls auto: a controller came or went */
     if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
 #endif
     if (quit_ev || in.menu) {
@@ -1767,6 +1775,7 @@ int plat_poll(void) {
     {   /* on-screen controls: buttons, circle pad, and a finger on the bottom screen as the stylus */
         int vx, vy;
         if (vpad_touch(&vx, &vy)) in.touch = 1, in.touch_x = vx, in.touch_y = vy;
+        if (s2_touch(&vx, &vy)) in.touch = 1, in.touch_x = vx, in.touch_y = vy;   /* the second display's panel */
         int16_t px, py;
         if (vpad_stick(&px, &py) && abs(px) + abs(py) >= abs(in.cpad_x) + abs(in.cpad_y)) {
             in.cpad_x = px, in.cpad_y = py;
@@ -1976,6 +1985,7 @@ static void plat_composite(const Layout *l) { plat_composite_to(0, l); }
 #include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
 #ifdef ALBW_ANDROID
 #include "vpad.c"   /* on-screen controls */
+#include "screen2.c"   /* the bottom screen on a second display */
 #endif
 
 /* debug: ALBW_FRAME_MS (kept out of plat_end_frame: its stack frame must stay as in older builds,
@@ -2038,6 +2048,9 @@ void plat_end_frame(void) {
     shot_maybe();
     prof_frame();
     SDL_Window *last;   /* presented after the block below starts: may wait for vsync */
+#ifdef ALBW_ANDROID
+    s2_apply();   /* a second display's Surface came or went */
+#endif
     if (!g_separate) {
         plat_layout_update();
 #ifdef ALBW_DRM_LEASE
@@ -2050,6 +2063,7 @@ void plat_end_frame(void) {
         plat_composite(&g_layout);
 #ifdef ALBW_ANDROID
         vpad_draw();
+        s2_draw();   /* the bottom screen on the second display */
 #endif
 #ifdef ALBW_DRM_LEASE
         if (g_lease) plat_lease_draw();   /* after the top screen: the GPU draws the window first */

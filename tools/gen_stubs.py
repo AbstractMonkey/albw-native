@@ -47,7 +47,7 @@ def _find(name):
 
 
 if os.environ.get("ALBW_ARCH") == "android":
-    SYSTEM_LIBS = [_find(n) for n in ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so")]
+    SYSTEM_LIBS = [_find(n) for n in ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so", "libandroid.so", "libEGL.so")]
 else:
     SYSTEM_LIBS = [_find(n) for n in ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")]  # libz: save states
 
