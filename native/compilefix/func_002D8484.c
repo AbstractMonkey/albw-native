@@ -8,7 +8,9 @@
  *    never handed control back;
  *  - the step is s16 = min(step, distance) (the text scaled by the full step: overshoot);
  *  - "close" is `step > distance` (vcmpe + movgt; NaN = not close), the text tested <=.
- * Confidence: high (instruction-level, this case only; the other cases are the text as converted). */
+ * Confidence: high (instruction-level, this case only; the other cases are the text as converted).
+ * BOOT_LOG 209 (Master Sword: Link slid off the pedestal to the left): cases 2 and 3 lost the copies of
+ * the target point / direction to the stack (x and y in case 2, x in case 3); restored from the ARM. */
 // MAPFIX-INTEGRATED v1
 #include "ghidra_types.h"
 
@@ -452,6 +454,10 @@ LAB_002d89e0:
       fVar12 = DAT_002d8ddc;
       func_0051D2CC(*(int **)(param_1 + 0x3c),*(int *)(param_1 + 0x58),DAT_002d8ddc);
       pfVar17 = *(float **)(param_1 + 0x30);
+      /* lost stores restored (BOOT_LOG 209, EU 002D8AC8..002D8ADC: ldr r2,[r4,#0x94]; ldrd r0,r1,[r4,#0x98];
+         str r2,[sp,#4]; strd r0,r1,[sp,#8]): the target point (this+0x94..+0x9C) copied to sp+4..+0xC */
+      stack0xffffff44 = *(undefined4 *)(param_1 + 0x94);
+      stack0xffffff48 = *(undefined4 *)(param_1 + 0x98);
       local_b4 = *(char **)(param_1 + 0x9c);
       func_00115C70((float *)&local_94,(float *)&stack0xffffff44,pfVar17);
       local_a0 = local_94;
@@ -490,6 +496,8 @@ LAB_002d89e0:
     }
     if (piVar6 != (int *)0x0) {
       func_00115C70((float *)&local_ac,(float *)(piVar6 + 0xf4),*(float **)(param_1 + 0x30));
+      /* lost store restored (BOOT_LOG 209, EU 002D8C34..002D8C40: ldm sp+0x14 -> stm sp+8): x of the direction */
+      stack0xffffff48 = (undefined4)(uintptr_t)local_ac;
       local_b4 = local_a8;
       local_b0 = local_a4;
       iVar8 = func_0068C690((float *)&stack0xffffff48);
