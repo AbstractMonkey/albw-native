@@ -2303,6 +2303,7 @@ void render_draw_indexed(int prim, const void *indices, int index_u16, uint32_t 
 #define POOL_MAX ((1u << 20) - 2)
 #define POOL_GC_HIGH 200000u
 #define POOL_GC_AGE 600u
+#define POOL_GC_EVERY 60u   /* frames between two collections above POOL_GC_HIGH */
 
 typedef struct {
     ROp op;
@@ -2524,7 +2525,13 @@ void render_frame_end(void) {
     }
     spec_prewarm();   /* specialised programs seen in earlier runs (program cache file) */
     tex_prewarm();    /* textures of models just loaded */
-    if (g_live > POOL_GC_HIGH) {
+    /* at most once every POOL_GC_EVERY frames: above the high-water mark the scan of the whole pool and the
+       table rebuild (>200,000 entries) ran at EVERY frame end while a scene kept making new ops faster than
+       they aged out (Lost Woods ghosts' dialogue: ~6 fps for 40 s, BOOT_LOG 208) */
+    static uint32_t gc_last;   /* frame of the last collection (a save state may bring back a later one: reset) */
+    if (gc_last > R.frame) gc_last = 0;
+    if (g_live > POOL_GC_HIGH && (gc_last == 0 || R.frame - gc_last >= POOL_GC_EVERY)) {
+        gc_last = R.frame ? R.frame : 1;
         uint32_t freed = 0;
         for (uint32_t s = 0; s < g_npool; s++) {
             PoolEnt *p = &g_pool[s];
@@ -2543,7 +2550,7 @@ void render_frame_end(void) {
                 freed++;
             }
         }
-        htab_rebuild(g_hcap);
+        if (freed) htab_rebuild(g_hcap);   /* only removals need the rebuild (open addressing) */
         if (g_trace) rlog("op pool: freed %u, %u live", freed, g_live);
     }
     R.st.ops_pooled = g_live;
