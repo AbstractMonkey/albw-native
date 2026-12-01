@@ -1,12 +1,18 @@
 # Where the port stands
 
-Last updated 2026-11-26 (release **v0.2.19**). Details of every fix:
+Last updated 2026-12-01 (release **v0.2.25**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.2.25](https://github.com/spacestate1/albw-native/releases/tag/v0.2.25) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Tower of Hera springs throw Link the way they face; hammer shockwave on impact; Lost Woods ghosts in their ring of eight instead of on one spot; no slowdown (~6 fps) during the ghosts' dialogue (op-pool collector ran every frame); Link stays on the Master Sword pedestal during the cutscene (BOOT_LOG 205-209) |
+| [v0.2.24](https://github.com/spacestate1/albw-native/releases/tag/v0.2.24) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Hookshot crash in the Tower of Hera; Tornado Rod drawn as glowing rings; particle effects keep their tint colour; single-screen item icons: no empty slots, shown right after a state load (BOOT_LOG 201-204) |
+| [v0.2.23](https://github.com/spacestate1/albw-native/releases/tag/v0.2.23) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Crash when knocking down a hammer peg |
+| [v0.2.22](https://github.com/spacestate1/albw-native/releases/tag/v0.2.22) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Single-screen mode: equipped items (X, Y, B) shown on the top screen (Esc > Video > Items shown) |
+| [v0.2.21](https://github.com/spacestate1/albw-native/releases/tag/v0.2.21) | 2026-11-29 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Thrown rocks fly again instead of breaking next to Link |
+| [v0.2.20](https://github.com/spacestate1/albw-native/releases/tag/v0.2.20) | 2026-11-29 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | **First Android APK.** Sword-hit crash; wall Maiamai camera; merged Link at seams and corners; single-screen bottom-screen fixes; program cache on disk; crash reports only to crash.log |
 | [v0.2.19](https://github.com/spacestate1/albw-native/releases/tag/v0.2.19) | 2026-11-26 | Linux AppImage, Windows zip (experimental) | **First Linux AppImage since v0.2.10.** **Single-screen mode:** the item selector takes each page's size as soon as the page appears; the Items page is recognised whatever it holds; the cursor stays on the bell button (BOOT_LOG 191) |
 | [v0.2.18](https://github.com/spacestate1/albw-native/releases/tag/v0.2.18) | 2026-11-26 | Windows zip (experimental) | **Zoom out** the top screen, 100% to 200% (Esc > Video, PageDown / PageUp, Ctrl + wheel). **Windows: the occasional crash at start-up is fixed** (also in earlier versions; verified in the VM). Crashes fixed: a boss room (camera calls) and a heart pickup; two memory errors; float / integer mix-ups in the converted code; a save folder that cannot be used is reported (BOOT_LOG 182-190). Link's walking code and the projection matrix rewritten with named fields. Save states from earlier versions may not load |
 | [v0.2.17](https://github.com/spacestate1/albw-native/releases/tag/v0.2.17) | 2026-11-26 | Windows zip (experimental) | **Windows: a save state loads after restarting the game** (it crashed); portable mode no longer fails with "cannot create the save directory" when started from a prompt at a drive root (both issue 6, verified in the VM). **Enemy and physics fixes**: lost vector and number returns (knockback, damage, velocities, four animation curves; Link could be left at an invalid position). Crashes and a black screen found by testing every room and enemy and by random play (BOOT_LOG 172-179). Esc > Debug: warp to a room, spawn an enemy. AYN Thor bottom panel (pull request #18, Linux ARM) |
@@ -129,7 +135,8 @@ title and intro not looked at yet.
 | 12 | Slot 4 event close-up shows a magnified quarter view | a state right before the close-up |
 | – | The sage's large pink aura (boss cutscene) is faint | – |
 | – | (fixed in master, BOOT_LOG 165) Swamp Palace: fog (mint green) was missing until the first sword swing | – |
-| – | Fire / Tornado Rod cones and rings: drawn since v0.2.14 (mesh arrays bound; Fire Rod and the Yuga intro checked against the old build, Tornado Rod not seen yet); `ALBW_EFT_PRIM_SKIP=1` skips them as before. The Fire Rod ball is still dark olive instead of orange | a Tornado Rod save |
+| – | Fire Rod ball still dark olive instead of orange (Tornado Rod fixed in v0.2.24, BOOT_LOG 202) | a Fire Rod save state |
+| – | **Paused:** merged (painting) camera looks from behind when Link is merged into a Tower of Hera floating block's +x face (user slot 2, 6F; ref. video KEMsMi69IFA ~3:56). Camera yaw ~0xC0000000 where ~0x40000000 is expected. Ruled out: side picker 0034E4B0, 0034DF14's variant arg, f2lz, 0066FA50's unaff regs. Suspects: 0034D780 (merge-enter yaw from the wall normal, `-0x80000000` branch), 0066FA50 ~355-415, 0034F96C. gdb breakpoints change timing after a state load: use an env-gated trace | – |
 | – | Windows: speed on real hardware unknown | a Windows tester |
 | – | Most dungeons after the Eastern Palace untested | play-testing |
 | 14 | Slot 2 Zora's River crash (Shady Guy scene): not reproduced after the x87 fix | a report if it comes back |
@@ -167,11 +174,24 @@ Not bugs, but old save states: states saved by older builds can carry stale data
   `ALBW_ROUTE="at 3300;scene DungeonEast 1 0;wait 300;goto -6 -4.0 0.3;hold CUP 60;wait 10;press A 6"`.
 - **Debug switches added recently:** `ALBW_WALK_TRACE`, `ALBW_CALLX_TRACE`, `ALBW_TEXWORD_TRACE`,
   `ALBW_PASS_TRACE`, `ALBW_SKIP_TEX=<hex>`, `ALBW_SKIP_EFT`, `ALBW_SKIP_DRAW`, `ALBW_H3D_CALL_TRACE`.
-- **Releases:** `tools/make_release_appimage.sh` (podman, Ubuntu 22.04 container) and
-  `windows/build_windows.sh`; tag, then `gh release create`.
+- **Releases:** bump `VERSION`, commit, then one at a time (RAM): `tools/make_release_appimage.sh`
+  (podman, Ubuntu 22.04 container), `ALBW_JOBS=2 windows/build_windows.sh` (-> build/ALBW-windows.zip),
+  `ALBW_JOBS=2 packaging/android/build_apk.sh` (-> build/ALBW-native-armeabi-v7a.apk); copy the zip and
+  APK into `build/release/` with the version in the name; push, tag, `gh release create` with the three files.
+- **`./run.sh` does not relink**: it notes when sources are newer; `./run.sh --link` relinks. Check
+  `pgrep -a albw` before relinking `build/albw` (the user may be playing).
+- **Finding a slowdown:** `ALBW_GFX_TRACE=1` prints every 60 presents (stamp it with wall time);
+  gdb cannot attach here and perf is missing: launch under gdb and SIGINT every few seconds.
+- **Most recent bugs were lost stack stores** (Ghidra dropped a copy to the stack before a call;
+  "Variable defined which should be unmapped"): springs, hammer, ghosts, Master Sword. Compare the
+  function's stores with the EU ARM (capstone) around the call that reads the stack.
+- **Speedrun save sets** (Hyrule, IceThiefDesert, SkullSwampDark, TurtleLCastle) are in
+  `~/.local/share/albw-port/save-sets/` (copied from `fixtures/il_saves`): Esc > File > Save set.
 
 ## Next steps
 
+0. Resume the paused floating-block merge camera (open issues). Proposed: a tool that checks the
+   204 functions Ghidra flagged for lost stack stores against the ARM, instead of waiting for reports.
 1. Get the Windows build run on a real Windows PC; fix what shows up (speed first).
 2. The open issues above, as save states for them arrive.
 3. Finish and verify the Yuga fight's ending and the scenes after it; then the next dungeons.
