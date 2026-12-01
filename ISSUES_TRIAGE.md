@@ -3,7 +3,7 @@
 What each GitHub issue is, what the evidence says, and what was done. Newest work at the top of each entry.
 Updated as issues are worked through. (Status: **fixed in master** = in the repository, not yet in a release.)
 
-Last updated: 2026-12-01 (issues 19-25 pulled in, not yet worked on). Pull requests: #15 merged; #16 first commit (ARM build) merged, Thor panel commits held (GPL-derived code in an MIT part); #17 (specialised fragment programs) merged; #16 closed by its author and resent without GPL code as #18 (AYN Thor bottom panel), merged (excluded from the Windows build). Issue numbers are those of github.com/spacestate1/albw-native.
+Last updated: 2026-12-01 (v0.2.26 released; replies posted to 2, 10, 19-27; 20, 21, 24-27 closed). Pull requests: #15 merged; #16 first commit (ARM build) merged, Thor panel commits held (GPL-derived code in an MIT part); #17 (specialised fragment programs) merged; #16 closed by its author and resent without GPL code as #18 (AYN Thor bottom panel), merged (excluded from the Windows build). Issue numbers are those of github.com/spacestate1/albw-native.
 
 ## Summary
 
@@ -11,12 +11,12 @@ Last updated: 2026-12-01 (issues 19-25 pulled in, not yet worked on). Pull reque
 |---|---|---|---|
 | 27 | Crash after 12 s (Windows, RecompLauncher) | user error | USA release (log: CTR-P-BZLE). Same as 21: the popup in master explains it |
 | 26 | Crash after 2 s (Windows, RecompLauncher) | user error | USA release in `roms\` (log: CTR-P-BZLE). Same as 21 |
-| 25 | Option to remove the touch controls | Android request | **done in master (not pushed)**: Esc > Video > Touch controls: On / Auto / Off |
-| 24 | Android: app crashes after importing the game, never opens again | Android bug | **fixed in master (not pushed)**: a bad file is now explained in a popup and deleted, so the app asks again |
-| 23 | AYN Thor: two-screen layout, auto-hide touch controls | Android request | **done in master (not pushed)**: Esc > Video > Second screen (Auto / On / Off) and Touch controls: Auto. Tested on a Pixel 6 with a simulated second display; not on a real Thor |
+| 25 | Option to remove the touch controls | Android request | **done in v0.2.26**: Esc > Video > Touch controls: On / Auto / Off |
+| 24 | Android: app crashes after importing the game, never opens again | Android bug | **fixed in v0.2.26**: a bad file is now explained in a popup and deleted, so the app asks again |
+| 23 | AYN Thor: two-screen layout, auto-hide touch controls | Android request | **done in v0.2.26**: Esc > Video > Second screen (Auto / On / Off) and Touch controls: Auto. Tested on a Pixel 6 with a simulated second display; not on a real Thor |
 | 22 | 21:9 / 32:9 support | request | open: widescreen is 16:9 only (`widescreen` 0/1) |
-| 21 | Crash 3 s after start (Windows, RecompLauncher) | user error | USA release. Master (not pushed) now says so in a popup instead of a crash box |
-| 20 | RecompLauncher support (`recomplauncher.json`) | request | **done in master (not pushed)**: `packaging/recomplauncher.json`, shipped in the zip and AppImage |
+| 21 | Crash 3 s after start (Windows, RecompLauncher) | user error | USA release. v0.2.26 says so in a popup instead of a crash box |
+| 20 | RecompLauncher support (`recomplauncher.json`) | request | **done in v0.2.26**: `packaging/recomplauncher.json`, shipped in the zip and AppImage |
 | 19 | Low FPS in cutscenes / NPC dialogue at 3x+ scale | performance | open: v0.2.19 faster overall; not looked into |
 | 14 | No way to choose the game language | feature | closed 2026-11-26 (in v0.2.15 and later: Esc > File > Language, `language` line in layout.cfg, follows the computer's language) |
 | 13 | Game won't start (two reports: crash, freeze) | Windows hang / crash | closed by the reporter 2026-11-26 (their copy of the game); the freeze fix is in v0.2.15 |
