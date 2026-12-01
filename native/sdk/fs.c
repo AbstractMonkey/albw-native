@@ -60,6 +60,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <SDL3/SDL.h>
 #include "../runtime/runtime.h"
 #include "../include/gptr.h"
 
@@ -179,7 +180,53 @@ static void rom_forget(const char *path) {
         if (remove(f) == 0) fprintf(stderr, "fs: that file was the remembered one: forgotten, the next start asks again\n");
     }
 }
-#define ROM_FATAL(path, ...) do { rom_forget(path); runtime_fatal(__VA_ARGS__); } while (0)
+/* A game file the port cannot use: say so in plain words in a popup (the player may have no terminal or log
+ * open), forget it so the next start asks again, and quit with ALBW_EXIT_BAD_ROM. Not runtime_fatal: that aborts,
+ * and the Windows loader / AppImage would then add a "the game stopped, here is the log" box on top. _exit skips
+ * that box on Windows (lx__exit); AppRun skips it for this code; launchers map the code to their own message
+ * (recomplauncher.json exit_codes). On Android the file is the app's own copy (android.c choose_rom): delete it,
+ * or every start loads it again and stops (GitHub issue 24). */
+#define ALBW_EXIT_BAD_ROM 3
+enum { ROM_WHY_OPEN, ROM_WHY_NOT3DS, ROM_WHY_OTHER_GAME, ROM_WHY_USA, ROM_WHY_JPN, ROM_WHY_ENCRYPTED, ROM_WHY_CUT };
+__attribute__((noreturn, format(printf, 3, 4))) static void rom_reject(const char *path, int why, const char *fmt, ...) {
+    va_list ap;
+    fputs("FATAL: ", stderr);
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    rom_forget(path);
+    static const char *const what[] = {
+        [ROM_WHY_OPEN] = "The game file could not be opened.",
+        [ROM_WHY_NOT3DS] = "This file is not a 3DS game file. It won't work.",
+        [ROM_WHY_OTHER_GAME] = "This is a different game, not A Link Between Worlds.",
+        [ROM_WHY_USA] = "This is the American (USA) version of the game. It won't work.",
+        [ROM_WHY_JPN] = "This is the Japanese version of the game. It won't work.",
+        [ROM_WHY_ENCRYPTED] = "This game file is still encrypted. It won't work.",
+        [ROM_WHY_CUT] = "This game file is incomplete (cut off). It won't work.",
+    };
+    char msg[1024];
+    snprintf(msg, sizeof msg,
+             "%s\n\nUse the European (EUR) version of A Link Between Worlds, decrypted, as a .3ds or .cci file.\n\n"
+#ifdef ALBW_ANDROID
+             "Start the app again to choose another file.\n\n"
+#else
+             "Start the game again to choose another file. (If this file is in the game's roms folder, replace it "
+             "there.)\n\n"
+#endif
+             "File: %s",
+             what[why], path);
+    fflush(NULL);
+    if (!getenv("ALBW_NO_POPUP"))
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "A Link Between Worlds: wrong game file", msg, NULL);
+#ifdef ALBW_ANDROID
+    const char *base = strrchr(path, '/');
+    if (base && !strcmp(base, "/rom.3ds") && remove(path) == 0) fprintf(stderr, "fs: the copied file %s is deleted\n", path);
+#endif
+    fflush(NULL);
+    _exit(ALBW_EXIT_BAD_ROM);
+}
+#define ROM_FATAL(path, why, ...) rom_reject(path, why, __VA_ARGS__)
 
 /* debug: ALBW_SELFTEST_PREAD=1: four threads read blocks of the ROM at once through one descriptor and compare them
  * with what a single reader got (the Windows loader's pread moved the shared file position: wrong data). */
@@ -234,11 +281,11 @@ static void rom_open_locked(void) {
     }
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        ROM_FATAL(path, "fs: cannot open the ROM '%s' (%s); set ALBW_ROM to your decrypted .3ds/.cxi",
+        ROM_FATAL(path, ROM_WHY_OPEN, "fs: cannot open the ROM '%s' (%s); set ALBW_ROM to your decrypted .3ds/.cxi",
                       path, strerror(errno));
     uint8_t h[0x200];
     if (read_exact(fd, h, sizeof h, 0) != 0)
-        ROM_FATAL(path, "fs: ROM '%s' is too small", path);
+        ROM_FATAL(path, ROM_WHY_NOT3DS, "fs: ROM '%s' is too small", path);
 
     uint64_t ncch;
     if (!memcmp(h + 0x100, "NCSD", 4)) {
@@ -246,18 +293,18 @@ static void rom_open_locked(void) {
     } else if (!memcmp(h + 0x100, "NCCH", 4)) {
         ncch = 0;                                  /* bare .cxi */
     } else {
-        ROM_FATAL(path, "fs: '%s' is neither an NCSD (.3ds) nor an NCCH (.cxi) image", path);
+        ROM_FATAL(path, ROM_WHY_NOT3DS, "fs: '%s' is neither an NCSD (.3ds) nor an NCCH (.cxi) image", path);
     }
     uint8_t n[0x200];
     if (read_exact(fd, n, sizeof n, ncch) != 0 || memcmp(n + 0x100, "NCCH", 4) != 0)
-        ROM_FATAL(path, "fs: ROM '%s': no NCCH header at 0x%llx", path, (unsigned long long)ncch);
+        ROM_FATAL(path, ROM_WHY_NOT3DS, "fs: ROM '%s': no NCCH header at 0x%llx", path, (unsigned long long)ncch);
 
     /* product code (NCCH +0x150): the game code is built from the European release (CTR-P-BZLP) */
     if (!memcmp(n + 0x150, "CTR-", 4)) {
         if (memcmp(n + 0x150, "CTR-P-BZL", 9))
-            ROM_FATAL(path, "fs: '%s' is another game (%.10s): the European A Link Between Worlds (CTR-P-BZLP) is needed", path, (const char *)n + 0x150);
+            ROM_FATAL(path, ROM_WHY_OTHER_GAME, "fs: '%s' is another game (%.10s): the European A Link Between Worlds (CTR-P-BZLP) is needed", path, (const char *)n + 0x150);
         if (n[0x159] == 'E' || n[0x159] == 'J')
-            ROM_FATAL(path, "fs: '%s' is the %s release (%.10s): only the European one (CTR-P-BZLP) works", path,
+            ROM_FATAL(path, n[0x159] == 'E' ? ROM_WHY_USA : ROM_WHY_JPN, "fs: '%s' is the %s release (%.10s): only the European one (CTR-P-BZLP) works", path,
                       n[0x159] == 'E' ? "American" : "Japanese", (const char *)n + 0x150);
     }
 
@@ -267,13 +314,13 @@ static void rom_open_locked(void) {
     uint64_t romfs = ncch + (uint64_t)rd32(n + 0x1B0) * 0x200;
     uint64_t romfs_size = (uint64_t)rd32(n + 0x1B4) * 0x200;
     if (romfs_size == 0)
-        ROM_FATAL(path, "fs: ROM '%s' has no RomFS", path);
+        ROM_FATAL(path, ROM_WHY_NOT3DS, "fs: ROM '%s' has no RomFS", path);
     uint8_t iv[0x60];
     /* Some decryption tools leave the NCCH NoCrypto flag (0x18F bit 2) clear, so plaintext is
      * detected from the IVFC magic instead. */
     if (read_exact(fd, iv, sizeof iv, romfs) != 0 || memcmp(iv, "IVFC", 4) != 0 ||
         rd32(iv + 4) != 0x10000)
-        ROM_FATAL(path, "fs: ROM '%s': no plaintext RomFS IVFC header at 0x%llx (encrypted dump?)",
+        ROM_FATAL(path, ROM_WHY_ENCRYPTED, "fs: ROM '%s': no plaintext RomFS IVFC header at 0x%llx (encrypted dump?)",
                       path, (unsigned long long)romfs);
     /* IVFC: master hash size at 0x08; level 3 = {u64 logical off, u64 size, u32 log2 block}
      * at 0x3C/0x44/0x4C.  Level 3 data follows the 0x60-byte header and the master hash,
@@ -282,21 +329,21 @@ static void rom_open_locked(void) {
     uint64_t l3_size = rd64(iv + 0x44);
     uint32_t l3_log2 = rd32(iv + 0x4C);
     if (l3_log2 < 4 || l3_log2 > 24)
-        ROM_FATAL(path, "fs: ROM '%s': bad IVFC level-3 block size 2^%u", path, l3_log2);
+        ROM_FATAL(path, ROM_WHY_ENCRYPTED, "fs: ROM '%s': bad IVFC level-3 block size 2^%u", path, l3_log2);
     uint64_t blk = (uint64_t)1 << l3_log2;
     uint64_t l3 = (0x60 + (uint64_t)master + blk - 1) & ~(blk - 1);
     if (l3 + l3_size > romfs_size)
-        ROM_FATAL(path, "fs: ROM '%s': RomFS level 3 exceeds the RomFS", path);
+        ROM_FATAL(path, ROM_WHY_CUT, "fs: ROM '%s': RomFS level 3 exceeds the RomFS", path);
     rom.romfs_l3_off = romfs + l3;
     rom.romfs_l3_size = l3_size;
 
     uint8_t l3h[4];
     if (read_exact(fd, l3h, 4, rom.romfs_l3_off) != 0 || rd32(l3h) != 0x28)
-        ROM_FATAL(path, "fs: ROM '%s': RomFS level-3 header not found at 0x%llx", path,
+        ROM_FATAL(path, ROM_WHY_ENCRYPTED, "fs: ROM '%s': RomFS level-3 header not found at 0x%llx", path,
                       (unsigned long long)rom.romfs_l3_off);
     uint8_t last;   /* a cut-off dump passes the header checks and fails much later, in the middle of a load */
     if (l3_size && read_exact(fd, &last, 1, rom.romfs_l3_off + l3_size - 1) != 0)
-        ROM_FATAL(path, "fs: ROM '%s' is cut off: its data should reach %llu MB (an incomplete dump or copy)", path,
+        ROM_FATAL(path, ROM_WHY_CUT, "fs: ROM '%s' is cut off: its data should reach %llu MB (an incomplete dump or copy)", path,
                   (unsigned long long)((rom.romfs_l3_off + l3_size) >> 20));
     rom.fd = fd;
     rom.ready = 1;

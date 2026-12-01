@@ -1438,13 +1438,21 @@ static void pick_rom(void) {
 }
 
 /* --software-gl: use the bundled software renderer; --console: show the log in a console window
-   (for a shortcut: ALBW.exe --software-gl). Removed from the arguments the game sees. */
+   (for a shortcut: ALBW.exe --software-gl); --rom <file> / --rom=<file>: the game file to use this time (as
+   the AppImage's --rom; RecompLauncher passes the player's copy so). Removed from the arguments the game sees. */
 static int take_options(int argc, char **argv) {
     int out = 1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--software-gl")) _putenv("ALBW_SOFTWARE_GL=1");
         else if (!strcmp(argv[i], "--system-gl")) _putenv("ALBW_SOFTWARE_GL=0");
         else if (!strcmp(argv[i], "--console")) _putenv("ALBW_CONSOLE=1");
+        else if (!strcmp(argv[i], "--rom") || !strncmp(argv[i], "--rom=", 6)) {
+            const char *v = argv[i][5] == '=' ? argv[i] + 6 : (i + 1 < argc ? argv[++i] : "");
+            static char env[MAX_PATH * 2 + 16];
+            snprintf(env, sizeof env, "ALBW_ROM=%s", v);
+            slashes(env);
+            _putenv(env);
+        }
         else argv[out++] = argv[i];
     }
     argv[out] = NULL;

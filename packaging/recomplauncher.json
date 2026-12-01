@@ -1,0 +1,41 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "A Link Between Worlds (native port)",
+  "repo": "spacestate1/albw-native",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your copy of The Legend of Zelda: A Link Between Worlds for 3DS: the European (EUR) release, decrypted, as a .3ds or .cci file. The American and Japanese releases don't work.",
+      "formats": [{ "type": "file", "extensions": ["3ds", "cci"] }]
+    }
+  ],
+  "start": {
+    "program": ["ALBW.exe", "ALBW-native-x86_64.AppImage"],
+    "args": ["--rom", "{input:game}"],
+    "env": { "ALBW_DATA_DIR": "{data}" }
+  },
+  "folders": {
+    "saves": [{ "path": "{data}/share/albw-port/save" }],
+    "logs": [
+      { "path": "{install}", "if": "{install}/ALBW.exe" },
+      { "path": "{data}/state/albw-port" }
+    ]
+  },
+  "saves": [
+    "{data}/share/albw-port/save",
+    "{data}/config/albw-port/layout.cfg",
+    "{data}/config/albw-port/input.cfg"
+  ],
+  "exit_codes": {
+    "3": "The game file you picked won't work. Use the European (EUR) version of A Link Between Worlds, decrypted (.3ds or .cci), and pick it again on the game's page."
+  },
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your game saves.", "open": "saves" },
+    { "id": "logs", "label": "Log", "help": "The game's log. Attach it when you report a problem.", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "opengl": "3.3" } },
+    "linux": { "glibc": "2.35", "graphics": { "opengl": "3.3" } }
+  }
+}

@@ -122,6 +122,7 @@ echo "== $nfb fallback libraries (used only where the system lacks them)"
 
 cp packaging/appimage/AppRun $APPDIR/AppRun
 [[ -f VERSION ]] && cp VERSION $APPDIR/VERSION
+cp packaging/recomplauncher.json $APPDIR/recomplauncher.json   # RecompLauncher reads it at the AppDir root (issue 20)
 chmod +x $APPDIR/AppRun
 cp packaging/appimage/albw-port.desktop $APPDIR/albw-port.desktop
 cp packaging/appimage/albw-port.svg $APPDIR/albw-port.svg

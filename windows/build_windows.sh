@@ -87,6 +87,7 @@ if [[ -f $MESA/x86/opengl32.dll ]]; then
 fi
 cp windows/HOW_TO_PLAY.txt "$OUT/HOW TO PLAY.txt"
 [[ -f VERSION ]] && cp VERSION "$OUT/VERSION"
+cp packaging/recomplauncher.json "$OUT/recomplauncher.json"   # RecompLauncher: at the top of the zip (issue 20)
 mkdir -p "$OUT/roms"
 printf "Put your decrypted .3ds file (European release) in this folder, then double-click ALBW.exe.\r\n" > "$OUT/roms/PUT YOUR 3DS FILE HERE.txt"
 rm -f build/ALBW-windows.zip

@@ -7,6 +7,9 @@
 # The ROM path is remembered in ~/.config/albw-port/rom_path (the same file build.sh writes).
 HERE="$(dirname "$(readlink -f "$0")")"
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
+# ALBW_DATA_DIR (portable mode, a launcher such as RecompLauncher): the game puts config / state under it
+# (runtime/entry.c albw_portable_dirs), so the remembered ROM path and the log go there too
+[[ -n ${ALBW_DATA_DIR:-} ]] && CFG="$ALBW_DATA_DIR/config/albw-port"
 
 msg() {   # terminal, else a desktop dialog
     if [[ -t 2 ]]; then printf '%s\n' "$*" >&2
@@ -135,6 +138,7 @@ fi
 # a window exists, show the end of the log and put it on the clipboard where a tool for that exists.
 if [[ ! -t 2 ]]; then
     LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
+    [[ -n ${ALBW_DATA_DIR:-} ]] && LOGDIR="$ALBW_DATA_DIR/state/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
         { echo "== ALBW native ${ALBW_VERSION:-(unknown version)} $(date) game mode=$GAMESCOPE steam container=$PV LD_LIBRARY_PATH=$LD_LIBRARY_PATH SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} borrowed:${BORROWED:- none}"
@@ -142,7 +146,8 @@ if [[ ! -t 2 ]]; then
           echo "   system 32-bit libX11: $(lib32_has libX11.so.6 && echo yes || echo no)  fallback dir: $(ls "${FBDIR:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"; } > "$ALBW_LOG_FILE"
         "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}" >> "$ALBW_LOG_FILE" 2>&1
         rc=$?
-        if [[ $rc != 0 && $GAMESCOPE == 0 ]]; then
+        # 3: a game file the game cannot use; the game has already said so in its own popup (sdk/fs.c rom_reject)
+        if [[ $rc != 0 && $rc != 3 && $GAMESCOPE == 0 ]]; then
             tail -c 60000 "$ALBW_LOG_FILE" > "$LOGDIR/report.txt"
             if   command -v wl-copy >/dev/null && [[ -n ${WAYLAND_DISPLAY:-} ]]; then wl-copy < "$LOGDIR/report.txt"
             elif command -v xclip   >/dev/null && [[ -n ${DISPLAY:-} ]]; then xclip -selection clipboard < "$LOGDIR/report.txt"
