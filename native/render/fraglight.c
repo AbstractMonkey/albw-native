@@ -137,7 +137,7 @@ const char RENDER_FS_FRAGLIGHT[] =
 
 #define GL_RG32F_ 0x8230
 #define GL_RG_ 0x8227
-static void (*pUniform4iv)(GLint, GLsizei, const GLint *);
+static void (GLPCS *pUniform4iv)(GLint, GLsizei, const GLint *);
 
 /* ================================================================== LUT registry (load time) */
 
@@ -378,7 +378,7 @@ void fraglight_exec(const ROp *op) {
 /* ================================================================== uniforms */
 
 void fraglight_locations(unsigned prog, FLLoc *loc) {
-    if (!pUniform4iv) pUniform4iv = (void (*)(GLint, GLsizei, const GLint *))SDL_GL_GetProcAddress("glUniform4iv");
+    if (!pUniform4iv) pUniform4iv = (void (GLPCS *)(GLint, GLsizei, const GLint *))SDL_GL_GetProcAddress("glUniform4iv");
     loc->cfg = glGetUniformLocation(prog, "fl_cfg");
     loc->in0 = glGetUniformLocation(prog, "fl_in");
     loc->scale = glGetUniformLocation(prog, "fl_scale");
@@ -467,15 +467,16 @@ void fraglight_upload(FLLoc *loc, int unit) {
     const FLEnv *e = &S.env;
     GLint cfg[4], in[8];
     int n = fraglight_config(cfg, in);
-    pUniform4iv(loc->cfg, 1, cfg);
+    if (loc->cfg >= 0) pUniform4iv(loc->cfg, 1, cfg);
     float sc[8] = {0};
     for (int i = 0; i < FLI_COUNT; i++) sc[i] = scale_of(S.in.scale[i]);
-    pUniform4iv(loc->in0, 2, in);
-    glUniform4fv(loc->scale, 2, sc);
+    if (loc->in0 >= 0) pUniform4iv(loc->in0, 2, in);
+    if (loc->scale >= 0) glUniform4fv(loc->scale, 2, sc);
     float amb[4] = {e->ambient[0] / 255.f, e->ambient[1] / 255.f, e->ambient[2] / 255.f, 0};
-    glUniform4fv(loc->amb, 1, amb);
+    if (loc->amb >= 0) glUniform4fv(loc->amb, 1, amb);
+    if (n <= 0 || loc->light < 0) return;
     float l[56 * 4];
-    memset(l, 0, sizeof l);
+    memset(l, 0, (size_t)n * 28 * sizeof(float));
     for (int k = 0; k < n; k++) {
         int id = e->perm[k] & 7;
         const LightState *s = &S.light[id];
@@ -496,5 +497,5 @@ void fraglight_upload(FLLoc *loc, int unit) {
         v[25] = s->da_bias;
         v[26] = (float)id;
     }
-    glUniform4fv(loc->light, 56, l);
+    glUniform4fv(loc->light, n * 7, l);
 }

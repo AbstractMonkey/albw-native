@@ -48,6 +48,7 @@ typedef struct {
 } AuxBus;
 
 static pthread_mutex_t g_mu;
+static int g_mu_depth;
 static pthread_mutex_t g_aux_mu;   /* held while user aux callbacks run */
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static Voice g_v[AUD_VOICES];
@@ -93,8 +94,8 @@ static void once_init(void) {
 }
 
 void aud_init(void) { pthread_once(&g_once, once_init); }
-void aud_lock(void) { aud_init(); pthread_mutex_lock(&g_mu); }
-void aud_unlock(void) { pthread_mutex_unlock(&g_mu); }
+void aud_lock(void) { aud_init(); pthread_mutex_lock(&g_mu); g_mu_depth++; }
+void aud_unlock(void) { g_mu_depth--; pthread_mutex_unlock(&g_mu); }
 
 void aud_set_status_callback(AudStatusFn fn) {
     aud_lock();
@@ -361,7 +362,7 @@ void aud_set_aux_fx(int bus, int slot, const AudFxConfig *cfg) {
     aud_fx_destroy(old);
 }
 
-uint64_t aud_frame_count(void) { return g_frames; }
+uint64_t aud_frame_count(void) { return __atomic_load_n(&g_frames, __ATOMIC_RELAXED); }
 
 /* ------------------------------------------------------------------ mixing */
 static inline float interp(const Voice *v, float f) {
@@ -494,13 +495,15 @@ void aud_mix_frame(float *out) {
         if (g_aux[b].fn) {
             /* user callback: run without the engine lock (game code may call the API or take
              * its own locks); the aux lock keeps it registered until it returns */
-            int depth = 0;
-            while (pthread_mutex_unlock(&g_mu) == 0) depth++;   /* fully release (recursive) */
+            int depth = g_mu_depth;
+            g_mu_depth = 0;
+            for (int k = 0; k < depth; k++) pthread_mutex_unlock(&g_mu);
             pthread_mutex_lock(&g_aux_mu);
             AudAuxFn fn = g_aux[b].fn;
             if (fn) fn(b, ch, AUD_FRAME, g_aux[b].user, g_aux[b].user2);
             pthread_mutex_unlock(&g_aux_mu);
-            while (depth-- > 0) pthread_mutex_lock(&g_mu);
+            for (int k = 0; k < depth; k++) pthread_mutex_lock(&g_mu);
+            g_mu_depth = depth;
         }
         float r = g_aux[b].ret;
         if (diag) {
@@ -538,6 +541,6 @@ void aud_mix_frame(float *out) {
         out[2 * i] = l > 1.0f ? 1.0f : (l < -1.0f ? -1.0f : l);
         out[2 * i + 1] = r > 1.0f ? 1.0f : (r < -1.0f ? -1.0f : r);
     }
-    g_frames++;
+    __atomic_fetch_add(&g_frames, 1, __ATOMIC_RELAXED);
     aud_unlock();
 }

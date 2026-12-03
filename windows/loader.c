@@ -669,14 +669,13 @@ static FILE *lx_fmemopen(void *buf, size_t size, const char *mode) {
     rewind(f);
     return f;
 }
-static FILE *g_qsort_dummy;
-static void *g_qsort_cmp;
-static int qsort_cmp(const void *a, const void *b) { return (int)call_elf2(g_qsort_cmp, (uintptr_t)a, (uintptr_t)b); }
+static DWORD g_qsort_tls = TLS_OUT_OF_INDEXES;
+static int qsort_cmp(const void *a, const void *b) { return (int)call_elf2(TlsGetValue(g_qsort_tls), (uintptr_t)a, (uintptr_t)b); }
 static void lx_qsort(void *base, size_t n, size_t sz, void *cmp) {
-    void *old = g_qsort_cmp;
-    g_qsort_cmp = cmp;
+    void *old = TlsGetValue(g_qsort_tls);
+    TlsSetValue(g_qsort_tls, cmp);
     qsort(base, n, sz, qsort_cmp);
-    g_qsort_cmp = old;
+    TlsSetValue(g_qsort_tls, old);
 }
 
 /* --- files (Linux flag values) --- */
@@ -1027,7 +1026,7 @@ static uintptr_t run_on_stack(void *fn, void *arg, uint8_t *lo, uint8_t *hi) {
     return r;
 }
 
-typedef struct { void *fn, *arg; uint8_t *stack; size_t size; uintptr_t ret; HANDLE h; DWORD id; int detached; } LxThread;
+typedef struct { void *fn, *arg; uint8_t *stack; size_t size; uintptr_t ret; HANDLE h; DWORD id; int detached, done; } LxThread;
 static LxThread *g_threads[512];
 static SRWLOCK g_threads_lock = SRWLOCK_INIT;
 static LxThread *thread_find(DWORD id) {
@@ -1037,14 +1036,47 @@ static LxThread *thread_find(DWORD id) {
     ReleaseSRWLockShared(&g_threads_lock);
     return t;
 }
+static int thread_reclaim(LxThread *t, uintptr_t *ret_out) {
+    int found = 0;
+    AcquireSRWLockExclusive(&g_threads_lock);
+    for (int i = 0; i < 512; i++) {
+        if (g_threads[i] == t) { g_threads[i] = NULL; found = 1; break; }
+    }
+    ReleaseSRWLockExclusive(&g_threads_lock);
+    if (!found) return 0;
+    if (ret_out) *ret_out = t->ret;
+    HANDLE h = t->h;
+    free(t);
+    if (h) CloseHandle(h);
+    return 1;
+}
+static void thread_on_exit(LxThread *t) {
+    if (!t) return;
+    int detach_reap = 0;
+    AcquireSRWLockExclusive(&g_threads_lock);
+    t->done = 1;
+    if (t->detached) {
+        for (int i = 0; i < 512; i++) {
+            if (g_threads[i] == t) { g_threads[i] = NULL; detach_reap = 1; break; }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_threads_lock);
+    if (detach_reap) {
+        HANDLE h = t->h;
+        free(t);
+        if (h) CloseHandle(h);
+    }
+}
 static DWORD WINAPI thread_main(void *p) {
     LxThread *t = p;
     if (t->stack) t->ret = run_on_stack(t->fn, t->arg, t->stack, t->stack + t->size);
     else t->ret = call_elf1(t->fn, (uintptr_t)t->arg);
+    thread_on_exit(t);
     return 0;
 }
 static int lx_pthread_create(uint32_t *out, const LxAttr *attr, void *fn, void *arg) {
     LxThread *t = calloc(1, sizeof *t);
+    if (!t) return 11;
     t->fn = fn;
     t->arg = arg;
     if (attr) { t->stack = attr->stack; t->size = attr->stacksize; t->detached = attr->detach; }
@@ -1052,9 +1084,16 @@ static int lx_pthread_create(uint32_t *out, const LxAttr *attr, void *fn, void *
     SIZE_T host = t->stack ? 256 << 10 : (attr && attr->stacksize ? attr->stacksize : 8 << 20);
     t->h = CreateThread(NULL, host, thread_main, t, CREATE_SUSPENDED | STACK_SIZE_PARAM_IS_A_RESERVATION, &t->id);
     if (!t->h) { free(t); return 11; }
+    int slot = -1;
     AcquireSRWLockExclusive(&g_threads_lock);
-    for (int i = 0; i < 512; i++) if (!g_threads[i]) { g_threads[i] = t; break; }
+    for (int i = 0; i < 512; i++) if (!g_threads[i]) { g_threads[i] = t; slot = i; break; }
     ReleaseSRWLockExclusive(&g_threads_lock);
+    if (slot < 0) {
+        TerminateThread(t->h, 0);
+        CloseHandle(t->h);
+        free(t);
+        return 11;
+    }
     *out = t->id;
     ResumeThread(t->h);
     return 0;
@@ -1063,20 +1102,48 @@ static int lx_pthread_join(uint32_t id, void **ret) {
     LxThread *t = thread_find(id);
     if (!t) return 3;
     WaitForSingleObject(t->h, INFINITE);
-    if (ret) *ret = (void *)t->ret;
+    uintptr_t r = 0;
+    if (!thread_reclaim(t, &r)) return 3;
+    if (ret) *ret = (void *)r;
     return 0;
 }
 static int lx_pthread_tryjoin_np(uint32_t id, void **ret) {
     LxThread *t = thread_find(id);
     if (!t) return 3;
     if (WaitForSingleObject(t->h, 0) != WAIT_OBJECT_0) return LX_EBUSY;
-    if (ret) *ret = (void *)t->ret;
+    uintptr_t r = 0;
+    if (!thread_reclaim(t, &r)) return 3;
+    if (ret) *ret = (void *)r;
+    return 0;
+}
+static int lx_pthread_detach(uint32_t id) {
+    LxThread *t = NULL;
+    int reap_now = 0;
+    AcquireSRWLockExclusive(&g_threads_lock);
+    for (int i = 0; i < 512; i++) {
+        if (g_threads[i] && g_threads[i]->id == id) {
+            t = g_threads[i];
+            t->detached = 1;
+            if (t->done) { g_threads[i] = NULL; reap_now = 1; }
+            break;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_threads_lock);
+    if (!t) return 3;
+    if (reap_now) {
+        HANDLE h = t->h;
+        free(t);
+        if (h) CloseHandle(h);
+    }
     return 0;
 }
 static uint32_t lx_pthread_self(void) { return GetCurrentThreadId(); }
 static void lx_pthread_exit(void *r) {
     LxThread *t = thread_find(GetCurrentThreadId());
-    if (t) t->ret = (uintptr_t)r;
+    if (t) {
+        t->ret = (uintptr_t)r;
+        thread_on_exit(t);
+    }
     ExitThread(0);
 }
 /* Key destructors: glibc runs them when a thread ends; the game relies on that (its thread key's destructor gives the
@@ -1108,10 +1175,18 @@ static int lx_key_create(uint32_t *k, void *dtor) {
 static void *lx_getspecific(uint32_t k) { return FlsGetValue(k); }
 static int lx_setspecific(uint32_t k, const void *v) { return FlsSetValue(k, (void *)v) ? 0 : LX_EINVAL; }
 static int lx_once(volatile LONG *o, void *fn) {
-    if (*o == 2) return 0;
-    if (InterlockedCompareExchange(o, 1, 0) == 0) { call_elf(fn, 0, NULL); *o = 2; return 0; }
-    while (*o != 2) SwitchToThread();
-    return 0;
+    if (InterlockedCompareExchange(o, 0, 0) == 2) return 0;
+    if (InterlockedCompareExchange(o, 1, 0) == 0) {
+        call_elf(fn, 0, NULL);
+        InterlockedExchange(o, 2);
+        WakeByAddressAll((PVOID)o);
+        return 0;
+    }
+    for (;;) {
+        LONG state = InterlockedCompareExchange(o, 0, 0);
+        if (state == 2) return 0;
+        WaitOnAddress((volatile void *)o, &state, sizeof state, INFINITE);
+    }
 }
 static int lx_sched_yield(void) { SwitchToThread(); return 0; }
 
@@ -1230,6 +1305,7 @@ static const Imp g_imports[] = {
     I("pthread_mutexattr_init", lx_mutexattr_init), I("pthread_mutexattr_destroy", lx_zero), I("pthread_mutexattr_settype", lx_mutexattr_settype),
     I("pthread_mutex_init", lx_mutex_init), I("pthread_mutex_lock", lx_mutex_lock), I("pthread_mutex_unlock", lx_mutex_unlock), I("pthread_mutex_trylock", lx_mutex_trylock),
     I("pthread_create", lx_pthread_create), I("pthread_join", lx_pthread_join), I("pthread_tryjoin_np", lx_pthread_tryjoin_np),
+    I("pthread_detach", lx_pthread_detach),
     I("pthread_self", lx_pthread_self), I("pthread_exit", lx_pthread_exit), I("pthread_setname_np", lx_zero),
     I("pthread_key_create", lx_key_create), I("pthread_getspecific", lx_getspecific), I("pthread_setspecific", lx_setspecific),
     I("pthread_once", lx_once), I("sched_yield", lx_sched_yield),
@@ -1568,7 +1644,9 @@ int main(int argc, char **argv) {
     for (int c = -128; c < 256; c++) g_tolower_tab[c + 128] = (c >= 'A' && c <= 'Z') ? c + 32 : c;
     g_gl_tls_ret = TlsAlloc();
     g_gl_tls_esp = TlsAlloc();
+    g_qsort_tls = TlsAlloc();
     if (g_gl_tls_ret >= 64 || g_gl_tls_esp >= 64) fatal("no TLS slots for the OpenGL thunks");
+    if (g_qsort_tls == TLS_OUT_OF_INDEXES) fatal("no TLS slot for qsort");
 
     fprintf(stderr, "albw: log started (%s)\n", g_log_path[0] ? g_log_path : "console");
     fprintf(stderr, "albw: memory ranges: %s\n", g_launched ? "reserved by the launcher before any DLL loaded" : "reserved in this process (launcher unavailable)");
