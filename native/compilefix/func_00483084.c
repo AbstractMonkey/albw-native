@@ -4,6 +4,10 @@
  *  - arr[i]._O_S_ -> typed byte access at (char *)&arr[i] + O [1]
  *  - implicit float<->int conversions (Ghidra COPY between a float and an int-typed variable or
  *    pool word, e.g. `fVar = _DAT_xxx;`, `puVar[3] = fVar;`) made bit copies [1]
+ *  - restored missing `this` argument (`&local_84`) on `FixedSafeString<32>::assureTerminationImpl_`
+ *    (00691BD0, EU 004834D0 `add r0, sp, #36` before 004834F0 `blx r1`) when appending `"_QUICK"` to
+ *    `"SE_S_RUPEE_UP"`, which otherwise read the stale buffer pointer from the preceding copy and
+ *    crashed at Rupee Rush payout (BOOT_LOG 91 lost-this class).
  * Confidence: high for the fixes (each class checked against the EU disassembly on sample sites);
  * the function body otherwise has the fidelity of the Ghidra output (bare `return;` exits of
  * functions retyped non-void return 0, as the converter does). */
@@ -310,7 +314,8 @@ LAB_00483494:
       if (*(char *)(param_1 + 0xdc) != '\0') {
         local_8c = (uint *)&DAT_004835e0;
         local_90 = iVar15;
-        (**(code **)(local_84 + 8))();
+        /* EU 004834D0..004834F0: `add r0, sp, #36` passes &local_84 as `this` to assureTerminationImpl_ (00691BD0). */
+        (**(code **)(local_84 + 8))(&local_84);
         iVar15 = 0;
         do {
           if (*(char *)((int)local_80 + iVar15) == '\0') {
