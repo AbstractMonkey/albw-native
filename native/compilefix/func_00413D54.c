@@ -3,7 +3,13 @@
  * 0041297C stays empty (+4 = 0) when the archive block is not a loaded archive; the original
  * relies on it always being loaded and 0056C5EC then reads address 0xC. In the port the block is
  * not loaded at Game Over -> Quit game -> title (sound 0x10000A0 from 001DFB30): crash. Until the
- * sound data loading is fixed, such a start is skipped (logged once). */
+ * sound data loading is fixed, such a start is skipped (logged once).
+ * Second case (GitHub #34, Windows 11, EU ROM: Hyrule Castle, Impa leaving after the intro): the
+ * archive is loaded but the sound index is past its info table, so 0056A2BC returns 0 and
+ * 0056C5EC -> 0056A2F0 reads 0 + 0x14. The ARM checks nothing there either (EU 0056C5C4: bl
+ * 0056A294, bl 0056A2C8 on its result), so the index / archive pair is wrong upstream, as in the
+ * first case. sound_entry_ok() checks the exact two lookups 0056C5EC makes; a failing start is
+ * skipped (that one sound is silent) and logged (first 8). Also used by 00411E2C. */
 #include <stdio.h>
 #include "ghidra_types.h"
 
@@ -13,6 +19,22 @@ extern int func_00569AB8(int param_1,uint param_2,undefined4 *param_3);
 extern int func_0056C424(int *param_1,uint param_2);
 extern int func_0056C5EC(int param_1,uint *param_2,uint param_3,uint param_4);
 extern int func_0056C9A4(int *param_1,uint param_2);
+extern int func_0056A2BC(int param_1,uint param_2);   /* info table entry `index` (tag 0x4900) or 0 */
+extern int func_0056A2F0(int param_1,uint param_2);   /* its sub-entry, or 0 */
+
+/* the two lookups 0056C5EC makes on `reader` (0041297C's result) for sound `index`, sub-entry
+ * `sub`: 0 when either fails, where the ARM code would read through a null pointer */
+int albw_sound_entry_ok(const int *reader, uint index, uint sub, const char *who) {
+    int info = reader[1] ? func_0056A2BC(reader[1], index) : 0;
+    if (info && func_0056A2F0(info, sub)) return 1;
+    static int logged;
+    if (logged < 8) {
+        logged++;
+        fprintf(stderr, "snd: %s: sound %#x skipped: %s (port guard, BOOT_LOG 159e / 212)\n", who, index,
+                !reader[1] ? "archive not loaded" : !info ? "index not in the archive's info table" : "no entry");
+    }
+    return 0;
+}
 
 // USA 00413D54 <- EU 00413D34 (Ghidra, non-matching)
 
@@ -34,11 +56,8 @@ int func_00413D54(int *param_1,uint param_2,int param_3,int *param_4)
   #define aiStack_28 ((int *)(albw_frame + 0x28))
   #define aiStack_18 ((int *)(albw_frame + 0x38))
   func_0041297C(aiStack_18,param_1);
-  if (aiStack_18[1] == 0) {   /* port guard: archive not loaded (see header) */
-    static int warned;
-    if (!warned) { warned = 1; fprintf(stderr, "snd: start of sound %#x skipped: archive block %p not loaded\n", param_2, (void *)param_1); }
+  if (!albw_sound_entry_ok(aiStack_18, param_2, 0, "00413D54"))   /* port guard: see header */
     return 0;
-  }
   local_48 = 0;
   local_47 = 0;
   local_46 = 0;

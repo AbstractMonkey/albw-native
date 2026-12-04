@@ -7,6 +7,7 @@
 extern int func_004115AC(int *param_1,uint param_2,uint param_3,int *param_4,uint param_5,uint param_6);
 extern int func_0041297C(int *param_1,int *param_2);
 extern int func_0056C5EC(int param_1,uint *param_2,uint param_3,uint param_4);
+extern int albw_sound_entry_ok(const int *reader, uint index, uint sub, const char *who); /* func_00413D54.c */
 
 // USA 00411E2C <- EU 00411E0C (Ghidra, non-matching)
 
@@ -22,6 +23,8 @@ undefined4 func_00411E2C(int *param_1,int *param_2,uint param_3,int *param_4)
   #define aiStack_18 ((int *)(albw_frame + 0x18))
   if (param_2 != (int *)0x0) {
     func_0041297C(aiStack_18,param_2);
+    /* port guard (GitHub #34, BOOT_LOG 212): 0056C5EC would read through a null info entry */
+    if (!albw_sound_entry_ok(aiStack_18, param_3, 0, "00411E2C")) return 0;
     for (int k = 8; k <= 12; k++) albw_frame[k] = 0;   /* ARM: strb 0 to sp+8..sp+0xC (result flags) */
     iVar1 = func_0056C5EC((int)aiStack_18,(uint *)&stack0xffffffd0,param_3,0);
     uVar2 = 0;
