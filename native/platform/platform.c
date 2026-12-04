@@ -56,15 +56,15 @@ int gl_load(void *(*get_proc)(const char *)) {
 }
 
 /* KHR_debug (core in 4.3, extension on most 3.3 drivers): optional, never required */
-typedef void (*GLDebugProc)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *, const void *);
-static void debug_cb(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei len, const GLchar *msg,
+typedef void (GLPCS *GLDebugProc)(GLenum, GLenum, GLuint, GLenum, GLsizei, const GLchar *, const void *);
+static void GLPCS debug_cb(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei len, const GLchar *msg,
                      const void *user) {
     if (severity == 0x826B) return;  /* GL_DEBUG_SEVERITY_NOTIFICATION */
     fprintf(stderr, "GL debug [type %#x sev %#x]: %s\n", type, severity, msg);
 }
 
 void gl_enable_debug(void *(*get_proc)(const char *)) {
-    void (*cb)(GLDebugProc, const void *) = (void (*)(GLDebugProc, const void *))get_proc("glDebugMessageCallback");
+    void (GLPCS *cb)(GLDebugProc, const void *) = (void (GLPCS *)(GLDebugProc, const void *))get_proc("glDebugMessageCallback");
     if (!cb) {
         fprintf(stderr, "GL: KHR_debug not available, ALBW_GL_DEBUG ignored\n");
         return;
@@ -180,6 +180,7 @@ static int g_title_dirty;   /* " - 59.9 fps" while Debug > Show FPS is on, + a s
 typedef struct { GLuint fbo, color, depth; int w, h; } Target;
 static Target screens[2];
 static GLuint blit_prog, blit_vao;
+static GLint blit_rect_loc = -1;
 static const char *BLIT_VS =
     "#version 330 core\n"
     "uniform vec4 rect; out vec2 uv;\n"
@@ -276,7 +277,7 @@ static int plat_lease_import(int i) {
     drmlease_buffer(i, &fd, &pitch, &w, &h);
     lease_panel_w = w, lease_panel_h = h;
     PFNEGLCREATEIMAGEKHRPROC create_image = (PFNEGLCREATEIMAGEKHRPROC)SDL_EGL_GetProcAddress("eglCreateImageKHR");
-    void (*target_texture)(GLenum, void *) = (void (*)(GLenum, void *))SDL_GL_GetProcAddress("glEGLImageTargetTexture2DOES");
+    void (GLPCS *target_texture)(GLenum, void *) = (void (GLPCS *)(GLenum, void *))SDL_GL_GetProcAddress("glEGLImageTargetTexture2DOES");
     if (!create_image || !target_texture) return 0;
     const EGLint attrs[] = {EGL_WIDTH, w, EGL_HEIGHT, h, EGL_LINUX_DRM_FOURCC_EXT, 0x34325258 /* XRGB8888 */,
                             EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
@@ -564,6 +565,7 @@ sdl_ok:
     target_init(&screens[SCREEN_TOP], TOP_W * cfg.render_scale, SCREEN_H * cfg.render_scale);
     target_init(&screens[SCREEN_BOTTOM], BOTTOM_W * cfg.render_scale, SCREEN_H * cfg.render_scale);
     blit_prog = gl_program(BLIT_VS, BLIT_FS);
+    blit_rect_loc = glGetUniformLocation(blit_prog, "rect");
     glGenVertexArrays(1, &blit_vao);
     /* separate: the bottom screen's window (shares ctx); sets the swap intervals in both modes */
     plat_set_windows(g_separate, 0);
@@ -2035,7 +2037,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(blit_prog);
     glBindVertexArray(blit_vao);
-    GLint loc = glGetUniformLocation(blit_prog, "rect");
+    GLint loc = blit_rect_loc;
     GLint filter = g_layout_cfg.linear_filter ? GL_LINEAR : GL_NEAREST;
     for (int k = 0; k < 2; k++) {
         int i = l->order[k];

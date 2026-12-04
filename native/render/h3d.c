@@ -463,12 +463,12 @@ size_t h3d_ss_state(void *buf, size_t n, int restore) {
 #define GL_BYTE_ 0x1400
 #define GL_SHORT_ 0x1402
 static void (GLPCS *pVertexAttrib4f)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat);
-static void (*pDisableVertexAttribArray)(GLuint);
+static void (GLPCS *pDisableVertexAttribArray)(GLuint);
 
 static int gl_ok(void) {
     if (pVertexAttrib4f) return 1;
     pVertexAttrib4f = (void (GLPCS *)(GLuint, GLfloat, GLfloat, GLfloat, GLfloat))SDL_GL_GetProcAddress("glVertexAttrib4f");
-    pDisableVertexAttribArray = (void (*)(GLuint))SDL_GL_GetProcAddress("glDisableVertexAttribArray");
+    pDisableVertexAttribArray = (void (GLPCS *)(GLuint))SDL_GL_GetProcAddress("glDisableVertexAttribArray");
     return pVertexAttrib4f && pDisableVertexAttribArray;
 }
 
@@ -969,8 +969,8 @@ static void draw(const ROp *op) {
             int wv = 0;
             render_current_program(&wv);
             if (wv == dv) {
-                static void (*dfn)(GLenum);
-                if (!dfn) dfn = (void (*)(GLenum))SDL_GL_GetProcAddress("glDepthFunc");
+                static void (GLPCS *dfn)(GLenum);
+                if (!dfn) dfn = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glDepthFunc");
                 dfn(df); render_frag_dirty();
             }
         }
@@ -984,21 +984,21 @@ static void draw(const ROp *op) {
         if (wv == nod && getenv("ALBW_H3D_NOSTENCIL")) glDisable(0x0B90 /* GL_STENCIL_TEST */);
         if (wv == nod && getenv("ALBW_H3D_NOLOGIC")) glDisable(0x0BF2);
         if (wv == nod && getenv("ALBW_H3D_FULLMASK")) {
-            static void (*cm)(GLboolean, GLboolean, GLboolean, GLboolean);
-            if (!cm) cm = (void (*)(GLboolean, GLboolean, GLboolean, GLboolean))SDL_GL_GetProcAddress("glColorMask");
+            static void (GLPCS *cm)(GLboolean, GLboolean, GLboolean, GLboolean);
+            if (!cm) cm = (void (GLPCS *)(GLboolean, GLboolean, GLboolean, GLboolean))SDL_GL_GetProcAddress("glColorMask");
             if (cm) cm(1, 1, 1, 1);
         }
     }
     if (white && white_now) { /* debug: geometry coverage only (logic op SET, no depth test / culling) */
-        static void (*logic)(GLenum);
-        if (!logic) logic = (void (*)(GLenum))SDL_GL_GetProcAddress("glLogicOp");
+        static void (GLPCS *logic)(GLenum);
+        if (!logic) logic = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glLogicOp");
         glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
         glEnable(0x0BF2 /* GL_COLOR_LOGIC_OP */); if (logic) logic(getenv("ALBW_H3D_LOGICCOPY") ? 0x1503 /* GL_COPY */ : 0x150F /* GL_SET */);
     }
     static int qvar = -2;
     static unsigned qn;
     static GLuint qid;
-    static void (*pGenQ)(GLsizei, GLuint *), (*pBeginQ)(GLenum, GLuint), (*pEndQ)(GLenum), (*pGetQ)(GLuint, GLenum, GLuint *);
+    static void (GLPCS *pGenQ)(GLsizei, GLuint *), (GLPCS *pBeginQ)(GLenum, GLuint), (GLPCS *pEndQ)(GLenum), (GLPCS *pGetQ)(GLuint, GLenum, GLuint *);
     int qon = 0;
     const uint8_t *q_before = NULL;
     if (qvar == -2) { const char *e = getenv("ALBW_H3D_QUERY"); qvar = e ? atoi(e) : -1; }
@@ -1007,16 +1007,16 @@ static void draw(const ROp *op) {
         render_current_program(&wv);
         if (wv == qvar) {
             if (!pGenQ) {
-                pGenQ = (void (*)(GLsizei, GLuint *))SDL_GL_GetProcAddress("glGenQueries");
-                pBeginQ = (void (*)(GLenum, GLuint))SDL_GL_GetProcAddress("glBeginQuery");
-                pEndQ = (void (*)(GLenum))SDL_GL_GetProcAddress("glEndQuery");
-                pGetQ = (void (*)(GLuint, GLenum, GLuint *))SDL_GL_GetProcAddress("glGetQueryObjectuiv");
+                pGenQ = (void (GLPCS *)(GLsizei, GLuint *))SDL_GL_GetProcAddress("glGenQueries");
+                pBeginQ = (void (GLPCS *)(GLenum, GLuint))SDL_GL_GetProcAddress("glBeginQuery");
+                pEndQ = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glEndQuery");
+                pGetQ = (void (GLPCS *)(GLuint, GLenum, GLuint *))SDL_GL_GetProcAddress("glGetQueryObjectuiv");
                 pGenQ(1, &qid);
             }
             pBeginQ(0x8914 /* GL_SAMPLES_PASSED */, qid);
             qon = 1;
-            static void (*rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
-            if (!rp) rp = (void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
+            static void (GLPCS *rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+            if (!rp) rp = (void (GLPCS *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
             static uint8_t before[240 * 400 * 4];
             rp(0, 0, 240, 400, 0x1908, 0x1401, before);
             q_before = before;
@@ -1036,8 +1036,8 @@ static void draw(const ROp *op) {
                 ff->stencil_test, ff->cull, ff->blend_enable, ff->logic_enable, ff->color_mask);
         (void)cc;
         {
-            static void (*rpd)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
-            if (!rpd) rpd = (void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
+            static void (GLPCS *rpd)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+            if (!rpd) rpd = (void (GLPCS *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
             float dz[5];
             static const int px[5][2] = {{120, 200}, {60, 100}, {180, 300}, {60, 300}, {180, 100}};
             for (int k = 0; k < 5; k++) rpd(px[k][0], px[k][1], 1, 1, 0x1902 /* DEPTH_COMPONENT */, 0x1406, &dz[k]);
@@ -1045,8 +1045,8 @@ static void draw(const ROp *op) {
         }
         if (q_before) {
             const uint8_t *before = q_before;
-            static void (*rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
-            if (!rp) rp = (void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
+            static void (GLPCS *rp)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+            if (!rp) rp = (void (GLPCS *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
             static uint8_t after[240 * 400 * 4];
             rp(0, 0, 240, 400, 0x1908, 0x1401, after);
             unsigned ch = 0, fx = 0, fy = 0;
@@ -1054,8 +1054,8 @@ static void draw(const ROp *op) {
                 if (memcmp(before + 4 * i, after + 4 * i, 4)) { if (!ch) { fx = i % 240; fy = i / 240; } ch++; }
             float fd = -1;
             if (ch) {
-                static void (*rpd2)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
-                if (!rpd2) rpd2 = (void (*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
+                static void (GLPCS *rpd2)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *);
+                if (!rpd2) rpd2 = (void (GLPCS *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *))SDL_GL_GetProcAddress("glReadPixels");
                 rpd2((GLint)fx, (GLint)fy, 1, 1, 0x1902, 0x1406, &fd);
             }
             fprintf(stderr, "h3d-query:   depth-at-first %.6f\n", fd);
@@ -1064,8 +1064,8 @@ static void draw(const ROp *op) {
                     after[4 * (fy * 240 + fx)], after[4 * (fy * 240 + fx) + 1], after[4 * (fy * 240 + fx) + 2], after[4 * (fy * 240 + fx) + 3]);
         }
         {
-            static void (*gb)(GLenum, GLboolean *), (*gi)(GLenum, GLint *);
-            if (!gb) { gb = (void (*)(GLenum, GLboolean *))SDL_GL_GetProcAddress("glGetBooleanv"); gi = (void (*)(GLenum, GLint *))SDL_GL_GetProcAddress("glGetIntegerv"); }
+            static void (GLPCS *gb)(GLenum, GLboolean *), (GLPCS *gi)(GLenum, GLint *);
+            if (!gb) { gb = (void (GLPCS *)(GLenum, GLboolean *))SDL_GL_GetProcAddress("glGetBooleanv"); gi = (void (GLPCS *)(GLenum, GLint *))SDL_GL_GetProcAddress("glGetIntegerv"); }
             GLboolean m[4] = {0}; GLint fbo = 0, bl = 0, bs = 0, bd = 0, lo = 0, dt = 0, st = 0, prog = 0, db = 0;
             gb(0x0C23 /* COLOR_WRITEMASK */, m); gi(0x8CA6 /* DRAW_FRAMEBUFFER_BINDING */, &fbo);
             gi(0x0BE2, &bl); gi(0x80C9 /* BLEND_SRC_RGB */, &bs); gi(0x80C8 /* BLEND_DST_RGB */, &bd); gi(0x0BF2, &lo);
@@ -1173,12 +1173,13 @@ static int ext_call(uintptr_t addr, uint32_t size) {
         return 0;
     }
     int n = b->n;
-    ROp *ops = n ? xrealloc(NULL, sizeof *ops * (size_t)n) : NULL; /* the table may change while running */
+    ROp stack_ops[64];
+    ROp *ops = n <= 64 ? stack_ops : xrealloc(NULL, sizeof *ops * (size_t)n); /* the table may change while running */
     if (n) memcpy(ops, b->ops, sizeof *ops * (size_t)n);
     pthread_mutex_unlock(&g_mx);
     g_st.blob_calls++;
     for (int i = 0; i < n; i++) render_exec_op(&ops[i]);
-    free(ops);
+    if (ops != stack_ops) free(ops);
     (void)size;
     return 1;
 }

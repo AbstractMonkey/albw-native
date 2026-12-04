@@ -803,6 +803,19 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
     while (i + 1 < words) {
         uint32_t p0 = w[i], h = w[i + 1];
         if (h == RENDER_MARK) {
+            /* Flush raw PICA state written before this native marker (e.g. 003EF0F8's c85..c92
+             * eye/proj/view uniforms, pass-0 fog, and 003CBA0C's stencil state before 003CC230's
+             * ROP_CALL in 002E39E8) so it executes in hardware order before the marker. Keep
+             * vertex-layout flags (0x200..0x226) deferred until the draw kick so an interleaved
+             * marker (e.g. ROP_BLEND) never splits a partial vertex layout. */
+            int saved_vtx_done = d->vtx_done;
+            uint8_t saved_vtx_w[0x27];
+            memcpy(saved_vtx_w, &d->written[0x200], sizeof saved_vtx_w);
+            d->vtx_done = 1;
+            dec_finish(d);
+            d->vtx_done = saved_vtx_done;
+            memset(d->written, 0, sizeof d->written);
+            memcpy(&d->written[0x200], saved_vtx_w, sizeof saved_vtx_w);
             live_take(d, &out, &n, &cap);
             if (n == cap) { cap = cap ? cap * 2 : 64; out = realloc(out, (size_t)cap * sizeof *out); if (!out) abort(); }
             out[n].marker = 1;

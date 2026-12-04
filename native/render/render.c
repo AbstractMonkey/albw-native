@@ -218,6 +218,11 @@ typedef struct {
 static UniShadow *g_ush;   /* RPROG_COUNT + RENDER_PROG_VARIANTS entries, allocated on first use */
 static float g_cur_fy = 1.0f;
 static GLuint g_glprog_bound;   /* the program bound by the renderer (0 = unknown; use_program) */   /* stretch of the viewport last applied (apply_frag) */
+/* Outside R (not serialized in save states): O(1) index for R.tex and per-TexEnt LOD-bias cache */
+static uint32_t *g_tex_ht;
+static size_t g_tex_ht_cap, g_tex_ht_ntex;
+static float *g_tex_lodbias;
+static size_t g_tex_lodbias_cap;
 float albw_ws_factor(void) { return (float)g_ws_rows / 400.0f; }
 
 typedef struct { GLuint fbo; Surface *c, *d; } FboEnt;
@@ -775,8 +780,8 @@ static const char *SCAN_FS =
     "  o = vec4(texture(img, t).rgb, 1.0); }\n";
 
 static void (GLPCS *rgl_depth_rangef)(GLfloat, GLfloat);
-static void *(*rgl_map_range)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
-static GLboolean (*rgl_unmap)(GLenum);
+static void *(GLPCS *rgl_map_range)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+static GLboolean (GLPCS *rgl_unmap)(GLenum);
 static void GLPCS depth_range_es(double n, double f) { rgl_depth_rangef((GLfloat)n, (GLfloat)f); }
 static int rgl_es_optional(const char *name) {
     return !strcmp(name, "glLogicOp") || !strcmp(name, "glBindFragDataLocation") || !strcmp(name, "glDepthRange");
@@ -802,8 +807,8 @@ int render_ready(void) {
     RGL_FUNCS(RGL_LOAD)
 #undef RGL_LOAD
     if (g_gl_es) {
-        rgl_map_range = (void *(*)(GLenum, GLintptr, GLsizeiptr, GLbitfield))SDL_GL_GetProcAddress("glMapBufferRange");
-        rgl_unmap = (GLboolean (*)(GLenum))SDL_GL_GetProcAddress("glUnmapBuffer");
+        rgl_map_range = (void *(GLPCS *)(GLenum, GLintptr, GLsizeiptr, GLbitfield))SDL_GL_GetProcAddress("glMapBufferRange");
+        rgl_unmap = (GLboolean (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glUnmapBuffer");
         if (!rgl_unmap) rgl_map_range = NULL;
         rgl_depth_rangef = (void (GLPCS *)(GLfloat, GLfloat))SDL_GL_GetProcAddress("glDepthRangef");
         if (!rgl_depth_rangef) { rlog("GL: missing glDepthRangef"); missing++; }
@@ -1146,7 +1151,9 @@ int render_transfer(const void *src, int sw, int sh, int sfmt, void *dst, int dw
          * the bottom screen's map in the buffer and it was copied to the top screen ("the items
          * menu keeps coming up"). Copies to other surfaces (captures used later in the frame) keep
          * it. ALBW_KEEP_AFTER_SCANOUT=1 turns this off. */
-        if (d && s->fbo && !getenv("ALBW_KEEP_AFTER_SCANOUT")) {
+        static int keep_scanout = -1;
+        if (keep_scanout < 0) keep_scanout = getenv("ALBW_KEEP_AFTER_SCANOUT") != NULL;
+        if (d && s->fbo && !keep_scanout) {
             static const float black[4] = {0, 0, 0, 0};
             glBindFramebuffer(GL_FRAMEBUFFER, s->fbo);
             glEnable(GL_SCISSOR_TEST);
@@ -1198,8 +1205,6 @@ int render_scanout(int screen, const void *mem) {
     Display *d = display_at((uintptr_t)mem);
     int ok = 0;
     if (d && d->valid && d->img) {
-        GLint fbo = 0;
-        glGetIntegerv(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */, &fbo);
         int sw, sh;
         plat_screen_size(screen, &sw, &sh);
         glViewport(0, 0, sw, sh);
@@ -1331,8 +1336,8 @@ static void tex_upload(TexEnt *t) {
             int n = 0;
             while (n < t->levels && (t->w >> n) >= 8 && (t->h >> n) >= 8) n++;
             if (n < 1) n = 1;
-            static void (*genmip)(GLenum);
-            if (!genmip) genmip = (void (*)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
+            static void (GLPCS *genmip)(GLenum);
+            if (!genmip) genmip = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
             if (genmip && n > 1) genmip(GL_TEXTURE_2D);
             glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
             glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, n - 1);
@@ -1407,8 +1412,8 @@ static void tex_upload(TexEnt *t) {
         static int gm = -1;
         if (gm < 0) gm = getenv("ALBW_TEX_GENMIP") != NULL;
         if (gm && levels > 1) {
-            static void (*genmip)(GLenum);
-            if (!genmip) genmip = (void (*)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
+            static void (GLPCS *genmip)(GLenum);
+            if (!genmip) genmip = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
             if (genmip) genmip(target);
         }
     }
@@ -1416,17 +1421,58 @@ static void tex_upload(TexEnt *t) {
     R.st.tex_uploads++;
 }
 
+static uint64_t tex_key_hash(uintptr_t addr, int w, int h, int fmt, bool cube, const uintptr_t *faces) {
+    uint64_t k = 1469598103934665603ull ^ (uint64_t)addr;
+    k = (k ^ (uint32_t)w) * 1099511628211ull;
+    k = (k ^ (uint32_t)h) * 1099511628211ull;
+    k = (k ^ (uint32_t)fmt) * 1099511628211ull;
+    k = (k ^ (uint32_t)cube) * 1099511628211ull;
+    if (cube)
+        for (int f = 0; f < 6; f++) k = (k ^ (uint64_t)faces[f]) * 1099511628211ull;
+    return k;
+}
+
+static void tex_lodbias_ensure(size_t n) {
+    if (n <= g_tex_lodbias_cap) return;
+    size_t nc = g_tex_lodbias_cap ? g_tex_lodbias_cap : 64;
+    while (nc < n) nc *= 2;
+    g_tex_lodbias = xrealloc(g_tex_lodbias, nc * sizeof *g_tex_lodbias);
+    for (size_t i = g_tex_lodbias_cap; i < nc; i++) g_tex_lodbias[i] = -1e9f;
+    g_tex_lodbias_cap = nc;
+}
+
+static void tex_ht_rebuild(void) {
+    size_t cap = g_tex_ht_cap ? g_tex_ht_cap : 64;
+    while (cap < R.ntex * 2 + 16) cap *= 2;
+    free(g_tex_ht);
+    g_tex_ht = calloc(cap, sizeof *g_tex_ht);
+    if (!g_tex_ht) abort();
+    g_tex_ht_cap = cap;
+    for (size_t i = 0; i < R.ntex; i++) {
+        const TexEnt *t = &R.tex[i];
+        uint64_t k = tex_key_hash(t->addr, t->w, t->h, t->fmt, t->cube, t->faces);
+        size_t slot = (size_t)k & (cap - 1);
+        while (g_tex_ht[slot]) slot = (slot + 1) & (cap - 1);
+        g_tex_ht[slot] = (uint32_t)(i + 1);
+    }
+    g_tex_ht_ntex = R.ntex;
+}
+
 static TexEnt *tex_lookup(const RTexUnit *u) {
     bool cube = u->type == 1 || u->type == 4;
     int levels = (u->min == 0 || u->min == 3) ? 1 : u->max_level + 1;
     if (levels < 1) levels = 1;
-    for (size_t i = 0; i < R.ntex; i++) {
-        TexEnt *t = &R.tex[i];
+    if (!g_tex_ht || g_tex_ht_ntex != R.ntex || (R.ntex + 1) * 2 > g_tex_ht_cap) tex_ht_rebuild();
+    size_t mask = g_tex_ht_cap - 1;
+    size_t slot = (size_t)tex_key_hash(u->addr, u->w, u->h, u->fmt, cube, u->cube) & mask;
+    while (g_tex_ht[slot]) {
+        TexEnt *t = &R.tex[g_tex_ht[slot] - 1];
         if (t->addr == u->addr && t->w == u->w && t->h == u->h && t->fmt == u->fmt && t->cube == cube &&
             (!cube || !memcmp(t->faces, u->cube, sizeof t->faces))) {
             if (t->levels < levels) { t->levels = levels; t->dirty = true; }
             return t;
         }
+        slot = (slot + 1) & mask;
     }
     {   /* debug: ALBW_TEX_TRACE=1: every texture's first use with its sampler request */
         static int tt = -1;
@@ -1436,7 +1482,8 @@ static TexEnt *tex_lookup(const RTexUnit *u) {
                      levels, (double)u->lod_bias, u->wrap_s, u->wrap_t);
     }
     VEC_PUSH(R.tex, R.ntex, R.captex);
-    TexEnt *t = &R.tex[R.ntex++];
+    size_t idx = R.ntex++;
+    TexEnt *t = &R.tex[idx];
     memset(t, 0, sizeof *t);
     t->addr = u->addr; t->w = u->w; t->h = u->h; t->fmt = u->fmt; t->cube = cube; t->levels = levels;
     memcpy(t->faces, u->cube, sizeof t->faces);
@@ -1444,6 +1491,10 @@ static TexEnt *tex_lookup(const RTexUnit *u) {
     t->p_maxl = t->p_minl = -1;
     glGenTextures(1, &t->tex);
     t->dirty = true;
+    tex_lodbias_ensure(R.ntex);
+    g_tex_lodbias[idx] = -1e9f;
+    g_tex_ht[slot] = (uint32_t)(idx + 1);
+    g_tex_ht_ntex = R.ntex;
     return t;
 }
 
@@ -1451,7 +1502,7 @@ static const GLenum WRAP[4] = {GL_CLAMP_TO_EDGE, GL_CLAMP_TO_BORDER, GL_REPEAT, 
 static const GLenum MINF[6] = {GL_NEAREST, GL_NEAREST_MIPMAP_NEAREST, GL_NEAREST_MIPMAP_LINEAR, GL_LINEAR,
                                GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR_MIPMAP_LINEAR};
 
-static void sampler_params(GLenum target, const RTexUnit *u, int *ws, int *wt, int *mi, int *ma, int levels) {
+static void sampler_params(GLenum target, const RTexUnit *u, int *ws, int *wt, int *mi, int *ma, float *last_lb, int levels) {
     int s = u->wrap_s & 3, t = u->wrap_t & 3, m = u->min < 6 ? u->min : 3, g = u->mag & 1;
     { /* experiment: ALBW_TEX_FORCE_LINEAR=1 samples every texture bilinear (+ linear mips) */
         static int fl = -1;
@@ -1468,7 +1519,13 @@ static void sampler_params(GLenum target, const RTexUnit *u, int *ws, int *wt, i
     {   /* experiment: ALBW_TEX_LODBIAS=<f> added to every texture's LOD bias */
         static float xb = -1e9f;
         if (xb == -1e9f) { const char *e = getenv("ALBW_TEX_LODBIAS"); xb = e ? (float)atof(e) : 0.0f; }
-        if (!g_gl_es) rglTexParameterf(target, GL_TEXTURE_LOD_BIAS, u->lod_bias + xb);  /* ES: no LOD bias parameter */
+        if (!g_gl_es) {
+            float lb = u->lod_bias + xb;
+            if (!last_lb || *last_lb != lb) {
+                rglTexParameterf(target, GL_TEXTURE_LOD_BIAS, lb);  /* ES: no LOD bias parameter */
+                if (last_lb) *last_lb = lb;
+            }
+        }
     }
 }
 
@@ -1487,11 +1544,13 @@ static void bind_unit(int i) {
         if (s && s->addr == u->addr) {
             glBindTexture(GL_TEXTURE_2D, s->tex);
             int a = -1, b = -1, c = -1, d = -1;
-            sampler_params(GL_TEXTURE_2D, u, &a, &b, &c, &d, 1);
+            sampler_params(GL_TEXTURE_2D, u, &a, &b, &c, &d, NULL, 1);
             return;
         }
     }
     TexEnt *t = tex_lookup(u);
+    size_t tidx = (size_t)(t - R.tex);
+    tex_lodbias_ensure(tidx + 1);
     t->used_frame = R.frame;
     if (t->pre) {   /* uploaded ahead at load: the bytes may have changed since (any size, once) */
         t->pre = 0;
@@ -1514,6 +1573,7 @@ static void bind_unit(int i) {
         t->checked_frame = R.frame;
         t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
         t->p_maxl = t->p_minl = -1;
+        g_tex_lodbias[tidx] = -1e9f;
     }
     GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
     if (cube) {
@@ -1535,7 +1595,7 @@ static void bind_unit(int i) {
     int minl = u->min_level < eff ? u->min_level : eff - 1;
     if (t->p_maxl != eff - 1) { glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, eff - 1); t->p_maxl = eff - 1; }
     if (t->p_minl != minl) { rglTexParameterf(target, GL_TEXTURE_MIN_LOD, (float)minl); t->p_minl = minl; }
-    sampler_params(target, u, &t->p_wrap_s, &t->p_wrap_t, &t->p_min, &t->p_mag, eff);
+    sampler_params(target, u, &t->p_wrap_s, &t->p_wrap_t, &t->p_min, &t->p_mag, &g_tex_lodbias[tidx], eff);
 }
 
 /* ================================================================== pipeline state */
@@ -1990,46 +2050,58 @@ static void upload_uniforms(Program *p) {
     if (no_shadow < 0) no_shadow = getenv("ALBW_NO_USHADOW") != NULL;
     if (no_shadow) S->sh_valid = 0;
     if (p->ws >= 0 && (!S->sh_valid || S->sh_ws != g_cur_fy)) { glUniform1f(p->ws, g_cur_fy); S->sh_ws = g_cur_fy; }
-    if (SH_CHANGED(sh_c, R.vsf)) { glUniform4fv(p->c, RENDER_VS_FLOATS, R.vsf); memcpy(S->sh_c, R.vsf, sizeof S->sh_c); }
-    if (!S->sh_valid || S->sh_b != (GLint)R.vsb) { glUniform1i(p->b, R.vsb); S->sh_b = R.vsb; }
-    {
+    if (p->c >= 0 && SH_CHANGED(sh_c, R.vsf)) { glUniform4fv(p->c, RENDER_VS_FLOATS, R.vsf); memcpy(S->sh_c, R.vsf, sizeof S->sh_c); }
+    if (p->b >= 0 && (!S->sh_valid || S->sh_b != (GLint)R.vsb)) { glUniform1i(p->b, R.vsb); S->sh_b = R.vsb; }
+    if (p->tev_src >= 0 || p->tev_cmb >= 0 || p->tev_const >= 0) {
         GLint src[24], cmb[24];
         float k[24];
+        bool need_sc = (p->tev_src >= 0 || p->tev_cmb >= 0);
+        bool need_k = (p->tev_const >= 0);
         for (int i = 0; i < 6; i++) {
             const RTevStage *s = &R.tev.stage[i];
-            src[i * 4 + 0] = s->src_rgb[0] | s->src_rgb[1] << 4 | s->src_rgb[2] << 8;
-            src[i * 4 + 1] = s->src_a[0] | s->src_a[1] << 4 | s->src_a[2] << 8;
-            src[i * 4 + 2] = s->op_rgb[0] | s->op_rgb[1] << 4 | s->op_rgb[2] << 8;
-            src[i * 4 + 3] = s->op_a[0] | s->op_a[1] << 4 | s->op_a[2] << 8;
-            cmb[i * 4 + 0] = s->combine_rgb;
-            cmb[i * 4 + 1] = s->combine_a;
-            cmb[i * 4 + 2] = s->scale_rgb;
-            cmb[i * 4 + 3] = s->scale_a;
-            for (int c = 0; c < 4; c++) k[i * 4 + c] = s->konst[c] / 255.f;
+            if (need_sc) {
+                src[i * 4 + 0] = s->src_rgb[0] | s->src_rgb[1] << 4 | s->src_rgb[2] << 8;
+                src[i * 4 + 1] = s->src_a[0] | s->src_a[1] << 4 | s->src_a[2] << 8;
+                src[i * 4 + 2] = s->op_rgb[0] | s->op_rgb[1] << 4 | s->op_rgb[2] << 8;
+                src[i * 4 + 3] = s->op_a[0] | s->op_a[1] << 4 | s->op_a[2] << 8;
+                cmb[i * 4 + 0] = s->combine_rgb;
+                cmb[i * 4 + 1] = s->combine_a;
+                cmb[i * 4 + 2] = s->scale_rgb;
+                cmb[i * 4 + 3] = s->scale_a;
+            }
+            if (need_k) {
+                for (int c = 0; c < 4; c++) k[i * 4 + c] = s->konst[c] / 255.f;
+            }
         }
-        if (SH_CHANGED(sh_src, src)) { rglUniform4iv(p->tev_src, 6, src); memcpy(S->sh_src, src, sizeof src); }
-        if (SH_CHANGED(sh_cmb, cmb)) { rglUniform4iv(p->tev_cmb, 6, cmb); memcpy(S->sh_cmb, cmb, sizeof cmb); }
-        if (SH_CHANGED(sh_k, k)) { glUniform4fv(p->tev_const, 6, k); memcpy(S->sh_k, k, sizeof k); }
+        if (p->tev_src >= 0 && SH_CHANGED(sh_src, src)) { rglUniform4iv(p->tev_src, 6, src); memcpy(S->sh_src, src, sizeof src); }
+        if (p->tev_cmb >= 0 && SH_CHANGED(sh_cmb, cmb)) { rglUniform4iv(p->tev_cmb, 6, cmb); memcpy(S->sh_cmb, cmb, sizeof cmb); }
+        if (p->tev_const >= 0 && SH_CHANGED(sh_k, k)) { glUniform4fv(p->tev_const, 6, k); memcpy(S->sh_k, k, sizeof k); }
+    }
+    if (p->tev_buf >= 0) {
         GLint bu[2] = {R.tev.buf_update_rgb, R.tev.buf_update_a};
         if (SH_CHANGED(sh_buf, bu)) { rglUniform2i(p->tev_buf, bu[0], bu[1]); memcpy(S->sh_buf, bu, sizeof bu); }
+    }
+    if (p->tev_bufcol >= 0) {
         float bc[4] = {R.tev.buf_color[0] / 255.f, R.tev.buf_color[1] / 255.f, R.tev.buf_color[2] / 255.f, R.tev.buf_color[3] / 255.f};
         if (SH_CHANGED(sh_bufcol, bc)) { rglUniform4f(p->tev_bufcol, bc[0], bc[1], bc[2], bc[3]); memcpy(S->sh_bufcol, bc, sizeof bc); }
     }
-    GLint at[4] = {R.frag.alpha_test, R.frag.alpha_func, R.frag.alpha_ref, 0};
-    {   static const char *ef = (const char *)1;   /* ALBW_EFT_FRAG 'a' (see render_draw_bind) */
-        if (ef == (const char *)1) ef = getenv("ALBW_EFT_FRAG");
-        if (ef && strchr(ef, 'a') && R.prog_id == RPROG_EFT) at[0] = 0;
-    }
-    {   /* experiment: ALBW_ATEST_TEX=<hex addr>: enable the configured alpha test for draws sampling that texture */
-        static long want = -2;
-        if (want == -2) { const char *e = getenv("ALBW_ATEST_TEX"); want = e ? (long)strtoul(e, NULL, 16) : -1; }
-        if (want >= 0 && (R.tex_enable & 1) && R.unit[0].addr == (uintptr_t)want) {
-            at[0] = 1;
-            const char *fe = getenv("ALBW_ATEST_FUNC");   /* optional PICA function override (4 = less) */
-            if (fe) at[1] = atoi(fe);
+    if (p->alpha >= 0) {
+        GLint at[4] = {R.frag.alpha_test, R.frag.alpha_func, R.frag.alpha_ref, 0};
+        {   static const char *ef = (const char *)1;   /* ALBW_EFT_FRAG 'a' (see render_draw_bind) */
+            if (ef == (const char *)1) ef = getenv("ALBW_EFT_FRAG");
+            if (ef && strchr(ef, 'a') && R.prog_id == RPROG_EFT) at[0] = 0;
         }
+        {   /* experiment: ALBW_ATEST_TEX=<hex addr>: enable the configured alpha test for draws sampling that texture */
+            static long want = -2;
+            if (want == -2) { const char *e = getenv("ALBW_ATEST_TEX"); want = e ? (long)strtoul(e, NULL, 16) : -1; }
+            if (want >= 0 && (R.tex_enable & 1) && R.unit[0].addr == (uintptr_t)want) {
+                at[0] = 1;
+                const char *fe = getenv("ALBW_ATEST_FUNC");   /* optional PICA function override (4 = less) */
+                if (fe) at[1] = atoi(fe);
+            }
+        }
+        if (SH_CHANGED(sh_at, at)) { rglUniform4iv(p->alpha, 1, at); memcpy(S->sh_at, at, sizeof at); }
     }
-    if (SH_CHANGED(sh_at, at)) { rglUniform4iv(p->alpha, 1, at); memcpy(S->sh_at, at, sizeof at); }
     if (p->fog >= 0) {
         /* layout panes (HUD hearts, pause menu: RectDrawer) and blits are never fogged: their draws sit at the near depth, where the
            fog factor is 0, and the fog state of the last 3D draw (Swamp Palace: mint green) washed the whole HUD / pause screen */
@@ -2037,10 +2109,12 @@ static void upload_uniforms(Program *p) {
         int on = R.fog.mode == 5 && !ui && !(&g_dbg_fog_off && g_dbg_fog_off) && fog_bind();   /* Esc menu Debug > Fog */
         GLint fg[2] = {on ? 5 : 0, R.fog.flip};
         if (SH_CHANGED(sh_fog, fg)) { rglUniform2i(p->fog, fg[0], fg[1]); memcpy(S->sh_fog, fg, sizeof fg); }
-        if (on && SH_CHANGED(sh_fogc, R.fog.rgb)) { rglUniform3f(p->fog_color, R.fog.rgb[0], R.fog.rgb[1], R.fog.rgb[2]); memcpy(S->sh_fogc, R.fog.rgb, sizeof S->sh_fogc); }
+        if (on && p->fog_color >= 0 && SH_CHANGED(sh_fogc, R.fog.rgb)) { rglUniform3f(p->fog_color, R.fog.rgb[0], R.fog.rgb[1], R.fog.rgb[2]); memcpy(S->sh_fogc, R.fog.rgb, sizeof S->sh_fogc); }
     }
-    GLint tc[4] = {R.tex_enable, R.tex2_tc1, (R.unit[0].type == 1 || R.unit[0].type == 4) ? 1 : R.unit[0].type == 3 ? 2 : 0, 0};
-    if (SH_CHANGED(sh_tc, tc)) { rglUniform4iv(p->texcfg, 1, tc); memcpy(S->sh_tc, tc, sizeof tc); }
+    if (p->texcfg >= 0) {
+        GLint tc[4] = {R.tex_enable, R.tex2_tc1, (R.unit[0].type == 1 || R.unit[0].type == 4) ? 1 : R.unit[0].type == 3 ? 2 : 0, 0};
+        if (SH_CHANGED(sh_tc, tc)) { rglUniform4iv(p->texcfg, 1, tc); memcpy(S->sh_tc, tc, sizeof tc); }
+    }
     if (p->fl) fraglight_upload(&p->fll, FL_LUT_UNIT);
     if (g_light_trace) { /* debug: per-frame digest of the lighting / combiner constants all draws saw */
         uint64_t h = p->fl ? fraglight_state_hash() : 0;
@@ -2423,6 +2497,11 @@ static __attribute__((noinline)) void tex_prewarm(void) {
         t->checked_frame = R.frame;
         t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
         t->p_maxl = t->p_minl = -1;
+        {
+            size_t tidx = (size_t)(t - R.tex);
+            tex_lodbias_ensure(tidx + 1);
+            g_tex_lodbias[tidx] = -1e9f;
+        }
         render_tex_prewarmed++;
         if (SDL_GetTicksNS() - t0 > 3000000) break;
     }
@@ -2921,6 +3000,8 @@ RStats render_stats(void) { return R.st; }
  * needs nothing: markers of pinned ops (model data) stay valid, per-frame ops are re-recorded. */
 void render_ss_loaded(void) {
     for (size_t i = 0; i < R.ntex; i++) { R.tex[i].dirty = true; R.tex[i].hash = 0; }
+    for (size_t i = 0; i < g_tex_lodbias_cap; i++) g_tex_lodbias[i] = -1e9f;
+    g_tex_ht_ntex = (size_t)-1;
 }
 
 /* debug (gdb): pool slot state = live | type << 8 | pinned << 16 | gen << 24 */

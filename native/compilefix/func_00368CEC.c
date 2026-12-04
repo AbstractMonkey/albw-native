@@ -384,7 +384,7 @@ LAB_003691e8:
       if (*(char *)(param_1 + 0x24) != '\0') {
         local_114 = (uint *)&DAT_00369374;
         local_118 = iVar18;
-        (**(code **)(local_144 + 8))();
+        (**(code **)(local_144 + 8))(&local_144);
         iVar10 = 0;
         do {
           if (*(char *)((int)local_140 + iVar10) == '\0') {

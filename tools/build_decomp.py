@@ -158,13 +158,15 @@ RE_CALL_AT_END = re.compile(r"(\n[ \t]+)" + _CALL_STMT + r"(\s*\n\}\s*)$")
 
 
 RE_VCALL_NOARGS = re.compile(r"\(\*\*\(code \*\*\)\(\*([^;{}]*?) \+ (0x[0-9a-f]+|\d+)\)\)\(\)")
+RE_VCALL_STACK_NOARGS = re.compile(r"\(\*\*\(code \*\*\)\(((?:local|uStack|puStack)_[0-9a-f]+) \+ (0x[0-9a-f]+|\d+)\)\)\(\)")
 RE_VCALL0_NOARGS = re.compile(r"\(\*\*\(code \*\*\)\*([A-Za-z_]\w*)\)\(\)")
 
 
 def virtual_this(text):
     """Virtual calls Ghidra printed with no arguments: `(**(code **)(*OBJ + K))()`. On ARM the
     object whose vtable is read is passed as `this` in r0 (it was already in r0, e.g. the
-    previous call's result, so Ghidra did not list it). Pass OBJ explicitly; any further
+    previous call's result, so Ghidra did not list it). Pass OBJ explicitly; for stack-allocated
+    objects whose first field was split into `local_X`, pass `&local_X`. Any further
     register arguments stay lost (those calls need a hand rewrite)."""
     def fix(m):
         obj = m.group(1)
@@ -172,6 +174,7 @@ def virtual_this(text):
             return m.group(0)
         return "(**(code **)(*%s + %s))(%s)" % (obj, m.group(2), obj)
     text = RE_VCALL_NOARGS.sub(fix, text)
+    text = RE_VCALL_STACK_NOARGS.sub(r"(**(code **)(\1 + \2))(&\1)", text)
     return RE_VCALL0_NOARGS.sub(lambda m: "(**(code **)*%s)(%s)" % (m.group(1), m.group(1)), text)
 
 
@@ -789,6 +792,8 @@ def build_one(job):
            "-ferror-limit=3", "-include", COMPAT,
            *FPFLAGS,
            "-I", os.path.join(OUT, "shared", "include"), "-I", os.path.dirname(src)]
+    if TARGET.startswith("i686"):
+        cmd += ["-fstack-protector-strong"]
     if ARCH64:
         cmd += ["-fms-extensions", "-Wno-error=int-to-pointer-cast"]  # __ptr32 (ALBW_GP)
     if v4_enabled():
