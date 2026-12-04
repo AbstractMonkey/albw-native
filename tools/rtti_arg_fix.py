@@ -9,8 +9,10 @@ under a guard:
 The ARM loads r1 = DAT_t before the null test's branch (EU 145BC8 `ldr r1, [pc, ...]`); Ghidra
 then prints the call with one argument, and the port's check compares against garbage (the cast
 fails, or worse succeeds on the wrong class). For every linked Ghidra text without a native
-override, a one-argument indirect call within 14 lines after such a guard gets the guard's
-assigned descriptor as its second argument; written to native/compilefix/func_X.c.
+override, a one-argument indirect call within 15 lines after such a guard gets the guard's
+assigned descriptor as its second argument; written to native/compilefix/func_X.c. The call may also go
+through a variable loaded from the vtable first (`pcVar = *(code **)(*p + 8); (*pcVar)(p)`, issue 29:
+002CF448, 00519594).
 
   tools/rtti_arg_fix.py [--dry-run]
 """
@@ -22,6 +24,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CALL = re.compile(r'\((\*\(code \*\)\w+|\*\*\(code \*\*\)\(?\*?(\w+)(?: \+ (?:0x)?[0-9a-f]+)?\)?)\)\((\w+)\)')
+VCALL = re.compile(r'\(\*(\w+)\)\((\w+)\)')   # (*pcVar)(p), pcVar = *(code **)... above
 ASSIGN = re.compile(r'\*(DAT_[0-9a-f]{8}) = ')
 
 
@@ -41,8 +44,13 @@ def main():
         for i, l in enumerate(lines):
             if 'func_00100174' not in l:
                 continue
-            for j in range(i + 1, min(i + 14, len(lines))):
+            for j in range(i + 1, min(i + 16, len(lines))):
                 m = CALL.search(lines[j])
+                if not m:
+                    v = VCALL.search(lines[j])
+                    if v and any(re.search(r'\b%s = \*\(code \*\*\)' % re.escape(v.group(1)), lines[k])
+                                 for k in range(i, j)):
+                        m = v
                 if m:
                     desc = None
                     for k in range(i, j):
@@ -52,7 +60,7 @@ def main():
                     if desc:
                         fixes.append((j, m, desc))
                     break
-                if re.search(r'\(code \*\*?\)[^;]*\)\(\w+,', lines[j]):
+                if re.search(r'\(code \*\*?\)[^;]*\)\(\w+,|\(\*\w+\)\(\w+,', lines[j]):
                     break      # the check already has its argument
         if not fixes:
             continue
