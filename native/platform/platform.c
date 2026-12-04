@@ -965,7 +965,8 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown). Hidden while a
  * game text box (talk, sign, item get) covers that corner (sdk/lyt.c albw_ui_corner_frame).
  * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. A slot is
- * drawn only while it holds an item (its inside is not one flat colour, checked every 20 frames):
+ * drawn only while it holds an item (its inside is not one flat colour and not dimmed by a
+ * dialog/cutscene overlay, checked every 6 frames):
  * the X / Y slots open later in the game (plain wood before), B is a bare ring until the sword;
  * with nothing equipped (start of the game) no icon is drawn. */
 static GLuint icon_prog;
@@ -991,21 +992,29 @@ static void icon_disc(const Layout *l, float cx, float cy, float r, float x, flo
 }
 
 static void items_composite(GLuint fbo, const Layout *l) {
-    if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front) return;
-    if (!l->visible[SCREEN_TOP] || at_title()) return;
-    extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
-    long since = g_plat_frames - albw_ui_corner_frame;   /* a save state restores the mark but not the frame count: */
-    if (since >= 0 && since <= 1) return;               /* a mark "ahead" is stale (icons were hidden for minutes) */
-    const Target *bt = &screens[SCREEN_BOTTOM];
-    if (bt->w <= 0 || bt->h <= 0) return;
-    if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
-    if (!icon_prog) return;
-    /* which slots hold an item (every 20 frames): the inside of an empty slot is one flat colour (plain wood where
-       the X / Y slot has not opened yet, the bare ring of B before the sword; brightness spread <= 3 of 255), an item
-       is not (spread 34-74 measured with sword, hookshot, Tornado Rod). Nothing equipped: no icons at all */
     static int have[3];
     static unsigned frame;
-    if (frame++ % 20 == 0) {
+    if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
+        !l->visible[SCREEN_TOP] || at_title()) {
+        have[0] = have[1] = have[2] = 0; frame = 0;
+        return;
+    }
+    extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
+    long since = g_plat_frames - albw_ui_corner_frame;   /* a save state restores the mark but not the frame count: */
+    if (since >= 0 && since <= 1) {                     /* a mark "ahead" is stale (icons were hidden for minutes) */
+        have[0] = have[1] = have[2] = 0; frame = 0;
+        return;
+    }
+    const Target *bt = &screens[SCREEN_BOTTOM];
+    if (bt->w <= 0 || bt->h <= 0) { have[0] = have[1] = have[2] = 0; frame = 0; return; }
+    if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
+    if (!icon_prog) return;
+    /* which slots hold an active item (every 6 frames): the inside of an empty slot is one flat colour (plain
+       wood where the X / Y slot has not opened yet, the bare ring of B before the sword; brightness spread <= 3
+       of 255), while an item is not (spread 34-74 measured with sword, hookshot, Tornado Rod). During dialog and
+       cutscenes the game dims the entire bottom screen with rgba(0, 0, 0, 200) (max RGB <= 55/255), which leaves
+       high-contrast icons like the Master Sword above the variance threshold, so also require peak RGB >= 128. */
+    if (frame++ % 6 == 0) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
         for (int i = 0; i < 3; i++) {
             const ItemSlot *s = &item_slots[i];
@@ -1017,16 +1026,19 @@ static void items_composite(GLuint fbo, const Layout *l) {
             if (!px) continue;
             glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
             double sum = 0, sq = 0;
-            int n = 0;
+            int n = 0, peak = 0;
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++) {
                     float dx = (x + 0.5f) / w * 2 - 1, dy = (y + 0.5f) / h * 2 - 1;
                     if (dx * dx + dy * dy > 1) continue;
                     const uint8_t *q = px + ((size_t)y * w + x) * 4;
+                    int mx = q[0] > q[1] ? q[0] : q[1];
+                    if (q[2] > mx) mx = q[2];
+                    if (mx > peak) peak = mx;
                     double v = (q[0] + q[1] + q[2]) / 3.0;
                     sum += v; sq += v * v; n++;
                 }
-            if (n) { double m = sum / n, var = sq / n - m * m; have[i] = var > 12.0 * 12.0; }
+            if (n) { double m = sum / n, var = sq / n - m * m; have[i] = peak >= 128 && var > 12.0 * 12.0; }
             free(px);
         }
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
