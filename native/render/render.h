@@ -252,8 +252,13 @@ void render_fog_lut_set(uint32_t key, const float lut[128][2]);
 void render_ss_loaded(void);   /* save states: game memory was replaced (re-read every texture) */
 size_t render_pool_export(void **out);          /* save states: the op pool (malloc'd blob) */
 int render_pool_import(const void *in, size_t n);
-int render_pool_repair_texaddr(uintptr_t old_base, uintptr_t new_base, uint32_t sheet_size,
-                               uint32_t sheets, uint16_t w, uint16_t h, uint8_t fmt);
+typedef struct {
+    uintptr_t old_base, new_base;
+    uint32_t sheet_size, sheets;
+    uint16_t w, h;
+    uint8_t fmt;
+} RTexAddrRepair;
+int render_pool_repair_texaddrs(const RTexAddrRepair *repairs, int nrepairs);
 /* internal resolution: multiples of the 3DS screens (1..8, ALBW_RENDER_SCALE at start), changeable between frames */
 int render_get_scale(void);
 void render_set_scale(int scale);

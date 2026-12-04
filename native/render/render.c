@@ -801,20 +801,27 @@ static float g_polyofs_unit_scale = 1.0f;
 
 static void calibrate_poly_offset(void) {
     if (g_gl_es) return;   /* ES3 forbids glReadPixels(GL_DEPTH_COMPONENT); keep 1.0x fallback */
-    GLuint tex = 0, fbo = 0;
-    glGenTextures(1, &tex);
+    GLint prev_vp[4] = {0};
+    glGetIntegerv(0x0BA2 /* GL_VIEWPORT */, prev_vp);
+    GLuint col_tex = 0, dep_tex = 0, fbo = 0;
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
+    glGenTextures(1, &col_tex);
+    glBindTexture(GL_TEXTURE_2D, col_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    glGenTextures(1, &dep_tex);
+    glBindTexture(GL_TEXTURE_2D, dep_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, 4, 4, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glBindTexture(GL_TEXTURE_2D, 0); /* never bind tex while attached to fbo */
+    glBindTexture(GL_TEXTURE_2D, 0); /* never bind a texture while attached to fbo */
 
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, tex, 0);
-    GLenum none = 0;
-    rglDrawBuffers(1, &none);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, col_tex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, dep_tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
         glViewport(0, 0, 4, 4);
         glDisable(GL_SCISSOR_TEST);
@@ -846,16 +853,32 @@ static void calibrate_poly_offset(void) {
             if (steps >= 256.0f && steps <= 16384.0f)
                 g_polyofs_unit_scale = 1024.0f / steps;
         }
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        rglPolygonOffset(0.f, 0.f);
-        rglColorMask(1, 1, 1, 1);
-        rglDepthRange(0.0, 1.0);
-        glBindVertexArray(0);
-        glUseProgram(0);
     }
+    glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    rglPolygonOffset(0.f, 0.f);
+    glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
+    rglColorMask(1, 1, 1, 1);
+    rglDepthRange(0.0, 1.0);
+    glBindVertexArray(0);
+    glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     rglDeleteFramebuffers(1, &fbo);
-    glDeleteTextures(1, &tex);
+    glDeleteTextures(1, &col_tex);
+    glDeleteTextures(1, &dep_tex);
+}
+
+/* experiment: ALBW_POLYOFS_SCALE=<f> multiplies every material depth offset relative to 3DS baseline */
+static float polyofs_user_scale(void) {
+    static float ps = -1e9f;
+    if (ps == -1e9f) {
+        const char *e = getenv("ALBW_POLYOFS_SCALE");
+        ps = e ? (float)atof(e) : 1.0f;
+    }
+    return ps;
 }
 
 int render_ready(void) {
@@ -1767,11 +1790,7 @@ static void apply_frag(void) {
     rglDepthRange(n < 0 ? 0 : n > 1 ? 1 : n, fa < 0 ? 0 : fa > 1 ? 1 : fa);
     if (f->poly_offset_enable) {
         glEnable(GL_POLYGON_OFFSET_FILL);
-        {   /* experiment: ALBW_POLYOFS_SCALE=<f> multiplies every depth offset (z-fighting tests) */
-            static float ps = -1e9f;
-            if (ps == -1e9f) { const char *e = getenv("ALBW_POLYOFS_SCALE"); ps = e ? (float)atof(e) : 1.0f; }
-            rglPolygonOffset(0.f, f->poly_offset_units * g_polyofs_unit_scale * ps);
-        }
+        rglPolygonOffset(0.f, f->poly_offset_units * g_polyofs_unit_scale * polyofs_user_scale());
     } else {
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
@@ -2012,7 +2031,8 @@ int render_draw_bind(void) {
  * The next draw re-applies the game's fragment state. */
 void render_draw_behind(float units) {
     glEnable(GL_POLYGON_OFFSET_FILL);
-    rglPolygonOffset(0.f, ((R.frag.poly_offset_enable ? R.frag.poly_offset_units : 0.f) + units) * g_polyofs_unit_scale);
+    float mat = R.frag.poly_offset_enable ? R.frag.poly_offset_units * polyofs_user_scale() : 0.f;
+    rglPolygonOffset(0.f, (mat + units) * g_polyofs_unit_scale);
     R.frag_dirty = true;
 }
 
@@ -2782,23 +2802,30 @@ int render_pool_import(const void *in, size_t n) {
 }
 
 /* Save states (savestate.c): repair cached font ROP_TEXUNIT entries whose base address in game
- * memory was shifted by an earlier ss_convert pass before re-hashing the op pool. */
-int render_pool_repair_texaddr(uintptr_t old_base, uintptr_t new_base, uint32_t sheet_size,
-                               uint32_t sheets, uint16_t w, uint16_t h, uint8_t fmt) {
+ * memory was shifted by an earlier ss_convert pass before re-hashing the op pool once. */
+int render_pool_repair_texaddrs(const RTexAddrRepair *repairs, int nrepairs) {
+    if (!repairs || nrepairs <= 0) return 0;
     int fixed = 0;
     lock();
     for (uint32_t s = 0; s < g_npool; s++) {
         PoolEnt *p = &g_pool[s];
         if (!p->live || p->op.type != ROP_TEXUNIT) continue;
         RTexUnit *t = &p->op.u.tex;
-        if (t->w != w || t->h != h || t->fmt != fmt) continue;
-        for (uint32_t k = 0; k < sheets; k++) {
-            uintptr_t off = (uintptr_t)k * sheet_size;
-            if (t->addr == old_base + off) {
-                t->addr = new_base + off;
-                p->hash = op_hash(&p->op);
-                fixed++;
-                break;
+        int matched = 0;
+        for (int i = 0; i < nrepairs && !matched; i++) {
+            const RTexAddrRepair *r = &repairs[i];
+            if (t->w != r->w || t->h != r->h || t->fmt != r->fmt) continue;
+            for (uint32_t k = 0; k < r->sheets; k++) {
+                uint64_t off = (uint64_t)k * r->sheet_size;
+                if (off > (uint64_t)(UINTPTR_MAX - r->old_base) || off > (uint64_t)(UINTPTR_MAX - r->new_base))
+                    break;
+                if (t->addr == r->old_base + (uintptr_t)off) {
+                    t->addr = r->new_base + (uintptr_t)off;
+                    p->hash = op_hash(&p->op);
+                    fixed++;
+                    matched = 1;
+                    break;
+                }
             }
         }
     }

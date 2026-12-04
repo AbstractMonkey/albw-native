@@ -35,6 +35,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "../render/render.h"
 #include "runtime.h"
 #include "savestate.h"
 #include "ss_convert.h"
@@ -62,8 +63,6 @@ size_t light_ss_export(void **out);
 int light_ss_import(const void *in, size_t n);
 size_t render_pool_export(void **out);
 int render_pool_import(const void *in, size_t n);
-int render_pool_repair_texaddr(uintptr_t old_base, uintptr_t new_base, uint32_t sheet_size,
-                               uint32_t sheets, uint16_t w, uint16_t h, uint8_t fmt);
 size_t fraglight_export(void **out);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
@@ -285,63 +284,105 @@ static int eft_texture_repair(uint8_t *base, size_t bytes, const EftTex *t, size
 
 /* ------------------------------------------------------------------ old states: font sheets
  * Older ss_convert runs mistook nw::font::TextureObject+4 (image >> 3 in MEM1) for an executable
- * symbol address and shifted it, shifting glyph draws inside the font sheet. Cross-check every live
- * ResFont's TextureObject+4 against its own FFNU -> FINF -> TGLP sheet image address on load, and
- * pass any repairs to render_pool_repair_texaddr so cached DispStringBuffer ops update too. */
-typedef struct {
-    uint32_t bad_addr, good_addr, sheet_size;
-    uint16_t w, h;
-    uint8_t fmt, sheets;
-} FontTexFix;
-
+ * or .rodata symbol address and shifted it, shifting glyph draws inside the font sheet. Cross-check
+ * every live ResFont's TextureObject+4 against its own FFNU -> FINF -> TGLP sheet image address on
+ * load (resolving across both restored memory regions), validate full 64-bit sheet spans, and pass
+ * deduplicated repairs to render_pool_repair_texaddrs so cached DispStringBuffer ops update cleanly. */
 static uint16_t ss_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t ss_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static void ss_wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
-static void font_texture_repair(uint8_t *base, size_t bytes, FontTexFix *out, int *nout, int max_out) {
+static uint8_t *ss_region_ptr(uint8_t *const bases[2], const size_t lens[2], uint32_t va, uint64_t need) {
+    for (int r = 0; r < 2; r++) {
+        if (!bases[r] || lens[r] == 0) continue;
+        uint64_t rva = (uint64_t)(uintptr_t)bases[r];
+        if ((uint64_t)va >= rva && (uint64_t)va - rva <= (uint64_t)lens[r] &&
+            need <= (uint64_t)lens[r] - ((uint64_t)va - rva))
+            return bases[r] + ((uint64_t)va - rva);
+    }
+    return NULL;
+}
+
+static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
+                                RTexAddrRepair **out, int *nout, int *nrepaired_objs) {
     static int skip = -1, log = -1;
     if (skip < 0) {
         skip = getenv("ALBW_SS_NO_FONT_REPAIR") != NULL;
         log = getenv("ALBW_SS_FONT_REPAIR_LOG") != NULL;
     }
-    if (skip || bytes < 0x40 || !base) return;
-    uint32_t reg_va = (uint32_t)(uintptr_t)base;
-    for (size_t off = 0; off + 0x28 <= bytes; off += 4) {
-        uint8_t *rf = base + off;
-        uint32_t cfnt_va = ss_rd32(rf + 8), finf_body_va = ss_rd32(rf + 0xC);
-        if ((cfnt_va & 3u) || (finf_body_va & 3u)) continue;
-        if (cfnt_va < reg_va || (size_t)(cfnt_va - reg_va) + 0x40 > bytes) continue;
-        if (finf_body_va < reg_va || (size_t)(finf_body_va - reg_va) + 0x40 > bytes) continue;
-        const uint8_t *cfnt = base + (cfnt_va - reg_va);
-        if (memcmp(cfnt, "FFNU", 4) && memcmp(cfnt, "CFNU", 4)) continue;
-        uint16_t hdr_sz = ss_rd16(cfnt + 6);
-        if (hdr_sz < 0x10 || hdr_sz > 0x100 || (size_t)(cfnt_va - reg_va) + hdr_sz + 0x20 > bytes) continue;
-        if (finf_body_va != cfnt_va + hdr_sz + 8 || memcmp(cfnt + hdr_sz, "FINF", 4)) continue;
-        uint32_t tglp_body_va = ss_rd32(base + (finf_body_va - reg_va) + 0x0C);
-        if ((tglp_body_va & 3u) || tglp_body_va < reg_va + 8 || (size_t)(tglp_body_va - reg_va) + 0x18 > bytes)
-            continue;
-        const uint8_t *tglp = base + (tglp_body_va - reg_va) - 8;
-        if (memcmp(tglp, "TGLP", 4)) continue;
-        uint32_t sheet_size = ss_rd32(tglp + 0x0C);
-        uint16_t sheet_fmt = ss_rd16(tglp + 0x12);
-        uint16_t sheet_w = ss_rd16(tglp + 0x18);
-        uint16_t sheet_h = ss_rd16(tglp + 0x1A);
-        uint32_t sheet_img = ss_rd32(tglp + 0x1C);
-        if (sheet_img < reg_va || (size_t)(sheet_img - reg_va) >= bytes || (sheet_img & 7u) || sheet_size < 64)
-            continue;
-        uint8_t *to = rf + 0x10;
-        if (ss_rd16(to + 8) != sheet_h || ss_rd16(to + 10) != sheet_w || to[14] != (uint8_t)sheet_fmt ||
-            to[15] < 1 || to[15] > 64 || ss_rd32(to + 0x10) != (sheet_size >> 3))
-            continue;
-        uint32_t cur_sh3 = ss_rd32(to + 4), want_sh3 = sheet_img >> 3;
-        if (cur_sh3 != want_sh3) {
-            if (log)
-                fprintf(stderr, "savestate: font TextureObject repair at %p: %#x -> %#x (%ux%u fmt %u)\n",
-                        (void *)(to + 4), cur_sh3 << 3, sheet_img, sheet_w, sheet_h, (unsigned)sheet_fmt);
-            ss_wr32(to + 4, want_sh3);
-            if (*nout < max_out) {
-                out[(*nout)++] = (FontTexFix){cur_sh3 << 3, sheet_img, sheet_size,
-                                              sheet_w, sheet_h, (uint8_t)sheet_fmt, to[15]};
+    if (skip) return;
+    static const uint8_t bpp[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};
+    int cap = 0;
+    for (int r = 0; r < 2; r++) {
+        uint8_t *base = bases[r];
+        size_t bytes = lens[r];
+        if (!base || bytes < 0x40) continue;
+        for (size_t off = 0; off + 0x28 <= bytes; off += 4) {
+            uint8_t *rf = base + off;
+            uint32_t cfnt_va = ss_rd32(rf + 8), finf_body_va = ss_rd32(rf + 0xC);
+            if ((cfnt_va & 3u) || (finf_body_va & 3u)) continue;
+            const uint8_t *cfnt = ss_region_ptr(bases, lens, cfnt_va, 0x20);
+            const uint8_t *finf_body = ss_region_ptr(bases, lens, finf_body_va, 0x18);
+            if (!cfnt || !finf_body) continue;
+            if (memcmp(cfnt, "FFNU", 4) && memcmp(cfnt, "CFNU", 4)) continue;
+            uint16_t hdr_sz = ss_rd16(cfnt + 6);
+            if (hdr_sz < 0x10 || hdr_sz > 0x100 || !ss_region_ptr(bases, lens, cfnt_va, (uint64_t)hdr_sz + 0x20))
+                continue;
+            if (finf_body_va != cfnt_va + hdr_sz + 8 || memcmp(cfnt + hdr_sz, "FINF", 4)) continue;
+            uint32_t tglp_body_va = ss_rd32(finf_body + 0x0C);
+            if ((tglp_body_va & 3u) || tglp_body_va < 8u) continue;
+            const uint8_t *tglp = ss_region_ptr(bases, lens, tglp_body_va - 8u, 0x20);
+            if (!tglp || memcmp(tglp, "TGLP", 4)) continue;
+            uint32_t sheet_size = ss_rd32(tglp + 0x0C);
+            uint16_t sheet_fmt = ss_rd16(tglp + 0x12);
+            uint16_t sheet_w = ss_rd16(tglp + 0x18);
+            uint16_t sheet_h = ss_rd16(tglp + 0x1A);
+            uint32_t sheet_img = ss_rd32(tglp + 0x1C);
+            uint8_t *to = rf + 0x10;
+            uint8_t sheets = to[15];
+            if (sheet_fmt >= 14 || sheets < 1 || sheets > 64) continue;
+            if (sheet_w < 8 || sheet_w > 1024 || (sheet_w & (sheet_w - 1)) != 0 ||
+                sheet_h < 8 || sheet_h > 1024 || (sheet_h & (sheet_h - 1)) != 0)
+                continue;
+            if (sheet_size < 64 || (sheet_size & 7u) != 0 || (sheet_img & 7u) != 0) continue;
+            uint64_t min_bytes = ((uint64_t)sheet_w * sheet_h * bpp[sheet_fmt]) / 8u;
+            if ((uint64_t)sheet_size < min_bytes) continue;
+            if (ss_rd16(to + 8) != sheet_h || ss_rd16(to + 10) != sheet_w ||
+                to[14] != (uint8_t)sheet_fmt || ss_rd32(to + 0x10) != (sheet_size >> 3))
+                continue;
+            uint64_t total_span = (uint64_t)sheet_size * (uint64_t)sheets;
+            if (!ss_region_ptr(bases, lens, sheet_img, total_span)) continue;
+            uint32_t cur_sh3 = ss_rd32(to + 4), want_sh3 = sheet_img >> 3;
+            if (cur_sh3 > 0x1FFFFFFFu || ((uint64_t)cur_sh3 << 3) + total_span > 0xFFFFFFFFull) continue;
+            if (cur_sh3 != want_sh3) {
+                uintptr_t old_base = (uintptr_t)((uint64_t)cur_sh3 << 3);
+                uintptr_t new_base = (uintptr_t)sheet_img;
+                if (log)
+                    fprintf(stderr, "savestate: font TextureObject repair at %p: %#lx -> %#lx (%ux%u fmt %u)\n",
+                            (void *)(to + 4), (unsigned long)old_base, (unsigned long)new_base,
+                            sheet_w, sheet_h, (unsigned)sheet_fmt);
+                ss_wr32(to + 4, want_sh3);
+                (*nrepaired_objs)++;
+                int dup = 0;
+                for (int i = 0; i < *nout; i++) {
+                    const RTexAddrRepair *e = &(*out)[i];
+                    if (e->old_base == old_base && e->new_base == new_base && e->sheet_size == sheet_size &&
+                        e->sheets == sheets && e->w == sheet_w && e->h == sheet_h && e->fmt == (uint8_t)sheet_fmt) {
+                        dup = 1;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    if (*nout == cap) {
+                        int ncap = cap ? cap * 2 : 16;
+                        RTexAddrRepair *tmp = realloc(*out, (size_t)ncap * sizeof **out);
+                        if (!tmp) continue;
+                        *out = tmp;
+                        cap = ncap;
+                    }
+                    (*out)[(*nout)++] = (RTexAddrRepair){old_base, new_base, sheet_size, sheets,
+                                                         sheet_w, sheet_h, (uint8_t)sheet_fmt};
+                }
             }
         }
     }
@@ -556,16 +597,20 @@ static void do_load(int slot) {
     }
     /* 2. write back (no way back from here) */
     int eft_fixed = 0;
-    FontTexFix font_fixes[16];
-    int nfont_fixes = 0;
+    uint8_t *mem_bases[2] = {NULL, NULL};
+    size_t mem_lens[2] = {0, 0};
     for (int i = 0; i < 2; i++) {
         uint8_t *base; uint32_t c;
         albw_mem_ss_region(i, &base, &c);
         memcpy(base, mem[i], memn[i]);
         eft_fixed += eft_texture_repair(base, memn[i], eft[i], neft[i]);
-        font_texture_repair(base, memn[i], font_fixes, &nfont_fixes, 16);
         free(eft[i]);
+        mem_bases[i] = base;
+        mem_lens[i] = memn[i];
     }
+    RTexAddrRepair *font_fixes = NULL;
+    int nfont_fixes = 0, nfont_objs = 0;
+    font_texture_repair(mem_bases, mem_lens, &font_fixes, &nfont_fixes, &nfont_objs);
     if (eft_fixed) fprintf(stderr, "savestate: %d effect texture blocks from an older build repaired\n", eft_fixed);
     uint8_t *vb; size_t vsz;
     albw_gfx_vram(&vb, &vsz);
@@ -578,18 +623,16 @@ static void do_load(int slot) {
     if (&g_eft_tex_lo && eft_lo) { g_eft_tex_lo = eft_lo; g_eft_tex_hi = eft_hi; }
     pmem_arena_restore(arena, an);
     h3d_ss_state((void *)h3, hn, 1);
-    if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln))
+    if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln)) {
+        free(font_fixes);
         runtime_fatal("savestate: renderer state of slot %d is damaged (the game state is already replaced)", slot + 1);
-    if (nfont_fixes > 0) {
-        int pool_fixed = 0;
-        for (int k = 0; k < nfont_fixes; k++) {
-            pool_fixed += render_pool_repair_texaddr(font_fixes[k].bad_addr, font_fixes[k].good_addr,
-                                                     font_fixes[k].sheet_size, font_fixes[k].sheets,
-                                                     font_fixes[k].w, font_fixes[k].h, font_fixes[k].fmt);
-        }
-        fprintf(stderr, "savestate: %d font texture object(s) repaired (%d cached pool op(s) updated)\n",
-                nfont_fixes, pool_fixed);
     }
+    if (nfont_objs > 0) {
+        int pool_fixed = render_pool_repair_texaddrs(font_fixes, nfont_fixes);
+        fprintf(stderr, "savestate: %d font texture object(s) repaired (%d cached pool op(s) updated)\n",
+                nfont_objs, pool_fixed);
+    }
+    free(font_fixes);
     b->rd = fs_at;
     albw_fs_ss_load(b);
     albw_gfx_ss_load(b);

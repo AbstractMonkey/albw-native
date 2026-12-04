@@ -41,7 +41,7 @@
 #if UINTPTR_MAX == 0xFFFFFFFFu
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
-typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, addr_taken; } Sym;
+typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
 typedef struct {
     Sec sec[96];
     int nsec;
@@ -159,45 +159,6 @@ static Image g_self;
 static int g_self_ok = -1;
 static uint8_t *g_self_file;   /* .symtab / .strtab / section names of this binary */
 
-/* Mark executable symbols whose 32-bit address actually appears in allocated program/data
- * sections (function pointers / callbacks / vtables). Internal functions only reached by direct call
- * never take their address; requiring addr_taken in heap/range blobs stops PICA200 physical GPU
- * addresses stored shifted right by 3 (0x44..0x47M >> 3 = 0x088..0x08F, landing inside .text) from
- * being mistaken for code pointers. */
-static void mark_addr_taken(Image *im, const uint8_t *file, size_t file_n,
-                            const Elf32_Shdr *sh, int shnum, const char *shs) {
-    uint32_t exec_lo = 0xFFFFFFFFu, exec_hi = 0;
-    for (int i = 0; i < im->nsec; i++) {
-        if (!(im->sec[i].flags & SHF_EXECINSTR)) continue;
-        if (im->sec[i].addr < exec_lo) exec_lo = im->sec[i].addr;
-        if (im->sec[i].addr + im->sec[i].size > exec_hi) exec_hi = im->sec[i].addr + im->sec[i].size;
-    }
-    if (exec_lo >= exec_hi) return;
-    uint8_t hi_lo = (uint8_t)(exec_lo >> 24), hi_hi = (uint8_t)(exec_hi >> 24);
-    for (int i = 0; i < shnum; i++) {
-        if (!(sh[i].sh_flags & SHF_ALLOC) || sh[i].sh_type == SHT_NOBITS || sh[i].sh_size < 4 ||
-            sh[i].sh_offset + sh[i].sh_size > file_n)
-            continue;
-        const char *nm = shs + sh[i].sh_name;
-        if (!strcmp(nm, ".dynsym") || !strcmp(nm, ".dynstr") || !strcmp(nm, ".gnu.hash") ||
-            !strcmp(nm, ".gnu.version") || !strcmp(nm, ".gnu.version_r") || !strcmp(nm, ".rel.dyn") ||
-            !strcmp(nm, ".rel.plt") || !strcmp(nm, ".eh_frame") || !strcmp(nm, ".eh_frame_hdr") ||
-            !strcmp(nm, ".interp") || !strncmp(nm, ".note", 5))
-            continue;
-        const uint8_t *b = file + sh[i].sh_offset;
-        size_t sz = sh[i].sh_size, step = (sh[i].sh_flags & SHF_EXECINSTR) ? 1 : 4;
-        for (size_t o = 0; o + 4 <= sz; o += step) {
-            if (b[o + 3] < hi_lo || b[o + 3] > hi_hi) continue;
-            uint32_t v = rd32(b + o);
-            if (v < exec_lo || v >= exec_hi) continue;
-            int f, k = sym_at(im, v, &f);
-            if (k > 0 && im->sym[f].addr == v)
-                for (int j = 0; j < k; j++)
-                    if (im->sym[f + j].exec) im->sym[f + j].addr_taken = 1;
-        }
-    }
-}
-
 static int self_image(void) {
     if (g_self_ok >= 0) return g_self_ok;
     g_self_ok = 0;
@@ -230,7 +191,6 @@ static int self_image(void) {
     if (image_syms(&g_self, (const Elf32_Sym *)(g_self_file + sym->sh_offset), sym->sh_size / sizeof(Elf32_Sym),
                    (const char *)g_self_file + str->sh_offset, str->sh_size))
         return 0;
-    mark_addr_taken(&g_self, g_self_file, (size_t)n, sh, eh->e_shnum, shs);
     g_self_ok = 1;
     return 1;
 }
@@ -589,29 +549,35 @@ static int conv_off(const char *kind, int pol) {
 
 /* PICA200 physical GPU address registers storing (addr >> 3). */
 static int pica_is_addr_reg(uint32_t reg) {
-    return (reg >= 0x085u && reg <= 0x08Bu) || reg == 0x095u || reg == 0x09Du ||
-           reg == 0x11Cu || reg == 0x11Du || reg == 0x200u || reg == 0x238u || reg == 0x239u;
+    return (reg >= 0x085u && reg <= 0x08Au) || reg == 0x095u || reg == 0x09Du ||
+           reg == 0x11Cu || reg == 0x11Du || reg == 0x200u || reg == 0x23Au || reg == 0x23Bu;
 }
 
-/* Structural check for heap/static words that are PICA200 (addr >> 3) physical addresses rather than
- * code pointers, catching collisions even against address-taken functions:
- *  - PICA200 command-list register writes (pair {param, hdr} or consecutive burst sequence)
+/* Structural check for heap/range words that are PICA200 (addr >> 3) physical addresses rather than
+ * code or data pointers:
+ *  - PICA200 command-list register writes (pair {param0, hdr} or burst parameter in full packet)
  *  - nw::font::TextureObject+4 (image >> 3, validated by w/h/fmt/sheets/sheet_size >> 3) */
 static int is_gpu_addr_word(const Conv *c, const uint8_t *at) {
     const uint8_t *base = c->log_base, *end = base + c->log_len;
-    if (at + 8 <= end) {
+    size_t rem = (size_t)(end - at), back = (size_t)(at - base);
+    if (rem >= 8) {
         uint32_t hdr = rd32(at + 4);
-        if ((hdr & 0x7000FC00u) == 0 && (hdr & 0x000F0000u) != 0 && pica_is_addr_reg(hdr & 0x3FFu))
+        uint32_t reg = hdr & 0xFFFFu, mask = (hdr >> 16) & 0xFu;
+        if ((hdr & 0x70000000u) == 0 && reg < 0x300u && mask != 0 && pica_is_addr_reg(reg))
             return 1;
     }
-    for (uint32_t k = 1; k <= 8 && (size_t)(at - base) >= (size_t)(k + 1) * 4; k++) {
-        uint32_t bh = rd32(at - (size_t)k * 4);
-        if ((bh & 0x80000000u) && (bh & 0x7000FC00u) == 0 && (bh & 0x000F0000u) != 0) {
-            uint32_t cnt = (bh >> 20) & 0xFFu;
-            if (cnt >= k && pica_is_addr_reg((bh & 0x3FFu) + k)) return 1;
+    size_t max_k = back >= 8 ? (back / 4 - 1) : 0;
+    if (max_k > 255) max_k = 255;
+    for (size_t k = 1; k <= max_k; k++) {
+        uint32_t bh = rd32(at - k * 4);
+        uint32_t reg = bh & 0xFFFFu, mask = (bh >> 16) & 0xFu, cnt = (bh >> 20) & 0xFFu;
+        if ((bh & 0x70000000u) == 0 && reg < 0x300u && mask != 0 &&
+            cnt >= k && rem >= (size_t)(cnt - k + 1) * 4) {
+            uint32_t r = (bh & 0x80000000u) ? (reg + (uint32_t)k) : reg;
+            if (pica_is_addr_reg(r)) return 1;
         }
     }
-    if (at + 20 <= end) {
+    if (rem >= 20) {
         uint32_t wh = rd32(at + 4);
         uint32_t h = wh & 0xFFFFu, w = wh >> 16;
         if (w >= 8 && w <= 1024 && (w & (w - 1)) == 0 && h >= 8 && h <= 1024 && (h & (h - 1)) == 0) {
@@ -636,6 +602,11 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     for (int i = 0; i < c->cur->nsec; i++)
         if (!strcmp(c->cur->sec[i].name, os->name)) { ns = &c->cur->sec[i]; break; }
     if (ns && ns->addr == os->addr && !strncmp(os->name, ".albw_", 6)) return v;
+    if (!loose && (pol == P_HEAP || pol == P_RANGE) && is_gpu_addr_word(c, at)) {
+        c->unmapped++;
+        logw(c, at, v, v, "skip-gpu", os->name, 0);
+        return v;
+    }
     int f, k = sym_at(&c->old, v, &f);
     const Sym *s = NULL, *n = NULL;
     for (int i = 0; i < k; i++) {
@@ -650,11 +621,6 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         if (!s) return v;
         if (off == 0) {
             if (n && !conv_off("func", pol)) {
-                if (!loose && (pol == P_HEAP || pol == P_RANGE) && (!n->addr_taken || is_gpu_addr_word(c, at))) {
-                    c->unmapped++;
-                    logw(c, at, v, v, "skip-func", s->name, 0);
-                    return v;
-                }
                 c->mapped++;
                 logw(c, at, v, n->addr, "func", s->name, 0);
                 return n->addr;
