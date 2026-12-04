@@ -1056,6 +1056,102 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glUseProgram(blit_prog);
 }
 
+/* Single-screen mode, top screen up: the opening's "Skip" button (a grey pill alone in the middle of an
+ * otherwise black bottom screen, 3DS pixels x 94..226, y 103..137) is not shown, and flipping to the bottom screen
+ * replaced the whole cutscene with black (user). While the game shows it, only the button is drawn at the bottom of
+ * the top screen (the black around it left out); clicking it or pressing Start taps it (plat_poll: skip_input). */
+static GLuint skip_prog;
+static const char *SKIP_FS =
+    "#version 330 core\n"
+    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n"
+    "void main(){ vec3 c = texture(tex, src.xy + uv * src.zw).rgb;\n"
+    /* capsule of the pill in source 3DS pixels (the source rect is SKIP_X0..X1 x SKIP_Y0..Y1, uv.y up) */
+    "  vec2 p = vec2(88.0 + uv.x * 144.0, 144.0 - uv.y * 48.0);\n"
+    "  vec2 q = vec2(clamp(p.x, 111.0, 209.0), 120.0);\n"
+    "  float inside = clamp((17.5 - length(p - q)) * 1.5, 0.0, 1.0);\n"
+    "  float a = max(inside, clamp(max(c.r, max(c.g, c.b)) * 2.5, 0.0, 1.0));\n"   /* the glow fades into the scene */
+    "  if (a <= 0.0) discard; o = vec4(c, a); }\n";
+enum { SKIP_X0 = 88, SKIP_Y0 = 96, SKIP_W = 144, SKIP_H = 48 };   /* source rect on the bottom screen (3DS px, y down) */
+static int g_skip_shown;          /* the button is drawn this frame */
+static float g_skip_win[4];       /* where: window pixels x, y, w, h */
+static int g_skip_tap;            /* frames left of a tap on the button (Start) */
+
+static int skip_px(const Target *bt, int x, int y, uint8_t out[4]) {   /* one bottom-screen pixel, 3DS coordinates */
+    glReadPixels(x * bt->w / 320, bt->h - 1 - y * bt->h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    return (out[0] + out[1] + out[2]) / 3;
+}
+
+static void skip_composite(GLuint fbo, const Layout *l) {
+    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
+        g_skip_shown = 0;
+        return;
+    }
+    const Target *bt = &screens[SCREEN_BOTTOM];
+    if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; return; }
+    static int seen;
+    static unsigned frame;
+    if (frame++ % 6 == 0) {   /* the bottom screen: black everywhere but the pill, white rim above and below its middle */
+        uint8_t px[4];
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+        static const short dark[][2] = {{160, 40}, {160, 200}, {30, 120}, {290, 120}, {20, 20}, {300, 220}, {60, 60}, {260, 180}};
+        int ok = 1;
+        for (unsigned i = 0; i < sizeof dark / sizeof dark[0] && ok; i++) ok = skip_px(bt, dark[i][0], dark[i][1], px) < 12;
+        int top = 0, bot = 0;
+        for (int y = 99; ok && y <= 108; y++) { int v = skip_px(bt, 135, y, px); if (v > top) top = v; }
+        for (int y = 132; ok && y <= 141; y++) { int v = skip_px(bt, 135, y, px); if (v > bot) bot = v; }
+        int fill = ok ? skip_px(bt, 120, 122, px) : 0;
+        seen = ok && top > 140 && bot > 140 && fill > 15 && fill < 110;
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    }
+    g_skip_shown = seen;
+    if (!seen) return;
+    if (!skip_prog) skip_prog = gl_program(BLIT_VS, SKIP_FS);
+    if (!skip_prog) { g_skip_shown = 0; return; }
+    const LayoutRect *r = &l->r[SCREEN_TOP];
+    float u = r->h / 240.0f * 0.75f;   /* three quarters of its size on the 3DS */
+    float w = SKIP_W * u, h = SKIP_H * u;
+    float x = r->x + (r->w - w) * 0.5f, y = r->y + r->h - h - 4 * u;   /* bottom centre (the hearts are at the top) */
+    g_skip_win[0] = x, g_skip_win[1] = y, g_skip_win[2] = w, g_skip_win[3] = h;
+    float src[4] = {SKIP_X0 / 320.0f, 1.0f - (SKIP_Y0 + SKIP_H) / 240.0f, SKIP_W / 320.0f, SKIP_H / 240.0f};
+    float rect[4] = {x / l->ww * 2 - 1, 1 - (y + h) / l->wh * 2, w / l->ww * 2, h / l->wh * 2};
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(skip_prog);
+    glBindVertexArray(blit_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, bt->color);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glUniform4fv(glGetUniformLocation(skip_prog, "src"), 1, src);
+    glUniform4fv(glGetUniformLocation(skip_prog, "rect"), 1, rect);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
+    glUseProgram(blit_prog);
+}
+
+/* plat_poll, before Start is read: a click on the drawn button or Start taps the middle of the real one (6 frames
+ * held, then released: the game wants a press and a release). Start then does not flip to the black bottom screen. */
+static void skip_input(SDL_MouseButtonFlags mb, float mx, float my, uint32_t *held) {
+    static uint32_t prev_start;
+    static int mouse_prev;
+    uint32_t st = *held & KEY_START;
+    int click = (mb & SDL_BUTTON_LMASK) != 0;
+    if (g_skip_shown && !g_separate) {
+        float pd = SDL_GetWindowPixelDensity(win), px = mx * pd, py = my * pd;
+        int on = px >= g_skip_win[0] && px < g_skip_win[0] + g_skip_win[2] && py >= g_skip_win[1] && py < g_skip_win[1] + g_skip_win[3];
+        if (st && !prev_start && !g_skip_tap) g_skip_tap = 6;
+        if (click && !mouse_prev && on && !g_skip_tap) g_skip_tap = 6;
+        *held &= ~KEY_START;
+    }
+    prev_start = st;
+    mouse_prev = click;
+    if (g_skip_tap > 0) {
+        g_skip_tap--;
+        if (g_skip_tap > 0) { in.touch = 1; in.touch_x = 160; in.touch_y = 120; }   /* the last frame: released */
+    }
+}
+
 static void plat_single_screen_set(int on) {
     g_layout_cfg.single_screen = on != 0;
     g_layout_cfg.show_bottom = 0;
@@ -1107,8 +1203,12 @@ static void plat_zoom_key(int step) {
 }
 /* render.c render_frame_end: after the present, before the next frame's game update builds its
  * projections (pumping events can happen mid-frame) */
+void albw_neighbour_terrain_frame(void) __attribute__((weak));   /* runtime/neighbour_terrain.c */
 void plat_frame_end_hook(void) {
     g_view_zoom = (float)g_layout_cfg.zoom / 100.0f;
+    /* zoom-out: load / drop / hide the terrain of the areas around the current one
+     * (native/NEIGHBOUR_TERRAIN.md); between two game frames, like the save states */
+    if (albw_neighbour_terrain_frame) albw_neighbour_terrain_frame();
     if (!g_ws_pending) return;
     int on = g_ws_pending == 2;
     g_ws_pending = 0;
@@ -1474,6 +1574,7 @@ static uint32_t scripted_keys(void) {
  *   touch X Y [N]   touch the bottom screen at (X, Y) (0..319, 0..239) for N frames (default 6), then
  *                   1 frame off
  *   save S | load S save state slot S
+ *   zoom P          Esc > Video > Zoom at P percent (100 = off; 200: native/NEIGHBOUR_TERRAIN.md)
  *   log             print Link's position
  *   quit            leave the game
  * Link's position: the object of the player update 001EA96C (albw_dbg_player), +0x30 x / y / z
@@ -1592,6 +1693,10 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
         char nm[64] = "";
         sscanf(rest, " %63[^; ]", nm);
         route_saveset(nm);
+        done = 1;
+    } else if (!strcmp(op, "zoom")) {   /* zoom <percent>: Esc > Video > Zoom (100 = off) */
+        plat_zoom_set(atoi(rest));
+        fprintf(stderr, "route: %s at f=%ld\n", step, g_plat_frames);
         done = 1;
     } else if (!strcmp(op, "speed")) {   /* speed <percent>: like ALBW_SPEED, after a state load (0 = unlimited) */
         g_dbg_speed = atoi(rest);
@@ -1805,6 +1910,8 @@ int plat_poll(void) {
         in.touch_y = g_route_ty;
     }
     in.held = kb | gp | cp | (in.touch ? KEY_TOUCH : 0) | sk;
+    skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
+    if (in.touch) in.held |= KEY_TOUCH;
     /* single-screen remaps only in the field (Link exists): at the title and the file select
      * Start goes to the game (straight to picking a save) and its own cursor works with the D-pad */
     /* in the field = the player update (001EA96C, it sets albw_dbg_player) ran within the last 10
@@ -1945,6 +2052,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     sel_composite(l);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
+    skip_composite(fbo, l);    /* single-screen: the opening's Skip button, without the black around it */
     if (fbo == 0 && !g_menu_open && g_zoom_shown_ns && l->visible[SCREEN_TOP]) {
         if (plat_ticks_ns() - g_zoom_shown_ns > 1500000000ull) g_zoom_shown_ns = 0;
         else menu_zoom_overlay(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
