@@ -26,31 +26,62 @@ MESA_VER=26.2.1
 CC=i686-w64-mingw32-gcc
 DEPS=$ROOT/build/win-deps
 OUT=$ROOT/build/windows-release
-command -v $CC >/dev/null || { echo "Install the MinGW-w64 cross compiler first ($CC)."; exit 1; }
+# SHA-256 of the downloads (change together with the versions above; sha256sum build/win-deps/*)
+SDL_SHA=d2d3bf3fb97a90b22e908a306d7362631ef1bab229d988fe6669595dc29cd9ed
+ZLIB_SHA=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+MESA_SHA=cbc2679d25a513ce02c79957f3c3eb9061ccf286dfd6495388687dc8a445964e
+for t in $CC i686-w64-mingw32-objdump curl make 7z; do
+    command -v $t >/dev/null || { echo "Missing tool: $t (MinGW-w64 i686 cross compiler + binutils, curl, make, 7z / p7zip)."; exit 1; }
+done
 mkdir -p "$DEPS" build/win
+fetch() {   # fetch <url> <file> <sha256>: download once, refuse a file whose checksum differs
+    if [[ ! -f $2 ]]; then
+        curl -fsSL -o "$2.part" "$1" || { echo "download failed: $1"; exit 1; }
+        mv "$2.part" "$2"
+    fi
+    echo "$3  $2" | sha256sum -c --quiet - || { echo "checksum mismatch: $2 (delete it to download again)"; exit 1; }
+}
 
 # --- 1. the game program: the Linux build with native code that does not use %gs ------------------
 # (-femulated-tls: thread-local variables through pthread keys; -fno-stack-protector for the native
 #  layer; the decompiled objects' canary reads are patched by the loader)
 echo "== game program (Windows variant)"
-ALBW_LINK_OUT=build/win/albw ALBW_NOBJ=build/nobj-win \
-ALBW_EXTRA_CFLAGS="-femulated-tls -fno-stack-protector -DALBW_WINDOWS" \
-ALBW_FCONV_INTERIM=${ALBW_FCONV_INTERIM:-0} ALBW_JOBS=${ALBW_JOBS:-2} tools/link.sh | tail -1
+LOG=build/win/link.log
+if ! ALBW_LINK_OUT=build/win/albw ALBW_NOBJ=build/nobj-win \
+     ALBW_EXTRA_CFLAGS="-femulated-tls -fno-stack-protector -DALBW_WINDOWS" \
+     ALBW_FCONV_INTERIM=${ALBW_FCONV_INTERIM:-0} ALBW_JOBS=${ALBW_JOBS:-2} tools/link.sh >"$LOG" 2>&1; then
+    tail -30 "$LOG"; echo "link failed (full log: $LOG)"; exit 1
+fi
+tail -1 "$LOG"
 
 # --- 2. SDL3 (official MinGW development package) ------------------------------------------------
 SDL=$DEPS/SDL3-$SDL_VER/i686-w64-mingw32
 if [[ ! -f $SDL/bin/SDL3.dll ]]; then
     echo "== downloading SDL3 $SDL_VER"
-    curl -fsSL -o "$DEPS/sdl3.tgz" \
-        "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VER/SDL3-devel-$SDL_VER-mingw.tar.gz"
+    fetch "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VER/SDL3-devel-$SDL_VER-mingw.tar.gz" \
+        "$DEPS/sdl3.tgz" $SDL_SHA
     tar -C "$DEPS" -xzf "$DEPS/sdl3.tgz"
 fi
+
+# --- 2b. every function the game program imports must exist on Windows ------------------------------
+# (v0.2.7 shipped a loader without 5 C-library functions the game called: it refused to start). The
+# game's undefined, non-weak dynamic symbols must be in windows/loader.c's import table (I("name", ...))
+# or, for SDL_*, exported by SDL3.dll.
+echo "== checking the game's imports against the loader and SDL3.dll"
+LLVM_BIN=$( [[ -f build/llvm_bin ]] && cat build/llvm_bin || true )
+READELF=$(command -v llvm-readelf || command -v readelf || echo "$LLVM_BIN/llvm-readelf")
+need=$("$READELF" --dyn-syms -W build/win/albw | awk '$7 == "UND" && $5 != "WEAK" && $8 != "" { sub(/@.*/, "", $8); print $8 }' | sort -u)
+have_loader=$(grep -oE 'I\("[A-Za-z0-9_]+"' windows/loader.c | sed -E 's/I\("//; s/"$//' | sort -u)
+have_sdl=$(i686-w64-mingw32-objdump -p "$SDL/bin/SDL3.dll" | awk '/\[Ordinal\/Name Pointer\] Table/ {t = 1; next} t && NF == 0 {t = 0} t {print $NF}' | sort -u)
+missing=$(comm -23 <(echo "$need") <(printf '%s\n%s\n' "$have_loader" "$have_sdl" | sort -u))
+[[ -z $missing ]] || { echo "The Windows loader / SDL3.dll lack functions the game imports:"; echo "$missing" | sed 's/^/    /'; exit 1; }
+echo "   $(echo "$need" | wc -l) imports, all provided"
 
 # --- 3. zlib (static) ------------------------------------------------------------------------------
 ZL=$DEPS/zlib-i686
 if [[ ! -f $ZL/lib/libz.a ]]; then
     echo "== building zlib $ZLIB_VER"
-    curl -fsSL -o "$DEPS/zlib.tgz" "https://github.com/madler/zlib/releases/download/v$ZLIB_VER/zlib-$ZLIB_VER.tar.gz"
+    fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_VER/zlib-$ZLIB_VER.tar.gz" "$DEPS/zlib.tgz" $ZLIB_SHA
     tar -C "$DEPS" -xzf "$DEPS/zlib.tgz"
     make -s -C "$DEPS/zlib-$ZLIB_VER" -f win32/Makefile.gcc PREFIX=i686-w64-mingw32- libz.a >/dev/null
     mkdir -p "$ZL/include" "$ZL/lib"
@@ -60,12 +91,13 @@ fi
 
 # --- 4. Mesa (software OpenGL fallback) ------------------------------------------------------------
 MESA=$DEPS/mesa-$MESA_VER
-if [[ ! -f $MESA/x86/opengl32.dll ]] && command -v 7z >/dev/null; then
+if [[ ! -f $MESA/x86/opengl32.dll ]]; then   # (was skipped without 7z: a package without the fallback)
     echo "== downloading Mesa $MESA_VER (software OpenGL fallback)"
-    curl -fsSL -o "$DEPS/mesa.7z" \
-        "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VER/mesa3d-$MESA_VER-release-mingw.7z"
+    fetch "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA_VER/mesa3d-$MESA_VER-release-mingw.7z" \
+        "$DEPS/mesa.7z" $MESA_SHA
     mkdir -p "$MESA" && 7z x -y -o"$MESA" "$DEPS/mesa.7z" >/dev/null
 fi
+[[ -f $MESA/x86/opengl32.dll ]] || { echo "Mesa unpacked without x86/opengl32.dll: $MESA"; exit 1; }
 
 # --- 5. the loader ---------------------------------------------------------------------------------
 echo "== ALBW.exe"
@@ -81,10 +113,8 @@ $CC -O2 -mstackrealign -Wall -Wno-unused-function -I"$ZL/include" windows/loader
 rm -rf "${OUT:?}"
 mkdir -p "$OUT"
 cp build/win/ALBW.exe build/win/albw build/win/albw.ssmap "$SDL/bin/SDL3.dll" "$OUT/"
-if [[ -f $MESA/x86/opengl32.dll ]]; then
-    mkdir -p "$OUT/mesa"
-    cp "$MESA"/x86/{opengl32.dll,libgallium_wgl.dll} "$OUT/mesa/" 2>/dev/null || cp "$MESA"/x86/*.dll "$OUT/mesa/"
-fi
+mkdir -p "$OUT/mesa"
+cp "$MESA"/x86/{opengl32.dll,libgallium_wgl.dll} "$OUT/mesa/" 2>/dev/null || cp "$MESA"/x86/*.dll "$OUT/mesa/"
 cp windows/HOW_TO_PLAY.txt "$OUT/HOW TO PLAY.txt"
 [[ -f VERSION ]] && cp VERSION "$OUT/VERSION"
 cp packaging/recomplauncher.json "$OUT/recomplauncher.json"   # RecompLauncher: at the top of the zip (issue 20)
