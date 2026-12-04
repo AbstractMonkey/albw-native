@@ -1,12 +1,13 @@
 # Where the port stands
 
-Last updated 2026-12-01 (release **v0.2.26**). Details of every fix:
+Last updated 2026-12-03 (release **v0.2.27**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.2.27](https://github.com/spacestate1/albw-native/releases/tag/v0.2.27) | 2026-12-03 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | **Zoom out shows the neighbouring areas' landscape** past the area's edge (BOOT_LOG 211); crashes: Hyrule Castle sound (issue 34), Lorule item spawn (213), Arrghus hookshot / reflection and Rupee counter (PR 35), twin Rupee counter (PR 36); Thieves' Hideout wall-merge from the conveyor and chest item-get effect alignment (PR 36); Android: crash after the file select on devices where the VRAM range was taken (AYN Thor, issue 31) and the crash-handler loop (214); single-screen Skip button |
 | [v0.2.26](https://github.com/spacestate1/albw-native/releases/tag/v0.2.26) | 2026-12-01 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Wrong game file explained in a popup, exit code 3, Android's bad copy deleted (issues 21, 24, 26, 27); Android: bottom screen on a second display (AYN Thor, issue 23), touch controls On / Auto / Off (issue 25); RecompLauncher manifest and `ALBW.exe --rom` (issue 20); Lorule cave fog (BOOT_LOG 210) |
 | [v0.2.25](https://github.com/spacestate1/albw-native/releases/tag/v0.2.25) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Tower of Hera springs throw Link the way they face; hammer shockwave on impact; Lost Woods ghosts in their ring of eight instead of on one spot; no slowdown (~6 fps) during the ghosts' dialogue (op-pool collector ran every frame); Link stays on the Master Sword pedestal during the cutscene (BOOT_LOG 205-209) |
 | [v0.2.24](https://github.com/spacestate1/albw-native/releases/tag/v0.2.24) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Hookshot crash in the Tower of Hera; Tornado Rod drawn as glowing rings; particle effects keep their tint colour; single-screen item icons: no empty slots, shown right after a state load (BOOT_LOG 201-204) |
@@ -56,7 +57,7 @@ differing functions and every address in `native/`).
 - Late-game saves load (Death Mountain, Lorule).
 - Language: `ALBW_LANGUAGE=1..5` (1 English, 2 French, 3 German, 4 Italian, 5 Spanish; default 1).
 - Zoom out on the overworld shows the neighbouring areas' terrain instead of blue past the area's
-  edge (after v0.2.26, not released yet; BOOT_LOG 211). How it works and its limits:
+  edge (v0.2.27; BOOT_LOG 211). How it works and its limits:
   [native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md).
 
 ## Recent work (2026-11-19 / 20)
