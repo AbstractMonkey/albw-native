@@ -8,6 +8,8 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <jni.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 
@@ -20,7 +22,38 @@
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "albw", __VA_ARGS__)
 
+/* The 3DS VRAM range (native/sdk/gfx.c VRAM_3DS_BASE / VRAM_SIZE). The game compares addresses with
+ * it, so gfx.c maps VRAM there; anywhere else those checks miss and loading a save crashed (GitHub
+ * #31, AYN Thor: "gfx: VRAM 0xc4f80000.. (relocated)", SIGSEGV in libc a few seconds after the file
+ * select). On some devices the graphics driver or Android has taken the range by the time the game
+ * initialises VRAM, so it is reserved here, when ALBWActivity loads this library (before SDL opens
+ * a window or a GL context), and gfx.c maps VRAM over the reservation (ALBW_VRAM_RESERVED). */
+#define VRAM_BASE 0x1F000000u
+#define VRAM_SPAN 0x00600000u
+
+static void reserve_vram(void) {
+    static int done;
+    if (done) return;
+    done = 1;
+    void *want = (void *)(unsigned long)VRAM_BASE;
+    void *p = mmap(want, VRAM_SPAN, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == want) {
+        setenv("ALBW_VRAM_RESERVED", "1", 1);
+        return;
+    }
+    LOG("boot: VRAM range %#x..%#x is in use (%s): game VRAM goes elsewhere", VRAM_BASE, VRAM_BASE + VRAM_SPAN,
+        p == MAP_FAILED ? strerror(errno) : "another address");
+    if (p != MAP_FAILED) munmap(p, VRAM_SPAN);
+}
+
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)vm, (void)reserved;
+    reserve_vram();
+    return JNI_VERSION_1_6;
+}
+
 int SDL_main(int argc, char **argv) {
+    reserve_vram();   /* no-op when JNI_OnLoad already ran */
     void *want = (void *)(unsigned long)GAME_BASE, *h = NULL;
     void *p = mmap(want, GAME_SPAN, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
     if (p == want) {

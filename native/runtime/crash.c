@@ -137,7 +137,14 @@ static int log_path_ok(void) {
     return n < sizeof g_log_path && n > 4 && !memcmp(g_log_path + n - 4, ".log", 4);
 }
 
+static volatile sig_atomic_t g_in_crash;   /* (crash.o is left out of save states: tools/gen_ssmap.py) */
+
 static void on_crash(int sig, siginfo_t *si, void *uc) {
+    /* A second signal while reporting (or the re-raise below coming back here): exit at once. On
+     * Android the runtime chains signal handlers and SA_RESETHAND did not restore the default action,
+     * so raise() re-entered this handler for ever and the log grew to gigabytes (GitHub #31). */
+    if (g_in_crash) _exit(128 + sig);
+    g_in_crash = 1;
     int saved = errno;
     int log_ok = log_path_ok();
     /* the log file first: if writing the report faults again, the file still has it */
@@ -157,7 +164,15 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
     errno = saved;
     /* SA_RESETHAND restored the default action: re-raise for the core dump / exit status (a fault
      * would also repeat on return, but SIGABRT / raised signals would not) */
+    {   /* sigaction, not signal(): the Windows loader provides only sigaction */
+        struct sigaction dfl;
+        memset(&dfl, 0, sizeof dfl);
+        dfl.sa_handler = SIG_DFL;
+        sigemptyset(&dfl.sa_mask);
+        sigaction(sig, &dfl, NULL);
+    }
     raise(sig);
+    _exit(128 + sig);   /* the default action did not end the process */
 }
 
 static void mkdir_p(char *path) {

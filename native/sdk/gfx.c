@@ -283,8 +283,14 @@ static void init_once(void) {
     g_t0 = now_ns();
     /* VRAM at its 3DS address if free (see header), else anywhere low */
     void *want = (void *)(uintptr_t)VRAM_3DS_BASE;
-    void *p = mmap(want, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE,
-                   -1, 0);
+    void *p = MAP_FAILED;
+    const char *rel = getenv("ALBW_VRAM_RELOCATE");   /* debug: put VRAM elsewhere, as when the range is taken */
+    if (rel && *rel && *rel != '0')
+        ;
+    else if (getenv("ALBW_VRAM_RESERVED"))   /* Android: reserved for us at load (packaging/android/boot.c, #31) */
+        p = mmap(want, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    else
+        p = mmap(want, VRAM_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (p != MAP_FAILED && p != want) {
         munmap(p, VRAM_SIZE); /* old kernel treated NOREPLACE as a hint */
         p = MAP_FAILED;
