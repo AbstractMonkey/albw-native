@@ -10,6 +10,7 @@ Output (read by native/runtime/savestate.c at the first save / load):
 A range is every input section of the output sections .data and .bss (and COMMON) whose object
 is one of ours (under build/) and not a host-side or separately-saved module:
   host side   native/platform/* (window, GL, input, menu, layout), native/render/* (GL renderer),
+              native/assets/* (ROM readers: an open file and its path table),
               native/audio/output.o (device ring), native/audio/fx.o, runtime prof / crash /
               fatal / entry / lowmem / savestate / ss_ctx
   own code    sdk/os.o, sdk/gfx.o, sdk/fs.o, sdk/memory.o (savestate.c saves them through their
@@ -24,6 +25,7 @@ EXCLUDE = [
     r"/native/audio/mixer\.o$",
     r"/native/runtime/(prof|crash|fatal|entry|lowmem|savestate|ss_ctx|ss_convert|pmem)\.o$",
     r"/native/sdk/(os|gfx|fs|memory|snd|light)\.o$",
+    r"/native/assets/",   # ROM readers (romfs table, fd): host side, used by runtime/neighbour_terrain.c
 ]
 
 def lld_ranges(lines):

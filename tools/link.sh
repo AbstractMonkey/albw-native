@@ -85,7 +85,9 @@ fi
 NATIVE=()
 PLATFORM_SRC="native/platform/platform.c native/platform/drmlease.c native/platform/lease_touch.c third_party/wayland/drm-lease-v1-protocol.c"
 [[ $ARCH == android ]] && PLATFORM_SRC="native/platform/platform.c native/platform/android.c"
-for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$"); do
+# native/assets/{romfs,yaz0,sarc,bch,texture}.c: the ROM readers runtime/neighbour_terrain.c uses (zoom-out
+# neighbour terrain, native/NEIGHBOUR_TERRAIN.md); host side, left out of save states (tools/gen_ssmap.py)
+for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c native/assets/romfs.c native/assets/yaz0.c native/assets/sarc.c native/assets/bch.c native/assets/texture.c $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$"); do
     # one object per source path (native/render/h3d.c and native/sdk/h3d.c share a basename)
     o=$NOBJ/${f%.c}.o
     mkdir -p "$(dirname "$o")"

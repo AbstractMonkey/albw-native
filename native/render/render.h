@@ -328,6 +328,8 @@ RTexUnit *render_texunit(int unit);
  * (draw dropped) when there is no render target. */
 int render_draw_bind(void);
 void render_draw_done(void);
+/* inside bind / done: draw this one `units` of polygon offset further back (neighbour terrain) */
+void render_draw_behind(float units);
 
 /* ------------------------------------------------------------------ debugging / tests */
 

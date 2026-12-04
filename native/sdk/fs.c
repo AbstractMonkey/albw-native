@@ -139,6 +139,7 @@ static struct {
     uint64_t romfs_l3_size;
     uint64_t exefs_off;     /* absolute file offset of the ExeFS header */
     uint64_t exefs_size;
+    char path[4096];        /* the file opened (albw_rom_path) */
 } rom;
 
 static uint32_t rd32(const uint8_t *p) {
@@ -347,10 +348,20 @@ static void rom_open_locked(void) {
                   (unsigned long long)((rom.romfs_l3_off + l3_size) >> 20));
     rom.fd = fd;
     rom.ready = 1;
+    snprintf(rom.path, sizeof rom.path, "%s", path);
     if (getenv("ALBW_SELFTEST_PREAD")) selftest_pread(fd, rom.romfs_l3_off);
     fs_log("ROM %s: RomFS level 3 at 0x%llx size 0x%llx, ExeFS at 0x%llx", path,
            (unsigned long long)rom.romfs_l3_off, (unsigned long long)rom.romfs_l3_size,
            (unsigned long long)rom.exefs_off);
+}
+
+/* The path of the ROM the game runs from (opened on first use), for native code that reads
+ * RomFS files itself: runtime/neighbour_terrain.c through native/assets/romfs.c. */
+const char *albw_rom_path(void) {
+    pthread_mutex_lock(&fs_lock);
+    rom_open_locked();
+    pthread_mutex_unlock(&fs_lock);
+    return rom.path;
 }
 
 /* Find an ExeFS section by name ("icon", "banner", "logo", ".code").  fs_lock held. */

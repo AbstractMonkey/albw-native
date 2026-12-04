@@ -46,6 +46,7 @@ is_game() { local d; d=$(dirname "$1"); [[ " $GAMEDIRS " == *" $d "* ]]; }
 # was lost). A file there named like one in a decomp directory replaces it in this build.
 OVR=" $( (ls native/x64/*.c native/refs/lms/*.c 2>/dev/null || true) | xargs -rn1 basename | tr "\n" " ") "
 for f in "${PLATFORM[@]}" native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c \
+         native/assets/romfs.c native/assets/yaz0.c native/assets/sarc.c native/assets/bch.c native/assets/texture.c \
          $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c \
               native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) \
          $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$") \

@@ -55,6 +55,9 @@ differing functions and every address in `native/`).
   the map; Tab / right-stick click flips screens; D-pad + A on the bottom screen.
 - Late-game saves load (Death Mountain, Lorule).
 - Language: `ALBW_LANGUAGE=1..5` (1 English, 2 French, 3 German, 4 Italian, 5 Spanish; default 1).
+- Zoom out on the overworld shows the neighbouring areas' terrain instead of blue past the area's
+  edge (after v0.2.26, not released yet; BOOT_LOG 211). How it works and its limits:
+  [native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md).
 
 ## Recent work (2026-11-19 / 20)
 

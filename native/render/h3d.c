@@ -43,6 +43,9 @@
  */
 #define _GNU_SOURCE
 #include "h3d.h"
+/* runtime/neighbour_terrain.c (weak: the render tests link without the runtime): 1 when the vertex
+ * data at game address `a` belongs to zoom-out neighbour terrain */
+__attribute__((weak)) int albw_neighbour_draw(uint32_t a) { (void)a; return 0; }
 
 #include <pthread.h>
 #include <stdbool.h>
@@ -895,6 +898,15 @@ static void draw(const ROp *op) {
         if (getenv("ALBW_H3D_DROPTRACE")) fprintf(stderr, "h3d-drop: render_draw_bind failed\n");
         pthread_mutex_unlock(&g_mx); g_st.dropped++; return; }
     if (eft_prim) render_set_vs_bool(eft_vsb);
+    {   /* zoom-out neighbour terrain (runtime/neighbour_terrain.c): its vertices lie in a neighbour's
+         * BCH bytes; drawn behind, so the game's own area wins wherever both draw (the current
+         * area's model reaches a few units past its square, e.g. FieldLight24's southern trees,
+         * which the higher desert plateau next to it covered) */
+        static float units = -1;   /* ALBW_NEIGHBOUR_DEPTH: polygon offset units (0: off) */
+        if (units < 0) { const char *e = getenv("ALBW_NEIGHBOUR_DEPTH"); units = e && *e ? (float)atof(e) : 20000.f; }
+        uint32_t va = h3d_vtx_ext(v) && v->nbuffers ? v->baddr[0] : v->addr;
+        if (units > 0 && albw_neighbour_draw(va)) render_draw_behind(units);
+    }
     glBindVertexArray(v->vao);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->ibo);
     /* constant attributes, and (0, 0, 0, 1) for inputs the mesh does not provide */

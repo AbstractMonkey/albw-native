@@ -1880,6 +1880,16 @@ int render_draw_bind(void) {
     return 1; /* keeps the lock until render_draw_done */
 }
 
+/* Between render_draw_bind and render_draw_done: push this draw's depth back by `units` (polygon
+ * offset, on top of the game's own). Used for the zoom-out neighbour terrain (render/h3d.c,
+ * runtime/neighbour_terrain.c): wherever the game's own area draws, it wins over a neighbour.
+ * The next draw re-applies the game's fragment state. */
+void render_draw_behind(float units) {
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    rglPolygonOffset(0.f, (R.frag.poly_offset_enable ? R.frag.poly_offset_units : 0.f) + units);
+    R.frag_dirty = true;
+}
+
 void render_draw_done(void) {
     if (dumping()) {
         dump_draw_after(g_ext_before, "extdraw", 0);
