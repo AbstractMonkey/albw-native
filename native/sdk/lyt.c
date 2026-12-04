@@ -197,8 +197,9 @@ uint32_t *func_0041F3C0(uint8_t *drawer, uint32_t *p, const void *src, uint32_t 
  * (pixels, origin at the screen centre, y up; the shader's pane path: record c9+i -> modelview rows
  * at pool[ia], geometry (size, pos) at pool[ib], pools at drawer +0x1F8) are checked here: a pane
  * at least 340 wide (wider than the 320-pixel bottom screen, so a top-screen window, not the HUD),
- * inside the 400 x 240 screen (a shop draws a 512 x 512 backdrop pane reaching far off it) and
- * reaching into the corner x > 110, y < -70 marks the frame (albw_ui_corner_frame). */
+ * inside the 400 x 240 screen (a shop draws a 512 x 512 backdrop pane reaching y0 = -256, whereas
+ * bottom item-get boxes extend down to y0 ~ -131) and reaching into x > 110, y < -70 marks the
+ * frame (albw_ui_corner_frame). */
 long albw_ui_corner_frame = -100;
 static void corner_check(const uint8_t *drawer, int n) {
     extern long g_plat_frames;
@@ -216,7 +217,7 @@ static void corner_check(const uint8_t *drawer, int n) {
             if (qy < y0) y0 = qy;
             if (qy > y1) y1 = qy;
         }
-        if (x1 - x0 >= 340.0f && x0 >= -210.0f && x1 <= 210.0f && y0 >= -130.0f && y1 <= 125.0f &&   /* on screen */
+        if (x1 - x0 >= 340.0f && x0 >= -210.0f && x1 <= 210.0f && y0 >= -145.0f && y1 <= 125.0f &&   /* on screen */
             x1 > 110.0f && y0 < -70.0f) {
             if (getenv("ALBW_CORNER_TRACE") && albw_ui_corner_frame != g_plat_frames)
                 fprintf(stderr, "corner: f=%ld window pane x[%.0f,%.0f] y[%.0f,%.0f]\n", g_plat_frames, x0, x1, y0, y1);
