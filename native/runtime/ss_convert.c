@@ -35,13 +35,10 @@
 
 #include "runtime.h"
 #include "ss_convert.h"
-#include "../render/render.h"
 
 #define TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
 #if UINTPTR_MAX == 0xFFFFFFFFu
-int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
-void albw_gfx_vram(uint8_t **base, size_t *size);
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
 typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
@@ -58,8 +55,6 @@ typedef struct {
     const uint8_t *code;
     size_t code_n;
 } Image;
-
-static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static uint32_t fnv(const char *a, const char *b) {
     uint32_t h = 2166136261u;
@@ -212,6 +207,8 @@ typedef struct {
     size_t xlay_n, rnga_n, syms_n, roda_n, code_n;
 } Parse;
 
+static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
     if (ps->n >= 96) return -1;
     ps->b[ps->n++] = (Blob){off, len, pol, addr, tag};
@@ -276,10 +273,8 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         if (tag == TAG('S', 'Y', 'M', 'S')) { ps->syms = d; ps->syms_n = len; continue; }
         if (tag == TAG('R', 'O', 'D', 'A')) { ps->roda = d; ps->roda_n = len; continue; }
         if (tag == TAG('C', 'O', 'D', 'E')) { ps->code = d; ps->code_n = len; continue; }
-        /* VRAM holds pixels; POOL holds variable-length serialized ROp records (no movable ELF
-         * pointers, and entries are not 4-byte aligned); the small structured thread records hold
-         * return addresses (contexts). */
-        int pol = (tag == TAG('V', 'R', 'A', 'M') || tag == TAG('P', 'O', 'O', 'L')) ? P_SKIP
+        /* VRAM holds pixels; the small structured records may hold return addresses (contexts) */
+        int pol = tag == TAG('V', 'R', 'A', 'M') ? P_SKIP
                 : (tag == TAG('M', 'T', 'L', 'S') || tag == TAG('O', 'S', 'K', '1')) ? P_STACK : P_HEAP;
         add_blob(ps, at, len, pol, 0, tag);
     }
@@ -392,10 +387,7 @@ typedef struct {
     FILE *log;            /* ALBW_SS_CONVERT_LOG=<file>: every rewritten word */
     uint32_t log_tag;
     const uint8_t *log_base;
-    size_t log_len;
     uint32_t log_addr;
-    struct { uint32_t base, len; } gpu_mem[3];
-    int ngpu_mem;
 } Conv;
 
 static void logw(Conv *c, const uint8_t *at, uint32_t v, uint32_t w, const char *kind, const char *name, uint32_t off) {
@@ -552,143 +544,7 @@ static int conv_off(const char *kind, int pol) {
     return 0;
 }
 
-/* PICA200 physical GPU address registers storing (addr >> 3). */
-static int pica_is_addr_reg(uint32_t reg) {
-    return (reg >= 0x085u && reg <= 0x08Au) || reg == 0x095u || reg == 0x09Du ||
-           reg == 0x11Cu || reg == 0x11Du || reg == 0x200u || reg == 0x23Au || reg == 0x23Bu;
-}
-
-static int is_gpu_phys_addr(const Conv *c, uint32_t v) {
-    if (v > 0x1FFFFFFFu) return 0;
-    uint32_t addr = v << 3;
-    for (int i = 0; i < c->ngpu_mem; i++) {
-        uint32_t base = c->gpu_mem[i].base, len = c->gpu_mem[i].len;
-        if (addr >= base && addr - base < len) return 1;
-    }
-    return 0;
-}
-
-static size_t pica_packet_step(const uint8_t *pkt, const uint8_t *end,
-                               uint32_t *out_reg, uint32_t *out_mask, uint32_t *out_cnt, int *out_cons) {
-    if ((size_t)(end - pkt) < 8) return 0;
-    uint32_t h = rd32(pkt + 4);
-    if (h == RENDER_MARK) {
-        if (out_reg) *out_reg = 0xFFFFFFFFu;
-        if (out_mask) *out_mask = 0;
-        if (out_cnt) *out_cnt = 0;
-        if (out_cons) *out_cons = 0;
-        return 8;
-    }
-    if ((h & 0x70000000u) != 0) return 0;
-    uint32_t reg = h & 0xFFFFu, mask = (h >> 16) & 0xFu, cnt = (h >> 20) & 0xFFu;
-    int cons = (h >> 31) != 0;
-    if (reg >= 0x300u || mask == 0 || (cons && reg + cnt >= 0x300u)) return 0;
-    size_t words = (2u + (size_t)cnt + 1u) & ~(size_t)1u;
-    if ((size_t)(end - pkt) < words * 4u) return 0;
-    if (out_reg) *out_reg = reg;
-    if (out_mask) *out_mask = mask;
-    if (out_cnt) *out_cnt = cnt;
-    if (out_cons) *out_cons = cons;
-    return words * 4u;
-}
-
-static int pica_is_nop(const uint8_t *pkt, const uint8_t *end) {
-    return (size_t)(end - pkt) >= 8 && rd32(pkt) == 0 && rd32(pkt + 4) == 0;
-}
-
-static int pica_chain_fwd(const uint8_t *q, const uint8_t *end, int limit) {
-    int n = 0, nops = 0;
-    while (q < end && n < limit) {
-        if (pica_is_nop(q, end)) {
-            if (++nops > 4) break;
-            q += 8;
-            continue;
-        }
-        size_t st = pica_packet_step(q, end, NULL, NULL, NULL, NULL);
-        if (!st) break;
-        n++;
-        nops = 0;
-        q += st;
-    }
-    return n;
-}
-
-static int pica_chain_bwd(const uint8_t *base, const uint8_t *cur, int depth) {
-    if (depth <= 0) return 0;
-    int best = 0;
-    const uint8_t *c = cur;
-    for (int nops = 0; nops <= 4; nops++) {
-        if (nops > 0) {
-            if ((size_t)(c - base) < 8 || !pica_is_nop(c - 8, c)) break;
-            c -= 8;
-        }
-        for (size_t back_w = 2; back_w <= 258 && (size_t)(c - base) >= back_w * 4u; back_w += 2) {
-            const uint8_t *bp = c - back_w * 4u;
-            if (pica_packet_step(bp, c, NULL, NULL, NULL, NULL) == back_w * 4u) {
-                int n = 1 + pica_chain_bwd(base, bp, depth - 1);
-                if (n >= depth) return n;
-                if (n > best) best = n;
-            }
-        }
-    }
-    return best;
-}
-
-static int pica_stream_valid(const uint8_t *base, const uint8_t *end, const uint8_t *pkt, size_t step) {
-    int f = pica_chain_fwd(pkt + step, end, 2);
-    if (f >= 2) return 1;
-    int b = pica_chain_bwd(base, pkt, 2 - f);
-    return (f + b) >= 2;
-}
-
-/* Structural check for heap/range words that are PICA200 (addr >> 3) physical addresses rather than
- * code or data pointers:
- *  - nw::font::TextureObject+4 (image >> 3, validated by w/h/fmt/sheets/sheet_size >> 3)
- *  - PICA200 command-list register writes whose decoded address lies in GPU memory and whose
- *    enclosing packet belongs to a valid surrounding PICA command stream (>= 2 adjacent packets) */
-static int is_gpu_addr_word(const Conv *c, const uint8_t *at, uint32_t v) {
-    const uint8_t *base = c->log_base, *end = base + c->log_len;
-    size_t rem = (size_t)(end - at), back = (size_t)(at - base);
-    if (rem >= 20) {
-        uint32_t wh = rd32(at + 4);
-        uint32_t h = wh & 0xFFFFu, w = wh >> 16;
-        if (w >= 8 && w <= 1024 && (w & (w - 1)) == 0 && h >= 8 && h <= 1024 && (h & (h - 1)) == 0) {
-            uint8_t fmt = at[10], sheets = at[11];
-            static const uint8_t bpp[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};
-            if (fmt < 14 && sheets >= 1 && sheets <= 64) {
-                uint32_t ssz_sh3 = (uint32_t)(((uint64_t)w * h * bpp[fmt] / 8) >> 3);
-                if (rd32(at + 12) == ssz_sh3 && (rd32(at + 16) & ~0xFFu) == 0) return 1;
-            }
-        }
-    }
-    if (!is_gpu_phys_addr(c, v)) return 0;
-    {
-        uint32_t reg, mask, cnt;
-        int cons;
-        size_t step = pica_packet_step(at, end, &reg, &mask, &cnt, &cons);
-        if (step && reg != 0xFFFFFFFFu && mask == 0xFu && pica_is_addr_reg(reg) &&
-            pica_stream_valid(base, end, at, step))
-            return 1;
-    }
-    size_t max_k = back >= 8 ? (back / 4 - 1) : 0;
-    if (max_k > 255) max_k = 255;
-    for (size_t k = 1; k <= max_k; k++) {
-        const uint8_t *pkt = at - (k + 1) * 4;
-        uint32_t bh = rd32(pkt + 4);
-        if ((bh & 0x700F0000u) != 0x000F0000u) continue;
-        uint32_t reg = bh & 0xFFFFu, cnt = (bh >> 20) & 0xFFu;
-        if (reg >= 0x300u || cnt < k) continue;
-        uint32_t r = (bh & 0x80000000u) ? (reg + (uint32_t)k) : reg;
-        if (!pica_is_addr_reg(r)) continue;
-        size_t step = pica_packet_step(pkt, end, NULL, NULL, NULL, NULL);
-        if (step && pica_stream_valid(base, end, pkt, step)) return 1;
-    }
-    return 0;
-}
-
 static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
-    static int loose = -1;
-    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;   /* debug: no heap target / GPU rules */
     if (v < c->old_lo || v >= c->old_hi) return v;
     const Sec *os = sec_of(&c->old, v);
     if (!os) return v;
@@ -696,11 +552,6 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     for (int i = 0; i < c->cur->nsec; i++)
         if (!strcmp(c->cur->sec[i].name, os->name)) { ns = &c->cur->sec[i]; break; }
     if (ns && ns->addr == os->addr && !strncmp(os->name, ".albw_", 6)) return v;
-    if (!loose && (pol == P_HEAP || pol == P_RANGE) && is_gpu_addr_word(c, at, v)) {
-        c->unmapped++;
-        logw(c, at, v, v, "skip-gpu", os->name, 0);
-        return v;
-    }
     int f, k = sym_at(&c->old, v, &f);
     const Sym *s = NULL, *n = NULL;
     for (int i = 0; i < k; i++) {
@@ -714,11 +565,7 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     if (os->flags & SHF_EXECINSTR) {
         if (!s) return v;
         if (off == 0) {
-            if (n && !conv_off("func", pol)) {
-                c->mapped++;
-                logw(c, at, v, n->addr, "func", s->name, 0);
-                return n->addr;
-            }
+            if (n && !conv_off("func", pol)) { c->mapped++; logw(c, at, v, n->addr, "func", s->name, 0); return n->addr; }
             return v;
         }
         if (pol != P_STACK) return v;
@@ -766,6 +613,8 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         logw(c, at, v, n->addr + off, "ret", s->name, off);
         return n->addr + off;
     }
+    static int loose = -1;
+    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;   /* debug: no heap target rules */
     if (!loose && (pol == P_HEAP || pol == P_RANGE) && !heap_target_ok(c, os, v, off, pol == P_RANGE)) {
         c->unmapped++;
         logw(c, at, v, v, "skip", s ? s->name : os->name, off);
@@ -829,7 +678,6 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
 static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
-    c->log_len = len;
     c->log_addr = addr;
     for (size_t o = s0; o + 4 <= len; o += 4) {
         uint32_t v = rd32(p + o), w = map_word(c, p + o, v, pol);
@@ -917,32 +765,6 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
     if (lp && *lp) c->log = fopen(lp, "w");
     int rc = -1;
     if (old_image(c, &ps)) { snprintf(why, wl, "damaged state (symbols)"); goto out; }
-    for (int i = 0; i < 2; i++) {
-        uint8_t *base = NULL;
-        uint32_t committed = 0, saved_len = 0;
-        uint32_t tag = i == 0 ? TAG('M', 'E', 'M', '0') : TAG('M', 'E', 'M', '1');
-        if (albw_mem_ss_region(i, &base, &committed) == 0 && base) {
-            for (int j = 0; j < ps.n; j++) {
-                if (ps.b[j].tag == tag) { saved_len = (uint32_t)ps.b[j].len; break; }
-            }
-            uint32_t len = saved_len > committed ? saved_len : committed;
-            if (len) {
-                c->gpu_mem[c->ngpu_mem].base = (uint32_t)(uintptr_t)base;
-                c->gpu_mem[c->ngpu_mem].len = len;
-                c->ngpu_mem++;
-            }
-        }
-    }
-    {
-        uint8_t *vbase = NULL;
-        size_t vsize = 0;
-        albw_gfx_vram(&vbase, &vsize);
-        if (vbase && vsize && c->ngpu_mem < 3) {
-            c->gpu_mem[c->ngpu_mem].base = (uint32_t)(uintptr_t)vbase;
-            c->gpu_mem[c->ngpu_mem].len = (uint32_t)vsize;
-            c->ngpu_mem++;
-        }
-    }
     int nold = (int)(ps.rnga_n / 32);
     c->rnga = ps.rnga;
     c->nrng = nold;
@@ -1010,10 +832,8 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
                 if (!strcmp(cur[i].name, "static") && y->addr >= cur[i].addr && y->addr + len <= cur[i].addr + cur[i].size) {
                     uint8_t *dst = nb[i] + (y->addr - cur[i].addr);
                     memcpy(dst, od[r] + (x->addr - oa), len);
-                    if (strcmp(x->name, "h3d_translate_live.s_reg")) {   /* raw PICA200 regs hold addr >> 3 */
-                        c->log_tag = TAG('R', 'N', 'G', 'S');
-                        reloc(c, dst, len, y->addr, P_RANGE);
-                    }
+                    c->log_tag = TAG('R', 'N', 'G', 'S');
+                    reloc(c, dst, len, y->addr, P_RANGE);
                     moved += len;
                     done = 1;
                 }
