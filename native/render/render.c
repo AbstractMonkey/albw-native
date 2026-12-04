@@ -43,6 +43,7 @@
 #define GL_DRAW_FRAMEBUFFER 0x8CA9
 #define GL_COLOR 0x1800
 #define GL_DEPTH_STENCIL 0x84F9
+#define GL_DEPTH_COMPONENT 0x1902
 #define GL_UNSIGNED_INT_24_8 0x84FA
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_STENCIL_TEST 0x0B90
@@ -792,6 +793,70 @@ static int g_light_trace;
 static uint64_t g_light_digest;
 static unsigned g_light_draws;
 static long g_dump_frame = -1, g_dump_last = -1;   /* ALBW_RENDER_DUMP=<frame>[-<last>] (see dumping()) */
+/* OpenGL leaves glPolygonOffset's minimum resolvable depth step r implementation-defined (e.g.
+ * NVIDIA uses 2 * 2^-24 on GL_DEPTH24_STENCIL8 rather than 1 * 2^-24), whereas PICA200
+ * GPUREG_DEPTHMAP_OFFSET (0x4E) shifts in 1-step 24-bit increments. Measure r once at GL start-up
+ * so polygon-offset units always map 1:1 to 24-bit depth steps across drivers. */
+static float g_polyofs_unit_scale = 1.0f;
+
+static void calibrate_poly_offset(void) {
+    if (g_gl_es) return;   /* ES3 forbids glReadPixels(GL_DEPTH_COMPONENT); keep 1.0x fallback */
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, 4, 4, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D, 0); /* never bind tex while attached to fbo */
+
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, tex, 0);
+    GLenum none = 0;
+    rglDrawBuffers(1, &none);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        glViewport(0, 0, 4, 4);
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_STENCIL_TEST);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS);
+        glDepthMask(GL_TRUE);
+        rglColorMask(0, 0, 0, 0);
+        rglDepthRange(0.5, 1.0); /* SCAN_VS z=0 lands at 0.75, safe from clamping when offset negative */
+        glUseProgram(R.scan_prog);
+        glBindVertexArray(R.vao);
+
+        rglClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        float d0 = -1.f;
+        rglReadPixels(2, 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &d0);
+
+        rglClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        rglPolygonOffset(0.f, -1024.f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        float d1 = -1.f;
+        rglReadPixels(2, 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &d1);
+
+        if (d0 > 0.7f && d0 < 0.8f && d1 < d0) {
+            float steps = (d0 - d1) * 16777215.0f;
+            if (steps >= 256.0f && steps <= 16384.0f)
+                g_polyofs_unit_scale = 1024.0f / steps;
+        }
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        rglPolygonOffset(0.f, 0.f);
+        rglColorMask(1, 1, 1, 1);
+        rglDepthRange(0.0, 1.0);
+        glBindVertexArray(0);
+        glUseProgram(0);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    rglDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &tex);
+}
 
 int render_ready(void) {
     if (R.ready) return 1;
@@ -840,9 +905,10 @@ int render_ready(void) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, R.ibo);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, STREAM_BYTES / 4, NULL, GL_STREAM_DRAW);
     glBindVertexArray(0);
+    calibrate_poly_offset();
     reset_state();
     R.ready = true;
-    rlog("OpenGL renderer ready (internal scale %d)", R.scale);
+    rlog("OpenGL renderer ready (internal scale %d, polyofs scale %.3f)", R.scale, (double)g_polyofs_unit_scale);
     unlock();
     return 1;
 }
@@ -1704,7 +1770,7 @@ static void apply_frag(void) {
         {   /* experiment: ALBW_POLYOFS_SCALE=<f> multiplies every depth offset (z-fighting tests) */
             static float ps = -1e9f;
             if (ps == -1e9f) { const char *e = getenv("ALBW_POLYOFS_SCALE"); ps = e ? (float)atof(e) : 1.0f; }
-            rglPolygonOffset(0.f, f->poly_offset_units * ps);
+            rglPolygonOffset(0.f, f->poly_offset_units * g_polyofs_unit_scale * ps);
         }
     } else {
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -1946,7 +2012,7 @@ int render_draw_bind(void) {
  * The next draw re-applies the game's fragment state. */
 void render_draw_behind(float units) {
     glEnable(GL_POLYGON_OFFSET_FILL);
-    rglPolygonOffset(0.f, (R.frag.poly_offset_enable ? R.frag.poly_offset_units : 0.f) + units);
+    rglPolygonOffset(0.f, ((R.frag.poly_offset_enable ? R.frag.poly_offset_units : 0.f) + units) * g_polyofs_unit_scale);
     R.frag_dirty = true;
 }
 
