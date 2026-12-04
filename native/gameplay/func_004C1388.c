@@ -23,13 +23,13 @@ int func_004C1388(uint32_t self_w) {
     void *self = (void *)gp_ptr(self_w);
     if (FLD(self, 0x8AC, uint32_t) & 0x800)
         return 0;
-    float v = FLD(self, 0x834, float) * 50.0f;
-    if (gp_f2i_bits(v) < 0x3F800000)
-        v = 1.0f;
-    else if (gp_f2i_bits(v) > 0x40000000)
-        v = 2.0f;
-    float s = v * 1.5f;
-    int r1 = func_00520FC0();
-    return func_004C10C4((int)gp_u32(self), (float *)gp_ptr((uint32_t)r1), 0x20000000u,
+    float speed_clamped = FLD(self, 0x834, float) * 50.0f;
+    if (gp_f2i_bits(speed_clamped) < 0x3F800000)
+        speed_clamped = 1.0f;
+    else if (gp_f2i_bits(speed_clamped) > 0x40000000)
+        speed_clamped = 2.0f;
+    float s = speed_clamped * 1.5f;
+    int player_pos_w = func_00520FC0();
+    return func_004C10C4((int)gp_u32(self), (float *)gp_ptr((uint32_t)player_pos_w), 0x20000000u,
                          FLD(self, 0x3E8, int32_t), s, 5.5f);
 }

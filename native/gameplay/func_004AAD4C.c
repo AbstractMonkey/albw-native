@@ -30,11 +30,11 @@ int func_004A97F8(void *mgr, float *mn, float *mx, void *buf, uint32_t layer);
 void func_004A9178(uint32_t mgr_w, uint32_t e_w, const float *p, void *cb, uint32_t attrMask,
                    uint32_t flag, float r, float h);
 
-void func_004AAD4C(char *mgr, const float *pos, void *a2, uint32_t a3, uint32_t mask,
-                   uint32_t extra, float f0, float h) {
-    float mn[3], mx[3];
-    mn[0] = pos[0] - h; mn[1] = pos[1] - h; mn[2] = pos[2] - h;
-    mx[0] = pos[0] + h; mx[1] = pos[1] + h; mx[2] = pos[2] + h;
+void func_004AAD4C(char *mgr, const float *pos, void *cb, uint32_t attr_mask, uint32_t layer_mask,
+                   uint32_t flag, float radius, float half_extent) {
+    float box_min[3], box_max[3];
+    box_min[0] = pos[0] - half_extent; box_min[1] = pos[1] - half_extent; box_min[2] = pos[2] - half_extent;
+    box_max[0] = pos[0] + half_extent; box_max[1] = pos[1] + half_extent; box_max[2] = pos[2] + half_extent;
 
     char *buf = data_00734498;
     if ((FLD(data_00709D28, 0x24, uint32_t) & 1) == 0 && func_00100174(data_00709D28 + 0x24) != 0) {
@@ -45,17 +45,17 @@ void func_004AAD4C(char *mgr, const float *pos, void *a2, uint32_t a3, uint32_t 
     }
     char *big = mgr + 0xBF3C;
     for (uint32_t layer = 0; layer < 6; layer++) {
-        if ((mask & (1u << layer)) == 0)
+        if ((layer_mask & (1u << layer)) == 0)
             continue;
         FLD(buf, 0, uint32_t) = 0;
-        func_004A97F8(mgr, mn, mx, buf, layer);
+        func_004A97F8(mgr, box_min, box_max, buf, layer);
         int32_t n = FLD(buf, 0, int32_t);
         for (int32_t i = 0; i < n; i++) {
             char *head = 0;
             if (FLD(buf, 0, uint32_t) > (uint32_t)i)
                 head = gp_ptr(FLD(GPTR(buf, 8, char), i * 4, uint32_t));
             for (char *node = GPTR(head, 4, char); node != head; node = GPTR(node, 4, char))
-                func_004A9178(gp_u32(mgr), FLD(node, 8, uint32_t), pos, a2, a3, extra, f0, h);
+                func_004A9178(gp_u32(mgr), FLD(node, 8, uint32_t), pos, cb, attr_mask, flag, radius, half_extent);
         }
         int32_t off = FLD(big, 0xC, int32_t);
         for (char *obj = (char *)gp_ptr(FLD(big, 4, uint32_t) - (uint32_t)off);
@@ -63,7 +63,7 @@ void func_004AAD4C(char *mgr, const float *pos, void *a2, uint32_t a3, uint32_t 
              obj = (char *)gp_ptr(FLD(obj + off, 4, uint32_t) - (uint32_t)off)) {
             char *lst = obj + 0xB4 + (layer < 6 ? layer * 12 : 0);
             for (char *node = GPTR(lst, 4, char); node != lst; node = GPTR(node, 4, char))
-                func_004A9178(gp_u32(mgr), FLD(node, 8, uint32_t), pos, a2, a3, extra, f0, h);
+                func_004A9178(gp_u32(mgr), FLD(node, 8, uint32_t), pos, cb, attr_mask, flag, radius, half_extent);
         }
     }
 }

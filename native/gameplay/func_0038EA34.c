@@ -81,9 +81,9 @@ int func_0068C690(float *param_1);
 typedef int (*is_kind_fn)(void *obj, void *type);
 
 static int on_hazard(char *self) {
-    char *w = P(W(self, 0x50));
-    uint8_t f = FLD(w, 0x324, uint8_t);
-    return (f & 1) != 0 || (f & 8) != 0 || FLD(w, 0x168, uint8_t) != 0;
+    char *work = P(W(self, 0x50));
+    uint8_t hazard_flags = FLD(work, 0x324, uint8_t);
+    return (hazard_flags & 1) != 0 || (hazard_flags & 8) != 0 || FLD(work, 0x168, uint8_t) != 0;
 }
 
 /* 0038EC64 / 0038EF98: next action 1 when anim+0x24 > 0, else 0 (`ble`: NaN -> 0) */
@@ -92,12 +92,12 @@ static int finish(char *self, uint32_t self_w) {
     return func_002D55D0((int)self_w, VCMP_LE(v, 0.0f) ? 0u : 1u);
 }
 
-int func_0038EA34(uint32_t self_w, int32_t id) {
+int func_0038EA34(uint32_t self_w, int32_t action_id) {
     char *self = P(self_w);
     if (W(P(W(self, 0x2C)), 0x44) < 5)
         FLD(P(W(data_0070B960, 0)), 0x2C1B, uint8_t) = 0;
 
-    if (id == 0x67) {
+    if (action_id == 0x67) {
         FLD(P(W(self, 0x50)), 0x15C, float) = 0.0f;
         FLD(P(W(self, 0x34)), 4, float) = 0.0f;
         if (W(P(W(self, 0x2C)), 0x44) == 3)
@@ -105,38 +105,38 @@ int func_0038EA34(uint32_t self_w, int32_t id) {
         FLD(P(W(self, 0x4C)), 0x100, float) = 0.0f;
         func_004A37EC((int *)(self + 0xA8), (float *)(self + 0x7C), (uint32_t *)(self + 0x88), 1.0f);
 
-        float a[3], b[3], t[3], d[3], e[3];      /* sp+4, sp+0x20, sp+0x2C, sp+0x38, sp+0x14 */
+        float a[3], b[3], target_pos[3], d[3], e[3];      /* sp+4, sp+0x20, sp+0x2C, sp+0x38, sp+0x14 */
         func_00115D70(a, (float *)(self + 0x7C), gp_u2f(0x3ECCCCCDu));   /* 0.4 */
         memcpy(b, a, 12);
         func_00115C54(a, (float *)(self + 0x88), b);
-        float s18 = a[0], s21 = a[1], s20 = a[2];
+        float target_x = a[0], target_y = a[1], target_z = a[2];
         int yaw = func_0068C690((float *)(self + 0x7C));
-        float k = gp_u2f(0x3E4CCCCDu);                                  /* 0.2 */
-        func_0051D2CC((int *)P(W(self, 0x3C)), (int)((uint32_t)yaw + 0x80000000u), k);
+        float lerp_rate = gp_u2f(0x3E4CCCCDu);                                  /* 0.2 */
+        func_0051D2CC((int *)P(W(self, 0x3C)), (int)((uint32_t)yaw + 0x80000000u), lerp_rate);
         float *pos = (float *)P(W(self, 0x30));
-        t[0] = s18; t[1] = s21; t[2] = s20;
-        func_00115C70(d, t, pos);
+        target_pos[0] = target_x; target_pos[1] = target_y; target_pos[2] = target_z;
+        func_00115C70(d, target_pos, pos);
         memcpy(e, d, 12);
-        func_00115D70(d, e, k);
+        func_00115D70(d, e, lerp_rate);
         memcpy(a, d, 12);
         func_00115C54(pos, pos, a);
 
-        char *m = P(W(self, 0x4C));
-        uint32_t f5 = gp_vcvt_u32(albw_anim_frame(m + 0x3C));
-        uint32_t f0 = gp_vcvt_u32(albw_anim_end_frame(m + 0x3C) - 1.0f);
-        if (f5 == f0) {
+        char *anim_set = P(W(self, 0x4C));
+        uint32_t cur_frame = gp_vcvt_u32(albw_anim_frame(anim_set + 0x3C));
+        uint32_t last_frame = gp_vcvt_u32(albw_anim_end_frame(anim_set + 0x3C) - 1.0f);
+        if (cur_frame == last_frame) {
             FLD(self, 0x76, uint16_t) = 1;
             FLD(P(W(self, 0x28)), 0x5A8, float) = 0.0f;
             FLD(self, 0x71, uint8_t) = 1;
         }
         if (func_0053EDD8((int)gp_u32(P(W(self, 0x4C)) + 0x3C)) == 0)
             return 0;
-        float *q = (float *)(P(W(P(W(self, 0x28)), 0x5F4)) + 0x3B4C);
-        q[0] = -q[0]; q[1] = -q[1]; q[2] = -q[2];                     /* vneg: sign flip */
-        q[6] = -q[6]; q[7] = -q[7]; q[8] = -q[8];
+        float *wall_vecs = (float *)(P(W(P(W(self, 0x28)), 0x5F4)) + 0x3B4C);
+        wall_vecs[0] = -wall_vecs[0]; wall_vecs[1] = -wall_vecs[1]; wall_vecs[2] = -wall_vecs[2];                     /* vneg: sign flip */
+        wall_vecs[6] = -wall_vecs[6]; wall_vecs[7] = -wall_vecs[7]; wall_vecs[8] = -wall_vecs[8];
         return finish(self, self_w);
     }
-    if (id != 0x68 && id != 0x69 && id != 0x6A)
+    if (action_id != 0x68 && action_id != 0x69 && action_id != 0x6A)
         return (int)self_w;
 
     int r = func_002D55E8((int)self_w);
@@ -145,53 +145,53 @@ int func_0038EA34(uint32_t self_w, int32_t id) {
     if (W(P(W(self, 0x2C)), 0x44) <= 0xF)
         FLD(P(W(self, 0x34)), 4, float) = 0.0f;
     if (!on_hazard(self)) {
-        int32_t c = FLD(self, 0xB0, int32_t);
-        if (c >= 0)
-            FLD(self, 0xB0, int32_t) = c + 1;
+        int32_t timer = FLD(self, 0xB0, int32_t);
+        if (timer >= 0)
+            FLD(self, 0xB0, int32_t) = timer + 1;
     }
     W(P(W(self, 0x3C)), 0) = (uint32_t)func_0068C690((float *)(self + 0x7C));
     if (FLD(self, 0x72, uint8_t) == 0) {
-        char *m = P(W(self, 0x4C));
-        float fr = albw_anim_frame(m + 0x5C);
-        FLD(m, 0x100, float) = gp_f2i_bits(fr) > 0x42700000 ? 1.0f : 0.0f;  /* 60.0f, signed */
+        char *anim_set = P(W(self, 0x4C));
+        float exit_frame = albw_anim_frame(anim_set + 0x5C);
+        FLD(anim_set, 0x100, float) = gp_f2i_bits(exit_frame) > 0x42700000 ? 1.0f : 0.0f;  /* 60.0f, signed */
     }
     {
-        char *w = P(W(self, 0x50));
+        char *work = P(W(self, 0x50));
         uint32_t yaw = W(P(W(self, 0x3C)), 0);
-        FLD(w, 0x166, uint8_t) = ((yaw + 0x10000000u) >> 29) != 0;
+        FLD(work, 0x166, uint8_t) = ((yaw + 0x10000000u) >> 29) != 0;
     }
-    char *a = P(func_0052FBA0((int)(W(data_00706E20, 0) + 0x3DBBC), W(self, 0x94)));
-    if (a != 0 && func_00588BE4((int)gp_u32(a)) == (int)W(data_006930C4, 0))
+    char *wall_actor = P(func_0052FBA0((int)(W(data_00706E20, 0) + 0x3DBBC), W(self, 0x94)));
+    if (wall_actor != 0 && func_00588BE4((int)gp_u32(wall_actor)) == (int)W(data_006930C4, 0))
         W(P(W(self, 0x50)), 0x538) = W(self, 0x94);
 
     if (W(P(W(self, 0x2C)), 0x44) <= 0xF) {
-        char *o = P(func_0052FBA0((int)(W(data_00706E20, 0) + 0x3DBBC), W(self, 0x94)));
+        char *mover_actor = P(func_0052FBA0((int)(W(data_00706E20, 0) + 0x3DBBC), W(self, 0x94)));
         if ((W(data_00725B44, 0) & 1) == 0 && func_00100174((int *)data_00725B44) != 0)
             W(data_00725B48, 0) = gp_u32(data_006F64F4);
-        if (o != 0) {
-            is_kind_fn fn = GFN(is_kind_fn, W(P(W(o, 0)), 0));
-            if (fn(o, data_00725B48) == 0)
-                o = 0;
+        if (mover_actor != 0) {
+            is_kind_fn fn = GFN(is_kind_fn, W(P(W(mover_actor, 0)), 0));
+            if (fn(mover_actor, data_00725B48) == 0)
+                mover_actor = 0;
         }
-        if (o != 0) {
-            float v[3] = {0.0f, 0.0f, 0.0f};
-            func_00520F54((int)gp_u32(o), v, W(self, 0x30));
+        if (mover_actor != 0) {
+            float push_delta[3] = {0.0f, 0.0f, 0.0f};
+            func_00520F54((int)gp_u32(mover_actor), push_delta, W(self, 0x30));
             float *pos = (float *)P(W(self, 0x30));
-            func_00115C54(pos, pos, v);
-            func_00115C54((float *)(self + 0xC0), (float *)(self + 0xC0), v);
+            func_00115C54(pos, pos, push_delta);
+            func_00115C54((float *)(self + 0xC0), (float *)(self + 0xC0), push_delta);
         }
     }
 
     float t = (float)W(P(W(self, 0x2C)), 0x44) * gp_u2f(0x3D888889u);   /* vcvt.f32.u32, 1/15 */
     if (gp_f2i_bits(t) > 0x3F800000)
         t = 1.0f;
-    float out[3], z[3] = {0.0f, 0.0f, 0.0f}, d[3], e[3];   /* sp+4, sp+0x1C, sp+0x2C, sp+0x10 */
-    func_004D8548(out, z, (float *)(self + 0xC0), t, 0.0f, 0.0f, 1.0f, 0.0f);
+    float push_cur[3], zero_vec[3] = {0.0f, 0.0f, 0.0f}, push_step[3], e[3];   /* sp+4, sp+0x1C, sp+0x2C, sp+0x10 */
+    func_004D8548(push_cur, zero_vec, (float *)(self + 0xC0), t, 0.0f, 0.0f, 1.0f, 0.0f);
     float *pos = (float *)P(W(self, 0x30));
-    func_00115C70(d, out, (float *)(self + 0xB4));
-    memcpy(e, d, 12);
+    func_00115C70(push_step, push_cur, (float *)(self + 0xB4));
+    memcpy(e, push_step, 12);
     func_00115C54(pos, pos, e);
-    memcpy(self + 0xB4, out, 12);
+    memcpy(self + 0xB4, push_cur, 12);
 
     if (on_hazard(self) && FLD(self, 0xB0, int32_t) > 0x1E) {
         func_004EB5E8((int)W(data_00711F50, 0));

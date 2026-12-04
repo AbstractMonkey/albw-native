@@ -30,98 +30,101 @@ extern int *DAT_00306120;
 // GLOBAL DAT_0030611c float
 // GLOBAL DAT_00306120 int *
 
-void func_00305F0C(int param_1,float fparam_0)
+/* MojJumpStand "Pushing" state:
+ * self: +0x3D0 pos, +0x3E8 (+1000) facing_yaw, +0x410 StateMgr, +0x438 anim_slot->+0x14 AnimFrameCtrl,
+ * +0x444/+0x448/+0x44C/+0x450 colliders, +0x4A8 is_large_spring, +0x4AC/+0x4B0 height/max, +0x4BC/+0x4C0/+0x4C4 timer, +0x4C8 pushing */
+void func_00305F0C(int self,float fparam_0)
 
 {
-  uint uVar1;
-  uint uVar2;
+  uint cur_frame;
+  uint total_frames;
   int iVar3;
   uint in_fpscr;
   float fVar4;
-  float fVar5;
+  float zero_f;
   _Alignas(8) unsigned char albw_frame[0x40];
-  #define local_38 (*(float *)(albw_frame + 0x8))
-  #define local_34 (*(float *)(albw_frame + 0xc))
-  #define local_30 (*(float *)(albw_frame + 0x10))
-  #define local_2c (*(float *)(albw_frame + 0x14))
-  #define uStack_28 (*(undefined4 *)(albw_frame + 0x18))
-  #define uStack_24 (*(undefined4 *)(albw_frame + 0x1c))
-  fVar5 = DAT_00306110;
-  if (*(uint *)(param_1 + 0x4bc) < *(uint *)(param_1 + 0x4c0)) {
-    *(uint *)(param_1 + 0x4bc) = *(uint *)(param_1 + 0x4bc) + 1;
+  #define offset_x (*(float *)(albw_frame + 0x8))
+  #define offset_y (*(float *)(albw_frame + 0xc))
+  #define offset_z (*(float *)(albw_frame + 0x10))
+  #define world_x (*(float *)(albw_frame + 0x14))
+  #define world_y (*(undefined4 *)(albw_frame + 0x18))
+  #define world_z (*(undefined4 *)(albw_frame + 0x1c))
+  zero_f = DAT_00306110;
+  if (*(uint *)(self + 0x4bc) < *(uint *)(self + 0x4c0)) {
+    *(uint *)(self + 0x4bc) = *(uint *)(self + 0x4bc) + 1;
   }
-  if (*(uint *)(param_1 + 0x4bc) < *(uint *)(param_1 + 0x4c0)) {
-    uVar1 = 1;
-    *(undefined1 *)(param_1 + 0x4c8) = 1;
-    *(undefined1 *)(*(int *)(param_1 + 0x444) + 0x44) = 1;
-    uVar2 = *(uint *)(param_1 + 0x4c0);
-    if (uVar2 != 0) {
-      uVar1 = *(uint *)(param_1 + 0x4bc);
+  if (*(uint *)(self + 0x4bc) < *(uint *)(self + 0x4c0)) {
+    cur_frame = 1;
+    *(undefined1 *)(self + 0x4c8) = 1;
+    *(undefined1 *)(*(int *)(self + 0x444) + 0x44) = 1;
+    total_frames = *(uint *)(self + 0x4c0);
+    if (total_frames != 0) {
+      cur_frame = *(uint *)(self + 0x4bc);
     }
-    fVar4 = fVar5;
-    if ((uVar2 != 0 && uVar1 != 0) && (fVar4 = DAT_00306114, uVar1 < uVar2)) {
-      fVar4 = (float)VectorUnsignedToFloat(uVar1,(byte)(in_fpscr >> 0x15) & 3);
-      fVar4 = fVar4 * *(float *)(param_1 + 0x4c4);
+    fVar4 = zero_f;
+    if ((total_frames != 0 && cur_frame != 0) && (fVar4 = DAT_00306114, cur_frame < total_frames)) {
+      fVar4 = (float)VectorUnsignedToFloat(cur_frame,(byte)(in_fpscr >> 0x15) & 3);
+      fVar4 = fVar4 * *(float *)(self + 0x4c4);
     }
-    fVar4 = fVar4 * *(float *)(param_1 + 0x4b0);
-    *(float *)(param_1 + 0x4ac) = fVar4;
-    if (*(int *)(param_1 + 0x44c) != 0) {
-      *(float *)(*(int *)(param_1 + 0x44c) + 0x5c) = fVar4;
-      local_38 = fVar5;
-      local_34 = fVar4 * DAT_00306118;
-      local_30 = fVar5;
-      iVar3 = *(int *)(param_1 + 0x44c);
-      func_00115C54(&local_2c,(float *)(param_1 + 0x3d0),&local_38);
-      *(float *)(iVar3 + 4) = local_2c;
-      *(undefined4 *)(iVar3 + 8) = uStack_28;
-      *(undefined4 *)(iVar3 + 0xc) = uStack_24;
-      func_004356B4(*(int **)(param_1 + 0x44c));
+    fVar4 = fVar4 * *(float *)(self + 0x4b0);
+    *(float *)(self + 0x4ac) = fVar4;
+    if (*(int *)(self + 0x44c) != 0) {
+      *(float *)(*(int *)(self + 0x44c) + 0x5c) = fVar4;
+      offset_x = zero_f;
+      offset_y = fVar4 * DAT_00306118;
+      offset_z = zero_f;
+      iVar3 = *(int *)(self + 0x44c);
+      func_00115C54(&world_x,(float *)(self + 0x3d0),&offset_x);
+      *(float *)(iVar3 + 4) = world_x;
+      *(undefined4 *)(iVar3 + 8) = world_y;
+      *(undefined4 *)(iVar3 + 0xc) = world_z;
+      func_004356B4(*(int **)(self + 0x44c));
     }
     fVar4 = DAT_0030611c;
-    if (*(int *)(param_1 + 0x450) != 0) {
-      local_34 = *(float *)(param_1 + 0x4ac);
-      *(float *)(*(int *)(param_1 + 0x450) + 0x5c) = local_34;
-      local_34 = local_34 * fVar4;
-      iVar3 = *(int *)(param_1 + 0x450);
-      local_38 = fVar5;
-      local_30 = fVar5;
-      func_00115C54(&local_2c,(float *)(param_1 + 0x3d0),&local_38);
-      *(float *)(iVar3 + 4) = local_2c;
-      *(undefined4 *)(iVar3 + 8) = uStack_28;
-      *(undefined4 *)(iVar3 + 0xc) = uStack_24;
-      func_004356B4(*(int **)(param_1 + 0x450));
+    if (*(int *)(self + 0x450) != 0) {
+      offset_y = *(float *)(self + 0x4ac);
+      *(float *)(*(int *)(self + 0x450) + 0x5c) = offset_y;
+      offset_y = offset_y * fVar4;
+      iVar3 = *(int *)(self + 0x450);
+      offset_x = zero_f;
+      offset_z = zero_f;
+      func_00115C54(&world_x,(float *)(self + 0x3d0),&offset_x);
+      *(float *)(iVar3 + 4) = world_x;
+      *(undefined4 *)(iVar3 + 8) = world_y;
+      *(undefined4 *)(iVar3 + 0xc) = world_z;
+      func_004356B4(*(int **)(self + 0x450));
     }
-    if (*(int *)(param_1 + 0x448) != 0) {
-      func_0043625C(*(int **)(*(int *)(param_1 + 0x448) + 0x14),(undefined4 *)(param_1 + 0x3d0));
-      func_004ED9C8(*(int *)(param_1 + 0x448));
+    if (*(int *)(self + 0x448) != 0) {
+      func_0043625C(*(int **)(*(int *)(self + 0x448) + 0x14),(undefined4 *)(self + 0x3d0));
+      func_004ED9C8(*(int *)(self + 0x448));
     }
-    if (**(int **)(param_1 + 0x454) != 0) {
+    if (**(int **)(self + 0x454) != 0) {
       iVar3 = *DAT_00306120;
-      if (*(char *)(param_1 + 0x4a8) == '\0') {
+      if (*(char *)(self + 0x4a8) == '\0') {
         if (iVar3 != 0) {
-          func_0036166C(iVar3,*(undefined4 *)(param_1 + 1000));
+          func_0036166C(iVar3,*(undefined4 *)(self + 1000));
         }
       }
       else if (iVar3 != 0) {
-        func_00290774(iVar3,*(undefined4 *)(param_1 + 1000));
+        func_00290774(iVar3,*(undefined4 *)(self + 1000));
       }
     }
   }
   else {
-    *(undefined1 *)(param_1 + 0x4c8) = 0;
+    *(undefined1 *)(self + 0x4c8) = 0;
   }
-  iVar3 = *(int *)(*(int *)(param_1 + 0x438) + 0x14);
+  iVar3 = *(int *)(*(int *)(self + 0x438) + 0x14);
   if (*(char *)(iVar3 + 0x1c) == '\0') {
-    if (*(float *)(iVar3 + 0x10) < fVar5) {
-      if (fVar5 < *(float *)(iVar3 + 8)) {
+    if (*(float *)(iVar3 + 0x10) < zero_f) {
+      if (zero_f < *(float *)(iVar3 + 8)) {
         return;
       }
     }
     else if (*(float *)(iVar3 + 8) != *(float *)(iVar3 + 0x14)) {
       return;
     }
-    *(undefined1 *)(param_1 + 0x4c8) = 0;
-    func_006649C8((undefined4 *)(param_1 + 0x410),0);
+    *(undefined1 *)(self + 0x4c8) = 0;
+    func_006649C8((undefined4 *)(self + 0x410),0);
   }
   return;
 }

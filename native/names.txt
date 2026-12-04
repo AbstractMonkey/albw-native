@@ -81,7 +81,7 @@ func_001767D4  pushable_MoveUpdate                 # 90-frame move animation
 func_0054E364  pushable_IsMoving                   # vt+0x6C: byte +0x4CC
 
 # --- enemies: hits and knock-back (BOOT_LOG 160l); the graveyard Poe (EnemyGraveyardPoe)
-func_0060823C  create_EnemyGraveyardPoe            # alloc 0x9C4, EnemyBase ctor 001AD594, vtables 0x6E12D0 / +0x320
+func_0060823C  create_EnemyGraveyardPoe            # alloc 0x9C4, Poe ctor 001AD594 (calls EnemyBase 004FD464), vtables 0x6E12D0 / +0x320
 func_001AD140  enemy_Update                        # per-frame enemy update (hits 004F8998, reactions, movement)
 func_004F8998  enemy_CheckHits
 func_004F8EA8  enemy_ProcessHit                    # hit direction (004FA174), hit record, reaction state
@@ -144,3 +144,233 @@ func_002611BC  doorway_OnTouch                     # walk-through: route point b
 func_00291CF0  player_RequestDoorWalk              # target, direction, distance -> state 0x5F
 func_003A762C  playerState_WalkToTarget            # bool: arrived (xz distance <= threshold)
 func_001514C8  actor_CollisionChildCheck
+
+# --- vector, matrix, angle and random
+func_0010FD28  sead_Random_InitFromTick
+func_001119F4  Math_Mtx34CopySelfChecked
+func_00111A64  sead_Random_GetU32
+func_00114E74  Math_Mtx34MultiplyAlt       # same operation as 001157FC
+func_00115074  Math_Mtx34TransformPointAlt # same operation as 00115CA8
+func_00115154  Math_SinCosAngleIdx
+func_001151CC  Math_Mtx33Copy
+func_001151EC  Math_Mtx34Copy
+func_0011549C  Math_Mtx33Multiply
+func_001157FC  Math_Mtx34Multiply
+func_0011593C  Math_Mtx34Identity
+func_00115960  Math_Mtx44Multiply
+func_00115B68  Math_QuatShortestArc
+func_00115C14  Math_Vec2Normalize
+func_00115C54  Math_Vec3Add
+func_00115C70  Math_Vec3Subtract
+func_00115C8C  Math_Vec3ComponentMultiply
+func_00115CA8  Math_Mtx34TransformPoint
+func_00115CE4  Math_Mtx33TransformVector
+func_00115D18  Math_Mtx34RotateVector
+func_00115D70  Math_Vec3Scale
+func_00115D88  Math_Vec3DivideScalar
+func_00115DAC  Math_Vec3MultiplyAdd
+func_00115DC8  Math_Vec3Normalize
+func_00115E10  Math_Vec3Cross
+func_003E183C  Math_SinCosFloatIdx
+func_004904CC  Math_Atan2AngleIdx
+func_004905E0  Math_AtanTableInterpolate
+func_00490628  Math_ExpApprox
+func_00491624  Math_Mtx33FromEulerXYZ
+func_00491E80  Math_Mtx34FromEulerXYZ
+func_0049BB30  sead_Random_InitSeed
+func_004D80A4  Math_PolarToXZ
+func_0051D2F4  Math_ChaseAngleIdx
+func_0058A7D4  sead_Random_GetGameInstance # *data_007124F0 + 0x660
+func_0068C690  Math_Vec3YawAngleIdx
+
+# --- KCL and collision
+func_0042ADDC  Collision_CapsuleVsPlane
+func_0042AFC4  Collision_SegmentVsPrimitive
+func_0042CF00  Collision_IntersectRayPlaneBounded
+func_0042D464  Collision_CapsuleVsBoundedSegment
+func_0042D8F4  Collision_ClosestPointOnSegment
+func_0042DA98  Collision_SegmentSegmentClosestPoints
+func_0042DD38  Collision_TestShapePair       # dispatches on shape types at +0x54
+func_0042E7F4  KCL_RunQueryRecords
+func_0042E990  KCL_QueryPoint
+func_0042EFB0  KCL_QueryOctreeBox
+func_0043081C  KCL_WalkPartialBox
+func_004317D4  KCL_WalkSubtree
+func_00431F28  KCL_SetResource               # stores resource and its parsed header
+func_00431F44  KCL_QuerySweptSegment
+func_0043227C  KCL_ConstructCollisionObject  # type 0xC and hit-buffer initialization
+func_00434F68  KCL_BuildWorldTriangle
+func_004A7620  Collision_SweepWorld
+func_004A879C  Collision_RegisterGridEntry
+func_004A9178  KCL_QueryColliderEntry
+func_004A9F98  Collision_SweepArea
+func_004AAD4C  Collision_QueryGridBox
+func_004AAF44  Collision_QueryGridSphere
+func_004ED9F4  KCL_QueryComponentWithSpherePrefilter
+func_005706B0  KCL_GetBoundingRadius         # KCL header +0x38
+func_00581A18  Collision_GetPointGridCell
+
+# --- player actions and animation
+func_0018F62C  player_FilterIncomingHit
+func_002900EC  player_GetBaseWalkSpeed
+func_00290240  player_RequestAction0x97
+func_00290248  PlayerAction_Request0x97
+func_002906A4  player_RequestAction0x1FOr0x20
+func_002906B8  PlayerAction_Request0x1FOr0x20
+func_0029081C  player_RequestFloorPlacement
+func_00290824  PlayerAction_RequestFloorPlacement
+func_002908B8  PlayerAction_ApplyPendingChange
+func_00291518  player_RequestAction0x17From0x45
+func_00291520  PlayerAction_Request0x17From0x45
+func_002917A4  player_OnHit
+func_002917AC  PlayerAction_OnHit
+func_002917D4  player_OnHitNoPos
+func_002917DC  PlayerAction_OnHitNoPos
+func_00291A04  player_DispatchClass6HitNoPos
+func_00291A0C  PlayerAction_DispatchClass6HitNoPos
+func_00291A38  player_DispatchClass6Hit
+func_00291A40  PlayerAction_DispatchClass6Hit
+func_00291FE0  player_DispatchClass0x17Hit
+func_00291FE8  PlayerAction_DispatchClass0x17Hit
+func_002923B0  player_SetAction0x5FMoveTarget
+func_002923B8  PlayerAction_SetAction0x5FMoveTarget
+func_002D55D0  StateBase_ChangeState
+func_002D5ADC  player_UpdateWalkVelocity
+func_004CEAF0  Model_UpdateWorldMatrix
+func_0051E5F8  Anim_CalcRotationMatrix
+func_00520FC0  player_GetPosition
+func_0053EDC8  AnimFrameCtrl_GetEndFrame
+func_0053EDD8  AnimFrameCtrl_IsEnd
+func_0053EE20  AnimFrameCtrl_GetRate
+func_0053EE30  AnimFrameCtrl_GetFrame
+func_0053EE40  AnimFrameCtrl_IsFrame
+
+# --- wall merge, painting and camera
+func_0015D6F4  Yuga_UpdateWallWalker
+func_00171510  Painting_DrawStrip
+func_001E8C44  WallCamera_ForwardWallEndQuery
+func_001E9020  WallWalker_CompareCandidateFaces
+func_001EA738  WallWalker_RaycastFaces
+func_001EA96C  WallWalker_Update
+func_002C1658  Painting_SwapStripBuffers
+func_002D175C  Painting_SetupRenderTextureBinding
+func_00342C24  player_UpdateWallWalker
+func_0034E4B0  WallCamera_SelectSideAndPoint
+func_0034EFB0  WallCamera_UpdatePitchSpring
+func_0034F08C  WallCamera_GetWallEndPoint     # camera vtable 006E3450 +0x20
+func_0034F96C  WallCamera_Update              # camera vtable 006E3450 +0x10
+func_0038E13C  player_WallMergeEnter         # action vtable 006E6D78 +0x10
+func_0038E8C8  player_WallMergeExit          # action vtable 006E6D78 +0x18
+func_0038EA34  player_WallMergeCalc          # action vtable 006E6D78 +0x14
+func_0064CB28  WallWalker_FindNextFace
+func_0064E9F4  WallWalker_FindNextFaceOpposite
+func_00650A24  WallWalker_TraceTriangleExit
+func_0066FA50  Camera_CalcEyeFromYawPitch
+
+# --- actors, enemy reactions, scenes and events
+func_0010A794  StateMgrBase_Construct
+func_0010BEC4  StateMgrBase_SetStateName
+func_00150A84  ActorBase_PlaySE
+func_001AD594  Poe_ConstructShared          # both Poe factories call this, which calls 004FD464
+func_001D9E98  ObjShockWave_Construct       # BOOT_LOG 206
+func_001DE420  player_Calc
+func_001E30D0  TaskMainGame_Calc             # vtable 006D1DB4 +0x64, calls 004EFB10
+func_001E316C  TaskMainGame_Prepare          # vtable 006D1DB4 +0x28
+func_001E31E8  TaskMainGame_Construct        # stores vtable 006D1DB4
+func_002ACBAC  enemyReaction_BoyoyonEnter
+func_002AD8A0  enemyReaction_KnockBackEnter
+func_002ADF60  enemyReaction_AttackBackEnter
+func_002AE1BC  enemyReaction_DalianFaintEnter
+func_002AE214  enemyReaction_DrinkPurpleEnter
+func_002AE9F8  enemyReaction_BigKnockBackEnter
+func_002AEA54  enemyReaction_IceKnockBackEnter
+func_002AEA9C  enemyReaction_SandRodFaintEnter
+func_002AF168  enemyReaction_TornadoFreezeEnter
+func_002AF4DC  enemyReaction_ZeroKnockBackEnter
+func_002AF59C  enemyReaction_SmallKnockBackEnter
+func_002AF624  enemyReaction_ShadowLinkFaintEnter
+func_002B1710  enemyReaction_BoomerangHookshotFreezeEnter
+func_002B2590  enemyReaction_Construct
+func_002DFF7C  SpawnParam_Reset
+func_00305F0C  MojJumpStand_PushingCalc      # BOOT_LOG 205
+func_003459C8  PlayerAnimation_LoadBchResources # LinkAnm2/
+func_00345F20  PlayerEquipment_LoadModels   # PlayerItem/
+func_0047A9DC  ItemsMenu_Update
+func_004C43E0  ActorMgr_QueueCreation
+func_004C4AF4  ActorMgr_CreateActor
+func_004C5100  ActorMgr_Calc
+func_004CDDEC  EventMgr_QueueComponent
+func_004EF418  SceneMgr_RequestSceneChange
+func_004EFB10  MainGame_UpdateManagers
+func_004FD464  EnemyBase_Construct          # stores vtable 006EDB00, secondary at +0x320
+func_00503180  EventComponent_RequestEntry
+func_0052FBA0  ActorMgr_FindByHandle
+func_0052FBDC  ActorMgr_FindByActorId16
+func_00588BE4  Actor_GetActorId
+func_00605888  create_EnemyForestPoe         # profile 0x23A, initializer 0059AC6C
+func_00688254  create_TaskMainGame
+
+# --- SDK and graphics
+func_00101434  nn_hid_Initialize
+func_001020F0  nn_fs_SetPriority
+func_0010412C  nn_fs_InitializeWithSdkVersion
+func_00104560  nn_err_ThrowFatalErrRecord
+func_00106394  nn_svc_SleepThread
+func_0010983C  sead_HeapMgr_SetCurrentHeap
+func_0010AC24  nn_err_ThrowFatalErrResult
+func_0010B3EC  sead_PtrArrayImpl_SetBuffer
+func_0010C0B8  nn_os_CriticalSection_EnterMember # adds 0x10 before Enter
+func_0010C0C0  nn_os_CriticalSection_Enter
+func_0010C160  nn_os_CriticalSection_Leave
+func_0010DB90  sead_HeapMgr_GetCurrentHeap
+func_0010F1DC  sead_ListNode_InsertFront
+func_0010F1F8  sead_ListNode_Erase
+func_0010F7EC  nn_fs_OpenFileDirectly
+func_00110740  nn_fs_GetPriority
+func_00115ED4  nn_svc_CloseHandle
+func_00115F10  nn_svc_DuplicateHandle
+func_00115F28  nn_svc_GetSystemTick
+func_003C96B8  nn_fs_CreateFile
+func_003C9714  nn_fs_DeleteFile
+func_003C9764  nn_fs_OpenArchive
+func_003C97C4  nn_fs_CloseArchive
+func_003C98E4  nn_fs_ControlArchive
+func_003C9950  nn_fs_FormatSaveData
+func_003C99A8  nn_fs_OpenFile
+func_003C9A84  nn_fs_File_Read
+func_003C9ADC  nn_fs_File_Close
+func_003C9B08  nn_fs_File_Write
+func_003C9B68  nn_fs_File_GetSize
+func_003D4F20  nn_hid_AccelerometerReader_Read
+func_003E31E4  gsp_InitializeClient
+func_003E32EC  gx_RequestDma
+func_003E33E0  gx_EnqueueCommand
+func_003E34D8  gsp_WriteSharedFramebufferInfo
+func_003E356C  gx_MemoryFill
+func_003E35DC  gsp_FlushDataCache
+func_003E3610  gx_SubmitCommandList          # GX command 5, then command 1
+func_003E36E0  gx_TextureCopy
+func_003E3AFC  gx_DisplayTransfer
+func_003E3CB0  gsp_IpcReadHWRegs
+func_003E3D2C  gsp_IpcWriteHWRegs
+func_003E3D74  gsp_IpcFlushDataCache
+func_003E3DB0  gsp_IpcSaveVramSysArea
+func_003E3DD8  gsp_IpcTriggerCmdReqQueue
+func_003E3E00  gsp_IpcWriteHWRegsWithMask
+func_003E3E60  gsp_IpcImportDisplayCaptureInfo
+func_003E3EB0  gsp_IpcRegisterInterruptRelayQueue
+func_003F4E98  eft_StripeEmitter_UpdateHistory # writes and advances the stripe-history ring
+func_0049546C  sead_BuildRightEyeDrawTree
+func_0049A188  sead_BuildTopBottomDrawTrees
+func_00503A8C  nw_font_LoadRectDrawerShader
+func_00505094  nw_h3d_LoadDefaultShaderAndLut
+func_00561C34  gr_RenderState_MakeCommand
+func_00563170  gr_Scissor_MakeCommand
+func_00563918  gr_TexEnv_MakeCommand
+func_00563A5C  gr_Viewport_MakeCommand
+func_005FF760  nngx_ClearCmdlist
+func_006006B0  nngx_Initialize
+func_00601390  nngx_RunCmdlist
+func_00601658  nngx_SwapBuffers
+func_006017F0  nngx_WaitCmdlistDone
+func_0060226C  nngx_DispatchCommandRequests
