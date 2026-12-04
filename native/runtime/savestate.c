@@ -285,7 +285,7 @@ static int eft_texture_repair(uint8_t *base, size_t bytes, const EftTex *t, size
 /* ------------------------------------------------------------------ old states: font sheets
  * Older ss_convert runs mistook nw::font::TextureObject+4 (image >> 3 in MEM1) for an executable
  * or .rodata symbol address and shifted it, shifting glyph draws inside the font sheet. Cross-check
- * every live ResFont's TextureObject+4 against its own FFNU -> FINF -> TGLP sheet image address on
+ * every live ResFont's TextureObject+4 against its own FFNU/CFNU -> FINF -> TGLP sheet image address on
  * load (resolving across both restored memory regions), validate full 64-bit sheet spans, and pass
  * deduplicated repairs to render_pool_repair_texaddrs so cached DispStringBuffer ops update cleanly. */
 static uint16_t ss_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -324,12 +324,13 @@ static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
             const uint8_t *cfnt = ss_region_ptr(bases, lens, cfnt_va, 0x20);
             const uint8_t *finf_body = ss_region_ptr(bases, lens, finf_body_va, 0x18);
             if (!cfnt || !finf_body) continue;
-            if (memcmp(cfnt, "FFNU", 4) && memcmp(cfnt, "CFNU", 4)) continue;
+            int is_ffnu = !memcmp(cfnt, "FFNU", 4);
+            if (!is_ffnu && memcmp(cfnt, "CFNU", 4)) continue;
             uint16_t hdr_sz = ss_rd16(cfnt + 6);
             if (hdr_sz < 0x10 || hdr_sz > 0x100 || !ss_region_ptr(bases, lens, cfnt_va, (uint64_t)hdr_sz + 0x20))
                 continue;
             if (finf_body_va != cfnt_va + hdr_sz + 8 || memcmp(cfnt + hdr_sz, "FINF", 4)) continue;
-            uint32_t tglp_body_va = ss_rd32(finf_body + 0x0C);
+            uint32_t tglp_body_va = ss_rd32(finf_body + (is_ffnu ? 0x0Cu : 0x08u));
             if ((tglp_body_va & 3u) || tglp_body_va < 8u) continue;
             const uint8_t *tglp = ss_region_ptr(bases, lens, tglp_body_va - 8u, 0x20);
             if (!tglp || memcmp(tglp, "TGLP", 4)) continue;
@@ -339,7 +340,7 @@ static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
             uint16_t sheet_h = ss_rd16(tglp + 0x1A);
             uint32_t sheet_img = ss_rd32(tglp + 0x1C);
             uint8_t *to = rf + 0x10;
-            uint8_t sheets = tglp[0x0A];
+            uint16_t sheets = is_ffnu ? (uint16_t)tglp[0x0A] : ss_rd16(tglp + 0x10);
             if (sheet_fmt >= 14 || sheets < 1 || sheets > 64 || to[15] < 1 || to[15] > sheets) continue;
             if (sheet_w < 8 || sheet_w > 1024 || (sheet_w & (sheet_w - 1)) != 0 ||
                 sheet_h < 8 || sheet_h > 1024 || (sheet_h & (sheet_h - 1)) != 0)

@@ -111,6 +111,7 @@
 #define RGL_FUNCS(X) \
     X(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum)) \
     X(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) \
+    X(void, ColorMaski, (GLuint, GLboolean, GLboolean, GLboolean, GLboolean)) \
     X(void, StencilFunc, (GLenum, GLint, GLuint)) \
     X(void, StencilOp, (GLenum, GLenum, GLenum)) \
     X(void, StencilMask, (GLuint)) \
@@ -788,7 +789,8 @@ static void *(GLPCS *rgl_map_range)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
 static GLboolean (GLPCS *rgl_unmap)(GLenum);
 static void GLPCS depth_range_es(double n, double f) { rgl_depth_rangef((GLfloat)n, (GLfloat)f); }
 static int rgl_es_optional(const char *name) {
-    return !strcmp(name, "glLogicOp") || !strcmp(name, "glBindFragDataLocation") || !strcmp(name, "glDepthRange");
+    return !strcmp(name, "glLogicOp") || !strcmp(name, "glBindFragDataLocation") ||
+           !strcmp(name, "glDepthRange") || !strcmp(name, "glColorMaski");
 }
 
 static void reset_state(void);
@@ -854,7 +856,7 @@ static void calibrate_poly_offset(void) {
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_ALWAYS);
         glDepthMask(GL_TRUE);
-        rglColorMask(0, 0, 0, 0);
+        rglColorMaski(0, 0, 0, 0, 0);
         rglDepthRange(0.5, 1.0); /* SCAN_VS z=0 lands at 0.75, safe from clamping when offset negative */
         glUseProgram(R.scan_prog);
         glBindVertexArray(R.vao);
@@ -886,7 +888,7 @@ static void calibrate_poly_offset(void) {
     rglPolygonOffset(prev_po_factor, prev_po_units);
     glDepthFunc((GLenum)prev_depth_func);
     glDepthMask(prev_depth_mask);
-    rglColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
+    rglColorMaski(0, prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
     rglDepthRange((double)prev_depth_range[0], (double)prev_depth_range[1]);
     glBindVertexArray((GLuint)prev_vao);
     glUseProgram((GLuint)prev_prog);

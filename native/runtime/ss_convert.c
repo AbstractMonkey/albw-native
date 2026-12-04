@@ -592,12 +592,22 @@ static size_t pica_packet_step(const uint8_t *pkt, const uint8_t *end,
     return words * 4u;
 }
 
+static int pica_is_nop(const uint8_t *pkt, const uint8_t *end) {
+    return (size_t)(end - pkt) >= 8 && rd32(pkt) == 0 && rd32(pkt + 4) == 0;
+}
+
 static int pica_chain_fwd(const uint8_t *q, const uint8_t *end, int limit) {
-    int n = 0;
+    int n = 0, nops = 0;
     while (q < end && n < limit) {
+        if (pica_is_nop(q, end)) {
+            if (++nops > 4) break;
+            q += 8;
+            continue;
+        }
         size_t st = pica_packet_step(q, end, NULL, NULL, NULL, NULL);
         if (!st) break;
         n++;
+        nops = 0;
         q += st;
     }
     return n;
@@ -606,12 +616,19 @@ static int pica_chain_fwd(const uint8_t *q, const uint8_t *end, int limit) {
 static int pica_chain_bwd(const uint8_t *base, const uint8_t *cur, int depth) {
     if (depth <= 0) return 0;
     int best = 0;
-    for (size_t back_w = 2; back_w <= 258 && (size_t)(cur - base) >= back_w * 4u; back_w += 2) {
-        const uint8_t *bp = cur - back_w * 4u;
-        if (pica_packet_step(bp, cur, NULL, NULL, NULL, NULL) == back_w * 4u) {
-            int n = 1 + pica_chain_bwd(base, bp, depth - 1);
-            if (n >= depth) return n;
-            if (n > best) best = n;
+    const uint8_t *c = cur;
+    for (int nops = 0; nops <= 4; nops++) {
+        if (nops > 0) {
+            if ((size_t)(c - base) < 8 || !pica_is_nop(c - 8, c)) break;
+            c -= 8;
+        }
+        for (size_t back_w = 2; back_w <= 258 && (size_t)(c - base) >= back_w * 4u; back_w += 2) {
+            const uint8_t *bp = c - back_w * 4u;
+            if (pica_packet_step(bp, c, NULL, NULL, NULL, NULL) == back_w * 4u) {
+                int n = 1 + pica_chain_bwd(base, bp, depth - 1);
+                if (n >= depth) return n;
+                if (n > best) best = n;
+            }
         }
     }
     return best;
