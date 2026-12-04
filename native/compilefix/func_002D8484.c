@@ -10,7 +10,11 @@
  *  - "close" is `step > distance` (vcmpe + movgt; NaN = not close), the text tested <=.
  * Confidence: high (instruction-level, this case only; the other cases are the text as converted).
  * BOOT_LOG 209 (Master Sword: Link slid off the pedestal to the left): cases 2 and 3 lost the copies of
- * the target point / direction to the stack (x and y in case 2, x in case 3); restored from the ARM. */
+ * the target point / direction to the stack (x and y in case 2, x in case 3); restored from the ARM.
+ * Additional lostframe restores from EU ARM: case 6 (EU 002D9480..002D949C: SafeString vtable DAT_002d9294
+ * + "SE_S_WARP_HOLE_SAGE_OUT" s_cf_002d9770 before func_002DF0B0, fixing Sage's Room exit crash),
+ * case 1 (EU 002D85DC..002D8628, 002D87C8..002D87D8, 002D88B0..002D88C0, 002D8980..002D8990),
+ * case 2 (EU 002D8A84..002D8A94), and cases 3/4 (EU 002D8C78..002D8C88). */
 // MAPFIX-INTEGRATED v1
 #include "ghidra_types.h"
 
@@ -292,14 +296,16 @@ LAB_002d859c:
   case 0x1:
     if (*(char *)(param_1 + 0x78) == '\0') {
       func_00115C70((float *)&local_b0,(float *)(param_1 + 0x80),*(float **)(param_1 + 0x30));
+      stack0xffffff44 = (undefined4)(uintptr_t)local_b0;
+      in_stack_ffffff48 = DAT_002d8890;
       local_b4 = local_a8;
       fVar19 = DAT_002d8890;
       func_00115DC8((float *)&stack0xffffff44);
       fVar12 = DAT_002d8894;
       func_00115D70((float *)&stack0xffffff44,(float *)&stack0xffffff44,DAT_002d8894);
       pfVar17 = *(float **)(param_1 + 0x34);
-      *pfVar17 = ALBW_AS_F32(local_b0);
-      pfVar17[1] = fVar19;
+      *pfVar17 = in_stack_ffffff44;
+      pfVar17[1] = in_stack_ffffff48;
       pfVar17[2] = ALBW_AS_F32(local_b4);
       iVar8 = func_0068C690((float *)&stack0xffffff44);
       func_0051D2CC(*(int **)(param_1 + 0x3c),iVar8,DAT_002d8898);
@@ -367,6 +373,8 @@ LAB_002d859c:
         fVar21 = fVar20 * DAT_002d88a0 * fVar21 * fVar21;
         if (*(char *)(param_1 + 0x74) == '\0') {
           func_00115D70((float *)&local_40,(float *)(iVar16 + 0x18),fVar12);
+          stack0xffffff44 = (undefined4)(uintptr_t)local_40;
+          stack0xffffff48 = (undefined4)(uintptr_t)pcStack_3c;
           local_b4 = pcStack_38;
           func_00115D70((float *)&local_40,(float *)(iVar16 + 0x30),fVar21);
           local_a0 = local_40;
@@ -395,6 +403,8 @@ LAB_002d859c:
         }
         else {
           func_00115D70((float *)&local_88,(float *)(iVar16 + 0x18),fVar12);
+          stack0xffffff44 = (undefined4)(uintptr_t)local_88;
+          stack0xffffff48 = (undefined4)(uintptr_t)local_84;
           local_b4 = pcStack_80;
           func_00115D70((float *)&local_88,(float *)(iVar16 + 0x24),fVar21);
           local_4c = local_88;
@@ -422,6 +432,8 @@ LAB_002d859c:
           pfVar17[2] = ALBW_AS_F32(pcStack_80);
         }
         func_00115C70((float *)&stack0xffffff44,*(float **)(param_1 + 0x30),&local_6c);
+        local_5c = (char *)(uintptr_t)stack0xffffff44;
+        local_58 = (char *)(uintptr_t)stack0xffffff48;
         local_54 = local_b4;
         iVar8 = func_0068C690((float *)&local_5c);
         func_0051D2CC(*(int **)(param_1 + 0x3c),iVar8,DAT_002d8898);
@@ -446,6 +458,8 @@ LAB_002d89e0:
         piVar6 = (int *)0x0;
       }
       if (piVar6 != (int *)0x0) {
+        stack0xffffff40 = 0;
+        stack0xffffff44 = 0;
         local_ac = (char *)0xffffffff;
         (**(code **)(*piVar6 + 0x50))(piVar6,&stack0xffffff40);
       }
@@ -508,6 +522,7 @@ LAB_002d89e0:
         if (*(float *)(*(int *)(param_1 + 0x48) + 0x24) <= DAT_002d8de0) goto LAB_002d859c;
         goto LAB_002d8594;
       }
+      stack0xffffff48 = 0;
       local_b4 = (char *)0x0;
       local_a4 = (char *)0xffffffff;
       (**(code **)(*piVar6 + 0x50))(piVar6,&stack0xffffff48);
@@ -539,6 +554,7 @@ LAB_002d89e0:
         if (*(float *)(*(int *)(param_1 + 0x48) + 0x24) <= DAT_002d8de0) goto LAB_002d859c;
         goto LAB_002d8594;
       }
+      stack0xffffff48 = 0;
       local_b4 = (char *)0x0;
       local_a4 = (char *)0xffffffff;
       (**(code **)(*piVar6 + 0x50))(piVar6,&stack0xffffff48);
@@ -751,6 +767,8 @@ LAB_002d9358:
       }
       bVar4 = func_00588090(*DAT_002d9298,0x11);
       if (bVar4) {
+        stack0xffffff40 = (undefined4)(uintptr_t)DAT_002d9294;
+        stack0xffffff44 = (undefined4)(uintptr_t)s_cf_002d9770;
         puVar5 = (uint *)func_002DF0B0(*piVar6,&stack0xffffff40,0x3c);
         return puVar5;
       }
