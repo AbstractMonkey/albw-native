@@ -569,9 +569,10 @@ static void vtx_upload(H3dVtx *v, uint32_t verts) {
  * 28 bits are kept. The full address is the one with those low 28 bits that is nearest the
  * mesh's vertex buffer (same file, same heap block; its address register 0x203 is a full word).
  * Pure address arithmetic, decided once per draw op. */
+uint32_t albw_vram_base(void);   /* sdk/gfx.c: 0x1F000000, or elsewhere when that range was taken */
 static int index_region_ok(uint32_t a) {
     /* VRAM, or the fixed game memory areas (runtime/pmem.c: heap, device, arena 0x40000000..) */
-    return (a >= 0x1F000000u && a < 0x1F600000u) || (a >= 0x40000000u && a < 0x58000000u);
+    return a - albw_vram_base() < 0x600000u || (a >= 0x40000000u && a < 0x58000000u);
 }
 static uintptr_t index_addr(const H3dVtx *v, uint32_t word) {
     /* the game memory areas now sit at fixed addresses below 0x5C000000, so the whole 31-bit
@@ -592,6 +593,8 @@ static uintptr_t index_addr(const H3dVtx *v, uint32_t word) {
         }
         return (uintptr_t)full;
     }
+    /* an offset of 2 GiB or more lost its bit 31 to the flag (VRAM relocated high, GitHub #31) */
+    if (index_region_ok(full + 0x80000000u)) return (uintptr_t)(full + 0x80000000u);
     uint32_t low = (v->base + (word & 0x0FFFFFFFu)) & 0x0FFFFFFFu;
     uint32_t best = (v->addr & 0xF0000000u) | low;
     int64_t bd = (int64_t)best - (int64_t)v->addr;

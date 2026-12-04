@@ -37,9 +37,10 @@
  *   vsync           a host 60 Hz counter (CheckVSync / WaitVSync): sead's vblank-interval logic
  *                   (os.c 00496238 / 0049ABAC) runs unchanged on it.
  *   VRAM            6 MiB of host memory. It is mapped at the 3DS address 0x1F000000 when that
- *                   host range is free (so the game's own VRAM range checks, e.g. 00504ED0
- *                   `dst - 0x1F000000 < 0x600000`, keep working, and the values fit the int fields
- *                   of the decompiled code on both -m32 and -m64); otherwise anywhere below 2 GiB.
+ *                   host range is free (the values fit the int fields of the decompiled code on
+ *                   both -m32 and -m64); otherwise anywhere low. The converted code that hard-coded
+ *                   the 3DS range (compilefix 00103D30 VRAM heap, 001339A4, 002FF8A4, 00504ED0)
+ *                   asks albw_vram_base() instead, so either place works (GitHub #31).
  *                   nngxGetVramStartAddr (00600660) / GetVramEndAddr (0010BB14) return that range.
  *   addresses       GetPhysicalAddr (001139F8/001139FC) is the IDENTITY: physical addresses only
  *                   end up in PICA words, which are discarded; host pointers must never get the
@@ -297,9 +298,20 @@ static void init_once(void) {
     }
     g_vram = p != MAP_FAILED ? p : low_map(VRAM_SIZE);
     gfx_log("VRAM %p..%p%s", (void *)g_vram, (void *)(g_vram + VRAM_SIZE - 1),
-            g_vram == want ? " (3DS address)" : " (relocated: game VRAM range checks will miss)");
+            g_vram == want ? " (3DS address)" : " (relocated)");
+    const char *busy = getenv("ALBW_VRAM_BUSY");   /* Android: what held 0x1F000000 (packaging/android/boot.c) */
+    if (busy && g_vram != want) gfx_log("VRAM: the 3DS range is held by %s", busy);
 }
 static void ensure_init(void) { pthread_once(&g_once, init_once); }
+
+/* where VRAM really is: the converted game code that hard-coded the 3DS address 0x1F000000
+ * (compilefix 00103D30, 001339A4, 002FF8A4, 00504ED0) and the renderer (render/h3d.c) ask here,
+ * so the game also works when VRAM had to go elsewhere (Android devices where the range is taken,
+ * GitHub #31) */
+uint32_t albw_vram_base(void) {
+    ensure_init();
+    return (uint32_t)(uintptr_t)g_vram;
+}
 
 static void lock(void) { ensure_init(); pthread_mutex_lock(&g_lock); }
 static void unlock(void) { pthread_mutex_unlock(&g_lock); }

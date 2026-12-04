@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <jni.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -22,12 +23,12 @@
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "albw", __VA_ARGS__)
 
-/* The 3DS VRAM range (native/sdk/gfx.c VRAM_3DS_BASE / VRAM_SIZE). The game compares addresses with
- * it, so gfx.c maps VRAM there; anywhere else those checks miss and loading a save crashed (GitHub
- * #31, AYN Thor: "gfx: VRAM 0xc4f80000.. (relocated)", SIGSEGV in libc a few seconds after the file
- * select). On some devices the graphics driver or Android has taken the range by the time the game
- * initialises VRAM, so it is reserved here, when ALBWActivity loads this library (before SDL opens
- * a window or a GL context), and gfx.c maps VRAM over the reservation (ALBW_VRAM_RESERVED). */
+/* The 3DS VRAM range (native/sdk/gfx.c VRAM_3DS_BASE / VRAM_SIZE). gfx.c prefers to map VRAM there
+ * (save states made elsewhere keep working); it is reserved here, when ALBWActivity loads this
+ * library, before SDL opens a window or a GL context, and gfx.c maps VRAM over the reservation
+ * (ALBW_VRAM_RESERVED). On some devices it is taken even this early (GitHub #31, AYN Thor); VRAM
+ * then goes elsewhere, which the game handles since the converted code that hard-coded the 3DS
+ * address asks gfx.c (albw_vram_base). */
 #define VRAM_BASE 0x1F000000u
 #define VRAM_SPAN 0x00600000u
 
@@ -44,6 +45,18 @@ static void reserve_vram(void) {
     LOG("boot: VRAM range %#x..%#x is in use (%s): game VRAM goes elsewhere", VRAM_BASE, VRAM_BASE + VRAM_SPAN,
         p == MAP_FAILED ? strerror(errno) : "another address");
     if (p != MAP_FAILED) munmap(p, VRAM_SPAN);
+    /* what holds it, for albw.log (sdk/gfx.c prints ALBW_VRAM_BUSY): the game works either way */
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[256];
+    while (f && fgets(line, sizeof line, f)) {
+        unsigned long lo, hi;
+        if (sscanf(line, "%lx-%lx", &lo, &hi) == 2 && lo < VRAM_BASE + VRAM_SPAN && hi > VRAM_BASE) {
+            line[strcspn(line, "\n")] = 0;
+            setenv("ALBW_VRAM_BUSY", line, 1);
+            break;
+        }
+    }
+    if (f) fclose(f);
 }
 
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
