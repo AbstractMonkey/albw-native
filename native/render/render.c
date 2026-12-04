@@ -2715,6 +2715,36 @@ int render_pool_import(const void *in, size_t n) {
     return bad ? -1 : 0;
 }
 
+/* Save states (savestate.c): repair cached font ROP_TEXUNIT entries whose base address in game
+ * memory was shifted by an earlier ss_convert pass before re-hashing the op pool. */
+int render_pool_repair_texaddr(uintptr_t old_base, uintptr_t new_base, uint32_t sheet_size,
+                               uint32_t sheets, uint16_t w, uint16_t h, uint8_t fmt) {
+    int fixed = 0;
+    lock();
+    for (uint32_t s = 0; s < g_npool; s++) {
+        PoolEnt *p = &g_pool[s];
+        if (!p->live || p->op.type != ROP_TEXUNIT) continue;
+        RTexUnit *t = &p->op.u.tex;
+        if (t->w != w || t->h != h || t->fmt != fmt) continue;
+        for (uint32_t k = 0; k < sheets; k++) {
+            uintptr_t off = (uintptr_t)k * sheet_size;
+            if (t->addr == old_base + off) {
+                t->addr = new_base + off;
+                p->hash = op_hash(&p->op);
+                fixed++;
+                break;
+            }
+        }
+    }
+    if (fixed > 0) {
+        uint32_t cap = g_hcap ? g_hcap : 8192;
+        while (g_live * 2 >= cap) cap *= 2;
+        htab_rebuild(cap);
+    }
+    unlock();
+    return fixed;
+}
+
 static int exec_depth;
 
 void render_exec_op(const ROp *op) {

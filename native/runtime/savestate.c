@@ -62,6 +62,8 @@ size_t light_ss_export(void **out);
 int light_ss_import(const void *in, size_t n);
 size_t render_pool_export(void **out);
 int render_pool_import(const void *in, size_t n);
+int render_pool_repair_texaddr(uintptr_t old_base, uintptr_t new_base, uint32_t sheet_size,
+                               uint32_t sheets, uint16_t w, uint16_t h, uint8_t fmt);
 size_t fraglight_export(void **out);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
@@ -281,6 +283,70 @@ static int eft_texture_repair(uint8_t *base, size_t bytes, const EftTex *t, size
     return fixed;
 }
 
+/* ------------------------------------------------------------------ old states: font sheets
+ * Older ss_convert runs mistook nw::font::TextureObject+4 (image >> 3 in MEM1) for an executable
+ * symbol address and shifted it, shifting glyph draws inside the font sheet. Cross-check every live
+ * ResFont's TextureObject+4 against its own FFNU -> FINF -> TGLP sheet image address on load, and
+ * pass any repairs to render_pool_repair_texaddr so cached DispStringBuffer ops update too. */
+typedef struct {
+    uint32_t bad_addr, good_addr, sheet_size;
+    uint16_t w, h;
+    uint8_t fmt, sheets;
+} FontTexFix;
+
+static uint16_t ss_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static uint32_t ss_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static void ss_wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+
+static void font_texture_repair(uint8_t *base, size_t bytes, FontTexFix *out, int *nout, int max_out) {
+    static int skip = -1, log = -1;
+    if (skip < 0) {
+        skip = getenv("ALBW_SS_NO_FONT_REPAIR") != NULL;
+        log = getenv("ALBW_SS_FONT_REPAIR_LOG") != NULL;
+    }
+    if (skip || bytes < 0x40 || !base) return;
+    uint32_t reg_va = (uint32_t)(uintptr_t)base;
+    for (size_t off = 0; off + 0x28 <= bytes; off += 4) {
+        uint8_t *rf = base + off;
+        uint32_t cfnt_va = ss_rd32(rf + 8), finf_body_va = ss_rd32(rf + 0xC);
+        if ((cfnt_va & 3u) || (finf_body_va & 3u)) continue;
+        if (cfnt_va < reg_va || (size_t)(cfnt_va - reg_va) + 0x40 > bytes) continue;
+        if (finf_body_va < reg_va || (size_t)(finf_body_va - reg_va) + 0x40 > bytes) continue;
+        const uint8_t *cfnt = base + (cfnt_va - reg_va);
+        if (memcmp(cfnt, "FFNU", 4) && memcmp(cfnt, "CFNU", 4)) continue;
+        uint16_t hdr_sz = ss_rd16(cfnt + 6);
+        if (hdr_sz < 0x10 || hdr_sz > 0x100 || (size_t)(cfnt_va - reg_va) + hdr_sz + 0x20 > bytes) continue;
+        if (finf_body_va != cfnt_va + hdr_sz + 8 || memcmp(cfnt + hdr_sz, "FINF", 4)) continue;
+        uint32_t tglp_body_va = ss_rd32(base + (finf_body_va - reg_va) + 0x0C);
+        if ((tglp_body_va & 3u) || tglp_body_va < reg_va + 8 || (size_t)(tglp_body_va - reg_va) + 0x18 > bytes)
+            continue;
+        const uint8_t *tglp = base + (tglp_body_va - reg_va) - 8;
+        if (memcmp(tglp, "TGLP", 4)) continue;
+        uint32_t sheet_size = ss_rd32(tglp + 0x0C);
+        uint16_t sheet_fmt = ss_rd16(tglp + 0x12);
+        uint16_t sheet_w = ss_rd16(tglp + 0x18);
+        uint16_t sheet_h = ss_rd16(tglp + 0x1A);
+        uint32_t sheet_img = ss_rd32(tglp + 0x1C);
+        if (sheet_img < reg_va || (size_t)(sheet_img - reg_va) >= bytes || (sheet_img & 7u) || sheet_size < 64)
+            continue;
+        uint8_t *to = rf + 0x10;
+        if (ss_rd16(to + 8) != sheet_h || ss_rd16(to + 10) != sheet_w || to[14] != (uint8_t)sheet_fmt ||
+            to[15] < 1 || to[15] > 64 || ss_rd32(to + 0x10) != (sheet_size >> 3))
+            continue;
+        uint32_t cur_sh3 = ss_rd32(to + 4), want_sh3 = sheet_img >> 3;
+        if (cur_sh3 != want_sh3) {
+            if (log)
+                fprintf(stderr, "savestate: font TextureObject repair at %p: %#x -> %#x (%ux%u fmt %u)\n",
+                        (void *)(to + 4), cur_sh3 << 3, sheet_img, sheet_w, sheet_h, (unsigned)sheet_fmt);
+            ss_wr32(to + 4, want_sh3);
+            if (*nout < max_out) {
+                out[(*nout)++] = (FontTexFix){cur_sh3 << 3, sheet_img, sheet_size,
+                                              sheet_w, sheet_h, (uint8_t)sheet_fmt, to[15]};
+            }
+        }
+    }
+}
+
 typedef struct { AlbwCtx ctx; uintptr_t sp, base; uint32_t len; } MainHdr;
 
 /* for ss_convert.c: the records' layout and the saved ranges */
@@ -490,11 +556,14 @@ static void do_load(int slot) {
     }
     /* 2. write back (no way back from here) */
     int eft_fixed = 0;
+    FontTexFix font_fixes[16];
+    int nfont_fixes = 0;
     for (int i = 0; i < 2; i++) {
         uint8_t *base; uint32_t c;
         albw_mem_ss_region(i, &base, &c);
         memcpy(base, mem[i], memn[i]);
         eft_fixed += eft_texture_repair(base, memn[i], eft[i], neft[i]);
+        font_texture_repair(base, memn[i], font_fixes, &nfont_fixes, 16);
         free(eft[i]);
     }
     if (eft_fixed) fprintf(stderr, "savestate: %d effect texture blocks from an older build repaired\n", eft_fixed);
@@ -511,6 +580,16 @@ static void do_load(int slot) {
     h3d_ss_state((void *)h3, hn, 1);
     if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln))
         runtime_fatal("savestate: renderer state of slot %d is damaged (the game state is already replaced)", slot + 1);
+    if (nfont_fixes > 0) {
+        int pool_fixed = 0;
+        for (int k = 0; k < nfont_fixes; k++) {
+            pool_fixed += render_pool_repair_texaddr(font_fixes[k].bad_addr, font_fixes[k].good_addr,
+                                                     font_fixes[k].sheet_size, font_fixes[k].sheets,
+                                                     font_fixes[k].w, font_fixes[k].h, font_fixes[k].fmt);
+        }
+        fprintf(stderr, "savestate: %d font texture object(s) repaired (%d cached pool op(s) updated)\n",
+                nfont_fixes, pool_fixed);
+    }
     b->rd = fs_at;
     albw_fs_ss_load(b);
     albw_gfx_ss_load(b);

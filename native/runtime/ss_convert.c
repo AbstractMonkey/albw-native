@@ -41,7 +41,7 @@
 #if UINTPTR_MAX == 0xFFFFFFFFu
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
-typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
+typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, addr_taken; } Sym;
 typedef struct {
     Sec sec[96];
     int nsec;
@@ -55,6 +55,8 @@ typedef struct {
     const uint8_t *code;
     size_t code_n;
 } Image;
+
+static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static uint32_t fnv(const char *a, const char *b) {
     uint32_t h = 2166136261u;
@@ -157,6 +159,45 @@ static Image g_self;
 static int g_self_ok = -1;
 static uint8_t *g_self_file;   /* .symtab / .strtab / section names of this binary */
 
+/* Mark executable symbols whose 32-bit address actually appears in allocated program/data
+ * sections (function pointers / callbacks / vtables). Internal functions only reached by direct call
+ * never take their address; requiring addr_taken in heap/range blobs stops PICA200 physical GPU
+ * addresses stored shifted right by 3 (0x44..0x47M >> 3 = 0x088..0x08F, landing inside .text) from
+ * being mistaken for code pointers. */
+static void mark_addr_taken(Image *im, const uint8_t *file, size_t file_n,
+                            const Elf32_Shdr *sh, int shnum, const char *shs) {
+    uint32_t exec_lo = 0xFFFFFFFFu, exec_hi = 0;
+    for (int i = 0; i < im->nsec; i++) {
+        if (!(im->sec[i].flags & SHF_EXECINSTR)) continue;
+        if (im->sec[i].addr < exec_lo) exec_lo = im->sec[i].addr;
+        if (im->sec[i].addr + im->sec[i].size > exec_hi) exec_hi = im->sec[i].addr + im->sec[i].size;
+    }
+    if (exec_lo >= exec_hi) return;
+    uint8_t hi_lo = (uint8_t)(exec_lo >> 24), hi_hi = (uint8_t)(exec_hi >> 24);
+    for (int i = 0; i < shnum; i++) {
+        if (!(sh[i].sh_flags & SHF_ALLOC) || sh[i].sh_type == SHT_NOBITS || sh[i].sh_size < 4 ||
+            sh[i].sh_offset + sh[i].sh_size > file_n)
+            continue;
+        const char *nm = shs + sh[i].sh_name;
+        if (!strcmp(nm, ".dynsym") || !strcmp(nm, ".dynstr") || !strcmp(nm, ".gnu.hash") ||
+            !strcmp(nm, ".gnu.version") || !strcmp(nm, ".gnu.version_r") || !strcmp(nm, ".rel.dyn") ||
+            !strcmp(nm, ".rel.plt") || !strcmp(nm, ".eh_frame") || !strcmp(nm, ".eh_frame_hdr") ||
+            !strcmp(nm, ".interp") || !strncmp(nm, ".note", 5))
+            continue;
+        const uint8_t *b = file + sh[i].sh_offset;
+        size_t sz = sh[i].sh_size, step = (sh[i].sh_flags & SHF_EXECINSTR) ? 1 : 4;
+        for (size_t o = 0; o + 4 <= sz; o += step) {
+            if (b[o + 3] < hi_lo || b[o + 3] > hi_hi) continue;
+            uint32_t v = rd32(b + o);
+            if (v < exec_lo || v >= exec_hi) continue;
+            int f, k = sym_at(im, v, &f);
+            if (k > 0 && im->sym[f].addr == v)
+                for (int j = 0; j < k; j++)
+                    if (im->sym[f + j].exec) im->sym[f + j].addr_taken = 1;
+        }
+    }
+}
+
 static int self_image(void) {
     if (g_self_ok >= 0) return g_self_ok;
     g_self_ok = 0;
@@ -189,6 +230,7 @@ static int self_image(void) {
     if (image_syms(&g_self, (const Elf32_Sym *)(g_self_file + sym->sh_offset), sym->sh_size / sizeof(Elf32_Sym),
                    (const char *)g_self_file + str->sh_offset, str->sh_size))
         return 0;
+    mark_addr_taken(&g_self, g_self_file, (size_t)n, sh, eh->e_shnum, shs);
     g_self_ok = 1;
     return 1;
 }
@@ -206,8 +248,6 @@ typedef struct {
     const uint8_t *xlay, *rnga, *syms, *roda, *code;
     size_t xlay_n, rnga_n, syms_n, roda_n, code_n;
 } Parse;
-
-static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
     if (ps->n >= 96) return -1;
@@ -273,8 +313,10 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         if (tag == TAG('S', 'Y', 'M', 'S')) { ps->syms = d; ps->syms_n = len; continue; }
         if (tag == TAG('R', 'O', 'D', 'A')) { ps->roda = d; ps->roda_n = len; continue; }
         if (tag == TAG('C', 'O', 'D', 'E')) { ps->code = d; ps->code_n = len; continue; }
-        /* VRAM holds pixels; the small structured records may hold return addresses (contexts) */
-        int pol = tag == TAG('V', 'R', 'A', 'M') ? P_SKIP
+        /* VRAM holds pixels; POOL holds variable-length serialized ROp records (no movable ELF
+         * pointers, and entries are not 4-byte aligned); the small structured thread records hold
+         * return addresses (contexts). */
+        int pol = (tag == TAG('V', 'R', 'A', 'M') || tag == TAG('P', 'O', 'O', 'L')) ? P_SKIP
                 : (tag == TAG('M', 'T', 'L', 'S') || tag == TAG('O', 'S', 'K', '1')) ? P_STACK : P_HEAP;
         add_blob(ps, at, len, pol, 0, tag);
     }
@@ -387,6 +429,7 @@ typedef struct {
     FILE *log;            /* ALBW_SS_CONVERT_LOG=<file>: every rewritten word */
     uint32_t log_tag;
     const uint8_t *log_base;
+    size_t log_len;
     uint32_t log_addr;
 } Conv;
 
@@ -544,7 +587,48 @@ static int conv_off(const char *kind, int pol) {
     return 0;
 }
 
+/* PICA200 physical GPU address registers storing (addr >> 3). */
+static int pica_is_addr_reg(uint32_t reg) {
+    return (reg >= 0x085u && reg <= 0x08Bu) || reg == 0x095u || reg == 0x09Du ||
+           reg == 0x11Cu || reg == 0x11Du || reg == 0x200u || reg == 0x238u || reg == 0x239u;
+}
+
+/* Structural check for heap/static words that are PICA200 (addr >> 3) physical addresses rather than
+ * code pointers, catching collisions even against address-taken functions:
+ *  - PICA200 command-list register writes (pair {param, hdr} or consecutive burst sequence)
+ *  - nw::font::TextureObject+4 (image >> 3, validated by w/h/fmt/sheets/sheet_size >> 3) */
+static int is_gpu_addr_word(const Conv *c, const uint8_t *at) {
+    const uint8_t *base = c->log_base, *end = base + c->log_len;
+    if (at + 8 <= end) {
+        uint32_t hdr = rd32(at + 4);
+        if ((hdr & 0x7000FC00u) == 0 && (hdr & 0x000F0000u) != 0 && pica_is_addr_reg(hdr & 0x3FFu))
+            return 1;
+    }
+    for (uint32_t k = 1; k <= 8 && (size_t)(at - base) >= (size_t)(k + 1) * 4; k++) {
+        uint32_t bh = rd32(at - (size_t)k * 4);
+        if ((bh & 0x80000000u) && (bh & 0x7000FC00u) == 0 && (bh & 0x000F0000u) != 0) {
+            uint32_t cnt = (bh >> 20) & 0xFFu;
+            if (cnt >= k && pica_is_addr_reg((bh & 0x3FFu) + k)) return 1;
+        }
+    }
+    if (at + 20 <= end) {
+        uint32_t wh = rd32(at + 4);
+        uint32_t h = wh & 0xFFFFu, w = wh >> 16;
+        if (w >= 8 && w <= 1024 && (w & (w - 1)) == 0 && h >= 8 && h <= 1024 && (h & (h - 1)) == 0) {
+            uint8_t fmt = at[10], sheets = at[11];
+            static const uint8_t bpp[14] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8};
+            if (fmt < 14 && sheets >= 1 && sheets <= 64) {
+                uint32_t ssz_sh3 = (uint32_t)(((uint64_t)w * h * bpp[fmt] / 8) >> 3);
+                if (rd32(at + 12) == ssz_sh3 && (rd32(at + 16) & ~0xFFu) == 0) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
+    static int loose = -1;
+    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;   /* debug: no heap target / GPU rules */
     if (v < c->old_lo || v >= c->old_hi) return v;
     const Sec *os = sec_of(&c->old, v);
     if (!os) return v;
@@ -565,7 +649,16 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     if (os->flags & SHF_EXECINSTR) {
         if (!s) return v;
         if (off == 0) {
-            if (n && !conv_off("func", pol)) { c->mapped++; logw(c, at, v, n->addr, "func", s->name, 0); return n->addr; }
+            if (n && !conv_off("func", pol)) {
+                if (!loose && (pol == P_HEAP || pol == P_RANGE) && (!n->addr_taken || is_gpu_addr_word(c, at))) {
+                    c->unmapped++;
+                    logw(c, at, v, v, "skip-func", s->name, 0);
+                    return v;
+                }
+                c->mapped++;
+                logw(c, at, v, n->addr, "func", s->name, 0);
+                return n->addr;
+            }
             return v;
         }
         if (pol != P_STACK) return v;
@@ -613,8 +706,6 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         logw(c, at, v, n->addr + off, "ret", s->name, off);
         return n->addr + off;
     }
-    static int loose = -1;
-    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;   /* debug: no heap target rules */
     if (!loose && (pol == P_HEAP || pol == P_RANGE) && !heap_target_ok(c, os, v, off, pol == P_RANGE)) {
         c->unmapped++;
         logw(c, at, v, v, "skip", s ? s->name : os->name, off);
@@ -678,6 +769,7 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
 static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
+    c->log_len = len;
     c->log_addr = addr;
     for (size_t o = s0; o + 4 <= len; o += 4) {
         uint32_t v = rd32(p + o), w = map_word(c, p + o, v, pol);
@@ -832,8 +924,10 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
                 if (!strcmp(cur[i].name, "static") && y->addr >= cur[i].addr && y->addr + len <= cur[i].addr + cur[i].size) {
                     uint8_t *dst = nb[i] + (y->addr - cur[i].addr);
                     memcpy(dst, od[r] + (x->addr - oa), len);
-                    c->log_tag = TAG('R', 'N', 'G', 'S');
-                    reloc(c, dst, len, y->addr, P_RANGE);
+                    if (strcmp(x->name, "h3d_translate_live.s_reg")) {   /* raw PICA200 regs hold addr >> 3 */
+                        c->log_tag = TAG('R', 'N', 'G', 'S');
+                        reloc(c, dst, len, y->addr, P_RANGE);
+                    }
                     moved += len;
                     done = 1;
                 }
