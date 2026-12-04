@@ -138,7 +138,10 @@
     X(void, DrawElementsBaseVertex, (GLenum, GLsizei, GLenum, const void *, GLint)) \
     X(void, BindAttribLocation, (GLuint, GLuint, const GLchar *)) \
     X(void, BindFragDataLocation, (GLuint, GLuint, const GLchar *)) \
-    X(void, DrawBuffers, (GLsizei, const GLenum *))
+    X(void, DrawBuffers, (GLsizei, const GLenum *)) \
+    X(void, GetBooleanv, (GLenum, GLboolean *)) \
+    X(void, GetFloatv, (GLenum, GLfloat *)) \
+    X(GLboolean, IsEnabled, (GLenum))
 
 #define RGL_DEFINE(ret, name, args) static ret(GLPCS *rgl##name) args;
 RGL_FUNCS(RGL_DEFINE)
@@ -801,10 +804,31 @@ static float g_polyofs_unit_scale = 1.0f;
 
 static void calibrate_poly_offset(void) {
     if (g_gl_es) return;   /* ES3 forbids glReadPixels(GL_DEPTH_COMPONENT); keep 1.0x fallback */
-    GLint prev_vp[4] = {0};
+    GLint prev_vp[4] = {0}, prev_active_tex = GL_TEXTURE0, prev_tex0 = 0;
+    GLint prev_draw_fbo = 0, prev_read_fbo = 0, prev_prog = 0, prev_vao = 0, prev_depth_func = GL_LESS;
+    GLboolean prev_depth_mask = GL_TRUE, prev_color_mask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    GLfloat prev_depth_range[2] = {0.0f, 1.0f}, prev_po_factor = 0.0f, prev_po_units = 0.0f;
     glGetIntegerv(0x0BA2 /* GL_VIEWPORT */, prev_vp);
-    GLuint col_tex = 0, dep_tex = 0, fbo = 0;
+    glGetIntegerv(0x84E0 /* GL_ACTIVE_TEXTURE */, &prev_active_tex);
     glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(0x8069 /* GL_TEXTURE_BINDING_2D */, &prev_tex0);
+    glGetIntegerv(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */, &prev_draw_fbo);
+    glGetIntegerv(0x8CAA /* GL_READ_FRAMEBUFFER_BINDING */, &prev_read_fbo);
+    glGetIntegerv(0x8B8D /* GL_CURRENT_PROGRAM */, &prev_prog);
+    glGetIntegerv(0x85B5 /* GL_VERTEX_ARRAY_BINDING */, &prev_vao);
+    glGetIntegerv(0x0B74 /* GL_DEPTH_FUNC */, &prev_depth_func);
+    rglGetBooleanv(0x0B72 /* GL_DEPTH_WRITEMASK */, &prev_depth_mask);
+    rglGetBooleanv(0x0C23 /* GL_COLOR_WRITEMASK */, prev_color_mask);
+    rglGetFloatv(0x0B70 /* GL_DEPTH_RANGE */, prev_depth_range);
+    rglGetFloatv(0x8038 /* GL_POLYGON_OFFSET_FACTOR */, &prev_po_factor);
+    rglGetFloatv(0x2A00 /* GL_POLYGON_OFFSET_UNITS */, &prev_po_units);
+    GLboolean prev_scissor = rglIsEnabled(GL_SCISSOR_TEST);
+    GLboolean prev_cull = rglIsEnabled(GL_CULL_FACE);
+    GLboolean prev_stencil = rglIsEnabled(GL_STENCIL_TEST);
+    GLboolean prev_depth_test = rglIsEnabled(GL_DEPTH_TEST);
+    GLboolean prev_poly_offset = rglIsEnabled(GL_POLYGON_OFFSET_FILL);
+
+    GLuint col_tex = 0, dep_tex = 0, fbo = 0;
     glGenTextures(1, &col_tex);
     glBindTexture(GL_TEXTURE_2D, col_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
@@ -854,18 +878,24 @@ static void calibrate_poly_offset(void) {
                 g_polyofs_unit_scale = 1024.0f / steps;
         }
     }
+    if (prev_poly_offset) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
+    if (prev_depth_test) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    if (prev_stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
+    if (prev_cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
+    if (prev_scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+    rglPolygonOffset(prev_po_factor, prev_po_units);
+    glDepthFunc((GLenum)prev_depth_func);
+    glDepthMask(prev_depth_mask);
+    rglColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
+    rglDepthRange((double)prev_depth_range[0], (double)prev_depth_range[1]);
+    glBindVertexArray((GLuint)prev_vao);
+    glUseProgram((GLuint)prev_prog);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw_fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read_fbo);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex0);
+    glActiveTexture((GLenum)prev_active_tex);
     glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    rglPolygonOffset(0.f, 0.f);
-    glDisable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
-    rglColorMask(1, 1, 1, 1);
-    rglDepthRange(0.0, 1.0);
-    glBindVertexArray(0);
-    glUseProgram(0);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
     rglDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &col_tex);
     glDeleteTextures(1, &dep_tex);

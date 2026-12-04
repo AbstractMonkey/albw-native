@@ -339,8 +339,8 @@ static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
             uint16_t sheet_h = ss_rd16(tglp + 0x1A);
             uint32_t sheet_img = ss_rd32(tglp + 0x1C);
             uint8_t *to = rf + 0x10;
-            uint8_t sheets = to[15];
-            if (sheet_fmt >= 14 || sheets < 1 || sheets > 64) continue;
+            uint8_t sheets = tglp[0x0A];
+            if (sheet_fmt >= 14 || sheets < 1 || sheets > 64 || to[15] < 1 || to[15] > sheets) continue;
             if (sheet_w < 8 || sheet_w > 1024 || (sheet_w & (sheet_w - 1)) != 0 ||
                 sheet_h < 8 || sheet_h > 1024 || (sheet_h & (sheet_h - 1)) != 0)
                 continue;
@@ -357,12 +357,6 @@ static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
             if (cur_sh3 != want_sh3) {
                 uintptr_t old_base = (uintptr_t)((uint64_t)cur_sh3 << 3);
                 uintptr_t new_base = (uintptr_t)sheet_img;
-                if (log)
-                    fprintf(stderr, "savestate: font TextureObject repair at %p: %#lx -> %#lx (%ux%u fmt %u)\n",
-                            (void *)(to + 4), (unsigned long)old_base, (unsigned long)new_base,
-                            sheet_w, sheet_h, (unsigned)sheet_fmt);
-                ss_wr32(to + 4, want_sh3);
-                (*nrepaired_objs)++;
                 int dup = 0;
                 for (int i = 0; i < *nout; i++) {
                     const RTexAddrRepair *e = &(*out)[i];
@@ -383,6 +377,12 @@ static void font_texture_repair(uint8_t *const bases[2], const size_t lens[2],
                     (*out)[(*nout)++] = (RTexAddrRepair){old_base, new_base, sheet_size, sheets,
                                                          sheet_w, sheet_h, (uint8_t)sheet_fmt};
                 }
+                if (log)
+                    fprintf(stderr, "savestate: font TextureObject repair at %p: %#lx -> %#lx (%ux%u fmt %u)\n",
+                            (void *)(to + 4), (unsigned long)old_base, (unsigned long)new_base,
+                            sheet_w, sheet_h, (unsigned)sheet_fmt);
+                ss_wr32(to + 4, want_sh3);
+                (*nrepaired_objs)++;
             }
         }
     }
