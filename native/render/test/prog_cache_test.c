@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "../prog_cache.h"
 
 #include <assert.h>
@@ -478,7 +479,7 @@ static void test_v2_env_crc_invalidate_readcap_and_atomic_ro(const char *path) {
     char other_path[300];
     char tmp_dir[300];
     snprintf(other_path, sizeof(other_path), "%s.other", path);
-    snprintf(tmp_dir, sizeof(tmp_dir), "%s.tmp", path);
+    snprintf(tmp_dir, sizeof(tmp_dir), "%s.%lu.tmp", path, (unsigned long)getpid());
     (void)rmdir(tmp_dir);
     (void)remove(path);
     (void)remove(other_path);
@@ -620,6 +621,74 @@ static void test_v2_env_crc_invalidate_readcap_and_atomic_ro(const char *path) {
     g_pass++;
 }
 
+static void test_duplicate_compaction_and_large_record_pid_tmp(const char *path) {
+    char legacy_tmp_dir[300];
+    snprintf(legacy_tmp_dir, sizeof(legacy_tmp_dir), "%s.tmp", path);
+    (void)rmdir(legacy_tmp_dir);
+    (void)remove(path);
+
+    uint64_t env = prog_cache_env_hash("Vendor", "Renderer", "4.5", 0xCAFEBABEULL);
+    int reset = -1;
+
+    /* 1. Duplicate reclamation on open (M3): invalidate + replace creates a dead record on disk;
+     * reopening compacts it so file size shrinks back and space under max_bytes is reclaimed. */
+    size_t rec_sz = PROG_CACHE_REC_HEADER_SIZE + 4u + 64u;
+    size_t cap = PROG_CACHE_HEADER_SIZE + 3u * rec_sz;
+    uint8_t b1[64], b2[64], b3[64], b4[64];
+    make_payload(b1, sizeof(b1), 1u);
+    make_payload(b2, sizeof(b2), 2u);
+    make_payload(b3, sizeof(b3), 3u);
+    make_payload(b4, sizeof(b4), 4u);
+
+    ProgCache *pc = prog_cache_open(path, env, cap, &reset);
+    CHECK(pc != NULL && reset == 0);
+    CHECK(prog_cache_add(pc, "key1", 4u, 11u, b1, sizeof(b1)) == 1);
+    CHECK(prog_cache_add(pc, "key2", 4u, 12u, b2, sizeof(b2)) == 1);
+    prog_cache_invalidate(pc, "key1", 4u);
+    CHECK(prog_cache_add(pc, "key1", 4u, 13u, b3, sizeof(b3)) == 1);
+    /* File now holds 3 physical records (at cap), so a 3rd distinct key cannot fit yet. */
+    CHECK(file_size_of(path) == (long)cap);
+    CHECK(prog_cache_add(pc, "key3", 4u, 14u, b4, sizeof(b4)) == 0);
+    prog_cache_close(pc);
+
+    /* Reopen: duplicate key1 triggers compaction, reclaiming the superseded record! */
+    /* Also verify a stale "<path>.tmp" directory does not block repair (PID-scoped tmp, M4). */
+    CHECK(mkdir(legacy_tmp_dir, 0755) == 0);
+    pc = prog_cache_open(path, env, cap, &reset);
+    CHECK(pc != NULL && reset == 0 && prog_cache_count(pc) == 2);
+    CHECK(file_size_of(path) == (long)(PROG_CACHE_HEADER_SIZE + 2u * rec_sz));
+    uint32_t fmt = 0u, len = 0u;
+    const uint8_t *got = prog_cache_find(pc, "key1", 4u, &fmt, &len);
+    CHECK(got != NULL && fmt == 13u && len == sizeof(b3) && memcmp(got, b3, sizeof(b3)) == 0);
+    /* Now key3 fits cleanly because the dead key1 record was reclaimed! */
+    CHECK(prog_cache_add(pc, "key3", 4u, 14u, b4, sizeof(b4)) == 1);
+    CHECK(prog_cache_count(pc) == 3);
+    CHECK(file_size_of(path) == (long)cap);
+    prog_cache_close(pc);
+    CHECK(rmdir(legacy_tmp_dir) == 0);
+
+    /* 2. Large record (> 4096 B heap-allocated single-buffer fwrite path, M4) round-trip */
+    (void)remove(path);
+    size_t big_len = 16384u;
+    uint8_t *big = (uint8_t *)malloc(big_len);
+    CHECK(big != NULL);
+    make_payload(big, big_len, 0xBEEFu);
+    pc = prog_cache_open(path, env, 0u, &reset);
+    CHECK(pc != NULL && reset == 0);
+    CHECK(prog_cache_add(pc, "big_key", 7u, 0x9001u, big, (uint32_t)big_len) == 1);
+    prog_cache_close(pc);
+
+    pc = prog_cache_open(path, env, 0u, &reset);
+    CHECK(pc != NULL && reset == 0 && prog_cache_count(pc) == 1);
+    got = prog_cache_find(pc, "big_key", 7u, &fmt, &len);
+    CHECK(got != NULL && fmt == 0x9001u && len == (uint32_t)big_len && memcmp(got, big, big_len) == 0);
+    prog_cache_close(pc);
+    free(big);
+    (void)remove(path);
+
+    g_pass++;
+}
+
 int main(void) {
     char path[256];
     snprintf(path, sizeof(path), "/tmp/prog_cache_test_%ld.bin", (long)getpid());
@@ -632,6 +701,7 @@ int main(void) {
     test_duplicates_and_free_blobs(path);
     test_max_bytes_cap_and_edge_cases(path);
     test_v2_env_crc_invalidate_readcap_and_atomic_ro(path);
+    test_duplicate_compaction_and_large_record_pid_tmp(path);
 
     (void)remove(path);
     printf("prog_cache_test: all %d test suites passed (sizeof(void*)=%zu)\n",

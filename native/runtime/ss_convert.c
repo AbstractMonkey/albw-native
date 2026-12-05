@@ -209,8 +209,6 @@ typedef struct {
 
 static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static int kcl_f32_finite(uint32_t bits) { return (bits & 0x7F800000u) != 0x7F800000u; }
-static float kcl_rd_f32(const uint8_t *p) { float f; memcpy(&f, p, 4); return f; }
 int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
@@ -581,18 +579,38 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
          * so a return address into one of these is a stale word left in a reused stack slot (the
          * thread trampoline calls 00106314 before the thread body), not a live frame: keep it */
         /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
-         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout and shader build /
-         * prewarm helpers never block or park a thread either and can appear only as stale stack
-         * return words; check before !n so renamed/removed non-blocking helpers are preserved) */
+         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout, render_frame_end,
+         * render_ready and shader build / prewarm / binary-cache helpers never block or park a game
+         * thread either and can appear only as stale stack return words; check before !n so
+         * renamed/removed non-blocking helpers are preserved. Names checked collision-free across native/.) */
         static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
                                                     "func_00650A24", "func_0064CB28", "func_0064E9F4",
                                                     "func_001EA738", "func_00649E18", "func_0064B4A0",
-                                                    "render_scanout", "h3d_translate_live", "dec_finish",
+                                                    "render_scanout", "render_frame_end", "render_ready",
+                                                    "h3d_translate_live", "dec_finish",
                                                     "fraglight_upload", "ext_op",
+                                                    "gl_program", "shader", "fs_source", "spec_cache_open",
                                                     "spec_get", "spec_program", "spec_prewarm", "spec_record",
                                                     "spec_state", "program_init", "program_build", "base_vs",
                                                     "build_variant", "tex_prewarm", "spec_poll_pending",
-                                                    "variant_prewarm_step", NULL };
+                                                    "variant_prewarm_step",
+                                                    "startup_prewarm", "spec_finalize_pending",
+                                                    "variant_finalize_pending", "program_init_locs",
+                                                    "prog_cache_try_load", "prog_cache_save_program",
+                                                    "prog_cache_maybe_reset", "base_vs_obj",
+                                                    "spec_record_key", "compute_prog_env_hash",
+                                                    "spec_fs_defines", "variant_vs_src", "base_vs_by_id",
+                                                    "gl_ext_init", "gl_shader_start", "gl_shader_finish",
+                                                    "gl_program_start", "gl_program_finish",
+                                                    "gl_delete_program", "gl_has_parallel_compile",
+                                                    "gl_program_poll_ready", "gl_program_binary_supported",
+                                                    "gl_get_program_binary", "gl_load_program_binary",
+                                                    "plat_prewarm_progress",
+                                                    "prog_cache_open", "prog_cache_find", "prog_cache_add",
+                                                    "prog_cache_invalidate", "prog_cache_free_blobs",
+                                                    "prog_cache_close",
+                                                    "spec_key_canonicalize", "spec_cache_load",
+                                                    "spec_cache_compact", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
@@ -721,64 +739,31 @@ static size_t kcl_skip_span(const uint8_t *hdr, size_t avail, uint32_t va) {
     uint32_t pos_p = rd32(hdr + 0x00);
     int relocated = (va != 0 && va <= 0xFFFFFFFFu - 0x3Cu && pos_p == va + 0x3Cu);
     if (!relocated && pos_p != 0x3Cu) return 0;
-    uint32_t base = relocated ? va : 0u;
-    uint32_t nrm_p = rd32(hdr + 0x04), prm_p = rd32(hdr + 0x08), oct_p = rd32(hdr + 0x0C);
-    if (nrm_p < base || prm_p < base || oct_p < base) return 0;
-    uint32_t nrm_o = nrm_p - base, prm_o = prm_p - base, oct_o = oct_p - base;
-    if (nrm_o <= 0x3Cu || ((nrm_o - 0x3Cu) % 12u) != 0) return 0;
-    if (prm_o > 0xFFFFFFFFu - 16u || prm_o + 16u <= nrm_o || ((prm_o + 16u - nrm_o) % 12u) != 0) return 0;
-    if (oct_o <= prm_o + 16u || ((oct_o - prm_o) % 16u) != 0) return 0;
-    if (oct_o >= avail || oct_o > 0x400000u) return 0;
-    uint32_t n_pos = (nrm_o - 0x3Cu) / 12u;
-    uint32_t n_nrm = (prm_o + 16u - nrm_o) / 12u;
-    uint32_t n_prm = (oct_o - prm_o) / 16u - 1u;
-    if (n_pos == 0 || n_pos > 65535u || n_nrm < 4u || n_nrm > 65535u || n_prm == 0 || n_prm > 65535u) return 0;
-    if (!kcl_f32_finite(rd32(hdr + 0x10)) || !kcl_f32_finite(rd32(hdr + 0x14)) ||
-        !kcl_f32_finite(rd32(hdr + 0x18)) || !kcl_f32_finite(rd32(hdr + 0x1C)) ||
-        !kcl_f32_finite(rd32(hdr + 0x38)))
-        return 0;
-    float thick = kcl_rd_f32(hdr + 0x10), srad = kcl_rd_f32(hdr + 0x38);
-    if (!(thick > 0.0f && thick < 10000.0f) || !(srad >= 0.0f && srad < 10000.0f)) return 0;
-    uint32_t raw_mx = rd32(hdr + 0x20), raw_my = rd32(hdr + 0x24), raw_mz = rd32(hdr + 0x28);
-    if (raw_mx == 0 || raw_my == 0 || raw_mz == 0) return 0;
-    uint32_t mx = ~raw_mx, my = ~raw_my, mz = ~raw_mz;
-    if ((mx & (mx + 1u)) != 0 || (my & (my + 1u)) != 0 || (mz & (mz + 1u)) != 0) return 0;
-    uint32_t csh = rd32(hdr + 0x2C), ysh = rd32(hdr + 0x30), zsh = rd32(hdr + 0x34);
-    if (csh > 24u || ysh > 24u || zsh > 24u || ysh > zsh) return 0;
-    uint32_t nx = (mx >> csh) + 1u, ny = (my >> csh) + 1u, nz = (mz >> csh) + 1u;
-    if (nx == 0 || ny == 0 || nz == 0 || nx > 256u || ny > 256u || nz > 256u) return 0;
-    uint64_t max_slot = (uint64_t)(nx - 1u) | ((uint64_t)(ny - 1u) << ysh) | ((uint64_t)(nz - 1u) << zsh);
-    uint64_t nroot = max_slot + 1u;
-    if (nroot == 0 || nroot > 65536u || (uint64_t)oct_o + nroot * 4u > (uint64_t)avail) return 0;
+    KclHdr kh;
+    if (!ss_kcl_parse_hdr(hdr, avail, relocated ? va : 0u, &kh)) return 0;
 
-    size_t root_bytes = (size_t)nroot * 4u;
-    size_t oct_lim = (avail - (size_t)oct_o > 0x400000u) ? (size_t)oct_o + 0x400000u : avail;
-    size_t max_end = (size_t)oct_o + root_bytes;
+    size_t root_bytes = (size_t)kh.nroot * 4u;
+    size_t oct_lim = (avail - (size_t)kh.oct_o > 0x400000u) ? (size_t)kh.oct_o + 0x400000u : avail;
+    size_t max_end = (size_t)kh.oct_o + root_bytes;
     int budget = 65536;
-    for (uint32_t iz = 0; iz < nz; iz++) {
-        for (uint32_t iy = 0; iy < ny; iy++) {
-            for (uint32_t ix = 0; ix < nx; ix++) {
-                uint64_t slot = (uint64_t)ix | ((uint64_t)iy << ysh) | ((uint64_t)iz << zsh);
-                if (slot >= nroot) continue;
-                uint32_t w = rd32(hdr + oct_o + (size_t)slot * 4u);
-                if (w & 0x80000000u) {
-                    uint32_t loff = w & 0x7FFFFFFFu;
-                    if (loff > oct_lim - (size_t)oct_o || oct_lim - (size_t)oct_o - loff < 4u) continue;
-                    size_t p = (size_t)oct_o + loff + 2u;
-                    int npr = 0, ok = 0;
-                    while (p + 2u <= oct_lim && npr < 4096) {
-                        uint16_t pi = rd16(hdr + p);
-                        p += 2u;
-                        npr++;
-                        if (pi == 0) { ok = 1; break; }
-                        if (pi > n_prm) break;
-                    }
-                    if (ok && p > max_end) max_end = p;
-                } else if (w >= root_bytes && (w & 3u) == 0 && w <= oct_lim - (size_t)oct_o &&
-                           oct_lim - (size_t)oct_o - w >= 32u) {
-                    kcl_octree_walk_end(hdr, oct_lim, (size_t)oct_o + w, n_prm, &max_end, 1, &budget);
-                }
+    for (uint32_t slot = 0; slot < kh.nroot; slot++) {
+        uint32_t w = rd32(hdr + kh.oct_o + (size_t)slot * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - (size_t)kh.oct_o || oct_lim - (size_t)kh.oct_o - loff < 4u) continue;
+            size_t p = (size_t)kh.oct_o + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(hdr + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > kh.n_prm) break;
             }
+            if (ok && p > max_end) max_end = p;
+        } else if (w >= root_bytes && (w & 3u) == 0 && w <= oct_lim - (size_t)kh.oct_o &&
+                   oct_lim - (size_t)kh.oct_o - w >= 32u) {
+            kcl_octree_walk_end(hdr, oct_lim, (size_t)kh.oct_o + w, kh.n_prm, &max_end, 1, &budget);
         }
     }
     return max_end;
@@ -790,11 +775,16 @@ static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
     c->log_addr = addr;
+    /* Note: scans at 4-byte alignment (matching heap/SARC alignment and word relocation);
+     * a raw KCL at a non-4-aligned offset inside an archive buffer would not be matched. */
     for (size_t o = s0; o + 4 <= len; o += 4) {
         if (!loose && pol == P_HEAP) {
             size_t skip = kcl_skip_span(p + o, len - o, addr ? addr + (uint32_t)o : 0u);
             if (skip >= 0x3Cu) {
-                size_t step = skip & ~(size_t)3u;
+                size_t rem = len - o;
+                size_t max_step = rem & ~(size_t)3u;
+                size_t step = (skip <= SIZE_MAX - 3u) ? ((skip + 3u) & ~(size_t)3u) : max_step;
+                if (step > max_step) step = max_step;
                 if (step >= 4u) {
                     o += step - 4u;
                     continue;

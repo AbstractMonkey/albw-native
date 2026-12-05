@@ -16,8 +16,8 @@
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
-static void (*p_glDetachShader)(GLuint, GLuint);
-static void (*p_glDeleteProgram)(GLuint);
+static void (GLPCS *p_glDetachShader)(GLuint, GLuint);
+static void (GLPCS *p_glDeleteProgram)(GLuint);
 
 int gl_load(void *(*get_proc)(const char *)) {
     int missing = 0;
@@ -26,8 +26,8 @@ int gl_load(void *(*get_proc)(const char *)) {
     if (!name) { fprintf(stderr, "GL: missing %s\n", #name); missing++; }
     GL_FUNCS(GL_LOAD)
 #undef GL_LOAD
-    p_glDetachShader = (void (*)(GLuint, GLuint))get_proc("glDetachShader");
-    p_glDeleteProgram = (void (*)(GLuint))get_proc("glDeleteProgram");
+    p_glDetachShader = (void (GLPCS *)(GLuint, GLuint))get_proc("glDetachShader");
+    p_glDeleteProgram = (void (GLPCS *)(GLuint))get_proc("glDeleteProgram");
     return missing;
 }
 

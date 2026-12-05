@@ -4,6 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <process.h>
+static unsigned long prog_cache_pid(void) { return (unsigned long)_getpid(); }
+#else
+#include <unistd.h>
+static unsigned long prog_cache_pid(void) { return (unsigned long)getpid(); }
+#endif
 
 typedef struct {
     uint64_t hash;
@@ -276,16 +283,38 @@ static void insert_bucket_index(ProgCache *pc, size_t idx) {
 static int write_record_to_fp(FILE *fp, const uint8_t *key, uint32_t key_len,
                               uint32_t binary_format, const uint8_t *bin,
                               uint32_t bin_len, uint32_t crc32) {
-    uint8_t rhdr[PROG_CACHE_REC_HEADER_SIZE];
-    put_u32_le(rhdr + 0, key_len);
-    put_u32_le(rhdr + 4, binary_format);
-    put_u32_le(rhdr + 8, bin_len);
-    put_u32_le(rhdr + 12, crc32);
+    size_t total = (size_t)PROG_CACHE_REC_HEADER_SIZE + (size_t)key_len + (size_t)bin_len;
+    uint8_t stack_buf[4096];
+    uint8_t *buf = stack_buf;
+    if (total > sizeof(stack_buf)) {
+        buf = (uint8_t *)malloc(total);
+        if (!buf) return 0;
+    }
 
-    if (fwrite(rhdr, 1u, sizeof(rhdr), fp) != sizeof(rhdr)) return 0;
-    if (fwrite(key, 1u, (size_t)key_len, fp) != (size_t)key_len) return 0;
-    if (fwrite(bin, 1u, (size_t)bin_len, fp) != (size_t)bin_len) return 0;
-    return 1;
+    put_u32_le(buf + 0, key_len);
+    put_u32_le(buf + 4, binary_format);
+    put_u32_le(buf + 8, bin_len);
+    put_u32_le(buf + 12, crc32);
+    memcpy(buf + PROG_CACHE_REC_HEADER_SIZE, key, (size_t)key_len);
+    memcpy(buf + PROG_CACHE_REC_HEADER_SIZE + (size_t)key_len, bin, (size_t)bin_len);
+
+    int ok = (fwrite(buf, 1u, total, fp) == total);
+    if (buf != stack_buf) free(buf);
+    return ok;
+}
+
+static char *make_tmp_path(const char *path) {
+    size_t plen = strlen(path);
+    if (plen > SIZE_MAX - 32u) return NULL;
+    size_t cap = plen + 32u;
+    char *tmp_path = (char *)malloc(cap);
+    if (!tmp_path) return NULL;
+    int n = snprintf(tmp_path, cap, "%s.%lu.tmp", path, prog_cache_pid());
+    if (n < 0 || (size_t)n >= cap) {
+        free(tmp_path);
+        return NULL;
+    }
+    return tmp_path;
 }
 
 static int write_all_valid_entries(FILE *fp, const ProgCache *pc, uint64_t *out_bytes) {
@@ -312,27 +341,22 @@ static int write_all_valid_entries(FILE *fp, const ProgCache *pc, uint64_t *out_
 }
 
 static void repair_file_on_disk(ProgCache *pc, const char *path) {
-    size_t plen = strlen(path);
     int repaired = 0;
     uint64_t written_bytes = 0;
 
-    if (plen <= SIZE_MAX - 5u) {
-        char *tmp_path = (char *)malloc(plen + 5u);
-        if (tmp_path) {
-            memcpy(tmp_path, path, plen);
-            memcpy(tmp_path + plen, ".tmp", 5u);
-            FILE *tfp = fopen(tmp_path, "wb");
-            if (tfp) {
-                int ok = write_all_valid_entries(tfp, pc, &written_bytes);
-                if (fclose(tfp) != 0) ok = 0;
-                if (ok && rename(tmp_path, path) == 0) {
-                    repaired = 1;
-                } else {
-                    (void)remove(tmp_path);
-                }
+    char *tmp_path = make_tmp_path(path);
+    if (tmp_path) {
+        FILE *tfp = fopen(tmp_path, "wb");
+        if (tfp) {
+            int ok = write_all_valid_entries(tfp, pc, &written_bytes);
+            if (fclose(tfp) != 0) ok = 0;
+            if (ok && rename(tmp_path, path) == 0) {
+                repaired = 1;
+            } else {
+                (void)remove(tmp_path);
             }
-            free(tmp_path);
         }
+        free(tmp_path);
     }
 
     if (repaired) {
@@ -349,12 +373,8 @@ static void create_fresh_file(ProgCache *pc, const char *path) {
     pc->fp = NULL;
     pc->file_bytes = 0u;
 
-    size_t plen = strlen(path);
-    if (plen > SIZE_MAX - 5u) return;
-    char *tmp_path = (char *)malloc(plen + 5u);
+    char *tmp_path = make_tmp_path(path);
     if (!tmp_path) return;
-    memcpy(tmp_path, path, plen);
-    memcpy(tmp_path + plen, ".tmp", 5u);
 
     FILE *tfp = fopen(tmp_path, "wb");
     if (!tfp) {
@@ -423,6 +443,7 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
 
     uint64_t off = PROG_CACHE_HEADER_SIZE;
     int need_repair = 0;
+    int saw_duplicates = 0;
     int oom = 0;
     uint8_t key_tmp[PROG_CACHE_MAX_KEY_LEN];
 
@@ -482,6 +503,7 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
         uint64_t h = prog_cache_fnv1a(key_tmp, (size_t)key_len);
         size_t existing = find_entry_index(pc, key_tmp, key_len, h);
         if (existing != (size_t)-1) {
+            saw_duplicates = 1;
             ProgCacheEntry *e = &pc->entries[existing];
             e->binary_format = binary_format;
             e->blob_off = pc->blob_len;
@@ -528,7 +550,7 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
 
     if (oom) {
         pc->fp = NULL;
-    } else if (need_repair) {
+    } else if (need_repair || saw_duplicates) {
         repair_file_on_disk(pc, path);
     } else {
         pc->fp = fopen(path, "ab");

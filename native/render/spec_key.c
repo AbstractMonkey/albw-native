@@ -210,8 +210,10 @@ void spec_key_canonicalize(SpecKey *k, int has_fl, int desktop_fl_on_only) {
     } else if (desktop_fl_on_only) {
         k->fl[0] = 1;
         memset(&k->fl[1], 0, 11 * sizeof(k->fl[0]));
-        /* In FL_ON mode, fl_cfg.z (bump mode/unit) is a runtime uniform, so fl_compute may
-         * read any enabled texture unit t0/t1/t2 at runtime. Preserve all tc[0] enable bits. */
+        /* In FL_ON mode, fl_cfg.z (bump mode/unit) is a runtime uniform, so preserve whatever
+         * tc[0] enable bits are present on input (in the production two-pass flow, pass 1 with
+         * desktop_fl_on_only=0 has already stripped unused units while keeping any active bump
+         * unit, so bump-enabled and bump-disabled keys stay distinct). */
         used_tex |= 7u;
     } else {
         uint32_t luts = (uint32_t)k->fl[1] & 0x7Fu;

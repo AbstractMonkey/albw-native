@@ -7,6 +7,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 /* the same for the renderer (native/render/render.c: internal resolution) and the profiler
  * (native/runtime/prof.c), which builds without them (asset viewer, render tests) lack */
 #include "../render/render.h"
+#include "../render/prog_cache.h"
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
@@ -46,11 +47,6 @@ GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
 /* Optional GL extension / core-beyond-gl.h procs resolved lazily once per context */
-#define ALBW_GL_PROGRAM_BINARY_RETRIEVABLE_HINT 0x8257
-#define ALBW_GL_PROGRAM_BINARY_LENGTH           0x8741
-#define ALBW_GL_NUM_PROGRAM_BINARY_FORMATS      0x87FE
-#define ALBW_GL_COMPLETION_STATUS_KHR           0x91B1
-
 static void *(*g_gl_get_proc)(const char *);
 static int g_gl_ext_inited;
 static int g_gl_parallel_compile;
@@ -88,6 +84,17 @@ static void *gl_resolve_opt(const char *name) {
     return (void *)(uintptr_t)SDL_GL_GetProcAddress(name);
 }
 
+static GLenum gl_drain_errors(void) {
+    GLenum err = 0;
+    if (!glGetError) return 0;
+    for (int i = 0; i < 16; i++) {
+        GLenum e = glGetError();
+        if (e == 0) break;
+        err = e;
+    }
+    return err;
+}
+
 static void gl_ext_init(void) {
     if (g_gl_ext_inited) return;
     g_gl_ext_inited = 1;
@@ -116,14 +123,10 @@ static void gl_ext_init(void) {
         glGetIntegerv(GL_MAJOR_VERSION, &major);
         glGetIntegerv(GL_MINOR_VERSION, &minor);
         if (g_gl_es || major * 10 + minor >= 41 || SDL_GL_ExtensionSupported("GL_ARB_get_program_binary")) {
-            if (glGetError) while (glGetError() != 0) {}
+            (void)gl_drain_errors();
             GLint nfmt = 0;
             glGetIntegerv(ALBW_GL_NUM_PROGRAM_BINARY_FORMATS, &nfmt);
-            GLenum err = 0;
-            if (glGetError) {
-                GLenum e;
-                while ((e = glGetError()) != 0) err = e;
-            }
+            GLenum err = gl_drain_errors();
             if (err == 0 && nfmt > 0) g_gl_program_binary = 1;
         }
     }
@@ -151,7 +154,8 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
 
 int g_gl_es;
 
-/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader) */
+/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader).
+ * Bump ALBW_ES_REWRITE_VER in platform.h if this rewrite changes so programs.bin invalidates. */
 static const char *es_source(const char *src, char **owned) {
     static const char V[] = "#version 330 core\n";
     static const char ES[] = "#version 320 es\n"
@@ -267,15 +271,11 @@ int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *f
         *len = (GLsizei)bin_len;
         return 0;
     }
-    if (glGetError) while (glGetError() != 0) {}
+    (void)gl_drain_errors();
     GLsizei got = 0;
     GLenum f = 0;
     p_glGetProgramBinary(prog, buf_size, &got, &f, bin);
-    GLenum err = 0;
-    if (glGetError) {
-        GLenum e;
-        while ((e = glGetError()) != 0) err = e;
-    }
+    GLenum err = gl_drain_errors();
     if (err != 0 || got <= 0 || got > buf_size) return 0;
     *len = got;
     *fmt = f;
@@ -285,13 +285,9 @@ int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *f
 int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len) {
     gl_ext_init();
     if (!g_gl_program_binary || !prog || !bin || len <= 0) return 0;
-    if (glGetError) while (glGetError() != 0) {}
+    (void)gl_drain_errors();
     p_glProgramBinary(prog, fmt, bin, len);
-    GLenum err = 0;
-    if (glGetError) {
-        GLenum e;
-        while ((e = glGetError()) != 0) err = e;
-    }
+    GLenum err = gl_drain_errors();
     if (err != 0) return 0;
     GLint ok = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
@@ -2455,7 +2451,9 @@ void plat_end_frame(void) {
 
 /* Prewarm progress bar overlay shown during startup shader pre-loading.
  * Throttled to ~50 ms (draws immediately on first call and completion), keeps the window
- * responsive by pumping SDL events, and returns 1 if quit / window close was requested. */
+ * responsive by pumping SDL events, and returns 1 if quit / window close was requested.
+ * Non-window / non-hotplug events (early key/touch inputs during startup) are intentionally
+ * discarded here so stale inputs from the loading screen are not replayed on frame 1. */
 int plat_prewarm_progress(int done, int total) {
     if (!win || !ctx) return 0;
     if (g_quit_req) return 1;

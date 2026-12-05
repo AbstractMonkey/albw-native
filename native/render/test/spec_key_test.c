@@ -667,15 +667,35 @@ static void test_fuzz_equivalence_and_idempotency(void) {
                 CHECK(fabsf(r_orig.g - r_can1.g) < 1e-6f);
                 CHECK(fabsf(r_orig.b - r_can1.b) < 1e-6f);
                 CHECK(fabsf(r_orig.a - r_can1.a) < 1e-6f);
+
+                /* Semantic equivalence of production two-pass canonicalization:
+                 * pass 1 lossless (desktop_fl_on_only = 0) -> pass 2 desktop FL_ON (1). */
+                SpecKey c01 = c0;
+                spec_key_canonicalize(&c01, has_fl, 1);
+                const int32_t *fl_u01 = (c01.fl[0] != 0) ? orig.fl : c01.fl;
+                Vec4 r_can01 = ref_eval_fs_split(&c01, fl_u01, has_fl, spot_mask, v_color, tex0_2d, tex0_cube,
+                                                 tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                CHECK(fabsf(r_orig.r - r_can01.r) < 1e-6f);
+                CHECK(fabsf(r_orig.g - r_can01.g) < 1e-6f);
+                CHECK(fabsf(r_orig.b - r_can01.b) < 1e-6f);
+                CHECK(fabsf(r_orig.a - r_can01.a) < 1e-6f);
             }
 
-            /* Idempotency check for both desktop_fl_on_only = 0 and 1 */
+            /* Idempotency check for single-pass (0, 1) and two-pass (0 -> 1) canonicalization */
             for (int fl_on = 0; fl_on <= 1; fl_on++) {
                 SpecKey k1 = orig;
                 spec_key_canonicalize(&k1, has_fl, fl_on);
                 SpecKey k2 = k1;
                 spec_key_canonicalize(&k2, has_fl, fl_on);
                 CHECK(spec_key_equal(&k1, &k2));
+            }
+            {
+                SpecKey k01 = orig;
+                spec_key_canonicalize(&k01, has_fl, 0);
+                spec_key_canonicalize(&k01, has_fl, 1);
+                SpecKey k01_again = k01;
+                spec_key_canonicalize(&k01_again, has_fl, 1);
+                CHECK(spec_key_equal(&k01, &k01_again));
             }
         }
     }

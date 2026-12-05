@@ -564,6 +564,8 @@ static uint64_t hash_mix_str(uint64_t acc, const char *s) {
     return hash_mix(acc, s, strlen(s) + 1);
 }
 
+static void spec_fs_defines(const SpecKey *k, bool has_fl, int desktop_fl_on_only, char *spec, size_t cap);
+
 static uint64_t compute_prog_env_hash(void) {
     uint64_t h = 0xCBF29CE484222325ULL;
     h = hash_mix_str(h, FS_HEAD);
@@ -588,10 +590,36 @@ static uint64_t compute_prog_env_hash(void) {
     } else {
         h = hash_mix_str(h, "<no-h3d-def>");
     }
-    h = hash_mix_str(h, "spec_fs_defines_v2");
+    /* Hash actual generated fragment sources (base + FL-off spec + FL-on spec) so edits to
+     * fs_source() or spec_fs_defines() invalidate programs.bin automatically without relying
+     * on a hand-bumped tag. */
+    int fl_on_only = spec_desktop_fl_on_only();
+    char *sample_src = fs_source(false, NULL);
+    h = hash_mix_str(h, sample_src);
+    free(sample_src);
+    SpecKey sample_key;
+    memset(&sample_key, 0, sizeof sample_key);
+    sample_key.src[0] = 0x3F0;
+    sample_key.cmb[0] = 1;
+    sample_key.buf[0] = 0x3;
+    sample_key.tc[0] = 0x7;
+    char sample_def[1536];
+    spec_fs_defines(&sample_key, true, fl_on_only, sample_def, sizeof sample_def);
+    sample_src = fs_source(true, sample_def);
+    h = hash_mix_str(h, sample_src);
+    free(sample_src);
+    sample_key.fl[0] = 1;
+    sample_key.fl[1] = 0x3F;
+    sample_key.fl[2] = 0x157;
+    sample_key.fl[3] = 0x15;
+    sample_key.fl[4] = 1;
+    spec_fs_defines(&sample_key, true, fl_on_only, sample_def, sizeof sample_def);
+    sample_src = fs_source(true, sample_def);
+    h = hash_mix_str(h, sample_src);
+    free(sample_src);
     h = hash_mix_str(h, ALBW_ES_REWRITE_VER);
     int32_t cfg[5] = {
-        (int32_t)spec_desktop_fl_on_only(),
+        (int32_t)fl_on_only,
         (int32_t)(g_gl_es ? 1 : 0),
         (int32_t)fs_debug_mode(),
         (int32_t)RPROG_COUNT,
@@ -1286,8 +1314,14 @@ static void spec_record_key(const SpecKey *k) {
 
 static void startup_prewarm(int *bin_hits, int *bin_fails) {
     spec_cache_open();
-    if (getenv("ALBW_NO_SPEC") || getenv("ALBW_NO_PREWARM") || getenv("ALBW_NO_STARTUP_PREWARM"))
+    if (getenv("ALBW_NO_SPEC") || getenv("ALBW_NO_PREWARM")) {
+        if (g_prog_cache) prog_cache_free_blobs(g_prog_cache);
         return;
+    }
+    if (getenv("ALBW_NO_STARTUP_PREWARM")) {
+        if (g_spec_npre == 0 && g_prog_cache) prog_cache_free_blobs(g_prog_cache);
+        return;
+    }
 
     uint64_t t0 = plat_ticks_ns();
     int fl_on_only = spec_desktop_fl_on_only();
