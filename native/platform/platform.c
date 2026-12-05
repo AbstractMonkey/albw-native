@@ -179,7 +179,7 @@ GLuint gl_shader_start(GLenum type, const char *src) {
     return s;
 }
 
-void gl_shader_finish(GLuint shader, const char *src) {
+int gl_shader_finish(GLuint shader, const char *src, int abort_on_fail) {
     GLint ok = 0;
     if (shader) glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
@@ -193,8 +193,9 @@ void gl_shader_finish(GLuint shader, const char *src) {
             fprintf(stderr, "source:\n%s\n", es_src);
             free(owned);
         }
-        abort();
+        if (abort_on_fail) abort();
     }
+    return ok != 0;
 }
 
 GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable) {
@@ -300,8 +301,8 @@ int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len
 GLuint gl_program(const char *vs, const char *fs) {
     GLuint v = gl_shader_start(GL_VERTEX_SHADER, vs);
     GLuint f = gl_shader_start(GL_FRAGMENT_SHADER, fs);
-    gl_shader_finish(v, vs);
-    gl_shader_finish(f, fs);
+    gl_shader_finish(v, vs, 1);
+    gl_shader_finish(f, fs, 1);
     GLuint p = gl_program_start(v, f, 0);
     gl_program_finish(p, v, f, 1);
     glDeleteShader(v);
@@ -2476,6 +2477,11 @@ int plat_prewarm_progress(int done, int total) {
                    ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             plat_window_geom_event(ev.window.windowID);
             if (!g_separate) plat_layout_update();
+        } else if (ev.type == SDL_EVENT_JOYSTICK_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMOVED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            input_handle_event(&ev);
         }
     }
     if (g_quit_req) {

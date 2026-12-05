@@ -451,18 +451,23 @@ static float ref_cmb1(int c, float a, float b, float d) {
     }
 }
 
-/* Exact CPU reference model of FS_TEV + simplified synthetic fl_compute using every fl bit. */
-static Vec4 ref_eval_fs(const SpecKey *k,
-                        int has_fl,
-                        Vec4 v_color,
-                        Vec4 tex0_2d,
-                        Vec4 tex0_cube,
-                        Vec4 tex0_proj,
-                        Vec4 tex1,
-                        Vec4 tex2_tc1,
-                        Vec4 tex2_tc2,
-                        Vec4 tev_bufcol,
-                        const Vec4 tev_const[6]) {
+/* Exact CPU reference model of FS_TEV + simplified synthetic fl_compute using every fl bit.
+ * `fl_runtime` supplies the active fl_cfg/fl_in values (matching either baked constants under
+ * SPEC_FL or live runtime uniforms when desktop_fl_on_only collapses active FL to fl[0]=1).
+ * `spot_mask` models per-light spot attenuation flag (f & 8 in fraglight.c). */
+static Vec4 ref_eval_fs_split(const SpecKey *k,
+                              const int32_t fl_runtime[12],
+                              int has_fl,
+                              int spot_mask,
+                              Vec4 v_color,
+                              Vec4 tex0_2d,
+                              Vec4 tex0_cube,
+                              Vec4 tex0_proj,
+                              Vec4 tex1,
+                              Vec4 tex2_tc1,
+                              Vec4 tex2_tc2,
+                              Vec4 tev_bufcol,
+                              const Vec4 tev_const[6]) {
     Vec4 t0 = {0, 0, 0, 0}, t1 = {0, 0, 0, 0}, t2 = {0, 0, 0, 0};
     if ((k->tc[0] & 1) != 0) {
         if (k->tc[2] == 1) t0 = tex0_cube;
@@ -473,39 +478,40 @@ static Vec4 ref_eval_fs(const SpecKey *k,
     if ((k->tc[0] & 4) != 0) t2 = (k->tc[1] != 0) ? tex2_tc1 : tex2_tc2;
 
     Vec4 fprim = {0, 0, 0, 0}, fsec = {0, 0, 0, 0};
-    if (has_fl && k->fl[0] != 0) {
+    if (has_fl && k->fl[0] != 0 && fl_runtime && fl_runtime[0] != 0) {
         /* Synthetic model matching exact dependency graph of RENDER_FS_FRAGLIGHT */
-        int bm = (k->fl[2] >> 4) & 3;
+        int bm = (fl_runtime[2] >> 4) & 3;
         float bump_v = 0.0f;
         if (bm != 0) {
-            int bs = (k->fl[2] >> 6) & 3;
+            int bs = (fl_runtime[2] >> 6) & 3;
             Vec4 bt = (bs == 0) ? t0 : (bs == 1) ? t1 : t2;
-            bump_v = 0.1f * bt.r + 0.07f * bt.g + (((k->fl[2] >> 8) & 1) ? 0.03f : 0.01f * bt.b) + 0.02f * (float)bm;
+            bump_v = 0.1f * bt.r + 0.07f * bt.g + (((fl_runtime[2] >> 8) & 1) ? 0.03f : 0.01f * bt.b) + 0.02f * (float)bm;
         }
-        float n_f = (float)k->fl[0] * 0.05f;
-        float sp = (((k->fl[1] >> 2) & 1) != 0)
-                       ? (0.5f + 0.05f * (float)k->fl[4 + 2] + (((k->fl[3] >> 2) & 1) ? 0.02f : 0.0f))
+        float n_f = (float)fl_runtime[0] * 0.05f;
+        /* In fraglight.c: f bit 3 (8) is set iff (spot_mask & (1<<id)) && (fl_cfg.y & (1<<FLI_SP)). */
+        float sp = (spot_mask && (((fl_runtime[1] >> 2) & 1) != 0))
+                       ? (0.5f + 0.05f * (float)fl_runtime[4 + 2] + (((fl_runtime[3] >> 2) & 1) ? 0.02f : 0.0f))
                        : 1.0f;
-        float d0 = (((k->fl[1] >> 0) & 1) != 0)
-                       ? (0.3f + 0.04f * (float)k->fl[4 + 0] + (((k->fl[3] >> 0) & 1) ? 0.02f : 0.0f))
+        float d0 = (((fl_runtime[1] >> 0) & 1) != 0)
+                       ? (0.3f + 0.04f * (float)fl_runtime[4 + 0] + (((fl_runtime[3] >> 0) & 1) ? 0.02f : 0.0f))
                        : 1.0f;
-        float d1 = (((k->fl[1] >> 1) & 1) != 0)
-                       ? (0.4f + 0.04f * (float)k->fl[4 + 1] + (((k->fl[3] >> 1) & 1) ? 0.02f : 0.0f))
+        float d1 = (((fl_runtime[1] >> 1) & 1) != 0)
+                       ? (0.4f + 0.04f * (float)fl_runtime[4 + 1] + (((fl_runtime[3] >> 1) & 1) ? 0.02f : 0.0f))
                        : 1.0f;
-        float rr = (((k->fl[1] >> 6) & 1) != 0)
-                       ? (0.25f + 0.03f * (float)k->fl[4 + 6] + (((k->fl[3] >> 6) & 1) ? 0.02f : 0.0f))
+        float rr = (((fl_runtime[1] >> 6) & 1) != 0)
+                       ? (0.25f + 0.03f * (float)fl_runtime[4 + 6] + (((fl_runtime[3] >> 6) & 1) ? 0.02f : 0.0f))
                        : 1.0f;
-        float rg = (((k->fl[1] >> 5) & 1) != 0)
-                       ? (0.25f + 0.03f * (float)k->fl[4 + 5] + (((k->fl[3] >> 5) & 1) ? 0.02f : 0.0f))
+        float rg = (((fl_runtime[1] >> 5) & 1) != 0)
+                       ? (0.25f + 0.03f * (float)fl_runtime[4 + 5] + (((fl_runtime[3] >> 5) & 1) ? 0.02f : 0.0f))
                        : rr;
-        float rb = (((k->fl[1] >> 4) & 1) != 0)
-                       ? (0.25f + 0.03f * (float)k->fl[4 + 4] + (((k->fl[3] >> 4) & 1) ? 0.02f : 0.0f))
+        float rb = (((fl_runtime[1] >> 4) & 1) != 0)
+                       ? (0.25f + 0.03f * (float)fl_runtime[4 + 4] + (((fl_runtime[3] >> 4) & 1) ? 0.02f : 0.0f))
                        : rr;
-        float chl = (((k->fl[2] >> 2) & 1) != 0) ? 0.7f : 1.0f;
+        float chl = (((fl_runtime[2] >> 2) & 1) != 0) ? 0.7f : 1.0f;
         float pa = 1.0f, sa = 1.0f;
-        int fsel = k->fl[2] & 3;
-        if ((((k->fl[1] >> 3) & 1) != 0) && fsel != 0) {
-            float fr = clampf(0.2f + 0.05f * (float)k->fl[4 + 3] + (((k->fl[3] >> 3) & 1) ? 0.04f : 0.0f) + bump_v, 0, 1);
+        int fsel = fl_runtime[2] & 3;
+        if ((((fl_runtime[1] >> 3) & 1) != 0) && fsel != 0) {
+            float fr = clampf(0.2f + 0.05f * (float)fl_runtime[4 + 3] + (((fl_runtime[3] >> 3) & 1) ? 0.04f : 0.0f) + bump_v, 0, 1);
             if ((fsel & 1) != 0) pa = fr;
             if ((fsel & 2) != 0) sa = fr;
         }
@@ -560,6 +566,21 @@ static Vec4 ref_eval_fs(const SpecKey *k,
         }
     }
     return prev;
+}
+
+static Vec4 ref_eval_fs(const SpecKey *k,
+                        int has_fl,
+                        Vec4 v_color,
+                        Vec4 tex0_2d,
+                        Vec4 tex0_cube,
+                        Vec4 tex0_proj,
+                        Vec4 tex1,
+                        Vec4 tex2_tc1,
+                        Vec4 tex2_tc2,
+                        Vec4 tev_bufcol,
+                        const Vec4 tev_const[6]) {
+    return ref_eval_fs_split(k, k->fl, has_fl, 1, v_color, tex0_2d, tex0_cube, tex0_proj, tex1,
+                             tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
 }
 
 static uint32_t xorshift32(uint32_t *st) {
@@ -620,18 +641,33 @@ static void test_fuzz_equivalence_and_idempotency(void) {
         random_spec_key(&rng, &orig);
 
         for (int has_fl = 0; has_fl <= 1; has_fl++) {
-            /* Semantic equivalence check under full specialization (desktop_fl_on_only = 0) */
-            SpecKey c0 = orig;
-            spec_key_canonicalize(&c0, has_fl, 0);
+            for (int spot_mask = 0; spot_mask <= 1; spot_mask++) {
+                /* Semantic equivalence check under full specialization (desktop_fl_on_only = 0) */
+                SpecKey c0 = orig;
+                spec_key_canonicalize(&c0, has_fl, 0);
 
-            Vec4 r_orig = ref_eval_fs(&orig, has_fl, v_color, tex0_2d, tex0_cube, tex0_proj, tex1, tex2_tc1, tex2_tc2,
-                                      tev_bufcol, tev_const);
-            Vec4 r_can = ref_eval_fs(&c0, has_fl, v_color, tex0_2d, tex0_cube, tex0_proj, tex1, tex2_tc1, tex2_tc2,
-                                     tev_bufcol, tev_const);
-            CHECK(fabsf(r_orig.r - r_can.r) < 1e-6f);
-            CHECK(fabsf(r_orig.g - r_can.g) < 1e-6f);
-            CHECK(fabsf(r_orig.b - r_can.b) < 1e-6f);
-            CHECK(fabsf(r_orig.a - r_can.a) < 1e-6f);
+                Vec4 r_orig = ref_eval_fs_split(&orig, orig.fl, has_fl, spot_mask, v_color, tex0_2d, tex0_cube,
+                                                tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                Vec4 r_can0 = ref_eval_fs_split(&c0, c0.fl, has_fl, spot_mask, v_color, tex0_2d, tex0_cube,
+                                                tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                CHECK(fabsf(r_orig.r - r_can0.r) < 1e-6f);
+                CHECK(fabsf(r_orig.g - r_can0.g) < 1e-6f);
+                CHECK(fabsf(r_orig.b - r_can0.b) < 1e-6f);
+                CHECK(fabsf(r_orig.a - r_can0.a) < 1e-6f);
+
+                /* Semantic equivalence under desktop_fl_on_only = 1:
+                 * When c1.fl[0] != 0, SPEC_FL is omitted and fl_cfg/fl_in remain runtime uniforms
+                 * holding orig.fl; when c1.fl[0] == 0, SPEC_FL bakes fl_cfg=0. */
+                SpecKey c1 = orig;
+                spec_key_canonicalize(&c1, has_fl, 1);
+                const int32_t *fl_u = (c1.fl[0] != 0) ? orig.fl : c1.fl;
+                Vec4 r_can1 = ref_eval_fs_split(&c1, fl_u, has_fl, spot_mask, v_color, tex0_2d, tex0_cube,
+                                                tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                CHECK(fabsf(r_orig.r - r_can1.r) < 1e-6f);
+                CHECK(fabsf(r_orig.g - r_can1.g) < 1e-6f);
+                CHECK(fabsf(r_orig.b - r_can1.b) < 1e-6f);
+                CHECK(fabsf(r_orig.a - r_can1.a) < 1e-6f);
+            }
 
             /* Idempotency check for both desktop_fl_on_only = 0 and 1 */
             for (int fl_on = 0; fl_on <= 1; fl_on++) {
@@ -642,6 +678,129 @@ static void test_fuzz_equivalence_and_idempotency(void) {
                 CHECK(spec_key_equal(&k1, &k2));
             }
         }
+    }
+}
+
+/* ================================================================== 5b. Desktop FL_ON + Debug Mode Checks */
+
+static void test_desktop_fl_on_and_debug_expectations(void) {
+    const Vec4 v_color = {0.25f, 0.50f, 0.75f, 0.90f};
+    const Vec4 tex0_2d = {0.15f, 0.35f, 0.65f, 0.85f};
+    const Vec4 tex0_cube = {0.62f, 0.31f, 0.21f, 0.41f};
+    const Vec4 tex0_proj = {0.55f, 0.72f, 0.19f, 0.66f};
+    const Vec4 tex1 = {0.28f, 0.64f, 0.91f, 0.33f};
+    const Vec4 tex2_tc1 = {0.42f, 0.19f, 0.83f, 0.77f};
+    const Vec4 tex2_tc2 = {0.81f, 0.49f, 0.23f, 0.58f};
+    const Vec4 tev_bufcol = {0.40f, 0.70f, 0.50f, 0.20f};
+    const Vec4 tev_const[6] = {
+        {0.1f, 0.2f, 0.3f, 0.4f}, {0.5f, 0.6f, 0.7f, 0.8f},
+        {0.2f, 0.4f, 0.6f, 0.8f}, {0.9f, 0.7f, 0.5f, 0.3f},
+        {0.3f, 0.5f, 0.7f, 0.9f}, {0.8f, 0.6f, 0.4f, 0.2f},
+    };
+
+    /* 1. Bump mapping on each texture unit (bs = 0, 1, 2) under desktop_fl_on_only = 1:
+     * TEV only reads fprim (never directly reads t0/t1/t2), yet bump_mode != 0 samples bs.
+     * desktop_fl_on_only=1 MUST preserve tc[0] so runtime uniform fl_cfg.z can read any unit. */
+    for (int bs = 0; bs < 3; bs++) {
+        for (int bm = 1; bm <= 2; bm++) {
+            SpecKey orig;
+            init_passthrough(&orig, 6);
+            orig.src[0 * 4 + 0] = pack3(1, 0, 0); /* fprim.rgb */
+            orig.src[0 * 4 + 1] = pack3(1, 0, 0); /* fprim.a */
+            orig.tc[0] = (1 << bs);               /* only bump unit enabled */
+            orig.tc[1] = 1;
+            orig.tc[2] = 2;
+            orig.fl[0] = 2;
+            orig.fl[1] = (1 << 0) | (1 << 2) | (1 << 3); /* D0 | SP | FR */
+            orig.fl[2] = 3 | (bm << 4) | (bs << 6) | (1 << 8);
+            orig.fl[3] = orig.fl[1];
+            orig.fl[4 + 2] = 4;
+            orig.fl[4 + 3] = 2;
+
+            SpecKey c1 = orig;
+            spec_key_canonicalize(&c1, 1, 1);
+            CHECK(c1.fl[0] == 1);
+            CHECK((c1.tc[0] & (1 << bs)) != 0); /* bump texture unit preserved */
+            if (bs == 2) CHECK(c1.tc[1] == 1);
+            if (bs == 0) CHECK(c1.tc[2] == 2);
+
+            for (int spot = 0; spot <= 1; spot++) {
+                Vec4 r_orig = ref_eval_fs_split(&orig, orig.fl, 1, spot, v_color, tex0_2d, tex0_cube,
+                                                tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                Vec4 r_c1 = ref_eval_fs_split(&c1, orig.fl, 1, spot, v_color, tex0_2d, tex0_cube,
+                                              tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                CHECK(fabsf(r_orig.r - r_c1.r) < 1e-6f);
+                CHECK(fabsf(r_orig.g - r_c1.g) < 1e-6f);
+                CHECK(fabsf(r_orig.b - r_c1.b) < 1e-6f);
+                CHECK(fabsf(r_orig.a - r_c1.a) < 1e-6f);
+            }
+        }
+    }
+
+    /* 2. Fresnel (fsel = 1, 2, 3) & spot attenuation via per-light spot_mask (0 vs 1):
+     * Verify desktop_fl_on_only = 1 produces exact parity with runtime orig.fl. */
+    for (int fsel = 0; fsel <= 3; fsel++) {
+        for (int fr_on = 0; fr_on <= 1; fr_on++) {
+            for (int sp_on = 0; sp_on <= 1; sp_on++) {
+                SpecKey orig;
+                init_passthrough(&orig, 7);
+                orig.cmb[0 * 4 + 0] = 2; /* ADD fprim.rgb + fsec.rgb */
+                orig.src[0 * 4 + 0] = pack3(1, 2, 0);
+                orig.cmb[0 * 4 + 1] = 1; /* MODULATE fprim.a * fsec.a */
+                orig.src[0 * 4 + 1] = pack3(1, 2, 0);
+                orig.fl[0] = 3;
+                orig.fl[1] = (1 << 0) | (sp_on << 2) | (fr_on << 3) | (1 << 6);
+                orig.fl[2] = fsel | 4; /* fsel + clamp_hl */
+                orig.fl[3] = orig.fl[1];
+                orig.fl[4 + 2] = 4;
+                orig.fl[4 + 3] = 2;
+
+                SpecKey c1 = orig;
+                spec_key_canonicalize(&c1, 1, 1);
+                CHECK(c1.fl[0] == 1);
+
+                for (int spot = 0; spot <= 1; spot++) {
+                    Vec4 r_orig = ref_eval_fs_split(&orig, orig.fl, 1, spot, v_color, tex0_2d, tex0_cube,
+                                                    tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                    Vec4 r_c1 = ref_eval_fs_split(&c1, orig.fl, 1, spot, v_color, tex0_2d, tex0_cube,
+                                                  tex0_proj, tex1, tex2_tc1, tex2_tc2, tev_bufcol, tev_const);
+                    CHECK(fabsf(r_orig.r - r_c1.r) < 1e-6f);
+                    CHECK(fabsf(r_orig.g - r_c1.g) < 1e-6f);
+                    CHECK(fabsf(r_orig.b - r_c1.b) < 1e-6f);
+                    CHECK(fabsf(r_orig.a - r_c1.a) < 1e-6f);
+                }
+            }
+        }
+    }
+
+    /* 3. ALBW_FS_DEBUG expectations:
+     * When ALBW_FS_DEBUG != 0 (DBGOUT 1..7), FS_TEV overrides o_color directly with t0 / fprim / fsec
+     * even if TEV stages only read v_color! Therefore canonicalization MUST be bypassed when dbg != 0
+     * (spec_cache_load(..., canonicalize=0, ...)); verify canonicalize=1 strips unused t0/fl while
+     * canonicalize=0 preserves them intact. */
+    {
+        SpecKey dbg_key;
+        init_passthrough(&dbg_key, 6);
+        dbg_key.src[0 * 4 + 0] = pack3(0, 0, 0); /* TEV only reads v_color */
+        dbg_key.src[0 * 4 + 1] = pack3(0, 0, 0);
+        dbg_key.tc[0] = 1;                       /* t0 enabled (used by DBGOUT == 1/5) */
+        dbg_key.fl[0] = 2;                       /* FL active (used by DBGOUT == 3/6) */
+        dbg_key.fl[1] = (1 << 0) | (1 << 6);
+
+        SpecKey canon = dbg_key;
+        spec_key_canonicalize(&canon, 1, 0);
+        CHECK(canon.tc[0] == 0 && canon.fl[0] == 0); /* normal mode strips dead t0/fl */
+
+        const char *tmp = "/tmp/spec_key_test_dbg_cache.bin";
+        CHECK(spec_cache_compact(tmp, 6, 60, &dbg_key, 1) == 1);
+        SpecKey *loaded = NULL;
+        size_t n = 0;
+        SpecCacheStats st;
+        /* dbg != 0 loads with canonicalize=0 -> preserves tc[0] and fl[0..11] untouched */
+        CHECK(spec_cache_load(tmp, 6, 60, 0, 0, &loaded, &n, &st) == 1);
+        CHECK(n == 1 && spec_key_equal(&loaded[0], &dbg_key));
+        free(loaded);
+        remove(tmp);
     }
 }
 
@@ -917,6 +1076,7 @@ int main(int argc, char **argv) {
     test_tev_liveness_and_buffer();
     test_tc_and_fl_canonicalize();
     test_fuzz_equivalence_and_idempotency();
+    test_desktop_fl_on_and_debug_expectations();
     test_spec_set_and_hash();
     test_cache_io();
     if (argc > 1) {

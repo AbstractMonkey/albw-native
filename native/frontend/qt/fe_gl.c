@@ -59,7 +59,7 @@ GLuint gl_shader_start(GLenum type, const char *src) {
     return s;
 }
 
-void gl_shader_finish(GLuint shader, const char *src) {
+int gl_shader_finish(GLuint shader, const char *src, int abort_on_fail) {
     (void)src;
     GLint ok = 0;
     if (shader) glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -68,8 +68,9 @@ void gl_shader_finish(GLuint shader, const char *src) {
         log[0] = '\0';
         if (shader) glGetShaderInfoLog(shader, sizeof log, NULL, log);
         fprintf(stderr, "shader compile failed:\n%s\n", log);
-        abort();
+        if (abort_on_fail) abort();
     }
+    return ok != 0;
 }
 
 GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable) {
@@ -129,8 +130,8 @@ int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len
 GLuint gl_program(const char *vs, const char *fs) {
     GLuint v = gl_shader_start(GL_VERTEX_SHADER, vs);
     GLuint f = gl_shader_start(GL_FRAGMENT_SHADER, fs);
-    gl_shader_finish(v, vs);
-    gl_shader_finish(f, fs);
+    gl_shader_finish(v, vs, 1);
+    gl_shader_finish(f, fs, 1);
     GLuint p = gl_program_start(v, f, 0);
     gl_program_finish(p, v, f, 1);
     glDeleteShader(v);

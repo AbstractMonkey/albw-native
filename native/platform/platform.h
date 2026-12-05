@@ -52,8 +52,9 @@ void plat_end_frame(void);                  /* composite both screens into the w
 uint64_t plat_ticks_ns(void);
 
 /* Split non-blocking GL shader/program helpers (batched prewarm & async runtime compilation) */
+#define ALBW_ES_REWRITE_VER "es320_v1"
 GLuint gl_shader_start(GLenum type, const char *src);
-void gl_shader_finish(GLuint shader, const char *src);
+int gl_shader_finish(GLuint shader, const char *src, int abort_on_fail);
 GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable);
 int gl_program_finish(GLuint prog, GLuint vs_obj, GLuint fs_obj, int abort_on_fail);
 void gl_delete_program(GLuint prog);

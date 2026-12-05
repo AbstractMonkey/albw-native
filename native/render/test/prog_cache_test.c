@@ -120,13 +120,15 @@ static void test_roundtrip_and_scaling(const char *path) {
     CHECK(prog_cache_count(pc) == N);
     prog_cache_close(pc);
 
-    /* Verify exact 24-byte header on disk */
+    /* Verify exact 24-byte header on disk (ALBWBIN1 v2) */
     FILE *fp = fopen(path, "rb");
     CHECK(fp != NULL);
     uint8_t hdr[PROG_CACHE_HEADER_SIZE];
     CHECK(fread(hdr, 1u, sizeof(hdr), fp) == sizeof(hdr));
     fclose(fp);
     CHECK(memcmp(hdr, "ALBWBIN1", 8u) == 0);
+    CHECK(PROG_CACHE_VERSION == 2u);
+    CHECK(hdr[16] == 2u && hdr[17] == 0u && hdr[18] == 0u && hdr[19] == 0u);
 
     /* Reopen and verify every single entry */
     reset = -1;
@@ -472,6 +474,152 @@ static void test_max_bytes_cap_and_edge_cases(const char *path) {
     g_pass++;
 }
 
+static void test_v2_env_crc_invalidate_readcap_and_atomic_ro(const char *path) {
+    char other_path[300];
+    char tmp_dir[300];
+    snprintf(other_path, sizeof(other_path), "%s.other", path);
+    snprintf(tmp_dir, sizeof(tmp_dir), "%s.tmp", path);
+    (void)rmdir(tmp_dir);
+    (void)remove(path);
+    (void)remove(other_path);
+
+    uint64_t env1 = prog_cache_env_hash("NVIDIA", "RTX 3090", "3.3.0 v1", 0x1111ULL);
+    uint64_t env2 = prog_cache_env_hash("NVIDIA", "RTX 3090", "3.3.0 v2", 0x2222ULL);
+    int reset = -1;
+
+    /* 1. env_hash-bound record CRC-32 rejects cross-env appended records */
+    ProgCache *pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0);
+    CHECK(prog_cache_add(pc1, "e1_k1", 5u, 0x8E21u, "env1_bin_one", 12u) == 1);
+    long after_e1 = file_size_of(path);
+    prog_cache_close(pc1);
+
+    ProgCache *pc2 = prog_cache_open(other_path, env2, 0u, &reset);
+    CHECK(pc2 != NULL && reset == 0);
+    CHECK(prog_cache_add(pc2, "e2_k1", 5u, 0x8E22u, "env2_foreign_bin", 16u) == 1);
+    prog_cache_close(pc2);
+
+    /* Copy foreign record bytes from other_path onto tail of path */
+    FILE *src = fopen(other_path, "rb");
+    CHECK(src != NULL);
+    CHECK(fseek(src, (long)PROG_CACHE_HEADER_SIZE, SEEK_SET) == 0);
+    uint8_t foreign_rec[PROG_CACHE_REC_HEADER_SIZE + 5u + 16u];
+    CHECK(fread(foreign_rec, 1u, sizeof(foreign_rec), src) == sizeof(foreign_rec));
+    fclose(src);
+
+    FILE *dst = fopen(path, "ab");
+    CHECK(dst != NULL);
+    CHECK(fwrite(foreign_rec, 1u, sizeof(foreign_rec), dst) == sizeof(foreign_rec));
+    fclose(dst);
+    CHECK(file_size_of(path) == after_e1 + (long)sizeof(foreign_rec));
+
+    /* Reopen under env1: foreign record MUST fail CRC and be dropped & repaired! */
+    reset = -1;
+    pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0);
+    CHECK(prog_cache_count(pc1) == 1);
+    CHECK(prog_cache_find(pc1, "e1_k1", 5u, NULL, NULL) != NULL);
+    CHECK(prog_cache_find(pc1, "e2_k1", 5u, NULL, NULL) == NULL);
+    CHECK(file_size_of(path) == after_e1);
+    prog_cache_close(pc1);
+
+    /* 2. prog_cache_invalidate() + replacement round-trip across close/reopen */
+    pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0 && prog_cache_count(pc1) == 1);
+    CHECK(prog_cache_add(pc1, "e1_k2", 5u, 0x8E23u, "env1_bin_two", 12u) == 1);
+    CHECK(prog_cache_count(pc1) == 2);
+
+    /* Invalidating missing key or NULL is a safe no-op */
+    prog_cache_invalidate(NULL, "e1_k1", 5u);
+    prog_cache_invalidate(pc1, "missing", 7u);
+    CHECK(prog_cache_count(pc1) == 2);
+
+    /* Invalidate e1_k1: find returns NULL, count drops to 1, e1_k2 unaffected */
+    prog_cache_invalidate(pc1, "e1_k1", 5u);
+    prog_cache_invalidate(pc1, "e1_k1", 5u); /* idempotent */
+    CHECK(prog_cache_count(pc1) == 1);
+    uint32_t fmt = 99u, len = 99u;
+    CHECK(prog_cache_find(pc1, "e1_k1", 5u, &fmt, &len) == NULL);
+    CHECK(fmt == 0u && len == 0u);
+    CHECK(prog_cache_find(pc1, "e1_k2", 5u, NULL, NULL) != NULL);
+
+    /* Re-add e1_k1 with replacement binary */
+    CHECK(prog_cache_add(pc1, "e1_k1", 5u, 0x8E99u, "env1_bin_one_REPLACED!", 22u) == 1);
+    CHECK(prog_cache_count(pc1) == 2);
+    const uint8_t *got = prog_cache_find(pc1, "e1_k1", 5u, &fmt, &len);
+    CHECK(got != NULL && fmt == 0x8E99u && len == 22u && memcmp(got, "env1_bin_one_REPLACED!", 22u) == 0);
+    /* Duplicate add of replaced entry is rejected again */
+    CHECK(prog_cache_add(pc1, "e1_k1", 5u, 0x8E99u, "dup", 3u) == 0);
+    prog_cache_close(pc1);
+
+    /* Reopen: last-record-wins returns the replacement binary */
+    pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0 && prog_cache_count(pc1) == 2);
+    got = prog_cache_find(pc1, "e1_k1", 5u, &fmt, &len);
+    CHECK(got != NULL && fmt == 0x8E99u && len == 22u && memcmp(got, "env1_bin_one_REPLACED!", 22u) == 0);
+    got = prog_cache_find(pc1, "e1_k2", 5u, &fmt, &len);
+    CHECK(got != NULL && fmt == 0x8E23u && len == 12u && memcmp(got, "env1_bin_two", 12u) == 0);
+    prog_cache_close(pc1);
+
+    /* 3. max_bytes enforcement during prog_cache_open() read */
+    (void)remove(path);
+    uint8_t b32[32];
+    make_payload(b32, sizeof(b32), 0x5555u);
+    pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0);
+    CHECK(prog_cache_add(pc1, "rec00001", 8u, 1u, b32, 32u) == 1);
+    CHECK(prog_cache_add(pc1, "rec00002", 8u, 2u, b32, 32u) == 1);
+    CHECK(prog_cache_add(pc1, "rec00003", 8u, 3u, b32, 32u) == 1);
+    CHECK(prog_cache_add(pc1, "rec00004", 8u, 4u, b32, 32u) == 1);
+    prog_cache_close(pc1);
+
+    size_t cap2 = PROG_CACHE_HEADER_SIZE + 2u * (PROG_CACHE_REC_HEADER_SIZE + 8u + 32u);
+    CHECK(file_size_of(path) > (long)cap2);
+    pc1 = prog_cache_open(path, env1, cap2, &reset);
+    CHECK(pc1 != NULL && reset == 0);
+    CHECK(prog_cache_count(pc1) == 2);
+    CHECK(prog_cache_find(pc1, "rec00001", 8u, NULL, NULL) != NULL);
+    CHECK(prog_cache_find(pc1, "rec00002", 8u, NULL, NULL) != NULL);
+    CHECK(prog_cache_find(pc1, "rec00003", 8u, NULL, NULL) == NULL);
+    CHECK(prog_cache_find(pc1, "rec00004", 8u, NULL, NULL) == NULL);
+    CHECK(file_size_of(path) == (long)cap2);
+    prog_cache_close(pc1);
+
+    /* 4. Unwritable/atomic repair failure preserves valid prefix in RAM & leaves file untouched
+     * (blocking path.tmp with a directory triggers atomic repair failure even when running as root) */
+    FILE *corrupt = fopen(path, "ab");
+    CHECK(corrupt != NULL);
+    CHECK(fwrite("BADTAIL", 1u, 7u, corrupt) == 7u);
+    fclose(corrupt);
+    long corrupt_size = file_size_of(path);
+    CHECK(corrupt_size == (long)cap2 + 7L);
+
+    CHECK(mkdir(tmp_dir, 0755) == 0);
+    pc1 = prog_cache_open(path, env1, 0u, &reset);
+    CHECK(pc1 != NULL && reset == 0);
+    CHECK(prog_cache_count(pc1) == 2);
+    CHECK(prog_cache_find(pc1, "rec00001", 8u, NULL, NULL) != NULL);
+    CHECK(prog_cache_find(pc1, "rec00002", 8u, NULL, NULL) != NULL);
+    /* No unsafe fopen(path, "wb") fallback: file untouched on disk, appends disabled */
+    CHECK(file_size_of(path) == corrupt_size);
+    CHECK(prog_cache_add(pc1, "rec00005", 8u, 5u, b32, 32u) == 0);
+    prog_cache_close(pc1);
+
+    /* Also verify create_fresh_file() does not truncate in place when .tmp cannot be created */
+    reset = -1;
+    pc2 = prog_cache_open(path, env2, 0u, &reset);
+    CHECK(pc2 != NULL && reset == 1 && prog_cache_count(pc2) == 0);
+    CHECK(file_size_of(path) == corrupt_size);
+    CHECK(prog_cache_add(pc2, "newkey", 6u, 1u, b32, 32u) == 0);
+    prog_cache_close(pc2);
+
+    CHECK(rmdir(tmp_dir) == 0);
+    (void)remove(other_path);
+    (void)remove(path);
+
+    g_pass++;
+}
+
 int main(void) {
     char path[256];
     snprintf(path, sizeof(path), "/tmp/prog_cache_test_%ld.bin", (long)getpid());
@@ -483,6 +631,7 @@ int main(void) {
     test_crc_and_bounds_corruption(path);
     test_duplicates_and_free_blobs(path);
     test_max_bytes_cap_and_edge_cases(path);
+    test_v2_env_crc_invalidate_readcap_and_atomic_ro(path);
 
     (void)remove(path);
     printf("prog_cache_test: all %d test suites passed (sizeof(void*)=%zu)\n",

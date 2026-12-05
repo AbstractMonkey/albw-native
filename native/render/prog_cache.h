@@ -14,7 +14,7 @@
 #define ALBW_GL_COMPLETION_STATUS_KHR           0x91B1
 
 #define PROG_CACHE_MAGIC             "ALBWBIN1"
-#define PROG_CACHE_VERSION           1u
+#define PROG_CACHE_VERSION           2u
 #define PROG_CACHE_HEADER_SIZE       24u
 #define PROG_CACHE_REC_HEADER_SIZE   16u
 #define PROG_CACHE_MAX_KEY_LEN       1024u
@@ -72,6 +72,11 @@ const uint8_t *prog_cache_find(const ProgCache *pc, const void *key,
  * read-only, invalid arguments, or I/O/memory error). */
 int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
                    uint32_t binary_format, const void *bin, uint32_t bin_len);
+
+/* Invalidate a cached entry in memory (e.g. after driver rejection of a loaded
+ * binary). Subsequent prog_cache_find() calls for `key` return NULL, and a later
+ * prog_cache_add() for `key` is permitted to append a replacement record. */
+void prog_cache_invalidate(ProgCache *pc, const void *key, uint32_t key_len);
 
 /* Return the number of unique cached entries currently indexed in `pc`. */
 int prog_cache_count(const ProgCache *pc);

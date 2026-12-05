@@ -13,6 +13,7 @@ typedef struct {
     size_t   blob_off;
     uint32_t bin_len;
     uint32_t crc32;
+    uint8_t  valid;
 } ProgCacheEntry;
 
 struct ProgCache {
@@ -22,6 +23,7 @@ struct ProgCache {
     uint64_t        file_bytes;
     ProgCacheEntry *entries;
     size_t          entry_count;
+    size_t          valid_count;
     size_t          entry_cap;
     uint32_t       *buckets;      /* 0 = empty, else entry index + 1 */
     size_t          bucket_cap;   /* always 0 or power of two */
@@ -144,10 +146,14 @@ uint64_t prog_cache_env_hash(const char *vendor, const char *renderer,
     return h;
 }
 
-static uint32_t compute_record_crc32(const uint8_t rec_hdr12[12],
+static uint32_t compute_record_crc32(uint64_t env_hash,
+                                     const uint8_t rec_hdr12[12],
                                      const void *key, uint32_t key_len,
                                      const void *bin, uint32_t bin_len) {
+    uint8_t env_le[8];
+    put_u64_le(env_le, env_hash);
     uint32_t crc = 0xFFFFFFFFu;
+    crc = crc32_update(crc, env_le, sizeof(env_le));
     crc = crc32_update(crc, rec_hdr12, 12u);
     crc = crc32_update(crc, key, (size_t)key_len);
     crc = crc32_update(crc, bin, (size_t)bin_len);
@@ -290,6 +296,7 @@ static int write_all_valid_entries(FILE *fp, const ProgCache *pc, uint64_t *out_
     uint64_t total = PROG_CACHE_HEADER_SIZE;
     for (size_t i = 0; i < pc->entry_count; i++) {
         const ProgCacheEntry *e = &pc->entries[i];
+        if (!e->valid || e->bin_len == 0u) continue;
         if (!write_record_to_fp(fp,
                                 pc->key_data + e->key_off, e->key_len,
                                 e->binary_format,
@@ -328,43 +335,50 @@ static void repair_file_on_disk(ProgCache *pc, const char *path) {
         }
     }
 
-    if (!repaired) {
-        FILE *wfp = fopen(path, "wb");
-        if (wfp) {
-            int ok = write_all_valid_entries(wfp, pc, &written_bytes);
-            if (fclose(wfp) != 0) ok = 0;
-            if (ok) repaired = 1;
-        }
-    }
-
     if (repaired) {
         pc->file_bytes = written_bytes;
         pc->fp = fopen(path, "ab");
     } else {
-        /* Read-only or unwritable filesystem: keep valid entries in RAM. */
+        /* Read-only or unwritable filesystem: keep valid prefix entries in RAM without
+         * truncating the existing file in place. */
         pc->fp = NULL;
     }
 }
 
 static void create_fresh_file(ProgCache *pc, const char *path) {
-    FILE *fp = fopen(path, "wb");
-    if (!fp) {
-        pc->fp = NULL;
-        pc->file_bytes = 0u;
+    pc->fp = NULL;
+    pc->file_bytes = 0u;
+
+    size_t plen = strlen(path);
+    if (plen > SIZE_MAX - 5u) return;
+    char *tmp_path = (char *)malloc(plen + 5u);
+    if (!tmp_path) return;
+    memcpy(tmp_path, path, plen);
+    memcpy(tmp_path + plen, ".tmp", 5u);
+
+    FILE *tfp = fopen(tmp_path, "wb");
+    if (!tfp) {
+        free(tmp_path);
         return;
     }
 
     uint8_t hdr[PROG_CACHE_HEADER_SIZE];
     encode_file_header(hdr, pc->env_hash);
-    if (fwrite(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) || fflush(fp) != 0 || ferror(fp)) {
-        fclose(fp);
-        pc->fp = NULL;
-        pc->file_bytes = 0u;
+    int ok = (fwrite(hdr, 1u, sizeof(hdr), tfp) == sizeof(hdr) &&
+              fflush(tfp) == 0 && !ferror(tfp));
+    if (fclose(tfp) != 0) ok = 0;
+
+    if (!ok || rename(tmp_path, path) != 0) {
+        (void)remove(tmp_path);
+        free(tmp_path);
         return;
     }
+    free(tmp_path);
 
-    pc->fp = fp;
-    pc->file_bytes = PROG_CACHE_HEADER_SIZE;
+    pc->fp = fopen(path, "ab");
+    if (pc->fp) {
+        pc->file_bytes = PROG_CACHE_HEADER_SIZE;
+    }
 }
 
 ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
@@ -413,7 +427,7 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
     uint8_t key_tmp[PROG_CACHE_MAX_KEY_LEN];
 
     while (off < file_size) {
-        if (file_size - off < PROG_CACHE_REC_HEADER_SIZE) {
+        if (off >= pc->max_bytes || file_size - off < PROG_CACHE_REC_HEADER_SIZE) {
             need_repair = 1;
             break;
         }
@@ -436,6 +450,12 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
         }
 
         uint64_t payload = (uint64_t)key_len + (uint64_t)bin_len;
+        uint64_t rec_size = (uint64_t)PROG_CACHE_REC_HEADER_SIZE + payload;
+        if (rec_size > pc->max_bytes || off > pc->max_bytes - rec_size ||
+            (uint64_t)bin_len > pc->max_bytes || (uint64_t)pc->blob_len > pc->max_bytes - (uint64_t)bin_len) {
+            need_repair = 1;
+            break;
+        }
         if (file_size - (off + (uint64_t)PROG_CACHE_REC_HEADER_SIZE) < payload) {
             need_repair = 1;
             break;
@@ -452,7 +472,7 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
             break;
         }
 
-        uint32_t got_crc = compute_record_crc32(rhdr, key_tmp, key_len,
+        uint32_t got_crc = compute_record_crc32(pc->env_hash, rhdr, key_tmp, key_len,
                                                 pc->blob_data + pc->blob_len, bin_len);
         if (got_crc != stored_crc) {
             need_repair = 1;
@@ -467,6 +487,10 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
             e->blob_off = pc->blob_len;
             e->bin_len = bin_len;
             e->crc32 = stored_crc;
+            if (!e->valid) {
+                e->valid = 1u;
+                pc->valid_count++;
+            }
             pc->blob_len += (size_t)bin_len;
         } else {
             if (pc->entry_count >= (size_t)INT_MAX ||
@@ -486,15 +510,17 @@ ProgCache *prog_cache_open(const char *path, uint64_t env_hash,
             e->blob_off = pc->blob_len;
             e->bin_len = bin_len;
             e->crc32 = stored_crc;
+            e->valid = 1u;
 
             memcpy(pc->key_data + pc->key_len, key_tmp, (size_t)key_len);
             pc->key_len += (size_t)key_len;
             pc->blob_len += (size_t)bin_len;
             pc->entry_count++;
+            pc->valid_count++;
             insert_bucket_index(pc, idx);
         }
 
-        off += (uint64_t)PROG_CACHE_REC_HEADER_SIZE + payload;
+        off += rec_size;
     }
 
     fclose(rfp);
@@ -548,9 +574,23 @@ const uint8_t *prog_cache_find(const ProgCache *pc, const void *key,
     if (idx == (size_t)-1) return NULL;
 
     const ProgCacheEntry *e = &pc->entries[idx];
+    if (!e->valid || e->bin_len == 0u) return NULL;
     if (out_format) *out_format = e->binary_format;
     if (out_bin_len) *out_bin_len = e->bin_len;
     return pc->blob_data + e->blob_off;
+}
+
+void prog_cache_invalidate(ProgCache *pc, const void *key, uint32_t key_len) {
+    if (!pc || !key || key_len == 0u || key_len > PROG_CACHE_MAX_KEY_LEN) return;
+    uint64_t h = prog_cache_fnv1a(key, (size_t)key_len);
+    size_t idx = find_entry_index(pc, key, key_len, h);
+    if (idx == (size_t)-1) return;
+    ProgCacheEntry *e = &pc->entries[idx];
+    if (e->valid) {
+        e->valid = 0u;
+        e->bin_len = 0u;
+        if (pc->valid_count > 0u) pc->valid_count--;
+    }
 }
 
 int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
@@ -561,7 +601,8 @@ int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
     if (!pc->fp) return 0;
 
     uint64_t h = prog_cache_fnv1a(key, (size_t)key_len);
-    if (find_entry_index(pc, key, key_len, h) != (size_t)-1) {
+    size_t existing = find_entry_index(pc, key, key_len, h);
+    if (existing != (size_t)-1 && pc->entries[existing].valid) {
         return 0;
     }
 
@@ -570,10 +611,12 @@ int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
         return 0;
     }
 
-    if (pc->entry_count >= (size_t)INT_MAX) return 0;
-    if (!ensure_entries(pc, pc->entry_count + 1u)) return 0;
-    if (!ensure_buckets(pc, pc->entry_count + 1u)) return 0;
-    if (!ensure_bytes(&pc->key_data, &pc->key_cap, pc->key_len, (size_t)key_len)) return 0;
+    if (existing == (size_t)-1) {
+        if (pc->entry_count >= (size_t)INT_MAX) return 0;
+        if (!ensure_entries(pc, pc->entry_count + 1u)) return 0;
+        if (!ensure_buckets(pc, pc->entry_count + 1u)) return 0;
+        if (!ensure_bytes(&pc->key_data, &pc->key_cap, pc->key_len, (size_t)key_len)) return 0;
+    }
     if (!pc->blobs_freed) {
         if (!ensure_bytes(&pc->blob_data, &pc->blob_cap, pc->blob_len, (size_t)bin_len)) return 0;
     }
@@ -582,7 +625,7 @@ int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
     put_u32_le(rhdr12 + 0, key_len);
     put_u32_le(rhdr12 + 4, binary_format);
     put_u32_le(rhdr12 + 8, bin_len);
-    uint32_t crc = compute_record_crc32(rhdr12, key, key_len, bin, bin_len);
+    uint32_t crc = compute_record_crc32(pc->env_hash, rhdr12, key, key_len, bin, bin_len);
 
     if (!write_record_to_fp(pc->fp, (const uint8_t *)key, key_len, binary_format,
                             (const uint8_t *)bin, bin_len, crc) ||
@@ -594,17 +637,29 @@ int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
 
     pc->file_bytes += rec_size;
 
-    size_t idx = pc->entry_count;
-    ProgCacheEntry *e = &pc->entries[idx];
-    e->hash = h;
-    e->key_off = pc->key_len;
-    e->key_len = key_len;
-    e->binary_format = binary_format;
-    e->bin_len = bin_len;
-    e->crc32 = crc;
+    ProgCacheEntry *e;
+    if (existing != (size_t)-1) {
+        e = &pc->entries[existing];
+        e->binary_format = binary_format;
+        e->bin_len = bin_len;
+        e->crc32 = crc;
+        e->valid = 1u;
+    } else {
+        size_t idx = pc->entry_count;
+        e = &pc->entries[idx];
+        e->hash = h;
+        e->key_off = pc->key_len;
+        e->key_len = key_len;
+        e->binary_format = binary_format;
+        e->bin_len = bin_len;
+        e->crc32 = crc;
+        e->valid = 1u;
 
-    memcpy(pc->key_data + pc->key_len, key, (size_t)key_len);
-    pc->key_len += (size_t)key_len;
+        memcpy(pc->key_data + pc->key_len, key, (size_t)key_len);
+        pc->key_len += (size_t)key_len;
+        pc->entry_count++;
+        insert_bucket_index(pc, idx);
+    }
 
     if (!pc->blobs_freed) {
         e->blob_off = pc->blob_len;
@@ -614,12 +669,11 @@ int prog_cache_add(ProgCache *pc, const void *key, uint32_t key_len,
         e->blob_off = 0u;
     }
 
-    pc->entry_count++;
-    insert_bucket_index(pc, idx);
+    pc->valid_count++;
     return 1;
 }
 
 int prog_cache_count(const ProgCache *pc) {
     if (!pc) return 0;
-    return (int)pc->entry_count;
+    return (int)pc->valid_count;
 }
