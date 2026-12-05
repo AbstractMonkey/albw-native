@@ -23,6 +23,7 @@ int func_004CF478(uint32_t self_w, int32_t state);
 int func_004FC07C(uint32_t self_w, uint32_t id, int32_t frames, uint32_t force);
 void func_001B6C04(uint32_t p);
 int func_002313DC(uint32_t ctl_w);
+void func_0032651C(uint32_t self_w, int32_t state);
 
 /* EU 002D55A0: ldr r0, [r0, #0x48]; mov r1, #0x8D -> StateBase::changeState(0x8D) on the state machine */
 int func_002D55C4(uint32_t self) { return func_002D55D0(R32(self + 0x48), 0x8D); }
@@ -35,6 +36,14 @@ void func_002313C4(int self) {
     func_001B6C04((uint32_t)self);
     func_002313DC((uint32_t)self + 0x38);
 }
+/* EU 003264EC: ldr r0, [r0, #4]; mov r1, #1 -> 0032651C(owner, 1): slot 1 of the sand-rise helper's vtable
+ * data_006E911C (the 0x4B8 sub-object of the buried chest, ctor 0032740C), called by 003C29D8 when the
+ * chest has risen out of the sand. 0032651C (EU 003264F8) switches on r1 with `ldrcc pc, [pc, r1, lsl #2]`
+ * (EU 0032651C, table at EU 00326524); Ghidra folded the constant r1 = 1 into that and emitted
+ * `return (*(code *)PTR_00326528)();`, a call through the case-1 entry EU 00326580. A mid-function address
+ * is no function start, so gen_data kept the pool word raw and the Sand Rod crashed with EIP 0x326580 right
+ * after uncovering a chest. */
+void func_00326510(uint32_t self) { func_0032651C(R32(self + 4), 1); }
 
 /* --- longer ones: their own work, then the fall-through */
 static inline void W32(uint32_t a, uint32_t v) { memcpy((void *)GA(a), &v, 4); }

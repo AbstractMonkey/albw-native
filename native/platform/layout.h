@@ -43,6 +43,7 @@
  *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
  *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
  *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
+ *   fullscreen 0              1 = start primary window fullscreen (Esc > Video > Fullscreen)
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
@@ -91,7 +92,8 @@ typedef struct { float x, y, w, h; } LayoutRect;
 #define LAYOUT_PIC_MIN 50    /* brightness / contrast, percent */
 #define LAYOUT_PIC_MAX 150
 
-/* Remembered geometry of one separate window (window points). */
+/* Remembered geometry of one window (window points): a separate window, or the single-screen window
+ * (the top screen's entry; layout_window_geom_tracked). */
 typedef struct { int x, y, w, h, has_pos, has_size; } LayoutWindowGeom;
 
 typedef struct {
@@ -108,7 +110,7 @@ typedef struct {
     int custom_front;        /* LAYOUT_SCREEN_TOP / _BOTTOM */
     LayoutRect custom[2];    /* normalized to the window */
     int custom_visible[2];
-    LayoutWindowGeom window[2];  /* separate windows, per screen */
+    LayoutWindowGeom window[2];  /* separate windows, per screen; single_screen: [top] (layout_window_geom_tracked) */
     int single_screen;       /* 1 = one screen at a time (overrides preset / swap / custom) */
     int widescreen;          /* 1 = 16:9 top screen (wider view, not stretched) */
     int language;            /* game language: 0 = the computer's, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish (read at start-up) */
@@ -119,6 +121,7 @@ typedef struct {
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
     int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
+    int fullscreen;          /* 1 = start primary window in fullscreen mode; Esc > Video > Fullscreen */
     int update_check;        /* 1 (default): launcher update check + notice (update_ui.h); 0: off */
     int rumble;              /* LAYOUT_RUMBLE_OFF / _LOW / _MEDIUM / _HIGH (default _HIGH) */
     int rumble_sustain;      /* 0..100 percent for SUSTAIN/AMBIENT buses (default 60) */
@@ -140,6 +143,11 @@ void layout_compute(const LayoutConfig *c, int ww, int wh, Layout *out);
 void layout_compute_single(const LayoutConfig *c, int screen, int ww, int wh, Layout *out);
 /* Separate windows: is the window of `screen` shown? (top_only / bottom_only hide the other one) */
 int layout_separate_visible(const LayoutConfig *c, int screen);
+/* Does the window that shows `screen` keep its size / position in window[screen] (layout.cfg
+ * window_size / window_pos), given the current mode (separate: 1 = one window per screen)? Separate:
+ * both windows. Single-screen mode: its one window, as the top screen's (it shows the top screen, the
+ * bottom one only over it), so it opens at the size and place it had. Joined two-screen window: no. */
+int layout_window_geom_tracked(const LayoutConfig *c, int separate, int screen);
 /* "separate" / "joined" (ALBW_WINDOWS, layout.cfg "windows"): 1 / 0, -1 if neither */
 int layout_windows_from_key(const char *key);
 

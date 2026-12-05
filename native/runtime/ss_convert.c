@@ -712,7 +712,9 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "rumble_hooks_set_quake_probe", "rumble_hooks_stats", "rmh_hit",
                                                     "rumble_hooks_camera_quake", "rumble_hooks_observe",
                                                     "rumble_hooks_read_game", "rumble_hooks_tick", "in_rumble_follow",
-                                                    "in_pad_open", "in_pad_close", "input_handle_event", NULL };
+                                                    "in_pad_open", "in_pad_close", "input_handle_event",
+                                                    "layout_window_geom_tracked", "plat_geom_tracked",
+                                                    "plat_window_geom_event", "plat_fullscreen_set", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
@@ -725,11 +727,18 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
          * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
          * func_0064E9F4+0xF after a rebuild changed that function) */
         if (off >= 5 && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
-        uint32_t fpt = frame_point_tail(c, s, oc, osz, v);
-        if (fpt) {
-            c->code++;
-            logw(c, at, v, fpt, "ret-callsite", s->name, off);
-            return fpt;
+        /* Returning from do_save / do_load into albw_ss_frame_point across builds: always route
+         * through albw_ss_fp_tail rather than callsite_map / same_code. Even with an identical
+         * prologue and frame size (e.g. v0.2.28 -> later builds, both 0x221c), the compiler can
+         * swap callee-saved registers (%ebp vs %edi for g_host_m vs g_host_cv) across do_save,
+         * passing &g_host_cv to pthread_mutex_lock() on resume. */
+        {
+            uint32_t na = frame_point_tail(c, s, oc, osz, v);
+            if (na) {
+                c->code++;
+                logw(c, at, v, na, "ret-fp-tail", s->name, off);
+                return na;
+            }
         }
         if (n->size != osz || !same_code(c, oc, (const uint8_t *)(uintptr_t)n->addr, osz)) {
             uint32_t na = callsite_map(c, s, n, oc, osz, v);

@@ -296,7 +296,17 @@ suite_platform_standalone() {
     done
 }
 
-# --- 4. Qt frontend C modules (compile check) + input.c without rumble.c ---
+# --- 4b. Screen layout / layout.cfg (native/platform/layout.c) ---
+suite_layout() {
+    local m
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
+        "$TMP/layout_test$m" || return 1
+    done
+}
+
+# --- 4c. Qt frontend C modules (compile check) + input.c without rumble.c ---
 suite_qt_c_compile() {
     local cf=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/render -Inative/frontend/qt)
     local -a SDL_CFLAGS=()
@@ -460,6 +470,7 @@ run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
 run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
 run_suite "platform_standalone (update_ui, rumble, readback)" suite_platform_standalone
+run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
 run_suite "native/core" suite_core

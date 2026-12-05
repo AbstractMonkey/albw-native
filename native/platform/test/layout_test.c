@@ -1,0 +1,130 @@
+/* Host test for native/platform/layout.c: layout.cfg round trip and which windows remember their
+ * size / position (window_size / window_pos).
+ *   clang -m32|-m64 -std=gnu11 -Wall -Wextra -Werror native/platform/layout.c \
+ *         native/platform/test/layout_test.c -o layout_test && ./layout_test
+ * (tools/run_host_tests.sh runs it.) */
+#include "../layout.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int g_fail;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
+
+/* the user's layout.cfg that came back as a default-sized two-screen window on every start:
+ * single-screen mode (one joined window) with the top window's size and position saved */
+static void user_cfg(LayoutConfig *c) {
+    layout_defaults(c);
+    c->separate = 0;
+    c->single_screen = 1;
+    c->widescreen = 1;
+    c->render_scale = 8;
+    c->custom_front = 1;
+    c->vsync = LAYOUT_VSYNC_OFF;
+    c->fullscreen = 1;
+    c->brightness = 120;
+    c->window[LAYOUT_SCREEN_TOP] = (LayoutWindowGeom){40, 90, 2880, 1620, 1, 1};
+    c->window[LAYOUT_SCREEN_BOTTOM] = (LayoutWindowGeom){2970, 90, 800, 600, 1, 1};
+}
+
+static void check_same(const LayoutConfig *a, const LayoutConfig *b) {
+    CHECK(a->separate == b->separate);
+    CHECK(a->single_screen == b->single_screen);
+    CHECK(a->widescreen == b->widescreen);
+    CHECK(a->render_scale == b->render_scale);
+    CHECK(a->custom_front == b->custom_front);
+    CHECK(a->vsync == b->vsync);
+    CHECK(a->fullscreen == b->fullscreen);
+    CHECK(a->brightness == b->brightness);
+    for (int s = 0; s < 2; s++) CHECK(!memcmp(&a->window[s], &b->window[s], sizeof a->window[s]));
+}
+
+static void test_geom_tracked(void) {
+    LayoutConfig c;
+    layout_defaults(&c);
+    /* separate windows: each screen's window has its own geometry */
+    CHECK(layout_window_geom_tracked(&c, 1, LAYOUT_SCREEN_TOP));
+    CHECK(layout_window_geom_tracked(&c, 1, LAYOUT_SCREEN_BOTTOM));
+    /* joined two-screen window: not saved (as before) */
+    CHECK(!layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_TOP));
+    CHECK(!layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_BOTTOM));
+    /* single-screen mode: the one window shows the top screen and uses (and keeps) the top window's
+     * geometry, as turning the mode on at run time already does (plat_single_screen_set) */
+    c.single_screen = 1;
+    CHECK(layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_TOP));
+    CHECK(!layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_BOTTOM));
+    c.show_bottom = 1;   /* the bottom screen is drawn over the top one: still the same window */
+    CHECK(layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_TOP));
+    CHECK(!layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_BOTTOM));
+    CHECK(!layout_window_geom_tracked(&c, 0, 2));
+    CHECK(!layout_window_geom_tracked(&c, 1, -1));
+}
+
+static void test_round_trip(const char *dir) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/cfg/albw-port/layout.cfg", dir);   /* folders created by layout_save */
+    LayoutConfig c, d;
+    user_cfg(&c);
+    CHECK(layout_save(&c, path) == 0);
+    CHECK(layout_load(&d, path) == 0);
+    check_same(&c, &d);
+    /* a second save replaces the existing file (rename over it) */
+    c.render_scale = 4;
+    c.fullscreen = 0;
+    c.window[LAYOUT_SCREEN_TOP].w = 1920;
+    c.window[LAYOUT_SCREEN_TOP].h = 1080;
+    CHECK(layout_save(&c, path) == 0);
+    CHECK(layout_load(&d, path) == 0);
+    check_same(&c, &d);
+    /* fullscreen also accepts "on" / "off" keywords */
+    {
+        char fpath[512];
+        snprintf(fpath, sizeof fpath, "%s/fs_kw.cfg", dir);
+        FILE *fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("fullscreen on\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 1);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("fullscreen off\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 0);
+    }
+    char tmp[600];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    CHECK(access(tmp, F_OK) != 0);   /* no temp file left */
+}
+
+/* a layout.cfg from a build without the vsync key: everything else is read, vsync stays auto */
+static void test_old_file(const char *dir) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/old.cfg", dir);
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (!f) return;
+    fputs("windows joined\nrender_scale 8\nsingle_screen 1\nwidescreen 1\n"
+          "window_size top 2880 1620\nwindow_pos top 40 90\n", f);
+    fclose(f);
+    LayoutConfig c;
+    CHECK(layout_load(&c, path) == 0);
+    CHECK(c.separate == 0 && c.render_scale == 8 && c.single_screen == 1 && c.widescreen == 1);
+    CHECK(c.vsync == LAYOUT_VSYNC_AUTO);
+    CHECK(c.fullscreen == 0);
+    CHECK(c.window[0].has_size && c.window[0].w == 2880 && c.window[0].h == 1620);
+    CHECK(c.window[0].has_pos && c.window[0].x == 40 && c.window[0].y == 90);
+    CHECK(layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_TOP));
+}
+
+int main(void) {
+    char dir[] = "/tmp/albw_layout_test.XXXXXX";
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
+    test_geom_tracked();
+    test_round_trip(dir);
+    test_old_file(dir);
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
+    if (g_fail) { fprintf(stderr, "layout_test: %d check(s) failed\n", g_fail); return 1; }
+    printf("layout_test: ok (%d-bit)\n", (int)(sizeof(void *) * 8));
+    return 0;
+}
