@@ -713,6 +713,7 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "rumble_hooks_camera_quake", "rumble_hooks_observe",
                                                     "rumble_hooks_read_game", "rumble_hooks_tick", "in_rumble_follow",
                                                     "in_pad_open", "in_pad_close", "input_handle_event",
+                                                    "albw_rumble_player_hp", "albw_camera_quake_level",
                                                     "layout_window_geom_tracked",
                                                     "plat_window_geom_event", "plat_fullscreen_set", NULL };
         for (int i = 0; never_blocks[i]; i++)

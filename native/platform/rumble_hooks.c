@@ -11,9 +11,10 @@
 /* PlayerData instance pointer (native/GLOBALS.md); a 32-bit guest pointer word in every build */
 extern uint32_t data_0070FB60 __attribute__((weak));
 extern int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed) __attribute__((weak));
-/* optional probes: nothing in the tree defines them yet (see rumble_hooks.h) */
-int albw_rumble_player_hp(void) __attribute__((weak));
-float albw_camera_quake_level(void) __attribute__((weak));
+/* optional probes: weak defaults return "unknown" so gen_stubs.py never emits fatal tripwire
+ * stubs for them; a strong definition in game code overrides either hook cleanly. */
+__attribute__((weak)) int albw_rumble_player_hp(void) { return -1; }
+__attribute__((weak)) float albw_camera_quake_level(void) { return -1.0f; }
 
 static const uint8_t *rmh_guest_ptr(uint32_t va, size_t need) {
     if (!va) return NULL;
@@ -255,12 +256,12 @@ int rumble_hooks_read_game(RumbleHooksSample *o) {
             if (id >= 0 && id < RMH_ACTION_COUNT) o->valid = 1, o->action = id;
         }
     }
-    if (o->valid && albw_rumble_player_hp) {
+    if (o->valid) {
         int hp = albw_rumble_player_hp();
         o->hp = hp >= 0 ? hp : -1;
     }
     float (*probe)(void) = rmh.quake_probe ? rmh.quake_probe : albw_camera_quake_level;
-    if (probe) {
+    {
         float q = probe();
         o->quake = q >= 0.0f ? q : -1.0f;    /* NaN -> unknown */
     }

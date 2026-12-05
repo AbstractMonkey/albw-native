@@ -180,6 +180,25 @@ PY
     printf 'int ft_ok(int x) { return x + 1; }\n' > "$TMP/ft_ok.c"
     clang -m"${ARCHES[0]}" -O2 -c "$TMP/ft_ok.c" -o "$TMP/ft_ok.o" || return 1
     python3 tools/fallthrough_bin.py "$TMP/ft_ok.o" || return 1
+
+    # Verify gen_stubs.py ignores weak undefined references (w) and collects only strong ones (U)
+    cat > "$TMP/stub_weak_test.c" <<'EOF'
+__attribute__((weak)) int albw_opt_weak_fn(void);
+int func_deadbeef(void);
+int stub_weak_probe(void) {
+    return (albw_opt_weak_fn ? albw_opt_weak_fn() : 0) + func_deadbeef();
+}
+EOF
+    clang -m"${ARCHES[0]}" -O1 -c "$TMP/stub_weak_test.c" -o "$TMP/stub_weak_test.o" || return 1
+    python3 - "$TMP/stub_weak_test.o" <<'PY' || return 1
+import sys
+sys.path.insert(0, "tools")
+import gen_stubs
+u = gen_stubs.strong_undefs(sys.argv[1])
+assert "func_deadbeef" in u, f"expected strong undef func_deadbeef, got {u}"
+assert "albw_opt_weak_fn" not in u, f"weak undef must not be stubbed, got {u}"
+print("gen_stubs strong_undefs ok (ignores weak undefs)")
+PY
 }
 
 resolve_sdl_cflags() {
