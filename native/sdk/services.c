@@ -359,7 +359,8 @@ uint32_t func_003E5B40(uint32_t app_id) { return RESULT_OK; }
  * ...4 more unused here) -> 1 if the keyboard ran, 0 if the configuration was rejected.
  * Original: validate (003E3F30), Prepare/StartLibraryApplet, create the shared memory block,
  * save gsp/dsp state, wait for the applet's reply which overwrites the 0x400-byte config.
- * Native meaning: a keyboard that is confirmed at once with the default text. The config layout
+ * Native meaning: a name box over the paused game (platform/menu.c plat_text_entry), confirmed
+ * with the typed text; cancel or an automated run gives the default text. The config layout
  * is the CTR swkbd parameter block (cross-checked: the game reads the result at cfg+0x138 =
  * 0x674+0x138 = 0x7AC in USA 0019AAFC, checks filter flags at +0x18 and the shared-memory size at
  * +0x130, and sets max text length at +0x20 = 10 in USA 0019ACC8).
@@ -370,6 +371,12 @@ enum {
     SWKBD_SHARED_MEMORY_SIZE = 0x130, SWKBD_RESULT = 0x138, SWKBD_TEXT_OFFSET = 0x144,
     SWKBD_TEXT_LENGTH = 0x148,
 };
+
+/* platform/menu.c (weak here: builds without the platform layer confirm at once) */
+__attribute__((weak)) int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    (void)initial, (void)out, (void)n, (void)max_len;
+    return -1;
+}
 
 static int32_t rd_i32(const uint8_t *p) { int32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t rd_u16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -401,6 +408,13 @@ uint32_t func_003E426C(uint8_t *out_home_requested, uint8_t *cfg, uint8_t *share
     }
     if (!text[0]) snprintf(text, sizeof text, "Link");
     if (strlen(text) > max_len) text[max_len] = 0;
+    /* ask the player (platform/menu.c: a name box over the paused game; GitHub #39); cancel keeps
+     * the text. Automated runs (ALBW_PLAYER_NAME, ALBW_NO_POPUP, ALBW_ROUTE) confirm at once. */
+    const char *force = getenv("ALBW_NAME_ENTRY");   /* debug: 1 = ask even in an automated run */
+    if (!(name && *name) && ((force && *force == '1') || (!getenv("ALBW_NO_POPUP") && !getenv("ALBW_ROUTE")))) {
+        char typed[sizeof text];
+        if (plat_text_entry(text, typed, sizeof typed, max_len) == 1 && typed[0]) snprintf(text, sizeof text, "%s", typed);
+    }
 
     size_t len = 0;
     if (shared_mem && shared_size >= 2) len = put_utf16(shared_mem, shared_size / 2, text);

@@ -2224,6 +2224,7 @@ void plat_end_frame(void) {
         if (at > 0 && ++nf == at && render_ready()) plat_apply_render_scale(to);
     }
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
+    ne_service();                  /* name entry asked by a game thread (menu.c, sdk/services.c) */
 
     /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate); Debug > Speed
      * scales the period, unlimited skips the wait */

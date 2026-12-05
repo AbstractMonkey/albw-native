@@ -1005,3 +1005,167 @@ static void menu_run(void) {
     }
     next_frame_ns = plat_ticks_ns();   /* no catch-up burst after the pause */
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Name entry: the 3DS software keyboard (sdk/services.c func_003E426C, e.g. Rename on the file
+ * select; GitHub #39). A box over the paused game, like the Esc menu: type on the keyboard (on
+ * Android the system's on-screen keyboard opens), or with a controller: D-pad Up / Down change the
+ * last letter, Right or A adds one, Left or B deletes, Start confirms, Select / Back cancels
+ * (= keep the old text). The old text is shown; the first letter typed replaces it. The game thread that asked waits; another thread presents meanwhile. */
+static char g_ne_text[64], g_ne_old[64];
+static unsigned g_ne_max;
+static volatile int g_ne_state;   /* 0 idle, 1 asked, 2 running, 3 done */
+static int g_ne_ok, g_ne_fresh;   /* fresh: the old text is shown; the first letter replaces it */
+static SDL_Mutex *g_ne_mu;
+static SDL_Condition *g_ne_cv;
+static const char ne_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .-'!?";
+
+static void ne_add(char c) {
+    if (g_ne_fresh) g_ne_text[0] = 0, g_ne_fresh = 0;
+    size_t n = strlen(g_ne_text);
+    if (n < g_ne_max && n + 1 < sizeof g_ne_text && c >= 0x20 && c < 0x7F) g_ne_text[n] = c, g_ne_text[n + 1] = 0;
+}
+static void ne_del(void) {
+    if (g_ne_fresh) { g_ne_text[0] = 0, g_ne_fresh = 0; return; }
+    size_t n = strlen(g_ne_text);
+    if (n) g_ne_text[n - 1] = 0;
+}
+static void ne_cycle(int d) {   /* the last letter through ne_chars */
+    g_ne_fresh = 0;
+    size_t n = strlen(g_ne_text);
+    if (!n) { ne_add(d > 0 ? 'A' : '!'); return; }
+    const char *p = strchr(ne_chars, g_ne_text[n - 1]);
+    int k = p ? (int)(p - ne_chars) : 0, m = (int)sizeof ne_chars - 1;
+    g_ne_text[n - 1] = ne_chars[((k + d) % m + m) % m];
+}
+static int g_ne_open;
+static void ne_finish(int ok) {
+    g_ne_ok = ok;
+    if (!ok) snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
+    g_ne_open = 0;
+}
+static void ne_event(const SDL_Event *e) {
+    switch (e->type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; ne_finish(0); return;
+    case SDL_EVENT_TEXT_INPUT:
+        for (const char *t = e->text.text; *t; t++) ne_add(*t);   /* ASCII only (the game's name font) */
+        return;
+    case SDL_EVENT_KEY_DOWN:
+        switch (e->key.key) {
+        case SDLK_RETURN: case SDLK_KP_ENTER: ne_finish(1); break;
+        case SDLK_ESCAPE: case SDLK_AC_BACK: ne_finish(0); break;
+        case SDLK_BACKSPACE: ne_del(); break;
+        case SDLK_UP: ne_cycle(-1); break;
+        case SDLK_DOWN: ne_cycle(1); break;
+        default: break;
+        }
+        return;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        switch (e->gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: ne_cycle(-1); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: ne_cycle(1); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_SOUTH: ne_add('A'); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_EAST: ne_del(); break;
+        case SDL_GAMEPAD_BUTTON_START: ne_finish(1); break;
+        case SDL_GAMEPAD_BUTTON_BACK: ne_finish(0); break;
+        default: break;
+        }
+        return;
+    default:
+        input_handle_event(e);   /* controller hotplug etc. */
+        if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
+        return;
+    }
+}
+static void ne_draw(int ww, int wh) {
+    float s = ww / (MENU_FONT_W * 46.0f);
+    if (s < 1.0f) s = 1.0f;
+    if (s > 3.0f) s = 3.0f;
+    float cw = MENU_FONT_W * s, th = MENU_FONT_H * s, row = th * 1.8f;
+    static const char *const hint1 = "Type a name, Enter to confirm, Esc to cancel";
+    static const char *const hint2 = "Pad: Up/Down letter  Right/A add  Left/B delete  Start OK";
+    float pw = 60 * cw * 0.8f;
+    if (pw > ww - 2 * cw) pw = ww - 2 * cw;
+    float px = (ww - pw) * 0.5f, py = wh * 0.12f, ph = row * 4.2f;
+    char box[80];
+    snprintf(box, sizeof box, "%s%s", g_ne_text, (SDL_GetTicks() / 500) % 2 ? "_" : " ");
+    menu_nv = 0;
+    menu_rect(0, 0, (float)ww, (float)wh, 0, 0, 0, 0.45f);
+    menu_rect(px, py, pw, ph, 0.08f, 0.10f, 0.12f, 0.96f);
+    menu_rect(px, py, pw, 2 * s, 0.85f, 0.70f, 0.25f, 1);
+    menu_text(px + cw, py + row * 0.4f, s, "Name", 1.0f, 0.9f, 0.6f, 1);
+    menu_rect(px + cw, py + row * 1.3f, pw - 2 * cw, row, 0.0f, 0.0f, 0.0f, 0.8f);
+    float tc = g_ne_fresh ? 0.6f : 1.0f;   /* the old text, until the first letter replaces it */
+    menu_text(px + cw * 1.5f, py + row * 1.3f + (row - th) * 0.5f, s, box, tc, tc, tc, 1);
+    float hs = s * 0.7f;
+    menu_text(px + cw, py + row * 2.6f, hs, hint1, 0.65f, 0.65f, 0.65f, 1);
+    menu_text(px + cw, py + row * 3.3f, hs, hint2, 0.65f, 0.65f, 0.65f, 1);
+    menu_flush(ww, wh);
+}
+static void ne_run(void) {
+    menu_gl_init();
+    SDL_Window *tw = g_separate ? plat_window_of(SCREEN_TOP) : win;
+    SDL_StartTextInput(tw);
+    g_ne_open = 1;
+    while (g_ne_open) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) ne_event(&e);
+        if (!g_ne_open) break;
+        if (!g_separate) {
+            plat_layout_update();
+            SDL_GL_MakeCurrent(win, ctx);
+            plat_composite(&g_layout);
+            ne_draw(g_layout.ww, g_layout.wh);
+            SDL_GL_SwapWindow(win);
+        } else {
+            for (int s = SCREEN_BOTTOM; s >= SCREEN_TOP; s--) {
+                if (!layout_separate_visible(&g_layout_cfg, s)) continue;
+                Layout l;
+                SDL_GL_MakeCurrent(plat_window_of(s), ctx);
+                plat_window_layout(s, &l);
+                plat_composite(&l);
+                if (plat_window_of(s) == tw) ne_draw(l.ww, l.wh);
+                SDL_GL_SwapWindow(plat_window_of(s));
+            }
+            SDL_GL_MakeCurrent(win, ctx);
+        }
+        SDL_DelayNS(16000000ull);
+    }
+    SDL_StopTextInput(tw);
+    next_frame_ns = plat_ticks_ns();   /* no catch-up burst after the pause */
+}
+/* plat_end_frame: a name entry asked from another thread */
+static void ne_service(void) {
+    if (g_ne_state != 1) return;
+    g_ne_state = 2;
+    ne_run();
+    SDL_LockMutex(g_ne_mu);
+    g_ne_state = 3;
+    SDL_BroadcastCondition(g_ne_cv);
+    SDL_UnlockMutex(g_ne_mu);
+}
+/* (initial text, out, out size, max letters) -> 1 entered, 0 cancelled (out = initial), -1 no window */
+int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    if (!win || !ctx || !n) return -1;
+    if (!g_ne_mu) { g_ne_mu = SDL_CreateMutex(); g_ne_cv = SDL_CreateCondition(); }
+    if (!g_ne_mu || !g_ne_cv) return -1;
+    g_ne_max = max_len && max_len < sizeof g_ne_text - 1 ? max_len : sizeof g_ne_text - 1;
+    snprintf(g_ne_old, sizeof g_ne_old, "%s", initial ? initial : "");
+    snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
+    g_ne_fresh = 1;
+    fprintf(stderr, "name entry: open (\"%s\", up to %u letters)\n", g_ne_old, g_ne_max);
+    if (SDL_GL_GetCurrentContext() == ctx) {   /* the presenting thread itself */
+        ne_run();
+    } else {
+        SDL_LockMutex(g_ne_mu);
+        g_ne_state = 1;
+        albw_sched_block_begin();   /* let the other game threads (and the presenter) run */
+        while (g_ne_state != 3) SDL_WaitCondition(g_ne_cv, g_ne_mu);
+        g_ne_state = 0;
+        SDL_UnlockMutex(g_ne_mu);
+        albw_sched_block_end();
+    }
+    snprintf(out, n, "%s", g_ne_text);
+    return g_ne_ok;
+}
