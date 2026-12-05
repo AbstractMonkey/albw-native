@@ -38,6 +38,14 @@ static void vpad_poll(void) {
     if (vp_enabled() != vp_shown) plat_layout_update();
 }
 
+/* 1 when portrait touch controls currently show both screens stacked (overriding single-screen mode) */
+static int vpad_portrait_both(void) {
+    if (!vp_enabled() || s2_active()) return 0;
+    int ww = vp_ww, wh = vp_wh;
+    if (win) SDL_GetWindowSizeInPixels(win, &ww, &wh);
+    return wh > ww;
+}
+
 static void vp_add(float cx, float cy, float w, float h, uint32_t key, const char *label, int round) {
     if (vp_nbtn < (int)(sizeof vp_btn / sizeof vp_btn[0]))
         vp_btn[vp_nbtn++] = (VBtn){cx, cy, w, h, key, label, round};
