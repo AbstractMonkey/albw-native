@@ -453,6 +453,17 @@ int plat_init(const char *title, const PlatConfig *c) {
                 fprintf(stderr, "platform: NVIDIA without 32-bit egl-wayland: using X11 for GPU OpenGL\n");
             }
         }
+        /* Wayland needs EGL, and this 32-bit build the 32-bit libEGL (GitHub #33, Fedora without
+         * mesa-libEGL.i686: "SDL_CreateWindow: Could not load EGL library"). X11 uses GLX: prefer it
+         * when the 32-bit libEGL does not load and an X display is there. */
+        if ((!drv || !*drv) && !SDL_GetHint(SDL_HINT_VIDEO_DRIVER) && getenv("WAYLAND_DISPLAY") && getenv("DISPLAY")) {
+            SDL_SharedObject *egl = SDL_LoadObject("libEGL.so.1");
+            if (egl) SDL_UnloadObject(egl);
+            else {
+                SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");
+                fprintf(stderr, "platform: no 32-bit libEGL (%s): using X11 (GLX) instead of Wayland\n", SDL_GetError());
+            }
+        }
     }
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {

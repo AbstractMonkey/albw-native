@@ -6,8 +6,8 @@
  * graphic (native/platform/assets/grid-selector.png, embedded by selector_img.h) drawn as an
  * overlay on the bottom screen's image, not a pointer. The page is recognised every frame from pixels
  * of the bottom screen: Gear (red frame), Items (the greige rim of its grid), a dungeon map (blue-grey
- * frame), the world map (orange scroll top left; with the bell button bottom left once Link has the
- * bell: its yellow icon), else another page with
+ * frame), the world map (orange scroll top left; on both maps the bell button bottom left once Link has
+ * the bell: its yellow icon), else another page with
  * controls of its own (the bell's warp menu), where the D-pad and A go to the game. Targets are in 3DS bottom
  * screen pixels (320 x 240, origin top left), measured on the game's pages. */
 #include "selector_img.h"
@@ -44,6 +44,13 @@ static const SelTarget SEL_DUNGEON[] = {
     {288, 138, 46, 46},                                       /* Y item slot */
     {80, 226, 156, 26}, {240, 226, 156, 26},                  /* Gear / Items tabs */
 };
+/* a dungeon's map once Link has the bell: the same bell button and narrower tabs as the world map (GitHub #43) */
+static const SelTarget SEL_DUNGEON_BELL[] = {
+    {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
+    {288, 138, 46, 46},                                       /* Y item slot */
+    {28, 226, 52, 26},                                        /* bell */
+    {124, 226, 124, 26}, {255, 226, 128, 26},                 /* Gear / Items tabs */
+};
 static const SelTarget SEL_ITEMS[] = {
     {33, 27, 46, 44, 1}, {80, 27, 46, 44, 1}, {127, 27, 46, 44, 1}, {174, 27, 46, 44, 1}, {221, 27, 46, 44, 1},
     {33, 72, 46, 44, 1}, {80, 72, 46, 44, 1}, {127, 72, 46, 44, 1}, {174, 72, 46, 44, 1}, {221, 72, 46, 44, 1},
@@ -68,15 +75,16 @@ static const SelTarget SEL_GEAR[] = {
 static const SelTarget SEL_MAIAMAI[] = {
     {22, 72, 40, 40},
 };
-enum { SEL_PAGE_MAP, SEL_PAGE_ITEMS, SEL_PAGE_GEAR, SEL_PAGE_MAP_BELL, SEL_PAGE_DUNGEON, SEL_PAGE_MAIAMAI,
+enum { SEL_PAGE_MAP, SEL_PAGE_ITEMS, SEL_PAGE_GEAR, SEL_PAGE_MAP_BELL, SEL_PAGE_DUNGEON, SEL_PAGE_MAIAMAI, SEL_PAGE_DUNGEON_BELL,
        SEL_PAGE_OTHER /* a page with controls of its own (the bell's warp menu): input passes through */ };
-static const struct { const SelTarget *t; int n; } SEL_PAGES[6] = {
+static const struct { const SelTarget *t; int n; } SEL_PAGES[7] = {
     {SEL_MAP, (int)(sizeof SEL_MAP / sizeof *SEL_MAP)},
     {SEL_ITEMS, (int)(sizeof SEL_ITEMS / sizeof *SEL_ITEMS)},
     {SEL_GEAR, (int)(sizeof SEL_GEAR / sizeof *SEL_GEAR)},
     {SEL_MAP_BELL, (int)(sizeof SEL_MAP_BELL / sizeof *SEL_MAP_BELL)},
     {SEL_DUNGEON, (int)(sizeof SEL_DUNGEON / sizeof *SEL_DUNGEON)},
     {SEL_MAIAMAI, (int)(sizeof SEL_MAIAMAI / sizeof *SEL_MAIAMAI)},
+    {SEL_DUNGEON_BELL, (int)(sizeof SEL_DUNGEON_BELL / sizeof *SEL_DUNGEON_BELL)},
 };
 
 static int g_sel_page, g_sel_idx, g_sel_on;
@@ -173,7 +181,7 @@ static void sel_input(PlatInput *pin) {
         static int lp = -1, li = -1, la;
         int tap = (held & KEY_A) != 0;
         if ((lp != g_sel_page || li != g_sel_idx || la != tap) && getenv("ALBW_SEL_TRACE"))
-            fprintf(stderr, "selector: page %s target %d at %d,%d%s\n", g_sel_page == SEL_PAGE_GEAR ? "gear" : g_sel_page == SEL_PAGE_ITEMS ? "items" : g_sel_page == SEL_PAGE_DUNGEON ? "dungeon" : g_sel_page == SEL_PAGE_MAP_BELL ? "map+bell" : g_sel_page == SEL_PAGE_MAIAMAI ? "maiamai" : "map",
+            fprintf(stderr, "selector: page %s target %d at %d,%d%s\n", g_sel_page == SEL_PAGE_GEAR ? "gear" : g_sel_page == SEL_PAGE_ITEMS ? "items" : g_sel_page == SEL_PAGE_DUNGEON ? "dungeon" : g_sel_page == SEL_PAGE_DUNGEON_BELL ? "dungeon+bell" : g_sel_page == SEL_PAGE_MAP_BELL ? "map+bell" : g_sel_page == SEL_PAGE_MAIAMAI ? "maiamai" : "map",
                     g_sel_idx, t->x, t->y, tap ? " TAP" : "");
         lp = g_sel_page; li = g_sel_idx; la = tap;
     }
@@ -236,17 +244,19 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
         }
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
         int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
+        int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
+        int map_page = world_map || dungeon;                        /* both have the bell button once Link has it */
         /* the world map's bell button: its icon at full brightness means it is there. It is taken to be gone
            only when the wood of a Gear tab stays in its place for half a second; anything else (the buttons
            fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves the map
            with the layout it had */
         static int bell, wood_frames;
-        if (world_map && c[0] > 230 && c[1] > 190 && c[2] < 60) bell = 1, wood_frames = 0;
-        else if (!world_map || !(c[0] > 150 && c[2] > 25)) wood_frames = 0;
+        if (map_page && c[0] > 230 && c[1] > 190 && c[2] < 60) bell = 1, wood_frames = 0;
+        else if (!map_page || !(c[0] > 150 && c[2] > 25)) wood_frames = 0;
         else if (++wood_frames >= 30) bell = 0;
         int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                  : rim >= 2 ? SEL_PAGE_ITEMS
-                 : (d[2] > 140 && d[2] > d[0] + 10) ? SEL_PAGE_DUNGEON          /* blue-grey dungeon frame */
+                 : dungeon ? (bell ? SEL_PAGE_DUNGEON_BELL : SEL_PAGE_DUNGEON)
                  : !world_map && d[0] > 70 && d[0] < 170 && d[1] > 45 && d[1] < 125 && d[2] < 60 &&
                    mi[0] > 190 && mi[1] > 100 && mi[1] < 185 && mi[2] < 50 ? SEL_PAGE_MAIAMAI   /* dimmed map scroll (about 108, 82, 29), icon lit */
                  : !world_map ? SEL_PAGE_OTHER                                    /* no orange map scroll: warp menu */
