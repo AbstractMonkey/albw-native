@@ -351,10 +351,12 @@ static char g_title_fps[160];
 static const char *g_title_msg;   /* save-state outcome, shown for a few seconds */
 static int g_title_dirty;   /* " - 59.9 fps" while Debug > Show FPS is on, + a save-state message */
 
-typedef struct { GLuint fbo, color, depth; int w, h; } Target;
+/* filt: the colour texture's GL_TEXTURE_MIN / MAG_FILTER as last set (target_init: GL_LINEAR), so the
+ * composite calls glTexParameteri only when the Filter setting changes (target_filter) */
+typedef struct { GLuint fbo, color, depth; int w, h; GLint filt; } Target;
 static Target screens[2];
 static GLuint blit_prog, blit_vao;
-static GLint blit_rect_loc = -1;
+static GLint blit_rect_loc = -1, blit_pic_loc = -1;   /* looked up once, at plat_init */
 static const char *BLIT_VS =
     "#version 330 core\n"
     "uniform vec4 rect; out vec2 uv;\n"
@@ -368,8 +370,8 @@ static const char *BLIT_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex;\n" PIC_GLSL
     "void main(){ o = texture(tex, uv); o.rgb = pic_adjust(o.rgb); }\n";
-static void pic_uniform(GLuint prog) {
-    glUniform2f(glGetUniformLocation(prog, "pic"), g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
+static void pic_uniform(GLint loc) {   /* loc: the program's "pic", cached when it was built */
+    glUniform2f(loc, g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
 }
 
 static void target_init(Target *t, int w, int h) {
@@ -380,6 +382,7 @@ static void target_init(Target *t, int w, int h) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    t->filt = GL_LINEAR;   /* a new texture (start-up, resolution, widescreen): the shadow starts over */
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenRenderbuffers(1, &t->depth);
@@ -394,6 +397,15 @@ static void target_init(Target *t, int w, int h) {
         abort();
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+/* the min / mag filter of t's texture, which the caller has bound to GL_TEXTURE_2D: set only when it
+ * differs from the last one set (every writer of a screen texture's filter goes through here) */
+static void target_filter(Target *t, GLint f) {
+    if (t->filt == f) return;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
+    t->filt = f;
 }
 
 static void plat_composite_to(GLuint fbo, const Layout *l);
@@ -758,6 +770,7 @@ sdl_ok:
     target_init(&screens[SCREEN_BOTTOM], BOTTOM_W * cfg.render_scale, SCREEN_H * cfg.render_scale);
     blit_prog = gl_program(BLIT_VS, BLIT_FS);
     blit_rect_loc = glGetUniformLocation(blit_prog, "rect");
+    blit_pic_loc = glGetUniformLocation(blit_prog, "pic");
     glGenVertexArrays(1, &blit_vao);
     /* separate: the bottom screen's window (shares ctx); sets the swap intervals in both modes */
     plat_set_windows(g_separate, 0);
@@ -902,22 +915,86 @@ static void plat_place_bottom(void) {
     SDL_SetWindowPosition(win_bottom, x, y);
 }
 
-/* Swap intervals: only one window waits for vsync (the top one, or the bottom one while the top
- * is hidden); the other presents immediately, so two swaps per frame never wait twice. */
+/* Swap intervals (layout.cfg vsync, Esc > Video > VSync; --no-vsync turns it off for the run): only one
+ * window waits for vsync (the top one, or the bottom one while the top is hidden); the other presents
+ * immediately (interval 0), so two swaps per frame never wait twice.
+ *   off   interval 0: the 60 Hz software pacer alone (plat_end_frame, pace_to)
+ *   on    adaptive (-1) if the driver has it, else 1, else 0 (at any refresh rate)
+ *   auto  a display at about k x 60 Hz (|refresh / k - 60| < 0.75 Hz, about 1 %: 59.94, 60, 119.88, 120,
+ *         180, 240 ...): adaptive -k, else k, else 0, so one swap waits k refreshes = one 60 Hz game frame.
+ *         Any other rate (144, 165, 75, 50 Hz) or k refused: interval 0, the pacer alone (vsync there shows
+ *         frames for 2 then 3 refreshes: judder). An unknown rate counts as 60 Hz.
+ * The interval the driver reports back (SDL_GL_GetSwapInterval; GLX reads it from the drawable) is the
+ * one used: a driver that accepted k but runs another one gets the software pacer on top.
+ * g_vsync_k: refreshes per swap of the primary window (0 = no vsync); g_vsync_lock: the refresh is about
+ * g_vsync_k x 60 Hz (or unknown), so the swap alone can pace the game at 60 Hz (pace_to). */
+static int g_vsync_k, g_vsync_lock;
+static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
+/* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
+ * row faster than the panel; ok = frames on the panel's clock since the last failure */
+static struct { uint64_t last; int locked, fails, ok, fast; long wait; } g_pace;
+
+static SDL_Window *plat_vsync_window(void) {
+    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return win_bottom;
+    return win;
+}
+static float plat_refresh_hz(SDL_Window *w) {
+    SDL_DisplayID d = w ? SDL_GetDisplayForWindow(w) : 0;
+    const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
+    return m && m->refresh_rate > 0 ? m->refresh_rate : 0.0f;
+}
+/* k >= 1 with |hz / k - 60| < 0.75 (the game's speed within about 1 % of 60 Hz when the swap paces it),
+ * 1 for an unknown rate, 0 for none */
+static int vsync_multiple(float hz) {
+    if (hz <= 0) return 1;
+    int k = (int)(hz / 60.0f + 0.5f);
+    if (k < 1 || k > 8) return 0;
+    float d = hz / k - 60.0f;
+    return d < 0.75f && d > -0.75f ? k : 0;
+}
 static void plat_apply_vsync(void) {
-    SDL_Window *primary = win;
-    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) primary = win_bottom;
+    SDL_Window *primary = plat_vsync_window();
+    int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
+    float hz = plat_refresh_hz(primary);
+    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : vsync_multiple(hz);
+    int got = 0, adaptive = 0;
     SDL_Window *ws[2] = {win, win_bottom};
     for (int i = 0; i < 2; i++) {
         if (!ws[i]) continue;
         SDL_GL_MakeCurrent(ws[i], ctx);
-        if (ws[i] == primary && cfg.vsync) {  /* adaptive if the driver has it, else on, else off */
-            if (!SDL_GL_SetSwapInterval(-1) && !SDL_GL_SetSwapInterval(1)) SDL_GL_SetSwapInterval(0);
+        if (ws[i] == primary && want) {   /* adaptive if the driver has it, else plain, else none */
+            if (SDL_GL_SetSwapInterval(-want)) got = want, adaptive = 1;
+            else if (SDL_GL_SetSwapInterval(want)) got = want;
+            else SDL_GL_SetSwapInterval(0);
+            int actual;   /* what the driver says it runs (a clamped k: 1, or 0) */
+            if (got && SDL_GL_GetSwapInterval(&actual)) {
+                adaptive = actual < 0;
+                got = actual < 0 ? -actual : actual;
+            }
         } else {
             SDL_GL_SetSwapInterval(0);
         }
     }
     SDL_GL_MakeCurrent(win, ctx);
+    int lock = got >= 1 && got == want && (hz <= 0 || vsync_multiple(hz) == got);
+    if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
+        static const char *const MODE[3] = {"off", "on", "auto"};
+        if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
+                         (double)hz, adaptive ? "-" : "", got, lock ? "the swap paces 60 Hz" : "plus the 60 Hz pacer");
+        else fprintf(stderr, "platform: vsync %s: %.2f Hz display, no vsync%s: the 60 Hz software pacer\n", MODE[mode],
+                     (double)hz, want ? " (swap interval refused)" : mode == LAYOUT_VSYNC_AUTO ? " (not a multiple of 60 Hz)" : "");
+        if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
+    }
+    g_vsync_k = got;
+    g_vsync_lock = lock;
+    g_vsync_hz = hz;
+    memset(&g_pace, 0, sizeof g_pace);   /* the swap's cadence is measured afresh */
+}
+/* SDL_EVENT_WINDOW_DISPLAY_CHANGED / SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED (the game's, the Esc menu's and
+ * the name entry's event loops): vsync follows the primary window's display and its refresh rate.
+ * noinline: menu_event is inlined into plat_end_frame (whose stack frame must not change) */
+static __attribute__((noinline)) void plat_check_display_vsync(void) {
+    if (plat_refresh_hz(plat_vsync_window()) != g_vsync_hz) plat_apply_vsync();
 }
 
 /* separate: show the windows of the screens top_only / bottom_only leave visible */
@@ -1162,6 +1239,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * the X / Y slots open later in the game (plain wood before), B is a bare ring until the sword;
  * with nothing equipped (start of the game) no icon is drawn. */
 static GLuint icon_prog;
+static GLint icon_src_loc = -1, icon_rect_loc = -1, icon_pic_loc = -1;   /* looked up once, with icon_prog */
 static const char *ICON_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
@@ -1178,8 +1256,8 @@ static const ItemSlot item_slots[3] = {
 static void icon_disc(const Layout *l, float cx, float cy, float r, float x, float y, float rd) {
     float src[4] = {(cx - r) / 320.0f, 1.0f - (cy + r) / 240.0f, 2 * r / 320.0f, 2 * r / 240.0f};
     float rect[4] = {(x - rd) / l->ww * 2 - 1, 1 - (y + rd) / l->wh * 2, 2 * rd / l->ww * 2, 2 * rd / l->wh * 2};
-    glUniform4fv(glGetUniformLocation(icon_prog, "src"), 1, src);
-    glUniform4fv(glGetUniformLocation(icon_prog, "rect"), 1, rect);
+    glUniform4fv(icon_src_loc, 1, src);
+    glUniform4fv(icon_rect_loc, 1, rect);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -1197,10 +1275,15 @@ static void items_composite(GLuint fbo, const Layout *l) {
         have[0] = have[1] = have[2] = 0; frame = 0;
         return;
     }
-    const Target *bt = &screens[SCREEN_BOTTOM];
+    Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) { have[0] = have[1] = have[2] = 0; frame = 0; return; }
-    if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
-    if (!icon_prog) return;
+    if (!icon_prog) {
+        icon_prog = gl_program(BLIT_VS, ICON_FS);
+        if (!icon_prog) return;
+        icon_src_loc = glGetUniformLocation(icon_prog, "src");
+        icon_rect_loc = glGetUniformLocation(icon_prog, "rect");
+        icon_pic_loc = glGetUniformLocation(icon_prog, "pic");
+    }
     /* which slots hold an active item (every 6 frames): the inside of an empty slot is one flat colour (plain
        wood where the X / Y slot has not opened yet, the bare ring of B before the sword; brightness spread <= 3
        of 255), while an item is not (spread 34-74 measured with sword, hookshot, Tornado Rod). During dialog and
@@ -1247,12 +1330,11 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(icon_prog);
-    pic_uniform(icon_prog);
+    pic_uniform(icon_pic_loc);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    target_filter(bt, GL_LINEAR);
     for (int i = 0; i < 3; i++) {
         if (!have[i]) continue;
         const ItemSlot *s = &item_slots[i];
@@ -1268,6 +1350,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
  * replaced the whole cutscene with black (user). While the game shows it, only the button is drawn at the bottom of
  * the top screen (the black around it left out); clicking it or pressing Start taps it (plat_poll: skip_input). */
 static GLuint skip_prog;
+static GLint skip_src_loc = -1, skip_rect_loc = -1, skip_pic_loc = -1;   /* looked up once, with skip_prog */
 static const char *SKIP_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
@@ -1293,7 +1376,7 @@ static void skip_composite(GLuint fbo, const Layout *l) {
         g_skip_shown = 0;
         return;
     }
-    const Target *bt = &screens[SCREEN_BOTTOM];
+    Target *bt = &screens[SCREEN_BOTTOM];
     if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; return; }
     static int seen;
     static unsigned frame;
@@ -1312,8 +1395,13 @@ static void skip_composite(GLuint fbo, const Layout *l) {
     }
     g_skip_shown = seen;
     if (!seen) return;
-    if (!skip_prog) skip_prog = gl_program(BLIT_VS, SKIP_FS);
-    if (!skip_prog) { g_skip_shown = 0; return; }
+    if (!skip_prog) {
+        skip_prog = gl_program(BLIT_VS, SKIP_FS);
+        if (!skip_prog) { g_skip_shown = 0; return; }
+        skip_src_loc = glGetUniformLocation(skip_prog, "src");
+        skip_rect_loc = glGetUniformLocation(skip_prog, "rect");
+        skip_pic_loc = glGetUniformLocation(skip_prog, "pic");
+    }
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f * 0.75f;   /* three quarters of its size on the 3DS */
     float w = SKIP_W * u, h = SKIP_H * u;
@@ -1325,14 +1413,13 @@ static void skip_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(skip_prog);
-    pic_uniform(skip_prog);
+    pic_uniform(skip_pic_loc);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glUniform4fv(glGetUniformLocation(skip_prog, "src"), 1, src);
-    glUniform4fv(glGetUniformLocation(skip_prog, "rect"), 1, rect);
+    target_filter(bt, GL_LINEAR);
+    glUniform4fv(skip_src_loc, 1, src);
+    glUniform4fv(skip_rect_loc, 1, rect);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisable(GL_BLEND);
     glUseProgram(blit_prog);
@@ -1640,6 +1727,10 @@ static int plat_layout_event(const SDL_Event *e) {
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_RESIZED:
         plat_window_geom_event(e->window.windowID);
+        return 0;
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:         /* vsync auto: the window went to another display, */
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:   /* or its refresh rate changed */
+        plat_check_display_vsync();
         return 0;
     case SDL_EVENT_MOUSE_WHEEL:   /* Ctrl + wheel: zoom (without Ctrl: the layout editor, below) */
         if ((mod & SDL_KMOD_CTRL) && !g_layout_editing && e->wheel.y != 0) {
@@ -2242,7 +2333,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(blit_prog);
-    pic_uniform(blit_prog);
+    pic_uniform(blit_pic_loc);
     glBindVertexArray(blit_vao);
     GLint loc = blit_rect_loc;
     GLint filter = g_layout_cfg.linear_filter ? GL_LINEAR : GL_NEAREST;
@@ -2253,8 +2344,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         layout_rect_ndc(l, i, rect);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, screens[i].color);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        target_filter(&screens[i], filter);   /* a GL call only when the Filter setting changed */
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -2298,6 +2388,63 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
 
 static void plat_composite(const Layout *l) { plat_composite_to(0, l); }
 
+
+/* 60 Hz pacing: plat_end_frame (Debug > Speed: speed percent, 0 = unlimited) and the Esc menu / name entry
+ * loops (100). A sleep on a 16.667 ms grid; next_frame_ns is the last grid point.
+ * Vsync lock: while the primary window waits for vsync on a display at about k x 60 Hz (g_vsync_lock), a
+ * swap already lasts one game frame by itself (k refreshes: k / refresh rate, 16.667 ms within about 1 %),
+ * and a grid beside it drifts against the panel until a sleep runs over a refresh every few seconds (a
+ * frame shown twice). Then the swap is tried alone: no sleep, the grid follows the swap (next_frame_ns =
+ * now). The lock stays while frames come at the panel's period or slower (a heavy frame, a missed or late
+ * refresh) and ends after 3 frames in a row shorter than 92 % of it (the swap does not wait: a compositor,
+ * a hidden window, a driver ignoring the interval); one short frame (timer jitter, adaptive vsync back on
+ * the refresh after a late frame, a queued frame draining) does not end it. Retried after 1 s, then 2, 4
+ * ... up to about a minute. Speed != 100 % never locks.
+ * noinline: plat_end_frame's stack frame must stay as in older builds (save states resume inside it), and
+ * menu_run, which calls this too, is inlined into plat_end_frame. */
+static __attribute__((noinline)) void pace_to(uint64_t now, int speed) {
+    if (speed == 100 && g_vsync_lock) {
+        const uint64_t period = g_vsync_hz > 0 ? (uint64_t)(g_vsync_k * 1e9 / g_vsync_hz) : 16666667ull;
+        uint64_t d = g_pace.last && now > g_pace.last ? now - g_pace.last : 0;
+        g_pace.last = now;
+        if (g_pace.locked && d) {
+            if (d * 100 < period * 92) g_pace.fast++;
+            else g_pace.fast = 0;
+            if (d * 100 >= period * 92 && d * 100 <= period * 108 && ++g_pace.ok == 600) g_pace.fails = 0;   /* 10 s on the panel's clock */
+        }
+        if (g_pace.locked && g_pace.fast >= 3) {   /* faster than the panel 3 times: the swap does not wait */
+            g_pace.locked = 0;
+            g_pace.ok = g_pace.fast = 0;
+            g_pace.wait = 60l << (g_pace.fails < 6 ? g_pace.fails : 6);
+            if (++g_pace.fails <= 3)
+                fprintf(stderr, "platform: vsync: %.2f ms frames, the swap does not wait: software pacing (retry in %ld frames)\n",
+                        d / 1e6, g_pace.wait);
+        } else if (!g_pace.locked) {
+            if (g_pace.wait > 0) g_pace.wait--;
+            else g_pace.locked = 1, g_pace.fast = 0;   /* try: this frame does not sleep, the next ones decide */
+        }
+        if (g_pace.locked) {
+            next_frame_ns = now;
+            return;
+        }
+    } else {
+        g_pace.locked = 0;
+        g_pace.last = 0;
+    }
+    if (speed > 0) {
+        next_frame_ns += 1666666700ull / (uint64_t)speed;
+        if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
+        else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
+    } else next_frame_ns = now;
+}
+/* After a pause (the Esc menu or the name entry closed, without a swap since its last pace_to): the grid
+ * starts at now and the next pace_to measures no frame time (the next frame is not "fast"; a lock stays) */
+static void pace_restart(void) {
+    next_frame_ns = plat_ticks_ns();
+    g_pace.last = 0;
+}
+/* plat_end_frame's pacing (Debug > Speed), out of its stack frame */
+static __attribute__((noinline)) void frame_pace(uint64_t now) { pace_to(now, g_dbg_speed); }
 
 #include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
 #ifdef ALBW_ANDROID
@@ -2421,8 +2568,8 @@ void plat_end_frame(void) {
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
     ne_service();                  /* name entry asked by a game thread (menu.c, sdk/services.c) */
 
-    /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate); Debug > Speed
-     * scales the period, unlimited skips the wait */
+    /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate, or by the swap itself:
+     * pace_to); Debug > Speed scales the period, unlimited skips the wait */
     uint64_t now = plat_ticks_ns();
     {   /* ALBW_SPEED=<percent>[:<frame>] (debug, e.g. tools/boot_save.sh): the start speed (0 =
          * unlimited), back to 100 % at <frame> */
@@ -2434,11 +2581,7 @@ void plat_end_frame(void) {
         }
         if (until > 0 && ++nf == until) g_dbg_speed = 100;
     }
-    if (g_dbg_speed > 0) {
-        next_frame_ns += 1666666700ull / (uint64_t)g_dbg_speed;
-        if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
-        else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
-    } else next_frame_ns = now;
+    frame_pace(now);
     {   /* Debug > Show FPS: game frames per second in the window title, updated twice a second */
         static uint64_t t0; static int n, shown;
         n++;
@@ -2486,6 +2629,9 @@ int plat_prewarm_progress(int done, int total) {
                    ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             plat_window_geom_event(ev.window.windowID);
             if (!g_separate) plat_layout_update();
+        } else if (ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+                   ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            plat_check_display_vsync();
         } else if (ev.type == SDL_EVENT_JOYSTICK_ADDED ||
                    ev.type == SDL_EVENT_GAMEPAD_ADDED ||
                    ev.type == SDL_EVENT_GAMEPAD_REMOVED ||

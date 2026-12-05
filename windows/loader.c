@@ -14,7 +14,8 @@
  *   4. fill the import slots (PLT / GOT) with Windows implementations: SDL3.dll for SDL_*, zlib,
  *      and the "lx_" functions below for the C library / pthread / POSIX calls (Linux structure
  *      layouts and constants: struct stat is 88 bytes, O_CREAT is 0x40, ...)
- *   5. run the ELF's constructors and main()
+ *   5. give each page of the ELF its segment's final protection (r-x text, r-- read-only data)
+ *   6. run the ELF's constructors and main()
  *
  * Calling conventions: Linux i386 and Windows i386 cdecl agree, with two exceptions handled here:
  *   - OpenGL entry points on Windows are __stdcall (the callee pops its arguments): every pointer
@@ -33,6 +34,7 @@
 #include <math.h>
 #include <process.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -295,6 +297,10 @@ typedef struct { uint32_t offset, info; } Rel;
 static uint8_t *g_file;
 static size_t g_file_size;
 static uint32_t g_dyn_symtab, g_dyn_strtab, g_rel, g_relsz, g_jmprel, g_pltrelsz, g_init_array, g_init_arraysz;
+/* the program headers as load_elf() found them (inside g_file, which is never freed): dl_iterate_phdr and the
+   final page protections (protect_elf) read them */
+static const Phdr *g_phdr;
+static int g_phnum;
 
 static void load_elf(void) {
     FILE *f = fopen(g_elf_path, "rb");
@@ -305,11 +311,17 @@ static void load_elf(void) {
     g_file = malloc(g_file_size);
     if (!g_file || fread(g_file, 1, g_file_size, f) != g_file_size) fatal("cannot read %s", g_elf_path);
     fclose(f);
+    if (g_file_size < sizeof(Ehdr)) fatal("%s is not a 32-bit x86 Linux executable (too short)", g_elf_path);
     const Ehdr *eh = (const Ehdr *)g_file;
     if (memcmp(eh->ident, "\x7f" "ELF", 4) || eh->ident[4] != 1 || eh->machine != 3 || eh->type != 2)
         fatal("%s is not a 32-bit x86 Linux executable", g_elf_path);
+    if (eh->phentsize != sizeof(Phdr) || eh->phoff > g_file_size || (size_t)eh->phnum * sizeof(Phdr) > g_file_size - eh->phoff)
+        fatal("%s has a broken program header table", g_elf_path);
     const Phdr *ph = (const Phdr *)(g_file + eh->phoff);
-    /* one allocation per contiguous group of LOAD segments (low image, game data at 0x30000000) */
+    g_phdr = ph;
+    g_phnum = eh->phnum;
+    /* each LOAD segment committed read-write-execute while it is filled, relocated and patched; protect_elf()
+       gives every page its segment's final protection afterwards */
     for (int i = 0; i < eh->phnum; i++) {
         if (ph[i].type != 1) continue;
         uint32_t lo = ph[i].vaddr & ~0xFFFu, hi = (ph[i].vaddr + ph[i].memsz + 0xFFF) & ~0xFFFu;
@@ -334,6 +346,88 @@ static void load_elf(void) {
             }
     }
     if (!g_dyn_symtab || !g_dyn_strtab) fatal("%s has no dynamic symbol table", g_elf_path);
+}
+
+/* dl_iterate_phdr for the game program (native/runtime/crash.c albw_code_range_init: the code range robust_pmf.h's
+   delegate guard checks against; runtime/prof.c). One object, the main program: no name, load bias 0 (an ET_EXEC
+   at its link addresses). The structure is glibc's i386 struct dl_phdr_info, spelled with 32-bit words: i386
+   Linux aligns its two 64-bit counters to 4 bytes inside a struct, MinGW to 8, so `unsigned long long` here
+   would only match by luck. */
+typedef struct {
+    uint32_t addr;            /* +0  dlpi_addr (Elf32_Addr) */
+    const char *name;         /* +4  dlpi_name */
+    const Phdr *phdr;         /* +8  dlpi_phdr (Elf32_Phdr: p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align) */
+    uint16_t phnum, pad;      /* +12 dlpi_phnum (Elf32_Half) */
+    uint32_t adds[2];         /* +16 dlpi_adds (unsigned long long) */
+    uint32_t subs[2];         /* +24 dlpi_subs */
+    uint32_t tls_modid;       /* +32 dlpi_tls_modid (size_t) */
+    void *tls_data;           /* +36 dlpi_tls_data */
+} LxDlPhdrInfo;
+_Static_assert(sizeof(Phdr) == 32, "Elf32_Phdr is 32 bytes");
+_Static_assert(offsetof(Phdr, vaddr) == 8 && offsetof(Phdr, memsz) == 20 && offsetof(Phdr, flags) == 24, "Elf32_Phdr layout");
+_Static_assert(offsetof(LxDlPhdrInfo, name) == 4 && offsetof(LxDlPhdrInfo, phdr) == 8 && offsetof(LxDlPhdrInfo, phnum) == 12 &&
+               offsetof(LxDlPhdrInfo, adds) == 16 && offsetof(LxDlPhdrInfo, tls_data) == 36 && sizeof(LxDlPhdrInfo) == 40,
+               "glibc i386 struct dl_phdr_info layout");
+static int lx_dl_iterate_phdr(void *cb, void *data) {
+    if (!cb || !g_phdr) return 0;
+    LxDlPhdrInfo info;
+    memset(&info, 0, sizeof info);
+    info.name = "";
+    info.phdr = g_phdr;
+    info.phnum = (uint16_t)g_phnum;
+    info.adds[0] = 1;   /* one object loaded, none removed */
+    uintptr_t a[3] = {(uintptr_t)&info, sizeof info, (uintptr_t)data};
+    return (int)call_elf(cb, 3, a);   /* the callback is ELF code: aligned stack */
+}
+
+/* 6. the final page protections of the game program, once relocations and the canary patch are done: each page
+   gets its LOAD segments' flags (PF_X 1, PF_W 2, PF_R 4), the union when two segments share a page - what Linux's
+   loader maps. (GNU_RELRO is not applied: .got / .data.rel.ro stay writable, as before.) ALBW_ELF_RWX=1 keeps the
+   old read-write-execute image, for a report that blames this. */
+static DWORD seg_protection(uint32_t f) {
+    if (f & 1) return (f & 2) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
+    if (f & 2) return PAGE_READWRITE;
+    return (f & 4) ? PAGE_READONLY : PAGE_NOACCESS;
+}
+static const char *seg_protection_name(uint32_t f) {
+    static const char *const n[8] = {"---", "--x", "-w-", "-wx", "r--", "r-x", "rw-", "rwx"};
+    return n[f & 7];
+}
+static void protect_elf(void) {
+    const char *rwx = getenv("ALBW_ELF_RWX");
+    if (rwx && *rwx == '1') { fprintf(stderr, "albw: game program pages stay read-write-execute (ALBW_ELF_RWX=1)\n"); return; }
+    uint32_t cut[128];
+    int nc = 0;
+    for (int i = 0; i < g_phnum; i++) {
+        if (g_phdr[i].type != 1 || !g_phdr[i].memsz) continue;
+        if (nc + 2 > (int)(sizeof cut / sizeof *cut)) { fprintf(stderr, "albw: warning: too many LOAD segments; game program pages stay read-write-execute\n"); return; }
+        cut[nc++] = g_phdr[i].vaddr & ~0xFFFu;
+        cut[nc++] = (g_phdr[i].vaddr + g_phdr[i].memsz + 0xFFF) & ~0xFFFu;
+    }
+    for (int i = 1; i < nc; i++)   /* sort the page boundaries (a handful) */
+        for (int j = i; j > 0 && cut[j - 1] > cut[j]; j--) { uint32_t t = cut[j]; cut[j] = cut[j - 1]; cut[j - 1] = t; }
+    /* every stretch between two neighbouring boundaries lies wholly inside or outside each segment's pages */
+    for (int k = 0; k + 1 < nc; k++) {
+        uint32_t lo = cut[k], hi = cut[k + 1], f = 0;
+        int any = 0;
+        if (lo == hi) continue;
+        for (int i = 0; i < g_phnum; i++) {
+            if (g_phdr[i].type != 1 || !g_phdr[i].memsz) continue;
+            uint32_t slo = g_phdr[i].vaddr & ~0xFFFu, shi = (g_phdr[i].vaddr + g_phdr[i].memsz + 0xFFF) & ~0xFFFu;
+            if (slo <= lo && hi <= shi) { f |= g_phdr[i].flags & 7; any = 1; }
+        }
+        if (!any) continue;
+        DWORD old;
+        if (!VirtualProtect((void *)(uintptr_t)lo, hi - lo, seg_protection(f), &old))
+            fatal("cannot protect the game program at %#x (+%#x): error %lu", lo, hi - lo, GetLastError());
+        fprintf(stderr, "albw: game program pages %#x..%#x %s\n", lo, hi, seg_protection_name(f));
+    }
+}
+/* the final protection of a page of the game program (0 when not mapped there), for crash reports */
+static DWORD elf_page_protection(uint32_t a) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi) || mi.State != MEM_COMMIT) return 0;
+    return mi.Protect;
 }
 
 /* the ELF's own (static) symbol table: main */
@@ -368,7 +462,39 @@ static const char *elf_name_of(uint32_t a, uint32_t *off) {
 }
 static int in_elf(uint32_t a) { return (a >= 0x08048000u && a < 0x0A000000u) || (a >= 0x30000000u && a < 0x30400000u); }
 static void where_is(uint32_t a, char *out, size_t n);
-static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
+static int in_code(uint32_t a);
+/* how many bytes from a on can be read without a new fault (committed, readable, no guard page; within one
+   region, so a run that crosses into the next region counts only up to its end) */
+static size_t readable_bytes(const void *a) {
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(a, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    if (!(mi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    uintptr_t base = (uintptr_t)mi.BaseAddress, p = (uintptr_t)a;
+    if (p < base || p - base >= mi.RegionSize) return 0;
+    return mi.RegionSize - (p - base);   /* no base + size: overflow-free */
+}
+static int readable(const void *a, size_t n) { return n <= readable_bytes(a); }
+/* the 3DS game's own code addresses (USA/EU .text, 0x00100000..0x007FFFFF): no code of the port lives there (the
+   game program is linked at 0x08048000, ALBW.exe at 0x02000000: windows/build_windows.sh), so a jump there is a
+   call through a function pointer the decompiled code never relocated */
+static int in_3ds_text(uint32_t a) { return a >= 0x00100000u && a < 0x00800000u; }
+/* the crash jumped to an address that is not code: why, or NULL */
+static const char *bad_pc(uint32_t pc, const EXCEPTION_RECORD *er) {
+    if (pc < 0x10000u) return "jumped to a null / low address";
+    int dep = er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2 && er->ExceptionInformation[0] == 8 &&
+              er->ExceptionInformation[1] == pc;   /* DEP: an instruction fetch from non-executable memory */
+    MEMORY_BASIC_INFORMATION mi;
+    int exec = VirtualQuery((void *)(uintptr_t)pc, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+               (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+    if (in_3ds_text(pc) && (dep || !exec)) return "called un-relocated 3DS address";
+    if (dep || !exec) return "jumped to memory that is not code";
+    return NULL;
+}
+/* this thread is inside report_exception() (a TLS slot, allocated in main before the handler is added: not
+   __thread, whose MinGW emulation allocates and locks). A fault in the report itself is then passed on at once:
+   no recursion, no second report taking stderr's lock again. */
+static DWORD g_crash_tls = TLS_OUT_OF_INDEXES;
+static void report_exception(EXCEPTION_POINTERS *ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     {   /* every exception that is raised (first 40): real Windows kills the process on a bad SEH chain, silently */
         static volatile LONG all;
@@ -380,15 +506,15 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
                     ep->ContextRecord->Esp, tib->StackLimit, tib->StackBase, tib->ExceptionList);
             if (code == 0xE06D7363u && ep->ExceptionRecord->NumberParameters >= 3) {   /* MSVC C++ throw: name the type */
                 const uint32_t *ti = (const uint32_t *)(uintptr_t)ep->ExceptionRecord->ExceptionInformation[2];
-                MEMORY_BASIC_INFORMATION q;
-                if (ti && VirtualQuery(ti, &q, sizeof q) && q.State == MEM_COMMIT && ti[3]) {
+                if (ti && readable(ti, 16) && ti[3]) {
                     const uint32_t *arr = (const uint32_t *)(uintptr_t)ti[3];
-                    if (VirtualQuery(arr, &q, sizeof q) && q.State == MEM_COMMIT && arr[0] > 0 && arr[0] < 32) {
+                    if (readable(arr, 8) && arr[0] > 0 && arr[0] < 32) {
                         const uint32_t *ct = (const uint32_t *)(uintptr_t)arr[1];
-                        if (VirtualQuery(ct, &q, sizeof q) && q.State == MEM_COMMIT && ct[1]) {
+                        if (readable(ct, 8) && ct[1]) {
                             const char *nm = (const char *)(uintptr_t)ct[1] + 8;
-                            if (VirtualQuery(nm, &q, sizeof q) && q.State == MEM_COMMIT)
-                                fprintf(stderr, "albw:    C++ type %.80s (%u catchable types)\n", nm, (unsigned)arr[0]);
+                            size_t nn = readable_bytes(nm);   /* the name may end at the region's end: print only what is there */
+                            if (nn)
+                                fprintf(stderr, "albw:    C++ type %.*s (%u catchable types)\n", (int)(nn < 80 ? nn : 80), nm, (unsigned)arr[0]);
                         }
                     }
                 }
@@ -396,8 +522,7 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
             /* the SEH chain as Windows will walk it */
             int k = 0;
             for (void **r = (void **)tib->ExceptionList; r && r != (void **)-1 && k < 14; r = (void **)r[0], k++) {
-                MEMORY_BASIC_INFORMATION mb;
-                if (!VirtualQuery(r, &mb, sizeof mb) || mb.State != MEM_COMMIT) { fprintf(stderr, "albw:    seh[%d] %p UNREADABLE\n", k, (void *)r); break; }
+                if (!readable(r, 8)) { fprintf(stderr, "albw:    seh[%d] %p UNREADABLE\n", k, (void *)r); break; }
                 where_is((uint32_t)(uintptr_t)r[1], w, sizeof w);
                 fprintf(stderr, "albw:    seh[%d] %p -> next %p handler %s%s\n", k, (void *)r, r[0], w,
                         ((uint8_t *)r < (uint8_t *)tib->StackLimit || (uint8_t *)r + 8 > (uint8_t *)tib->StackBase) ? "  OUTSIDE STACK BOUNDS" : "");
@@ -407,26 +532,58 @@ static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
     }
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO &&
         code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW)
-        return EXCEPTION_CONTINUE_SEARCH;
+        return;
     CONTEXT *c = ep->ContextRecord;
     uint32_t off;
-    const char *n = in_elf(c->Eip) ? elf_name_of(c->Eip, &off) : NULL;
+    const char *n = in_code((uint32_t)c->Eip) ? elf_name_of((uint32_t)c->Eip, &off) : NULL;   /* data (.albw_ro / _rw) has no function to name */
     fprintf(stderr, "albw: CRASH %#lx at eip %#lx (%s+%#x) esp %#lx; thread %lu; eax %#lx ebx %#lx ecx %#lx edx %#lx esi %#lx edi %#lx ebp %#lx\n",
             code, c->Eip, n ? n : "?", n ? off : 0, c->Esp, GetCurrentThreadId(), c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp);
-    /* return addresses on the stack (words that point into the game program's code) */
+    const EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    if (code == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2) {
+        uint32_t fa = (uint32_t)er->ExceptionInformation[1];
+        ULONG_PTR kind = er->ExceptionInformation[0];
+        fprintf(stderr, "albw:   %s %#x\n", kind == 0 ? "read of" : kind == 1 ? "write to" : kind == 8 ? "instruction fetch from" : "access to", fa);
+        if (kind == 1 && in_elf(fa)) {
+            DWORD pp = elf_page_protection(fa) & 0xFF;   /* without PAGE_GUARD / NOCACHE / WRITECOMBINE */
+            if (pp == PAGE_READONLY || pp == PAGE_EXECUTE_READ)
+                fprintf(stderr, "albw:   that page of the game program is read-only (its segment has no PF_W); ALBW_ELF_RWX=1 keeps it writable\n");
+        }
+    }
+    const char *bad = bad_pc((uint32_t)c->Eip, er);
+    if (bad) {
+        /* nothing at eip to name: the caller's return address is on top of the stack (a call pushed it) */
+        char w[300];
+        fprintf(stderr, "albw:   bad pc %#lx: %s\n", c->Eip, bad);
+        if (readable((void *)(uintptr_t)c->Esp, 4)) {
+            uint32_t ra;
+            memcpy(&ra, (const void *)(uintptr_t)c->Esp, sizeof ra);
+            where_is(ra, w, sizeof w);
+            fprintf(stderr, "albw:   [esp+0] return address %s%s\n", w, in_code(ra) ? "" : " (not game code)");
+        } else {
+            fprintf(stderr, "albw:   [esp+0] unreadable\n");
+        }
+    }
+    /* return addresses on the stack (words that point into the game program's executable segment) */
     uint32_t *sp = (uint32_t *)(uintptr_t)c->Esp;
     int shown = 0;
     for (int i = 0; i < 2048 && shown < 16; i++) {
-        MEMORY_BASIC_INFORMATION mbi;
-        if (!VirtualQuery(sp + i, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) break;
+        if (!readable(sp + i, 4)) break;
         uint32_t w = sp[i];
-        if (w >= 0x08498000u && w < 0x09000000u) {
+        if (in_code(w)) {
             const char *m = elf_name_of(w, &off);
-            fprintf(stderr, "albw:   [esp+%#x] %#x %s+%#x\n", i * 4, w, m ? m : "?", off);
+            fprintf(stderr, "albw:   [esp+%#x] %#x %s+%#x\n", i * 4, w, m ? m : "?", m ? off : 0);
             shown++;
         }
     }
     fflush(stderr);
+}
+static LONG WINAPI on_exception(EXCEPTION_POINTERS *ep) {
+    DWORD err = GetLastError();   /* TlsGetValue / the report change it; the faulting code may read it after a handler */
+    if (g_crash_tls == TLS_OUT_OF_INDEXES || TlsGetValue(g_crash_tls)) { SetLastError(err); return EXCEPTION_CONTINUE_SEARCH; }
+    TlsSetValue(g_crash_tls, (void *)1);
+    report_exception(ep);
+    TlsSetValue(g_crash_tls, NULL);
+    SetLastError(err);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -689,6 +846,7 @@ static int lx_open(const char *path, int flags, ...) {
     return _open(path, f, _S_IREAD | _S_IWRITE);
 }
 static int lx_close(int fd) { return _close(fd); }
+static int lx_read(int fd, void *b, size_t n) { return _read(fd, b, n > 0x7fffffffu ? 0x7fffffffu : (unsigned)n); }
 static int lx_write(int fd, const void *b, size_t n) { return _write(fd, b, (unsigned)n); }
 /* pread / pwrite take the offset with the call: several game threads read the same ROM descriptor at once. Seeking
    and then reading moved the shared file position under each other's feet, so one thread could get another's data
@@ -989,8 +1147,12 @@ static int lx_cond_wait(LxCond *c, LxMutex *m) { return cond_wait_ms(c, m, INFIN
 static int lx_cond_timedwait(LxCond *c, LxMutex *m, const LxTs *abs) {
     LxTs n;
     now_ts(c->clock, &n);
-    int64_t ms = ((int64_t)abs->sec - n.sec) * 1000 + (abs->nsec - n.nsec) / 1000000;
-    return cond_wait_ms(c, m, ms <= 0 ? 0 : (DWORD)ms);
+    /* rounded up: a deadline less than 1 ms away truncated to a 0 ms wait, which returns at once, and the caller's
+       wait loop spun on the CPU until the deadline passed. A deadline already passed: no wait (ETIMEDOUT). */
+    int64_t ns = ((int64_t)abs->sec - n.sec) * 1000000000ll + ((int64_t)abs->nsec - n.nsec);
+    if (ns <= 0) return cond_wait_ms(c, m, 0);
+    int64_t ms = (ns + 999999) / 1000000;
+    return cond_wait_ms(c, m, ms >= (int64_t)INFINITE ? INFINITE - 1 : (DWORD)ms);
 }
 static int lx_cond_signal(LxCond *c) { InterlockedIncrement(&c->seq); WakeByAddressSingle((PVOID)&c->seq); return 0; }
 static int lx_cond_broadcast(LxCond *c) { InterlockedIncrement(&c->seq); WakeByAddressAll((PVOID)&c->seq); return 0; }
@@ -1219,10 +1381,15 @@ static DWORD g_gl_tls_ret, g_gl_tls_esp;   /* TEB TlsSlots indexes for the GL th
 
 /* cdecl -> stdcall: pop the caller's return address into a TLS slot, remember esp, call the GL
    function (it pops its own arguments), put esp back for the cdecl caller, return */
-static void *gl_thunk(void *target) {
+static void *make_gl_thunk(void *target) {   /* called with g_thunk_lock held */
     static uint8_t *page;
     static size_t used;
-    if (!page || used + 48 > 65536) { page = VirtualAlloc(NULL, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE); used = 0; }
+    if (!page || used + 48 > 65536) {
+        uint8_t *np = VirtualAlloc(NULL, 65536, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        if (!np) return NULL;
+        page = np;
+        used = 0;
+    }
     uint8_t *c = page + used, *p = c;
     uint32_t slot_ret = 0xE10 + 4 * g_gl_tls_ret, slot_esp = 0xE10 + 4 * g_gl_tls_esp;
     *p++ = 0x64; *p++ = 0x8F; *p++ = 0x05; memcpy(p, &slot_ret, 4); p += 4;   /* pop fs:[ret] */
@@ -1234,6 +1401,27 @@ static void *gl_thunk(void *target) {
     *p++ = 0xC3;                                                              /* ret */
     used += 48;
     return c;
+}
+/* One thunk per GL entry point: the game asks for the same names again (each context, each renderer reset), and a
+   new 48-byte executable thunk per call grew without bound. Keyed by the address the driver returned, not the
+   name: a thunk is fully defined by its target, and WGL may hand out different addresses for one name in another
+   context, which then gets its own thunk. Open addressing; a full table only stops caching. */
+#define GL_THUNK_CACHE 4096   /* power of two; a GL driver exposes a few thousand entry points at most */
+static SRWLOCK g_thunk_lock = SRWLOCK_INIT;
+static struct { void *target, *thunk; } g_thunk_cache[GL_THUNK_CACHE];
+static void *gl_thunk(void *target) {
+    AcquireSRWLockExclusive(&g_thunk_lock);
+    uint32_t i = (((uint32_t)(uintptr_t)target * 2654435761u) >> 20) & (GL_THUNK_CACHE - 1), probe = 0;
+    for (; probe < GL_THUNK_CACHE && g_thunk_cache[i].target; probe++, i = (i + 1) & (GL_THUNK_CACHE - 1))
+        if (g_thunk_cache[i].target == target) {
+            void *t = g_thunk_cache[i].thunk;
+            ReleaseSRWLockExclusive(&g_thunk_lock);
+            return t;
+        }
+    void *t = make_gl_thunk(target);
+    if (t && probe < GL_THUNK_CACHE) { g_thunk_cache[i].target = target; g_thunk_cache[i].thunk = t; }
+    ReleaseSRWLockExclusive(&g_thunk_lock);
+    return t;
 }
 static void *lx_SDL_GL_GetProcAddress(const char *name) {
     void *p = real_GL_GetProcAddress(name);
@@ -1285,7 +1473,7 @@ static const Imp g_imports[] = {
     I("fflush", fflush), I("fgets", fgets), I("fputc", fputc), I("ferror", ferror), I("fprintf", fprintf),
     I("vfprintf", vfprintf), I("snprintf", snprintf), I("vsnprintf", vsnprintf), I("__isoc99_sscanf", sscanf),
     I("vsscanf", vsscanf), I("vfscanf", vfscanf), I("fmemopen", lx_fmemopen),
-    I("open", lx_open), I("close", lx_close), I("write", lx_write), I("pread", lx_pread), I("pwrite", lx_pwrite),
+    I("open", lx_open), I("close", lx_close), I("read", lx_read), I("write", lx_write), I("pread", lx_pread), I("pwrite", lx_pwrite),
     I("fcntl", lx_fcntl), I("fdatasync", lx_fdatasync), I("ftruncate", lx_ftruncate), I("fstat", lx_fstat),
     I("stat", lx_stat), I("lstat", lx_stat), I("access", lx_access), I("mkdir", lx_mkdir), I("rename", lx_rename),
     I("remove", remove), I("unlink", _unlink), I("readlink", lx_readlink), I("nftw", lx_nftw),
@@ -1294,9 +1482,10 @@ static const Imp g_imports[] = {
     I("__cxa_atexit", lx_cxa_atexit), I("exit", lx_exit), I("_exit", lx__exit), I("abort", lx_abort),
     I("__stack_chk_fail", lx_stack_chk_fail), I("raise", lx_raise), I("sysconf", lx_sysconf), I("getpid", lx_getpid),
     I("system", lx_system), I("execv", lx_execv),
-    /* not needed on Windows (crash handler, profiler, symbol lookup): do nothing */
+    /* not needed on Windows (crash handler, profiler, symbol lookup): do nothing; dl_iterate_phdr reports the
+       game program (robust_pmf.h's code range) */
     I("sigaction", lx_zero), I("sigaltstack", lx_zero), I("sigemptyset", lx_zero), I("setitimer", lx_zero),
-    I("backtrace", lx_zero), I("backtrace_symbols_fd", lx_zero), I("dladdr", lx_zero), I("dl_iterate_phdr", lx_zero),
+    I("backtrace", lx_zero), I("backtrace_symbols_fd", lx_zero), I("dladdr", lx_zero), I("dl_iterate_phdr", lx_dl_iterate_phdr),
     I("getcontext", lx_zero), I("makecontext", lx_makecontext), I("swapcontext", lx_swapcontext),
     I("pthread_attr_init", lx_attr_init), I("pthread_attr_destroy", lx_zero), I("pthread_attr_setdetachstate", lx_attr_setdetachstate),
     I("pthread_attr_setstack", lx_attr_setstack), I("pthread_attr_setstacksize", lx_attr_setstacksize),
@@ -1612,6 +1801,17 @@ int main(int argc, char **argv) {
         slashes(env);
         _putenv(env);
     }
+    /* ALBW_VERSION from the VERSION file next to ALBW.exe, in console mode too (the game's Help menu and the
+       clipboard copy name it) */
+    char vb[64] = "";
+    {
+        static char env_ver[80];
+        char vp[MAX_PATH * 2];
+        snprintf(vp, sizeof vp, "%s/VERSION", g_exe_dir);
+        FILE *vf = fopen(vp, "rb");
+        if (vf) { if (fgets(vb, sizeof vb, vf)) vb[strcspn(vb, "\r\n")] = 0; fclose(vf); }
+        if (vb[0]) { snprintf(env_ver, sizeof env_ver, "ALBW_VERSION=%s", vb); _putenv(env_ver); }
+    }
     /* the game's log (stderr): albw.log in its data folder, unless run from a console */
     if (getenv("ALBW_CONSOLE") && !GetConsoleWindow()) {
         if (AllocConsole()) { freopen("CONOUT$", "w", stderr); freopen("CONOUT$", "w", stdout); }
@@ -1627,18 +1827,20 @@ int main(int argc, char **argv) {
         FILE *probe = fopen(beside, "w");   /* a failed freopen would leave stderr closed */
         if (probe) { fclose(probe); freopen(beside, "w", stderr); snprintf(log, sizeof log, "%s", beside); }
         else freopen(log, "w", stderr);
-        setvbuf(stderr, NULL, _IONBF, 0);   /* a game that hangs never flushes: every line must reach the file at once */
         snprintf(g_log_path, sizeof g_log_path, "%s", log);
-        static char env_log[MAX_PATH * 2 + 20], env_ver[80];
+        static char env_log[MAX_PATH * 2 + 20];
         snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);
         _putenv(env_log);   /* the game's Help menu (Esc) copies this file to the clipboard */
-        char vp[MAX_PATH * 2], vb[64] = "";
-        snprintf(vp, sizeof vp, "%s/VERSION", g_exe_dir);
-        FILE *vf = fopen(vp, "rb");
-        if (vf) { if (fgets(vb, sizeof vb, vf)) vb[strcspn(vb, "\r\n")] = 0; fclose(vf); }
-        if (vb[0]) { snprintf(env_ver, sizeof env_ver, "ALBW_VERSION=%s", vb); _putenv(env_ver); fprintf(stderr, "albw: version %s\n", vb); }
     }
-    setvbuf(stderr, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);   /* a game that hangs never flushes: every line must reach the log at once */
+    if (vb[0]) fprintf(stderr, "albw: version %s\n", vb);
+    {   /* where Windows put this exe (ASLR moves it up to 16 MB from its image base): never inside the 3DS code range */
+        const uint8_t *base = (const uint8_t *)GetModuleHandleA(NULL);
+        const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew);
+        uint32_t lo = (uint32_t)(uintptr_t)base, hi = lo + nt->OptionalHeader.SizeOfImage;
+        fprintf(stderr, "albw: ALBW.exe at %#x..%#x%s\n", lo, hi,
+                lo < 0x00800000u && hi > 0x00100000u ? " - inside the 3DS code range 0x00100000..0x007FFFFF: un-relocated 3DS calls may run loader code" : "");
+    }
     lx_stderr_value = stderr;
     QueryPerformanceFrequency(&g_qpf);
     timeBeginPeriod(1);
@@ -1646,6 +1848,7 @@ int main(int argc, char **argv) {
     g_gl_tls_ret = TlsAlloc();
     g_gl_tls_esp = TlsAlloc();
     g_qsort_tls = TlsAlloc();
+    g_crash_tls = TlsAlloc();   /* before on_exception is added (TLS_OUT_OF_INDEXES: the handler reports nothing) */
     if (g_gl_tls_ret >= 64 || g_gl_tls_esp >= 64) fatal("no TLS slots for the OpenGL thunks");
     if (g_qsort_tls == TLS_OUT_OF_INDEXES) fatal("no TLS slot for qsort");
 
@@ -1670,6 +1873,7 @@ int main(int argc, char **argv) {
     patch_canary();
     apply_rels(g_rel, g_relsz);
     apply_rels(g_jmprel, g_pltrelsz);
+    protect_elf();   /* after every write into the image: canary patch, relocations, import slots */
     fprintf(stderr, "albw: stage: choosing the game file\n");
     pick_rom();
     fprintf(stderr, "albw: stage: starting the game\n");

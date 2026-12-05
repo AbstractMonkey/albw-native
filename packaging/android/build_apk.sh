@@ -20,7 +20,12 @@ CMAKE=$(ls "$SDK"/cmake/*/bin/cmake 2>/dev/null | sort -V | tail -1); CMAKE=${CM
 ABI=armeabi-v7a
 OUT=build/android
 APK=build/ALBW-native-$ABI.apk
-VERSION=$(cat VERSION 2>/dev/null || echo 0)
+if [[ -f VERSION ]]; then
+    VERSION=$(tr -d '[:space:]' < VERSION)
+else
+    VERSION=0.0.0
+fi
+[[ -n "$VERSION" ]] || VERSION=0.0.0
 export ANDROID_NDK_HOME=$NDK
 mkdir -p $OUT
 
@@ -56,17 +61,27 @@ for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
     mkdir -p $R/mipmap-${d%%:*}
     magick -background none -density 384 packaging/appimage/albw-port.svg -resize ${d##*:}x${d##*:} $R/mipmap-${d%%:*}/ic_launcher.png
 done
-# versionCode from VERSION (0.2.20 -> 220): Android installs an update only over a lower or equal code
-IFS=. read -r V1 V2 V3 _ <<< "$VERSION.0.0"
-VCODE=$(( ${V1:-0} * 10000 + ${V2:-0} * 100 + ${V3:-0} ))
-sed -e "s/@VERSION@/$VERSION/" -e "s/android:versionCode=\"1\"/android:versionCode=\"$VCODE\"/" \
-    packaging/android/AndroidManifest.xml > $OUT/AndroidManifest.xml
+# versionCode from VERSION (0.2.28 -> 228): Android installs an update only over a lower or equal code
+VBASE=${VERSION%%[-+]*}
+IFS=. read -r V1 V2 V3 _ <<< "$VBASE.0.0"
+V1=${V1//[^0-9]/}; V2=${V2//[^0-9]/}; V3=${V3//[^0-9]/}
+VCODE=$(( 10#${V1:-0} * 10000 + 10#${V2:-0} * 100 + 10#${V3:-0} ))
+(( VCODE > 0 )) || VCODE=1
+python3 - "$VERSION" "$VCODE" packaging/android/AndroidManifest.xml "$OUT/AndroidManifest.xml" <<'PY'
+import re, sys
+from xml.sax.saxutils import quoteattr
+ver, vcode, src, dst = sys.argv[1:5]
+txt = open(src, encoding="utf-8").read()
+txt = re.sub(r'android:versionCode="[^"]*"', f'android:versionCode="{vcode}"', txt, count=1)
+txt = re.sub(r'android:versionName="[^"]*"', f'android:versionName={quoteattr(ver)}', txt, count=1)
+open(dst, "w", encoding="utf-8").write(txt)
+PY
 "$BT/aapt2" compile --dir $R -o $OUT/res.zip
 # assets: the save-state map (read by native/runtime/savestate.c through SDL)
 rm -rf $OUT/assets && mkdir -p $OUT/assets
 [[ -f $OUT/libmain.so.ssmap ]] && cp $OUT/libmain.so.ssmap $OUT/assets/
 "$BT/aapt2" link -o $OUT/base.apk -I "$PLATFORM/android.jar" --manifest $OUT/AndroidManifest.xml $OUT/res.zip -A $OUT/assets \
-    --min-sdk-version 24 --target-sdk-version 34 --version-name "$VERSION"
+    --min-sdk-version 24 --target-sdk-version 34 --replace-version --version-code "$VCODE" --version-name "$VERSION"
 
 # ---------------------------------------------------------------- native libraries + dex, align, sign
 P=$OUT/pkg

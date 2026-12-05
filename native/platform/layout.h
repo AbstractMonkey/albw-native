@@ -38,6 +38,11 @@
  *                             to 200 (twice as much each way); PageUp / PageDown
  *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Video)
  *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Video)
+ *   vsync auto                auto | on | off (Esc > Video). auto: wait for every k-th refresh when the
+ *                             display runs at about k x 60 Hz (60, 120, 180, 240), else no vsync and the
+ *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
+ *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
+ *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
@@ -52,6 +57,7 @@ extern "C" {
 
 enum { LAYOUT_TOUCH_OFF, LAYOUT_TOUCH_ON, LAYOUT_TOUCH_AUTO };   /* LayoutConfig.touch_controls */
 enum { LAYOUT_S2_OFF, LAYOUT_S2_ON, LAYOUT_S2_AUTO };            /* LayoutConfig.second_screen */
+enum { LAYOUT_VSYNC_OFF, LAYOUT_VSYNC_ON, LAYOUT_VSYNC_AUTO };   /* LayoutConfig.vsync */
 #define LAYOUT_TOP_W (layout_top_w())   /* 400, or wider in widescreen */
 int layout_top_w(void);
 void layout_set_top_w(int w);
@@ -106,6 +112,7 @@ typedef struct {
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
+    int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

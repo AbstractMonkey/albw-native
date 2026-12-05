@@ -39,11 +39,13 @@
 #define TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
 #if UINTPTR_MAX == 0xFFFFFFFFu
+#define SS_MAX_SECS  96
+#define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
 typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
 typedef struct {
-    Sec sec[96];
+    Sec sec[SS_MAX_SECS];
     int nsec;
     Sym *sym;          /* sorted by address */
     int nsym;
@@ -155,6 +157,7 @@ static int sym_at(const Image *im, uint32_t a, int *first) {
 /* ------------------------------------------------------------------ this binary */
 static Image g_self;
 static int g_self_ok = -1;
+static int g_self_sec_overflow;
 static uint8_t *g_self_file;   /* .symtab / .strtab / section names of this binary */
 
 static int self_image(void) {
@@ -176,7 +179,13 @@ static int self_image(void) {
     for (int i = 0; i < eh->e_shnum; i++) {
         const char *nm = shs + sh[i].sh_name;
         if (sh[i].sh_type == SHT_SYMTAB) { sym = &sh[i]; str = &sh[sh[i].sh_link]; }
-        if ((sh[i].sh_flags & SHF_ALLOC) && sh[i].sh_addr && sh[i].sh_size && g_self.nsec < 96) {
+        if ((sh[i].sh_flags & SHF_ALLOC) && sh[i].sh_addr && sh[i].sh_size) {
+            if (g_self.nsec >= SS_MAX_SECS) {
+                g_self_sec_overflow = 1;
+                fprintf(stderr, "ss_convert: ERROR: binary has more than %d allocated ELF sections (dropped '%s')\n",
+                        SS_MAX_SECS, nm);
+                return 0;
+            }
             Sec *s = &g_self.sec[g_self.nsec++];
             s->addr = sh[i].sh_addr;
             s->size = sh[i].sh_size;
@@ -198,7 +207,7 @@ typedef struct { uint32_t version, mh_size, mh_len_off, mh_sp_off, th_size, th_l
 enum { P_SKIP, P_HEAP, P_STACK, P_RANGE };
 typedef struct { size_t off, len; int pol; uint32_t addr; uint32_t tag; } Blob;
 typedef struct {
-    Blob b[96];
+    Blob b[SS_MAX_BLOBS];
     int n;
     size_t rngs_off, rngs_end;        /* the RNGS part */
     int nr;                           /* ranges in it */
@@ -212,7 +221,10 @@ static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v;
 int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
-    if (ps->n >= 96) return -1;
+    if (ps->n >= SS_MAX_BLOBS) {
+        fprintf(stderr, "ss_convert: ERROR: save-state blob table overflow (limit %d)\n", SS_MAX_BLOBS);
+        return -1;
+    }
     ps->b[ps->n++] = (Blob){off, len, pol, addr, tag};
     return 0;
 }
@@ -222,15 +234,22 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
     memset(ps, 0, sizeof *ps);
     size_t o = 0;
 #define NEED(k) do { if (o + (k) > n) { snprintf(why, wl, "damaged state (at %zu)", o); return -1; } } while (0)
+#define ADD_BLOB(off_, len_, pol_, addr_, tag_) \
+    do { \
+        if (add_blob(ps, (off_), (len_), (pol_), (addr_), (tag_)) != 0) { \
+            snprintf(why, wl, "too many save-state blobs (limit %d)", SS_MAX_BLOBS); \
+            return -1; \
+        } \
+    } while (0)
     NEED(4);
     if (rd32(p) != TAG('M', 'A', 'I', 'N')) { snprintf(why, wl, "damaged state"); return -1; }
     o = 4;
     NEED(L->mh_size);
     uint32_t mlen = rd32(p + o + L->mh_len_off), msp = rd32(p + o + L->mh_sp_off);
-    add_blob(ps, o, L->mh_size, P_STACK, 0, TAG('M', 'H', 'D', 'R'));
+    ADD_BLOB(o, L->mh_size, P_STACK, 0, TAG('M', 'H', 'D', 'R'));
     o += L->mh_size;
     NEED(mlen);
-    add_blob(ps, o, mlen, P_STACK, msp, TAG('M', 'S', 'T', 'K'));
+    ADD_BLOB(o, mlen, P_STACK, msp, TAG('M', 'S', 'T', 'K'));
     o += mlen;
     for (;;) {
         if (o == n) break;
@@ -239,14 +258,20 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         if (tag == TAG('R', 'N', 'G', 'S')) {
             ps->rngs_off = o;
             NEED(8);
-            ps->nr = (int)rd32(p + o + 4);
+            uint32_t nr = rd32(p + o + 4);
+            if (nr > SS_MAX_RANGES) {
+                snprintf(why, wl, "too many save-state ranges (%u, limit %d)", nr, SS_MAX_RANGES);
+                fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+                return -1;
+            }
+            ps->nr = (int)nr;
             o += 8;
             for (int i = 0; i < ps->nr; i++) {
                 NEED(4);
                 uint32_t len = rd32(p + o);
                 o += 4;
                 NEED(len);
-                add_blob(ps, o, len, P_RANGE, 0, (uint32_t)i);
+                ADD_BLOB(o, len, P_RANGE, 0, (uint32_t)i);
                 o += len;
             }
             ps->rngs_end = o;
@@ -256,10 +281,10 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
             o += 4;
             NEED(L->th_size);
             uint32_t len = rd32(p + o + L->th_len_off), sp = rd32(p + o + L->th_sp_off);
-            add_blob(ps, o, L->th_size, P_STACK, 0, tag);
+            ADD_BLOB(o, L->th_size, P_STACK, 0, tag);
             o += L->th_size;
             NEED(len);
-            add_blob(ps, o, len, P_STACK, sp, TAG('T', 'S', 'T', 'K'));
+            ADD_BLOB(o, len, P_STACK, sp, TAG('T', 'S', 'T', 'K'));
             o += len;
             continue;
         }
@@ -278,9 +303,10 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         /* VRAM holds pixels; the small structured records may hold return addresses (contexts) */
         int pol = tag == TAG('V', 'R', 'A', 'M') ? P_SKIP
                 : (tag == TAG('M', 'T', 'L', 'S') || tag == TAG('O', 'S', 'K', '1')) ? P_STACK : P_HEAP;
-        add_blob(ps, at, len, pol, 0, tag);
+        ADD_BLOB(at, len, pol, 0, tag);
     }
     if (!ps->body_end) ps->body_end = n;
+#undef ADD_BLOB
 #undef NEED
     return 0;
 }
@@ -298,30 +324,50 @@ static uint32_t self_func_of(uint32_t a, uint32_t *start) {
 }
 
 void ss_convert_write_trailer(SsBuf *b, const SsLayout *lay, const SsRangeInfo *r, int nr) {
-    if (!self_image()) return;   /* no symbols: the state loads in this build only */
+    if (b->err) return;
+    if (nr < 0 || nr > SS_MAX_RANGES) {
+        fprintf(stderr, "ss_convert: ERROR: too many save-state ranges (%d, limit %d)\n", nr, SS_MAX_RANGES);
+        b->err = 1;
+        return;
+    }
+    if (!self_image()) {
+        if (g_self_sec_overflow) b->err = 1;
+        return;   /* no symbols: the state loads in this build only */
+    }
     Lay L = {1, lay->mh_size, lay->mh_len_off, lay->mh_sp_off, lay->th_size, lay->th_len_off, lay->th_sp_off, 4};
     /* the functions on the saved stacks (from the body written so far) */
-    Parse ps;
+    Parse *ps = calloc(1, sizeof *ps);
+    if (!ps) { b->err = 1; return; }
     char why[160];
     uint32_t *fn = NULL;
     size_t nfn = 0, cap = 0, code_bytes = 0;
-    if (parse_body(b->p, b->n, &L, &ps, why, sizeof why) == 0) {
-        for (int i = 0; i < ps.n; i++) {
-            const Blob *bl = &ps.b[i];
-            if (bl->pol != P_STACK) continue;
-            size_t s0 = bl->addr ? (4 - bl->addr % 4) % 4 : 0;
-            for (size_t o = s0; o + 4 <= bl->len; o += 4) {
-                uint32_t v = rd32(b->p + bl->off + o), st, sz = self_func_of(v, &st);
-                if (!sz || v == st) continue;
-                size_t k;
-                for (k = 0; k < nfn && fn[k] != st; k++) {}
-                if (k < nfn) continue;
-                if (nfn == cap) { cap = cap ? cap * 2 : 64; fn = realloc(fn, cap * sizeof *fn); if (!fn) return; }
-                fn[nfn++] = st;
-                code_bytes += 8 + sz;
+    if (parse_body(b->p, b->n, &L, ps, why, sizeof why) != 0) {
+        fprintf(stderr, "ss_convert: ERROR: cannot build conversion trailer: %s\n", why);
+        free(ps);
+        b->err = 1;
+        return;
+    }
+    for (int i = 0; i < ps->n; i++) {
+        const Blob *bl = &ps->b[i];
+        if (bl->pol != P_STACK) continue;
+        size_t s0 = bl->addr ? (4 - bl->addr % 4) % 4 : 0;
+        for (size_t o = s0; o + 4 <= bl->len; o += 4) {
+            uint32_t v = rd32(b->p + bl->off + o), st, sz = self_func_of(v, &st);
+            if (!sz || v == st) continue;
+            size_t k;
+            for (k = 0; k < nfn && fn[k] != st; k++) {}
+            if (k < nfn) continue;
+            if (nfn == cap) {
+                cap = cap ? cap * 2 : 64;
+                uint32_t *t = realloc(fn, cap * sizeof *fn);
+                if (!t) { free(fn); free(ps); b->err = 1; return; }
+                fn = t;
             }
+            fn[nfn++] = st;
+            code_bytes += 8 + sz;
         }
     }
+    free(ps);
     put_sec(b, TAG('X', 'L', 'A', 'Y'), &L, sizeof L);
     /* RNGA: per range u32 addr, u32 size, char name[24] */
     size_t ra_n = (size_t)nr * 32;
@@ -610,7 +656,31 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "prog_cache_invalidate", "prog_cache_free_blobs",
                                                     "prog_cache_close",
                                                     "spec_key_canonicalize", "spec_cache_load",
-                                                    "spec_cache_compact", NULL };
+                                                    "spec_cache_compact",
+                                                    "plat_composite_to", "items_composite", "skip_composite",
+                                                    "plat_apply_vsync", "plat_check_display_vsync",
+                                                    "menu_run", "ne_run",
+                                                    "frame_pace", "pace_to", "pace_restart",
+                                                    "target_filter", "pic_uniform", "icon_disc",
+                                                    "sampler_params", "apply_frag", "apply_frag_ex",
+                                                    "upload_uniforms", "bind_unit", "draw_setup",
+                                                    "render_draw", "render_draw_indexed",
+                                                    "render_draw_bind", "render_draw_done",
+                                                    "render_exec_op", "render_exec_cmds",
+                                                    "render_draw_behind",
+                                                    "surface_alloc", "surface_free", "surface_rescale",
+                                                    "fbo_forget", "fbo_for", "fill_color", "clear_surface",
+                                                    "render_fill", "render_transfer", "render_block_copy",
+                                                    "render_read_surface", "tex_upload", "reset_state",
+                                                    "render_set_scale", "render_set_widescreen",
+                                                    "render_set_target", "render_set_scissor",
+                                                    "render_set_tev", "render_set_tev_stages",
+                                                    "render_set_texconfig", "fog_bind",
+                                                    "dump_read", "dump_draw_after", "render_ss_loaded",
+                                                    "layout_defaults", "layout_load", "layout_save",
+                                                    "menu_label", "menu_activate", "menu_event", "ne_event",
+                                                    "target_init", "plat_place_bottom", "title_composite",
+                                                    "plat_layout_event", "plat_composite", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
@@ -800,7 +870,11 @@ static int old_image(Conv *c, const Parse *ps) {
     const uint8_t *p = ps->syms, *e = p + ps->syms_n;
     if (p + 4 > e) return -1;
     uint32_t nsec = rd32(p); p += 4;
-    if (nsec > 96 || p + nsec * sizeof(Sec) > e) return -1;
+    if (nsec > SS_MAX_SECS) {
+        fprintf(stderr, "ss_convert: ERROR: state has %u ELF sections (limit %d)\n", nsec, SS_MAX_SECS);
+        return -1;
+    }
+    if (p + nsec * sizeof(Sec) > e) return -1;
     memcpy(c->old.sec, p, nsec * sizeof(Sec));
     c->old.nsec = (int)nsec;
     p += nsec * sizeof(Sec);
@@ -858,42 +932,60 @@ static void initial_image(uint8_t *dst, uint32_t addr, uint32_t size) {
 
 int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur, char *why, size_t wl) {
     Lay L = {1, lay->mh_size, lay->mh_len_off, lay->mh_sp_off, lay->th_size, lay->th_len_off, lay->th_sp_off, 4};
-    Parse ps;
-    if (parse_body(st->p, st->n, &L, &ps, why, wl)) return -1;
-    if (!ps.xlay || !ps.rnga || !ps.syms) {
+    Parse *ps = calloc(1, sizeof *ps);
+    if (!ps) { snprintf(why, wl, "out of memory"); return -1; }
+    if (parse_body(st->p, st->n, &L, ps, why, wl)) { free(ps); return -1; }
+    if (!ps->xlay || !ps->rnga || !ps->syms) {
         snprintf(why, wl, "made by another build that did not record its symbols");
+        free(ps);
         return -1;
     }
-    if (ps.xlay_n != sizeof L || memcmp(ps.xlay, &L, sizeof L)) {
+    if (ps->xlay_n != sizeof L || memcmp(ps->xlay, &L, sizeof L)) {
         snprintf(why, wl, "made by another build with a different save-state layout");
+        free(ps);
         return -1;
     }
-    if (!self_image()) { snprintf(why, wl, "this binary has no symbol table"); return -1; }
+    if (!self_image()) {
+        snprintf(why, wl, "%s",
+                 g_self_sec_overflow ? "this binary has too many ELF sections" : "this binary has no symbol table");
+        free(ps);
+        return -1;
+    }
     Conv *c = calloc(1, sizeof *c);
-    if (!c) { snprintf(why, wl, "out of memory"); return -1; }
+    if (!c) { snprintf(why, wl, "out of memory"); free(ps); return -1; }
     c->cur = &g_self;
     const char *lp = getenv("ALBW_SS_CONVERT_LOG");
     if (lp && *lp) c->log = fopen(lp, "w");
     int rc = -1;
-    if (old_image(c, &ps)) { snprintf(why, wl, "damaged state (symbols)"); goto out; }
-    int nold = (int)(ps.rnga_n / 32);
-    c->rnga = ps.rnga;
+    if (old_image(c, ps)) { snprintf(why, wl, "damaged state (symbols)"); goto out; }
+    int nold = (int)(ps->rnga_n / 32);
+    c->rnga = ps->rnga;
     c->nrng = nold;
-    if (nold != ps.nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+    if (nold != ps->nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+    if (nold < 0 || nold > SS_MAX_RANGES) {
+        snprintf(why, wl, "too many save-state ranges (%d, limit %d)", nold, SS_MAX_RANGES);
+        fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+        goto out;
+    }
+    if (ncur < 0 || ncur > SS_MAX_RANGES) {
+        snprintf(why, wl, "too many current save-state ranges (%d, limit %d)", ncur, SS_MAX_RANGES);
+        fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+        goto out;
+    }
 
     for (int i = 0; i < 2; i++) {
         uint8_t *base = NULL;
         uint32_t committed = 0;
         if (albw_mem_ss_region(i, &base, &committed) == 0 && base) {
             uint32_t tag = TAG('M', 'E', 'M', '0' + i);
-            for (int j = 0; j < ps.n; j++)
-                if (ps.b[j].tag == tag && !ps.b[j].addr) ps.b[j].addr = (uint32_t)(uintptr_t)base;
+            for (int j = 0; j < ps->n; j++)
+                if (ps->b[j].tag == tag && !ps->b[j].addr) ps->b[j].addr = (uint32_t)(uintptr_t)base;
         }
     }
 
     /* 1. words in the memory parts */
-    for (int i = 0; i < ps.n; i++) {
-        const Blob *b = &ps.b[i];
+    for (int i = 0; i < ps->n; i++) {
+        const Blob *b = &ps->b[i];
         c->log_tag = b->tag;
         if (b->pol == P_HEAP || b->pol == P_STACK) reloc(c, st->p + b->off, b->len, b->addr, b->pol);
     }
@@ -913,16 +1005,28 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         if (!strcmp(cur[i].name, "static")) initial_image(nb[i], cur[i].addr, cur[i].size);
         total += 4 + cur[i].size;
     }
-    const uint8_t *od[256];
+    const uint8_t *od[SS_MAX_RANGES];
     {
         int j = 0;
-        for (int i = 0; i < ps.n && j < 256; i++)
-            if (ps.b[i].pol == P_RANGE) od[j++] = st->p + ps.b[i].off;
+        for (int i = 0; i < ps->n; i++) {
+            if (ps->b[i].pol != P_RANGE) continue;
+            if (j >= SS_MAX_RANGES) {
+                snprintf(why, wl, "too many save-state ranges (limit %d)", SS_MAX_RANGES);
+                fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+                goto out2;
+            }
+            od[j++] = st->p + ps->b[i].off;
+        }
+        if (j != nold) {
+            snprintf(why, wl, "save-state range count mismatch (%d vs %d)", j, nold);
+            fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+            goto out2;
+        }
     }
     long moved = 0, lost = 0;
     for (int r = 0; r < nold; r++) {
-        uint32_t oa = rd32(ps.rnga + r * 32), on = rd32(ps.rnga + r * 32 + 4);
-        const char *oname = (const char *)ps.rnga + r * 32 + 8;
+        uint32_t oa = rd32(ps->rnga + r * 32), on = rd32(ps->rnga + r * 32 + 4);
+        const char *oname = (const char *)ps->rnga + r * 32 + 8;
         int whole = -1;
         for (int i = 0; i < ncur && whole < 0; i++) {
             if (cur[i].size != on) continue;
@@ -962,7 +1066,7 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         }
     }
     /* 3. the new body: [..RNGS) + new RNGS + [RNGS end..trailer) */
-    size_t head = ps.rngs_off, tail = ps.body_end - ps.rngs_end;
+    size_t head = ps->rngs_off, tail = ps->body_end - ps->rngs_end;
     uint8_t *nbody = malloc(head + total + tail);
     if (!nbody) { snprintf(why, wl, "out of memory"); goto out2; }
     memcpy(nbody, st->p, head);
@@ -975,7 +1079,7 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         memcpy(q, &cur[i].size, 4); q += 4;
         memcpy(q, nb[i], cur[i].size); q += cur[i].size;
     }
-    memcpy(q, st->p + ps.rngs_end, tail);
+    memcpy(q, st->p + ps->rngs_end, tail);
     free(st->p);
     st->p = nbody;
     st->n = st->cap = head + total + tail;
@@ -992,6 +1096,7 @@ out:
     free(c->old.sym);
     free(c->old.hash);
     free(c);
+    free(ps);
     return rc;
 }
 

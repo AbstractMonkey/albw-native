@@ -6,6 +6,11 @@
 #include <string.h>
 #include "runtime.h"
 
+/* Save-state static/runtime range table caps (shared with savestate.c and tools/gen_ssmap.py).
+ * Reserve 8 slots for runtime-registered ranges (mixer.c + snd.c currently use 4). */
+#define SS_MAX_RANGES        256
+#define SS_MAX_STATIC_RANGES (SS_MAX_RANGES - 8)
+
 /* Shared structural parser for Nintendo KCL collision headers (used by ss_convert.c to skip
  * KCL bodies during heap word relocation and by savestate.c to repair legacy corrupted prisms). */
 typedef struct {

@@ -74,6 +74,8 @@ DECOMP_MAP=../albw-decomp-ai/shared/eu_usa_map.json; [[ -f $DECOMP_MAP ]] || DEC
 CODE_BIN=${ALBW_CODE_BIN:-build/rom/eu_code.bin}; [[ -f $CODE_BIN ]] || CODE_BIN=../albw-decomp-ai/rom/eu_code.bin
 
 mkdir -p $B/native
+# link-time tripwire: reject raw 3DS EU addresses in native decomp/initializer C sources
+python3 tools/check_arm_ptrs.py -q
 # round 3 stage 1 builds lack FCONV (float<->int Ghidra copies as bit copies): rebuild the affected
 # objects with it in place, once per decomp build, until the stage-2 rebuild (tools/fconv_interim.py)
 if [[ $ARCH == x86 && "${ALBW_FCONV_INTERIM:-1}" == 1 && ( ! -f $B/fconv_interim.stamp || $B/decomp/report.json -nt $B/fconv_interim.stamp ) ]]; then
@@ -85,6 +87,40 @@ fi
 NATIVE=()
 PLATFORM_SRC="native/platform/platform.c native/platform/drmlease.c native/platform/lease_touch.c third_party/wayland/drm-lease-v1-protocol.c"
 [[ $ARCH == android ]] && PLATFORM_SRC="native/platform/platform.c native/platform/android.c"
+if [[ $ARCH == android ]]; then
+    SDL_CFLAGS=("-I$PWD/build/deps/sdl3-android-armeabi-v7a/include")
+else
+    SDL_CFLAGS=($(PKG_CONFIG_LIBDIR=$PCP pkg-config --cflags sdl3))
+fi
+# True (0) when $o must be (re)compiled: missing object/depfile, source or any -MMD header newer,
+# or tools/link.sh changed for files with custom EXTRA flags.
+need() {
+    local f=$1 o=$2 has_extra=$3 d=${2%.o}.d first=1 line dep noglob=0
+    [[ -f "$o" && -f "$d" && "$o" -nt "$f" ]] || return 0
+    [[ $has_extra == 0 || "$o" -nt tools/link.sh ]] || return 0
+    [[ $- == *f* ]] && noglob=1
+    set -f
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if (( first )); then
+            line=${line#*:}
+            first=0
+        fi
+        line=${line%\\}
+        for dep in $line; do
+            [[ "$dep" == "\\" ]] && continue
+            if [[ ! -e "$dep" || "$dep" -nt "$o" ]]; then
+                (( noglob )) || set +f
+                return 0
+            fi
+        done
+    done < "$d"
+    (( noglob )) || set +f
+    return 1
+}
+JOBS=${ALBW_JOBS:-$(nproc 2>/dev/null || echo 4)}
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=4
+RUNNING=0
+COMPILE_FAIL=0
 # native/assets/{romfs,yaz0,sarc,bch,texture}.c: the ROM readers runtime/neighbour_terrain.c uses (zoom-out
 # neighbour terrain, native/NEIGHBOUR_TERRAIN.md); host side, left out of save states (tools/gen_ssmap.py)
 for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c native/audio/output.c native/assets/romfs.c native/assets/yaz0.c native/assets/sarc.c native/assets/bch.c native/assets/texture.c $(ls native/render/*.c native/sdk/*.c native/game/*.c native/robust/*.c native/gameplay/*.c native/compilefix/*.c native/framework/*.c native/core/*.c native/route/*.c 2>/dev/null) $(git ls-files native/hot | grep -E "^native/hot/[^/]+\.c$"); do
@@ -100,29 +136,38 @@ for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c
     if [[ "${ALBW_REAL_SND:-1}" == 0 && ( "$f" == native/sdk/snd.c || "$f" == native/audio/* ) ]]; then continue; fi
     if [[ "$f" == native/sdk/snd_silent.c ]]; then
         [[ "${ALBW_REAL_SND:-1}" != 0 ]] && EXTRA+=(-DALBW_REAL_SND)
-        rm -f "$o"
-    fi
-    stale=0
-    [[ -f "$o" && "$o" -nt "$f" && ( ${#EXTRA[@]} == 0 || "$o" -nt tools/link.sh ) ]] || stale=1
-    # platform.c #includes layout.c, input.c, menu.c (+ menu_font.h): rebuild when any changed
-    if [[ "$f" == native/platform/platform.c && $stale == 0 ]]; then
-        for inc in native/platform/{layout,input,menu,selector,debugtools,vpad}.c native/platform/{platform,menu_font,layout,gl,selector_img,drmlease,debug_enemies}.h native/render/{render,prog_cache}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
-    fi
-    if [[ "$f" == native/render/render.c && $stale == 0 ]]; then
-        for inc in native/render/{render,spec_key,prog_cache,fraglight,prim,effects,font,texdecode}.h native/platform/{platform,gl,layout}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
-    fi
-    if [[ ( "$f" == native/render/spec_key.c || "$f" == native/render/prog_cache.c ) && $stale == 0 ]]; then
-        [[ "${f%.c}.h" -nt "$o" ]] && stale=1
-    fi
-    if [[ ( "$f" == native/runtime/savestate.c || "$f" == native/runtime/ss_convert.c ) && $stale == 0 ]]; then
-        for inc in native/runtime/{runtime,savestate,ss_convert}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
+        rm -f "$o" "${o%.o}.d"
     fi
     # the leased panel (drmlease.c): Wayland's client headers and the drm-lease protocol, vendored
     [[ "$f" == native/platform/drmlease.c || "$f" == third_party/wayland/* ]] && EXTRA=(-Ithird_party/wayland)
-    [[ $stale == 0 ]] || clang "${CFLAGS[@]}" -Inative/include "${EXTRA[@]}" \
-        $(PKG_CONFIG_LIBDIR=$PCP pkg-config --cflags sdl3) -c "$f" -o "$o"
+    # -MMD -MF tracks all local #includes (including platform.c's included .c/.h and shared render/platform headers)
+    if need "$f" "$o" "${#EXTRA[@]}"; then
+        if (( JOBS <= 1 )); then
+            clang "${CFLAGS[@]}" -Inative/include "${EXTRA[@]}" "${SDL_CFLAGS[@]}" \
+                -MMD -MF "${o%.o}.d" -MT "$o" -c "$f" -o "$o" || { rm -f "$o" "${o%.o}.d"; exit 1; }
+        else
+            while (( RUNNING >= JOBS )); do
+                wait -n || COMPILE_FAIL=1
+                RUNNING=$((RUNNING - 1))
+            done
+            if (( COMPILE_FAIL != 0 )); then break; fi
+            (
+                clang "${CFLAGS[@]}" -Inative/include "${EXTRA[@]}" "${SDL_CFLAGS[@]}" \
+                    -MMD -MF "${o%.o}.d" -MT "$o" -c "$f" -o "$o" || { rm -f "$o" "${o%.o}.d"; exit 1; }
+            ) &
+            RUNNING=$((RUNNING + 1))
+        fi
+    fi
     NATIVE+=("$o")
 done
+while (( RUNNING > 0 )); do
+    wait -n || COMPILE_FAIL=1
+    RUNNING=$((RUNNING - 1))
+done
+if (( COMPILE_FAIL != 0 )); then
+    echo "link: native C compilation failed" >&2
+    exit 1
+fi
 # data symbols the native code uses get defined by the data generator too
 llvm-nm -u --format=just-symbols "${NATIVE[@]}" | sort -u > $B/native_syms.txt
 # game globals that a decomp object defines itself (C++ inline/static-init variables, weak 'V'):
@@ -259,7 +304,31 @@ fi
 # float; tools/armpatch.py): nothing moves, so save states of the previous build keep loading
 if [[ $ARCH == android ]]; then python3 tools/armpatch.py $OUT || exit 1; fi
 # functions that run on into the next one (uninitialised Ghidra register stand-ins, BOOT_LOG 137)
-python3 tools/fallthrough_bin.py $OUT || echo "link: WARNING: functions without a return (above)"
+# Warning-only by default; set ALBW_STRICT_FALLTHROUGH=1 to make failures fatal.
+if ! python3 tools/fallthrough_bin.py "$OUT"; then
+    if [[ "${ALBW_STRICT_FALLTHROUGH:-0}" == 1 ]]; then
+        echo "link: ERROR: functions without a return (above)" >&2
+        exit 1
+    fi
+    echo "link: WARNING: functions without a return (above)" >&2
+fi
 # save states: the static ranges that hold game state (native/runtime/savestate.c, tools/gen_ssmap.py)
-python3 tools/gen_ssmap.py $OUT.map $OUT > $OUT.ssmap || echo "link: gen_ssmap failed (save states unavailable)"
+# Fatal by default; sanitizer debug builds warn unless ALBW_NO_STRICT_SSMAP=0, or set ALBW_NO_STRICT_SSMAP=1.
+DEFAULT_SSMAP_STRICT=1
+[[ "${ALBW_SANITIZE:-0}" == 1 ]] && DEFAULT_SSMAP_STRICT=0
+if [[ -n "${ALBW_NO_STRICT_SSMAP:-}" ]]; then
+    [[ "$ALBW_NO_STRICT_SSMAP" == 1 ]] && SSMAP_STRICT=0 || SSMAP_STRICT=1
+else
+    SSMAP_STRICT=$DEFAULT_SSMAP_STRICT
+fi
+if python3 tools/gen_ssmap.py "$OUT.map" "$OUT" > "$OUT.ssmap.tmp"; then
+    mv -f "$OUT.ssmap.tmp" "$OUT.ssmap"
+else
+    rm -f "$OUT.ssmap" "$OUT.ssmap.tmp"
+    if [[ "$SSMAP_STRICT" == 1 ]]; then
+        echo "link: ERROR: gen_ssmap failed (save states unavailable); set ALBW_NO_STRICT_SSMAP=1 to bypass" >&2
+        exit 1
+    fi
+    echo "link: WARNING: gen_ssmap failed (save states unavailable)" >&2
+fi
 echo "linked $OUT ($(du -h $OUT | cut -f1))"
