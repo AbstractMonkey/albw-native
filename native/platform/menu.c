@@ -86,7 +86,7 @@ static const int menu_video_items[] = {
     MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
     MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
 #endif
-    MI_WINDOWS, MI_FULLSCREEN, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_VSYNC, MI_SHADERS, MI_EDIT, MI_STYLE};
+    MI_WINDOWS, MI_FULLSCREEN, MI_RES, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_VSYNC, MI_SHADERS, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};

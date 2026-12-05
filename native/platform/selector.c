@@ -242,17 +242,38 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
             }
             (void)ws[2];
         }
+        /* the gap between the bell button and the Gear tab (3DS x 57..60, dark in both rows below) against the
+           wood of the tab at x 75 (row 238 is below the tab labels). Without the bell the Gear tab covers it. The
+           layout, not a texture: texture packs draw the bell in other colours (GitHub #43 / #55, HD pack: bell
+           about (181, 112, 9), as orange as the wood), so its icon's yellow alone missed it */
+        int gap_min[2] = {255, 255}, wood_ref = 0;
+        {
+            static uint8_t row[64 * 4];
+            int x0 = 57 * w / 320, bw = 61 * w / 320 - x0;
+            if (bw < 1) bw = 1;
+            if (bw > 64) bw = 64;
+            for (int r = 0; r < 2; r++) {
+                glReadPixels(x0, h - 1 - (r ? 238 : 216) * h / 240, bw, 1, GL_RGBA, GL_UNSIGNED_BYTE, row);
+                for (int i = 0; i < bw; i++)
+                    if (row[i * 4] < gap_min[r]) gap_min[r] = row[i * 4];
+            }
+            uint8_t wd[4] = {0};
+            glReadPixels(75 * w / 320, h - 1 - 238 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, wd);
+            wood_ref = wd[0];
+        }
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
         int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
         int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
         int map_page = world_map || dungeon;                        /* both have the bell button once Link has it */
-        /* the world map's bell button: its icon at full brightness means it is there. It is taken to be gone
-           only when the wood of a Gear tab stays in its place for half a second; anything else (the buttons
-           fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves the map
-           with the layout it had */
+        /* the bell button: its yellow icon (original textures) or the gap left of the Gear tab means it is there.
+           It is taken to be gone only when the Gear tab's wood runs unbroken over that spot for half a second;
+           anything else (the buttons fading in as the page opens, the warp menu's Cancel bar passing) leaves the
+           map with the layout it had */
         static int bell, wood_frames;
-        if (map_page && c[0] > 230 && c[1] > 190 && c[2] < 60) bell = 1, wood_frames = 0;
-        else if (!map_page || !(c[0] > 150 && c[2] > 25)) wood_frames = 0;
+        int lit = wood_ref > 130;                                   /* the tabs at full brightness */
+        int gap = lit && gap_min[0] * 10 < wood_ref * 6 && gap_min[1] * 10 < wood_ref * 6;
+        if (map_page && ((c[0] > 230 && c[1] > 190 && c[2] < 60) || gap)) bell = 1, wood_frames = 0;
+        else if (!map_page || !lit) wood_frames = 0;
         else if (++wood_frames >= 30) bell = 0;
         int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                  : rim >= 2 ? SEL_PAGE_ITEMS
