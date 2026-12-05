@@ -3,7 +3,7 @@
  * gl_load / gl_program / gl_enable_debug are the same as in native/platform/platform.c, which the
  * Qt build does not link. */
 #include "fe_gl.h"
-#include "../../platform/gl.h"
+#include "../../platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +16,9 @@
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
+static void (*p_glDetachShader)(GLuint, GLuint);
+static void (*p_glDeleteProgram)(GLuint);
+
 int gl_load(void *(*get_proc)(const char *)) {
     int missing = 0;
 #define GL_LOAD(ret, name, args) \
@@ -23,6 +26,8 @@ int gl_load(void *(*get_proc)(const char *)) {
     if (!name) { fprintf(stderr, "GL: missing %s\n", #name); missing++; }
     GL_FUNCS(GL_LOAD)
 #undef GL_LOAD
+    p_glDetachShader = (void (*)(GLuint, GLuint))get_proc("glDetachShader");
+    p_glDeleteProgram = (void (*)(GLuint))get_proc("glDeleteProgram");
     return missing;
 }
 
@@ -46,36 +51,89 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
     fprintf(stderr, "GL: debug output enabled\n");
 }
 
-static GLuint shader(GLenum type, const char *src) {
+GLuint gl_shader_start(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
+    if (!s) return 0;
     glShaderSource(s, 1, &src, NULL);
     glCompileShader(s);
-    GLint ok;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[1024];
-        glGetShaderInfoLog(s, sizeof log, NULL, log);
-        fprintf(stderr, "shader compile failed:\n%s\n", log);
-        abort();
-    }
     return s;
 }
 
-GLuint gl_program(const char *vs, const char *fs) {
-    GLuint p = glCreateProgram(), v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs);
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glLinkProgram(p);
-    GLint ok;
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+void gl_shader_finish(GLuint shader, const char *src) {
+    (void)src;
+    GLint ok = 0;
+    if (shader) glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
         char log[1024];
-        glGetProgramInfoLog(p, sizeof log, NULL, log);
-        fprintf(stderr, "program link failed:\n%s\n", log);
+        log[0] = '\0';
+        if (shader) glGetShaderInfoLog(shader, sizeof log, NULL, log);
+        fprintf(stderr, "shader compile failed:\n%s\n", log);
         abort();
     }
+}
+
+GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable) {
+    (void)binary_retrievable;
+    GLuint p = glCreateProgram();
+    if (!p) return 0;
+    if (vs_obj) glAttachShader(p, vs_obj);
+    if (fs_obj) glAttachShader(p, fs_obj);
+    glLinkProgram(p);
+    return p;
+}
+
+int gl_program_finish(GLuint prog, GLuint vs_obj, GLuint fs_obj, int abort_on_fail) {
+    GLint ok = 0;
+    if (prog) glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        log[0] = '\0';
+        if (prog) glGetProgramInfoLog(prog, sizeof log, NULL, log);
+        fprintf(stderr, "program link failed:\n%s\n", log);
+        if (abort_on_fail) abort();
+    }
+    if (prog && vs_obj && p_glDetachShader) p_glDetachShader(prog, vs_obj);
+    if (fs_obj) {
+        if (prog && p_glDetachShader) p_glDetachShader(prog, fs_obj);
+        glDeleteShader(fs_obj);
+    }
+    if (!ok && prog && p_glDeleteProgram) p_glDeleteProgram(prog);
+    return ok != 0;
+}
+
+void gl_delete_program(GLuint prog) {
+    if (prog && p_glDeleteProgram) p_glDeleteProgram(prog);
+}
+
+int gl_has_parallel_compile(void) { return 0; }
+int gl_program_poll_ready(GLuint prog) { (void)prog; return 1; }
+int gl_program_binary_supported(void) { return 0; }
+
+int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *fmt, void *bin) {
+    (void)prog;
+    (void)buf_size;
+    (void)bin;
+    if (len) *len = 0;
+    if (fmt) *fmt = 0;
+    return 0;
+}
+
+int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len) {
+    (void)prog;
+    (void)fmt;
+    (void)bin;
+    (void)len;
+    return 0;
+}
+
+GLuint gl_program(const char *vs, const char *fs) {
+    GLuint v = gl_shader_start(GL_VERTEX_SHADER, vs);
+    GLuint f = gl_shader_start(GL_FRAGMENT_SHADER, fs);
+    gl_shader_finish(v, vs);
+    gl_shader_finish(f, fs);
+    GLuint p = gl_program_start(v, f, 0);
+    gl_program_finish(p, v, f, 1);
     glDeleteShader(v);
-    glDeleteShader(f);
     return p;
 }
 

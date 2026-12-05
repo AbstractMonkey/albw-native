@@ -34,6 +34,8 @@
 #include "fraglight.h"
 #include "effects.h"
 #include "prim.h"
+#include "prog_cache.h"
+#include "spec_key.h"
 #include "texdecode.h"
 #include "texpack.h"
 
@@ -445,14 +447,31 @@ static const char *VS_SRC[RPROG_COUNT] = { /* RPROG_H3D_DEFAULT: extension GLSL 
 
 /* ================================================================== GL setup */
 
+void h3d_init(void) __attribute__((weak));   /* render/h3d.c: eager registration before startup prewarm */
+
+static int g_fs_debug = -1;
+static int fs_debug_mode(void) {
+    if (g_fs_debug < 0) {
+        const char *e = getenv("ALBW_FS_DEBUG");
+        g_fs_debug = e ? atoi(e) : 0;
+    }
+    return g_fs_debug;
+}
+
+static int g_desktop_fl_on_only = -1;
+static int spec_desktop_fl_on_only(void) {
+    if (g_desktop_fl_on_only < 0)
+        g_desktop_fl_on_only = (!g_gl_es && !getenv("ALBW_SPEC_FULL_FL")) ? 1 : 0;
+    return g_desktop_fl_on_only;
+}
+
 /* fragment program source (FL: with the fragment-lighting GLSL; spec: constants of a specialised
  * program, spec_program, or NULL) */
 static char *fs_source(bool fl, const char *spec) {
     size_t n = strlen(FS_HEAD) + strlen(FS_TEV) + strlen(RENDER_FS_FRAGLIGHT) + (spec ? strlen(spec) : 0) + 64;
     char *s = xrealloc(NULL, n);
-    { static int dbg = -1; if (dbg < 0) { const char *e = getenv("ALBW_FS_DEBUG"); dbg = e ? atoi(e) : 0; }
-      snprintf(s, n, "#version 330 core\n#define FL %d\n#define DBGOUT %d\n%s%s%s%s", fl ? 1 : 0, dbg, spec ? spec : "", FS_HEAD,
-               fl ? RENDER_FS_FRAGLIGHT : "", FS_TEV); }
+    snprintf(s, n, "#version 330 core\n#define FL %d\n#define DBGOUT %d\n%s%s%s%s", fl ? 1 : 0, fs_debug_mode(),
+             spec ? spec : "", FS_HEAD, fl ? RENDER_FS_FRAGLIGHT : "", FS_TEV);
     return s;
 }
 
@@ -473,11 +492,8 @@ static UniShadow *ush_of(const Program *p) {
     return &g_ush[i];
 }
 
-static void program_init(Program *p, const char *vs, bool fl, const char *spec) {
-    /* gl_program aborts with the log on a compile error: these sources are fixed */
-    char *fs = fs_source(fl, spec);
-    p->prog = gl_program(vs, fs);
-    free(fs);
+static void program_init_locs(Program *p, GLuint prog, bool fl) {
+    p->prog = prog;
     p->fl = fl;
     GLuint g = p->prog;
     glUseProgram(g);
@@ -501,20 +517,229 @@ static void program_init(Program *p, const char *vs, bool fl, const char *spec) 
     static const char *tn[3] = {"tex0", "tex1", "tex2"};
     for (int i = 0; i < 3; i++) {
         p->tex[i] = glGetUniformLocation(g, tn[i]);
-        glUniform1i(p->tex[i], i);
+        if (p->tex[i] >= 0) glUniform1i(p->tex[i], i);
     }
     p->texcube = glGetUniformLocation(g, "texcube0");
-    glUniform1i(p->texcube, 3);
+    if (p->texcube >= 0) glUniform1i(p->texcube, 3);
     if (fl) {
         fraglight_locations(g, &p->fll);
-        glUniform1i(p->fll.lut, FL_LUT_UNIT);
+        if (p->fll.lut >= 0) glUniform1i(p->fll.lut, FL_LUT_UNIT);
     }
 }
 
-static void program_build(int id) { program_init(&R.progs[id], VS_SRC[id], false, NULL); }
-
 unsigned long render_variant_builds;   /* h3d program variants compiled so far (frame-time debug) */
 static char *g_variant_vs[RENDER_PROG_VARIANTS];   /* their vertex sources */
+static GLuint g_base_vs_obj[RPROG_COUNT + RENDER_PROG_VARIANTS];   /* reusable compiled VS objects per base_id */
+
+/* Persistent compiled GL program binary cache (programs.bin, sibling of programs.cache) */
+static ProgCache *g_prog_cache;
+static char g_prog_bin_path[1100];
+static uint64_t g_prog_env_hash;
+static uint8_t *g_bin_scratch;
+static size_t g_bin_scratch_cap;
+
+_Static_assert(1 + sizeof(SpecKey) == 265, "spec binary cache key must be 265 bytes");
+
+static void prog_bin_key_base(uint8_t out[5], int32_t base_id) {
+    uint32_t u = (uint32_t)base_id;
+    out[0] = 0;
+    out[1] = (uint8_t)(u & 0xFFu);
+    out[2] = (uint8_t)((u >> 8) & 0xFFu);
+    out[3] = (uint8_t)((u >> 16) & 0xFFu);
+    out[4] = (uint8_t)((u >> 24) & 0xFFu);
+}
+
+static void prog_bin_key_spec(uint8_t out[1 + sizeof(SpecKey)], const SpecKey *k) {
+    out[0] = 1;
+    memcpy(out + 1, k, sizeof *k);
+}
+
+static uint64_t hash_mix(uint64_t acc, const void *data, size_t len) {
+    uint64_t pair[2] = {acc, prog_cache_fnv1a(data, len)};
+    return prog_cache_fnv1a(pair, sizeof pair);
+}
+
+static uint64_t hash_mix_str(uint64_t acc, const char *s) {
+    if (!s) s = "";
+    return hash_mix(acc, s, strlen(s) + 1);
+}
+
+static uint64_t compute_prog_env_hash(void) {
+    uint64_t h = 0xCBF29CE484222325ULL;
+    h = hash_mix_str(h, FS_HEAD);
+    h = hash_mix_str(h, FS_TEV);
+    h = hash_mix_str(h, RENDER_FS_FRAGLIGHT);
+    for (int i = 0; i < RPROG_COUNT; i++) h = hash_mix_str(h, VS_SRC[i]);
+    if (R.ext.h3d_vs_body) h = hash_mix_str(h, R.ext.h3d_vs_body);
+    else h = hash_mix_str(h, "<no-h3d-vs>");
+    if (R.ext.h3d_defines) {
+        char def[512];
+        for (int p = 0; p < 4; p++)
+            for (int l = 0; l < 3; l++)
+                for (int s = 0; s < 5; s++) {
+                    int v = s | (l << 3) | (p << 5);
+                    if (v >= RENDER_PROG_VARIANTS) continue;
+                    int32_t vi = (int32_t)v;
+                    h = hash_mix(h, &vi, sizeof vi);
+                    def[0] = '\0';
+                    R.ext.h3d_defines(v, def, sizeof def);
+                    h = hash_mix_str(h, def);
+                }
+    } else {
+        h = hash_mix_str(h, "<no-h3d-def>");
+    }
+    int32_t cfg[5] = {
+        (int32_t)spec_desktop_fl_on_only(),
+        (int32_t)(g_gl_es ? 1 : 0),
+        (int32_t)fs_debug_mode(),
+        (int32_t)RPROG_COUNT,
+        (int32_t)RENDER_PROG_VARIANTS,
+    };
+    h = hash_mix(h, cfg, sizeof cfg);
+    const char *vendor = (const char *)glGetString(GL_VENDOR);
+    const char *renderer = (const char *)glGetString(GL_RENDERER);
+    const char *version = (const char *)glGetString(GL_VERSION);
+    return prog_cache_env_hash(vendor, renderer, version, h);
+}
+
+static GLuint prog_cache_try_load(const void *key, uint32_t key_len, int *out_attempted) {
+    if (out_attempted) *out_attempted = 0;
+    if (!g_prog_cache || !gl_program_binary_supported()) return 0;
+    uint32_t fmt = 0, blen = 0;
+    const uint8_t *blob = prog_cache_find(g_prog_cache, key, key_len, &fmt, &blen);
+    if (!blob || blen == 0) return 0;
+    if (out_attempted) *out_attempted = 1;
+    GLuint p = glCreateProgram();
+    if (!p) return 0;
+    if (!gl_load_program_binary(p, (GLenum)fmt, blob, (GLsizei)blen)) {
+        gl_delete_program(p);
+        return 0;
+    }
+    return p;
+}
+
+static void prog_cache_save_program(GLuint prog, const void *key, uint32_t key_len) {
+    if (!g_prog_cache || !prog || !gl_program_binary_supported()) return;
+    if (!g_bin_scratch_cap) {
+        g_bin_scratch_cap = 256u * 1024u;
+        g_bin_scratch = xrealloc(NULL, g_bin_scratch_cap);
+    }
+    GLsizei len = 0;
+    GLenum fmt = 0;
+    if (!gl_get_program_binary(prog, (GLsizei)g_bin_scratch_cap, &len, &fmt, g_bin_scratch)) {
+        if (len <= 0 || (uint32_t)len > PROG_CACHE_MAX_BIN_LEN) return;
+        if ((size_t)len > g_bin_scratch_cap) {
+            size_t nc = g_bin_scratch_cap;
+            while (nc < (size_t)len) nc *= 2;
+            g_bin_scratch = xrealloc(g_bin_scratch, nc);
+            g_bin_scratch_cap = nc;
+        }
+        if (!gl_get_program_binary(prog, (GLsizei)g_bin_scratch_cap, &len, &fmt, g_bin_scratch)) return;
+    }
+    if (len > 0) prog_cache_add(g_prog_cache, key, key_len, (uint32_t)fmt, g_bin_scratch, (uint32_t)len);
+}
+
+static void prog_cache_maybe_reset(int *bin_hits, int *bin_fails) {
+    if (!g_prog_cache || !bin_hits || !bin_fails) return;
+    if (*bin_hits != 0 || *bin_fails < 8) return;
+    rlog("program binary cache rejected by driver (%d fails, 0 hits): resetting %s", *bin_fails, g_prog_bin_path);
+    prog_cache_close(g_prog_cache);
+    g_prog_cache = NULL;
+    (void)remove(g_prog_bin_path);
+    g_prog_cache = prog_cache_open(g_prog_bin_path, g_prog_env_hash, 0, NULL);
+    *bin_fails = 0;
+    if (!g_prog_cache) return;
+    uint8_t bkey[5];
+    for (int i = 0; i < RPROG_COUNT; i++) {
+        if (!R.progs[i].prog) continue;
+        prog_bin_key_base(bkey, i);
+        prog_cache_save_program(R.progs[i].prog, bkey, sizeof bkey);
+    }
+    for (int v = 0; v < RENDER_PROG_VARIANTS; v++) {
+        if (!R.variants[v].prog) continue;
+        prog_bin_key_base(bkey, RPROG_COUNT + v);
+        prog_cache_save_program(R.variants[v].prog, bkey, sizeof bkey);
+    }
+}
+
+static const char *variant_vs_src(int v) {
+    if (v < 0 || v >= RENDER_PROG_VARIANTS) return NULL;
+    if (!g_variant_vs[v]) {
+        if (!R.ext.h3d_vs_body || !R.ext.h3d_defines) return NULL;
+        char def[512];
+        R.ext.h3d_defines(v, def, sizeof def);
+        size_t n = strlen(def) + strlen(R.ext.h3d_vs_body) + 32;
+        char *src = xrealloc(NULL, n);
+        snprintf(src, n, "#version 330 core\n%s\n%s", def, R.ext.h3d_vs_body);
+        g_variant_vs[v] = src;
+    }
+    return g_variant_vs[v];
+}
+
+static const char *base_vs_by_id(int base_id) {
+    if (base_id >= 0 && base_id < RPROG_COUNT) return VS_SRC[base_id];
+    if (base_id >= RPROG_COUNT && base_id < RPROG_COUNT + RENDER_PROG_VARIANTS)
+        return variant_vs_src(base_id - RPROG_COUNT);
+    return NULL;
+}
+
+static GLuint base_vs_obj(int base_id) {
+    if (base_id < 0 || base_id >= RPROG_COUNT + RENDER_PROG_VARIANTS) return 0;
+    if (g_base_vs_obj[base_id]) return g_base_vs_obj[base_id];
+    const char *vs = base_vs_by_id(base_id);
+    if (!vs) return 0;
+    GLuint s = gl_shader_start(GL_VERTEX_SHADER, vs);
+    gl_shader_finish(s, vs);
+    g_base_vs_obj[base_id] = s;
+    return s;
+}
+
+static void program_build(int id, int *bin_hits, int *bin_fails) {
+    uint8_t bkey[5];
+    prog_bin_key_base(bkey, id);
+    int attempted = 0;
+    GLuint prog = prog_cache_try_load(bkey, sizeof bkey, &attempted);
+    if (prog) {
+        program_init_locs(&R.progs[id], prog, false);
+        if (bin_hits) (*bin_hits)++;
+        return;
+    }
+    if (attempted && bin_fails) (*bin_fails)++;
+    GLuint vs_obj = base_vs_obj(id);
+    char *fs_src = fs_source(false, NULL);
+    GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+    gl_shader_finish(fs_obj, fs_src);
+    free(fs_src);
+    prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+    gl_program_finish(prog, vs_obj, fs_obj, 1);
+    program_init_locs(&R.progs[id], prog, false);
+    prog_cache_save_program(prog, bkey, sizeof bkey);
+}
+
+/* Async in-flight H3D base variant compile (1 at a time in variant_prewarm_step) */
+static int g_var_pend_v = -1;
+static GLuint g_var_pend_prog;
+static GLuint g_var_pend_fs;
+
+static void variant_finalize_pending(void) {
+    int v = g_var_pend_v;
+    GLuint prog = g_var_pend_prog;
+    GLuint fs_obj = g_var_pend_fs;
+    g_var_pend_v = -1;
+    g_var_pend_prog = 0;
+    g_var_pend_fs = 0;
+    if (v < 0 || v >= RENDER_PROG_VARIANTS || !prog) return;
+    GLuint vs_obj = base_vs_obj(RPROG_COUNT + v);
+    gl_shader_finish(fs_obj, NULL);
+    gl_program_finish(prog, vs_obj, fs_obj, 1);
+    program_init_locs(&R.variants[v], prog, true);
+    uint8_t bkey[5];
+    prog_bin_key_base(bkey, RPROG_COUNT + v);
+    prog_cache_save_program(prog, bkey, sizeof bkey);
+    render_variant_builds++;
+    if (g_trace) rlog("built h3d program variant %d (async)", v);
+}
+
 static Program *build_variant(int v);
 /* the program for the current prog id / variant (extension variants compiled on first use) */
 static void use_program(GLuint prog) {
@@ -530,18 +755,78 @@ static Program *cur_program(void) {
 /* compile h3d program variant v if not done yet (first use, or the per-frame pre-build) */
 static Program *build_variant(int v) {
     Program *p = &R.variants[v];
-    if (!p->prog) {
-        char def[512];
-        R.ext.h3d_defines(v, def, sizeof def);
-        size_t n = strlen(def) + strlen(R.ext.h3d_vs_body) + 32;
-        char *src = xrealloc(NULL, n);
-        snprintf(src, n, "#version 330 core\n%s\n%s", def, R.ext.h3d_vs_body);
-        program_init(p, src, true, NULL); /* the DefaultShader GLSL outputs v_tangent */
-        render_variant_builds++;
-        g_variant_vs[v] = src;   /* kept: specialised programs link it again (spec_program) */
-        if (g_trace) rlog("built h3d program variant %d", v);
+    if (p->prog) return p;
+    if (g_var_pend_v == v && g_var_pend_prog) {
+        variant_finalize_pending();
+        return p;
     }
+    uint8_t bkey[5];
+    prog_bin_key_base(bkey, RPROG_COUNT + v);
+    GLuint prog = prog_cache_try_load(bkey, sizeof bkey, NULL);
+    if (prog) {
+        program_init_locs(p, prog, true);
+        render_variant_builds++;
+        if (g_trace) rlog("loaded h3d program variant %d from binary cache", v);
+        return p;
+    }
+    GLuint vs_obj = base_vs_obj(RPROG_COUNT + v);
+    char *fs_src = fs_source(true, NULL);
+    GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+    gl_shader_finish(fs_obj, fs_src);
+    free(fs_src);
+    prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+    gl_program_finish(prog, vs_obj, fs_obj, 1);
+    program_init_locs(p, prog, true);
+    prog_cache_save_program(prog, bkey, sizeof bkey);
+    render_variant_builds++;
+    if (g_trace) rlog("built h3d program variant %d", v);
     return p;
+}
+
+static __attribute__((noinline)) void variant_prewarm_step(void) {
+    static int off = -1, next;
+    if (off < 0) off = getenv("ALBW_NO_PREWARM") != NULL;
+    if (off || !R.ext.h3d_vs_body || !R.ext.h3d_defines) return;
+
+    if (g_var_pend_v >= 0 && g_var_pend_prog) {
+        if (!gl_program_poll_ready(g_var_pend_prog)) return;
+        variant_finalize_pending();
+        glUseProgram(0);
+        g_glprog_bound = 0;
+    }
+
+    while (next < 5 * 3 * 4) {
+        int skin = next % 5, light = (next / 5) % 3, prog_idx = next / 15;
+        next++;
+        int v = skin | light << 3 | prog_idx << 5;
+        if (v >= RENDER_PROG_VARIANTS || R.variants[v].prog) continue;
+        if (gl_has_parallel_compile()) {
+            uint8_t bkey[5];
+            prog_bin_key_base(bkey, RPROG_COUNT + v);
+            GLuint bin_prog = prog_cache_try_load(bkey, sizeof bkey, NULL);
+            if (bin_prog) {
+                program_init_locs(&R.variants[v], bin_prog, true);
+                render_variant_builds++;
+                glUseProgram(0);
+                g_glprog_bound = 0;
+                break;
+            }
+            GLuint vs_obj = base_vs_obj(RPROG_COUNT + v);
+            char *fs_src = fs_source(true, NULL);
+            GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+            free(fs_src);
+            GLuint prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+            g_var_pend_v = v;
+            g_var_pend_prog = prog;
+            g_var_pend_fs = fs_obj;
+            break;
+        } else {
+            build_variant(v);
+            glUseProgram(0);
+            g_glprog_bound = 0;
+            break;
+        }
+    }
 }
 
 /* ---------------------------------------------------------------- specialised fragment programs
@@ -551,20 +836,24 @@ static Program *build_variant(int v) {
  * 4% with a fragment program that only samples texture 0. A specialised program has the stage
  * set-up (sources, operands, combiners, scales, buffer updates) and the texture configuration as
  * constants, so the compiler unrolls the stages and drops the branches (as Citra / Azahar generate
- * a program per combiner set-up). In programs with fragment lighting, the light count, the LUTs in
- * use, the mode bits and the LUT inputs are constants too (about a third of the GPU time left at 4x
- * on the Thor). Colours, lights, the alpha test, fog and the vertex side stay uniforms.
- * One per base program and set-up, compiled on first use; ALBW_NO_SPEC=1 keeps the common one. */
+ * a program per combiner set-up). On desktop GL (unless ALBW_SPEC_FULL_FL=1), active fragment
+ * lighting collapses into one FL_ON variant per TEV set-up with fl_cfg/fl_in kept as uniforms,
+ * cutting shader permutations dramatically; on GL ES (or ALBW_SPEC_FULL_FL=1) fl_cfg/fl_in are
+ * baked as constants too. Colours, lights, the alpha test, fog and the vertex side stay uniforms.
+ * ALBW_NO_SPEC=1 keeps the common ubershader. */
 struct SpecProg {
     Program p;      /* first: a Program * of a specialised program points at its SpecProg */
     UniShadow sh;
     const Program *base;
-    GLint src[24], cmb[24], buf[2], tc[3];
-    GLint fl[12];   /* fragment lighting (programs with it): fraglight_config's cfg[4], in[8] */
+    SpecKey key;
+    GLuint pending_prog;
+    GLuint pending_fs;
     SpecProg *next;
 };
-#define SPEC_BUCKETS 256
+#define SPEC_BUCKETS 2048
 static SpecProg *g_spec[SPEC_BUCKETS];
+static SpecProg **g_spec_pending;
+static size_t g_spec_npending, g_spec_cappending;
 unsigned long render_spec_builds;   /* compiled so far (frame-time debug) */
 
 static UniShadow *spec_shadow(const Program *p) {
@@ -573,7 +862,7 @@ static UniShadow *spec_shadow(const Program *p) {
 }
 
 /* the stage set-up as the common program's uniforms carry it (upload_uniforms) */
-static void spec_state(GLint src[24], GLint cmb[24], GLint buf[2], GLint tc[3]) {
+static void spec_state(int32_t src[24], int32_t cmb[24], int32_t buf[2], int32_t tc[3]) {
     for (int i = 0; i < 6; i++) {
         const RTevStage *t = &R.tev.stage[i];
         src[i * 4 + 0] = t->src_rgb[0] | t->src_rgb[1] << 4 | t->src_rgb[2] << 8;
@@ -592,91 +881,222 @@ static void spec_state(GLint src[24], GLint cmb[24], GLint buf[2], GLint tc[3]) 
     tc[2] = (R.unit[0].type == 1 || R.unit[0].type == 4) ? 1 : R.unit[0].type == 3 ? 2 : 0;
 }
 
-static const char *base_vs(const Program *base) {
-    if (base >= R.variants && base < R.variants + RENDER_PROG_VARIANTS) return g_variant_vs[base - R.variants];
-    return VS_SRC[base - R.progs];
-}
-
 /* base program <-> a number that stays the same between runs (the program cache file) */
 static int spec_base_id(const Program *base) {
     if (base >= R.variants && base < R.variants + RENDER_PROG_VARIANTS) return RPROG_COUNT + (int)(base - R.variants);
     return (int)(base - R.progs);
 }
 
-static void spec_record(int base_id, const GLint src[24], const GLint cmb[24], const GLint buf[2], const GLint tc[3], const GLint fl[12]);
-
-/* the specialised program of base for this set-up, compiled if not done yet (record: remember the
- * set-up in the program cache file, so later runs compile it ahead, spec_prewarm) */
-static Program *spec_get(Program *base, const char *vs, const GLint src[24], const GLint cmb[24], const GLint buf[2],
-                         const GLint tc[3], const GLint fl[12], bool record) {
-    uint64_t h = 1469598103934665603ull ^ (uintptr_t)base;
-    const GLint *parts[5] = {src, cmb, buf, tc, fl};
-    const int lens[5] = {24, 24, 2, 3, 12};
-    for (int k = 0; k < 5; k++)
-        for (int i = 0; i < lens[k]; i++) h = (h ^ (uint32_t)parts[k][i]) * 1099511628211ull;
-    SpecProg **head = &g_spec[h % SPEC_BUCKETS];
-    for (SpecProg *e = *head; e; e = e->next)
-        if (e->base == base && !memcmp(e->src, src, 24 * sizeof *src) && !memcmp(e->cmb, cmb, 24 * sizeof *cmb) &&
-            !memcmp(e->buf, buf, 2 * sizeof *buf) && !memcmp(e->tc, tc, 3 * sizeof *tc) && !memcmp(e->fl, fl, 12 * sizeof *fl))
-            return &e->p;
-    char spec[1024];
-    int n = snprintf(spec, sizeof spec, "#define SPEC 1\nconst ivec4 tev_src[6] = ivec4[6](");
-    for (int i = 0; i < 6; i++)
-        n += snprintf(spec + n, sizeof spec - n, "%sivec4(%d,%d,%d,%d)", i ? "," : "", src[i * 4], src[i * 4 + 1], src[i * 4 + 2], src[i * 4 + 3]);
-    n += snprintf(spec + n, sizeof spec - n, ");\nconst ivec4 tev_cmb[6] = ivec4[6](");
-    for (int i = 0; i < 6; i++)
-        n += snprintf(spec + n, sizeof spec - n, "%sivec4(%d,%d,%d,%d)", i ? "," : "", cmb[i * 4], cmb[i * 4 + 1], cmb[i * 4 + 2], cmb[i * 4 + 3]);
-    n += snprintf(spec + n, sizeof spec - n, ");\nconst ivec2 tev_buf = ivec2(%d,%d);\nconst ivec4 texcfg = ivec4(%d,%d,%d,0);\n", buf[0], buf[1],
-                  tc[0], tc[1], tc[2]);
-    if (base->fl)
-        snprintf(spec + n, sizeof spec - n,
-                 "#define SPEC_FL 1\nconst ivec4 fl_cfg = ivec4(%d,%d,%d,%d);\nconst ivec4 fl_in[2] = ivec4[2](ivec4(%d,%d,%d,%d),ivec4(%d,%d,%d,%d));\n",
-                 fl[0], fl[1], fl[2], fl[3], fl[4], fl[5], fl[6], fl[7], fl[8], fl[9], fl[10], fl[11]);
-    SpecProg *e = calloc(1, sizeof *e);
-    if (!e) abort();
-    e->base = base;
-    memcpy(e->src, src, sizeof e->src);
-    memcpy(e->cmb, cmb, sizeof e->cmb);
-    memcpy(e->buf, buf, sizeof e->buf);
-    memcpy(e->tc, tc, sizeof e->tc);
-    memcpy(e->fl, fl, sizeof e->fl);
-    program_init(&e->p, vs, base->fl, spec);
-    e->next = *head;
-    *head = e;
-    render_spec_builds++;
-    if (record) spec_record(spec_base_id(base), src, cmb, buf, tc, fl);
-    if (g_trace) rlog("specialised fragment program %lu for base %p%s", render_spec_builds, (const void *)base, record ? "" : " (prewarm)");
-    return &e->p;
+static Program *spec_base_from_id(int base_id) {
+    if (base_id >= 0 && base_id < RPROG_COUNT) return &R.progs[base_id];
+    if (base_id >= RPROG_COUNT && base_id < RPROG_COUNT + RENDER_PROG_VARIANTS)
+        return &R.variants[base_id - RPROG_COUNT];
+    return NULL;
 }
+
+static void spec_fs_defines(const SpecKey *k, bool has_fl, int desktop_fl_on_only, char *spec, size_t cap) {
+    int n = snprintf(spec, cap, "#define SPEC 1\nconst ivec4 tev_src[6] = ivec4[6](");
+    for (int i = 0; i < 6; i++)
+        n += snprintf(spec + n, cap - (size_t)n, "%sivec4(%d,%d,%d,%d)", i ? "," : "",
+                      k->src[i * 4], k->src[i * 4 + 1], k->src[i * 4 + 2], k->src[i * 4 + 3]);
+    n += snprintf(spec + n, cap - (size_t)n, ");\nconst ivec4 tev_cmb[6] = ivec4[6](");
+    for (int i = 0; i < 6; i++)
+        n += snprintf(spec + n, cap - (size_t)n, "%sivec4(%d,%d,%d,%d)", i ? "," : "",
+                      k->cmb[i * 4], k->cmb[i * 4 + 1], k->cmb[i * 4 + 2], k->cmb[i * 4 + 3]);
+    n += snprintf(spec + n, cap - (size_t)n,
+                  ");\nconst ivec2 tev_buf = ivec2(%d,%d);\nconst ivec4 texcfg = ivec4(%d,%d,%d,0);\n",
+                  k->buf[0], k->buf[1], k->tc[0], k->tc[1], k->tc[2]);
+    if (has_fl) {
+        if (k->fl[0] == 0) {
+            snprintf(spec + n, cap - (size_t)n,
+                     "#define SPEC_FL 1\nconst ivec4 fl_cfg = ivec4(0,0,0,0);\n"
+                     "const ivec4 fl_in[2] = ivec4[2](ivec4(0,0,0,0),ivec4(0,0,0,0));\n");
+        } else if (!desktop_fl_on_only) {
+            snprintf(spec + n, cap - (size_t)n,
+                     "#define SPEC_FL 1\nconst ivec4 fl_cfg = ivec4(%d,%d,%d,%d);\n"
+                     "const ivec4 fl_in[2] = ivec4[2](ivec4(%d,%d,%d,%d),ivec4(%d,%d,%d,%d));\n",
+                     k->fl[0], k->fl[1], k->fl[2], k->fl[3],
+                     k->fl[4], k->fl[5], k->fl[6], k->fl[7],
+                     k->fl[8], k->fl[9], k->fl[10], k->fl[11]);
+        }
+        /* else: k->fl[0] != 0 && desktop_fl_on_only -> omit #define SPEC_FL so fl_cfg/fl_in stay uniforms */
+    }
+}
+
+static SpecProg *spec_find_entry(const SpecKey *key, SpecProg ***out_head) {
+    uint64_t h = spec_key_hash(key);
+    SpecProg **head = &g_spec[h & (SPEC_BUCKETS - 1)];
+    if (out_head) *out_head = head;
+    for (SpecProg *e = *head; e; e = e->next)
+        if (spec_key_equal(&e->key, key)) return e;
+    return NULL;
+}
+
+static void spec_pending_remove(SpecProg *e) {
+    for (size_t i = 0; i < g_spec_npending; i++) {
+        if (g_spec_pending[i] == e) {
+            g_spec_pending[i] = g_spec_pending[--g_spec_npending];
+            return;
+        }
+    }
+}
+
+static void spec_finalize_pending(SpecProg *e) {
+    GLuint prog = e->pending_prog;
+    GLuint fs_obj = e->pending_fs;
+    e->pending_prog = 0;
+    e->pending_fs = 0;
+    if (!prog) return;
+    GLuint vs_obj = base_vs_obj(e->key.base_id);
+    gl_shader_finish(fs_obj, NULL);
+    if (gl_program_finish(prog, vs_obj, fs_obj, 0)) {
+        program_init_locs(&e->p, prog, e->base->fl);
+        uint8_t bkey[1 + sizeof(SpecKey)];
+        prog_bin_key_spec(bkey, &e->key);
+        prog_cache_save_program(prog, bkey, sizeof bkey);
+        render_spec_builds++;
+        if (g_trace) rlog("specialised fragment program %lu for base %p (async ready)", render_spec_builds, (const void *)e->base);
+    }
+}
+
+static __attribute__((noinline)) void spec_poll_pending(void) {
+    if (g_spec_npending == 0) return;
+    bool touched = false;
+    for (size_t i = 0; i < g_spec_npending;) {
+        SpecProg *e = g_spec_pending[i];
+        if (!e->pending_prog) {
+            g_spec_pending[i] = g_spec_pending[--g_spec_npending];
+            continue;
+        }
+        if (gl_program_poll_ready(e->pending_prog)) {
+            g_spec_pending[i] = g_spec_pending[--g_spec_npending];
+            spec_finalize_pending(e);
+            touched = true;
+        } else {
+            i++;
+        }
+    }
+    if (touched) {
+        glUseProgram(0);
+        g_glprog_bound = 0;
+    }
+}
+
+static void spec_record_key(const SpecKey *k);
 
 static Program *spec_program(Program *base) {
     static int off = -1;
+    static int no_async = -1;
     if (off < 0) off = getenv("ALBW_NO_SPEC") != NULL;
-    const char *vs = base_vs(base);
-    if (off || !vs) return base;
-    GLint src[24], cmb[24], buf[2], tc[3], fl[12] = {0};
-    spec_state(src, cmb, buf, tc);
-    if (base->fl) fraglight_config(fl, fl + 4);
-    return spec_get(base, vs, src, cmb, buf, tc, fl, true);
+    if (no_async < 0) no_async = getenv("ALBW_NO_ASYNC_SPEC") != NULL;
+    if (off || !base || !base->prog) return base;
+    int base_id = spec_base_id(base);
+    if (!base_vs_by_id(base_id)) return base;
+
+    SpecKey key;
+    memset(&key, 0, sizeof key);
+    key.base_id = base_id;
+    spec_state(key.src, key.cmb, key.buf, key.tc);
+    if (base->fl) {
+        int fl_cfg[4], fl_in[8];
+        fraglight_config(fl_cfg, fl_in);
+        for (int i = 0; i < 4; i++) key.fl[i] = fl_cfg[i];
+        for (int i = 0; i < 8; i++) key.fl[4 + i] = fl_in[i];
+    }
+
+    int dbg = fs_debug_mode();
+    int fl_on_only = spec_desktop_fl_on_only();
+    if (dbg == 0) spec_key_canonicalize(&key, base->fl ? 1 : 0, fl_on_only);
+
+    SpecProg **head = NULL;
+    SpecProg *e = spec_find_entry(&key, &head);
+    if (e) {
+        if (e->p.prog) return &e->p;
+        if (e->pending_prog) {
+            if (gl_program_poll_ready(e->pending_prog)) {
+                spec_pending_remove(e);
+                spec_finalize_pending(e);
+                return e->p.prog ? &e->p : base;
+            }
+            return base;
+        }
+        return base;
+    }
+
+    spec_record_key(&key);
+
+    uint8_t bkey[1 + sizeof(SpecKey)];
+    prog_bin_key_spec(bkey, &key);
+    GLuint bin_prog = prog_cache_try_load(bkey, sizeof bkey, NULL);
+    if (bin_prog) {
+        e = calloc(1, sizeof *e);
+        if (!e) abort();
+        e->base = base;
+        e->key = key;
+        program_init_locs(&e->p, bin_prog, base->fl);
+        e->next = *head;
+        *head = e;
+        render_spec_builds++;
+        if (g_trace) rlog("specialised fragment program %lu for base %p (bin hit)", render_spec_builds, (const void *)base);
+        return &e->p;
+    }
+
+    char spec[1536];
+    spec_fs_defines(&key, base->fl, fl_on_only, spec, sizeof spec);
+    char *fs_src = fs_source(base->fl, spec);
+    GLuint vs_obj = base_vs_obj(base_id);
+
+    if (gl_has_parallel_compile() && !no_async && base->prog) {
+        GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+        free(fs_src);
+        GLuint prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+        e = calloc(1, sizeof *e);
+        if (!e) abort();
+        e->base = base;
+        e->key = key;
+        e->pending_prog = prog;
+        e->pending_fs = fs_obj;
+        e->next = *head;
+        *head = e;
+        VEC_PUSH(g_spec_pending, g_spec_npending, g_spec_cappending);
+        g_spec_pending[g_spec_npending++] = e;
+        if (g_trace) rlog("specialised fragment program queued async for base %p", (const void *)base);
+        return base;
+    }
+
+    GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+    gl_shader_finish(fs_obj, fs_src);
+    free(fs_src);
+    GLuint prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+    gl_program_finish(prog, vs_obj, fs_obj, 1);
+    e = calloc(1, sizeof *e);
+    if (!e) abort();
+    e->base = base;
+    e->key = key;
+    program_init_locs(&e->p, prog, base->fl);
+    prog_cache_save_program(prog, bkey, sizeof bkey);
+    e->next = *head;
+    *head = e;
+    render_spec_builds++;
+    if (g_trace) rlog("specialised fragment program %lu for base %p", render_spec_builds, (const void *)base);
+    return &e->p;
 }
 
 /* ---------------------------------------------------------------- program cache file
- * A specialised program is compiled the first time a draw needs its set-up: a new room, effect or
- * menu meant several compiles (each a few to ~100 ms in the GL driver) inside one frame, the
- * stutter the first time a scene is seen. Every set-up compiled is appended to programs.cache
- * (next to layout.cfg); from the next start, spec_prewarm compiles the listed ones a few per frame
- * (title screen, file select), so the scenes find them built. The GL driver's own shader disk cache
- * (Mesa, NVIDIA) then makes each of those compiles cheap. ALBW_NO_PROGRAM_CACHE=1: neither read nor
- * write the file. Record: int32 base id (RPROG_* or RPROG_COUNT + h3d variant), 65 int32 (src, cmb,
- * buf, tc, fl). The header has the program counts: a build with other programs starts a new file. */
-#define SPEC_REC_INTS 66
-#define SPEC_CACHE_MAX 8192
-static const char SPEC_MAGIC[8] = {'A', 'L', 'B', 'W', 'S', 'P', 'C', '1'};
+ * Every canonicalised specialised set-up compiled is appended once to programs.cache (ALBWSPC2,
+ * next to layout.cfg) and its compiled binary to programs.bin (ALBWBIN1). At start-up,
+ * startup_prewarm() loads binaries from programs.bin and batch-compiles any misses with a
+ * progress bar, then frees binary payload RAM while keeping the append handle open.
+ * Env overrides: ALBW_NO_SPEC, ALBW_NO_PROGRAM_CACHE, ALBW_NO_PROGRAM_BIN, ALBW_NO_PREWARM,
+ * ALBW_NO_STARTUP_PREWARM, ALBW_NO_ASYNC_SPEC, ALBW_SPEC_FULL_FL, ALBW_PROGRAM_CACHE,
+ * ALBW_PROGRAM_BIN. */
 static FILE *g_spec_file;   /* open for appending (NULL: off or not writable) */
 static int g_spec_file_state;   /* 0 not opened yet, 1 opened / tried */
-static int32_t *g_spec_pre;     /* records to prewarm */
+static SpecKey *g_spec_pre;     /* canonicalised records to prewarm */
+static SpecSet g_spec_recorded; /* dedup set of keys already on disk */
+static SpecCacheStats g_spec_load_stats;
 static int g_spec_npre, g_spec_next, g_spec_nfile;
-unsigned long render_spec_prewarmed;   /* compiled ahead from the file so far */
+unsigned long render_spec_prewarmed;   /* compiled/loaded ahead from the file so far */
 
 static void spec_cache_path(char *out, size_t n) {
     const char *e = getenv("ALBW_PROGRAM_CACHE");
@@ -689,88 +1109,356 @@ static void spec_cache_path(char *out, size_t n) {
     snprintf(out, n, "%.*s%sprograms.cache", d, cfg, d ? "/" : "");
 }
 
-/* read the file (once): the records become the prewarm list; the file stays open for appending */
+static void prog_bin_path(char *out, size_t n) {
+    const char *e = getenv("ALBW_PROGRAM_BIN");
+    if (e && *e) { snprintf(out, n, "%s", e); return; }
+    char sc[1100];
+    spec_cache_path(sc, sizeof sc);
+    const char *sl = strrchr(sc, '/');
+    const char *bs = strrchr(sc, '\\');
+    if (bs && (!sl || bs > sl)) sl = bs;
+    int d = sl ? (int)(sl - sc) : 0;
+    snprintf(out, n, "%.*s%sprograms.bin", d, sc, d ? "/" : "");
+}
+
+/* read the file (once): canonicalise, dedup, compact to ALBWSPC2 if needed, open for appending */
 static void spec_cache_open(void) {
     if (g_spec_file_state) return;
     g_spec_file_state = 1;
     if (getenv("ALBW_NO_PROGRAM_CACHE") || getenv("ALBW_NO_SPEC")) return;
     char path[1100];
     spec_cache_path(path, sizeof path);
+    int dbg = fs_debug_mode();
+    int fl_on_only = spec_desktop_fl_on_only();
+    SpecKey *keys = NULL;
+    size_t nkeys = 0;
+    SpecCacheStats stats;
+    memset(&stats, 0, sizeof stats);
+    int loaded = spec_cache_load(path, RPROG_COUNT, RENDER_PROG_VARIANTS,
+                                 dbg == 0 ? 1 : 0, fl_on_only, &keys, &nkeys, &stats);
+    if (loaded < 0) { rlog("out of memory loading %s", path); abort(); }
+    g_spec_load_stats = stats;
+    g_spec_pre = keys;
+    g_spec_npre = (int)nkeys;
+    g_spec_next = 0;
+    g_spec_nfile = (int)nkeys;
+
+    if (!spec_set_init(&g_spec_recorded, nkeys ? nkeys * 2 : 64)) {
+        rlog("out of memory initializing spec set");
+        abort();
+    }
+    for (size_t i = 0; i < nkeys; i++) {
+        if (spec_set_insert(&g_spec_recorded, &keys[i]) < 0) {
+            rlog("out of memory populating spec set");
+            abort();
+        }
+    }
+
     int32_t hdr[2] = {RPROG_COUNT, RENDER_PROG_VARIANTS};
-    FILE *f = fopen(path, "rb");
-    bool fresh = true;
-    if (f) {
-        char m[8];
-        int32_t h[2];
-        if (fread(m, 1, 8, f) == 8 && !memcmp(m, SPEC_MAGIC, 8) && fread(h, sizeof h, 1, f) == 1 && h[0] == hdr[0] && h[1] == hdr[1]) {
-            fresh = false;
-            int32_t r[SPEC_REC_INTS];
-            while (g_spec_npre < SPEC_CACHE_MAX && fread(r, sizeof r, 1, f) == 1) {
-                if (r[0] < 0 || r[0] >= RPROG_COUNT + RENDER_PROG_VARIANTS) continue;
-                g_spec_pre = xrealloc(g_spec_pre, (size_t)(g_spec_npre + 1) * sizeof r);
-                memcpy(g_spec_pre + (size_t)g_spec_npre * SPEC_REC_INTS, r, sizeof r);
-                g_spec_npre++;
+    if (loaded == 1) {
+        if (stats.version == 1 || stats.dup_records || stats.invalid_records ||
+            stats.truncated_tail || stats.changed_by_canon) {
+            (void)spec_cache_compact(path, RPROG_COUNT, RENDER_PROG_VARIANTS, keys, nkeys);
+        }
+        g_spec_file = fopen(path, "ab");
+    } else {
+        g_spec_file = fopen(path, "wb");
+        if (g_spec_file) {
+            fwrite(SPEC_CACHE_MAGIC_V2, 1, 8, g_spec_file);
+            fwrite(hdr, sizeof hdr, 1, g_spec_file);
+            fflush(g_spec_file);
+        }
+    }
+    if (g_trace)
+        rlog("program cache %s: %d set-ups loaded (raw %zu)%s", path, g_spec_npre, stats.raw_records,
+             g_spec_file ? "" : " (file not writable)");
+}
+
+static void spec_record_key(const SpecKey *k) {
+    spec_cache_open();
+    if (!g_spec_file || g_spec_nfile >= SPEC_KEY_MAX_RECS) return;
+    if (spec_set_insert(&g_spec_recorded, k) != 1) return;
+    if (fwrite(k, sizeof *k, 1, g_spec_file) == 1) {
+        fflush(g_spec_file);   /* kept if the game is closed or crashes */
+        g_spec_nfile++;
+    }
+}
+
+#define PREWARM_BATCH 32
+
+static void startup_prewarm(int *bin_hits, int *bin_fails) {
+    spec_cache_open();
+    if (getenv("ALBW_NO_SPEC") || getenv("ALBW_NO_PREWARM") || getenv("ALBW_NO_STARTUP_PREWARM"))
+        return;
+
+    uint64_t t0 = plat_ticks_ns();
+    int fl_on_only = spec_desktop_fl_on_only();
+    int base_var_ready = 0;
+    int spec_bin_hits = 0;
+    int spec_compiled = 0;
+    int user_quit = 0;
+
+    /* Base H3D variants: load any of the 60 valid variants that hit programs.bin, plus
+     * batch-compile any variants referenced by loaded keys that missed programs.bin. */
+    if (R.ext.h3d_vs_body && R.ext.h3d_defines) {
+        uint8_t need_var[RENDER_PROG_VARIANTS];
+        memset(need_var, 0, sizeof need_var);
+        for (int i = 0; i < g_spec_npre; i++) {
+            int bid = g_spec_pre[i].base_id;
+            if (bid >= RPROG_COUNT && bid < RPROG_COUNT + RENDER_PROG_VARIANTS)
+                need_var[bid - RPROG_COUNT] = 1;
+        }
+
+        for (int p = 0; p < 4; p++) {
+            for (int l = 0; l < 3; l++) {
+                for (int s = 0; s < 5; s++) {
+                    int v = s | (l << 3) | (p << 5);
+                    if (v >= RENDER_PROG_VARIANTS || R.variants[v].prog) continue;
+                    uint8_t bkey[5];
+                    prog_bin_key_base(bkey, RPROG_COUNT + v);
+                    int attempted = 0;
+                    GLuint prog = prog_cache_try_load(bkey, sizeof bkey, &attempted);
+                    if (prog) {
+                        program_init_locs(&R.variants[v], prog, true);
+                        render_variant_builds++;
+                        (*bin_hits)++;
+                        base_var_ready++;
+                    } else if (attempted) {
+                        (*bin_fails)++;
+                        prog_cache_maybe_reset(bin_hits, bin_fails);
+                    }
+                }
             }
         }
-        fclose(f);
+
+        int miss_vars[RENDER_PROG_VARIANTS];
+        int nmiss_vars = 0;
+        for (int v = 0; v < RENDER_PROG_VARIANTS; v++) {
+            if (need_var[v] && !R.variants[v].prog) miss_vars[nmiss_vars++] = v;
+        }
+        char *base_fl_fs = nmiss_vars > 0 ? fs_source(true, NULL) : NULL;
+        for (int off = 0; off < nmiss_vars; off += PREWARM_BATCH) {
+            int cnt = nmiss_vars - off;
+            if (cnt > PREWARM_BATCH) cnt = PREWARM_BATCH;
+            struct {
+                int v;
+                GLuint vs_obj, fs_obj, prog;
+                int started_vs;
+                const char *vs_src;
+            } batch[PREWARM_BATCH];
+            for (int j = 0; j < cnt; j++) {
+                int v = miss_vars[off + j];
+                int bid = RPROG_COUNT + v;
+                batch[j].v = v;
+                batch[j].started_vs = 0;
+                batch[j].vs_src = variant_vs_src(v);
+                if (!g_base_vs_obj[bid]) {
+                    g_base_vs_obj[bid] = gl_shader_start(GL_VERTEX_SHADER, batch[j].vs_src);
+                    batch[j].started_vs = 1;
+                }
+                batch[j].vs_obj = g_base_vs_obj[bid];
+                batch[j].fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, base_fl_fs);
+                batch[j].prog = gl_program_start(batch[j].vs_obj, batch[j].fs_obj, g_prog_cache != NULL);
+            }
+            for (int j = 0; j < cnt; j++) {
+                int v = batch[j].v;
+                if (batch[j].started_vs) gl_shader_finish(batch[j].vs_obj, batch[j].vs_src);
+                gl_shader_finish(batch[j].fs_obj, base_fl_fs);
+                gl_program_finish(batch[j].prog, batch[j].vs_obj, batch[j].fs_obj, 1);
+                program_init_locs(&R.variants[v], batch[j].prog, true);
+                uint8_t bkey[5];
+                prog_bin_key_base(bkey, RPROG_COUNT + v);
+                prog_cache_save_program(batch[j].prog, bkey, sizeof bkey);
+                render_variant_builds++;
+                base_var_ready++;
+            }
+        }
+        free(base_fl_fs);
     }
-    g_spec_nfile = g_spec_npre;
-    g_spec_file = fopen(path, fresh ? "wb" : "ab");
-    if (g_spec_file && fresh) {
-        fwrite(SPEC_MAGIC, 1, 8, g_spec_file);
-        fwrite(hdr, sizeof hdr, 1, g_spec_file);
-        fflush(g_spec_file);
+
+    int total = g_spec_npre;
+    int done = 0;
+    uint8_t *ready_flag = total > 0 ? calloc((size_t)total, 1) : NULL;
+    if (total > 0 && !ready_flag) abort();
+    if (total > 0 && plat_prewarm_progress(0, total)) user_quit = 1;
+
+    /* Pass 1: fast binary load from programs.bin */
+    for (int i = 0; i < total && !user_quit; i++) {
+        const SpecKey *k = &g_spec_pre[i];
+        Program *base = spec_base_from_id(k->base_id);
+        if (!base || !base->prog || !base_vs_by_id(k->base_id)) {
+            ready_flag[i] = 1;
+            continue;
+        }
+        SpecProg **head = NULL;
+        if (spec_find_entry(k, &head)) {
+            ready_flag[i] = 1;
+            done++;
+            continue;
+        }
+        if (g_prog_cache) {
+            uint8_t bkey[1 + sizeof(SpecKey)];
+            prog_bin_key_spec(bkey, k);
+            int attempted = 0;
+            GLuint prog = prog_cache_try_load(bkey, sizeof bkey, &attempted);
+            if (prog) {
+                SpecProg *e = calloc(1, sizeof *e);
+                if (!e) abort();
+                e->base = base;
+                e->key = *k;
+                program_init_locs(&e->p, prog, base->fl);
+                e->next = *head;
+                *head = e;
+                ready_flag[i] = 1;
+                spec_bin_hits++;
+                (*bin_hits)++;
+                done++;
+                render_spec_builds++;
+                render_spec_prewarmed++;
+                if (plat_prewarm_progress(done, total)) { user_quit = 1; break; }
+            } else if (attempted) {
+                (*bin_fails)++;
+                prog_cache_maybe_reset(bin_hits, bin_fails);
+            }
+        }
     }
-    rlog("program cache %s: %d set-ups to compile ahead%s", path, g_spec_npre, g_spec_file ? "" : " (file not writable)");
+
+    /* Pass 2: batched parallel compile for remaining misses */
+    int cursor = 0;
+    while (cursor < total && !user_quit) {
+        struct {
+            int idx;
+            Program *base;
+            GLuint vs_obj, fs_obj, prog;
+            char *fs_src;
+            int started_vs;
+            const char *vs_src;
+        } batch[PREWARM_BATCH];
+        int cnt = 0;
+        while (cursor < total && cnt < PREWARM_BATCH) {
+            int i = cursor++;
+            if (ready_flag[i]) continue;
+            const SpecKey *k = &g_spec_pre[i];
+            Program *base = spec_base_from_id(k->base_id);
+            const char *vs_src = base_vs_by_id(k->base_id);
+            if (!base || !base->prog || !vs_src) continue;
+            batch[cnt].idx = i;
+            batch[cnt].base = base;
+            batch[cnt].started_vs = 0;
+            batch[cnt].vs_src = vs_src;
+            if (!g_base_vs_obj[k->base_id]) {
+                g_base_vs_obj[k->base_id] = gl_shader_start(GL_VERTEX_SHADER, vs_src);
+                batch[cnt].started_vs = 1;
+            }
+            batch[cnt].vs_obj = g_base_vs_obj[k->base_id];
+            char def[1536];
+            spec_fs_defines(k, base->fl, fl_on_only, def, sizeof def);
+            batch[cnt].fs_src = fs_source(base->fl, def);
+            batch[cnt].fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, batch[cnt].fs_src);
+            batch[cnt].prog = gl_program_start(batch[cnt].vs_obj, batch[cnt].fs_obj, g_prog_cache != NULL);
+            cnt++;
+        }
+        if (cnt == 0) break;
+        for (int j = 0; j < cnt; j++) {
+            const SpecKey *k = &g_spec_pre[batch[j].idx];
+            if (batch[j].started_vs) gl_shader_finish(batch[j].vs_obj, batch[j].vs_src);
+            gl_shader_finish(batch[j].fs_obj, batch[j].fs_src);
+            free(batch[j].fs_src);
+            gl_program_finish(batch[j].prog, batch[j].vs_obj, batch[j].fs_obj, 1);
+            SpecProg **head = NULL;
+            if (!spec_find_entry(k, &head)) {
+                SpecProg *e = calloc(1, sizeof *e);
+                if (!e) abort();
+                e->base = batch[j].base;
+                e->key = *k;
+                program_init_locs(&e->p, batch[j].prog, batch[j].base->fl);
+                e->next = *head;
+                *head = e;
+                uint8_t bkey[1 + sizeof(SpecKey)];
+                prog_bin_key_spec(bkey, k);
+                prog_cache_save_program(batch[j].prog, bkey, sizeof bkey);
+                spec_compiled++;
+                render_spec_builds++;
+                render_spec_prewarmed++;
+            } else {
+                gl_delete_program(batch[j].prog);
+            }
+            done++;
+        }
+        if (plat_prewarm_progress(done, total)) { user_quit = 1; break; }
+    }
+
+    free(ready_flag);
+    if (!user_quit && total > 0) (void)plat_prewarm_progress(total, total);
+    g_spec_next = g_spec_npre;
+
+    if (g_prog_cache) prog_cache_free_blobs(g_prog_cache);
+
+    double elapsed_ms = (double)(plat_ticks_ns() - t0) / 1e6;
+    rlog("shader prewarm: %d/%d ready (%d bin, %d compiled, %d base variants) in %.1f ms (cache %zu->%d, fl_on_only=%d)%s",
+         done, total, spec_bin_hits, spec_compiled, base_var_ready, elapsed_ms,
+         g_spec_load_stats.raw_records, g_spec_npre, fl_on_only, user_quit ? " [interrupted]" : "");
 }
 
-static void spec_record(int base_id, const GLint src[24], const GLint cmb[24], const GLint buf[2], const GLint tc[3], const GLint fl[12]) {
-    spec_cache_open();
-    if (!g_spec_file || g_spec_nfile >= SPEC_CACHE_MAX) return;
-    int32_t r[SPEC_REC_INTS], *q = r;
-    *q++ = base_id;
-    for (int i = 0; i < 24; i++) *q++ = src[i];
-    for (int i = 0; i < 24; i++) *q++ = cmb[i];
-    for (int i = 0; i < 2; i++) *q++ = buf[i];
-    for (int i = 0; i < 3; i++) *q++ = tc[i];
-    for (int i = 0; i < 12; i++) *q++ = fl[i];
-    fwrite(r, sizeof r, 1, g_spec_file);
-    fflush(g_spec_file);   /* kept if the game is closed or crashes */
-    g_spec_nfile++;
-}
-
-/* compile listed set-ups ahead, for up to ~4 ms of each frame (at least one) */
+/* fallback incremental prewarm when ALBW_NO_STARTUP_PREWARM=1 (up to ~4 ms per frame) */
 static __attribute__((noinline)) void spec_prewarm(void) {
+    static int no_prewarm = -1;
+    if (no_prewarm < 0) no_prewarm = getenv("ALBW_NO_PREWARM") != NULL;
+    if (no_prewarm) return;
     spec_cache_open();
     if (g_spec_next >= g_spec_npre) return;
-    uint64_t t0 = SDL_GetTicksNS();
+    uint64_t t0 = plat_ticks_ns();
+    int fl_on_only = spec_desktop_fl_on_only();
+    bool touched = false;
     while (g_spec_next < g_spec_npre) {
-        const int32_t *r = g_spec_pre + (size_t)g_spec_next * SPEC_REC_INTS;
-        int id = r[0];
+        const SpecKey *k = &g_spec_pre[g_spec_next];
+        int id = k->base_id;
         Program *base;
         if (id >= RPROG_COUNT) {
-            if (!R.ext.h3d_vs_body || !R.ext.h3d_defines) return;   /* the h3d programs are not known yet: next frame */
+            if (!R.ext.h3d_vs_body || !R.ext.h3d_defines) break;   /* h3d not registered yet: next frame */
             base = build_variant(id - RPROG_COUNT);
         } else {
             base = &R.progs[id];
         }
         g_spec_next++;
-        const char *vs = base_vs(base);
-        if (!vs || !base->prog) continue;
-        GLint src[24], cmb[24], buf[2], tc[3], fl[12];
-        const int32_t *q = r + 1;
-        for (int i = 0; i < 24; i++) src[i] = *q++;
-        for (int i = 0; i < 24; i++) cmb[i] = *q++;
-        for (int i = 0; i < 2; i++) buf[i] = *q++;
-        for (int i = 0; i < 3; i++) tc[i] = *q++;
-        for (int i = 0; i < 12; i++) fl[i] = *q++;
-        unsigned long before = render_spec_builds;
-        spec_get(base, vs, src, cmb, buf, tc, fl, false);
-        if (render_spec_builds != before) render_spec_prewarmed++;
-        if (SDL_GetTicksNS() - t0 > 4000000) break;
+        if (!base || !base->prog || !base_vs_by_id(id)) continue;
+        SpecProg **head = NULL;
+        if (spec_find_entry(k, &head)) continue;
+        uint8_t bkey[1 + sizeof(SpecKey)];
+        prog_bin_key_spec(bkey, k);
+        GLuint prog = prog_cache_try_load(bkey, sizeof bkey, NULL);
+        if (!prog) {
+            char spec[1536];
+            spec_fs_defines(k, base->fl, fl_on_only, spec, sizeof spec);
+            char *fs_src = fs_source(base->fl, spec);
+            GLuint vs_obj = base_vs_obj(id);
+            GLuint fs_obj = gl_shader_start(GL_FRAGMENT_SHADER, fs_src);
+            gl_shader_finish(fs_obj, fs_src);
+            free(fs_src);
+            prog = gl_program_start(vs_obj, fs_obj, g_prog_cache != NULL);
+            gl_program_finish(prog, vs_obj, fs_obj, 1);
+            prog_cache_save_program(prog, bkey, sizeof bkey);
+        }
+        SpecProg *e = calloc(1, sizeof *e);
+        if (!e) abort();
+        e->base = base;
+        e->key = *k;
+        program_init_locs(&e->p, prog, base->fl);
+        e->next = *head;
+        *head = e;
+        render_spec_builds++;
+        render_spec_prewarmed++;
+        touched = true;
+        if (plat_ticks_ns() - t0 > 4000000ull) break;
     }
-    if (g_spec_next >= g_spec_npre)
+    if (touched) {
+        glUseProgram(0);
+        g_glprog_bound = 0;
+    }
+    if (g_spec_next >= g_spec_npre) {
+        if (g_prog_cache) prog_cache_free_blobs(g_prog_cache);
         rlog("program cache: %lu set-ups compiled ahead", render_spec_prewarmed);
+    }
 }
 
 static const char *SCAN_VS =
@@ -946,7 +1634,18 @@ int render_ready(void) {
     if (s) { char *e; g_dump_frame = strtol(s, &e, 10); g_dump_last = *e == '-' ? atol(e + 1) : g_dump_frame; }
     s = getenv("ALBW_SCANOUT");
     R.scanout_mode = !s ? 0 : !strcmp(s, "direct") ? 1 : !strcmp(s, "rot") ? 2 : !strcmp(s, "rotflip") ? 3 : 0;
-    for (int i = 0; i < RPROG_COUNT; i++) program_build(i);
+    if (h3d_init) h3d_init();
+    int bin_hits = 0, bin_fails = 0;
+    if (!getenv("ALBW_NO_PROGRAM_CACHE") && !getenv("ALBW_NO_PROGRAM_BIN") && gl_program_binary_supported()) {
+        g_prog_env_hash = compute_prog_env_hash();
+        prog_bin_path(g_prog_bin_path, sizeof g_prog_bin_path);
+        int bin_reset = 0;
+        g_prog_cache = prog_cache_open(g_prog_bin_path, g_prog_env_hash, 0, &bin_reset);
+        if (g_trace && g_prog_cache)
+            rlog("program binary cache %s: %d entries%s", g_prog_bin_path, prog_cache_count(g_prog_cache),
+                 bin_reset ? " (reset)" : "");
+    }
+    for (int i = 0; i < RPROG_COUNT; i++) program_build(i, &bin_hits, &bin_fails);
     R.scan_prog = gl_program(SCAN_VS, SCAN_FS);
     glUseProgram(R.scan_prog);
     glUniform1i(glGetUniformLocation(R.scan_prog, "img"), 0);
@@ -961,6 +1660,10 @@ int render_ready(void) {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, STREAM_BYTES / 4, NULL, GL_STREAM_DRAW);
     glBindVertexArray(0);
     calibrate_poly_offset();
+    startup_prewarm(&bin_hits, &bin_fails);
+    glUseProgram(0);
+    g_glprog_bound = 0;
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     reset_state();
     R.ready = true;
     rlog("OpenGL renderer ready (internal scale %d, polyofs scale %.3f)", R.scale, (double)g_polyofs_unit_scale);
@@ -2717,20 +3420,11 @@ void render_frame_end(void) {
     if (dumping()) rlog("dump: ==== end of render frame %lu", (unsigned long)R.frame);
     R.frame++;
     R.frag_dirty = R.tev_dirty = R.vsf_dirty = true; /* plat_end_frame changed GL state */
-    {   /* Pre-build the h3d program variants, one per frame: compiling the ones a new area needs
-         * inside its loading frame (6 compile + link in the GL driver) was most of the overworld
-         * area-switch hitch (77-95 ms frame, BOOT_LOG 156). Valid variants: skin 0..4 x light
-         * 0..2 x prog 0..3 (60). ALBW_NO_PREWARM=1: build on first use only (comparison). */
-        static int off = -1, next;
-        if (off < 0) off = getenv("ALBW_NO_PREWARM") != NULL;
-        while (!off && R.ext.h3d_vs_body && R.ext.h3d_defines && next < 5 * 3 * 4) {
-            int skin = next % 5, light = (next / 5) % 3, prog = next / 15;
-            next++;
-            int v = skin | light << 3 | prog << 5;
-            if (v < RENDER_PROG_VARIANTS && !R.variants[v].prog) { build_variant(v); break; }
-        }
+    if (R.ready) {
+        spec_poll_pending();      /* finalize any ready async runtime specs */
+        variant_prewarm_step();   /* pre-build remaining h3d program variants */
+        spec_prewarm();           /* fallback incremental prewarm when ALBW_NO_STARTUP_PREWARM=1 */
     }
-    spec_prewarm();   /* specialised programs seen in earlier runs (program cache file) */
     tex_prewarm();    /* textures of models just loaded */
     /* at most once every POOL_GC_EVERY frames: above the high-water mark the scan of the whole pool and the
        table rebuild (>200,000 entries) ran at EVERY frame end while a scene kept making new ops faster than
