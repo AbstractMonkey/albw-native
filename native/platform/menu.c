@@ -663,7 +663,7 @@ static void menu_activate(int i, int dir) {
         plat_layout_changed();
         break;
     }
-    case MI_FULLSCREEN: SDL_SetWindowFullscreen(win, !menu_fullscreen()); break;
+    case MI_FULLSCREEN: plat_fullscreen_set(!menu_fullscreen()); break;
     case MI_VSYNC:   /* Auto -> On -> Off (Left: the other way) */
         g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
         plat_apply_vsync();

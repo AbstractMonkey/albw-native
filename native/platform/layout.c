@@ -224,6 +224,12 @@ int layout_separate_visible(const LayoutConfig *c, int screen) {
     return 1;
 }
 
+int layout_window_geom_tracked(const LayoutConfig *c, int separate, int screen) {
+    if (screen != LAYOUT_SCREEN_TOP && screen != LAYOUT_SCREEN_BOTTOM) return 0;
+    if (separate) return 1;
+    return c->single_screen && screen == LAYOUT_SCREEN_TOP;
+}
+
 int layout_windows_from_key(const char *k) {
     if (!k) return -1;
     if (!strcmp(k, "separate")) return 1;
@@ -554,6 +560,7 @@ int layout_load(LayoutConfig *c, const char *path) {
             else if (!strcmp(arg, "on") || !strcmp(arg, "1")) c->vsync = LAYOUT_VSYNC_ON;
             else if (!strcmp(arg, "auto")) c->vsync = LAYOUT_VSYNC_AUTO;
         }
+        else if (!strcmp(key, "fullscreen")) c->fullscreen = !strcmp(arg, "on") || (!strcmp(arg, "off") || !strcmp(arg, "0") ? 0 : iv != 0);
         else if (!strcmp(key, "zoom")) c->zoom = iv < LAYOUT_ZOOM_MIN ? LAYOUT_ZOOM_MIN : iv > LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MAX : iv;
         else if (!strcmp(key, "brightness")) c->brightness = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
         else if (!strcmp(key, "contrast")) c->contrast = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
@@ -587,13 +594,14 @@ int layout_save(const LayoutConfig *c, const char *path) {
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
     fprintf(f, "# ALBW native port: screen layout (shared by the SDL and Qt frontends; see native/platform/layout.h)\n"
                "windows %s\npreset %s\nswap %d\ninteger_scale %d\nlinear_filter %d\nlarge_ratio %s\nkeep_aspect %d\nsnap %d\n"
-               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\n",
+               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\n",
             c->separate ? "separate" : "joined", layout_preset_key(c->preset), c->swap, c->integer_scale, c->linear_filter, r, c->keep_aspect, c->snap,
             c->render_scale < 1 ? 1 : c->render_scale, c->menu_centered ? "centered" : "bar", c->custom_front ? "bottom" : "top", c->single_screen, c->ss_items, c->widescreen, c->zoom, c->brightness, c->contrast,
             (const char *const[]){"system", "en", "fr", "de", "it", "es"}[(unsigned)c->language < 6 ? c->language : 0],
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->touch_controls < 3 ? c->touch_controls : 1],
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->second_screen < 3 ? c->second_screen : 2],
-            (const char *const[]){"off", "on", "auto"}[(unsigned)c->vsync < 3 ? c->vsync : LAYOUT_VSYNC_AUTO]);
+            (const char *const[]){"off", "on", "auto"}[(unsigned)c->vsync < 3 ? c->vsync : LAYOUT_VSYNC_AUTO],
+            c->fullscreen ? 1 : 0);
     for (int s = 0; s < 2; s++) {
         char v[4][32];
         layout_fmt_float(v[0], 32, c->custom[s].x);
