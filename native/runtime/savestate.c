@@ -74,15 +74,28 @@ extern char data_00709DF8[] __attribute__((weak));   /* scene manager: +0x18 s8 
 
 /* ------------------------------------------------------------------ ranges */
 typedef struct { const char *name; uint8_t *p; size_t n; } Range;
-static Range g_ranges[256];
-static int g_nranges, g_ranges_ok = -1;
+static Range g_ranges[SS_MAX_RANGES];
+static int g_nranges, g_ranges_overflow, g_ranges_ok = -1;
 static char g_ranges_err[200];
 static pthread_mutex_t g_reg_m = PTHREAD_MUTEX_INITIALIZER;
 
-void albw_ss_add_range(const char *name, void *p, size_t n) {
+static __attribute__((noinline)) int ss_add_range_checked(const char *name, void *p, size_t n) {
+    int rc = 0;
     pthread_mutex_lock(&g_reg_m);
-    if (g_nranges < (int)(sizeof g_ranges / sizeof g_ranges[0])) g_ranges[g_nranges++] = (Range){name, p, n};
+    if (!g_ranges_overflow && g_nranges < SS_MAX_RANGES) {
+        g_ranges[g_nranges++] = (Range){name, p, n};
+    } else {
+        g_ranges_overflow++;
+        rc = -1;
+        fprintf(stderr, "savestate: ERROR: range table overflow (limit %d, dropped '%s' %p+%zu)\n",
+                SS_MAX_RANGES, name ? name : "?", p, n);
+    }
     pthread_mutex_unlock(&g_reg_m);
+    return rc;
+}
+
+void albw_ss_add_range(const char *name, void *p, size_t n) {
+    (void)ss_add_range_checked(name, p, n);
 }
 
 extern char albw_data[];
@@ -111,11 +124,20 @@ static int load_ssmap(void) {
     while (fgets(line, sizeof line, f)) {
         if (sscanf(line, "albw_data %lx", &a) == 1) { ok = a == (unsigned long)(uintptr_t)albw_data; continue; }
         if (sscanf(line, "%lx %lx %511s", &a, &s, name) == 3 && s) {
-            albw_ss_add_range("static", (void *)(uintptr_t)a, s);
+            if (ss_add_range_checked("static", (void *)(uintptr_t)a, s) != 0) {
+                fclose(f);
+                snprintf(g_ranges_err, sizeof g_ranges_err, "%s exceeds %d save-state ranges", path, SS_MAX_RANGES);
+                return -1;
+            }
             nr++;
         }
     }
     fclose(f);
+    if (g_ranges_overflow) {
+        snprintf(g_ranges_err, sizeof g_ranges_err, "range table overflow (%d dropped, limit %d)",
+                 g_ranges_overflow, SS_MAX_RANGES);
+        return -1;
+    }
     if (!ok) { snprintf(g_ranges_err, sizeof g_ranges_err, "%s is from another build (relink)", path); return -1; }
     if (!nr) { snprintf(g_ranges_err, sizeof g_ranges_err, "%s lists no ranges", path); return -1; }
     return 0;
@@ -688,7 +710,7 @@ static __attribute__((noinline)) void do_save(int slot) {
         if (ri) ss_convert_write_trailer(&b, &lay, ri, g_nranges);
         free(ri);
     }
-    if (b.err) { free(b.p); note("Save state %d failed: out of memory", slot + 1); return; }
+    if (b.err) { free(b.p); note("Save state %d failed: cannot write state", slot + 1); return; }
     uLongf packed = compressBound(b.n);
     uint8_t *z = malloc(packed);
     if (!z || compress2(z, &packed, b.p, b.n, 1) != Z_OK) {
@@ -903,6 +925,14 @@ __asm__(".text\n.globl albw_ss_fp_tail\n.type albw_ss_fp_tail, @function\nalbw_s
 
 void albw_ss_request(int op, int slot) {
     if (slot < 0 || slot >= SS_SLOTS) return;
+    pthread_mutex_lock(&g_reg_m);
+    int overflowed = g_ranges_overflow;
+    pthread_mutex_unlock(&g_reg_m);
+    if (overflowed) {
+        note("Cannot %s state %d: range table overflow (%d dropped, limit %d)",
+             op == SS_SAVE ? "save" : "load", slot + 1, overflowed, SS_MAX_RANGES);
+        return;
+    }
     g_req_slot = slot;
     g_req = op;
 }

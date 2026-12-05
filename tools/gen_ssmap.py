@@ -20,6 +20,8 @@ Everything else - the game's generated data (albw_data / albw_bss), the decompil
 native game-function overrides, the remaining sdk modules - is saved."""
 import os, re, sys
 
+MAX_STATIC_RANGES = 248  # matches SS_MAX_STATIC_RANGES (SS_MAX_RANGES - 8) in native/runtime/ss_convert.h
+
 EXCLUDE = [
     r"/native/platform/", r"/native/render/", r"/native/audio/output\.o$", r"/native/audio/fx\.o$",
     r"/native/audio/mixer\.o$",
@@ -102,8 +104,9 @@ def main():
         if not (sec.startswith(".data") or sec.startswith(".bss") or sec in (".albw_rw", ".albw_zi") or sec == "COMMON"):
             continue
         addr, size = int(addr, 16), int(size, 16)
-        obj = obj.strip()
-        if not size or "/build/" not in "/" + os.path.relpath(obj) and not obj.startswith("build/"):
+        obj = obj.strip().replace("\\", "/")
+        rel_obj = os.path.relpath(obj).replace("\\", "/")
+        if not size or ("/build/" not in "/" + rel_obj and not obj.startswith("build/")):
             continue
         rel = "/" + obj
         if any(re.search(p, rel) for p in EXCLUDE):
@@ -112,6 +115,7 @@ def main():
     for addr, size, obj, sec in lld or []:
         if not (sec.startswith(".data") or sec.startswith(".bss") or sec in (".albw_rw", ".albw_zi") or sec == "COMMON"):
             continue
+        obj = obj.replace("\\", "/")
         if not obj.startswith("build/") or any(re.search(p, "/" + obj) for p in EXCLUDE):
             continue
         ranges.append([addr, size, os.path.basename(obj)])
@@ -134,6 +138,8 @@ def main():
                 merged[-1][2] += "," + o if len(merged[-1][2]) < 200 else ""
         else:
             merged.append([a, s, o])
+    if len(merged) > MAX_STATIC_RANGES:
+        sys.exit("gen_ssmap: ERROR: %d static ranges exceeds MAX_STATIC_RANGES (%d)" % (len(merged), MAX_STATIC_RANGES))
     print("albw_data %x" % albw_data)
     total = 0
     for a, s, o in merged:

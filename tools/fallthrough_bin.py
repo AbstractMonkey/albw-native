@@ -8,7 +8,9 @@ an uninitialised Ghidra register stand-in - extraout_r1, in_r3 - so the function
 Known no-return callees and dead code (overridden weak copies keep their bytes after the label of
 the function before them; uncalled Ghidra fragments) are listed below so only new cases show.
 """
+import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -32,27 +34,50 @@ KNOWN_DEAD = {
 }
 
 
+def find_objdump():
+    env_od = os.environ.get('LLVM_OBJDUMP')
+    if env_od:
+        return env_od
+    return shutil.which('llvm-objdump') or shutil.which('objdump') or 'objdump'
+
+
 def main():
     binary = sys.argv[1] if len(sys.argv) > 1 else 'build/albw'
-    dis = subprocess.run(['objdump', '-d', '--no-show-raw-insn', binary], capture_output=True, text=True).stdout
+    objdump = find_objdump()
+    res = subprocess.run([objdump, '-d', '--no-show-raw-insn', binary], capture_output=True, text=True)
+    if res.returncode != 0:
+        err = (res.stderr or '').strip()
+        sys.stderr.write('fallthrough_bin: %s failed (exit %d) on %s%s\n' % (
+            objdump, res.returncode, binary, ': ' + err if err else ''))
+        return 1
+    dis = res.stdout
     fn = last = None
     hits = []
     empty = []
     seen = False
+    nfuncs = 0
     for line in dis.splitlines():
         m = re.match(r'^([0-9a-f]+) <(.+)>:$', line)
         if m:
-            if fn and last and last[0] in ('call', 'bl', 'blx') and not NORETURN.search(last[1]) and fn not in KNOWN_DEAD:
+            if fn and last and last[0] in ('call', 'calll', 'callq', 'bl', 'blx') and not NORETURN.search(last[1]) and fn not in KNOWN_DEAD:
                 hits.append((fn, last[1]))
             if fn and seen and last is None and fn not in KNOWN_EMPTY and re.match(r'(func|FUN|f)_', fn):
                 empty.append(fn)
             fn, last, seen = m.group(2), None, False
+            nfuncs += 1
             continue
-        m = re.match(r'^\s+[0-9a-f]+:\t(\S+)\s*(.*)$', line)
+        m = re.match(r'^\s+[0-9a-f]+:\s+(\S+)\s*(.*)$', line)
         if m:
             seen = True
-        if m and not m.group(1).startswith('nop') and m.group(1) not in ('xchg', 'int3'):
+        if m and not m.group(1).startswith('nop') and m.group(1) not in ('xchg', 'xchgl', 'xchgq', 'int3', 'ud2'):
             last = (m.group(1), m.group(2))
+    if fn and last and last[0] in ('call', 'calll', 'callq', 'bl', 'blx') and not NORETURN.search(last[1]) and fn not in KNOWN_DEAD:
+        hits.append((fn, last[1]))
+    if fn and seen and last is None and fn not in KNOWN_EMPTY and re.match(r'(func|FUN|f)_', fn):
+        empty.append(fn)
+    if nfuncs == 0:
+        sys.stderr.write('fallthrough_bin: no functions disassembled from %s (using %s)\n' % (binary, objdump))
+        return 1
     for f, c in hits:
         print('fall-through: %s ends in `call %s` (no return: check uninitialised extraout_* / in_r* reads)' % (f, c))
     for f in empty:

@@ -9,7 +9,8 @@
  *  File   Resume, State slot (1..10), Save state (F6), Load state (F7) - native/runtime/savestate.c,
  *         Reload controls (input.cfg), Quit game
  *  Video  Windows (separate / joined), Layout preset, Swap screens, Filter, Brightness, Contrast, Integer scale,
- *         Resolution (internal render scale 1x..8x), Fullscreen, Edit layout (the F3 mouse editor),
+ *         Resolution (internal render scale 1x..8x), Fullscreen, VSync (auto / on / off, platform.c
+ *         plat_apply_vsync), Edit layout (the F3 mouse editor),
  *         Menu style (this menu as a bar across the top or as a centered panel with the same tabs)
  *  Controls  Device (keyboard / controller), one row per input.cfg action (Enter: press the new
  *         key / button, - or Delete: clear), Reset to defaults; saved to input.cfg at once
@@ -72,7 +73,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -85,7 +86,7 @@ static const int menu_video_items[] = {
     MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
     MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
 #endif
-    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
+    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_VSYNC, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -274,6 +275,19 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_INTEGER: snprintf(buf, n, "Integer scale  < %s >", g_layout_cfg.integer_scale ? "On" : "Off"); break;
     case MI_RES: snprintf(buf, n, "Resolution     < %dx (%dx%d) >", render_get_scale(), 400 * render_get_scale(), 240 * render_get_scale()); break;
     case MI_FULLSCREEN: snprintf(buf, n, "Fullscreen     < %s >", menu_fullscreen() ? "On" : "Off"); break;
+    case MI_VSYNC: {   /* the setting, then what it does on this display */
+        static const char *const nm[3] = {"Off", "On", "Auto"};
+        char st[48] = "";
+        if (!cfg.vsync) snprintf(st, sizeof st, " (off: --no-vsync)");
+        else if (g_vsync_k > 1) snprintf(st, sizeof st, " (%.0f Hz, every %d)", (double)g_vsync_hz, g_vsync_k);
+        else if (g_vsync_k == 1 && g_vsync_hz > 0) snprintf(st, sizeof st, " (%.0f Hz)", (double)g_vsync_hz);
+        else if (g_vsync_k == 0 && g_layout_cfg.vsync != LAYOUT_VSYNC_OFF) {   /* not a 60 Hz multiple, or refused */
+            if (g_vsync_hz > 0) snprintf(st, sizeof st, " (%.0f Hz: off)", (double)g_vsync_hz);
+            else snprintf(st, sizeof st, " (off)");
+        }
+        snprintf(buf, n, "VSync          < %s%s >", nm[(unsigned)g_layout_cfg.vsync < 3 ? g_layout_cfg.vsync : LAYOUT_VSYNC_AUTO], st);
+        break;
+    }
     case MI_EDIT: snprintf(buf, n, "Edit layout with the mouse (F3)"); break;
     case MI_CONTROLS: snprintf(buf, n, "Reload controls (input.cfg)"); break;
     case MI_QUIT: snprintf(buf, n, "Quit game"); break;
@@ -650,6 +664,12 @@ static void menu_activate(int i, int dir) {
         break;
     }
     case MI_FULLSCREEN: SDL_SetWindowFullscreen(win, !menu_fullscreen()); break;
+    case MI_VSYNC:   /* Auto -> On -> Off (Left: the other way) */
+        g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
+        plat_apply_vsync();
+        plat_layout_changed();
+        if (!cfg.vsync) snprintf(g_menu_note, sizeof g_menu_note, "Saved; vsync stays off this run (--no-vsync)");
+        break;
     case MI_EDIT:   /* as F3: the editor arranges the joined window */
         if (g_separate) plat_set_windows(0, 1);
         g_layout_editing = 1;
@@ -899,6 +919,7 @@ static void menu_event(const SDL_Event *e) {
     default:
         input_handle_event(e);   /* controller hotplug etc. */
         if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
+        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) plat_check_display_vsync();
         return;
     }
 }
@@ -1039,9 +1060,9 @@ static void menu_run(void) {
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
-        SDL_DelayNS(16000000ull);
+        pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
     }
-    next_frame_ns = plat_ticks_ns();   /* no catch-up burst after the pause */
+    pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1113,6 +1134,7 @@ static void ne_event(const SDL_Event *e) {
     default:
         input_handle_event(e);   /* controller hotplug etc. */
         if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
+        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) plat_check_display_vsync();
         return;
     }
 }
@@ -1168,10 +1190,10 @@ static void ne_run(void) {
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
-        SDL_DelayNS(16000000ull);
+        pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
     }
     SDL_StopTextInput(tw);
-    next_frame_ns = plat_ticks_ns();   /* no catch-up burst after the pause */
+    pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
 }
 /* plat_end_frame: a name entry asked from another thread */
 static void ne_service(void) {
