@@ -568,6 +568,49 @@ static __attribute__((noinline)) void kcl_prism_repair(const size_t lens[2]) {
     free(meshes);
 }
 
+/* ------------------------------------------------------------------ old states: EnemyBlackShueyes PMFs
+ * Older builds emitted raw 3DS EU ARM code addresses into five .bss PMF slots of EnemyBlackShueyes
+ * (states 3 and 6 in data_00737FB0, from tools/decomp_initializer.py mis-tagging vldmia {s*} copies
+ * as float literals in native/game/func_005E54B8.c). States saved by those builds carry the raw ARM
+ * values inside the saved albw_bss range (ss_convert leaves them untouched because they are not in
+ * the saving build's .text). Repair each slot on load when it still holds the raw EU address with a
+ * zero PMF delta. Kept noinline so albw_ss_frame_point's stack frame stays unchanged. */
+extern uint32_t data_00737FF8 __attribute__((weak));
+extern uint32_t data_00737FFC __attribute__((weak));
+extern uint32_t data_00738000 __attribute__((weak));
+extern uint32_t data_00738004 __attribute__((weak));
+extern uint32_t data_00738040 __attribute__((weak));
+extern uint32_t data_00738044 __attribute__((weak));
+extern uint32_t data_00738048 __attribute__((weak));
+extern uint32_t data_0073804C __attribute__((weak));
+extern uint32_t data_00738050 __attribute__((weak));
+extern uint32_t data_00738054 __attribute__((weak));
+extern void func_0036EAB4(void) __attribute__((weak));
+extern void func_0036E560(void) __attribute__((weak));
+extern void func_0036E9E0(void) __attribute__((weak));
+extern void func_0036E0EC(void) __attribute__((weak));
+extern void func_0032BFEC(void) __attribute__((weak));
+
+static __attribute__((noinline)) void black_shueyes_pmf_repair(void) {
+    struct { uint32_t *slot, *delta; uint32_t raw_eu; void (*fn)(void); } fixes[] = {
+        { &data_00737FF8, &data_00737FFC, 0x0036EA90u, func_0036EAB4 },
+        { &data_00738000, &data_00738004, 0x0036E53Cu, func_0036E560 },
+        { &data_00738040, &data_00738044, 0x0036E9BCu, func_0036E9E0 },
+        { &data_00738048, &data_0073804C, 0x0036E0C8u, func_0036E0EC },
+        { &data_00738050, &data_00738054, 0x0032BFC8u, func_0032BFEC },
+    };
+    int fixed = 0;
+    for (size_t i = 0; i < sizeof fixes / sizeof fixes[0]; i++) {
+        if (!fixes[i].slot || !fixes[i].delta || !fixes[i].fn) continue;
+        if (*fixes[i].slot == fixes[i].raw_eu && *fixes[i].delta == 0u) {
+            *fixes[i].slot = (uint32_t)(uintptr_t)fixes[i].fn;
+            fixed++;
+        }
+    }
+    if (fixed)
+        fprintf(stderr, "savestate: %d EnemyBlackShueyes state-table pointer(s) from an older build repaired\n", fixed);
+}
+
 typedef struct { AlbwCtx ctx; uintptr_t sp, base; uint32_t len; } MainHdr;
 
 /* for ss_convert.c: the records' layout and the saved ranges */
@@ -795,6 +838,7 @@ static void do_load(int slot) {
        the next load's repair */
     if (&g_eft_tex_lo && eft_lo) { g_eft_tex_lo = eft_lo; g_eft_tex_hi = eft_hi; }
     kcl_prism_repair(memn);
+    black_shueyes_pmf_repair();
     pmem_arena_restore(arena, an);
     h3d_ss_state((void *)h3, hn, 1);
     if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln))

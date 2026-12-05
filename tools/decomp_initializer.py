@@ -860,14 +860,17 @@ def emit(usa, eu, mem, fn_of, tail=None, code=None):
             return ("v%d" % x) + plus(v[2]), None
         if len(v) == 3 and v[2] in ("w1", "w2", "n"):
             return "0x%Xu" % x, None
-        if len(v) == 3 and v[2] == "f":
-            return "0x%08Xu /* %r f */" % (x, struct.unpack("<f", struct.pack("<I", x))[0]), None
         if kind == "s":
             return "(uintptr_t)" + c_str(x), None
+        # RVCT uses vldmia/vstmia {s*} to block-copy PMFs and other pointer structs; check
+        # code/data symbol ranges before treating "f"-tagged words as floats (3DS addresses
+        # 0x00100000..0x007AF434 all have float exponent 0, i.e. ~1e-39 subnormals).
         if x in fn_of:
             return "(uintptr_t)&%s" % fn_of[x], fn_of[x]
         if RO <= x < END:
             return "(uintptr_t)&data_%08X" % x, "data_%08X" % x
+        if len(v) == 3 and v[2] == "f":
+            return "0x%08Xu /* %r f */" % (x, struct.unpack("<f", struct.pack("<I", x))[0]), None
         return "0x%08Xu" % x, None
 
     def fixed_value(v):
