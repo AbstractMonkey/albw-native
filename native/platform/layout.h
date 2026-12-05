@@ -36,6 +36,8 @@
  *                             auto (a built-in second screen only) | on (any presentation display) | off
  *   zoom 100                  how much of the world the top screen shows, percent: 100 (the game's own)
  *                             to 200 (twice as much each way); PageUp / PageDown
+ *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Video)
+ *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Video)
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
@@ -74,6 +76,8 @@ typedef struct { float x, y, w, h; } LayoutRect;
 
 #define LAYOUT_ZOOM_MIN 100
 #define LAYOUT_ZOOM_MAX 200
+#define LAYOUT_PIC_MIN 50    /* brightness / contrast, percent */
+#define LAYOUT_PIC_MAX 150
 
 /* Remembered geometry of one separate window (window points). */
 typedef struct { int x, y, w, h, has_pos, has_size; } LayoutWindowGeom;
@@ -97,6 +101,7 @@ typedef struct {
     int widescreen;          /* 1 = 16:9 top screen (wider view, not stretched) */
     int language;            /* game language: 0 = the computer's, 1 English, 2 French, 3 German, 4 Italian, 5 Spanish (read at start-up) */
     int show_bottom;         /* single_screen: the bottom screen is up (runtime only, not saved) */
+    int brightness, contrast; /* picture, percent: LAYOUT_PIC_MIN .. LAYOUT_PIC_MAX, 100 = unchanged */
     int zoom;                /* top screen view, percent: LAYOUT_ZOOM_MIN (the game's own) .. LAYOUT_ZOOM_MAX */
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */

@@ -8,7 +8,7 @@
  * Menus:
  *  File   Resume, State slot (1..10), Save state (F6), Load state (F7) - native/runtime/savestate.c,
  *         Reload controls (input.cfg), Quit game
- *  Video  Windows (separate / joined), Layout preset, Swap screens, Filter, Integer scale,
+ *  Video  Windows (separate / joined), Layout preset, Swap screens, Filter, Brightness, Contrast, Integer scale,
  *         Resolution (internal render scale 1x..8x), Fullscreen, Edit layout (the F3 mouse editor),
  *         Menu style (this menu as a bar across the top or as a centered panel with the same tabs)
  *  Controls  Device (keyboard / controller), one row per input.cfg action (Enter: press the new
@@ -72,7 +72,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -85,7 +85,7 @@ static const int menu_video_items[] = {
     MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
     MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
 #endif
-    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
+    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -201,13 +201,34 @@ static SDL_Window *menu_window(void) {
 static int menu_fullscreen(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 static const char *log_file(void) { const char *p = getenv("ALBW_LOG_FILE"); return p && *p ? p : NULL; }
-/* The zoom row is a slider: a bar ZOOM_BAR_CHARS wide that starts ZOOM_BAR_AT characters into the row */
+/* Slider rows (Zoom out, Brightness, Contrast): a bar ZOOM_BAR_CHARS wide that starts ZOOM_BAR_AT
+ * characters into the row */
 #define ZOOM_BAR_AT 15
 #define ZOOM_BAR_CHARS 20
-static float zoom_share(void) { return (float)(g_layout_cfg.zoom - LAYOUT_ZOOM_MIN) / (LAYOUT_ZOOM_MAX - LAYOUT_ZOOM_MIN); }
 static void menu_zoom_set(int percent) {
     if (plat_zoom_set(percent) || !g_menu_note[0])
         snprintf(g_menu_note, sizeof g_menu_note, "Shown when you resume. In game: PageDown / PageUp");
+}
+static int menu_is_slider(int i) { return i == MI_ZOOM || i == MI_BRIGHT || i == MI_CONTRAST; }
+static int *slider_val(int i, int *lo, int *hi) {
+    *lo = i == MI_ZOOM ? LAYOUT_ZOOM_MIN : LAYOUT_PIC_MIN;
+    *hi = i == MI_ZOOM ? LAYOUT_ZOOM_MAX : LAYOUT_PIC_MAX;
+    return i == MI_ZOOM ? &g_layout_cfg.zoom : i == MI_BRIGHT ? &g_layout_cfg.brightness : &g_layout_cfg.contrast;
+}
+static float slider_share(int i) {
+    int lo, hi, v = *slider_val(i, &lo, &hi);
+    return (float)(v - lo) / (hi - lo);
+}
+/* brightness / contrast: shown at once (the paused frame is redrawn with it), saved to layout.cfg */
+static void slider_set(int i, int v) {
+    if (i == MI_ZOOM) { menu_zoom_set(v); return; }
+    int lo, hi, *p = slider_val(i, &lo, &hi);
+    v = v < lo ? lo : v > hi ? hi : v;
+    if (v == *p) return;
+    *p = v;
+    plat_layout_changed();
+    fprintf(stderr, "layout: %s %d %%\n", i == MI_BRIGHT ? "brightness" : "contrast", v);
+    snprintf(g_menu_note, sizeof g_menu_note, "Saved. Enter: back to 100 %%");
 }
 static void menu_label(int i, char *buf, size_t n) {
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
@@ -232,6 +253,8 @@ static void menu_label(int i, char *buf, size_t n) {
         break;
     }
     case MI_ZOOM: snprintf(buf, n, "Zoom out%*s%3d %%", ZOOM_BAR_AT - 8 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.zoom); break;
+    case MI_BRIGHT: snprintf(buf, n, "Brightness%*s%3d %%", ZOOM_BAR_AT - 10 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.brightness); break;
+    case MI_CONTRAST: snprintf(buf, n, "Contrast%*s%3d %%", ZOOM_BAR_AT - 8 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.contrast); break;
     case MI_TOUCH:
         snprintf(buf, n, "Touch controls < %s >", g_layout_cfg.touch_controls == LAYOUT_TOUCH_OFF ? "Off"
                  : g_layout_cfg.touch_controls == LAYOUT_TOUCH_AUTO ? "Auto (off with a controller)" : "On");
@@ -603,6 +626,8 @@ static void menu_activate(int i, int dir) {
     case MI_ZOOM:   /* Enter: a step further out, and from the end back to the game's own view */
         menu_zoom_set(dir > 0 && g_layout_cfg.zoom >= LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MIN : g_layout_cfg.zoom + 10 * dir);
         break;
+    case MI_BRIGHT:   /* Enter: back to 100 %; Left / Right, +/-, the wheel or the mouse move it */
+    case MI_CONTRAST: slider_set(i, 100); break;
     case MI_TOUCH:   /* On -> Auto -> Off (Left: the other way) */
         g_layout_cfg.touch_controls = (g_layout_cfg.touch_controls + (dir < 0 ? 2 : 1)) % 3;
         plat_layout_changed();
@@ -725,13 +750,21 @@ static void menu_switch(int d) {
     g_menu_note[0] = 0;
 }
 static void menu_do(int dir) { menu_activate(menu_defs[g_menu_cur].items[g_menu_sel], dir); }
-static int menu_on_zoom(void) { return menu_defs[g_menu_cur].items[g_menu_sel] == MI_ZOOM; }
+/* the selected row when it is a slider, else 0 */
+static int menu_on_slider(void) {
+    int i = menu_defs[g_menu_cur].items[g_menu_sel];
+    return menu_is_slider(i) ? i : 0;
+}
+static void slider_step(int i, int d) {   /* Left / Right, + / -, the wheel: zoom 10 %, picture 5 % */
+    int lo, hi, v = *slider_val(i, &lo, &hi);
+    slider_set(i, v + (i == MI_ZOOM ? 10 : 5) * d);
+}
 /* Left / Right: the slider when it is selected, else the next menu */
 static void menu_sideways(int d) {
-    if (menu_on_zoom()) menu_zoom_set(g_layout_cfg.zoom + 10 * d);
+    if (menu_on_slider()) slider_step(menu_on_slider(), d);
     else menu_switch(d);
 }
-/* a click or drag at mouse x (window points) on the zoom row: set it from the bar; 0 = beside the bar */
+/* a click or drag at mouse x (window points) on the selected slider row: set it from the bar; 0 = beside the bar */
 static int menu_zoom_point(float mx, int dragging) {
     SDL_Window *mw = menu_window();
     int ww, wh;
@@ -744,8 +777,10 @@ static int menu_zoom_point(float mx, int dragging) {
     if (!dragging && (x < from - cw || x > from + wide + cw)) return 0;
     float share = (x - from) / wide;
     share = share < 0 ? 0 : share > 1 ? 1 : share;
-    int percent = LAYOUT_ZOOM_MIN + (int)(share * (LAYOUT_ZOOM_MAX - LAYOUT_ZOOM_MIN) / 5.0f + 0.5f) * 5;
-    menu_zoom_set(percent);
+    int item = menu_on_slider(), lo, hi;
+    if (!item) return 0;
+    slider_val(item, &lo, &hi);
+    slider_set(item, lo + (int)(share * (hi - lo) / 5.0f + 0.5f) * 5);
     return 1;
 }
 static int g_zoom_dragging;
@@ -808,8 +843,8 @@ static void menu_event(const SDL_Event *e) {
         else if (k == SDLK_LEFT) menu_sideways(-1);
         else if (k == SDLK_RIGHT) menu_sideways(1);
         else if (k == SDLK_TAB) menu_switch(back ? -1 : 1);
-        else if ((k == SDLK_MINUS || k == SDLK_KP_MINUS) && menu_on_zoom()) menu_zoom_set(g_layout_cfg.zoom - 10);
-        else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && menu_on_zoom()) menu_zoom_set(g_layout_cfg.zoom + 10);
+        else if ((k == SDLK_MINUS || k == SDLK_KP_MINUS) && menu_on_slider()) slider_step(menu_on_slider(), -1);
+        else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && menu_on_slider()) slider_step(menu_on_slider(), 1);
         else if (k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_DELETE) menu_do(-1);
         else if (k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) menu_do(1);
         else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) && !e->key.repeat) menu_do(back ? -1 : 1);
@@ -834,7 +869,10 @@ static void menu_event(const SDL_Event *e) {
         g_zoom_dragging = 0;
         return;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (menu_on_zoom() && e->wheel.y != 0) menu_zoom_set(g_layout_cfg.zoom + (e->wheel.y < 0 ? -5 : 5));
+        if (menu_on_slider() && e->wheel.y != 0) {
+            int item = menu_on_slider(), lo, hi, v = *slider_val(item, &lo, &hi);
+            slider_set(item, v + (e->wheel.y < 0 ? -5 : 5));
+        }
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (g_zoom_dragging && (e->motion.state & SDL_BUTTON_LMASK)) { menu_zoom_point(e->motion.x, 1); return; }
@@ -852,7 +890,7 @@ static void menu_event(const SDL_Event *e) {
             if (i >= 1000) { g_menu_cur = i - 1000; g_menu_sel = 0; }
             else if (i >= 0) {
                 g_menu_sel = i;
-                if (!menu_on_zoom()) menu_do(e->button.button == SDL_BUTTON_RIGHT ? -1 : 1);
+                if (!menu_on_slider()) menu_do(e->button.button == SDL_BUTTON_RIGHT ? -1 : 1);
                 else if (e->button.button == SDL_BUTTON_LEFT) g_zoom_dragging = menu_zoom_point(e->button.x, 0);
             }
             else if (i == -2) g_menu_open = 0;
@@ -885,8 +923,8 @@ static void menu_flush(int ww, int wh) {
 }
 
 /* the slider: a track, the filled part, and a knob; (x, y) = its left end, middle height */
-static void menu_zoom_bar(float x, float y, float w, float s) {
-    float at = x + w * zoom_share();
+static void menu_zoom_bar(float x, float y, float w, float s, float share) {
+    float at = x + w * share;
     menu_rect(x, y - 2.5f * s, w, 5 * s, 0.35f, 0.38f, 0.42f, 1);
     menu_rect(x, y - 2.5f * s, at - x, 5 * s, 0.85f, 0.70f, 0.25f, 1);
     menu_rect(at - 3 * s, y - 8 * s, 6 * s, 16 * s, 1.0f, 0.92f, 0.65f, 1);
@@ -933,7 +971,7 @@ static void menu_draw(int ww, int wh) {
         menu_label(i, buf, sizeof buf);
         float c = i == MI_SWAP && g_separate ? 0.5f : 1.0f;   /* swap only arranges the joined window */
         menu_text(g.dx + cw, y + (g.row - th) * 0.5f, s, buf, c, c, c, 1);
-        if (i == MI_ZOOM) menu_zoom_bar(g.dx + cw + ZOOM_BAR_AT * cw, y + g.row * 0.5f, ZOOM_BAR_CHARS * cw, s);
+        if (menu_is_slider(i)) menu_zoom_bar(g.dx + cw + ZOOM_BAR_AT * cw, y + g.row * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(i));
     }
     for (int k = 0; k < g.nnotes; k++) {
         float hs = s * 0.75f;
@@ -971,7 +1009,7 @@ static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, floa
     menu_nv = 0;
     menu_rect(x - cw, y - 6 * s, w + 2 * cw, th + 12 * s, 0.0f, 0.0f, 0.0f, 0.65f);
     menu_text(x, y, s, buf, 1.0f, 0.95f, 0.85f, 1.0f);
-    menu_zoom_bar(x + ZOOM_BAR_AT * cw, y + th * 0.5f, ZOOM_BAR_CHARS * cw, s);
+    menu_zoom_bar(x + ZOOM_BAR_AT * cw, y + th * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(MI_ZOOM));
     menu_flush(ww, wh);
 }
 

@@ -186,10 +186,17 @@ static const char *BLIT_VS =
     "uniform vec4 rect; out vec2 uv;\n"
     "void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); uv = p;\n"
     "  gl_Position = vec4(rect.xy + p * rect.zw, 0, 1); }\n";
+/* Picture adjustment (layout.cfg brightness / contrast, Esc > Video): pic = (brightness - 1, contrast - 1),
+ * so an unset uniform (0, 0) changes nothing (selector.c and the DRM lease share BLIT_FS without it). */
+#define PIC_GLSL "uniform vec2 pic;\n" \
+    "vec3 pic_adjust(vec3 c){ return clamp((c * (1.0 + pic.x) - 0.5) * (1.0 + pic.y) + 0.5, 0.0, 1.0); }\n"
 static const char *BLIT_FS =
     "#version 330 core\n"
-    "in vec2 uv; out vec4 o; uniform sampler2D tex;\n"
-    "void main(){ o = texture(tex, uv); }\n";
+    "in vec2 uv; out vec4 o; uniform sampler2D tex;\n" PIC_GLSL
+    "void main(){ o = texture(tex, uv); o.rgb = pic_adjust(o.rgb); }\n";
+static void pic_uniform(GLuint prog) {
+    glUniform2f(glGetUniformLocation(prog, "pic"), g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
+}
 
 static void target_init(Target *t, int w, int h) {
     t->w = w;
@@ -972,9 +979,9 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
 static GLuint icon_prog;
 static const char *ICON_FS =
     "#version 330 core\n"
-    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n"
+    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
     "void main(){ float a = clamp((1.0 - length(uv * 2.0 - 1.0)) * 10.0, 0.0, 1.0); if (a <= 0.0) discard;\n"
-    "  o = vec4(texture(tex, src.xy + uv * src.zw).rgb, a); }\n";
+    "  o = vec4(pic_adjust(texture(tex, src.xy + uv * src.zw).rgb), a); }\n";
 typedef struct { float cx, cy, r, lx, ly, lr; } ItemSlot;   /* slot centre / radius, badge centre / radius */
 static const ItemSlot item_slots[3] = {
     {289, 72, 25, 265, 49, 8},     /* X */
@@ -1055,6 +1062,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(icon_prog);
+    pic_uniform(icon_prog);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
@@ -1077,14 +1085,14 @@ static void items_composite(GLuint fbo, const Layout *l) {
 static GLuint skip_prog;
 static const char *SKIP_FS =
     "#version 330 core\n"
-    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n"
+    "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
     "void main(){ vec3 c = texture(tex, src.xy + uv * src.zw).rgb;\n"
     /* capsule of the pill in source 3DS pixels (the source rect is SKIP_X0..X1 x SKIP_Y0..Y1, uv.y up) */
     "  vec2 p = vec2(88.0 + uv.x * 144.0, 144.0 - uv.y * 48.0);\n"
     "  vec2 q = vec2(clamp(p.x, 111.0, 209.0), 120.0);\n"
     "  float inside = clamp((17.5 - length(p - q)) * 1.5, 0.0, 1.0);\n"
     "  float a = max(inside, clamp(max(c.r, max(c.g, c.b)) * 2.5, 0.0, 1.0));\n"   /* the glow fades into the scene */
-    "  if (a <= 0.0) discard; o = vec4(c, a); }\n";
+    "  if (a <= 0.0) discard; o = vec4(pic_adjust(c), a); }\n";
 enum { SKIP_X0 = 88, SKIP_Y0 = 96, SKIP_W = 144, SKIP_H = 48 };   /* source rect on the bottom screen (3DS px, y down) */
 static int g_skip_shown;          /* the button is drawn this frame */
 static float g_skip_win[4];       /* where: window pixels x, y, w, h */
@@ -1132,6 +1140,7 @@ static void skip_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(skip_prog);
+    pic_uniform(skip_prog);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
@@ -2048,6 +2057,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(blit_prog);
+    pic_uniform(blit_prog);
     glBindVertexArray(blit_vao);
     GLint loc = blit_rect_loc;
     GLint filter = g_layout_cfg.linear_filter ? GL_LINEAR : GL_NEAREST;
