@@ -27,18 +27,18 @@ int func_001151CC(uint32_t *dst, uint32_t *src);
 /* exact body with native pointers (also used by func_004CEAF0.c: its `a` is a stack Vec3, whose
  * address need not fit the 32-bit word of the func_ prototype on -m64) */
 int albw_anim_rotation(char *self, float *out, float *a, float f0, float f1) {
-    int32_t n = FLD(self, 0x2B80, int32_t);
-    if (n != 0) {
-        float t = func_0051E8AC((int)gp_u32(self), a, f0, f1);
-        if (gp_f2u(t) != 0x3F800000u) {
-            float x = (float)n * t;
-            int32_t k = gp_vcvt_s32(x);
-            float kf = (float)k;
-            if (VCMP_NE(kf, x) && VCMP_HI(0.0f, x))
-                k = k - 1;
-            float q[5];
-            func_0048B5D4(q, (float *)AT(self, 0x2B68), (uint32_t)k);
-            return func_00491404(out, q);
+    int32_t key_count = FLD(self, 0x2B80, int32_t);
+    if (key_count != 0) {
+        float anim_time = func_0051E8AC((int)gp_u32(self), a, f0, f1);
+        if (gp_f2u(anim_time) != 0x3F800000u) {
+            float scaled_frame = (float)key_count * anim_time;
+            int32_t key_idx = gp_vcvt_s32(scaled_frame);
+            float kf = (float)key_idx;
+            if (VCMP_NE(kf, scaled_frame) && VCMP_HI(0.0f, scaled_frame))
+                key_idx = key_idx - 1;
+            float quat[5];
+            func_0048B5D4(quat, (float *)AT(self, 0x2B68), (uint32_t)key_idx);
+            return func_00491404(out, quat);
         }
     }
     return func_001151CC((uint32_t *)out, (uint32_t *)AT(self, 0x2B84));

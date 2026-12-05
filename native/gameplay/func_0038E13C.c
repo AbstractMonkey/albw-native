@@ -92,29 +92,29 @@ static void play_se(int (*fn)(int, int *, int), const char *name) {
 
 /* effect handle {ptr, id} at self+0xA8: release the old one if still owned, create `name` from
  * player+0x344 (or clear when there is none). Returns 0 when it cleared. */
-static int set_effect(char *self, char *pl, char *name) {
-    char *h = self + 0xA8;
-    if (W(pl, 0x344) == 0) {
-        W(h, 0) = 0;
-        W(h, 4) = 0;
+static int set_effect(char *self, char *player, char *name) {
+    char *handle = self + 0xA8;
+    if (W(player, 0x344) == 0) {
+        W(handle, 0) = 0;
+        W(handle, 4) = 0;
         return 0;
     }
-    uint32_t o = W(h, 0);
-    if (o != 0 && W(P(o), 0x1C) == W(h, 4))
-        func_00110848((int)o);
+    uint32_t old_obj = W(handle, 0);
+    if (old_obj != 0 && W(P(old_obj), 0x1C) == W(handle, 4))
+        func_00110848((int)old_obj);
     int tmp[2];
-    func_004A1B9C(tmp, (int)W(pl, 0x344), (unsigned *)name);   /* [r6,#0x24] reload */
-    FLD(h, 0, int) = tmp[0];
-    FLD(h, 4, int) = tmp[1];
+    func_004A1B9C(tmp, (int)W(player, 0x344), (unsigned *)name);   /* [r6,#0x24] reload */
+    FLD(handle, 0, int) = tmp[0];
+    FLD(handle, 4, int) = tmp[1];
     return 1;
 }
 
 int func_0038E13C(uint32_t self_w, uint32_t req_w) {
     char *self = P(self_w), *req = P(req_w);
     FLD(P(W(self, 0x50)), 0x15C, float) = 0.0f;
-    int32_t id = FLD(req, 2, int16_t);
+    int32_t action_id = FLD(req, 2, int16_t);
 
-    if (id == 0x67) {
+    if (action_id == 0x67) {
         play_se(func_004EA104, s_SE_PL_WALL_IN_0038e4e0);
         func_002E3608((int)W(data_0070A518, 0), 0, 0xB);
         func_001DC3C4((int)W(self, 0x28), gp_u32(data_007A9260), 0);
@@ -124,14 +124,14 @@ int func_0038E13C(uint32_t self_w, uint32_t req_w) {
         memcpy(self + 0x7C, req + 8, 12);
         memcpy(self + 0x88, req + 0x14, 12);
         W(self, 0x94) = W(req, 0x20);
-        char *pl = P(W(self, 0x28));
-        uint32_t k = W(pl, 0x4B0);
+        char *player = P(W(self, 0x28));
+        uint32_t k = W(player, 0x4B0);
         if (k == 2)
-            set_effect(self, pl, s_ToImageG_0038e4f8);
+            set_effect(self, player, s_ToImageG_0038e4f8);
         else if (k == 3)
-            set_effect(self, pl, s_ToImageB_0038e504);
+            set_effect(self, player, s_ToImageB_0038e504);
         else if (k == 4)
-            set_effect(self, pl, s_ToImageR_0038e510);
+            set_effect(self, player, s_ToImageR_0038e510);
         func_004A37EC((int *)(self + 0xA8), (float *)(self + 0x7C), (uint32_t *)(self + 0x88), 1.0f);
         FLD(self, 0x74, uint16_t) = 2;
         FLD(self, 0xA4, uint8_t) = 1;
@@ -142,8 +142,8 @@ int func_0038E13C(uint32_t self_w, uint32_t req_w) {
         W(P(W(self, 0x28)), 0x5C0) = W(self, 0x94);
         uint8_t c = FLD(P(W(self, 0x2C)), 0x161, uint8_t);
         if (c == 0) {
-            int *yp = (int *)P(W(self, 0x3C));
-            int r = func_0051D188(yp, yaw, *yp);
+            int *yaw_ptr = (int *)P(W(self, 0x3C));
+            int r = func_0051D188(yaw_ptr, yaw, *yaw_ptr);
             FLD(P(W(self, 0x40)), 0, uint8_t) = (uint8_t)r;
         } else {
             FLD(P(W(self, 0x40)), 0, uint8_t) = (c == 1);
@@ -151,17 +151,17 @@ int func_0038E13C(uint32_t self_w, uint32_t req_w) {
         return func_00270300((int)W(data_0070BB80, 0), 1, -1);
     }
 
-    if (id == 0x68) {
+    if (action_id == 0x68) {
         FLD(self, 0x72, uint8_t) = 1;
         int anim = 0x85;
         if (FLD(P(W(P(W(self, 0x50)), 0x28)), 0x24, uint8_t) != 1)
             anim = FLD(P(W(self, 0x28)), 0x5AC, uint8_t) != 0 ? 0x83 : 0x84;
-        char *m = P(W(self, 0x4C));
-        func_0028D580((unsigned *)(m + 0x3C), anim, 1, 1, 6);
-        func_0028D580((unsigned *)(m + 0x5C), anim, 1, 1, 6);
+        char *anim_set = P(W(self, 0x4C));
+        func_0028D580((unsigned *)(anim_set + 0x3C), anim, 1, 1, 6);
+        func_0028D580((unsigned *)(anim_set + 0x5C), anim, 1, 1, 6);
         W(self, 0x94) = W(P(W(self, 0x28)), 0x5C0);
-    } else if (id != 0x69 && id != 0x6A) {
-        return id;
+    } else if (action_id != 0x69 && action_id != 0x6A) {
+        return action_id;
     }
 
     /* 0x68 / 0x69 / 0x6A: leave the wall */
@@ -181,38 +181,38 @@ int func_0038E13C(uint32_t self_w, uint32_t req_w) {
         play_se(func_004EA104, s_SE_PL_WALL_OUT_FORCE_0038e548);
     }
     {
-        char *pl = P(W(self, 0x28));
-        W(self, 0x7C) = W(pl, 0x5B4);
-        W(self, 0x80) = W(pl, 0x5B8);
-        W(self, 0x84) = W(pl, 0x5BC);
+        char *player = P(W(self, 0x28));
+        W(self, 0x7C) = W(player, 0x5B4);
+        W(self, 0x80) = W(player, 0x5B8);
+        W(self, 0x84) = W(player, 0x5BC);
     }
     albw_vec3_normalize((float *)(self + 0x7C));
     W(P(W(self, 0x3C)), 0) = (uint32_t)func_0068C690((float *)(self + 0x7C));
     FLD(self, 0xB4, float) = 0.0f;
     FLD(self, 0xB8, float) = 0.0f;
     FLD(self, 0xBC, float) = 0.0f;
-    float tmp[3];
-    func_00115D70(tmp, (float *)(self + 0x7C), FLD(req, 2, uint16_t) == 0x6A ? 2.0f : 0.5f);
-    memcpy(self + 0xC0, tmp, 12);
+    float push_vec[3];
+    func_00115D70(push_vec, (float *)(self + 0x7C), FLD(req, 2, uint16_t) == 0x6A ? 2.0f : 0.5f);
+    memcpy(self + 0xC0, push_vec, 12);
 
     {
-        char *pl = P(W(self, 0x28));
-        if ((FLD(P(W(pl, 0x5F4)), 0x3BAC, uint16_t) & 0x7E0) != 0x2E0) {
-            set_effect(self, pl, s__WallOut_0038e86f + 1);
+        char *player = P(W(self, 0x28));
+        if ((FLD(P(W(player, 0x5F4)), 0x3BAC, uint16_t) & 0x7E0) != 0x2E0) {
+            set_effect(self, player, s__WallOut_0038e86f + 1);
         } else {
-            set_effect(self, pl, s_WallOutGrass_0038e878);
+            set_effect(self, player, s_WallOutGrass_0038e878);
             play_se(func_004EA104, s_SE_PL_WALL_OUT_GRASS_0038e888);
         }
     }
     func_004A37EC((int *)(self + 0xA8), (float *)(self + 0x7C), (uint32_t *)P(W(self, 0x30)), 1.0f);
 
-    float pos[3], half[3], sum[3], arg[3];             /* sp+0x28, sp+0x34, sp+0, sp+0xC */
+    float pos[3], half[3], sum[3], exit_pos[3];             /* sp+0x28, sp+0x34, sp+0, sp+0xC */
     memcpy(pos, P(W(self, 0x30)), 12);
     func_00115D70(sum, (float *)(self + 0x7C), 0.5f);
     memcpy(half, sum, 12);
     func_00115C54(sum, pos, half);
-    memcpy(arg, sum, 12);
-    func_001DB854((int)W(self, 0x28), (uint32_t *)arg, (uint32_t *)pos);
+    memcpy(exit_pos, sum, 12);
+    func_001DB854((int)W(self, 0x28), (uint32_t *)exit_pos, (uint32_t *)pos);
     FLD(P(W(self, 0x28)), 0x5A8, float) = 1.0f;
     W(self, 0xB0) = 0;
     if (FLD(P(W(self, 0x2C)), 0x96, uint8_t) != 0) {
@@ -222,9 +222,9 @@ int func_0038E13C(uint32_t self_w, uint32_t req_w) {
     } else {
         func_002916E8();
     }
-    char *pl = P(W(self, 0x28));
-    if (FLD(pl, 0x6BA, uint8_t) == 0) {
-        FLD(pl, 0x6BA, uint8_t) = 1;
+    char *player = P(W(self, 0x28));
+    if (FLD(player, 0x6BA, uint8_t) == 0) {
+        FLD(player, 0x6BA, uint8_t) = 1;
         FLD(self, 0xA4, uint8_t) = 1;
         FLD(self, 0xA5, uint8_t) = 1;
         FLD(self, 0xA6, uint8_t) = 0;

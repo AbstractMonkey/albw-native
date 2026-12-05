@@ -91,7 +91,7 @@ static char *act(char *self) { return GPTR(self, 0x34, char); }
 
 float func_002B0D7C(int self_w, int id, uint32_t frames, int flag, float strength) {
     char *self = (char *)gp_ptr((uint32_t)self_w);
-    uint32_t r8 = (uint32_t)id - 5;
+    uint32_t faint_id_offset = (uint32_t)id - 5;
     float speed = strength;   /* s16 */
     int restart;              /* sl */
     int play_anim;            /* r6 */
@@ -118,7 +118,7 @@ L_db0:
         goto L_e04;
     }
 L_de8:
-    if (r8 > 4) {
+    if (faint_id_offset > 4) {
         play_anim = 1;
         goto L_ddc;
     }
@@ -149,7 +149,7 @@ L_e04:
     set_timer(self, 0x2C, 0x28, 0x30, frames);
     set_timer(self, 0x14C, 0x148, 0x150, frames);
 
-    if (r8 <= 4 || id == 10) {
+    if (faint_id_offset <= 4 || id == 10) {
         if (FLD(self, 0x113, uint8_t) != 0) {
             func_002ABEC8((int *)act(self), (int)gp_u32(self + 0xEC));
         } else {
@@ -208,7 +208,7 @@ L_e04:
     FLD(self, 0x140, uint32_t) = 0;
     FLD(self, 0x144, float) = 0.0f;
     FLD(self, 0x13C, uint32_t) = 0;
-    if (flag == 0 && r8 <= 4) {     /* L_1174 */
+    if (flag == 0 && faint_id_offset <= 4) {     /* L_1174 */
         char *a = act(self);
         int8_t k = FLD(a, 0x77D, int8_t);
         if (k >= 0)
@@ -225,7 +225,7 @@ L_e04:
                   (uint32_t)(int32_t)FLD(self, 0x111, int8_t), 0);
     FLD(act(self), 0x5A0, uint32_t) &= ~0x800u;
     func_004FB2F0(act_w(self), anim_f);            /* reads r0 only */
-    if (r8 <= 4) {
+    if (faint_id_offset <= 4) {
         FLD(self, 0x38, uint16_t) &= (uint16_t)~0x20;
     } else if (FLD(self, 0x38, uint16_t) & 0x20) {
         uint32_t n = FLD(self, 0x158, uint8_t);
@@ -251,9 +251,9 @@ L_e04:
     }
     /* ---- L_131C ---- */
     if (restart) {
-        int id2 = func_0058AB74(act_w(self));
-        float f2 = func_0058AA40(act_w(self));
-        if (!(FLD(act(self), 0x82A, uint8_t) == 0 && anim_id == id2 && VCMP_EQ(anim_f, f2))) {
+        int cur_anim_id = func_0058AB74(act_w(self));
+        float cur_anim_frame = func_0058AA40(act_w(self));
+        if (!(FLD(act(self), 0x82A, uint8_t) == 0 && anim_id == cur_anim_id && VCMP_EQ(anim_f, cur_anim_frame))) {
             set_timer(self, 0x140, 0x13C, 0x144, gp_vcvt_u32(func_0058AC38(act_w(self))));
             if (FLD(act(self), 0x59C, uint32_t) & 0x40000000u)
                 return 0.0f;

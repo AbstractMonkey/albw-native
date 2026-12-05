@@ -81,7 +81,11 @@ extern int DAT_0064e814;
 
 /* WARNING: Type propagation algorithm not settling */
 
-undefined4 func_0064CB28(int *param_1,int *param_2,int *param_3)
+/* Wall-walker next-face search (up x normal; mirror of func_0064E9F4):
+ * Face: +0x24([9..11]) v0, +0x30([12..14]) face_normal, +0x3C([15..23]) edge_normals[3], +0x68([0x1A]) tri_height
+ * step_in: [0] cur_face, [1..3] start_pos, [4..6] move_dir, [7..9] normal, [10] *up, [11] step_len, [12] avail_faces, [13] seg_idx
+ * result: [0] rem_dist, [1..3] out_pos, [4..6] out_dir, [7] *top_pos, [8] out_face, [9] seg_list(0x9C/seg), [10] depth */
+undefined4 func_0064CB28(int *walker,int *result,int *step_in)
 
 {
   undefined1 uVar1;
@@ -135,22 +139,22 @@ undefined4 func_0064CB28(int *param_1,int *param_2,int *param_3)
   #define local_44c (*(float ******* *)(albw_frame + 0x14))
   #define pppppppfStack_448 (*(float ******* *)(albw_frame + 0x18))
   #define ppppppfStack_444 (*(float ****** *)(albw_frame + 0x1c))
-  #define local_440 (*(uint *)(albw_frame + 0x20))
-  #define iStack_43c (*(int *)(albw_frame + 0x24))
-  #define local_438 (*(int *)(albw_frame + 0x28))
-  #define local_434 (*(undefined4 * *)(albw_frame + 0x2c))
-  #define local_228 (*(float ******* *)(albw_frame + 0x238))
-  #define local_224 (*(float ******* *)(albw_frame + 0x23c))
-  #define local_220 (*(float ******* *)(albw_frame + 0x240))
-  #define local_21c (*(float *)(albw_frame + 0x244))
-  #define local_218 (*(float *)(albw_frame + 0x248))
-  #define local_214 (*(float *)(albw_frame + 0x24c))
-  #define local_210 (*(float ******* *)(albw_frame + 0x250))
-  #define local_20c (*(float ******* *)(albw_frame + 0x254))
-  #define local_208 (*(float ******* *)(albw_frame + 0x258))
-  #define local_204 (*(float *)(albw_frame + 0x25c))
-  #define local_200 (*(float *)(albw_frame + 0x260))
-  #define local_1fc (*(float *)(albw_frame + 0x264))
+  #define cand_count (*(uint *)(albw_frame + 0x20))
+  #define cand_cap (*(int *)(albw_frame + 0x24))
+  #define cand_ptrs (*(int *)(albw_frame + 0x28))
+  #define cand_freelist (*(undefined4 * *)(albw_frame + 0x2c))
+  #define start_pos_x (*(float ******* *)(albw_frame + 0x238))
+  #define start_pos_y (*(float ******* *)(albw_frame + 0x23c))
+  #define start_pos_z (*(float ******* *)(albw_frame + 0x240))
+  #define move_dir_x (*(float *)(albw_frame + 0x244))
+  #define move_dir_y (*(float *)(albw_frame + 0x248))
+  #define move_dir_z (*(float *)(albw_frame + 0x24c))
+  #define ray_origin_x (*(float ******* *)(albw_frame + 0x250))
+  #define ray_origin_y (*(float ******* *)(albw_frame + 0x254))
+  #define ray_origin_z (*(float ******* *)(albw_frame + 0x258))
+  #define ray_dir_x (*(float *)(albw_frame + 0x25c))
+  #define ray_dir_y (*(float *)(albw_frame + 0x260))
+  #define ray_dir_z (*(float *)(albw_frame + 0x264))
   #define local_1f8 ((float ******* *)(albw_frame + 0x268))
   #define local_1e8 (*(float ******* *)(albw_frame + 0x278))
   #define local_1e4 (*(float ******* *)(albw_frame + 0x27c))
@@ -175,9 +179,9 @@ undefined4 func_0064CB28(int *param_1,int *param_2,int *param_3)
   #define local_198 (*(float ******* *)(albw_frame + 0x2c8))
   #define pppppppfStack_194 (*(float ******* *)(albw_frame + 0x2cc))
   #define pppppppfStack_190 (*(float ******* *)(albw_frame + 0x2d0))
-  #define local_18c (*(float ******* *)(albw_frame + 0x2d4))
-  #define local_188 (*(float ******* *)(albw_frame + 0x2d8))
-  #define local_184 (*(float ******* *)(albw_frame + 0x2dc))
+  #define end_pos_x (*(float ******* *)(albw_frame + 0x2d4))
+  #define end_pos_y (*(float ******* *)(albw_frame + 0x2d8))
+  #define end_pos_z (*(float ******* *)(albw_frame + 0x2dc))
   #define local_180 (*(float *)(albw_frame + 0x2e0))
   #define local_17c (*(int *)(albw_frame + 0x2e4))
   #define local_178 (*(int *)(albw_frame + 0x2e8))
@@ -238,94 +242,94 @@ undefined4 func_0064CB28(int *param_1,int *param_2,int *param_3)
   #define local_8c (*(float *)(albw_frame + 0x3d4))
   #define local_88 (*(float ******* *)(albw_frame + 0x3d8))
   #define local_84 (*(float *)(albw_frame + 0x3dc))
-  #define local_80 ((float *)(albw_frame + 0x3e0))
-  #define local_30 (*(int * *)(albw_frame + 0x430))
-  #define piStack_2c (*(int * *)(albw_frame + 0x434))
-  #define piStack_28 (*(int * *)(albw_frame + 0x438))
-  if (param_2 != (int *)0x0) {
-    param_2[10] = param_2[10] + 1;
+  #define horiz_dir_buf ((float *)(albw_frame + 0x3e0))
+  #define walker_saved (*(int * *)(albw_frame + 0x430))
+  #define result_saved (*(int * *)(albw_frame + 0x434))
+  #define step_in_saved (*(int * *)(albw_frame + 0x438))
+  if (result != (int *)0x0) {
+    result[10] = result[10] + 1;
   }
   lVar38 = (ulonglong)DAT_0064ced0 << 0x20;
   pfVar12 = (float *)0x0;
-  local_20c = (float *******)DAT_0064cec8[1];
-  local_210 = (float *******)*DAT_0064cec8;
-  local_208 = (float *******)DAT_0064cec8[2];
-  local_204 = *DAT_0064cecc;
-  local_200 = DAT_0064cecc[1];
-  local_1fc = DAT_0064cecc[2];
-  local_228 = (float *******)param_3[1];
-  local_224 = (float *******)param_3[2];
-  local_220 = (float *******)param_3[3];
-  local_21c = ALBW_AS_F32(param_3[4]);
-  local_218 = ALBW_AS_F32(param_3[5]);
-  local_214 = ALBW_AS_F32(param_3[6]);
-  local_30 = param_1;
-  piStack_2c = param_2;
-  piStack_28 = param_3;
-  func_00688AB0(&local_440);
+  ray_origin_y = (float *******)DAT_0064cec8[1];
+  ray_origin_x = (float *******)*DAT_0064cec8;
+  ray_origin_z = (float *******)DAT_0064cec8[2];
+  ray_dir_x = *DAT_0064cecc;
+  ray_dir_y = DAT_0064cecc[1];
+  ray_dir_z = DAT_0064cecc[2];
+  start_pos_x = (float *******)step_in[1];
+  start_pos_y = (float *******)step_in[2];
+  start_pos_z = (float *******)step_in[3];
+  move_dir_x = ALBW_AS_F32(step_in[4]);
+  move_dir_y = ALBW_AS_F32(step_in[5]);
+  move_dir_z = ALBW_AS_F32(step_in[6]);
+  walker_saved = walker;
+  result_saved = result;
+  step_in_saved = step_in;
+  func_00688AB0(&cand_count);
   local_120 = (float *******)0x0;
   local_15c = 0.0;
   pppppppfVar11 = DAT_0064ced4;
-  func_00115D70((float *)&local_458,(float *)(param_3 + 7),ALBW_AS_F32(DAT_0064ced4));
+  func_00115D70((float *)&local_458,(float *)(step_in + 7),ALBW_AS_F32(DAT_0064ced4));
   local_1a4 = local_458;
   pppppppfStack_1a0 = local_454;
   ppppppfStack_19c = local_450;
-  func_00115C54((float *)&local_458,(float *)(param_3 + 1),(float *)&local_1a4);
+  func_00115C54((float *)&local_458,(float *)(step_in + 1),(float *)&local_1a4);
   local_44c = local_458;
   pppppppfStack_448 = local_454;
   ppppppfStack_444 = local_450;
-  func_00115D70((float *)&local_45c,(float *)(local_30 + 0x15),ALBW_AS_F32(pppppppfVar11));
+  func_00115D70((float *)&local_45c,(float *)(walker_saved + 0x15),ALBW_AS_F32(pppppppfVar11));
   local_198 = local_45c;
   pppppppfStack_194 = local_458;
   pppppppfStack_190 = local_454;
   func_00115C54((float *)&local_460,(float *)&local_44c,(float *)&local_198);
-  local_210 = (float *******)local_460;
-  local_20c = local_45c;
-  local_208 = local_458;
-  local_204 = ALBW_AS_F32(param_3[4]);
-  local_200 = ALBW_AS_F32(param_3[5]);
-  local_1fc = ALBW_AS_F32(param_3[6]);
+  ray_origin_x = (float *******)local_460;
+  ray_origin_y = local_45c;
+  ray_origin_z = local_458;
+  ray_dir_x = ALBW_AS_F32(step_in[4]);
+  ray_dir_y = ALBW_AS_F32(step_in[5]);
+  ray_dir_z = ALBW_AS_F32(step_in[6]);
   local_1dc = (float *******)0x0;
-  func_00115D70((float *)&local_458,(float *)(param_3 + 7),ALBW_AS_F32(pppppppfVar11));
+  func_00115D70((float *)&local_458,(float *)(step_in + 7),ALBW_AS_F32(pppppppfVar11));
   local_13c = local_458;
   local_138 = local_454;
   local_134 = (float *******)local_450;
-  func_00115C54((float *)&local_458,(float *)(param_3 + 1),(float *)&local_13c);
+  func_00115C54((float *)&local_458,(float *)(step_in + 1),(float *)&local_13c);
   uVar40 = (undefined4)((ulonglong)lVar38 >> 0x20);
-  local_210 = local_458;
-  local_20c = local_454;
-  local_208 = (float *******)local_450;
-  local_204 = ALBW_AS_F32(param_3[4]);
-  local_200 = ALBW_AS_F32(param_3[5]);
+  ray_origin_x = local_458;
+  ray_origin_y = local_454;
+  ray_origin_z = (float *******)local_450;
+  ray_dir_x = ALBW_AS_F32(step_in[4]);
+  ray_dir_y = ALBW_AS_F32(step_in[5]);
   uVar31 = ZEXT48(DAT_0064cee0);
-  local_1fc = ALBW_AS_F32(param_3[6]);
-  iVar2 = *param_3;
-  pppppppfVar35 = (float *******)param_3[0xb];
+  ray_dir_z = ALBW_AS_F32(step_in[6]);
+  iVar2 = *step_in;
+  pppppppfVar35 = (float *******)step_in[0xb];
   local_1d8 = (float *******)0x1;
   local_454 = (float *******)(iVar2 + 0x24);
   fVar19 = *(float *)(iVar2 + 0x30);
   fVar21 = *(float *)(iVar2 + 0x34);
   fVar23 = *(float *)(iVar2 + 0x38);
-  fVar16 = local_21c * fVar19 + local_218 * fVar21 + local_214 * fVar23;
+  fVar16 = move_dir_x * fVar19 + move_dir_y * fVar21 + move_dir_z * fVar23;
   fVar28 = DAT_0064ced8;
   pppppppfVar36 = DAT_0064cedc;
-  local_100 = (float *******)&local_228;
+  local_100 = (float *******)&start_pos_x;
   if ((fVar16 < DAT_0064ced8) || (ALBW_AS_F32(pppppppfVar11) < fVar16)) {
     pppppppfVar34 =
          (float *******)
          CF_FBITS((((fVar19 * ALBW_AS_F32(*local_454) + fVar21 * *(float *)(iVar2 + 0x28) +
            fVar23 * *(float *)(iVar2 + 0x2c)) -
-          (fVar19 * ALBW_AS_F32(local_228) + fVar21 * ALBW_AS_F32(local_224) + fVar23 * ALBW_AS_F32(local_220))) /
+          (fVar19 * ALBW_AS_F32(start_pos_x) + fVar21 * ALBW_AS_F32(start_pos_y) + fVar23 * ALBW_AS_F32(start_pos_z))) /
          fVar16));
     pppppppfVar17 = (float *******)CF_FBITS((ALBW_AS_F32(pppppppfVar34) - ALBW_AS_F32(pppppppfVar35)));
     pppppppfVar27 = DAT_0064cee0;
     if ((ALBW_AS_F32(pppppppfVar17) <= ALBW_AS_F32(pppppppfVar11)) && (DAT_0064ced8 <= ALBW_AS_F32(pppppppfVar34))) {
       pppppppfVar35 = pppppppfVar11;
-      func_00115D70((float *)&local_1e8,&local_21c,ALBW_AS_F32(pppppppfVar34));
+      func_00115D70((float *)&local_1e8,&move_dir_x,ALBW_AS_F32(pppppppfVar34));
       local_158 = local_1e8;
       local_154 = local_1e4;
       local_150 = local_1e0;
-      func_00115C54((float *)&local_1e8,(float *)&local_228,(float *)&local_158);
+      func_00115C54((float *)&local_1e8,(float *)&start_pos_x,(float *)&local_158);
       local_1f8[0] = local_1e8;
       local_1f8[1] = local_1e4;
       local_1f8[2] = local_1e0;
@@ -351,7 +355,7 @@ LAB_0064d098:
   }
   else {
     pppppppfVar30 = pppppppfVar11;
-    func_00115C70((float *)&local_1e8,(float *)&local_228,(float *)local_454);
+    func_00115C70((float *)&local_1e8,(float *)&start_pos_x,(float *)local_454);
     uVar40 = (undefined4)((ulonglong)lVar38 >> 0x20);
     pppppppfVar34 = (float *******)uVar31;
     pppppppfVar17 =
@@ -374,8 +378,8 @@ LAB_0064d098:
         pppppfVar20 = ppppppfVar3[2];
         pppppppfVar17 =
              (float *******)
-             CF_FBITS((local_21c * ALBW_AS_F32(*ppppppfVar3) + local_218 * ALBW_AS_F32(pppppfVar22) +
-             local_214 * ALBW_AS_F32(pppppfVar20)));
+             CF_FBITS((move_dir_x * ALBW_AS_F32(*ppppppfVar3) + move_dir_y * ALBW_AS_F32(pppppfVar22) +
+             move_dir_z * ALBW_AS_F32(pppppfVar20)));
         bVar14 = fVar16 == ALBW_AS_F32(pppppppfVar17);
         bVar15 = ALBW_AS_F32(pppppppfVar17) <= fVar16;
         if (!bVar15 || bVar14) {
@@ -401,7 +405,7 @@ LAB_0064d098:
             if (!bVar14) {
               fparam_0 = pppppppfVar27;
             }
-            func_00115D70((float *)&local_11c,&local_21c,ALBW_AS_F32(fparam_0));
+            func_00115D70((float *)&local_11c,&move_dir_x,ALBW_AS_F32(fparam_0));
             local_130 = local_11c;
             local_12c = local_118;
             local_128 = local_114;
@@ -437,10 +441,10 @@ LAB_0064d078:
     if ((pppppppfVar34 == (float *******)0xff7fffff) || ((int)pppppppfVar34 < DAT_0064d3d4))
     goto LAB_0064d098;
   }
-  local_1e0 = (float *******)(local_30 + 0xf40);
-  if (*(char *)((int)local_30 + 0x3dc2) == '\0') {
+  local_1e0 = (float *******)(walker_saved + 0xf40);
+  if (*(char *)((int)walker_saved + 0x3dc2) == '\0') {
     pppppppfVar35 = pppppppfVar34;
-    local_15c = ALBW_AS_F32(func_001EA738((undefined4)(uintptr_t)(local_30),(int *)&local_148,param_3[0xc],(float *)&local_210,
+    local_15c = ALBW_AS_F32(func_001EA738((undefined4)(uintptr_t)(walker_saved),(int *)&local_148,step_in[0xc],(float *)&ray_origin_x,
                                      ALBW_AS_F32(pppppppfVar34)));
     pppppppfVar17 = pppppppfVar34;
     pppppppfVar34 = pppppppfVar35;
@@ -449,32 +453,32 @@ LAB_0064d078:
   uVar37 = CONCAT44(DAT_0064d3d8,pppppppfVar27);
   uVar39 = CONCAT44(uVar40,DAT_0064d3dc);
   if (local_15c == 0.0 && local_1d8 == (float *******)0x0) {
-    if ((param_2 == (int *)0x0) || (param_2[10] != 1)) {
+    if ((result == (int *)0x0) || (result[10] != 1)) {
       return 3;
     }
-    local_18c = local_228;
-    local_188 = local_224;
-    local_184 = local_220;
+    end_pos_x = start_pos_x;
+    end_pos_y = start_pos_y;
+    end_pos_z = start_pos_z;
     pppppppfVar35 = pppppppfVar36;
 LAB_0064da24:
-    iVar2 = param_3[0xc];
+    iVar2 = step_in[0xc];
     pppppppfVar34 = pppppppfVar36;
-    func_0010F1F8((int *)(*param_3 + *(int *)(iVar2 + 0xc)),ALBW_AS_F32(pppppppfVar17));
+    func_0010F1F8((int *)(*step_in + *(int *)(iVar2 + 0xc)),ALBW_AS_F32(pppppppfVar17));
     *(int *)(iVar2 + 8) = *(int *)(iVar2 + 8) + -1;
 LAB_0064da44:
-    pppppppfVar17 = (float *******)param_3[0xb];
+    pppppppfVar17 = (float *******)step_in[0xb];
     pppppppfVar36 = (float *******)CF_FBITS((ALBW_AS_F32(pppppppfVar17) - ALBW_AS_F32(pppppppfVar34)));
-    local_1e0 = (float *******)(param_3[0xc] - *(int *)(param_3[0xc] + 0xc));
-    iVar2 = *(int *)(param_3[0xc] + 0xc);
-    piVar5 = (int *)(*(int *)(param_3[0xc] + 4) - iVar2);
+    local_1e0 = (float *******)(step_in[0xc] - *(int *)(step_in[0xc] + 0xc));
+    iVar2 = *(int *)(step_in[0xc] + 0xc);
+    piVar5 = (int *)(*(int *)(step_in[0xc] + 4) - iVar2);
     if ((float *******)piVar5 != local_1e0) {
       do {
         pppppppfVar17 =
              (float *******)
-             CF_FBITS((ALBW_AS_F32(piVar5[0xc]) * ALBW_AS_F32(param_3[7]) + ALBW_AS_F32(piVar5[0xd]) * ALBW_AS_F32(param_3[8]) +
-             ALBW_AS_F32(piVar5[0xe]) * ALBW_AS_F32(param_3[9])));
+             CF_FBITS((ALBW_AS_F32(piVar5[0xc]) * ALBW_AS_F32(step_in[7]) + ALBW_AS_F32(piVar5[0xd]) * ALBW_AS_F32(step_in[8]) +
+             ALBW_AS_F32(piVar5[0xe]) * ALBW_AS_F32(step_in[9])));
         if (((pppppppfVar17 <= DAT_0064e804) &&
-            (func_00115C70(&local_8c,(float *)&local_18c,(float *)(piVar5 + 9)),
+            (func_00115C70(&local_8c,(float *)&end_pos_x,(float *)(piVar5 + 9)),
             pppppppfVar17 = local_88,
             local_8c * ALBW_AS_F32(piVar5[0xf]) + ALBW_AS_F32(local_88) * ALBW_AS_F32(piVar5[0x10]) +
             local_84 * ALBW_AS_F32(piVar5[0x11]) <= ALBW_AS_F32(pppppppfVar11))) &&
@@ -489,12 +493,12 @@ LAB_0064da44:
           }
           if (fVar16 != -3.4028235e+38) {
             local_1f8[1] = (float *******)
-                           CF_FBITS((ALBW_AS_F32(piVar5[0xc]) * ALBW_AS_F32(param_3[4]) +
-                            ALBW_AS_F32(piVar5[0xd]) * ALBW_AS_F32(param_3[5]) +
-                           ALBW_AS_F32(piVar5[0xe]) * ALBW_AS_F32(param_3[6])));
+                           CF_FBITS((ALBW_AS_F32(piVar5[0xc]) * ALBW_AS_F32(step_in[4]) +
+                            ALBW_AS_F32(piVar5[0xd]) * ALBW_AS_F32(step_in[5]) +
+                           ALBW_AS_F32(piVar5[0xe]) * ALBW_AS_F32(step_in[6])));
             if (pfVar12 == (float *)0x0) {
-              func_00115E10((float *)&local_1dc,(float *)DAT_0064e800,(float *)(param_3 + 7));
-              pfVar12 = local_80;
+              func_00115E10((float *)&local_1dc,(float *)DAT_0064e800,(float *)(step_in + 7));
+              pfVar12 = horiz_dir_buf;
               func_00115E10(pfVar12,(float *)&local_1dc,(float *)DAT_0064e800);
             }
             if (DAT_0064e808 < local_1f8[1]) {
@@ -541,7 +545,7 @@ LAB_0064da44:
                 local_1ac = ALBW_AS_F32(piVar5[10]) + fVar24 * fVar19;
                 local_1a8 = ALBW_AS_F32(piVar5[0xb]) + fVar21 * fVar19;
               }
-              func_00115C70(&local_15c,&local_1c8,(float *)(param_3 + 1));
+              func_00115C70(&local_15c,&local_1c8,(float *)(step_in + 1));
               iVar9 = 0;
               pppppppfVar27 =
                    (float *******)
@@ -553,7 +557,7 @@ LAB_0064da44:
                 pppppppfVar30 = pppppppfVar17;
                 if (iVar9 != 2) {
                   func_00115C70((float *)&local_45c,&local_1c8 + (iVar9 + 1) * 3,
-                                (float *)(param_3 + 1));
+                                (float *)(step_in + 1));
                   pppppppfVar17 =
                        (float *******)
                        CF_FBITS((*pfVar12 * ALBW_AS_F32(local_45c) + pfVar12[1] * ALBW_AS_F32(local_458) +
@@ -619,7 +623,7 @@ LAB_0064da44:
               pppppppfVar30 = local_1d8;
               pppppppfVar33 = local_1dc;
               pppppppfVar17 = pppppppfVar35;
-              func_00115C70(&local_15c,&local_180,(float *)(param_3 + 1));
+              func_00115C70(&local_15c,&local_180,(float *)(step_in + 1));
               iVar9 = 0;
               pppppppfVar29 =
                    (float *******)
@@ -631,7 +635,7 @@ LAB_0064da44:
                   pppppppfVar17 = (float *******)uVar32;
                 }
                 else {
-                  func_00115C70(&local_15c,&local_180 + (iVar9 + 1) * 3,(float *)(param_3 + 1));
+                  func_00115C70(&local_15c,&local_180 + (iVar9 + 1) * 3,(float *)(step_in + 1));
                   pppppppfVar17 =
                        (float *******)
                        CF_FBITS((ALBW_AS_F32(pppppppfVar33) * local_15c + ALBW_AS_F32(pppppppfVar30) * ALBW_AS_F32(local_158) +
@@ -651,18 +655,18 @@ LAB_0064da44:
             }
             else {
 LAB_0064e020:
-              puVar8 = local_434;
-              if ((int)local_440 < iStack_43c) {
-                if (local_434 != (undefined4 *)0x0) {
-                  puVar7 = (undefined4 *)*local_434;
-                  *local_434 = 0;
-                  local_434[1] = 0;
-                  local_434[2] = 0;
-                  local_434 = puVar7;
+              puVar8 = cand_freelist;
+              if ((int)cand_count < cand_cap) {
+                if (cand_freelist != (undefined4 *)0x0) {
+                  puVar7 = (undefined4 *)*cand_freelist;
+                  *cand_freelist = 0;
+                  cand_freelist[1] = 0;
+                  cand_freelist[2] = 0;
+                  cand_freelist = puVar7;
                 }
-                if ((int)local_440 < iStack_43c) {
-                  *(undefined4 **)(local_438 + local_440 * 4) = puVar8;
-                  local_440 = local_440 + 1;
+                if ((int)cand_count < cand_cap) {
+                  *(undefined4 **)(cand_ptrs + cand_count * 4) = puVar8;
+                  cand_count = cand_count + 1;
                 }
               }
               else {
@@ -685,20 +689,20 @@ LAB_0064e020:
         piVar5 = (int *)(*(int *)((int)piVar5 + iVar2 + 4) - iVar2);
       } while ((float *******)piVar5 != local_1e0);
     }
-    if (local_440 != 0) {
-      piVar5 = (int *)param_2[0xb];
+    if (cand_count != 0) {
+      piVar5 = (int *)result[0xb];
       if (piVar5 == (int *)0x0) {
-        puVar13 = (uint *)param_2[9];
+        puVar13 = (uint *)result[9];
         if (puVar13 != (uint *)0x0) {
-          if ((uint)param_3[0xd] < *puVar13) {
-            uVar4 = puVar13[2] + param_3[0xd] * 0x9c;
+          if ((uint)step_in[0xd] < *puVar13) {
+            uVar4 = puVar13[2] + step_in[0xd] * 0x9c;
           }
           else {
             uVar4 = puVar13[2];
           }
-          *(float ********)(uVar4 + 0x30) = local_18c;
-          *(float ********)(uVar4 + 0x34) = local_188;
-          *(float ********)(uVar4 + 0x38) = local_184;
+          *(float ********)(uVar4 + 0x30) = end_pos_x;
+          *(float ********)(uVar4 + 0x34) = end_pos_y;
+          *(float ********)(uVar4 + 0x38) = end_pos_z;
           *(float ********)(uVar4 + 0x74) = pppppppfVar36;
         }
       }
@@ -712,20 +716,20 @@ LAB_0064e020:
           puVar8 = (undefined4 *)0x0;
         }
         *puVar8 = (undefined4)(uintptr_t)(pppppppfVar34);
-        puVar8[1] = param_3[7];
-        puVar8[2] = param_3[8];
-        puVar8[3] = param_3[9];
+        puVar8[1] = step_in[7];
+        puVar8[2] = step_in[8];
+        puVar8[3] = step_in[9];
       }
-      func_0048C258((int *)&local_440,DAT_0064e810);
-      local_130 = (float *******)param_3[10];
+      func_0048C258((int *)&cand_count,DAT_0064e810);
+      local_130 = (float *******)step_in[10];
       uVar4 = 0;
-      local_128 = (float *******)param_3[0xc];
+      local_128 = (float *******)step_in[0xc];
       local_12c = pppppppfVar36;
-      if (0 < (int)local_440) {
+      if (0 < (int)cand_count) {
         do {
-          iVar2 = param_3[0xc];
-          if (uVar4 < local_440) {
-            puVar8 = *(undefined4 **)(local_438 + uVar4 * 4);
+          iVar2 = step_in[0xc];
+          if (uVar4 < cand_count) {
+            puVar8 = *(undefined4 **)(cand_ptrs + uVar4 * 4);
           }
           else {
             puVar8 = (undefined4 *)0x0;
@@ -737,12 +741,12 @@ LAB_0064e020:
             piVar18 = (int *)*piVar18;
           }
           if (*piVar5 != 0 || piVar18 != (int *)0x0) {
-            if ((local_120 == (float *******)0x0) || ((float *******)*param_3 != pppppppfVar11)) {
+            if ((local_120 == (float *******)0x0) || ((float *******)*step_in != pppppppfVar11)) {
               local_13c = (float *******)pppppppfVar11[0xc];
               local_138 = (float *******)pppppppfVar11[0xd];
               local_134 = (float *******)pppppppfVar11[0xe];
               local_158 = pppppppfVar11;
-              func_00115C70((float *)&local_110,(float *)&local_18c,(float *)(pppppppfVar11 + 9));
+              func_00115C70((float *)&local_110,(float *)&end_pos_x,(float *)(pppppppfVar11 + 9));
               local_1dc = local_110;
               local_1d8 = local_10c;
               local_1d4 = local_108;
@@ -753,14 +757,14 @@ LAB_0064e020:
               local_1f8[2] = local_104;
               local_1f8[3] = local_100;
               local_1e8 = local_fc;
-              func_00115C70((float *)&local_f8,(float *)&local_18c,(float *)(local_1f8 + 2));
+              func_00115C70((float *)&local_f8,(float *)&end_pos_x,(float *)(local_1f8 + 2));
               local_154 = local_f8;
               local_150 = local_f4;
               local_14c = local_f0;
-              func_00115E10((float *)&local_148,(float *)param_3[10],(float *)&local_13c);
+              func_00115E10((float *)&local_148,(float *)step_in[10],(float *)&local_13c);
               func_00115DC8((float *)&local_148);
               func_00115C54((float *)&local_11c,(float *)&local_154,(float *)&local_148);
-              pfVar12 = (float *)(param_3 + 1);
+              pfVar12 = (float *)(step_in + 1);
               local_1dc = local_11c;
               local_1d8 = local_118;
               local_1d4 = local_114;
@@ -769,10 +773,10 @@ LAB_0064e020:
                    (float *******)
                    CF_FBITS((ALBW_AS_F32(local_134) * ALBW_AS_F32(local_45c) - ALBW_AS_F32(local_13c) * ALBW_AS_F32(local_454)));
               if (ALBW_AS_F32(pppppppfVar35) < ALBW_AS_F32(pppppppfVar17)) {
-                if (param_2 != (int *)0x0) {
-                  pfVar12 = (float *)param_2[9];
+                if (result != (int *)0x0) {
+                  pfVar12 = (float *)result[9];
                 }
-                if (param_2 != (int *)0x0 && pfVar12 != (float *)0x0) {
+                if (result != (int *)0x0 && pfVar12 != (float *)0x0) {
                   fVar16 = *pfVar12;
                   fVar19 = pfVar12[1];
                   fVar28 = fVar19;
@@ -799,18 +803,18 @@ LAB_0064e020:
                   pfVar12[7] = ALBW_AS_F32(local_138);
                   pfVar12[8] = ALBW_AS_F32(local_134);
                   func_004A17A4(pfVar12);
-                  local_124 = (float *******)(*(int *)param_2[9] + -1);
+                  local_124 = (float *******)(*(int *)result[9] + -1);
                 }
-                uVar10 = func_0064CB28(local_30,param_2,(int *)&local_158);
+                uVar10 = func_0064CB28(walker_saved,result,(int *)&local_158);
                 pppppppfVar34 = local_128;
                 if (uVar10 < 2) {
                   return 0;
                 }
                 puVar13 = extraout_r1;
-                if (param_2 != (int *)0x0) {
-                  puVar13 = (uint *)param_2[9];
+                if (result != (int *)0x0) {
+                  puVar13 = (uint *)result[9];
                 }
-                if ((param_2 != (int *)0x0 && puVar13 != (uint *)0x0) &&
+                if ((result != (int *)0x0 && puVar13 != (uint *)0x0) &&
                    (*puVar13 - 1 <= puVar13[1])) {
                   *puVar13 = *puVar13 - 1;
                 }
@@ -830,7 +834,7 @@ LAB_0064e020:
               }
             }
             else {
-              piVar5 = (int *)(*(int *)(iVar2 + 0xc) + *param_3);
+              piVar5 = (int *)(*(int *)(iVar2 + 0xc) + *step_in);
               iVar9 = piVar5[1];
               bVar14 = iVar9 == 0;
               if (bVar14) {
@@ -843,7 +847,7 @@ LAB_0064e020:
             }
           }
           uVar4 = uVar4 + 1;
-        } while ((int)uVar4 < (int)local_440);
+        } while ((int)uVar4 < (int)cand_count);
       }
     }
   }
@@ -858,14 +862,14 @@ LAB_0064e020:
     if (((bVar15 && ALBW_AS_F32(pppppppfVar34) != ALBW_AS_F32(local_148)) &&
          bVar14 == (bVar15 && (NAN(ALBW_AS_F32(pppppppfVar34)) || NAN(ALBW_AS_F32(local_148))))) &&
        ((((local_1d8 == (float *******)0x0 || (ALBW_AS_F32(pppppppfVar17) != ALBW_AS_F32(pppppppfVar36))) ||
-         (pppppppfVar35 = pppppppfVar34, param_2[10] < 2)) &&
+         (pppppppfVar35 = pppppppfVar34, result[10] < 2)) &&
         ((pppppppfVar34 = pppppppfVar17, pppppppfVar35 = local_148, (char)local_1e0[0x31] == '\0' &&
-         (ALBW_AS_F32(local_30[0x1d]) < ALBW_AS_F32(param_3[0xb]) - ALBW_AS_F32(pppppppfVar17))))))) {
+         (ALBW_AS_F32(walker_saved[0x1d]) < ALBW_AS_F32(step_in[0xb]) - ALBW_AS_F32(pppppppfVar17))))))) {
       local_120 = (float *******)0x1;
     }
     local_148 = pppppppfVar35;
     uVar10 = 0;
-    puVar13 = (uint *)local_30[1];
+    puVar13 = (uint *)walker_saved[1];
     uVar4 = *puVar13;
     fVar16 = DAT_0064d3e4;
     fVar19 = DAT_0064d3e0;
@@ -882,21 +886,21 @@ LAB_0064e020:
         fVar21 = *(float *)(iVar9 + 0x30);
         fVar23 = *(float *)(iVar9 + 0x34);
         fVar24 = *(float *)(iVar9 + 0x38);
-        fVar25 = local_204 * fVar21 + local_200 * fVar23 + local_1fc * fVar24;
+        fVar25 = ray_dir_x * fVar21 + ray_dir_y * fVar23 + ray_dir_z * fVar24;
         if ((fVar25 <= ALBW_AS_F32(pppppppfVar36)) && (iVar2 <= (int)ALBW_AS_U32(-fVar25))) {
-          fVar25 = local_204 * fVar21 + local_200 * fVar23 + local_1fc * fVar24;
+          fVar25 = ray_dir_x * fVar21 + ray_dir_y * fVar23 + ray_dir_z * fVar24;
           local_45c = pppppppfVar17;
           if (((fVar25 < fVar19) || (fVar16 < fVar25)) &&
              ((pppppppfVar17 =
                     (float *******)
                     CF_FBITS((((fVar21 * *(float *)(iVar9 + 0x24) + fVar23 * *(float *)(iVar9 + 0x28) +
                       fVar24 * *(float *)(iVar9 + 0x2c)) -
-                     (fVar21 * ALBW_AS_F32(local_210) + fVar23 * ALBW_AS_F32(local_20c) +
-                     fVar24 * ALBW_AS_F32(local_208))) / fVar25)),
+                     (fVar21 * ALBW_AS_F32(ray_origin_x) + fVar23 * ALBW_AS_F32(ray_origin_y) +
+                     fVar24 * ALBW_AS_F32(ray_origin_z))) / fVar25)),
               (int)ALBW_AS_U32((ALBW_AS_F32(pppppppfVar17) - ALBW_AS_F32(pppppppfVar35))) <= iVar2 &&
               (ALBW_AS_F32(pppppppfVar36) <= ALBW_AS_F32(pppppppfVar17))))) {
-            local_1e8 = (float *******)&local_210;
-            func_00115D70((float *)&local_158,&local_204,ALBW_AS_F32(pppppppfVar17));
+            local_1e8 = (float *******)&ray_origin_x;
+            func_00115D70((float *)&local_158,&ray_dir_x,ALBW_AS_F32(pppppppfVar17));
             local_1d8 = local_158;
             local_1d4 = local_154;
             local_1d0 = local_150;
@@ -918,7 +922,7 @@ LAB_0064e020:
               local_148 = pppppppfVar17;
               if (((uVar10 < *puVar13) && (*(int *)(puVar13[2] + uVar10 * 4) != 0)) &&
                  (((char)local_1e0[0x31] != '\0' ||
-                  (ALBW_AS_F32(param_3[0xb]) - ALBW_AS_F32(pppppppfVar17) <= ALBW_AS_F32(local_30[0x1d]))))) {
+                  (ALBW_AS_F32(step_in[0xb]) - ALBW_AS_F32(pppppppfVar17) <= ALBW_AS_F32(walker_saved[0x1d]))))) {
                 local_1dc = (float *******)0x1;
                 pppppppfVar34 = pppppppfVar17;
               }
@@ -931,13 +935,13 @@ LAB_0064e020:
       } while ((int)uVar10 < (int)uVar4);
     }
     pppppppfVar35 = pppppppfVar36;
-    func_00115D70((float *)&local_45c,&local_21c,ALBW_AS_F32(pppppppfVar34));
+    func_00115D70((float *)&local_45c,&move_dir_x,ALBW_AS_F32(pppppppfVar34));
     local_13c = local_45c;
     local_138 = local_458;
     local_134 = local_454;
-    func_00115C54((float *)&local_18c,(float *)&local_228,(float *)&local_13c);
-    pppppppfVar36 = (float *******)CF_FBITS((ALBW_AS_F32(param_3[0xb]) - ALBW_AS_F32(pppppppfVar34)));
-    pppppppfVar17 = (float *******)CF_FBITS((ALBW_AS_F32(pppppppfVar34) - ALBW_AS_F32(param_3[0xb])));
+    func_00115C54((float *)&end_pos_x,(float *)&start_pos_x,(float *)&local_13c);
+    pppppppfVar36 = (float *******)CF_FBITS((ALBW_AS_F32(step_in[0xb]) - ALBW_AS_F32(pppppppfVar34)));
+    pppppppfVar17 = (float *******)CF_FBITS((ALBW_AS_F32(pppppppfVar34) - ALBW_AS_F32(step_in[0xb])));
     bVar14 = DAT_0064d800 == ALBW_AS_F32(pppppppfVar17);
     bVar15 = ALBW_AS_F32(pppppppfVar17) <= DAT_0064d800;
     if (!bVar15 || bVar14) {
@@ -947,20 +951,20 @@ LAB_0064e020:
     if (((uint)local_1dc & ~(uint)(!bVar15 || bVar14)) == 0) {
       if ((!bVar15 || bVar14) != 0) {
         func_001FE680((undefined4 *)(&local_100));
-        piVar5 = local_30;
+        piVar5 = walker_saved;
         local_100 = pppppppfVar35;
         if (local_1dc != (float *******)0x0) {
-          local_100 = (float *******)CF_FBITS((ALBW_AS_F32(param_3[0xb]) - ALBW_AS_F32(pppppppfVar34)));
+          local_100 = (float *******)CF_FBITS((ALBW_AS_F32(step_in[0xb]) - ALBW_AS_F32(pppppppfVar34)));
         }
-        local_e0 = (float *******)*param_3;
-        local_fc = local_18c;
-        local_f8 = local_188;
-        local_f4 = local_184;
-        local_f0 = (float *******)param_3[4];
-        local_ec = ALBW_AS_F32(param_3[5]);
-        local_e8 = (int *)param_3[6];
-        local_dc = (float *******)param_2[9];
-        local_e4 = (float ******)param_2[7];
+        local_e0 = (float *******)*step_in;
+        local_fc = end_pos_x;
+        local_f8 = end_pos_y;
+        local_f4 = end_pos_z;
+        local_f0 = (float *******)step_in[4];
+        local_ec = ALBW_AS_F32(step_in[5]);
+        local_e8 = (int *)step_in[6];
+        local_dc = (float *******)result[9];
+        local_e4 = (float ******)result[7];
         func_001FE680((undefined4 *)(&local_158));
         local_134 = local_dc;
         local_13c = (float *******)local_e4;
@@ -1019,24 +1023,24 @@ LAB_0064e020:
             piVar5[0xb] = (int)local_138;
           }
 LAB_0064d944:
-          param_2[4] = (int)local_f0;
-          param_2[5] = (int)ALBW_AS_U32(local_ec);
-          param_2[6] = (int)local_e8;
-          param_2[1] = (int)local_fc;
-          param_2[2] = (int)local_f8;
-          param_2[3] = (int)local_f4;
-          *param_2 = (int)local_100;
-          param_2[8] = (int)local_e0;
-          puVar13 = (uint *)param_2[9];
+          result[4] = (int)local_f0;
+          result[5] = (int)ALBW_AS_U32(local_ec);
+          result[6] = (int)local_e8;
+          result[1] = (int)local_fc;
+          result[2] = (int)local_f8;
+          result[3] = (int)local_f4;
+          *result = (int)local_100;
+          result[8] = (int)local_e0;
+          puVar13 = (uint *)result[9];
           if (puVar13 != (uint *)0x0) {
             uVar4 = puVar13[2];
-            if ((uint)param_3[0xd] < *puVar13) {
-              uVar4 = uVar4 + param_3[0xd] * 0x9c;
+            if ((uint)step_in[0xd] < *puVar13) {
+              uVar4 = uVar4 + step_in[0xd] * 0x9c;
             }
-            *(int *)(uVar4 + 0x30) = param_2[1];
-            *(int *)(uVar4 + 0x34) = param_2[2];
-            *(int *)(uVar4 + 0x38) = param_2[3];
-            *(int *)(uVar4 + 0x74) = *param_2;
+            *(int *)(uVar4 + 0x30) = result[1];
+            *(int *)(uVar4 + 0x34) = result[2];
+            *(int *)(uVar4 + 0x38) = result[3];
+            *(int *)(uVar4 + 0x74) = *result;
           }
           return 0;
         }
@@ -1126,8 +1130,8 @@ LAB_0064d944:
             }
           }
         }
-        iVar9 = param_3[0xc];
-        piVar5 = (int *)(*param_3 + *(int *)(iVar9 + 0xc));
+        iVar9 = step_in[0xc];
+        piVar5 = (int *)(*step_in + *(int *)(iVar9 + 0xc));
         iVar2 = piVar5[1];
         bVar14 = iVar2 == 0;
         if (bVar14) {
@@ -1144,16 +1148,16 @@ LAB_0064d944:
     }
   }
   func_001FE680((undefined4 *)(&local_158));
-  piVar5 = local_30;
-  local_138 = (float *******)*param_3;
-  local_154 = local_18c;
-  local_150 = local_188;
-  local_14c = local_184;
-  local_148 = (float *******)param_3[4];
-  local_144 = ALBW_AS_F32(param_3[5]);
-  local_140 = (int *)param_3[6];
-  local_134 = (float *******)param_2[9];
-  local_13c = (float *******)param_2[7];
+  piVar5 = walker_saved;
+  local_138 = (float *******)*step_in;
+  local_154 = end_pos_x;
+  local_150 = end_pos_y;
+  local_14c = end_pos_z;
+  local_148 = (float *******)step_in[4];
+  local_144 = ALBW_AS_F32(step_in[5]);
+  local_140 = (int *)step_in[6];
+  local_134 = (float *******)result[9];
+  local_13c = (float *******)result[7];
   local_158 = pppppppfVar36;
   func_001FE680((undefined4 *)(&local_d0));
   local_ac = local_134;
@@ -1286,8 +1290,8 @@ LAB_0064d944:
         }
       }
     }
-    iVar9 = param_3[0xc];
-    piVar5 = (int *)(*param_3 + *(int *)(iVar9 + 0xc));
+    iVar9 = step_in[0xc];
+    piVar5 = (int *)(*step_in + *(int *)(iVar9 + 0xc));
     iVar2 = piVar5[1];
     bVar14 = iVar2 == 0;
     if (bVar14) {
@@ -1314,26 +1318,26 @@ code_r0x0064da00:
     piVar5[0xb] = (int)local_b0;
   }
 LAB_0064e90c:
-  param_2[4] = (int)local_148;
-  param_2[5] = (int)ALBW_AS_U32(local_144);
-  param_2[6] = (int)local_140;
-  param_2[1] = (int)local_154;
-  param_2[2] = (int)local_150;
-  param_2[3] = (int)local_14c;
-  *param_2 = (int)local_158;
-  param_2[8] = (int)local_138;
-  puVar13 = (uint *)param_2[9];
+  result[4] = (int)local_148;
+  result[5] = (int)ALBW_AS_U32(local_144);
+  result[6] = (int)local_140;
+  result[1] = (int)local_154;
+  result[2] = (int)local_150;
+  result[3] = (int)local_14c;
+  *result = (int)local_158;
+  result[8] = (int)local_138;
+  puVar13 = (uint *)result[9];
   if (puVar13 != (uint *)0x0) {
-    if ((uint)param_3[0xd] < *puVar13) {
-      uVar4 = puVar13[2] + param_3[0xd] * 0x9c;
+    if ((uint)step_in[0xd] < *puVar13) {
+      uVar4 = puVar13[2] + step_in[0xd] * 0x9c;
     }
     else {
       uVar4 = puVar13[2];
     }
-    *(int *)(uVar4 + 0x30) = param_2[1];
-    *(int *)(uVar4 + 0x34) = param_2[2];
-    *(int *)(uVar4 + 0x38) = param_2[3];
-    *(int *)(uVar4 + 0x74) = *param_2;
+    *(int *)(uVar4 + 0x30) = result[1];
+    *(int *)(uVar4 + 0x34) = result[2];
+    *(int *)(uVar4 + 0x38) = result[3];
+    *(int *)(uVar4 + 0x74) = *result;
   }
   return 1;
 }

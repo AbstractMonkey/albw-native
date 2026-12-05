@@ -74,30 +74,34 @@ extern int *DAT_0018facc;
 
 /* WARNING: Variable defined which should be unmapped: objStack_50 */
 
-undefined2 func_0018F62C(int *param_1,int param_2)
+/* Link hit-reaction filter:
+ * self: +0x2CC actor_id, +0x324 (+0xC9*4) EffectSlot, +0x49C (+0x127*4) StateMgr{frame,+0x4A0 cur,+0x4A1 prev}
+ * hit_rec: +0x10 pos, +0x20 kind, +0x24 flags, +0x28 attacker_handle, +0x34 sub-record
+ * Callees: 0052FBA0 ActorMgr::lookupByHandle, 00588BE4 getActorId, 004A8030 collision query, 00659688 changeState */
+undefined2 func_0018F62C(int *self,int hit_rec)
 
 {
-  int *piVar1;
+  int *actor_mgr_ptr;
   int *piVar2;
   int *piVar3;
   int *piVar4;
   uint uVar5;
-  undefined4 *puVar6;
+  undefined4 *attacker;
   uint uVar7;
   int iVar8;
   int iVar9;
-  int *piVar10;
+  int *state_mgr;
   bool bVar11;
   _Alignas(8) unsigned char albw_frame[0x50];
   #define objStack_50 ((uint *)(albw_frame + 0x0))
   piVar4 = DAT_0018fa90;
   piVar3 = DAT_0018fa8c;
   piVar2 = DAT_0018fa88;
-  piVar1 = DAT_0018fa84;
-  piVar10 = param_1 + 0x127;
-  if ((char)param_1[0x128] != '\0') {
-    if (((*(char *)((int)param_1 + 0x4a1) != '\0') || (1 < param_1[0x127])) ||
-       (iVar8 = func_0052FBA0(*DAT_0018fa84 + 0x3dbbc,*(uint *)(param_2 + 0x28)), iVar8 == 0)) {
+  actor_mgr_ptr = DAT_0018fa84;
+  state_mgr = self + 0x127;
+  if ((char)self[0x128] != '\0') {
+    if (((*(char *)((int)self + 0x4a1) != '\0') || (1 < self[0x127])) ||
+       (iVar8 = func_0052FBA0(*DAT_0018fa84 + 0x3dbbc,*(uint *)(hit_rec + 0x28)), iVar8 == 0)) {
       return 0;
     }
     iVar9 = func_00588BE4(iVar8);
@@ -111,12 +115,12 @@ undefined2 func_0018F62C(int *param_1,int param_2)
     }
     {
       _Alignas(8) uint q[12] = {0};
-      q[1] = (uint)((int)param_1 + 0x41c);
-      q[3] = *(uint *)((int)param_1 + 0x2cc);
+      q[1] = (uint)((int)self + 0x41c);
+      q[3] = *(uint *)((int)self + 0x2cc);
       q[4] = 0xffffU | ((uint)iVar9 & 0xffff0000U);
       q[5] = 0x7f;
-      q[7] = (uint)((int)param_1 + 0x4d8);
-      q[8] = (uint)(param_2 + 0x10);
+      q[7] = (uint)((int)self + 0x4d8);
+      q[8] = (uint)(hit_rec + 0x10);
       q[9] = 0;                                  /* 0.0f */
       ((unsigned char *)q)[0x28] = 0;
       ((unsigned char *)q)[0x29] = 1;
@@ -127,17 +131,17 @@ undefined2 func_0018F62C(int *param_1,int param_2)
     }
     return 0;
   }
-  if ((1 << (*(ushort *)(param_2 + 0x20) & 0x1f) & 0xd80U) != 0) {
+  if ((1 << (*(ushort *)(hit_rec + 0x20) & 0x1f) & 0xd80U) != 0) {
     return 1;
   }
   uVar5 = func_005568E8(*DAT_0018fa90);
-  if (*(uint *)(param_2 + 0x28) != uVar5) {
-    puVar6 = (undefined4 *)func_0052FBA0(*piVar1 + 0x3dbbc,*(uint *)(param_2 + 0x28));
-    if (puVar6 != (undefined4 *)0x0) {
-      iVar8 = func_00588BE4((int)puVar6);
+  if (*(uint *)(hit_rec + 0x28) != uVar5) {
+    attacker = (undefined4 *)func_0052FBA0(*actor_mgr_ptr + 0x3dbbc,*(uint *)(hit_rec + 0x28));
+    if (attacker != (undefined4 *)0x0) {
+      iVar8 = func_00588BE4((int)attacker);
       if (iVar8 == *DAT_0018fa94) {
-        if ((*(int *)(param_2 + 0x34) != 0) &&
-           ((*(ushort *)(*(int *)(param_2 + 0x34) + 0x20) & 0xff) == 1)) goto LAB_0018f6e4;
+        if ((*(int *)(hit_rec + 0x34) != 0) &&
+           ((*(ushort *)(*(int *)(hit_rec + 0x34) + 0x20) & 0xff) == 1)) goto LAB_0018f6e4;
         goto LAB_0018f748;
       }
       if (iVar8 == *DAT_0018fa98) {
@@ -148,13 +152,13 @@ undefined2 func_0018F62C(int *param_1,int param_2)
         {
           *DAT_0018faa4 = DAT_0018faa8;
         }
-        iVar8 = (**(code **)*puVar6)(puVar6,DAT_0018faa4);
+        iVar8 = (**(code **)*attacker)(attacker,DAT_0018faa4);
         if (iVar8 == 0) {
-          puVar6 = (undefined4 *)0x0;
+          attacker = (undefined4 *)0x0;
         }
-        if ((puVar6 != (undefined4 *)0x0) && (iVar8 = func_001634F8((int)puVar6), iVar8 != 0)) {
-          param_1[0x148] = puVar6[0xb3];
-          func_00659688(piVar10,7);
+        if ((attacker != (undefined4 *)0x0) && (iVar8 = func_001634F8((int)attacker), iVar8 != 0)) {
+          self[0x148] = attacker[0xb3];
+          func_00659688(state_mgr,7);
           return 1;
         }
       }
@@ -163,12 +167,12 @@ undefined2 func_0018F62C(int *param_1,int param_2)
         {
           *DAT_0018fab8 = DAT_0018fabc;
         }
-        iVar8 = (**(code **)*puVar6)(puVar6,DAT_0018fab8);
+        iVar8 = (**(code **)*attacker)(attacker,DAT_0018fab8);
         if (iVar8 == 0) {
-          puVar6 = (undefined4 *)0x0;
+          attacker = (undefined4 *)0x0;
         }
-        if (puVar6 != (undefined4 *)0x0) {
-          param_1[0x148] = puVar6[0xb3];
+        if (attacker != (undefined4 *)0x0) {
+          self[0x148] = attacker[0xb3];
         }
       }
       else {
@@ -177,14 +181,14 @@ undefined2 func_0018F62C(int *param_1,int param_2)
         if (bVar11) {
           iVar9 = *piVar3;
         }
-        if ((!bVar11 || iVar8 == iVar9) && (*(short *)((int)param_1 + 0x55a) == 0)) {
+        if ((!bVar11 || iVar8 == iVar9) && (*(short *)((int)self + 0x55a) == 0)) {
           return 0;
         }
       }
     }
-    uVar5 = (*(ushort *)(param_2 + 0x20) & 0x7e0) >> 5;
-    func_0035227C((int)(param_1 + 0xc9),uVar5);
-    uVar7 = (*(uint *)(param_2 + 0x24) & 0x1800) >> 0xb;
+    uVar5 = (*(ushort *)(hit_rec + 0x20) & 0x7e0) >> 5;
+    func_0035227C((int)(self + 0xc9),uVar5);
+    uVar7 = (*(uint *)(hit_rec + 0x24) & 0x1800) >> 0xb;
     if (uVar7 == 0) {
       if ((uVar5 == 3) || (uVar5 == 4)) {
         uVar7 = 1;
@@ -195,32 +199,32 @@ undefined2 func_0018F62C(int *param_1,int param_2)
     }
     if (uVar7 == 1) {
       bVar11 = func_00556EAC(*piVar4,0x4d);
-      if ((bVar11) && (param_1[0x15f] == 0)) {
+      if ((bVar11) && (self[0x15f] == 0)) {
         func_001E85D0(*(int *)(*DAT_0018fac0 + 0x18));
       }
-      func_00659688(piVar10,3);
+      func_00659688(state_mgr,3);
     }
     else if (uVar7 == 2) {
-      if ((uVar5 != 0) && (-1 < (int)(*(uint *)(param_2 + 0x24) << 0x19))) {
-        func_0018DFE4(param_1,(undefined4 *)(param_2 + 0x10),(char)uVar5);
+      if ((uVar5 != 0) && (-1 < (int)(*(uint *)(hit_rec + 0x24) << 0x19))) {
+        func_0018DFE4(self,(undefined4 *)(hit_rec + 0x10),(char)uVar5);
       }
-      func_00659688(piVar10,1);
+      func_00659688(state_mgr,1);
     }
     return 1;
   }
-  if (*(int *)(param_2 + 0x34) != 0) {
-    if ((*(ushort *)(*(int *)(param_2 + 0x34) + 0x20) & 0xff) != 1) {
-      objStack_50[0] = *(uint *)(param_2 + 0x2c);
-      iVar8 = func_005569D4(*piVar4,(float *)(param_1 + 0xf7),(float *)(param_2 + 0x10),
-                            *(uint *)(param_2 + 0x24),objStack_50[0]);
+  if (*(int *)(hit_rec + 0x34) != 0) {
+    if ((*(ushort *)(*(int *)(hit_rec + 0x34) + 0x20) & 0xff) != 1) {
+      objStack_50[0] = *(uint *)(hit_rec + 0x2c);
+      iVar8 = func_005569D4(*piVar4,(float *)(self + 0xf7),(float *)(hit_rec + 0x10),
+                            *(uint *)(hit_rec + 0x24),objStack_50[0]);
       if (iVar8 == 0) goto LAB_0018f748;
     }
 LAB_0018f6e4:
-    func_00659688(piVar10,1);
+    func_00659688(state_mgr,1);
     return 1;
   }
 LAB_0018f748:
-  func_00659688(piVar10,3);
+  func_00659688(state_mgr,3);
   return 1;
 }
 

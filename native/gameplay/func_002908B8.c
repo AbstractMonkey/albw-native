@@ -70,11 +70,11 @@ static uint32_t vslot(uint32_t obj, uint32_t off) {
 
 /* +0x84 mode byte: returns -1 for "no store", else the byte to store */
 static int mode_byte(char *self, int32_t id, uint8_t cls, const uint8_t *e, uint32_t w0) {
-    int r0 = 0xFF;
-    if (FLD(self, 0x7C, uint8_t) != 0) return r0;
+    int mode_none = 0xFF;
+    if (FLD(self, 0x7C, uint8_t) != 0) return mode_none;
     uint32_t flags = FLD(e, 4, uint32_t);
-    if (flags & 0x200) return r0;
-    if (FLD(self, 0xC9, uint8_t) != 0 && cls == 0) return r0;
+    if (flags & 0x200) return mode_none;
+    if (FLD(self, 0xC9, uint8_t) != 0 && cls == 0) return mode_none;
     if (id == 1 || id == 0) {
         char *p = GPTR(self, 0x10, char);
         if (FLD(p, 0x620, uint32_t) == 0 && FLD(p, 0x434, uint32_t) != 0)
@@ -112,23 +112,23 @@ int func_002908B8(uint32_t self_w) {
     int32_t id = FLD(GPTR(self, 0x48, char), 4, int16_t);
     if (id == -2)
         return 0;
-    uint8_t *e = data_007111A8 + (intptr_t)id * 16;   /* ldrsh: signed index */
+    uint8_t *entry = data_007111A8 + (intptr_t)id * 16;   /* ldrsh: signed index */
     int16_t old = FLD(self, 0x42, int16_t);
-    uint8_t ocls = data_007111A8[(intptr_t)old * 16];
-    uint8_t ncls = e[0];
+    uint8_t old_class = data_007111A8[(intptr_t)old * 16];
+    uint8_t new_class = entry[0];
     uint32_t local[10];                    /* sp+8 .. sp+0x2F */
     char *L = (char *)local;
     memset(local, 0, sizeof local);        /* +0xE/+0xF are never written on ARM */
     FLD(L, 0, int16_t) = old;
     FLD(L, 2, int16_t) = (int16_t)id;
-    FLD(L, 4, uint8_t) = ocls;
-    FLD(L, 5, uint8_t) = ncls;
+    FLD(L, 4, uint8_t) = old_class;
+    FLD(L, 5, uint8_t) = new_class;
     memcpy(L + 8, AT(GPTR(self, 0x48, char), 8), 32);   /* vldmia/vstmia: a bit copy */
 
-    if (ocls != ncls) {
+    if (old_class != new_class) {
         uint32_t m = FLD(self, 0x48, uint32_t);
         ((vfn1)gp_ptr(vslot(m, 8)))(m);
-        const uint32_t *pm = &data_006A33C8[e[0] * 2];
+        const uint32_t *pm = &data_006A33C8[entry[0] * 2];
         int32_t adj = (int32_t)pm[1];
         uint32_t th = self_w + (uint32_t)(adj >> 1);
         uint32_t fn = (adj & 1) == 0 ? pm[0] : vslot(th, pm[0]);
@@ -141,14 +141,14 @@ int func_002908B8(uint32_t self_w) {
         else
             FLD(self, 0x84, uint8_t) = 0xFF;
     }
-    int mb = mode_byte(self, id, ncls, e, local[2]);
+    int mb = mode_byte(self, id, new_class, entry, local[2]);
     if (mb >= 0)
         FLD(self, 0x84, uint8_t) = (uint8_t)mb;
 
     if (FLD(self, 0xC5, uint8_t) != 0 && id != 0 && id != 1)
         FLD(self, 0xC5, uint8_t) = 0;
 
-    int32_t anim = FLD(e, 2, int16_t);
+    int32_t anim = FLD(entry, 2, int16_t);
     if (anim == 0) {
         anim = func_0053F7CC((int)self_w);
         if (anim == 3)
@@ -158,45 +158,45 @@ int func_002908B8(uint32_t self_w) {
             anim = -2;
     }
 
-    float b = 1.0f;
+    float blend_frames = 1.0f;
     if (id == 1) {
-        float k = FLD(GPTR(self, 0x10, char), 0x5B0, uint32_t) != 0x3F800000u ? 0.0855f : 0.095f;
-        float s = k * FLD(GPTR(self, 0x14, char), 0x24, float);
-        uint32_t h = FLD(GPTR(GPTR(self, 0x48, char), 0x44, char), 0, uint32_t);
-        if (h != 0) {
-            uint32_t a = (uint32_t)func_0052FBA0((int)(data_00706E20 + 0x3DBBC), h);
+        float base_speed = FLD(GPTR(self, 0x10, char), 0x5B0, uint32_t) != 0x3F800000u ? 0.0855f : 0.095f;
+        float speed = base_speed * FLD(GPTR(self, 0x14, char), 0x24, float);
+        uint32_t ride_handle = FLD(GPTR(GPTR(self, 0x48, char), 0x44, char), 0, uint32_t);
+        if (ride_handle != 0) {
+            uint32_t ride_actor = (uint32_t)func_0052FBA0((int)(data_00706E20 + 0x3DBBC), ride_handle);
             if ((data_007260CC & 1) == 0 && func_00100174((int *)&data_007260CC) != 0)
                 data_007260D0 = gp_u32(data_006F6314);
-            if (a != 0 && ((vfn2)gp_ptr(vslot(a, 0)))(a, &data_007260D0) == 0)
-                a = 0;
-            if (a != 0) {
-                float f = ((vfnf)gp_ptr(vslot(a, 0x60)))(a);
-                s = f * s;
+            if (ride_actor != 0 && ((vfn2)gp_ptr(vslot(ride_actor, 0)))(ride_actor, &data_007260D0) == 0)
+                ride_actor = 0;
+            if (ride_actor != 0) {
+                float ride_speed_mult = ((vfnf)gp_ptr(vslot(ride_actor, 0x60)))(ride_actor);
+                speed = ride_speed_mult * speed;
             }
         }
-        uint32_t bits = s != s ? 0x7FC00000u : gp_f2u(s);   /* FPSCR.DN: default NaN */
+        uint32_t bits = speed != speed ? 0x7FC00000u : gp_f2u(speed);   /* FPSCR.DN: default NaN */
         anim = (int32_t)bits > 0x3D851EB8 ? 10 : 7;
     }
     {
         int16_t cur = FLD(self, 0x42, int16_t);
-        if (e[0] == 2 || cur == 0x11) b = 0.0f;
-        else if (cur == 0x84 || cur == 0x88) b = 20.0f;
-        else if (id == 5) b = 3.0f;
-        else if (id == 0x17) b = 1.0f;
-        else if (id == 0x4B) b = 5.0f;
-        else if (id != 0x51) b = 6.0f;
+        if (entry[0] == 2 || cur == 0x11) blend_frames = 0.0f;
+        else if (cur == 0x84 || cur == 0x88) blend_frames = 20.0f;
+        else if (id == 5) blend_frames = 3.0f;
+        else if (id == 0x17) blend_frames = 1.0f;
+        else if (id == 0x4B) blend_frames = 5.0f;
+        else if (id != 0x51) blend_frames = 6.0f;
     }
-    uint8_t on = VCMP_NE(b, 0.0f) ? 1 : 0;
-    uint32_t bi = (uint32_t)gp_vcvt_s32(b);
+    uint8_t blend_enabled = VCMP_NE(blend_frames, 0.0f) ? 1 : 0;
+    uint32_t blend_int = (uint32_t)gp_vcvt_s32(blend_frames);
     if (FLD(self, 0xC5, uint8_t) == 0) {
-        char *t = GPTR(self, 0x18, char);
-        func_0028D580((uint32_t *)AT(t, 0x3C), anim, 1, on, bi);
-        func_0028D580((uint32_t *)AT(t, 0x5C), anim, 1, on, bi);
+        char *anim_set = GPTR(self, 0x18, char);
+        func_0028D580((uint32_t *)AT(anim_set, 0x3C), anim, 1, blend_enabled, blend_int);
+        func_0028D580((uint32_t *)AT(anim_set, 0x5C), anim, 1, blend_enabled, blend_int);
     } else {
-        func_0028D580((uint32_t *)AT(GPTR(self, 0x18, char), 0x5C), anim, 1, on, bi);
+        func_0028D580((uint32_t *)AT(GPTR(self, 0x18, char), 0x5C), anim, 1, blend_enabled, blend_int);
     }
-    if ((FLD(e, 4, uint32_t) & 8) != 0 && func_0052E920((int)FLD(self, 0x10, uint32_t), id) != 0)
-        func_0028D580((uint32_t *)AT(GPTR(self, 0x18, char), 0x3C), 0x59, 1, on, 6);
+    if ((FLD(entry, 4, uint32_t) & 8) != 0 && func_0052E920((int)FLD(self, 0x10, uint32_t), id) != 0)
+        func_0028D580((uint32_t *)AT(GPTR(self, 0x18, char), 0x3C), 0x59, 1, blend_enabled, 6);
     func_0028C8EC((int)FLD(self, 0x18, uint32_t), 0, 0, 0);
     {
         uint32_t m = FLD(self, 0x48, uint32_t);
@@ -206,12 +206,12 @@ int func_002908B8(uint32_t self_w) {
     FLD(self, 0x42, int16_t) = (int16_t)id;
     FLD(self, 0x44, uint32_t) = 0;
     if (FLD(GPTR(self, 0x10, char), 0x344, uint32_t) != 0) {
-        uint32_t o = gp_u32(e + 8);
+        uint32_t o = gp_u32(entry + 8);
         ((vfn1)gp_ptr(vslot(o, 8)))(o);
-        int pair[2];
-        pair[0] = (int)gp_u32(data_006F5988);
-        pair[1] = (int)FLD(e, 0xC, uint32_t);
-        func_0010DBBC((int)(FLD(self, 0x10, uint32_t) + 0x324), pair, 2, 0.0f);
+        int xlink_name[2];
+        xlink_name[0] = (int)gp_u32(data_006F5988);
+        xlink_name[1] = (int)FLD(entry, 0xC, uint32_t);
+        func_0010DBBC((int)(FLD(self, 0x10, uint32_t) + 0x324), xlink_name, 2, 0.0f);
     }
     return 1;
 }
