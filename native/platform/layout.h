@@ -38,10 +38,20 @@
  *                             to 200 (twice as much each way); PageUp / PageDown
  *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Video)
  *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Video)
+ *   vsync auto                auto | on | off (Esc > Video). auto: wait for every k-th refresh when the
+ *                             display runs at about k x 60 Hz (60, 120, 180, 240), else no vsync and the
+ *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
+ *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
+ *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
  *                             bottom-right corner of the top screen, cut out of the bottom screen
+ *   update_check 1            1 / on: the launcher (ALBW.exe, the AppImage) looks for a newer release once a
+ *                             day and the game says so (update_ui.h); 0 / off: never. Esc > About
+ *   rumble high               off | low | medium | high (Esc > Controls). Dual-motor controller rumble
+ *                             master intensity; ALBW_RUMBLE overrides it for that run
+ *   rumble_sustain 60         0..100 percent intensity for sustained / ambient rumble loops (default 60)
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */
@@ -52,6 +62,8 @@ extern "C" {
 
 enum { LAYOUT_TOUCH_OFF, LAYOUT_TOUCH_ON, LAYOUT_TOUCH_AUTO };   /* LayoutConfig.touch_controls */
 enum { LAYOUT_S2_OFF, LAYOUT_S2_ON, LAYOUT_S2_AUTO };            /* LayoutConfig.second_screen */
+enum { LAYOUT_VSYNC_OFF, LAYOUT_VSYNC_ON, LAYOUT_VSYNC_AUTO };   /* LayoutConfig.vsync */
+enum { LAYOUT_RUMBLE_OFF = 0, LAYOUT_RUMBLE_LOW, LAYOUT_RUMBLE_MEDIUM, LAYOUT_RUMBLE_HIGH }; /* LayoutConfig.rumble */
 #define LAYOUT_TOP_W (layout_top_w())   /* 400, or wider in widescreen */
 int layout_top_w(void);
 void layout_set_top_w(int w);
@@ -106,6 +118,10 @@ typedef struct {
     int ss_items;            /* single_screen: the equipped items (X / Y / B) in a corner of the top screen */
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
+    int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
+    int update_check;        /* 1 (default): launcher update check + notice (update_ui.h); 0: off */
+    int rumble;              /* LAYOUT_RUMBLE_OFF / _LOW / _MEDIUM / _HIGH (default _HIGH) */
+    int rumble_sustain;      /* 0..100 percent for SUSTAIN/AMBIENT buses (default 60) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

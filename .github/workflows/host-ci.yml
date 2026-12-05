@@ -1,0 +1,32 @@
+name: Host CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host unit tests, tripwires & compile hygiene
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain and 32-bit multilib
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            gcc-multilib \
+            libc6-dev-i386 \
+            zlib1g-dev \
+            python3
+
+      - name: Run host test suite
+        run: bash tools/run_host_tests.sh

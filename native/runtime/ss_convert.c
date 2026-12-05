@@ -39,11 +39,13 @@
 #define TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
 #if UINTPTR_MAX == 0xFFFFFFFFu
+#define SS_MAX_SECS  96
+#define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
 typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
 typedef struct {
-    Sec sec[96];
+    Sec sec[SS_MAX_SECS];
     int nsec;
     Sym *sym;          /* sorted by address */
     int nsym;
@@ -155,6 +157,7 @@ static int sym_at(const Image *im, uint32_t a, int *first) {
 /* ------------------------------------------------------------------ this binary */
 static Image g_self;
 static int g_self_ok = -1;
+static int g_self_sec_overflow;
 static uint8_t *g_self_file;   /* .symtab / .strtab / section names of this binary */
 
 static int self_image(void) {
@@ -176,7 +179,13 @@ static int self_image(void) {
     for (int i = 0; i < eh->e_shnum; i++) {
         const char *nm = shs + sh[i].sh_name;
         if (sh[i].sh_type == SHT_SYMTAB) { sym = &sh[i]; str = &sh[sh[i].sh_link]; }
-        if ((sh[i].sh_flags & SHF_ALLOC) && sh[i].sh_addr && sh[i].sh_size && g_self.nsec < 96) {
+        if ((sh[i].sh_flags & SHF_ALLOC) && sh[i].sh_addr && sh[i].sh_size) {
+            if (g_self.nsec >= SS_MAX_SECS) {
+                g_self_sec_overflow = 1;
+                fprintf(stderr, "ss_convert: ERROR: binary has more than %d allocated ELF sections (dropped '%s')\n",
+                        SS_MAX_SECS, nm);
+                return 0;
+            }
             Sec *s = &g_self.sec[g_self.nsec++];
             s->addr = sh[i].sh_addr;
             s->size = sh[i].sh_size;
@@ -198,7 +207,7 @@ typedef struct { uint32_t version, mh_size, mh_len_off, mh_sp_off, th_size, th_l
 enum { P_SKIP, P_HEAP, P_STACK, P_RANGE };
 typedef struct { size_t off, len; int pol; uint32_t addr; uint32_t tag; } Blob;
 typedef struct {
-    Blob b[96];
+    Blob b[SS_MAX_BLOBS];
     int n;
     size_t rngs_off, rngs_end;        /* the RNGS part */
     int nr;                           /* ranges in it */
@@ -207,10 +216,15 @@ typedef struct {
     size_t xlay_n, rnga_n, syms_n, roda_n, code_n;
 } Parse;
 
+static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
-    if (ps->n >= 96) return -1;
+    if (ps->n >= SS_MAX_BLOBS) {
+        fprintf(stderr, "ss_convert: ERROR: save-state blob table overflow (limit %d)\n", SS_MAX_BLOBS);
+        return -1;
+    }
     ps->b[ps->n++] = (Blob){off, len, pol, addr, tag};
     return 0;
 }
@@ -220,15 +234,22 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
     memset(ps, 0, sizeof *ps);
     size_t o = 0;
 #define NEED(k) do { if (o + (k) > n) { snprintf(why, wl, "damaged state (at %zu)", o); return -1; } } while (0)
+#define ADD_BLOB(off_, len_, pol_, addr_, tag_) \
+    do { \
+        if (add_blob(ps, (off_), (len_), (pol_), (addr_), (tag_)) != 0) { \
+            snprintf(why, wl, "too many save-state blobs (limit %d)", SS_MAX_BLOBS); \
+            return -1; \
+        } \
+    } while (0)
     NEED(4);
     if (rd32(p) != TAG('M', 'A', 'I', 'N')) { snprintf(why, wl, "damaged state"); return -1; }
     o = 4;
     NEED(L->mh_size);
     uint32_t mlen = rd32(p + o + L->mh_len_off), msp = rd32(p + o + L->mh_sp_off);
-    add_blob(ps, o, L->mh_size, P_STACK, 0, TAG('M', 'H', 'D', 'R'));
+    ADD_BLOB(o, L->mh_size, P_STACK, 0, TAG('M', 'H', 'D', 'R'));
     o += L->mh_size;
     NEED(mlen);
-    add_blob(ps, o, mlen, P_STACK, msp, TAG('M', 'S', 'T', 'K'));
+    ADD_BLOB(o, mlen, P_STACK, msp, TAG('M', 'S', 'T', 'K'));
     o += mlen;
     for (;;) {
         if (o == n) break;
@@ -237,14 +258,20 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         if (tag == TAG('R', 'N', 'G', 'S')) {
             ps->rngs_off = o;
             NEED(8);
-            ps->nr = (int)rd32(p + o + 4);
+            uint32_t nr = rd32(p + o + 4);
+            if (nr > SS_MAX_RANGES) {
+                snprintf(why, wl, "too many save-state ranges (%u, limit %d)", nr, SS_MAX_RANGES);
+                fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+                return -1;
+            }
+            ps->nr = (int)nr;
             o += 8;
             for (int i = 0; i < ps->nr; i++) {
                 NEED(4);
                 uint32_t len = rd32(p + o);
                 o += 4;
                 NEED(len);
-                add_blob(ps, o, len, P_RANGE, 0, (uint32_t)i);
+                ADD_BLOB(o, len, P_RANGE, 0, (uint32_t)i);
                 o += len;
             }
             ps->rngs_end = o;
@@ -254,10 +281,10 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
             o += 4;
             NEED(L->th_size);
             uint32_t len = rd32(p + o + L->th_len_off), sp = rd32(p + o + L->th_sp_off);
-            add_blob(ps, o, L->th_size, P_STACK, 0, tag);
+            ADD_BLOB(o, L->th_size, P_STACK, 0, tag);
             o += L->th_size;
             NEED(len);
-            add_blob(ps, o, len, P_STACK, sp, TAG('T', 'S', 'T', 'K'));
+            ADD_BLOB(o, len, P_STACK, sp, TAG('T', 'S', 'T', 'K'));
             o += len;
             continue;
         }
@@ -276,9 +303,10 @@ static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char 
         /* VRAM holds pixels; the small structured records may hold return addresses (contexts) */
         int pol = tag == TAG('V', 'R', 'A', 'M') ? P_SKIP
                 : (tag == TAG('M', 'T', 'L', 'S') || tag == TAG('O', 'S', 'K', '1')) ? P_STACK : P_HEAP;
-        add_blob(ps, at, len, pol, 0, tag);
+        ADD_BLOB(at, len, pol, 0, tag);
     }
     if (!ps->body_end) ps->body_end = n;
+#undef ADD_BLOB
 #undef NEED
     return 0;
 }
@@ -296,30 +324,50 @@ static uint32_t self_func_of(uint32_t a, uint32_t *start) {
 }
 
 void ss_convert_write_trailer(SsBuf *b, const SsLayout *lay, const SsRangeInfo *r, int nr) {
-    if (!self_image()) return;   /* no symbols: the state loads in this build only */
+    if (b->err) return;
+    if (nr < 0 || nr > SS_MAX_RANGES) {
+        fprintf(stderr, "ss_convert: ERROR: too many save-state ranges (%d, limit %d)\n", nr, SS_MAX_RANGES);
+        b->err = 1;
+        return;
+    }
+    if (!self_image()) {
+        if (g_self_sec_overflow) b->err = 1;
+        return;   /* no symbols: the state loads in this build only */
+    }
     Lay L = {1, lay->mh_size, lay->mh_len_off, lay->mh_sp_off, lay->th_size, lay->th_len_off, lay->th_sp_off, 4};
     /* the functions on the saved stacks (from the body written so far) */
-    Parse ps;
+    Parse *ps = calloc(1, sizeof *ps);
+    if (!ps) { b->err = 1; return; }
     char why[160];
     uint32_t *fn = NULL;
     size_t nfn = 0, cap = 0, code_bytes = 0;
-    if (parse_body(b->p, b->n, &L, &ps, why, sizeof why) == 0) {
-        for (int i = 0; i < ps.n; i++) {
-            const Blob *bl = &ps.b[i];
-            if (bl->pol != P_STACK) continue;
-            size_t s0 = bl->addr ? (4 - bl->addr % 4) % 4 : 0;
-            for (size_t o = s0; o + 4 <= bl->len; o += 4) {
-                uint32_t v = rd32(b->p + bl->off + o), st, sz = self_func_of(v, &st);
-                if (!sz || v == st) continue;
-                size_t k;
-                for (k = 0; k < nfn && fn[k] != st; k++) {}
-                if (k < nfn) continue;
-                if (nfn == cap) { cap = cap ? cap * 2 : 64; fn = realloc(fn, cap * sizeof *fn); if (!fn) return; }
-                fn[nfn++] = st;
-                code_bytes += 8 + sz;
+    if (parse_body(b->p, b->n, &L, ps, why, sizeof why) != 0) {
+        fprintf(stderr, "ss_convert: ERROR: cannot build conversion trailer: %s\n", why);
+        free(ps);
+        b->err = 1;
+        return;
+    }
+    for (int i = 0; i < ps->n; i++) {
+        const Blob *bl = &ps->b[i];
+        if (bl->pol != P_STACK) continue;
+        size_t s0 = bl->addr ? (4 - bl->addr % 4) % 4 : 0;
+        for (size_t o = s0; o + 4 <= bl->len; o += 4) {
+            uint32_t v = rd32(b->p + bl->off + o), st, sz = self_func_of(v, &st);
+            if (!sz || v == st) continue;
+            size_t k;
+            for (k = 0; k < nfn && fn[k] != st; k++) {}
+            if (k < nfn) continue;
+            if (nfn == cap) {
+                cap = cap ? cap * 2 : 64;
+                uint32_t *t = realloc(fn, cap * sizeof *fn);
+                if (!t) { free(fn); free(ps); b->err = 1; return; }
+                fn = t;
             }
+            fn[nfn++] = st;
+            code_bytes += 8 + sz;
         }
     }
+    free(ps);
     put_sec(b, TAG('X', 'L', 'A', 'Y'), &L, sizeof L);
     /* RNGA: per range u32 addr, u32 size, char name[24] */
     size_t ra_n = (size_t)nr * 32;
@@ -573,32 +621,118 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         const uint8_t *oc = old_code(c, s->addr, &osz);
         int is_ret = oc && after_call(oc, s->addr, osz, v);
         if (!is_ret) return v;
+        /* functions that never block: a save is taken while every game thread waits in the kernel,
+         * so a return address into one of these is a stale word left in a reused stack slot (the
+         * thread trampoline calls 00106314 before the thread body), not a live frame: keep it */
+        /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
+         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout, render_frame_end,
+         * render_ready and shader build / prewarm / binary-cache helpers never block or park a game
+         * thread either and can appear only as stale stack return words; check before !n so
+         * renamed/removed non-blocking helpers are preserved. Names checked collision-free across native/.) */
+        static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
+                                                    "func_00650A24", "func_0064CB28", "func_0064E9F4",
+                                                    "func_001EA738", "func_00649E18", "func_0064B4A0",
+                                                    "render_scanout", "render_frame_end", "render_ready",
+                                                    "h3d_translate_live", "dec_finish",
+                                                    "fraglight_upload", "ext_op",
+                                                    "gl_program", "shader", "fs_source", "spec_cache_open",
+                                                    "spec_get", "spec_program", "spec_prewarm", "spec_record",
+                                                    "spec_state", "program_init", "program_build", "base_vs",
+                                                    "build_variant", "tex_prewarm", "spec_poll_pending",
+                                                    "variant_prewarm_step",
+                                                    "startup_prewarm", "spec_finalize_pending",
+                                                    "variant_finalize_pending", "program_init_locs",
+                                                    "prog_cache_try_load", "prog_cache_save_program",
+                                                    "prog_cache_maybe_reset", "base_vs_obj",
+                                                    "spec_record_key", "compute_prog_env_hash",
+                                                    "spec_fs_defines", "variant_vs_src", "base_vs_by_id",
+                                                    "gl_ext_init", "gl_shader_start", "gl_shader_finish",
+                                                    "gl_program_start", "gl_program_finish",
+                                                    "gl_delete_program", "gl_has_parallel_compile",
+                                                    "gl_program_poll_ready", "gl_program_binary_supported",
+                                                    "gl_get_program_binary", "gl_load_program_binary",
+                                                    "plat_prewarm_progress",
+                                                    "prog_cache_open", "prog_cache_find", "prog_cache_add",
+                                                    "prog_cache_invalidate", "prog_cache_free_blobs",
+                                                    "prog_cache_close",
+                                                    "spec_key_canonicalize", "spec_cache_load",
+                                                    "spec_cache_compact",
+                                                    "plat_composite_to", "items_composite", "skip_composite",
+                                                    "plat_apply_vsync", "plat_check_display_vsync",
+                                                    "menu_run", "ne_run",
+                                                    "frame_pace", "pace_to", "pace_restart",
+                                                    "target_filter", "pic_uniform", "icon_disc",
+                                                    "sampler_params", "apply_frag", "apply_frag_ex",
+                                                    "upload_uniforms", "bind_unit", "draw_setup",
+                                                    "render_draw", "render_draw_indexed",
+                                                    "render_draw_bind", "render_draw_done",
+                                                    "render_exec_op", "render_exec_cmds",
+                                                    "render_draw_behind",
+                                                    "surface_alloc", "surface_free", "surface_rescale",
+                                                    "fbo_forget", "fbo_for", "fill_color", "clear_surface",
+                                                    "render_fill", "render_transfer", "render_block_copy",
+                                                    "render_read_surface", "tex_upload", "reset_state",
+                                                    "render_set_scale", "render_set_widescreen",
+                                                    "render_set_target", "render_set_scissor",
+                                                    "render_set_tev", "render_set_tev_stages",
+                                                    "render_set_texconfig", "fog_bind",
+                                                    "dump_read", "dump_draw_after", "render_ss_loaded",
+                                                    "layout_defaults", "layout_load", "layout_save",
+                                                    "menu_label", "menu_activate", "menu_event", "ne_event",
+                                                    "target_init", "plat_place_bottom", "title_composite",
+                                                    "plat_layout_event", "plat_composite",
+                                                    /* Wave 2 non-blocking helpers (all verified count==1 in build/albw) */
+                                                    "plat_rumble_frame", "plat_rumble_pause_set", "plat_rumble_focus_sync",
+                                                    "plat_ss_loaded", "plat_poll", "prof_init", "prof_frame",
+                                                    "menu_gl_init", "plat_init", "update_ui_last_error",
+                                                    "tex_bytes_hash", "tex_aux", "texhash_backoff_unchanged",
+                                                    "rng_add_span", "tex_write_overlaps", "tex_put_replacement", "tp_drain",
+                                                    "render_debug_tex_count", "render_debug_tex_info",
+                                                    "render_debug_tex_set_dirty", "render_mem_written", "texpack_active",
+                                                    "texpack_load", "lookup_hashed", "texpack_async_enabled",
+                                                    "texpack_request", "texpack_poll", "texpack_pending",
+                                                    "texpack_async_pause", "rb_mode_init", "rb_drop", "rb_free_gl",
+                                                    "rb_cpu_reserve", "rb_fail_async", "rb_retire", "rb_invalidate_all",
+                                                    "rb_begin", "rb_px", "rb_end",
+                                                    "rb_poll", "rb_cancel", "rb_shutdown_all", "skip_px", "sel_composite",
+                                                    "plat_shutdown", "update_ui_init", "update_ui_set_enabled",
+                                                    "update_ui_enabled", "update_ui_poll", "update_ui_available",
+                                                    "update_ui_status_text", "update_ui_banner_text",
+                                                    "update_ui_open_releases", "update_ui_set_url_opener",
+                                                    "update_ui_sdl_open", "menu_update_sync", "menu_update_banner",
+                                                    "rumble_preset", "rmb_motor", "rumble_motor_curve", "rumble_level_gain",
+                                                    "rumble_parse_level", "rumble_set_level", "rumble_set_master",
+                                                    "rumble_get_master", "rumble_master_locked", "rumble_set_sustain",
+                                                    "rumble_get_sustain", "rumble_set_floors", "rmb_atexit", "rumble_init",
+                                                    "rumble_hard_stop", "rumble_set_gamepad", "rumble_set_paused",
+                                                    "rumble_is_active_target",
+                                                    "rumble_play", "rumble_play_cue", "rumble_stop", "rumble_is_playing",
+                                                    "rumble_tick", "rumble_debug", "rumble_hooks_action_hit_kind",
+                                                    "rumble_hooks_action_is_death", "rumble_hooks_reset",
+                                                    "rumble_hooks_set_quake_probe", "rumble_hooks_stats", "rmh_hit",
+                                                    "rumble_hooks_camera_quake", "rumble_hooks_observe",
+                                                    "rumble_hooks_read_game", "rumble_hooks_tick", "in_rumble_follow",
+                                                    "in_pad_open", "in_pad_close", "input_handle_event", NULL };
+        for (int i = 0; never_blocks[i]; i++)
+            if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
             if (!c->err) snprintf(c->why, sizeof c->why, "%s was running and is gone in this build", s->name);
             c->err = 1;
             return v;
         }
-        /* functions that never block: a save is taken while every game thread waits in the kernel,
-         * so a return address into one of these is a stale word left in a reused stack slot (the
-         * thread trampoline calls 00106314 before the thread body), not a live frame: keep it */
-        /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
-         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout never blocks or
-         * parks a thread either and can appear only as a stale stack return word) */
-        static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
-                                                    "func_00650A24", "func_0064CB28", "func_0064E9F4",
-                                                    "func_001EA738", "func_00649E18", "func_0064B4A0",
-                                                    "render_scanout", "h3d_translate_live", "dec_finish",
-                                                    "fraglight_upload", NULL };
-        for (int i = 0; never_blocks[i]; i++)
-            if (!strcmp(s->name, never_blocks[i])) return v;
         /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
          * start of a function: the callee is the next line, it returns at once): never a live frame,
          * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
          * func_0064E9F4+0xF after a rebuild changed that function) */
         if (off >= 5 && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
+        uint32_t fpt = frame_point_tail(c, s, oc, osz, v);
+        if (fpt) {
+            c->code++;
+            logw(c, at, v, fpt, "ret-callsite", s->name, off);
+            return fpt;
+        }
         if (n->size != osz || !same_code(c, oc, (const uint8_t *)(uintptr_t)n->addr, osz)) {
             uint32_t na = callsite_map(c, s, n, oc, osz, v);
-            if (!na) na = frame_point_tail(c, s, oc, osz, v);
             if (na) {
                 c->code++;
                 logw(c, at, v, na, "ret-callsite", s->name, off);
@@ -675,11 +809,95 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     return v;
 }
 
+/* Walk a Nintendo KCL spatial octree conservatively within [oct_o, oct_lim) to find the payload
+ * end without ever stepping past the KCL or trusting malformed/unterminated leaves. */
+static void kcl_octree_walk_end(const uint8_t *kcl, size_t oct_lim, size_t node_off, uint32_t n_prm,
+                                size_t *max_end, int depth, int *budget) {
+    if (depth > 24 || *budget <= 0 || node_off > oct_lim || oct_lim - node_off < 32u) return;
+    (*budget)--;
+    if (node_off + 32u > *max_end) *max_end = node_off + 32u;
+    for (int k = 0; k < 8; k++) {
+        uint32_t w = rd32(kcl + node_off + (size_t)k * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - node_off || oct_lim - node_off - loff < 4u) continue;
+            size_t p = node_off + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(kcl + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > n_prm) break;
+            }
+            if (ok && p > *max_end) *max_end = p;
+        } else if (w >= 32u && (w & 3u) == 0 && w <= oct_lim - node_off && oct_lim - node_off - w >= 32u) {
+            kcl_octree_walk_end(kcl, oct_lim, node_off + w, n_prm, max_end, depth + 1, budget);
+        }
+    }
+}
+
+/* Structural check for a Nintendo KCL collision mesh in heap memory (either relocated in place
+ * with pos_ptr == va + 0x3C, or unrelocated inside an archive buffer with pos_off == 0x3C).
+ * KCL prism records end with {u16 edge_normal_3, u16 attribute}, which packs to 0x08E1xxxx /
+ * 0x08E4xxxx and collides with .rodata/.text symbol addresses; returns the byte span to skip. */
+static size_t kcl_skip_span(const uint8_t *hdr, size_t avail, uint32_t va) {
+    if (avail < 0x60u) return 0;
+    uint32_t pos_p = rd32(hdr + 0x00);
+    int relocated = (va != 0 && va <= 0xFFFFFFFFu - 0x3Cu && pos_p == va + 0x3Cu);
+    if (!relocated && pos_p != 0x3Cu) return 0;
+    KclHdr kh;
+    if (!ss_kcl_parse_hdr(hdr, avail, relocated ? va : 0u, &kh)) return 0;
+
+    size_t root_bytes = (size_t)kh.nroot * 4u;
+    size_t oct_lim = (avail - (size_t)kh.oct_o > 0x400000u) ? (size_t)kh.oct_o + 0x400000u : avail;
+    size_t max_end = (size_t)kh.oct_o + root_bytes;
+    int budget = 65536;
+    for (uint32_t slot = 0; slot < kh.nroot; slot++) {
+        uint32_t w = rd32(hdr + kh.oct_o + (size_t)slot * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - (size_t)kh.oct_o || oct_lim - (size_t)kh.oct_o - loff < 4u) continue;
+            size_t p = (size_t)kh.oct_o + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(hdr + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > kh.n_prm) break;
+            }
+            if (ok && p > max_end) max_end = p;
+        } else if (w >= root_bytes && (w & 3u) == 0 && w <= oct_lim - (size_t)kh.oct_o &&
+                   oct_lim - (size_t)kh.oct_o - w >= 32u) {
+            kcl_octree_walk_end(hdr, oct_lim, (size_t)kh.oct_o + w, kh.n_prm, &max_end, 1, &budget);
+        }
+    }
+    return max_end;
+}
+
 static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
+    static int loose = -1;
+    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
     c->log_addr = addr;
+    /* Note: scans at 4-byte alignment (matching heap/SARC alignment and word relocation);
+     * a raw KCL at a non-4-aligned offset inside an archive buffer would not be matched. */
     for (size_t o = s0; o + 4 <= len; o += 4) {
+        if (!loose && pol == P_HEAP) {
+            size_t skip = kcl_skip_span(p + o, len - o, addr ? addr + (uint32_t)o : 0u);
+            if (skip >= 0x3Cu) {
+                size_t rem = len - o;
+                size_t max_step = rem & ~(size_t)3u;
+                size_t step = (skip <= SIZE_MAX - 3u) ? ((skip + 3u) & ~(size_t)3u) : max_step;
+                if (step > max_step) step = max_step;
+                if (step >= 4u) {
+                    o += step - 4u;
+                    continue;
+                }
+            }
+        }
         uint32_t v = rd32(p + o), w = map_word(c, p + o, v, pol);
         if (w != v) memcpy(p + o, &w, 4);
     }
@@ -689,7 +907,11 @@ static int old_image(Conv *c, const Parse *ps) {
     const uint8_t *p = ps->syms, *e = p + ps->syms_n;
     if (p + 4 > e) return -1;
     uint32_t nsec = rd32(p); p += 4;
-    if (nsec > 96 || p + nsec * sizeof(Sec) > e) return -1;
+    if (nsec > SS_MAX_SECS) {
+        fprintf(stderr, "ss_convert: ERROR: state has %u ELF sections (limit %d)\n", nsec, SS_MAX_SECS);
+        return -1;
+    }
+    if (p + nsec * sizeof(Sec) > e) return -1;
     memcpy(c->old.sec, p, nsec * sizeof(Sec));
     c->old.nsec = (int)nsec;
     p += nsec * sizeof(Sec);
@@ -747,32 +969,60 @@ static void initial_image(uint8_t *dst, uint32_t addr, uint32_t size) {
 
 int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur, char *why, size_t wl) {
     Lay L = {1, lay->mh_size, lay->mh_len_off, lay->mh_sp_off, lay->th_size, lay->th_len_off, lay->th_sp_off, 4};
-    Parse ps;
-    if (parse_body(st->p, st->n, &L, &ps, why, wl)) return -1;
-    if (!ps.xlay || !ps.rnga || !ps.syms) {
+    Parse *ps = calloc(1, sizeof *ps);
+    if (!ps) { snprintf(why, wl, "out of memory"); return -1; }
+    if (parse_body(st->p, st->n, &L, ps, why, wl)) { free(ps); return -1; }
+    if (!ps->xlay || !ps->rnga || !ps->syms) {
         snprintf(why, wl, "made by another build that did not record its symbols");
+        free(ps);
         return -1;
     }
-    if (ps.xlay_n != sizeof L || memcmp(ps.xlay, &L, sizeof L)) {
+    if (ps->xlay_n != sizeof L || memcmp(ps->xlay, &L, sizeof L)) {
         snprintf(why, wl, "made by another build with a different save-state layout");
+        free(ps);
         return -1;
     }
-    if (!self_image()) { snprintf(why, wl, "this binary has no symbol table"); return -1; }
+    if (!self_image()) {
+        snprintf(why, wl, "%s",
+                 g_self_sec_overflow ? "this binary has too many ELF sections" : "this binary has no symbol table");
+        free(ps);
+        return -1;
+    }
     Conv *c = calloc(1, sizeof *c);
-    if (!c) { snprintf(why, wl, "out of memory"); return -1; }
+    if (!c) { snprintf(why, wl, "out of memory"); free(ps); return -1; }
     c->cur = &g_self;
     const char *lp = getenv("ALBW_SS_CONVERT_LOG");
     if (lp && *lp) c->log = fopen(lp, "w");
     int rc = -1;
-    if (old_image(c, &ps)) { snprintf(why, wl, "damaged state (symbols)"); goto out; }
-    int nold = (int)(ps.rnga_n / 32);
-    c->rnga = ps.rnga;
+    if (old_image(c, ps)) { snprintf(why, wl, "damaged state (symbols)"); goto out; }
+    int nold = (int)(ps->rnga_n / 32);
+    c->rnga = ps->rnga;
     c->nrng = nold;
-    if (nold != ps.nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+    if (nold != ps->nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+    if (nold < 0 || nold > SS_MAX_RANGES) {
+        snprintf(why, wl, "too many save-state ranges (%d, limit %d)", nold, SS_MAX_RANGES);
+        fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+        goto out;
+    }
+    if (ncur < 0 || ncur > SS_MAX_RANGES) {
+        snprintf(why, wl, "too many current save-state ranges (%d, limit %d)", ncur, SS_MAX_RANGES);
+        fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+        goto out;
+    }
+
+    for (int i = 0; i < 2; i++) {
+        uint8_t *base = NULL;
+        uint32_t committed = 0;
+        if (albw_mem_ss_region(i, &base, &committed) == 0 && base) {
+            uint32_t tag = TAG('M', 'E', 'M', '0' + i);
+            for (int j = 0; j < ps->n; j++)
+                if (ps->b[j].tag == tag && !ps->b[j].addr) ps->b[j].addr = (uint32_t)(uintptr_t)base;
+        }
+    }
 
     /* 1. words in the memory parts */
-    for (int i = 0; i < ps.n; i++) {
-        const Blob *b = &ps.b[i];
+    for (int i = 0; i < ps->n; i++) {
+        const Blob *b = &ps->b[i];
         c->log_tag = b->tag;
         if (b->pol == P_HEAP || b->pol == P_STACK) reloc(c, st->p + b->off, b->len, b->addr, b->pol);
     }
@@ -792,16 +1042,28 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         if (!strcmp(cur[i].name, "static")) initial_image(nb[i], cur[i].addr, cur[i].size);
         total += 4 + cur[i].size;
     }
-    const uint8_t *od[256];
+    const uint8_t *od[SS_MAX_RANGES];
     {
         int j = 0;
-        for (int i = 0; i < ps.n && j < 256; i++)
-            if (ps.b[i].pol == P_RANGE) od[j++] = st->p + ps.b[i].off;
+        for (int i = 0; i < ps->n; i++) {
+            if (ps->b[i].pol != P_RANGE) continue;
+            if (j >= SS_MAX_RANGES) {
+                snprintf(why, wl, "too many save-state ranges (limit %d)", SS_MAX_RANGES);
+                fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+                goto out2;
+            }
+            od[j++] = st->p + ps->b[i].off;
+        }
+        if (j != nold) {
+            snprintf(why, wl, "save-state range count mismatch (%d vs %d)", j, nold);
+            fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+            goto out2;
+        }
     }
     long moved = 0, lost = 0;
     for (int r = 0; r < nold; r++) {
-        uint32_t oa = rd32(ps.rnga + r * 32), on = rd32(ps.rnga + r * 32 + 4);
-        const char *oname = (const char *)ps.rnga + r * 32 + 8;
+        uint32_t oa = rd32(ps->rnga + r * 32), on = rd32(ps->rnga + r * 32 + 4);
+        const char *oname = (const char *)ps->rnga + r * 32 + 8;
         int whole = -1;
         for (int i = 0; i < ncur && whole < 0; i++) {
             if (cur[i].size != on) continue;
@@ -841,7 +1103,7 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         }
     }
     /* 3. the new body: [..RNGS) + new RNGS + [RNGS end..trailer) */
-    size_t head = ps.rngs_off, tail = ps.body_end - ps.rngs_end;
+    size_t head = ps->rngs_off, tail = ps->body_end - ps->rngs_end;
     uint8_t *nbody = malloc(head + total + tail);
     if (!nbody) { snprintf(why, wl, "out of memory"); goto out2; }
     memcpy(nbody, st->p, head);
@@ -854,7 +1116,7 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         memcpy(q, &cur[i].size, 4); q += 4;
         memcpy(q, nb[i], cur[i].size); q += cur[i].size;
     }
-    memcpy(q, st->p + ps.rngs_end, tail);
+    memcpy(q, st->p + ps->rngs_end, tail);
     free(st->p);
     st->p = nbody;
     st->n = st->cap = head + total + tail;
@@ -871,6 +1133,7 @@ out:
     free(c->old.sym);
     free(c->old.hash);
     free(c);
+    free(ps);
     return rc;
 }
 

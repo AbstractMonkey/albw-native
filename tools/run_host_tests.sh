@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+# Unified host-runnable test & compile-hygiene runner (no ROM or decomp build required).
+#
+#   bash tools/run_host_tests.sh
+#   ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh   # 64-bit only (hosts without multilib)
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+# Prefer the newer LLVM toolchain recorded by build.sh when present.
+[[ -f build/llvm_bin && -d $(cat build/llvm_bin) ]] && export PATH="$(cat build/llvm_bin):$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/albw_host_tests.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT
+
+NO_32BIT=${ALBW_HOST_TESTS_NO_32BIT:-0}
+if [[ "$NO_32BIT" == 1 ]]; then
+    ARCHES=(64)
+else
+    ARCHES=(32 64)
+fi
+
+PASS=0
+FAIL=0
+
+run_suite() {
+    local name=$1
+    shift
+    echo "=== $name ==="
+    if "$@"; then
+        echo "[PASS] $name"
+        PASS=$((PASS + 1))
+    else
+        echo "[FAIL] $name" >&2
+        FAIL=$((FAIL + 1))
+    fi
+}
+
+# --- 1. Raw ARM pointer tripwire (T1-1) + positive/negative unit tests ---
+suite_arm_ptrs() {
+    python3 tools/check_arm_ptrs.py || return 1
+    cat > "$TMP/synth_arm_ptr_pos.c" <<'EOF'
+/* synthetic positive test (non-init file) */
+#include <stdint.h>
+#if 0
+#error don't let an apostrophe in a directive mask code below
+#endif
+extern uint32_t data_00737FF8, data_00738000;
+void synth_pos(void) {
+    data_00737FF8 = 0x0036EA90u /* 5.043261962717302e-39 f */;
+    data_00738000 =
+        0x0036E53Cu;
+}
+EOF
+    local out
+    out=$(python3 tools/check_arm_ptrs.py "$TMP/synth_arm_ptr_pos.c" 2>&1)
+    if [[ $? -eq 0 ]]; then
+        echo "check_arm_ptrs failed to detect synthetic raw ARM pointers" >&2
+        return 1
+    fi
+    if ! grep -q "0x0036EA90" <<<"$out" || ! grep -q "0x0036E53C" <<<"$out"; then
+        echo "check_arm_ptrs missed expected synthetic hits:" >&2
+        echo "$out" >&2
+        return 1
+    fi
+    cat > "$TMP/synth_arm_ptr_neg.c" <<'EOF'
+/* synthetic negative test: comparisons & compound ops must NOT trigger */
+#include <stdint.h>
+extern uint32_t data_00737FF8;
+int synth_neg(uint8_t *p, uint32_t x) {
+    if (*(uint32_t *)(p + 4) != 0x00400000u) return 1;
+    if (*(uint32_t *)(p + 8) >= 0x00100000u) return 2;
+    if (data_00737FF8 == 0x0036EA90u) return 3;
+    if (x <= 0x00200000u) x |= 0x00100000u;
+    return (int)x;
+}
+EOF
+    python3 tools/check_arm_ptrs.py -q "$TMP/synth_arm_ptr_neg.c" || {
+        echo "check_arm_ptrs falsely flagged comparisons/compound ops" >&2
+        return 1
+    }
+    return 0
+}
+
+# --- 2. Script syntax, gen_ssmap cap test (T6-1), AndroidManifest template + rewrite check (T6-5) ---
+suite_scripts_and_metadata() {
+    local sh
+    for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
+        bash -n "$sh" || return 1
+    done
+    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
+import os, py_compile, sys
+tmp = sys.argv[1]
+for i, src in enumerate(sys.argv[2:]):
+    py_compile.compile(src, cfile=os.path.join(tmp, f"chk_{i}.pyc"), doraise=True)
+PY
+    python3 - "$TMP" <<'PY' || return 1
+import os, re, subprocess, sys, xml.etree.ElementTree as ET
+
+tmp = sys.argv[1]
+
+# Verify gen_ssmap.py MAX_STATIC_RANGES == 248 (matching ss_convert.h SS_MAX_STATIC_RANGES = 256 - 8)
+hdr = open("native/runtime/ss_convert.h", encoding="utf-8").read()
+if not re.search(r"#define\s+SS_MAX_RANGES\s+256\b", hdr) or \
+   not re.search(r"#define\s+SS_MAX_STATIC_RANGES\s+\(SS_MAX_RANGES\s*-\s*8\)", hdr):
+    sys.stderr.write("ss_convert.h missing expected SS_MAX_RANGES / SS_MAX_STATIC_RANGES definitions\n")
+    sys.exit(1)
+
+def make_map(path, nranges):
+    lines = [
+        ".albw_rw 0x30100000 0x100",
+        "                0x30100000                albw_data",
+        ".data 0x09000000 0x100000",
+    ]
+    for i in range(nranges):
+        # Leave gaps so ranges do not merge.
+        addr = 0x09000000 + i * 0x100
+        lines.append(f" .data 0x{addr:08x} 0x10 build/nobj/native/sdk/mod{i}.o")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+map_ok = os.path.join(tmp, "ok.map")
+make_map(map_ok, 248)
+r_ok = subprocess.run(["python3", "tools/gen_ssmap.py", map_ok, "dummy"], capture_output=True, text=True)
+if r_ok.returncode != 0:
+    sys.stderr.write(f"gen_ssmap unexpectedly failed at 248 static ranges: {r_ok.stderr}\n")
+    sys.exit(1)
+
+map_bad = os.path.join(tmp, "bad.map")
+make_map(map_bad, 249)
+r_bad = subprocess.run(["python3", "tools/gen_ssmap.py", map_bad, "dummy"], capture_output=True, text=True)
+if r_bad.returncode == 0:
+    sys.stderr.write("gen_ssmap unexpectedly succeeded at 249 static ranges (should fail > 248)\n")
+    sys.exit(1)
+
+# Verify checked-in AndroidManifest.xml template is valid XML with placeholders
+ns = "{http://schemas.android.com/apk/res/android}"
+tree = ET.parse("packaging/android/AndroidManifest.xml")
+root = tree.getroot()
+vc = root.attrib.get(ns + "versionCode", "")
+vn = root.attrib.get(ns + "versionName", "")
+if vc != "1" or vn != "@VERSION@":
+    sys.stderr.write(f"AndroidManifest.xml template expected versionCode='1', versionName='@VERSION@', got {vc!r}, {vn!r}\n")
+    sys.exit(1)
+
+# Verify build_apk.sh version derivation and manifest rewrite logic on temporary copies
+repo_ver = open("VERSION", encoding="utf-8").read().strip()
+repo_parts = (repo_ver.split("-")[0].split("+")[0].split(".") + ["0", "0", "0"])[:3]
+repo_code = int(repo_parts[0]) * 10000 + int(repo_parts[1]) * 100 + int(repo_parts[2])
+cases = [
+    (repo_ver, repo_code),
+    ("0.2.08", 208),
+    ("1.2.3-rc1&a/b", 10203),
+    ("0.0.0", 1),
+]
+build_apk = open("packaging/android/build_apk.sh", encoding="utf-8").read()
+m_block = re.search(r"(# versionCode from VERSION[\s\S]*?^PY\s*$)", build_apk, re.M)
+if not m_block:
+    sys.stderr.write("build_apk.sh missing expected versionCode/manifest rewrite block\n")
+    sys.exit(1)
+snippet = m_block.group(1)
+for ver, expect_code in cases:
+    out_dir = os.path.join(tmp, f"apk_{expect_code}")
+    os.makedirs(out_dir, exist_ok=True)
+    script = f"set -euo pipefail\nVERSION={ver!r}\nOUT={out_dir!r}\n" + snippet + "\n"
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(f"build_apk.sh rewrite failed for VERSION={ver!r}: {r.stderr}\n")
+        sys.exit(1)
+    rt = ET.parse(os.path.join(out_dir, "AndroidManifest.xml")).getroot()
+    got_vc = rt.attrib.get(ns + "versionCode", "")
+    got_vn = rt.attrib.get(ns + "versionName", "")
+    if got_vc != str(expect_code) or got_vn != ver:
+        sys.stderr.write(f"rewritten manifest mismatch for {ver!r}: got ({got_vc!r}, {got_vn!r}), expected ({expect_code}, {ver!r})\n")
+        sys.exit(1)
+
+print(f"gen_ssmap cap ok (248 pass, 249 fail); AndroidManifest template & rewrite ok (VERSION={repo_ver} -> {repo_code})")
+PY
+    # Verify fallthrough_bin.py works with llvm-objdump/objdump on a clean compiled object
+    printf 'int ft_ok(int x) { return x + 1; }\n' > "$TMP/ft_ok.c"
+    clang -m"${ARCHES[0]}" -O2 -c "$TMP/ft_ok.c" -o "$TMP/ft_ok.o" || return 1
+    python3 tools/fallthrough_bin.py "$TMP/ft_ok.o" || return 1
+}
+
+resolve_sdl_cflags() {
+    local m=$1
+    local pc=""
+    [[ "$m" == 32 && -d /usr/lib32/pkgconfig ]] && pc=/usr/lib32/pkgconfig
+    if command -v pkg-config >/dev/null 2>&1 && PKG_CONFIG_LIBDIR="$pc" pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(PKG_CONFIG_LIBDIR="$pc" pkg-config --cflags sdl3))
+        return 0
+    elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(pkg-config --cflags sdl3))
+        return 0
+    elif [[ -f build/deps/sdl3-i686/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/sdl3-i686/include)
+        return 0
+    elif [[ -f build/deps/SDL/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/SDL/include)
+        return 0
+    fi
+    if [[ ! -f "$TMP/sdl_stub/SDL3/SDL.h" ]]; then
+        mkdir -p "$TMP/sdl_stub/SDL3"
+        cat > "$TMP/sdl_stub/SDL3/SDL.h" <<'EOF'
+#ifndef ALBW_CI_SDL_STUB_H
+#define ALBW_CI_SDL_STUB_H
+#include <stdbool.h>
+#include <stdint.h>
+typedef uint16_t Uint16;
+typedef uint32_t Uint32;
+typedef uint32_t SDL_PropertiesID;
+typedef uint32_t SDL_InitFlags;
+typedef struct SDL_Gamepad SDL_Gamepad;
+typedef void (*SDL_FunctionPointer)(void);
+#define SDL_INIT_GAMEPAD 0x00002000u
+#define SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN "SDL.gamepad.cap.rumble"
+typedef enum {
+    SDL_JOYSTICK_CONNECTION_INVALID = -1,
+    SDL_JOYSTICK_CONNECTION_UNKNOWN,
+    SDL_JOYSTICK_CONNECTION_WIRED,
+    SDL_JOYSTICK_CONNECTION_WIRELESS
+} SDL_JoystickConnectionState;
+typedef enum {
+    SDL_GAMEPAD_TYPE_UNKNOWN = 0,
+    SDL_GAMEPAD_TYPE_STANDARD,
+    SDL_GAMEPAD_TYPE_XBOX360,
+    SDL_GAMEPAD_TYPE_XBOXONE,
+    SDL_GAMEPAD_TYPE_PS3,
+    SDL_GAMEPAD_TYPE_PS4,
+    SDL_GAMEPAD_TYPE_PS5,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR
+} SDL_GamepadType;
+void *SDL_GL_GetCurrentContext(void);
+uint64_t SDL_GetTicksNS(void);
+SDL_FunctionPointer SDL_GL_GetProcAddress(const char *proc);
+bool SDL_RumbleGamepad(SDL_Gamepad *gamepad, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble, Uint32 duration_ms);
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *gamepad);
+bool SDL_GetBooleanProperty(SDL_PropertiesID props, const char *name, bool default_value);
+SDL_JoystickConnectionState SDL_GetGamepadConnectionState(SDL_Gamepad *gamepad);
+SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *gamepad);
+SDL_InitFlags SDL_WasInit(SDL_InitFlags flags);
+#endif
+EOF
+    fi
+    SDL_CFLAGS=(-I"$TMP/sdl_stub")
+}
+
+# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow, texpack_async) ---
+suite_render_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/spec_key.c native/render/test/spec_key_test.c -lm -o "$TMP/spec_key_test$m" || return 1
+        "$TMP/spec_key_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/prog_cache.c native/render/test/prog_cache_test.c -lm -o "$TMP/prog_cache_test$m" || return 1
+        "$TMP/prog_cache_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
+            -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
+        "$TMP/texpack_async_test$m" || return 1
+        resolve_sdl_cflags "$m"
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
+            -Inative/include "${SDL_CFLAGS[@]}" \
+            native/render/render.c native/render/spec_key.c native/render/prog_cache.c native/render/fraglight.c \
+            native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
+            native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
+        "$TMP/render_shadow_test$m" || return 1
+        ALBW_TEXHASH_BACKOFF=4 "$TMP/render_shadow_test$m" || return 1
+    done
+}
+
+# --- 4. Standalone platform tests (update_ui, rumble, readback) ---
+suite_platform_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
+    sed -n '/ALBW_RB_BLOCK_BEGIN/,/ALBW_RB_BLOCK_END/p' native/platform/platform.c > "$TMP/rb_block.inc" || return 1
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
+        "$TMP/update_ui_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
+            native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
+        "$TMP/readback_test$m" || return 1
+        resolve_sdl_cflags "$m"
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test$m" || return 1
+        "$TMP/rumble_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DRUMBLE_TEST_NO_GAME "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test_nogame$m" || return 1
+        "$TMP/rumble_test_nogame$m" || return 1
+    done
+}
+
+# --- 4. Qt frontend C modules (compile check) + input.c without rumble.c ---
+suite_qt_c_compile() {
+    local cf=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/render -Inative/frontend/qt)
+    local -a SDL_CFLAGS=()
+    clang "${cf[@]}" -c native/frontend/qt/fe_gl.c -o "$TMP/fe_gl.o" || return 1
+    clang "${cf[@]}" -c native/frontend/qt/fe_plat.c -o "$TMP/fe_plat.o" || return 1
+    clang "${cf[@]}" -Inative/platform -c native/platform/layout.c -o "$TMP/qt_layout.o" || return 1
+    resolve_sdl_cflags 64
+    cat > "$TMP/rumble_weak_link.c" <<'EOF'
+#include "rumble.h"
+int main(void) {
+    if (rumble_set_gamepad) rumble_set_gamepad(0);
+    if (rumble_hard_stop) rumble_hard_stop(true);
+    return (rumble_set_gamepad != 0 || rumble_hard_stop != 0) ? 1 : 0;
+}
+EOF
+    clang -std=gnu11 -O2 -Wall -Wextra -Werror -Inative/platform "${SDL_CFLAGS[@]}" \
+        "$TMP/rumble_weak_link.c" -o "$TMP/rumble_weak_link" || return 1
+    "$TMP/rumble_weak_link" || return 1
+    if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+        clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
+            -c native/platform/input.c -o "$TMP/input_no_rumble.o" || return 1
+        if nm -u "$TMP/input_no_rumble.o" | grep -E '^[[:space:]]*U[[:space:]]+rumble_' >/dev/null; then
+            echo "input.c has strong (non-weak) undefined reference to rumble_*:" >&2
+            nm -u "$TMP/input_no_rumble.o" | grep 'rumble_' >&2
+            return 1
+        fi
+    fi
+}
+
+# --- 5. Runtime savestate / ss_convert compile checks ---
+suite_runtime_ss_compile() {
+    local m
+    for m in "${ARCHES[@]}"; do
+        local cf=(-m"$m" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing
+                  -msse2 -mfpmath=sse -ffp-contract=off -Inative/include)
+        clang "${cf[@]}" -Werror -c native/runtime/ss_convert.c -o "$TMP/ss_convert_$m.o" || return 1
+        clang "${cf[@]}" -c native/runtime/savestate.c -o "$TMP/savestate_$m.o" || return 1
+    done
+}
+
+# --- 6. native/core tests ---
+suite_core() {
+    if [[ "$NO_32BIT" != 1 ]]; then
+        bash native/core/test/run_tests.sh
+        return $?
+    fi
+    local C=native/core
+    local FLAGS=(-m64 -fms-extensions -std=gnu11 -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing
+                 -Wall -Wextra -Wno-unused-parameter -Inative/include -Inative/gameplay -I"$C" -I"$C/test"
+                 -Inative/gameplay/test -I../albw-decomp-ai/shared/include)
+    local f t name srcs
+    for f in "$C"/*.c; do
+        clang "${FLAGS[@]}" -Werror -c "$f" -o "$TMP/core64.o" || return 1
+    done
+    for t in "$C"/test/*_test.c; do
+        name=$(basename "$t" .c)
+        srcs=$(sed -n 's,^// SOURCES:,,p' "$t" | head -1 | tr -d '\r')
+        clang "${FLAGS[@]}" -no-pie -fno-pic "$t" $(for s in $srcs; do echo "$C/$s"; done) \
+            -lm -o "$TMP/$name" || return 1
+        "$TMP/$name" || return 1
+    done
+}
+
+# --- 7. native/framework tests (with albw_dbg_player stub for func_002D55D0.c) ---
+suite_framework() {
+    printf 'void *albw_dbg_player = 0;\n' > "$TMP/framework_stub.c"
+    local m
+    for m in "${ARCHES[@]}"; do
+        local X=()
+        [[ "$m" == 64 ]] && X=(-fms-extensions)
+        clang -m"$m" "${X[@]}" -no-pie -fno-pic -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing -Inative/include -Inative/framework \
+            -Inative/gameplay/test native/framework/test/framework_test.c native/framework/func_*.c \
+            "$TMP/framework_stub.c" -o "$TMP/framework$m" || return 1
+        "$TMP/framework$m" || return 1
+    done
+}
+
+# --- 8. native/gameplay tests ---
+suite_gameplay() {
+    if [[ "$NO_32BIT" != 1 ]]; then
+        bash native/gameplay/test/run_tests.sh
+        return $?
+    fi
+    local G=native/gameplay
+    local SRC=("$G/test/test_math.c") a
+    for a in 00115C54 00115C70 00115C8C 00115D70 00115D88 00115DAC 00115E10 00115DC8 00115C14 00115B68 \
+             00115CA8 00115074 00115CE4 00115D18 001157FC 00114E74 0011549C 0011593C 001119F4 00115154 \
+             004904CC 004905E0 0068C690 004D80A4 003E183C 00491E80 00491624 00490628; do
+        SRC+=("$G/func_$a.c")
+    done
+    clang -m64 -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ffp-contract=off \
+        -Inative/include -I../albw-decomp-ai/shared/include "${SRC[@]}" -lm -o "$TMP/test_math64" || return 1
+    "$TMP/test_math64" || return 1
+    run_gp64() {
+        local name=$1; shift
+        clang -m64 -fms-extensions -no-pie -fno-pic -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
+            -msse2 -mfpmath=sse -ffp-contract=off -Inative/include -I"$G" -I"$G/test" \
+            -I../albw-decomp-ai/shared/include "$@" -lm -o "$TMP/${name}64" || return 1
+        "$TMP/${name}64" || return 1
+    }
+    run_gp64 player "$G/test/player_test.c" "$G/func_004CEAF0.c" "$G/func_0053EDD8.c" "$G/func_004C1388.c" "$G/func_002917AC.c" || return 1
+    run_gp64 collision "$G/test/collision_test.c" "$G/func_0042DA98.c" "$G/func_0042D8F4.c" "$G/func_0042CF00.c" || return 1
+    run_gp64 residual "$G/test/residual_test.c" "$G/func_0051D2F4.c" "$G/func_00581A18.c" "$G/func_00115960.c" "$G/func_0051E5F8.c" || return 1
+    run_gp64 kcl_box "$G/test/kcl_box_test.c" "$G/func_0042EFB0.c" "$G/func_0043081C.c" "$G/func_004317D4.c" || return 1
+    run_gp64 knockback "$G/test/knockback_test.c" "$G/func_002B0D7C.c" "$G/func_002AD8A0.c" "$G/func_002AEA54.c" \
+        "$G/func_002AF4DC.c" "$G/func_002AF59C.c" "$G/func_002AE9F8.c" "$G/func_002ADF60.c" "$G/func_002ACBAC.c" \
+        "$G/func_002B1710.c" "$G/func_002AEA9C.c" "$G/func_002AF624.c" "$G/func_002AE1BC.c" "$G/func_002AE214.c" || return 1
+    run_gp64 sweep "$G/test/sweep_test.c" "$G/func_004A7620.c" "$G/func_004A9F98.c" "$G/func_00115C54.c" \
+        "$G/func_00115C70.c" "$G/func_00115D70.c" || return 1
+    run_gp64 wall "$G/test/wall_test.c" "$G/func_0038E13C.c" "$G/func_0038EA34.c" "$G/func_0038E8C8.c" \
+        "$G/func_00115C54.c" "$G/func_00115C70.c" "$G/func_00115D70.c" "$G/func_00115DC8.c" || return 1
+    run_gp64 action "$G/test/action_test.c" "$G/func_002908B8.c" || return 1
+}
+
+# --- 9. native/hot tests ---
+suite_hot() {
+    if [[ "$NO_32BIT" != 1 ]]; then
+        bash native/hot/test/run_tests.sh
+        return $?
+    fi
+    local H=native/hot G=native/gameplay
+    run_hot64() {
+        local name=$1; shift
+        clang -m64 -fms-extensions -no-pie -fno-pic -O2 -std=gnu11 -Wall -Wno-unused-function \
+            -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing -Inative/include \
+            -I"$H" -I"$H/test" "$@" -lm -o "$TMP/hot_${name}64" || return 1
+        "$TMP/hot_${name}64" || return 1
+    }
+    run_hot64 anim "$H/test/anim_test.c" "$H/func_002317C0.c" "$H/func_002313DC.c" "$H/func_00231524.c" \
+        "$H/func_0016773C.c" "$H/func_0016A2FC.c" "$H/func_0016898C.c" "$H/func_00169A80.c" || return 1
+    run_hot64 actor "$H/test/actor_test.c" "$H/func_004C03B8.c" "$H/func_004D838C.c" "$H/func_004F5588.c" \
+        "$H/func_004CEA18.c" "$H/func_005826A4.c" "$H/func_00581D60.c" "$H/func_0012C790.c" "$H/func_004F70A8.c" \
+        "$G/func_00115C54.c" "$G/func_00115C70.c" "$G/func_00115D70.c" "$G/func_00115DAC.c" || return 1
+    run_hot64 misc2 "$H/test/misc2_test.c" "$H/func_00352210.c" "$H/func_004FABDC.c" "$H/func_004FC07C.c" \
+        "$H/func_004C01E4.c" "$H/func_004356B4.c" "$H/func_0054DDF4.c" "$H/func_00521078.c" "$H/func_004C07D8.c" \
+        "$H/func_0034C8F0.c" "$H/func_004C0350.c" \
+        "$H/func_0056D40C.c" "$H/func_0058ACC8.c" "$H/func_0051CF68.c" "$H/func_00166150.c" "$H/func_0017222C.c" \
+        "$H/func_002973C4.c" "$H/func_0048F288.c" || return 1
+}
+
+# --- 10. native/refs/lms tests ---
+suite_lms() {
+    if [[ "$NO_32BIT" != 1 ]]; then
+        bash native/refs/lms/test/run_tests.sh
+        return $?
+    fi
+    local L=native/refs/lms
+    local FLAGS=(-m64 -fms-extensions -std=gnu11 -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing
+                 -Wall -Wextra -Wno-unused-parameter -Inative/include -Inative/core -Inative/gameplay
+                 -Inative/gameplay/test -I"$L")
+    local f
+    for f in "$L"/func_*.c; do
+        clang "${FLAGS[@]}" -Werror -c "$f" -o "$TMP/lms64.o" || return 1
+    done
+    clang "${FLAGS[@]}" -no-pie -fno-pic "$L/test/lms_test.c" "$L"/func_*.c -o "$TMP/lms64" || return 1
+    "$TMP/lms64" || return 1
+}
+
+run_suite "check_arm_ptrs" suite_arm_ptrs
+run_suite "scripts_and_metadata" suite_scripts_and_metadata
+run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
+run_suite "platform_standalone (update_ui, rumble, readback)" suite_platform_standalone
+run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
+run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
+run_suite "native/core" suite_core
+run_suite "native/framework" suite_framework
+run_suite "native/gameplay" suite_gameplay
+run_suite "native/hot" suite_hot
+run_suite "native/refs/lms" suite_lms
+
+# Optional differential tests requiring build/decomp/shared/include and git history at fed0c5f3.
+if [[ "$NO_32BIT" != 1 && -d build/decomp/shared/include ]] && \
+   git cat-file -e fed0c5f3:native/gameplay/func_002900EC.c 2>/dev/null; then
+    run_suite "tools/tests/link_walk_test" bash tools/tests/link_walk_test.sh
+    run_suite "tools/tests/view_projection_test" bash tools/tests/view_projection_test.sh
+else
+    echo "[SKIP] tools/tests/{link_walk,view_projection}_test.sh (requires -m32, build/decomp/shared/include, and fed0c5f3)"
+fi
+
+echo "----------------------------------------"
+echo "host tests summary: $PASS passed, $FAIL failed (arches: ${ARCHES[*]})"
+[[ $FAIL -eq 0 ]]

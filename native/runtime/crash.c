@@ -24,6 +24,8 @@
 #include "runtime.h"
 
 extern long g_plat_frames; /* native/platform/platform.c */
+extern uintptr_t albw_code_lo, albw_code_hi;   /* below */
+void albw_code_range_init(void);
 
 static char g_log_path[512];
 static char g_altstack[64 * 1024];
@@ -66,51 +68,128 @@ static const char *sig_name(int s) {
     }
 }
 
+/* The mapping that holds address a, from /proc/self/maps (open / read / close only: async-signal-safe, no lock
+ * of the dynamic loader, which the crashing thread may hold): 1 found (*perm: r 4, w 2, x 1; *end: its end),
+ * 0 not mapped, -1 unknown (no /proc, e.g. under the Windows loader, where this handler is not installed). */
+static int hexval(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0; }
+static int maps_lookup(uintptr_t a, int *perm, uintptr_t *end) {
+    int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    char buf[1024];
+    uintptr_t lo = 0, hi = 0;
+    int st = 0, k = 0, p = 0, found = 0;   /* st: 0 start, 1 end, 2 permissions, 3 rest of the line */
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n && !found; i++) {
+            char ch = buf[i];
+            if (ch == '\n') { st = 0; lo = hi = 0; k = 0; p = 0; continue; }
+            if (st == 0) { if (ch == '-') st = 1; else lo = lo << 4 | (uintptr_t)hexval(ch); }
+            else if (st == 1) { if (ch == ' ') st = 2; else hi = hi << 4 | (uintptr_t)hexval(ch); }
+            else if (st == 2) {
+                p |= (k == 0 && ch == 'r') ? 4 : (k == 1 && ch == 'w') ? 2 : (k == 2 && ch == 'x') ? 1 : 0;
+                if (++k == 4) {
+                    if (a >= lo && a < hi) { found = 1; *perm = p; *end = hi; }
+                    st = 3;
+                }
+            }
+        }
+        if (found) break;
+    }
+    close(fd);
+    return found;
+}
+
+/* Is pc not code? Then the unwinder would fault on its frame (lamp / bush crash, BOOT_LOG 160t: no report at
+ * all), so report() names the reason and the caller instead of calling backtrace(). */
+static const char *bad_pc(uintptr_t pc) {
+    if (pc < 0x10000) return "jumped to a null / low address";
+    int perm = 0;
+    uintptr_t end = 0;
+    int m = maps_lookup(pc, &perm, &end);
+    int not_code = m == 0 || (m == 1 && !(perm & 1));
+    /* the 3DS game's own code addresses (0x00100000..0x007FFFFF): a function pointer the decompiled code never
+     * relocated; nothing of the port is mapped there (with no /proc to ask, the range decides, unless the game
+     * program's own code is known to sit there: a position-independent build may be loaded low) */
+    int in_game_code = albw_code_hi && albw_code_hi != UINTPTR_MAX && pc >= albw_code_lo && pc < albw_code_hi;
+    if (pc >= 0x00100000 && pc < 0x00800000 && (not_code || (m < 0 && !in_game_code))) return "called un-relocated 3DS address";
+    return not_code ? "jumped to memory that is not code" : NULL;
+}
+
 static void report(int fd, int sig, siginfo_t *si, void *uc_v) {
     put(fd, "\n==== ALBW crash: ");
     put(fd, sig_name(sig));
     put(fd, "\n  fault address ");
     put_hex(fd, (uintptr_t)(si ? si->si_addr : 0));
-    uintptr_t pc = 0;
+    uintptr_t pc = 0, sp = 0;
 #if defined(__i386__)
     if (uc_v) pc = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_EIP];
+    if (uc_v) sp = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_ESP];
 #elif defined(__x86_64__)
     if (uc_v) pc = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_RIP];
+    if (uc_v) sp = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_RSP];
 #elif defined(__arm__)
     if (uc_v) pc = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.arm_pc;
+    if (uc_v) sp = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.arm_sp;
 #endif
     put(fd, "  pc ");
     put_hex(fd, pc);
     put(fd, "  frame ");
     put_dec(fd, g_plat_frames);
-    put(fd, "\n  backtrace (innermost first; func_XXXXXXXX = USA game address):\n");
-    if (pc < 0x10000) {
-        /* a call through a bad pointer (pc in the low pages): the unwinder faults on such a
-         * frame (lamp / bush crash, BOOT_LOG 160t: no report at all). The caller's return
-         * address is on top of the stack. */
-        uintptr_t sp = 0;
-#if defined(__i386__)
-        if (uc_v) sp = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_ESP];
-#elif defined(__x86_64__)
-        if (uc_v) sp = (uintptr_t)((ucontext_t *)uc_v)->uc_mcontext.gregs[REG_RSP];
-#endif
-        (void)sp;
-        put(fd, "  jumped to a bad address; called from:\n  ");
+    put(fd, "\n");
+    const char *bad = uc_v ? bad_pc(pc) : NULL;
+    if (bad) {
+        /* a call through a bad pointer: no backtrace() (it faults, and a second fault ends the report: g_in_crash).
+         * The caller's return address is on top of the stack (ARM: in lr); then the words on the stack that point
+         * into the game program's code, read only where /proc/self/maps says the stack is readable. */
+        put(fd, "  bad pc: ");
+        put(fd, bad);
+        put(fd, "\n");
+        int perm = 0;
+        uintptr_t end = 0;
+        int m = sp ? maps_lookup(sp, &perm, &end) : 0;
+        /* sp inside a readable mapping (maps_lookup: lo <= sp < end), or unknown (no /proc): read it, as before */
+        int sp_ok = m == 1 ? (perm & 4) && end - sp >= sizeof(void *) : m < 0 && sp;
 #if defined(__arm__)
-        /* ARM: the return address is in lr, not on the stack */
-        if (uc_v) {
-            void *ra = (void *)((ucontext_t *)uc_v)->uc_mcontext.arm_lr;
-            backtrace_symbols_fd(&ra, 1, fd);
-        }
+        /* ARM: a call leaves the return address in lr, not on the stack */
+        put(fd, "  return address lr (the caller):\n  ");
+        void *ra = (void *)((ucontext_t *)uc_v)->uc_mcontext.arm_lr;
+        backtrace_symbols_fd(&ra, 1, fd);
+        (void)sp_ok;
 #else
-        if (sp) {
-            void *ra = *(void **)sp;
+        put(fd, "  return address [sp+0] (the caller):\n  ");
+        if (sp_ok) {
+            void *ra;
+            memcpy(&ra, (const void *)sp, sizeof ra);   /* sp may be misaligned after a bad jump */
             backtrace_symbols_fd(&ra, 1, fd);
+        } else {
+            put(fd, "(stack unreadable)\n");
         }
 #endif
+        if (m == 1 && (perm & 4) && sp <= end && albw_code_hi && albw_code_hi != UINTPTR_MAX) {
+            /* aligned words from sp up to the end of its mapping (at most 1024), every bound without overflow */
+            uintptr_t mis = sp & (sizeof(void *) - 1), base = sp;
+            if (mis && sizeof(void *) - mis <= end - sp) base = sp + (sizeof(void *) - mis);
+            else if (mis) base = end;   /* no whole word left */
+            put(fd, "  return address candidates on the stack:\n");
+            int shown = 0;
+            for (uintptr_t i = 0; i < 1024 && shown < 16 && end - base >= (i + 1) * sizeof(void *); i++) {
+                uintptr_t a = base + i * sizeof(void *);
+                void *w;
+                memcpy(&w, (const void *)a, sizeof w);
+                if ((uintptr_t)w < albw_code_lo || (uintptr_t)w >= albw_code_hi) continue;
+                put(fd, "  [sp+");
+                put_hex(fd, a - sp);
+                put(fd, "] ");
+                backtrace_symbols_fd(&w, 1, fd);
+                shown++;
+            }
+        }
         put(fd, "==== end of crash report\n");
         return;
     }
+    put(fd, "  backtrace (innermost first; func_XXXXXXXX = USA game address):\n");
     void *bt[48];
     int n = backtrace(bt, 48);
     if (pc) {
@@ -185,6 +264,9 @@ static void mkdir_p(char *path) {
 }
 
 void runtime_install_crash_handler(void) {
+    /* the code range now, not lazily in the handler (dl_iterate_phdr takes the loader's lock): report()'s stack
+     * scan reads it; robust_pmf.h's delegate guard would do the same on its first use */
+    if (!albw_code_hi) albw_code_range_init();
     const char *off = getenv("ALBW_CRASH_HANDLER");
     if (off && !strcmp(off, "0")) return;
     const char *p = getenv("ALBW_CRASH_LOG");

@@ -7,6 +7,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 /* the same for the renderer (native/render/render.c: internal resolution) and the profiler
  * (native/runtime/prof.c), which builds without them (asset viewer, render tests) lack */
 #include "../render/render.h"
+#include "../render/prog_cache.h"
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
@@ -41,18 +42,104 @@ __attribute__((weak)) void prof_frame(void) {}
 #include "input.h"
 #endif
 
+/* Dual-motor controller rumble mixer & host observers (rumble.c / rumble_hooks.c), compiled in
+ * the same way as layout.c and input.c. */
+#ifndef PLAT_RUMBLE_SEPARATE
+#include "rumble.c"
+#include "rumble_hooks.c"
+#else
+#include "rumble.h"
+#include "rumble_hooks.h"
+#endif
+
 #define GL_DEFINE(ret, name, args) ret (GLPCS *name) args;
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
+/* Optional GL extension / core-beyond-gl.h procs resolved lazily once per context */
+static void *(*g_gl_get_proc)(const char *);
+static int g_gl_ext_inited;
+static int g_gl_parallel_compile;
+static int g_gl_program_binary;
+
+static void (GLPCS *p_glDetachShader)(GLuint, GLuint);
+static void (GLPCS *p_glDeleteProgram)(GLuint);
+static void (GLPCS *p_glProgramParameteri)(GLuint, GLenum, GLint);
+static void (GLPCS *p_glGetProgramBinary)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+static void (GLPCS *p_glProgramBinary)(GLuint, GLenum, const void *, GLsizei);
+static void (GLPCS *p_glMaxShaderCompilerThreads)(GLuint);
+
 int gl_load(void *(*get_proc)(const char *)) {
     int missing = 0;
+    g_gl_get_proc = get_proc;
+    g_gl_ext_inited = 0;
+    g_gl_parallel_compile = 0;
+    g_gl_program_binary = 0;
+    p_glDetachShader = NULL;
+    p_glDeleteProgram = NULL;
+    p_glProgramParameteri = NULL;
+    p_glGetProgramBinary = NULL;
+    p_glProgramBinary = NULL;
+    p_glMaxShaderCompilerThreads = NULL;
 #define GL_LOAD(ret, name, args) \
     name = (ret(GLPCS *) args)get_proc(#name); \
     if (!name) { fprintf(stderr, "GL: missing %s\n", #name); missing++; }
     GL_FUNCS(GL_LOAD)
 #undef GL_LOAD
     return missing;
+}
+
+static void *gl_resolve_opt(const char *name) {
+    if (g_gl_get_proc) return g_gl_get_proc(name);
+    return (void *)(uintptr_t)SDL_GL_GetProcAddress(name);
+}
+
+static GLenum gl_drain_errors(void) {
+    GLenum err = 0;
+    if (!glGetError) return 0;
+    for (int i = 0; i < 16; i++) {
+        GLenum e = glGetError();
+        if (e == 0) break;
+        err = e;
+    }
+    return err;
+}
+
+static void gl_ext_init(void) {
+    if (g_gl_ext_inited) return;
+    g_gl_ext_inited = 1;
+    p_glDetachShader = (void (GLPCS *)(GLuint, GLuint))gl_resolve_opt("glDetachShader");
+    p_glDeleteProgram = (void (GLPCS *)(GLuint))gl_resolve_opt("glDeleteProgram");
+    p_glProgramParameteri = (void (GLPCS *)(GLuint, GLenum, GLint))gl_resolve_opt("glProgramParameteri");
+    p_glGetProgramBinary = (void (GLPCS *)(GLuint, GLsizei, GLsizei *, GLenum *, void *))gl_resolve_opt("glGetProgramBinary");
+    p_glProgramBinary = (void (GLPCS *)(GLuint, GLenum, const void *, GLsizei))gl_resolve_opt("glProgramBinary");
+
+    int has_khr = SDL_GL_ExtensionSupported("GL_KHR_parallel_shader_compile") ? 1 : 0;
+    int has_arb = (!has_khr && SDL_GL_ExtensionSupported("GL_ARB_parallel_shader_compile")) ? 1 : 0;
+    if (has_khr || has_arb) {
+        g_gl_parallel_compile = 1;
+        p_glMaxShaderCompilerThreads = (void (GLPCS *)(GLuint))gl_resolve_opt(
+            has_khr ? "glMaxShaderCompilerThreadsKHR" : "glMaxShaderCompilerThreadsARB");
+        if (!p_glMaxShaderCompilerThreads) {
+            p_glMaxShaderCompilerThreads = (void (GLPCS *)(GLuint))gl_resolve_opt(
+                has_khr ? "glMaxShaderCompilerThreadsARB" : "glMaxShaderCompilerThreadsKHR");
+        }
+        if (p_glMaxShaderCompilerThreads)
+            p_glMaxShaderCompilerThreads(0xFFFFFFFFu);
+    }
+
+    if (p_glGetProgramBinary && p_glProgramBinary && p_glProgramParameteri && glGetIntegerv) {
+        GLint major = 0, minor = 0;
+        glGetIntegerv(GL_MAJOR_VERSION, &major);
+        glGetIntegerv(GL_MINOR_VERSION, &minor);
+        if (g_gl_es || major * 10 + minor >= 41 || SDL_GL_ExtensionSupported("GL_ARB_get_program_binary")) {
+            (void)gl_drain_errors();
+            GLint nfmt = 0;
+            glGetIntegerv(ALBW_GL_NUM_PROGRAM_BINARY_FORMATS, &nfmt);
+            GLenum err = gl_drain_errors();
+            if (err == 0 && nfmt > 0) g_gl_program_binary = 1;
+        }
+    }
 }
 
 /* KHR_debug (core in 4.3, extension on most 3.3 drivers): optional, never required */
@@ -77,7 +164,8 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
 
 int g_gl_es;
 
-/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader) */
+/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader).
+ * Bump ALBW_ES_REWRITE_VER in platform.h if this rewrite changes so programs.bin invalidates. */
 static const char *es_source(const char *src, char **owned) {
     static const char V[] = "#version 330 core\n";
     static const char ES[] = "#version 320 es\n"
@@ -94,40 +182,136 @@ static const char *es_source(const char *src, char **owned) {
     return *owned = o;
 }
 
-static GLuint shader(GLenum type, const char *src) {
+GLuint gl_shader_start(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
-    char *owned;
-    src = es_source(src, &owned);
-    glShaderSource(s, 1, &src, NULL);
+    if (!s) return 0;
+    char *owned = NULL;
+    const char *gl_src = es_source(src, &owned);
+    glShaderSource(s, 1, &gl_src, NULL);
     glCompileShader(s);
-    GLint ok;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[1024];
-        glGetShaderInfoLog(s, sizeof log, NULL, log);
-        fprintf(stderr, "shader compile failed:\n%s\n", log);
-        if (g_gl_es) fprintf(stderr, "source:\n%s\n", src);
-        abort();
-    }
     free(owned);
     return s;
 }
 
-GLuint gl_program(const char *vs, const char *fs) {
-    GLuint p = glCreateProgram(), v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs);
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glLinkProgram(p);
-    GLint ok;
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+int gl_shader_finish(GLuint shader, const char *src, int abort_on_fail) {
+    GLint ok = 0;
+    if (shader) glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
         char log[1024];
-        glGetProgramInfoLog(p, sizeof log, NULL, log);
-        fprintf(stderr, "program link failed:\n%s\n", log);
-        abort();
+        log[0] = '\0';
+        if (shader) glGetShaderInfoLog(shader, sizeof log, NULL, log);
+        fprintf(stderr, "shader compile failed:\n%s\n", log);
+        if (g_gl_es && src) {
+            char *owned = NULL;
+            const char *es_src = es_source(src, &owned);
+            fprintf(stderr, "source:\n%s\n", es_src);
+            free(owned);
+        }
+        if (abort_on_fail) abort();
     }
+    return ok != 0;
+}
+
+GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable) {
+    gl_ext_init();
+    GLuint p = glCreateProgram();
+    if (!p) return 0;
+    if (binary_retrievable && g_gl_program_binary && p_glProgramParameteri)
+        p_glProgramParameteri(p, ALBW_GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    if (vs_obj) glAttachShader(p, vs_obj);
+    if (fs_obj) glAttachShader(p, fs_obj);
+    glLinkProgram(p);
+    return p;
+}
+
+int gl_program_finish(GLuint prog, GLuint vs_obj, GLuint fs_obj, int abort_on_fail) {
+    gl_ext_init();
+    GLint ok = 0;
+    if (prog) glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        log[0] = '\0';
+        if (prog) glGetProgramInfoLog(prog, sizeof log, NULL, log);
+        fprintf(stderr, "program link failed:\n%s\n", log);
+        if (abort_on_fail) abort();
+    }
+    if (prog && vs_obj && p_glDetachShader) p_glDetachShader(prog, vs_obj);
+    if (fs_obj) {
+        if (prog && p_glDetachShader) p_glDetachShader(prog, fs_obj);
+        glDeleteShader(fs_obj);
+    }
+    if (!ok && prog && p_glDeleteProgram) p_glDeleteProgram(prog);
+    return ok != 0;
+}
+
+void gl_delete_program(GLuint prog) {
+    if (!prog) return;
+    gl_ext_init();
+    if (p_glDeleteProgram) p_glDeleteProgram(prog);
+}
+
+int gl_has_parallel_compile(void) {
+    gl_ext_init();
+    return g_gl_parallel_compile;
+}
+
+int gl_program_poll_ready(GLuint prog) {
+    if (!prog) return 1;
+    gl_ext_init();
+    if (!g_gl_parallel_compile) return 1;
+    GLint done = GL_TRUE;
+    glGetProgramiv(prog, ALBW_GL_COMPLETION_STATUS_KHR, &done);
+    return done != 0;
+}
+
+int gl_program_binary_supported(void) {
+    gl_ext_init();
+    return g_gl_program_binary;
+}
+
+int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *fmt, void *bin) {
+    if (len) *len = 0;
+    if (fmt) *fmt = 0;
+    gl_ext_init();
+    if (!g_gl_program_binary || !prog || !len || !fmt) return 0;
+    GLint bin_len = 0;
+    glGetProgramiv(prog, ALBW_GL_PROGRAM_BINARY_LENGTH, &bin_len);
+    if (bin_len <= 0) return 0;
+    if (!bin || bin_len > buf_size) {
+        *len = (GLsizei)bin_len;
+        return 0;
+    }
+    (void)gl_drain_errors();
+    GLsizei got = 0;
+    GLenum f = 0;
+    p_glGetProgramBinary(prog, buf_size, &got, &f, bin);
+    GLenum err = gl_drain_errors();
+    if (err != 0 || got <= 0 || got > buf_size) return 0;
+    *len = got;
+    *fmt = f;
+    return 1;
+}
+
+int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len) {
+    gl_ext_init();
+    if (!g_gl_program_binary || !prog || !bin || len <= 0) return 0;
+    (void)gl_drain_errors();
+    p_glProgramBinary(prog, fmt, bin, len);
+    GLenum err = gl_drain_errors();
+    if (err != 0) return 0;
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    return ok != 0;
+}
+
+GLuint gl_program(const char *vs, const char *fs) {
+    GLuint v = gl_shader_start(GL_VERTEX_SHADER, vs);
+    GLuint f = gl_shader_start(GL_FRAGMENT_SHADER, fs);
+    gl_shader_finish(v, vs, 1);
+    gl_shader_finish(f, fs, 1);
+    GLuint p = gl_program_start(v, f, 0);
+    gl_program_finish(p, v, f, 1);
     glDeleteShader(v);
-    glDeleteShader(f);
     return p;
 }
 
@@ -161,6 +345,44 @@ static void plat_layout_changed(void);
 static void plat_layout_cursor(int which);
 static int g_menu_open, g_menu_sel, g_menu_cur, g_quit_req;   /* Esc menu bar (menu.c): open, item, menu */
 static char g_menu_note[160];
+
+/* Rumble lifecycle helpers (noinline: keep plat_end_frame's stack frame unchanged). */
+static unsigned g_rumble_pause_mask;
+enum { RMB_PAUSE_MENU = 1u, RMB_PAUSE_NE = 2u, RMB_PAUSE_FOCUS = 4u };
+static uint64_t g_rumble_last_ns;
+static __attribute__((noinline)) void plat_rumble_pause_set(unsigned bit, int on) {
+    unsigned was = g_rumble_pause_mask;
+    if (on) g_rumble_pause_mask |= bit;
+    else g_rumble_pause_mask &= ~bit;
+    if (was && !g_rumble_pause_mask) g_rumble_last_ns = 0;
+    rumble_set_paused(g_rumble_pause_mask != 0);
+}
+static __attribute__((noinline)) void plat_rumble_focus_sync(void) {
+    SDL_WindowFlags wf = win ? SDL_GetWindowFlags(win) : 0;
+    SDL_WindowFlags bf = win_bottom ? SDL_GetWindowFlags(win_bottom) : 0;
+    int focused = ((wf & SDL_WINDOW_INPUT_FOCUS) && !(wf & SDL_WINDOW_MINIMIZED)) ||
+                  ((bf & SDL_WINDOW_INPUT_FOCUS) && !(bf & SDL_WINDOW_MINIMIZED));
+    plat_rumble_pause_set(RMB_PAUSE_FOCUS, !focused);
+}
+static __attribute__((noinline)) void plat_rumble_frame(void) {
+    uint64_t now = plat_ticks_ns();
+    float dt_ms = (g_rumble_last_ns && now > g_rumble_last_ns) ? (float)(now - g_rumble_last_ns) * 1e-6f : 16.6667f;
+    g_rumble_last_ns = now;
+    if (!rumble_is_active_target()) {
+        rumble_hooks_reset();
+        rumble_tick(dt_ms);
+        return;
+    }
+    rumble_hooks_tick(dt_ms);
+    rumble_tick(dt_ms);
+}
+static void plat_ss_reset_ui(void);
+void plat_ss_loaded(void) {
+    g_rumble_last_ns = 0;
+    rumble_hard_stop(true);
+    rumble_hooks_reset();
+    plat_ss_reset_ui();
+}
 /* Debug menu switches (menu.c): read by sdk/eft.c and render/render.c through weak references, so
  * builds without the platform layer see them as off. Speed: percent of 60 Hz, 0 = unlimited. */
 int g_dbg_eft_off, g_dbg_fog_off;
@@ -177,10 +399,12 @@ static char g_title_fps[160];
 static const char *g_title_msg;   /* save-state outcome, shown for a few seconds */
 static int g_title_dirty;   /* " - 59.9 fps" while Debug > Show FPS is on, + a save-state message */
 
-typedef struct { GLuint fbo, color, depth; int w, h; } Target;
+/* filt: the colour texture's GL_TEXTURE_MIN / MAG_FILTER as last set (target_init: GL_LINEAR), so the
+ * composite calls glTexParameteri only when the Filter setting changes (target_filter) */
+typedef struct { GLuint fbo, color, depth; int w, h; GLint filt; } Target;
 static Target screens[2];
 static GLuint blit_prog, blit_vao;
-static GLint blit_rect_loc = -1;
+static GLint blit_rect_loc = -1, blit_pic_loc = -1;   /* looked up once, at plat_init */
 static const char *BLIT_VS =
     "#version 330 core\n"
     "uniform vec4 rect; out vec2 uv;\n"
@@ -194,11 +418,276 @@ static const char *BLIT_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex;\n" PIC_GLSL
     "void main(){ o = texture(tex, uv); o.rgb = pic_adjust(o.rgb); }\n";
-static void pic_uniform(GLuint prog) {
-    glUniform2f(glGetUniformLocation(prog, "pic"), g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
+static void pic_uniform(GLint loc) {   /* loc: the program's "pic", cached when it was built */
+    glUniform2f(loc, g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
 }
 
+/* ALBW_RB_BLOCK_BEGIN: the readback ring up to ALBW_RB_BLOCK_END builds on its own against gl.h (needs only
+ * gl_resolve_opt / gl_drain_errors and the C library): a mock-GL unit test extracts it as is */
+/* ------------------------------------------------------------------ asynchronous pixel readback
+ * The single-screen helpers (title_composite, items_composite, skip_composite, selector.c sel_composite)
+ * judge a few pixels of the bottom screen's target. glReadPixels into client memory waits for the GPU to
+ * finish everything queued before it: a pipeline stall each time. Each helper owns a Readback ring instead:
+ * its glReadPixels go into a pixel-pack buffer (PBO) with a fence after them, and the bytes are copied out
+ * a frame or two later, once the fence has signalled (glClientWaitSync with a zero timeout: never waits).
+ * The helper judges that copy: the very pixels it read, 1-3 frames late. Until a ring's first copy arrives
+ * (warm-up, or after rb_cancel) rb_poll returns NULL and the helper keeps the state it had.
+ * Buffers are made once and only grown (a larger render scale): no malloc / free per frame.
+ * GL_PIXEL_PACK_BUFFER is bound only between rb_begin and rb_end and around a copy-out, then put back to
+ * 0, so every other glReadPixels (screenshots, render.c) reads into client memory as before.
+ * A new screen target (target_init: start-up, internal resolution, widescreen, the leased panel) bumps
+ * g_target_gen: readbacks issued before it are dropped (never judged against the new size) and the ring's
+ * PBOs deleted, re-made at its next use. plat_shutdown deletes them all before the context goes.
+ * Synchronous fallback (the old behaviour, the result in the same frame, read into the ring's persistent
+ * CPU buffer): ALBW_NO_ASYNC_READBACK set to anything but "" or "0"; a GL without glFenceSync /
+ * glClientWaitSync / glDeleteSync / glMapBufferRange / glUnmapBuffer (GL 3.2 / ES 3.0 core: present on the
+ * 3.3 / ES 3.2 contexts plat_init requires); a PBO or fence that cannot be made (that ring only). */
+#define RB_PIXEL_PACK_BUFFER 0x88EB
+#define RB_STREAM_READ 0x88E1
+#define RB_MAP_READ_BIT 0x0001
+#define RB_SYNC_GPU_COMMANDS_COMPLETE 0x9117
+#define RB_SYNC_FLUSH_COMMANDS_BIT 0x00000001
+#define RB_ALREADY_SIGNALED 0x911A
+#define RB_TIMEOUT_EXPIRED 0x911B
+#define RB_CONDITION_SATISFIED 0x911C
+enum { RB_SLOTS = 3,     /* readbacks in flight per ring; a full ring skips a sample, it never waits */
+       RB_STALE = 120 }; /* polls after which a fence that never signals is given up (driver trouble) */
+typedef struct {
+    GLuint pbo[RB_SLOTS];
+    void *fence[RB_SLOTS];          /* GLsync; non-NULL = the slot's readback is in flight */
+    size_t cap[RB_SLOTS], len[RB_SLOTS];   /* the PBO's storage / the bytes of its readback */
+    uint32_t tag[RB_SLOTS];         /* the caller's tag for the readback (rb_begin), given back by rb_poll */
+    unsigned gen[RB_SLOTS];         /* g_target_gen when it was issued */
+    int age[RB_SLOTS];              /* polls it has been seen unfinished */
+    int head;                       /* the slot the next readback goes into (the oldest in flight after it) */
+    int sync;                       /* this ring reads synchronously */
+    int issuing;                    /* between rb_begin and rb_end */
+    int fresh;                      /* synchronous: a result rb_poll has not returned yet */
+    int fail_streak;                /* consecutive wait / map / unmap failures -> sync fallback at 3 */
+    unsigned gen_cur;               /* the g_target_gen the PBOs were made under */
+    size_t issue_len;               /* bytes of the readback being issued (rb_px bounds) */
+    uint32_t ctag;                  /* tag of the result in cpu */
+    uint8_t *cpu;                   /* persistent: synchronous target / asynchronous copy-out */
+    size_t cpu_cap;
+} Readback;
+enum { RB_TITLE, RB_ITEMS, RB_SKIP, RB_SEL, RB_COUNT };
+static Readback g_rb[RB_COUNT];
+static unsigned g_target_gen = 1;   /* bumped by target_init */
+static int g_rb_mode;               /* this context: 0 not looked at yet, 1 asynchronous, -1 synchronous */
+static void *(GLPCS *p_glFenceSync)(GLenum, GLbitfield);
+static GLenum (GLPCS *p_glClientWaitSync)(void *, GLbitfield, uint64_t);
+static void (GLPCS *p_glDeleteSync)(void *);
+static void *(GLPCS *p_glMapBufferRange)(GLenum, GLintptr, GLsizeiptr, GLbitfield);
+static GLboolean (GLPCS *p_glUnmapBuffer)(GLenum);
+
+static __attribute__((noinline)) void rb_mode_init(void) {
+    if (g_rb_mode) return;
+    p_glFenceSync = (void *(GLPCS *)(GLenum, GLbitfield))gl_resolve_opt("glFenceSync");
+    p_glClientWaitSync = (GLenum (GLPCS *)(void *, GLbitfield, uint64_t))gl_resolve_opt("glClientWaitSync");
+    p_glDeleteSync = (void (GLPCS *)(void *))gl_resolve_opt("glDeleteSync");
+    p_glMapBufferRange = (void *(GLPCS *)(GLenum, GLintptr, GLsizeiptr, GLbitfield))gl_resolve_opt("glMapBufferRange");
+    p_glUnmapBuffer = (GLboolean (GLPCS *)(GLenum))gl_resolve_opt("glUnmapBuffer");
+    int procs = p_glFenceSync && p_glClientWaitSync && p_glDeleteSync && p_glMapBufferRange && p_glUnmapBuffer;
+    const char *off = getenv("ALBW_NO_ASYNC_READBACK");
+    int forced = off && *off && strcmp(off, "0") != 0;
+    g_rb_mode = procs && !forced ? 1 : -1;
+    if (g_rb_mode < 0)
+        fprintf(stderr, "platform: synchronous pixel readback (%s)\n",
+                forced ? "ALBW_NO_ASYNC_READBACK" : "no glFenceSync / glClientWaitSync / glMapBufferRange");
+    for (int i = 0; i < RB_COUNT; i++) g_rb[i].sync = g_rb_mode < 0;
+}
+
+/* forget slot i's readback (its PBO stays) */
+static __attribute__((noinline)) void rb_drop(Readback *rb, int i) {
+    if (rb->fence[i] && p_glDeleteSync) p_glDeleteSync(rb->fence[i]);
+    rb->fence[i] = NULL;
+    rb->age[i] = 0;
+}
+
+/* every readback dropped and the PBOs deleted (a new target size, a failure, shutdown) */
+static __attribute__((noinline)) void rb_free_gl(Readback *rb) {
+    for (int i = 0; i < RB_SLOTS; i++) {
+        rb_drop(rb, i);
+        if (rb->pbo[i]) glDeleteBuffers(1, &rb->pbo[i]);
+        rb->pbo[i] = 0;
+        rb->cap[i] = rb->len[i] = 0;
+    }
+    rb->head = 0;
+}
+
+/* the CPU buffer holds at least n bytes: grown only (a larger render scale), never shrunk per frame */
+static __attribute__((noinline)) int rb_cpu_reserve(Readback *rb, size_t n) {
+    if (rb->cpu_cap >= n) return 1;
+    size_t cap = (n + 4095) & ~(size_t)4095;
+    uint8_t *p = (uint8_t *)realloc(rb->cpu, cap);
+    if (!p) return 0;
+    rb->cpu = p;
+    rb->cpu_cap = cap;
+    return 1;
+}
+
+static __attribute__((noinline)) void rb_fail_async(Readback *rb, const char *what) {
+    fprintf(stderr, "platform: %s failed: this pixel readback goes synchronous\n", what);
+    glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
+    rb_free_gl(rb);
+    rb->fail_streak = 0;
+    rb->sync = 1;
+}
+
+/* retire a slot whose fence failed, timed out past RB_STALE, or failed map/unmap: delete the PBO so a
+   possibly live or wedged buffer is never reused, and fall back to sync after 3 consecutive failures */
+static __attribute__((noinline)) void rb_retire(Readback *rb, int i, const char *what) {
+    rb_drop(rb, i);
+    if (rb->pbo[i]) glDeleteBuffers(1, &rb->pbo[i]);
+    rb->pbo[i] = 0;
+    rb->cap[i] = rb->len[i] = 0;
+    if (++rb->fail_streak >= 3) rb_fail_async(rb, what);
+}
+
+/* start a readback of `bytes` bytes (RGBA8 pixels at the offsets the caller gives rb_px), tagged `tag`.
+ * 0: no readback this time (nothing to read, no memory, or all slots still in flight); rb_px / rb_end are
+ * then no-ops. 1: rb_px the pixels, then rb_end. */
+static __attribute__((noinline)) int rb_begin(Readback *rb, size_t bytes, uint32_t tag) {
+    rb_mode_init();
+    if (rb->issuing || !bytes) return 0;
+    if (rb->gen_cur != g_target_gen) {   /* the targets were re-made: what was read before is another size */
+        rb_free_gl(rb);
+        rb->fresh = 0;
+        rb->gen_cur = g_target_gen;
+    }
+    if (!rb_cpu_reserve(rb, bytes)) return 0;   /* the copy-out (asynchronous) or the target (synchronous) */
+    if (!rb->sync) {
+        int i = rb->head;
+        if (rb->fence[i]) return 0;   /* all slots in flight: skip this sample, never wait */
+        if (!rb->pbo[i]) glGenBuffers(1, &rb->pbo[i]);
+        if (!rb->pbo[i]) { rb_fail_async(rb, "glGenBuffers"); return rb_begin(rb, bytes, tag); }
+        glBindBuffer(RB_PIXEL_PACK_BUFFER, rb->pbo[i]);
+        if (rb->cap[i] < bytes) {   /* first use, or a larger render scale: (re)specify its storage */
+            (void)gl_drain_errors();
+            glBufferData(RB_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, RB_STREAM_READ);
+            if (gl_drain_errors()) { rb_fail_async(rb, "glBufferData(GL_PIXEL_PACK_BUFFER)"); return rb_begin(rb, bytes, tag); }
+            rb->cap[i] = bytes;
+        }
+        rb->len[i] = bytes;
+        rb->tag[i] = tag;
+    } else {
+        memset(rb->cpu, 0, bytes);   /* as the old zeroed locals: a pixel not read reads as 0 */
+        rb->ctag = tag;
+    }
+    rb->issue_len = bytes;
+    rb->issuing = 1;
+    return 1;
+}
+
+/* read the w x h block at (x, y) of the bound read framebuffer to byte offset off of the readback */
+static __attribute__((noinline)) void rb_px(Readback *rb, size_t off, int x, int y, int w, int h) {
+    if (!rb->issuing || w <= 0 || h <= 0 || off + (size_t)w * h * 4 > rb->issue_len) return;
+    if (rb->sync) glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rb->cpu + off);
+    else glReadPixels(x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)(uintptr_t)off);   /* into the PBO */
+}
+
+static __attribute__((noinline)) void rb_end(Readback *rb) {
+    if (!rb->issuing) return;
+    rb->issuing = 0;
+    if (rb->sync) { rb->fresh = 1; return; }
+    int i = rb->head;
+    void *f = p_glFenceSync(RB_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
+    if (!f) { rb_fail_async(rb, "glFenceSync"); return; }   /* this sample is lost; the next one is read synchronously */
+    rb->fence[i] = f;
+    rb->age[i] = 0;
+    rb->gen[i] = g_target_gen;
+    rb->head = (i + 1) % RB_SLOTS;
+}
+
+/* the newest finished readback not returned before (its bytes, valid until the ring's next rb_begin; *tag
+ * its tag), or NULL: none finished yet. Never waits: readbacks finish in order, the first unfinished one
+ * ends the look. Readbacks from before a new target size are dropped unread. */
+static __attribute__((noinline)) const uint8_t *rb_poll(Readback *rb, uint32_t *tag) {
+    if (rb->issuing) return NULL;
+    if (rb->sync) {
+        if (!rb->fresh || rb->gen_cur != g_target_gen) return NULL;
+        rb->fresh = 0;
+        if (tag) *tag = rb->ctag;
+        return rb->cpu;
+    }
+    int last = -1;
+    for (int k = 0; k < RB_SLOTS; k++) {   /* from the oldest in flight to the newest */
+        int i = (rb->head + k) % RB_SLOTS;
+        if (!rb->fence[i]) continue;
+        if (rb->gen[i] != g_target_gen) { rb_drop(rb, i); continue; }
+        /* no flush at first (the frame's swap flushes; a flush mid-frame splits a tiler's pass); a fence
+           still unfinished after two looks gets one so it cannot wait on unsubmitted commands */
+        GLenum r = p_glClientWaitSync(rb->fence[i], rb->age[i] >= 2 ? RB_SYNC_FLUSH_COMMANDS_BIT : 0, 0);
+        if (r == RB_ALREADY_SIGNALED || r == RB_CONDITION_SATISFIED) {
+            if (last >= 0) rb_drop(rb, last);   /* superseded by a newer finished one */
+            last = i;
+            continue;
+        }
+        if (r == RB_TIMEOUT_EXPIRED && ++rb->age[i] < RB_STALE) break;
+        rb_retire(rb, i, r == RB_TIMEOUT_EXPIRED ? "glClientWaitSync(stale)" : "glClientWaitSync");
+        if (rb->sync) return NULL;
+    }
+    if (last < 0) return NULL;
+    const uint8_t *out = NULL;
+    int mapped_ok = 0;
+    size_t n = rb->len[last];
+    glBindBuffer(RB_PIXEL_PACK_BUFFER, rb->pbo[last]);
+    const void *p = p_glMapBufferRange(RB_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)n, RB_MAP_READ_BIT);
+    if (p) {
+        if (rb_cpu_reserve(rb, n)) { memcpy(rb->cpu, p, n); out = rb->cpu; }
+        if (p_glUnmapBuffer(RB_PIXEL_PACK_BUFFER)) mapped_ok = 1;
+        else out = NULL;   /* contents lost (e.g. a mode switch): skip it */
+    } else {
+        (void)gl_drain_errors();
+    }
+    glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
+    if (out) rb->ctag = rb->tag[last];
+    if (!p || !mapped_ok) {
+        rb_retire(rb, last, !p ? "glMapBufferRange" : "glUnmapBuffer");
+    } else {
+        rb->fail_streak = 0;
+        rb_drop(rb, last);
+    }
+    if (out && tag) *tag = rb->ctag;
+    return out;
+}
+
+/* the helper stopped looking (its screen is not up): drop what is in flight so that a later start does
+ * not judge pixels from back then. Cheap when nothing is. */
+static __attribute__((noinline)) void rb_cancel(Readback *rb) {
+    if (rb->issuing) {
+        rb->issuing = 0;
+        if (!rb->sync) glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
+    }
+    rb->fresh = 0;
+    for (int i = 0; i < RB_SLOTS; i++)
+        if (rb->fence[i]) rb_drop(rb, i);
+}
+
+/* save state loaded: discard every pending readback across all rings (from before the load) */
+static __attribute__((noinline)) void rb_invalidate_all(void) {
+    for (int k = 0; k < RB_COUNT; k++) rb_cancel(&g_rb[k]);
+}
+
+/* plat_shutdown, the context still current (have_ctx): every ring's GL objects and CPU buffer go; the next
+ * context looks at the GL again */
+static __attribute__((noinline)) void rb_shutdown_all(int have_ctx) {
+    for (int k = 0; k < RB_COUNT; k++) {
+        Readback *rb = &g_rb[k];
+        if (have_ctx) {
+            if (rb->issuing && !rb->sync) glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
+            rb_free_gl(rb);
+        }
+        free(rb->cpu);
+        memset(rb, 0, sizeof *rb);
+    }
+    g_rb_mode = 0;
+}
+/* ALBW_RB_BLOCK_END */
+
 static void target_init(Target *t, int w, int h) {
+    g_target_gen++;   /* readbacks of the old targets are dropped (Readback above) */
     t->w = w;
     t->h = h;
     glGenTextures(1, &t->color);
@@ -206,6 +695,7 @@ static void target_init(Target *t, int w, int h) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    t->filt = GL_LINEAR;   /* a new texture (start-up, resolution, widescreen): the shadow starts over */
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glGenRenderbuffers(1, &t->depth);
@@ -220,6 +710,15 @@ static void target_init(Target *t, int w, int h) {
         abort();
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+/* the min / mag filter of t's texture, which the caller has bound to GL_TEXTURE_2D: set only when it
+ * differs from the last one set (every writer of a screen texture's filter goes through here) */
+static void target_filter(Target *t, GLint f) {
+    if (t->filt == f) return;
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
+    t->filt = f;
 }
 
 static void plat_composite_to(GLuint fbo, const Layout *l);
@@ -500,6 +999,7 @@ int plat_init(const char *title, const PlatConfig *c) {
 #ifndef ALBW_WINDOWS
 sdl_ok:
 #endif
+    rumble_init(); /* before input_init() so already-connected gamepads attach to rumble */
     input_init();  /* keyboard + controllers: config, mapping DB, already connected pads */
     int debug = getenv("ALBW_GL_DEBUG") != NULL;
 #ifdef ALBW_GLES
@@ -518,6 +1018,8 @@ sdl_ok:
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     snprintf(g_layout_base_title, sizeof g_layout_base_title, "%s", title);
     int have_layout_cfg = layout_load(&g_layout_cfg, NULL) == 0;  /* defaults if there is no layout.cfg yet */
+    rumble_set_level(g_layout_cfg.rumble);
+    rumble_set_sustain(g_layout_cfg.rumble_sustain / 100.0f);
     /* Steam Deck Game Mode / any gamescope session: one window is shown at a time, full screen, and
      * there may be no keyboard. Joined window, full screen (this run only); on the first start the
      * large-top layout (the bottom screen stays reachable through the touchscreen). */
@@ -584,6 +1086,7 @@ sdl_ok:
     target_init(&screens[SCREEN_BOTTOM], BOTTOM_W * cfg.render_scale, SCREEN_H * cfg.render_scale);
     blit_prog = gl_program(BLIT_VS, BLIT_FS);
     blit_rect_loc = glGetUniformLocation(blit_prog, "rect");
+    blit_pic_loc = glGetUniformLocation(blit_prog, "pic");
     glGenVertexArrays(1, &blit_vao);
     /* separate: the bottom screen's window (shares ctx); sets the swap intervals in both modes */
     plat_set_windows(g_separate, 0);
@@ -599,13 +1102,19 @@ sdl_ok:
     return 0;
 }
 
+void texpack_shutdown_bounded(void) __attribute__((weak));
+
 void plat_shutdown(void) {
+    if (texpack_shutdown_bounded) texpack_shutdown_bounded();
+    rumble_hard_stop(true);
+    rumble_set_gamepad(NULL);
     input_shutdown();
 #ifdef ALBW_DRM_LEASE
     if (g_lease) drmlease_close();
 #endif
     if (g_geom_dirty_ns && layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
     if (win && ctx) SDL_GL_MakeCurrent(win, ctx);
+    rb_shutdown_all(win && ctx);   /* the readback PBOs / fences, while the context is current */
     if (win_bottom) SDL_DestroyWindow(win_bottom);
     if (ctx) SDL_GL_DestroyContext(ctx);
     if (win) SDL_DestroyWindow(win);
@@ -728,22 +1237,86 @@ static void plat_place_bottom(void) {
     SDL_SetWindowPosition(win_bottom, x, y);
 }
 
-/* Swap intervals: only one window waits for vsync (the top one, or the bottom one while the top
- * is hidden); the other presents immediately, so two swaps per frame never wait twice. */
+/* Swap intervals (layout.cfg vsync, Esc > Video > VSync; --no-vsync turns it off for the run): only one
+ * window waits for vsync (the top one, or the bottom one while the top is hidden); the other presents
+ * immediately (interval 0), so two swaps per frame never wait twice.
+ *   off   interval 0: the 60 Hz software pacer alone (plat_end_frame, pace_to)
+ *   on    adaptive (-1) if the driver has it, else 1, else 0 (at any refresh rate)
+ *   auto  a display at about k x 60 Hz (|refresh / k - 60| < 0.75 Hz, about 1 %: 59.94, 60, 119.88, 120,
+ *         180, 240 ...): adaptive -k, else k, else 0, so one swap waits k refreshes = one 60 Hz game frame.
+ *         Any other rate (144, 165, 75, 50 Hz) or k refused: interval 0, the pacer alone (vsync there shows
+ *         frames for 2 then 3 refreshes: judder). An unknown rate counts as 60 Hz.
+ * The interval the driver reports back (SDL_GL_GetSwapInterval; GLX reads it from the drawable) is the
+ * one used: a driver that accepted k but runs another one gets the software pacer on top.
+ * g_vsync_k: refreshes per swap of the primary window (0 = no vsync); g_vsync_lock: the refresh is about
+ * g_vsync_k x 60 Hz (or unknown), so the swap alone can pace the game at 60 Hz (pace_to). */
+static int g_vsync_k, g_vsync_lock;
+static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
+/* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
+ * row faster than the panel; ok = frames on the panel's clock since the last failure */
+static struct { uint64_t last; int locked, fails, ok, fast; long wait; } g_pace;
+
+static SDL_Window *plat_vsync_window(void) {
+    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return win_bottom;
+    return win;
+}
+static float plat_refresh_hz(SDL_Window *w) {
+    SDL_DisplayID d = w ? SDL_GetDisplayForWindow(w) : 0;
+    const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
+    return m && m->refresh_rate > 0 ? m->refresh_rate : 0.0f;
+}
+/* k >= 1 with |hz / k - 60| < 0.75 (the game's speed within about 1 % of 60 Hz when the swap paces it),
+ * 1 for an unknown rate, 0 for none */
+static int vsync_multiple(float hz) {
+    if (hz <= 0) return 1;
+    int k = (int)(hz / 60.0f + 0.5f);
+    if (k < 1 || k > 8) return 0;
+    float d = hz / k - 60.0f;
+    return d < 0.75f && d > -0.75f ? k : 0;
+}
 static void plat_apply_vsync(void) {
-    SDL_Window *primary = win;
-    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) primary = win_bottom;
+    SDL_Window *primary = plat_vsync_window();
+    int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
+    float hz = plat_refresh_hz(primary);
+    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : vsync_multiple(hz);
+    int got = 0, adaptive = 0;
     SDL_Window *ws[2] = {win, win_bottom};
     for (int i = 0; i < 2; i++) {
         if (!ws[i]) continue;
         SDL_GL_MakeCurrent(ws[i], ctx);
-        if (ws[i] == primary && cfg.vsync) {  /* adaptive if the driver has it, else on, else off */
-            if (!SDL_GL_SetSwapInterval(-1) && !SDL_GL_SetSwapInterval(1)) SDL_GL_SetSwapInterval(0);
+        if (ws[i] == primary && want) {   /* adaptive if the driver has it, else plain, else none */
+            if (SDL_GL_SetSwapInterval(-want)) got = want, adaptive = 1;
+            else if (SDL_GL_SetSwapInterval(want)) got = want;
+            else SDL_GL_SetSwapInterval(0);
+            int actual;   /* what the driver says it runs (a clamped k: 1, or 0) */
+            if (got && SDL_GL_GetSwapInterval(&actual)) {
+                adaptive = actual < 0;
+                got = actual < 0 ? -actual : actual;
+            }
         } else {
             SDL_GL_SetSwapInterval(0);
         }
     }
     SDL_GL_MakeCurrent(win, ctx);
+    int lock = got >= 1 && got == want && (hz <= 0 || vsync_multiple(hz) == got);
+    if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
+        static const char *const MODE[3] = {"off", "on", "auto"};
+        if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
+                         (double)hz, adaptive ? "-" : "", got, lock ? "the swap paces 60 Hz" : "plus the 60 Hz pacer");
+        else fprintf(stderr, "platform: vsync %s: %.2f Hz display, no vsync%s: the 60 Hz software pacer\n", MODE[mode],
+                     (double)hz, want ? " (swap interval refused)" : mode == LAYOUT_VSYNC_AUTO ? " (not a multiple of 60 Hz)" : "");
+        if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
+    }
+    g_vsync_k = got;
+    g_vsync_lock = lock;
+    g_vsync_hz = hz;
+    memset(&g_pace, 0, sizeof g_pace);   /* the swap's cadence is measured afresh */
+}
+/* SDL_EVENT_WINDOW_DISPLAY_CHANGED / SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED (the game's, the Esc menu's and
+ * the name entry's event loops): vsync follows the primary window's display and its refresh rate.
+ * noinline: menu_event is inlined into plat_end_frame (whose stack frame must not change) */
+static __attribute__((noinline)) void plat_check_display_vsync(void) {
+    if (plat_refresh_hz(plat_vsync_window()) != g_vsync_hz) plat_apply_vsync();
 }
 
 /* separate: show the windows of the screens top_only / bottom_only leave visible */
@@ -936,29 +1509,35 @@ static int g_ss_front;
 static int g_title_prompt;     /* the bottom screen shows "Press A" */
 static long g_title_pending;   /* frame of the press that is waiting for the file list, 0 = none */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
+static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
 static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh);
 static void plat_single_screen_flip(void);
+static unsigned g_title_rb_frame;
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
-    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !at_title()) { g_title_prompt = 0; g_title_pending = 0; return; }
+    Readback *rb = &g_rb[RB_TITLE];
+    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
+        g_title_prompt = 0; g_title_pending = 0;
+        rb_cancel(rb);
+        return;
+    }
     const Target *bt = &screens[SCREEN_BOTTOM];
     int w = bt->w, h = bt->h;
-    static unsigned frame;
-    if (w > 0 && h > 0 && frame++ % 6 == 0) {
+    /* readback (Readback): [0] file list parchment, [4] the same lower down, [8] the "Press A" block */
+    int rw = 60 * w / 320 > 0 ? 60 * w / 320 : 1, rh = 14 * h / 240 > 0 ? 14 * h / 240 : 1;
+    if (w > 0 && h > 0 && g_title_rb_frame++ % 6 == 0 && rb_begin(rb, (size_t)(2 + rw * rh) * 4, 0)) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        uint8_t pa[4] = {0}, pb[4] = {0}, pc[4] = {0};
-        glReadPixels(160 * w / 320, h - 1 - 70 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pa);    /* file list: parchment */
-        glReadPixels(160 * w / 320, h - 1 - 130 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pb);
-        int rw = 60 * w / 320 > 0 ? 60 * w / 320 : 1, rh = 14 * h / 240 > 0 ? 14 * h / 240 : 1;
-        uint8_t *reg = (uint8_t *)malloc((size_t)rw * rh * 4);
-        int orange = 0;
-        if (reg) {   /* the orange "Press A" text, centre of the screen */
-            glReadPixels(130 * w / 320, h - 1 - 127 * h / 240, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, reg);
-            for (int k = 0; k < rw * rh; k++) if (reg[k * 4] > 190 && reg[k * 4 + 1] > 50 && reg[k * 4 + 1] < 150 && reg[k * 4 + 2] < 70) orange++;
-            free(reg);
-        }
-        (void)pc;
+        rb_px(rb, 0, 160 * w / 320, h - 1 - 70 * h / 240, 1, 1);    /* file list: parchment */
+        rb_px(rb, 4, 160 * w / 320, h - 1 - 130 * h / 240, 1, 1);
+        rb_px(rb, 8, 130 * w / 320, h - 1 - 127 * h / 240, rw, rh);   /* the orange "Press A" text, centre of the screen */
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
+        rb_end(rb);
+    }
+    const uint8_t *px = w > 0 && h > 0 ? rb_poll(rb, NULL) : NULL;   /* a sample read 0-3 frames ago */
+    if (px) {
+        const uint8_t *pa = px, *pb = px + 4, *reg = px + 8;
+        int orange = 0;
+        for (int k = 0; k < rw * rh; k++) if (reg[k * 4] > 190 && reg[k * 4 + 1] > 50 && reg[k * 4 + 1] < 150 && reg[k * 4 + 2] < 70) orange++;
         int list = pa[0] > 150 && pa[1] > 120 && pa[2] < 130 && pb[0] > 150 && pb[1] > 120 && pb[2] < 130;
         g_title_prompt = orange >= 8 && !list;
         if (g_title_pending && list) {   /* the file list is up: show it */
@@ -988,6 +1567,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * the X / Y slots open later in the game (plain wood before), B is a bare ring until the sword;
  * with nothing equipped (start of the game) no icon is drawn. */
 static GLuint icon_prog;
+static GLint icon_src_loc = -1, icon_rect_loc = -1, icon_pic_loc = -1;   /* looked up once, with icon_prog */
 static const char *ICON_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
@@ -1004,45 +1584,83 @@ static const ItemSlot item_slots[3] = {
 static void icon_disc(const Layout *l, float cx, float cy, float r, float x, float y, float rd) {
     float src[4] = {(cx - r) / 320.0f, 1.0f - (cy + r) / 240.0f, 2 * r / 320.0f, 2 * r / 240.0f};
     float rect[4] = {(x - rd) / l->ww * 2 - 1, 1 - (y + rd) / l->wh * 2, 2 * rd / l->ww * 2, 2 * rd / l->wh * 2};
-    glUniform4fv(glGetUniformLocation(icon_prog, "src"), 1, src);
-    glUniform4fv(glGetUniformLocation(icon_prog, "rect"), 1, rect);
+    glUniform4fv(icon_src_loc, 1, src);
+    glUniform4fv(icon_rect_loc, 1, rect);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
+/* the block inside item slot i's ring that items_composite reads (bottom-screen target pixels, GL rows up) */
+static void item_region(const Target *bt, int i, int *x0, int *y0, int *w, int *h) {
+    const ItemSlot *s = &item_slots[i];
+    float rr = s->r * 0.7f;   /* inside the ring */
+    *x0 = (int)((s->cx - rr) * bt->w / 320), *y0 = bt->h - (int)((s->cy + rr) * bt->h / 240);
+    *w = (int)(2 * rr * bt->w / 320), *h = (int)(2 * rr * bt->h / 240);
+}
+
+static int g_items_have[3];
+static unsigned g_items_rb_frame;
+
 static void items_composite(GLuint fbo, const Layout *l) {
-    static int have[3];
-    static unsigned frame;
+    Readback *rb = &g_rb[RB_ITEMS];
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
         !l->visible[SCREEN_TOP] || at_title()) {
-        have[0] = have[1] = have[2] = 0; frame = 0;
+        g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
+        rb_cancel(rb);
         return;
     }
     extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
     long since = g_plat_frames - albw_ui_corner_frame;   /* a save state restores the mark but not the frame count: */
     if (since >= 0 && since <= 1) {                     /* a mark "ahead" is stale (icons were hidden for minutes) */
-        have[0] = have[1] = have[2] = 0; frame = 0;
+        g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
+        rb_cancel(rb);
         return;
     }
-    const Target *bt = &screens[SCREEN_BOTTOM];
-    if (bt->w <= 0 || bt->h <= 0) { have[0] = have[1] = have[2] = 0; frame = 0; return; }
-    if (!icon_prog) icon_prog = gl_program(BLIT_VS, ICON_FS);
-    if (!icon_prog) return;
+    Target *bt = &screens[SCREEN_BOTTOM];
+    if (bt->w <= 0 || bt->h <= 0) { g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0; rb_cancel(rb); return; }
+    if (!icon_prog) {
+        icon_prog = gl_program(BLIT_VS, ICON_FS);
+        if (!icon_prog) return;
+        icon_src_loc = glGetUniformLocation(icon_prog, "src");
+        icon_rect_loc = glGetUniformLocation(icon_prog, "rect");
+        icon_pic_loc = glGetUniformLocation(icon_prog, "pic");
+    }
     /* which slots hold an active item (every 6 frames): the inside of an empty slot is one flat colour (plain
        wood where the X / Y slot has not opened yet, the bare ring of B before the sword; brightness spread <= 3
        of 255), while an item is not (spread 34-74 measured with sword, hookshot, Tornado Rod). During dialog and
        cutscenes the game dims the entire bottom screen with rgba(0, 0, 0, 200) (max RGB <= 55/255), which leaves
        high-contrast icons like the Master Sword above the variance threshold, so also require peak RGB >= 128. */
-    if (frame++ % 6 == 0) {
-        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+    /* the readback (Readback): the three slots' blocks one after the other (an empty block takes no bytes) */
+    if (g_items_rb_frame++ % 6 == 0) {
+        size_t bytes = 0;
         for (int i = 0; i < 3; i++) {
-            const ItemSlot *s = &item_slots[i];
-            float rr = s->r * 0.7f;   /* inside the ring */
-            int x0 = (int)((s->cx - rr) * bt->w / 320), y0 = bt->h - (int)((s->cy + rr) * bt->h / 240);
-            int w = (int)(2 * rr * bt->w / 320), h = (int)(2 * rr * bt->h / 240);
-            uint8_t *px = w > 0 && h > 0 ? (uint8_t *)malloc((size_t)w * h * 4) : NULL;
-            have[i] = 0;
-            if (!px) continue;
-            glReadPixels(x0, y0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+            int x0, y0, w, h;
+            item_region(bt, i, &x0, &y0, &w, &h);
+            if (w > 0 && h > 0) bytes += (size_t)w * h * 4;
+        }
+        if (rb_begin(rb, bytes, 0)) {
+            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+            size_t off = 0;
+            for (int i = 0; i < 3; i++) {
+                int x0, y0, w, h;
+                item_region(bt, i, &x0, &y0, &w, &h);
+                if (w <= 0 || h <= 0) continue;
+                rb_px(rb, off, x0, y0, w, h);
+                off += (size_t)w * h * 4;
+            }
+            rb_end(rb);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        }
+    }
+    const uint8_t *all = rb_poll(rb, NULL);   /* a sample read 0-3 frames ago (the same target size) */
+    if (all) {
+        size_t off = 0;
+        for (int i = 0; i < 3; i++) {
+            int x0, y0, w, h;
+            item_region(bt, i, &x0, &y0, &w, &h);
+            g_items_have[i] = 0;
+            if (w <= 0 || h <= 0) continue;
+            const uint8_t *px = all + off;
+            off += (size_t)w * h * 4;
             double sum = 0, sq = 0;
             int n = 0, peak = 0;
             for (int y = 0; y < h; y++)
@@ -1056,12 +1674,10 @@ static void items_composite(GLuint fbo, const Layout *l) {
                     double v = (q[0] + q[1] + q[2]) / 3.0;
                     sum += v; sq += v * v; n++;
                 }
-            if (n) { double m = sum / n, var = sq / n - m * m; have[i] = peak >= 128 && var > 12.0 * 12.0; }
-            free(px);
+            if (n) { double m = sum / n, var = sq / n - m * m; g_items_have[i] = peak >= 128 && var > 12.0 * 12.0; }
         }
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     }
-    if (!have[0] && !have[1] && !have[2]) return;
+    if (!g_items_have[0] && !g_items_have[1] && !g_items_have[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
     float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the A prompt, 5 px above the bottom */
@@ -1073,14 +1689,13 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(icon_prog);
-    pic_uniform(icon_prog);
+    pic_uniform(icon_pic_loc);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    target_filter(bt, GL_LINEAR);
     for (int i = 0; i < 3; i++) {
-        if (!have[i]) continue;
+        if (!g_items_have[i]) continue;
         const ItemSlot *s = &item_slots[i];
         icon_disc(l, s->cx, s->cy, s->r, cx[i], cy[i], s->r * k);
         icon_disc(l, s->lx, s->ly, s->lr, cx[i] + (s->lx - s->cx) * k, cy[i] + (s->ly - s->cy) * k, s->lr * k);
@@ -1094,6 +1709,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
  * replaced the whole cutscene with black (user). While the game shows it, only the button is drawn at the bottom of
  * the top screen (the black around it left out); clicking it or pressing Start taps it (plat_poll: skip_input). */
 static GLuint skip_prog;
+static GLint skip_src_loc = -1, skip_rect_loc = -1, skip_pic_loc = -1;   /* looked up once, with skip_prog */
 static const char *SKIP_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex; uniform vec4 src;\n" PIC_GLSL
@@ -1109,37 +1725,60 @@ static int g_skip_shown;          /* the button is drawn this frame */
 static float g_skip_win[4];       /* where: window pixels x, y, w, h */
 static int g_skip_tap;            /* frames left of a tap on the button (Start) */
 
-static int skip_px(const Target *bt, int x, int y, uint8_t out[4]) {   /* one bottom-screen pixel, 3DS coordinates */
-    glReadPixels(x * bt->w / 320, bt->h - 1 - y * bt->h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, out);
-    return (out[0] + out[1] + out[2]) / 3;
+/* the readback's probes (Readback, 4 bytes each): 8 that must be dark, the white rim above (10) and below (10)
+ * the pill's middle, its fill */
+enum { SKIP_P_DARK = 0, SKIP_P_TOP = 8, SKIP_P_BOT = 18, SKIP_P_FILL = 28, SKIP_PROBES = 29 };
+static void skip_px(Readback *rb, const Target *bt, int probe, int x, int y) {   /* one bottom-screen pixel, 3DS coordinates */
+    rb_px(rb, (size_t)probe * 4, x * bt->w / 320, bt->h - 1 - y * bt->h / 240, 1, 1);
+}
+static int skip_lum(const uint8_t *px, int probe) {
+    const uint8_t *q = px + probe * 4;
+    return (q[0] + q[1] + q[2]) / 3;
 }
 
+static int g_skip_seen;
+static unsigned g_skip_rb_frame;
+
 static void skip_composite(GLuint fbo, const Layout *l) {
+    Readback *rb = &g_rb[RB_SKIP];
     if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
         g_skip_shown = 0;
+        g_skip_seen = 0;
+        rb_cancel(rb);
         return;
     }
-    const Target *bt = &screens[SCREEN_BOTTOM];
-    if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; return; }
-    static int seen;
-    static unsigned frame;
-    if (frame++ % 6 == 0) {   /* the bottom screen: black everywhere but the pill, white rim above and below its middle */
-        uint8_t px[4];
+    Target *bt = &screens[SCREEN_BOTTOM];
+    if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; g_skip_seen = 0; rb_cancel(rb); return; }
+    /* the bottom screen: black everywhere but the pill, white rim above and below its middle */
+    static const short dark[][2] = {{160, 40}, {160, 200}, {30, 120}, {290, 120}, {20, 20}, {300, 220}, {60, 60}, {260, 180}};
+    if (g_skip_rb_frame++ % 6 == 0 && rb_begin(rb, SKIP_PROBES * 4, 0)) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        static const short dark[][2] = {{160, 40}, {160, 200}, {30, 120}, {290, 120}, {20, 20}, {300, 220}, {60, 60}, {260, 180}};
-        int ok = 1;
-        for (unsigned i = 0; i < sizeof dark / sizeof dark[0] && ok; i++) ok = skip_px(bt, dark[i][0], dark[i][1], px) < 12;
-        int top = 0, bot = 0;
-        for (int y = 99; ok && y <= 108; y++) { int v = skip_px(bt, 135, y, px); if (v > top) top = v; }
-        for (int y = 132; ok && y <= 141; y++) { int v = skip_px(bt, 135, y, px); if (v > bot) bot = v; }
-        int fill = ok ? skip_px(bt, 120, 122, px) : 0;
-        seen = ok && top > 140 && bot > 140 && fill > 15 && fill < 110;
+        for (int i = 0; i < 8; i++) skip_px(rb, bt, SKIP_P_DARK + i, dark[i][0], dark[i][1]);
+        for (int k = 0; k < 10; k++) skip_px(rb, bt, SKIP_P_TOP + k, 135, 99 + k);
+        for (int k = 0; k < 10; k++) skip_px(rb, bt, SKIP_P_BOT + k, 135, 132 + k);
+        skip_px(rb, bt, SKIP_P_FILL, 120, 122);
+        rb_end(rb);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     }
-    g_skip_shown = seen;
-    if (!seen) return;
-    if (!skip_prog) skip_prog = gl_program(BLIT_VS, SKIP_FS);
-    if (!skip_prog) { g_skip_shown = 0; return; }
+    const uint8_t *px = rb_poll(rb, NULL);   /* a sample read 0-3 frames ago */
+    if (px) {
+        int ok = 1;
+        for (int i = 0; i < 8 && ok; i++) ok = skip_lum(px, SKIP_P_DARK + i) < 12;
+        int top = 0, bot = 0;
+        for (int k = 0; ok && k < 10; k++) { int v = skip_lum(px, SKIP_P_TOP + k); if (v > top) top = v; }
+        for (int k = 0; ok && k < 10; k++) { int v = skip_lum(px, SKIP_P_BOT + k); if (v > bot) bot = v; }
+        int fill = ok ? skip_lum(px, SKIP_P_FILL) : 0;
+        g_skip_seen = ok && top > 140 && bot > 140 && fill > 15 && fill < 110;
+    }
+    g_skip_shown = g_skip_seen;
+    if (!g_skip_seen) return;
+    if (!skip_prog) {
+        skip_prog = gl_program(BLIT_VS, SKIP_FS);
+        if (!skip_prog) { g_skip_shown = 0; return; }
+        skip_src_loc = glGetUniformLocation(skip_prog, "src");
+        skip_rect_loc = glGetUniformLocation(skip_prog, "rect");
+        skip_pic_loc = glGetUniformLocation(skip_prog, "pic");
+    }
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f * 0.75f;   /* three quarters of its size on the 3DS */
     float w = SKIP_W * u, h = SKIP_H * u;
@@ -1151,14 +1790,13 @@ static void skip_composite(GLuint fbo, const Layout *l) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(skip_prog);
-    pic_uniform(skip_prog);
+    pic_uniform(skip_pic_loc);
     glBindVertexArray(blit_vao);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, bt->color);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glUniform4fv(glGetUniformLocation(skip_prog, "src"), 1, src);
-    glUniform4fv(glGetUniformLocation(skip_prog, "rect"), 1, rect);
+    target_filter(bt, GL_LINEAR);
+    glUniform4fv(skip_src_loc, 1, src);
+    glUniform4fv(skip_rect_loc, 1, rect);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisable(GL_BLEND);
     glUseProgram(blit_prog);
@@ -1466,6 +2104,10 @@ static int plat_layout_event(const SDL_Event *e) {
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_RESIZED:
         plat_window_geom_event(e->window.windowID);
+        return 0;
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:         /* vsync auto: the window went to another display, */
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:   /* or its refresh rate changed */
+        plat_check_display_vsync();
         return 0;
     case SDL_EVENT_MOUSE_WHEEL:   /* Ctrl + wheel: zoom (without Ctrl: the layout editor, below) */
         if ((mod & SDL_KMOD_CTRL) && !g_layout_editing && e->wheel.y != 0) {
@@ -1830,11 +2472,27 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
 
 #include "selector.c"   /* single-screen bottom-screen selector (D-pad + A) */
 
+static void plat_ss_reset_ui(void) {
+    rb_invalidate_all();
+    g_title_prompt = 0;
+    g_title_pending = 0;
+    g_title_rb_frame = 0;
+    g_items_have[0] = g_items_have[1] = g_items_have[2] = 0;
+    g_items_rb_frame = 0;
+    g_skip_seen = 0;
+    g_skip_shown = 0;
+    g_skip_rb_frame = 0;
+    sel_ss_loaded();
+}
+
 int plat_poll(void) {
     if (g_quit_req) return 0;   /* "Quit game" in the Esc menu */
     uint32_t prev = in.held;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+            e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
+            plat_rumble_focus_sync();
 #ifdef ALBW_ANDROID
         if (vpad_event(&e)) continue;   /* fingers: on-screen controls and the stylus */
 #endif
@@ -2022,6 +2680,7 @@ static void shot_maybe(void) {
     frame++;
     g_plat_frames = frame;
     { void albw_x87_guard(const char *, void *); albw_x87_guard("frame start", 0); }
+    plat_rumble_frame();
     { /* ALBW_TRAP_FRAME=<n>: SIGTRAP once at presented frame n (gdb inspection of a given moment) */
         static long trap = -2;
         if (trap == -2) { const char *e = getenv("ALBW_TRAP_FRAME"); trap = e ? atol(e) : -1; }
@@ -2068,7 +2727,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(blit_prog);
-    pic_uniform(blit_prog);
+    pic_uniform(blit_pic_loc);
     glBindVertexArray(blit_vao);
     GLint loc = blit_rect_loc;
     GLint filter = g_layout_cfg.linear_filter ? GL_LINEAR : GL_NEAREST;
@@ -2079,13 +2738,13 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         layout_rect_ndc(l, i, rect);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, screens[i].color);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        target_filter(&screens[i], filter);   /* a GL call only when the Filter setting changed */
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-    sel_composite(l);   /* single-screen selector over the bottom screen (selector.c) */
+    sel_composite(l, fbo);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
+    menu_update_banner(fbo, l);
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
     skip_composite(fbo, l);    /* single-screen: the opening's Skip button, without the black around it */
     if (fbo == 0 && !g_menu_open && g_zoom_shown_ns && l->visible[SCREEN_TOP]) {
@@ -2124,6 +2783,63 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
 
 static void plat_composite(const Layout *l) { plat_composite_to(0, l); }
 
+
+/* 60 Hz pacing: plat_end_frame (Debug > Speed: speed percent, 0 = unlimited) and the Esc menu / name entry
+ * loops (100). A sleep on a 16.667 ms grid; next_frame_ns is the last grid point.
+ * Vsync lock: while the primary window waits for vsync on a display at about k x 60 Hz (g_vsync_lock), a
+ * swap already lasts one game frame by itself (k refreshes: k / refresh rate, 16.667 ms within about 1 %),
+ * and a grid beside it drifts against the panel until a sleep runs over a refresh every few seconds (a
+ * frame shown twice). Then the swap is tried alone: no sleep, the grid follows the swap (next_frame_ns =
+ * now). The lock stays while frames come at the panel's period or slower (a heavy frame, a missed or late
+ * refresh) and ends after 3 frames in a row shorter than 92 % of it (the swap does not wait: a compositor,
+ * a hidden window, a driver ignoring the interval); one short frame (timer jitter, adaptive vsync back on
+ * the refresh after a late frame, a queued frame draining) does not end it. Retried after 1 s, then 2, 4
+ * ... up to about a minute. Speed != 100 % never locks.
+ * noinline: plat_end_frame's stack frame must stay as in older builds (save states resume inside it), and
+ * menu_run, which calls this too, is inlined into plat_end_frame. */
+static __attribute__((noinline)) void pace_to(uint64_t now, int speed) {
+    if (speed == 100 && g_vsync_lock) {
+        const uint64_t period = g_vsync_hz > 0 ? (uint64_t)(g_vsync_k * 1e9 / g_vsync_hz) : 16666667ull;
+        uint64_t d = g_pace.last && now > g_pace.last ? now - g_pace.last : 0;
+        g_pace.last = now;
+        if (g_pace.locked && d) {
+            if (d * 100 < period * 92) g_pace.fast++;
+            else g_pace.fast = 0;
+            if (d * 100 >= period * 92 && d * 100 <= period * 108 && ++g_pace.ok == 600) g_pace.fails = 0;   /* 10 s on the panel's clock */
+        }
+        if (g_pace.locked && g_pace.fast >= 3) {   /* faster than the panel 3 times: the swap does not wait */
+            g_pace.locked = 0;
+            g_pace.ok = g_pace.fast = 0;
+            g_pace.wait = 60l << (g_pace.fails < 6 ? g_pace.fails : 6);
+            if (++g_pace.fails <= 3)
+                fprintf(stderr, "platform: vsync: %.2f ms frames, the swap does not wait: software pacing (retry in %ld frames)\n",
+                        d / 1e6, g_pace.wait);
+        } else if (!g_pace.locked) {
+            if (g_pace.wait > 0) g_pace.wait--;
+            else g_pace.locked = 1, g_pace.fast = 0;   /* try: this frame does not sleep, the next ones decide */
+        }
+        if (g_pace.locked) {
+            next_frame_ns = now;
+            return;
+        }
+    } else {
+        g_pace.locked = 0;
+        g_pace.last = 0;
+    }
+    if (speed > 0) {
+        next_frame_ns += 1666666700ull / (uint64_t)speed;
+        if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
+        else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
+    } else next_frame_ns = now;
+}
+/* After a pause (the Esc menu or the name entry closed, without a swap since its last pace_to): the grid
+ * starts at now and the next pace_to measures no frame time (the next frame is not "fast"; a lock stays) */
+static void pace_restart(void) {
+    next_frame_ns = plat_ticks_ns();
+    g_pace.last = 0;
+}
+/* plat_end_frame's pacing (Debug > Speed), out of its stack frame */
+static __attribute__((noinline)) void frame_pace(uint64_t now) { pace_to(now, g_dbg_speed); }
 
 #include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
 #ifdef ALBW_ANDROID
@@ -2247,8 +2963,8 @@ void plat_end_frame(void) {
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
     ne_service();                  /* name entry asked by a game thread (menu.c, sdk/services.c) */
 
-    /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate); Debug > Speed
-     * scales the period, unlimited skips the wait */
+    /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate, or by the swap itself:
+     * pace_to); Debug > Speed scales the period, unlimited skips the wait */
     uint64_t now = plat_ticks_ns();
     {   /* ALBW_SPEED=<percent>[:<frame>] (debug, e.g. tools/boot_save.sh): the start speed (0 =
          * unlimited), back to 100 % at <frame> */
@@ -2260,11 +2976,7 @@ void plat_end_frame(void) {
         }
         if (until > 0 && ++nf == until) g_dbg_speed = 100;
     }
-    if (g_dbg_speed > 0) {
-        next_frame_ns += 1666666700ull / (uint64_t)g_dbg_speed;
-        if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
-        else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
-    } else next_frame_ns = now;
+    frame_pace(now);
     {   /* Debug > Show FPS: game frames per second in the window title, updated twice a second */
         static uint64_t t0; static int n, shown;
         n++;
@@ -2284,4 +2996,107 @@ void plat_end_frame(void) {
         }
     }
     albw_sched_block_end();
+}
+
+/* Prewarm progress bar overlay shown during startup shader pre-loading.
+ * Throttled to ~50 ms (draws immediately on first call and completion), keeps the window
+ * responsive by pumping SDL events, and returns 1 if quit / window close was requested.
+ * Non-window / non-hotplug events (early key/touch inputs during startup) are intentionally
+ * discarded here so stale inputs from the loading screen are not replayed on frame 1. */
+int plat_prewarm_progress(int done, int total) {
+    if (!win || !ctx) return 0;
+    if (g_quit_req) return 1;
+
+    static uint64_t last_ns;
+    static int prev_done = -1;
+    uint64_t now = plat_ticks_ns();
+    int finished = (total <= 0) || (done >= total);
+    int first = (last_ns == 0) || (done == 0 && prev_done != 0);
+    if (!first && !finished && (now - last_ns) < 50000000ull)
+        return 0;
+
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            g_quit_req = 1;
+        } else if (ev.type == SDL_EVENT_WINDOW_MOVED ||
+                   ev.type == SDL_EVENT_WINDOW_RESIZED ||
+                   ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            plat_window_geom_event(ev.window.windowID);
+            if (!g_separate) plat_layout_update();
+        } else if (ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+                   ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            plat_check_display_vsync();
+        } else if (ev.type == SDL_EVENT_JOYSTICK_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMOVED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            input_handle_event(&ev);
+        }
+    }
+    if (g_quit_req) {
+        last_ns = 0;
+        prev_done = -1;
+        return 1;
+    }
+
+    last_ns = finished ? 0 : now;
+    prev_done = finished ? -1 : done;
+
+    int clamped_total = total > 0 ? total : 1;
+    int clamped_done = done < 0 ? 0 : (done > clamped_total ? clamped_total : done);
+
+    SDL_Window *target = win;
+    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP))
+        target = win_bottom;
+    SDL_GL_MakeCurrent(target, ctx);
+
+    int ww = 0, wh = 0;
+    SDL_GetWindowSizeInPixels(target, &ww, &wh);
+    if (ww > 0 && wh > 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, ww, wh);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.06f, 0.07f, 0.10f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        int bar_w = (ww * 6) / 10;
+        if (bar_w < 80) bar_w = ww > 16 ? ww - 16 : ww;
+        if (bar_w > 640) bar_w = 640;
+        if (bar_w > ww) bar_w = ww;
+        int bar_h = wh / 36;
+        if (bar_h < 10) bar_h = 10;
+        if (bar_h > 22) bar_h = 22;
+        if (bar_h > wh) bar_h = wh;
+        int bx = (ww - bar_w) / 2;
+        int by = (wh - bar_h) / 2;
+        int pad = 2;
+
+        glEnable(GL_SCISSOR_TEST);
+        if (bx >= pad && by >= pad && bar_w + 2 * pad <= ww && bar_h + 2 * pad <= wh) {
+            glScissor(bx - pad, by - pad, bar_w + 2 * pad, bar_h + 2 * pad);
+            glClearColor(0.24f, 0.27f, 0.34f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glScissor(bx, by, bar_w, bar_h);
+        glClearColor(0.14f, 0.16f, 0.21f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        int fill_w = (int)((double)bar_w * (double)clamped_done / (double)clamped_total);
+        if (fill_w > bar_w) fill_w = bar_w;
+        if (fill_w > 0) {
+            glScissor(bx, by, fill_w, bar_h);
+            glClearColor(0.86f, 0.69f, 0.22f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        SDL_GL_SwapWindow(target);
+    }
+
+    if (target != win) SDL_GL_MakeCurrent(win, ctx);
+    if (finished) next_frame_ns = plat_ticks_ns();
+    return 0;
 }

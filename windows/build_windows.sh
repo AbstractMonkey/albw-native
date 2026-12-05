@@ -105,9 +105,22 @@ mkdir -p build/win
 # --stack reserve,commit: the game program is Linux code, which takes a large stack frame in one step
 # (main: 17 KB) without touching the pages on the way, as Windows code would. With the default 4 KB
 # committed, about one start in forty crashed there. Everything up to 128 KB is committed from the start.
+# --image-base 0x02000000 (was the MinGW default 0x00400000): the 3DS game's code addresses are 0x00100000..0x007FFFFF,
+# and a function pointer the decompiled code never relocated then jumped into the loader's own code instead of
+# faulting with a clear "called un-relocated 3DS address" (windows/loader.c bad_pc). The exe keeps ASLR
+# (--dynamicbase, default since binutils 2.36, .reloc kept): Windows loads a dynamic-base EXE at a random 64 KB
+# step within 16 MB of its image base, so it lands in 0x01000000..0x03000000 (+ its ~1.5 MB image), clear of the
+# 3DS code range and below the loader's fixed ranges (g_fixed[] in windows/loader.c, lowest 0x08000000):
+#   0x00100000..0x007FFFFF  3DS code addresses (must stay unmapped or non-executable)
+#   0x01000000..0x0320FFFF  ALBW.exe, any ASLR slot (image base 0x02000000 +- 16 MB, SizeOfImage < 2 MB)
+#   0x08000000..0x09FFFFFF  g_fixed: the game program's image (ELF at 0x08048000)
+#   0x1F000000..0x1F5FFFFF  g_fixed: VRAM
+#   0x30000000..0x303FFFFF  g_fixed: game data (.albw_ro / _rw / _zi)
+#   0x40000000..0x5BFFFFFF  g_fixed: pmem areas
+# The loader logs where Windows put the exe ("albw: ALBW.exe at ...") and says so if it is ever inside 0x00100000..0x007FFFFF.
 $CC -O2 -mstackrealign -Wall -Wno-unused-function -I"$ZL/include" windows/loader.c -o build/win/ALBW.exe \
     -L"$ZL/lib" -lz -lcomdlg32 -lwinmm -lsynchronization -mwindows -static -static-libgcc \
-    -Wl,--large-address-aware -Wl,--image-base,0x00400000 -Xlinker --stack=0x200000,0x20000
+    -Wl,--large-address-aware -Wl,--image-base,0x02000000 -Wl,--dynamicbase -Wl,--nxcompat -Xlinker --stack=0x200000,0x20000
 
 # --- 6. package ------------------------------------------------------------------------------------
 rm -rf "${OUT:?}"
