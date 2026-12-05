@@ -207,7 +207,11 @@ typedef struct {
     size_t xlay_n, rnga_n, syms_n, roda_n, code_n;
 } Parse;
 
+static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static int kcl_f32_finite(uint32_t bits) { return (bits & 0x7F800000u) != 0x7F800000u; }
+static float kcl_rd_f32(const uint8_t *p) { float f; memcpy(&f, p, 4); return f; }
+int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
     if (ps->n >= 96) return -1;
@@ -588,7 +592,7 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "func_00650A24", "func_0064CB28", "func_0064E9F4",
                                                     "func_001EA738", "func_00649E18", "func_0064B4A0",
                                                     "render_scanout", "h3d_translate_live", "dec_finish",
-                                                    "fraglight_upload", NULL };
+                                                    "fraglight_upload", "ext_op", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
@@ -675,11 +679,123 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     return v;
 }
 
+/* Walk a Nintendo KCL spatial octree conservatively within [oct_o, oct_lim) to find the payload
+ * end without ever stepping past the KCL or trusting malformed/unterminated leaves. */
+static void kcl_octree_walk_end(const uint8_t *kcl, size_t oct_lim, size_t node_off, uint32_t n_prm,
+                                size_t *max_end, int depth, int *budget) {
+    if (depth > 24 || *budget <= 0 || node_off > oct_lim || oct_lim - node_off < 32u) return;
+    (*budget)--;
+    if (node_off + 32u > *max_end) *max_end = node_off + 32u;
+    for (int k = 0; k < 8; k++) {
+        uint32_t w = rd32(kcl + node_off + (size_t)k * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - node_off || oct_lim - node_off - loff < 4u) continue;
+            size_t p = node_off + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(kcl + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > n_prm) break;
+            }
+            if (ok && p > *max_end) *max_end = p;
+        } else if (w >= 32u && (w & 3u) == 0 && w <= oct_lim - node_off && oct_lim - node_off - w >= 32u) {
+            kcl_octree_walk_end(kcl, oct_lim, node_off + w, n_prm, max_end, depth + 1, budget);
+        }
+    }
+}
+
+/* Structural check for a Nintendo KCL collision mesh in heap memory (either relocated in place
+ * with pos_ptr == va + 0x3C, or unrelocated inside an archive buffer with pos_off == 0x3C).
+ * KCL prism records end with {u16 edge_normal_3, u16 attribute}, which packs to 0x08E1xxxx /
+ * 0x08E4xxxx and collides with .rodata/.text symbol addresses; returns the byte span to skip. */
+static size_t kcl_skip_span(const uint8_t *hdr, size_t avail, uint32_t va) {
+    if (avail < 0x60u) return 0;
+    uint32_t pos_p = rd32(hdr + 0x00);
+    int relocated = (va != 0 && va <= 0xFFFFFFFFu - 0x3Cu && pos_p == va + 0x3Cu);
+    if (!relocated && pos_p != 0x3Cu) return 0;
+    uint32_t base = relocated ? va : 0u;
+    uint32_t nrm_p = rd32(hdr + 0x04), prm_p = rd32(hdr + 0x08), oct_p = rd32(hdr + 0x0C);
+    if (nrm_p < base || prm_p < base || oct_p < base) return 0;
+    uint32_t nrm_o = nrm_p - base, prm_o = prm_p - base, oct_o = oct_p - base;
+    if (nrm_o <= 0x3Cu || ((nrm_o - 0x3Cu) % 12u) != 0) return 0;
+    if (prm_o > 0xFFFFFFFFu - 16u || prm_o + 16u <= nrm_o || ((prm_o + 16u - nrm_o) % 12u) != 0) return 0;
+    if (oct_o <= prm_o + 16u || ((oct_o - prm_o) % 16u) != 0) return 0;
+    if (oct_o >= avail || oct_o > 0x400000u) return 0;
+    uint32_t n_pos = (nrm_o - 0x3Cu) / 12u;
+    uint32_t n_nrm = (prm_o + 16u - nrm_o) / 12u;
+    uint32_t n_prm = (oct_o - prm_o) / 16u - 1u;
+    if (n_pos == 0 || n_pos > 65535u || n_nrm < 4u || n_nrm > 65535u || n_prm == 0 || n_prm > 65535u) return 0;
+    if (!kcl_f32_finite(rd32(hdr + 0x10)) || !kcl_f32_finite(rd32(hdr + 0x14)) ||
+        !kcl_f32_finite(rd32(hdr + 0x18)) || !kcl_f32_finite(rd32(hdr + 0x1C)) ||
+        !kcl_f32_finite(rd32(hdr + 0x38)))
+        return 0;
+    float thick = kcl_rd_f32(hdr + 0x10), srad = kcl_rd_f32(hdr + 0x38);
+    if (!(thick > 0.0f && thick < 10000.0f) || !(srad >= 0.0f && srad < 10000.0f)) return 0;
+    uint32_t raw_mx = rd32(hdr + 0x20), raw_my = rd32(hdr + 0x24), raw_mz = rd32(hdr + 0x28);
+    if (raw_mx == 0 || raw_my == 0 || raw_mz == 0) return 0;
+    uint32_t mx = ~raw_mx, my = ~raw_my, mz = ~raw_mz;
+    if ((mx & (mx + 1u)) != 0 || (my & (my + 1u)) != 0 || (mz & (mz + 1u)) != 0) return 0;
+    uint32_t csh = rd32(hdr + 0x2C), ysh = rd32(hdr + 0x30), zsh = rd32(hdr + 0x34);
+    if (csh > 24u || ysh > 24u || zsh > 24u || ysh > zsh) return 0;
+    uint32_t nx = (mx >> csh) + 1u, ny = (my >> csh) + 1u, nz = (mz >> csh) + 1u;
+    if (nx == 0 || ny == 0 || nz == 0 || nx > 256u || ny > 256u || nz > 256u) return 0;
+    uint64_t max_slot = (uint64_t)(nx - 1u) | ((uint64_t)(ny - 1u) << ysh) | ((uint64_t)(nz - 1u) << zsh);
+    uint64_t nroot = max_slot + 1u;
+    if (nroot == 0 || nroot > 65536u || (uint64_t)oct_o + nroot * 4u > (uint64_t)avail) return 0;
+
+    size_t root_bytes = (size_t)nroot * 4u;
+    size_t oct_lim = (avail - (size_t)oct_o > 0x400000u) ? (size_t)oct_o + 0x400000u : avail;
+    size_t max_end = (size_t)oct_o + root_bytes;
+    int budget = 65536;
+    for (uint32_t iz = 0; iz < nz; iz++) {
+        for (uint32_t iy = 0; iy < ny; iy++) {
+            for (uint32_t ix = 0; ix < nx; ix++) {
+                uint64_t slot = (uint64_t)ix | ((uint64_t)iy << ysh) | ((uint64_t)iz << zsh);
+                if (slot >= nroot) continue;
+                uint32_t w = rd32(hdr + oct_o + (size_t)slot * 4u);
+                if (w & 0x80000000u) {
+                    uint32_t loff = w & 0x7FFFFFFFu;
+                    if (loff > oct_lim - (size_t)oct_o || oct_lim - (size_t)oct_o - loff < 4u) continue;
+                    size_t p = (size_t)oct_o + loff + 2u;
+                    int npr = 0, ok = 0;
+                    while (p + 2u <= oct_lim && npr < 4096) {
+                        uint16_t pi = rd16(hdr + p);
+                        p += 2u;
+                        npr++;
+                        if (pi == 0) { ok = 1; break; }
+                        if (pi > n_prm) break;
+                    }
+                    if (ok && p > max_end) max_end = p;
+                } else if (w >= root_bytes && (w & 3u) == 0 && w <= oct_lim - (size_t)oct_o &&
+                           oct_lim - (size_t)oct_o - w >= 32u) {
+                    kcl_octree_walk_end(hdr, oct_lim, (size_t)oct_o + w, n_prm, &max_end, 1, &budget);
+                }
+            }
+        }
+    }
+    return max_end;
+}
+
 static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
+    static int loose = -1;
+    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
     c->log_addr = addr;
     for (size_t o = s0; o + 4 <= len; o += 4) {
+        if (!loose && pol == P_HEAP) {
+            size_t skip = kcl_skip_span(p + o, len - o, addr ? addr + (uint32_t)o : 0u);
+            if (skip >= 0x3Cu) {
+                size_t step = skip & ~(size_t)3u;
+                if (step >= 4u) {
+                    o += step - 4u;
+                    continue;
+                }
+            }
+        }
         uint32_t v = rd32(p + o), w = map_word(c, p + o, v, pol);
         if (w != v) memcpy(p + o, &w, 4);
     }
@@ -769,6 +885,16 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
     c->rnga = ps.rnga;
     c->nrng = nold;
     if (nold != ps.nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+
+    for (int i = 0; i < 2; i++) {
+        uint8_t *base = NULL;
+        uint32_t committed = 0;
+        if (albw_mem_ss_region(i, &base, &committed) == 0 && base) {
+            uint32_t tag = TAG('M', 'E', 'M', '0' + i);
+            for (int j = 0; j < ps.n; j++)
+                if (ps.b[j].tag == tag && !ps.b[j].addr) ps.b[j].addr = (uint32_t)(uintptr_t)base;
+        }
+    }
 
     /* 1. words in the memory parts */
     for (int i = 0; i < ps.n; i++) {
