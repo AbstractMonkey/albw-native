@@ -262,6 +262,27 @@ static void selftest_pread(int fd, uint64_t base) {
     g_st = NULL;
 }
 
+static int is_separator(char c) {
+#ifdef ALBW_WINDOWS
+    if (c == '\\')
+        return 1;
+#endif
+    return c == '/';
+}
+
+/* Drop trailing path separators: Windows' stat() does not find "C:\dir\" (a drive root keeps its
+ * separator: "C:" is the drive's current folder, which stat() does not find either). */
+static size_t strip_trailing_separators(char *path, size_t len) {
+    while (len > 1 && is_separator(path[len - 1])) {
+#ifdef ALBW_WINDOWS
+        if (path[len - 2] == ':')
+            break;
+#endif
+        path[--len] = 0;
+    }
+    return len;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Virtual RomFS override (LayeredFS-style host directory: $ALBW_ROMFS_DIR, else
  * $XDG_DATA_HOME/albw-port/romfs, else ~/.local/share/albw-port/romfs).
@@ -284,126 +305,410 @@ static struct {
     size_t cap_extents;
 } vrom;
 
-static size_t vrom_utf16_to_utf8(const uint8_t *s, uint32_t bytes, char *out, size_t cap) {
+/* Signed 32-bit off_t / Windows loader _stat64->int32_t + pread(long off) ABI ceiling, leaving
+ * headroom for a +1 byte EOF probe without overflowing signed 32-bit offsets. */
+#define VROM_MAX_FILE_SIZE ((uint64_t)INT32_MAX - 1ULL)
+
+static int vrom_table_ok(uint32_t off, uint32_t sz, uint32_t data_off, int align4) {
+    if (sz == 0) return 1;
+    if (off < 0x28u || off > data_off || sz > data_off - off) return 0;
+    if (align4 && (off & 3u) != 0) return 0;
+    return 1;
+}
+
+static int vrom_ranges_overlap(uint32_t a_off, uint32_t a_sz, uint32_t b_off, uint32_t b_sz) {
+    if (a_sz == 0 || b_sz == 0) return 0;
+    uint64_t a_end = (uint64_t)a_off + a_sz;
+    uint64_t b_end = (uint64_t)b_off + b_sz;
+    return (uint64_t)a_off < b_end && (uint64_t)b_off < a_end;
+}
+
+static int vrom_mark_visited(uint8_t *vis, uint32_t off) {
+    uint32_t idx = off >> 2;
+    uint8_t bit = (uint8_t)(1u << (idx & 7u));
+    if (vis[idx >> 3] & bit) return -1;
+    vis[idx >> 3] |= bit;
+    return 0;
+}
+
+/* Decode one RomFS UTF-16LE path component into UTF-8. Rejects odd byte lengths, lone or
+ * malformed surrogates, embedded NULs, empty names, path separators, dot components ("." / ".."),
+ * and buffer truncation. Returns 0 on success, -1 if invalid. */
+static int vrom_utf16_component_to_utf8(const uint8_t *s, uint32_t bytes, char *out, size_t cap) {
+    if (bytes == 0 || (bytes & 1u) != 0 || cap == 0)
+        return -1;
     size_t n = 0;
-    for (uint32_t i = 0; i + 1 < bytes; i += 2) {
-        uint32_t c = (uint32_t)s[i] | (uint32_t)s[i + 1] << 8;
-        if (c >= 0xD800 && c < 0xDC00 && i + 3 < bytes) {
-            uint32_t c2 = (uint32_t)s[i + 2] | (uint32_t)s[i + 3] << 8;
-            c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+    for (uint32_t i = 0; i < bytes; i += 2) {
+        uint32_t c = (uint32_t)s[i] | ((uint32_t)s[i + 1] << 8);
+        if (c == 0)
+            return -1;
+        if (c >= 0xD800u && c <= 0xDBFFu) {
+            if (i + 2 >= bytes)
+                return -1;
+            uint32_t c2 = (uint32_t)s[i + 2] | ((uint32_t)s[i + 3] << 8);
+            if (c2 < 0xDC00u || c2 > 0xDFFFu)
+                return -1;
+            c = 0x10000u + ((c - 0xD800u) << 10) + (c2 - 0xDC00u);
             i += 2;
+        } else if (c >= 0xDC00u && c <= 0xDFFFu) {
+            return -1;
         }
+        if (c == '/' || c == '\\')
+            return -1;
         char tmp[4];
         size_t k;
-        if (c < 0x80) { tmp[0] = (char)c; k = 1; }
-        else if (c < 0x800) { tmp[0] = (char)(0xC0 | c >> 6); tmp[1] = (char)(0x80 | (c & 63)); k = 2; }
-        else if (c < 0x10000) {
-            tmp[0] = (char)(0xE0 | c >> 12); tmp[1] = (char)(0x80 | ((c >> 6) & 63));
-            tmp[2] = (char)(0x80 | (c & 63)); k = 3;
+        if (c < 0x80u) {
+            tmp[0] = (char)c;
+            k = 1;
+        } else if (c < 0x800u) {
+            tmp[0] = (char)(0xC0u | (c >> 6));
+            tmp[1] = (char)(0x80u | (c & 63u));
+            k = 2;
+        } else if (c < 0x10000u) {
+            tmp[0] = (char)(0xE0u | (c >> 12));
+            tmp[1] = (char)(0x80u | ((c >> 6) & 63u));
+            tmp[2] = (char)(0x80u | (c & 63u));
+            k = 3;
         } else {
-            tmp[0] = (char)(0xF0 | c >> 18); tmp[1] = (char)(0x80 | ((c >> 12) & 63));
-            tmp[2] = (char)(0x80 | ((c >> 6) & 63)); tmp[3] = (char)(0x80 | (c & 63)); k = 4;
+            tmp[0] = (char)(0xF0u | (c >> 18));
+            tmp[1] = (char)(0x80u | ((c >> 12) & 63u));
+            tmp[2] = (char)(0x80u | ((c >> 6) & 63u));
+            tmp[3] = (char)(0x80u | (c & 63u));
+            k = 4;
         }
-        if (n + k + 1 > cap) break;
+        if (k >= cap || n > cap - 1 - k)
+            return -1;
         memcpy(out + n, tmp, k);
         n += k;
     }
     out[n] = 0;
-    return n;
+    if (n == 0 || (n == 1 && out[0] == '.') || (n == 2 && out[0] == '.' && out[1] == '.'))
+        return -1;
+    return 0;
 }
 
-static void vrom_walk_locked(const char *root, uint32_t dmeta_off, uint32_t dmeta_size,
-                             uint32_t fmeta_off, uint32_t fmeta_size, uint32_t dir,
-                             const char *prefix, int depth) {
-    if (depth > 64 || dir + 0x18 > dmeta_size) return;
-    const uint8_t *d = vrom.meta + dmeta_off + dir;
-    char rel[1024], name[512], host[PATH_MAX];
+typedef struct {
+    const char *root;
+    const char *root_sep;
+    uint8_t *meta;
+    uint64_t meta_size;
+    uint64_t total_size;
+    uint32_t dmeta_off, dmeta_size;
+    uint32_t fmeta_off, fmeta_size;
+    uint8_t *dvis;
+    uint8_t *fvis;
+    VromExtent *extents;
+    size_t n_extents;
+    size_t cap_extents;
+    char rel[PATH_MAX];
+    char host[PATH_MAX];
+    char name[512];
+} VromWalkCtx;
+
+static void vrom_free_extents(VromExtent *extents, size_t n_extents) {
+    if (!extents) return;
+    for (size_t i = 0; i < n_extents; i++)
+        free(extents[i].path);
+    free(extents);
+}
+
+/* Validate and register one candidate host override file. Returns 0 on success or non-fatal skip
+ * (leaving stock ROM metadata untouched), -1 on fatal OOM or virtual RomFS offset overflow. */
+static int vrom_try_override_file(VromWalkCtx *ctx, uint8_t *e, const char *rel, const char *host) {
+    struct stat lst;
+    if (lstat(host, &lst) != 0) {
+        if (errno != ENOENT && errno != ENOTDIR)
+            fs_warn("romfs override: skipping '%s' (%s)", host, strerror(errno));
+        return 0;
+    }
+    if (!S_ISREG(lst.st_mode)) {
+        fs_warn("romfs override: skipping non-regular file '%s'", host);
+        return 0;
+    }
+    int oflags = O_RDONLY | O_CLOEXEC;
+#ifdef O_NOFOLLOW
+    oflags |= O_NOFOLLOW;
+#endif
+    int efd = open(host, oflags);
+    if (efd < 0) {
+        if (errno != ENOENT && errno != ENOTDIR)
+            fs_warn("romfs override: skipping unreadable file '%s' (%s)", host, strerror(errno));
+        return 0;
+    }
+    struct stat fst;
+    if (fstat(efd, &fst) != 0) {
+        fs_warn("romfs override: skipping '%s' (fstat failed: %s)", host, strerror(errno));
+        close(efd);
+        return 0;
+    }
+    if (!S_ISREG(fst.st_mode) || fst.st_dev != lst.st_dev || fst.st_ino != lst.st_ino) {
+        fs_warn("romfs override: skipping '%s' (not a regular file or changed during scan)", host);
+        close(efd);
+        return 0;
+    }
+    if (fst.st_size < 0 || (uint64_t)fst.st_size > VROM_MAX_FILE_SIZE) {
+        fs_warn("romfs override: skipping '%s' (file size outside supported 32-bit range)", host);
+        close(efd);
+        return 0;
+    }
+    uint64_t fsz = (uint64_t)fst.st_size;
+    uint8_t probe = 0;
+    if (fsz > 0) {
+        ssize_t r;
+        do {
+            r = pread(efd, &probe, 1, (off_t)(fsz - 1));
+        } while (r < 0 && errno == EINTR);
+        if (r != 1) {
+            fs_warn("romfs override: skipping unreadable or truncated file '%s'", host);
+            close(efd);
+            return 0;
+        }
+    }
+    {
+        ssize_t extra;
+        do {
+            extra = pread(efd, &probe, 1, (off_t)fsz);
+        } while (extra < 0 && errno == EINTR);
+        if (extra != 0) {
+            fs_warn("romfs override: skipping '%s' (file size exceeds supported 32-bit range or unreadable)", host);
+            close(efd);
+            return 0;
+        }
+    }
+    close(efd);
+
+    if (ctx->total_size > UINT64_MAX - 15ULL) {
+        fs_warn("romfs override: virtual RomFS size overflow");
+        return -1;
+    }
+    uint64_t v_off = (ctx->total_size + 15ULL) & ~15ULL;
+    if (v_off < ctx->meta_size || fsz > UINT64_MAX - v_off) {
+        fs_warn("romfs override: virtual RomFS offset overflow for '%s'", rel);
+        return -1;
+    }
+    uint64_t rel_off = v_off - ctx->meta_size;
+
+    if (ctx->n_extents == ctx->cap_extents) {
+        if (ctx->cap_extents > SIZE_MAX / 2 / sizeof *ctx->extents)
+            return -1;
+        size_t nc = ctx->cap_extents ? ctx->cap_extents * 2 : 64;
+        VromExtent *ne = realloc(ctx->extents, nc * sizeof *ne);
+        if (!ne)
+            return -1;
+        ctx->extents = ne;
+        ctx->cap_extents = nc;
+    }
+    size_t host_len = strlen(host);
+    char *path_copy = malloc(host_len + 1);
+    if (!path_copy)
+        return -1;
+    memcpy(path_copy, host, host_len + 1);
+
+    wr64(e + 8, rel_off);
+    wr64(e + 16, fsz);
+    ctx->extents[ctx->n_extents].v_off = v_off;
+    ctx->extents[ctx->n_extents].size = fsz;
+    ctx->extents[ctx->n_extents].path = path_copy;
+    ctx->n_extents++;
+    ctx->total_size = v_off + fsz;
+    fs_log("romfs override: %s (%llu bytes)", rel, (unsigned long long)fsz);
+    return 0;
+}
+
+static int vrom_walk_locked(VromWalkCtx *ctx, uint32_t dir, size_t rel_len, int host_ok, int depth) {
+    if (depth > 64) return -1;
+    if ((dir & 3u) != 0 || ctx->dmeta_size < 0x18u || dir > ctx->dmeta_size - 0x18u) return -1;
+    if (vrom_mark_visited(ctx->dvis, dir) != 0) return -1;
+    const uint8_t *d = ctx->meta + ctx->dmeta_off + dir;
+
     for (uint32_t f = rd32(d + 12); f != 0xFFFFFFFFu;) {
-        if (f + 0x20 > fmeta_size) break;
-        uint8_t *e = vrom.meta + fmeta_off + f;
+        if ((f & 3u) != 0 || ctx->fmeta_size < 0x20u || f > ctx->fmeta_size - 0x20u) return -1;
+        if (vrom_mark_visited(ctx->fvis, f) != 0) return -1;
+        uint8_t *e = ctx->meta + ctx->fmeta_off + f;
         uint32_t nl = rd32(e + 0x1C);
-        if (f + 0x20 + nl > fmeta_size) break;
-        vrom_utf16_to_utf8(e + 0x20, nl, name, sizeof name);
-        snprintf(rel, sizeof rel, "%s%s%s", prefix, *prefix ? "/" : "", name);
-        snprintf(host, sizeof host, "%s/%s", root, rel);
-        struct stat st;
-        if (stat(host, &st) == 0 && S_ISREG(st.st_mode)) {
-            if (vrom.n_extents == vrom.cap_extents) {
-                size_t nc = vrom.cap_extents ? vrom.cap_extents * 2 : 64;
-                VromExtent *ne = realloc(vrom.extents, nc * sizeof *ne);
-                if (!ne) break;
-                vrom.extents = ne;
-                vrom.cap_extents = nc;
+        if (nl > ctx->fmeta_size - 0x20u - f) return -1;
+        if (host_ok) {
+            if (vrom_utf16_component_to_utf8(e + 0x20, nl, ctx->name, sizeof ctx->name) != 0) {
+                fs_warn("romfs override: skipping file with invalid RomFS name");
+            } else {
+                int rr = snprintf(ctx->rel + rel_len, sizeof ctx->rel - rel_len, "%s%s",
+                                  rel_len ? "/" : "", ctx->name);
+                if (rr < 0 || (size_t)rr >= sizeof ctx->rel - rel_len) {
+                    fs_warn("romfs override: skipping file (relative path too long)");
+                } else {
+                    int hr = snprintf(ctx->host, sizeof ctx->host, "%s%s%s",
+                                      ctx->root, ctx->root_sep, ctx->rel);
+                    if (hr < 0 || (size_t)hr >= sizeof ctx->host) {
+                        fs_warn("romfs override: skipping '%s' (host path too long)", ctx->rel);
+                    } else if (vrom_try_override_file(ctx, e, ctx->rel, ctx->host) != 0) {
+                        ctx->rel[rel_len] = 0;
+                        return -1;
+                    }
+                }
+                ctx->rel[rel_len] = 0;
             }
-            uint64_t v_off = (vrom.total_size + 15ULL) & ~15ULL;
-            uint64_t rel_off = v_off - vrom.meta_size;
-            uint64_t fsz = (uint64_t)st.st_size;
-            wr64(e + 8, rel_off);
-            wr64(e + 16, fsz);
-            vrom.extents[vrom.n_extents].v_off = v_off;
-            vrom.extents[vrom.n_extents].size = fsz;
-            vrom.extents[vrom.n_extents].path = strdup(host);
-            vrom.n_extents++;
-            vrom.total_size = v_off + fsz;
-            fs_log("romfs override: %s (%llu bytes)", rel, (unsigned long long)fsz);
         }
         f = rd32(e + 4);
     }
+
     for (uint32_t c = rd32(d + 8); c != 0xFFFFFFFFu;) {
-        if (c + 0x18 > dmeta_size) break;
-        const uint8_t *e = vrom.meta + dmeta_off + c;
+        if ((c & 3u) != 0 || ctx->dmeta_size < 0x18u || c > ctx->dmeta_size - 0x18u) return -1;
+        const uint8_t *e = ctx->meta + ctx->dmeta_off + c;
         uint32_t nl = rd32(e + 0x14);
-        if (c + 0x18 + nl > dmeta_size) break;
-        vrom_utf16_to_utf8(e + 0x18, nl, name, sizeof name);
-        snprintf(rel, sizeof rel, "%s%s%s", prefix, *prefix ? "/" : "", name);
-        vrom_walk_locked(root, dmeta_off, dmeta_size, fmeta_off, fmeta_size, c, rel, depth + 1);
+        if (nl > ctx->dmeta_size - 0x18u - c) return -1;
+        int child_host_ok = 0;
+        size_t child_rel_len = rel_len;
+        if (host_ok) {
+            if (vrom_utf16_component_to_utf8(e + 0x18, nl, ctx->name, sizeof ctx->name) != 0) {
+                fs_warn("romfs override: skipping directory with invalid RomFS name");
+            } else {
+                int rr = snprintf(ctx->rel + rel_len, sizeof ctx->rel - rel_len, "%s%s",
+                                  rel_len ? "/" : "", ctx->name);
+                if (rr < 0 || (size_t)rr >= sizeof ctx->rel - rel_len) {
+                    fs_warn("romfs override: skipping directory (relative path too long)");
+                    ctx->rel[rel_len] = 0;
+                } else {
+                    child_rel_len = rel_len + (size_t)rr;
+                    int hr = snprintf(ctx->host, sizeof ctx->host, "%s%s%s",
+                                      ctx->root, ctx->root_sep, ctx->rel);
+                    if (hr < 0 || (size_t)hr >= sizeof ctx->host) {
+                        fs_warn("romfs override: skipping directory '%s' (host path too long)", ctx->rel);
+                    } else {
+                        struct stat dst;
+                        if (lstat(ctx->host, &dst) != 0) {
+                            if (errno != ENOENT && errno != ENOTDIR)
+                                fs_warn("romfs override: skipping unreadable directory '%s' (%s)",
+                                        ctx->host, strerror(errno));
+                        } else if (!S_ISDIR(dst.st_mode)) {
+                            fs_warn("romfs override: skipping non-directory '%s'", ctx->host);
+                        } else {
+                            child_host_ok = 1;
+                        }
+                    }
+                }
+            }
+        }
+        int rc = vrom_walk_locked(ctx, c, child_rel_len, child_host_ok, depth + 1);
+        ctx->rel[rel_len] = 0;
+        if (rc != 0) return -1;
         c = rd32(e + 4);
     }
+    return 0;
 }
 
 static void vrom_init_locked(void) {
     char root[PATH_MAX] = "";
     const char *env = getenv("ALBW_ROMFS_DIR");
-    if (env && *env) {
-        snprintf(root, sizeof root, "%s", env);
+    int explicit_dir = (env && *env);
+    int r = 0;
+    if (explicit_dir) {
+        r = snprintf(root, sizeof root, "%s", env);
     } else {
         const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-        if (xdg && *xdg) snprintf(root, sizeof root, "%s/albw-port/romfs", xdg);
-        else if (home && *home) snprintf(root, sizeof root, "%s/.local/share/albw-port/romfs", home);
+        if (xdg && *xdg) r = snprintf(root, sizeof root, "%s/albw-port/romfs", xdg);
+        else if (home && *home) r = snprintf(root, sizeof root, "%s/.local/share/albw-port/romfs", home);
     }
     if (!root[0]) return;
+    if (r < 0 || (size_t)r >= sizeof root) {
+        if (explicit_dir)
+            fs_warn("ALBW_ROMFS_DIR path is too long");
+        return;
+    }
+    size_t root_len = strip_trailing_separators(root, (size_t)r);
     struct stat st;
-    if (stat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return;
+    if (stat(root, &st) != 0) {
+        if (explicit_dir)
+            fs_warn("ALBW_ROMFS_DIR '%s' is not accessible (%s)", root, strerror(errno));
+        return;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        if (explicit_dir)
+            fs_warn("ALBW_ROMFS_DIR '%s' is not a directory", root);
+        return;
+    }
 
     uint8_t l3h[0x28];
     if (rom.romfs_l3_size < 0x28 || read_exact(rom.fd, l3h, sizeof l3h, rom.romfs_l3_off) != 0) return;
+    if (rd32(l3h + 0x00) != 0x28u) {
+        fs_warn("romfs override disabled: bad RomFS level-3 header size 0x%x", rd32(l3h + 0x00));
+        return;
+    }
+    uint32_t dhash_off = rd32(l3h + 0x04), dhash_size = rd32(l3h + 0x08);
     uint32_t dmeta_off = rd32(l3h + 0x0C), dmeta_size = rd32(l3h + 0x10);
+    uint32_t fhash_off = rd32(l3h + 0x14), fhash_size = rd32(l3h + 0x18);
     uint32_t fmeta_off = rd32(l3h + 0x1C), fmeta_size = rd32(l3h + 0x20);
     uint32_t data_off = rd32(l3h + 0x24);
-    if (data_off < 0x28 || (uint64_t)data_off > rom.romfs_l3_size) return;
-    if ((uint64_t)dmeta_off + dmeta_size > data_off || (uint64_t)fmeta_off + fmeta_size > data_off) return;
+    if (data_off < 0x28u || (uint64_t)data_off > rom.romfs_l3_size || dmeta_size < 0x18u) {
+        fs_warn("romfs override disabled: invalid RomFS level-3 layout");
+        return;
+    }
+    if (!vrom_table_ok(dhash_off, dhash_size, data_off, 0) ||
+        !vrom_table_ok(dmeta_off, dmeta_size, data_off, 1) ||
+        !vrom_table_ok(fhash_off, fhash_size, data_off, 0) ||
+        !vrom_table_ok(fmeta_off, fmeta_size, data_off, 1) ||
+        vrom_ranges_overlap(dhash_off, dhash_size, dmeta_off, dmeta_size) ||
+        vrom_ranges_overlap(dhash_off, dhash_size, fhash_off, fhash_size) ||
+        vrom_ranges_overlap(dhash_off, dhash_size, fmeta_off, fmeta_size) ||
+        vrom_ranges_overlap(dmeta_off, dmeta_size, fhash_off, fhash_size) ||
+        vrom_ranges_overlap(dmeta_off, dmeta_size, fmeta_off, fmeta_size) ||
+        vrom_ranges_overlap(fhash_off, fhash_size, fmeta_off, fmeta_size)) {
+        fs_warn("romfs override disabled: overlapping or misaligned RomFS metadata tables");
+        return;
+    }
 
-    vrom.meta = malloc(data_off);
-    if (!vrom.meta) return;
-    if (read_exact(rom.fd, vrom.meta, data_off, rom.romfs_l3_off) != 0) {
-        free(vrom.meta);
-        vrom.meta = NULL;
+    VromWalkCtx *ctx = calloc(1, sizeof *ctx);
+    if (!ctx) return;
+    ctx->root = root;
+    ctx->root_sep = (root_len > 0 && is_separator(root[root_len - 1])) ? "" : "/";
+    ctx->dmeta_off = dmeta_off;
+    ctx->dmeta_size = dmeta_size;
+    ctx->fmeta_off = fmeta_off;
+    ctx->fmeta_size = fmeta_size;
+    ctx->meta_size = data_off;
+    ctx->total_size = rom.romfs_l3_size;
+
+    size_t dvis_bytes = (((size_t)dmeta_size / 4u) + 7u) / 8u;
+    size_t fvis_bytes = (((size_t)fmeta_size / 4u) + 7u) / 8u;
+    ctx->meta = malloc(data_off);
+    ctx->dvis = calloc(dvis_bytes ? dvis_bytes : 1u, 1);
+    ctx->fvis = calloc(fvis_bytes ? fvis_bytes : 1u, 1);
+    if (!ctx->meta || !ctx->dvis || !ctx->fvis ||
+        read_exact(rom.fd, ctx->meta, data_off, rom.romfs_l3_off) != 0) {
+        free(ctx->meta);
+        free(ctx->dvis);
+        free(ctx->fvis);
+        free(ctx);
         return;
     }
-    vrom.meta_size = data_off;
-    vrom.total_size = rom.romfs_l3_size;
-    vrom_walk_locked(root, dmeta_off, dmeta_size, fmeta_off, fmeta_size, 0, "", 0);
-    if (vrom.n_extents == 0) {
-        free(vrom.meta);
-        free(vrom.extents);
-        memset(&vrom, 0, sizeof vrom);
+
+    int rc = vrom_walk_locked(ctx, 0, 0, 1, 0);
+    free(ctx->dvis);
+    free(ctx->fvis);
+    if (rc != 0 || ctx->n_extents == 0) {
+        if (rc != 0)
+            fs_warn("romfs override disabled: malformed RomFS metadata or out of memory");
+        vrom_free_extents(ctx->extents, ctx->n_extents);
+        free(ctx->meta);
+        free(ctx);
         return;
     }
+
+    vrom.meta = ctx->meta;
+    vrom.meta_size = ctx->meta_size;
+    vrom.total_size = ctx->total_size;
+    vrom.extents = ctx->extents;
+    vrom.n_extents = ctx->n_extents;
+    vrom.cap_extents = ctx->cap_extents;
     vrom.active = 1;
+    free(ctx);
     fprintf(stderr, "fs: romfs override active: %zu file(s) from %s\n", vrom.n_extents, root);
 }
 
 static int vrom_read(uint64_t off, void *buf, uint64_t want, uint64_t *out_done) {
+    if (!vrom.active || !vrom.meta) {
+        errno = EIO;
+        return -1;
+    }
     uint8_t *dst = buf;
     uint64_t done = 0;
     while (done < want) {
@@ -419,7 +724,11 @@ static int vrom_read(uint64_t off, void *buf, uint64_t want, uint64_t *out_done)
             if (chunk > rem) chunk = rem;
             ssize_t n = pread(rom.fd, dst + done, (size_t)chunk, (off_t)(rom.romfs_l3_off + cur));
             if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) return -1;
+            if (n < 0) return -1;
+            if (n == 0) {
+                errno = EIO;
+                return -1;
+            }
             done += (uint64_t)n;
         } else if (cur < vrom.total_size) {
             size_t lo = 0, hi = vrom.n_extents;
@@ -432,14 +741,38 @@ static int vrom_read(uint64_t off, void *buf, uint64_t want, uint64_t *out_done)
                 const VromExtent *ext = &vrom.extents[lo - 1];
                 uint64_t chunk = (ext->v_off + ext->size) - cur;
                 if (chunk > rem) chunk = rem;
-                int efd = open(ext->path, O_RDONLY | O_CLOEXEC);
+                int oflags = O_RDONLY | O_CLOEXEC;
+#ifdef O_NOFOLLOW
+                oflags |= O_NOFOLLOW;
+#endif
+                int efd = open(ext->path, oflags);
                 if (efd < 0) return -1;
+                struct stat fst;
+                if (fstat(efd, &fst) != 0) {
+                    int err = errno;
+                    close(efd);
+                    errno = err;
+                    return -1;
+                }
+                if (!S_ISREG(fst.st_mode)) {
+                    close(efd);
+                    errno = EINVAL;
+                    return -1;
+                }
                 uint64_t edone = 0;
                 while (edone < chunk) {
                     ssize_t n = pread(efd, dst + done + edone, (size_t)(chunk - edone),
                                       (off_t)(cur - ext->v_off + edone));
                     if (n < 0 && errno == EINTR) continue;
-                    if (n <= 0) { close(efd); return -1; }
+                    if (n <= 0) {
+                        int err = (n < 0) ? errno : EIO;
+                        if (n == 0)
+                            fs_warn("vrom override file '%s' truncated (expected %llu bytes)",
+                                    ext->path, (unsigned long long)ext->size);
+                        close(efd);
+                        errno = err;
+                        return -1;
+                    }
                     edone += (uint64_t)n;
                 }
                 close(efd);
@@ -586,14 +919,6 @@ static int rom_exefs_find_locked(const char *name, uint64_t *off, uint64_t *size
  * ------------------------------------------------------------------------------------------- */
 static char save_root[PATH_MAX];
 
-static int is_separator(char c) {
-#ifdef ALBW_WINDOWS
-    if (c == '\\')
-        return 1;
-#endif
-    return c == '/';
-}
-
 static int mkdir_p(const char *path) {
     char tmp[PATH_MAX];
     size_t len = strlen(path);
@@ -651,15 +976,7 @@ static const char *save_root_locked(void) {
     }
     if (r < 0 || (size_t)r >= sizeof save_root)
         runtime_fatal("fs: save directory path too long");
-    /* separators at the end are dropped: Windows' stat() does not find "C:\saves\" (a drive root keeps its
-     * one: "C:" is the drive's current folder, which stat() does not find either) */
-    while (r > 1 && is_separator(save_root[r - 1])) {
-#ifdef ALBW_WINDOWS
-        if (save_root[r - 2] == ':')
-            break;
-#endif
-        save_root[--r] = 0;
-    }
+    strip_trailing_separators(save_root, (size_t)r);
     if (mkdir_p(save_root) != 0)
         runtime_fatal("fs: cannot create the save directory '%s' (%s)", save_root,
                       strerror(errno));
@@ -887,8 +1204,9 @@ static int32_t errno_result(int e, int is_file) {
 
 /* ---------------------------------------------------------------------------------------------
  * file / directory handle table (handle = HANDLE_TAG | index+1)
+ * Persisted verbatim in FSH1 save-state sections: keep existing values stable and append new kinds.
  * ------------------------------------------------------------------------------------------- */
-enum { H_FREE = 0, H_ROM, H_VROM, H_HOST, H_DIR };
+enum { H_FREE = 0, H_ROM = 1, H_HOST = 2, H_DIR = 3, H_VROM = 4 };
 
 #define MAX_HANDLES 256
 #define HANDLE_TAG 0x46000000u
@@ -1600,10 +1918,42 @@ void albw_fs_ss_write(SsBuf *b) {
 
 int albw_fs_ss_check(SsBuf *b, char *why, size_t whylen) {
     size_t n1, n2;
-    if (!ss_get_section(b, 0x31415246u, &n1) || n1 != sizeof archives || !ss_get_section(b, 0x31485346u, &n2) ||
-        n2 != sizeof handles) {
+    const __typeof__(archives[0]) *arch = ss_get_section(b, 0x31415246u, &n1);
+    const __typeof__(handles[0]) *hnd = ss_get_section(b, 0x31485346u, &n2);
+    if (!arch || n1 != sizeof archives || !hnd || n2 != sizeof handles) {
         snprintf(why, whylen, "damaged state (files)");
         return -1;
+    }
+    for (int i = 0; i < MAX_ARCHIVES; i++) {
+        if (arch[i].kind != ARCH_FREE && arch[i].kind != ARCH_ROM && arch[i].kind != ARCH_HOST) {
+            snprintf(why, whylen, "damaged state (invalid archive kind)");
+            return -1;
+        }
+        if (arch[i].kind == ARCH_HOST && memchr(arch[i].dir, 0, sizeof arch[i].dir) == NULL) {
+            snprintf(why, whylen, "damaged state (unterminated archive path)");
+            return -1;
+        }
+    }
+    pthread_mutex_lock(&fs_lock);
+    int vrom_active = vrom.active;
+    uint64_t vrom_total = vrom.total_size;
+    pthread_mutex_unlock(&fs_lock);
+    for (int i = 0; i < MAX_HANDLES; i++) {
+        int k = hnd[i].kind;
+        if (k != H_FREE && k != H_ROM && k != H_HOST && k != H_DIR && k != H_VROM) {
+            snprintf(why, whylen, "damaged state (invalid file handle kind)");
+            return -1;
+        }
+        if (k == H_VROM && !hnd[i].closed) {
+            if (!vrom_active) {
+                snprintf(why, whylen, "state requires active RomFS overrides");
+                return -1;
+            }
+            if (hnd[i].base != 0 || hnd[i].size != vrom_total) {
+                snprintf(why, whylen, "state uses a different RomFS override layout");
+                return -1;
+            }
+        }
     }
     return 0;
 }
@@ -1621,6 +1971,8 @@ void albw_fs_ss_load(SsBuf *b) {
         if (handles[i].kind == H_HOST) {
             handles[i].fd = fd;
             if (fd < 0) handles[i].closed = 1;
+        } else {
+            handles[i].fd = -1;
         }
     }
     memcpy(archives, arch, sizeof archives);
