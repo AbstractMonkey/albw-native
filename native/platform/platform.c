@@ -733,6 +733,7 @@ static int vpad_touch(int *tx, int *ty);
 static void vpad_draw(void);
 static int vpad_menu_tap(void);
 static void vpad_poll(void);
+static int vpad_portrait_both(void);
 /* the bottom screen on a second display (screen2.c, #included after vpad.c) */
 static int s2_active(void);
 static void s2_apply(void);
@@ -1511,6 +1512,34 @@ static int at_title(void) {
     return !p || (p[0] == 1000.0f && p[1] == 1000.0f && p[2] == 1000.0f);
 }
 
+/* 1 when single-screen mode is actually in effect (one screen shown at a time). Android portrait
+ * touch controls draw both screens stacked (vpad.c), and a second display (Android s2_active /
+ * Linux DRM lease) shows the bottom screen on its own panel. */
+static int plat_single_screen_active(void) {
+    if (!g_layout_cfg.single_screen) return 0;
+#ifdef ALBW_ANDROID
+    if (s2_active() || vpad_portrait_both()) return 0;
+#endif
+#ifdef ALBW_DRM_LEASE
+    if (g_lease) return 0;
+#endif
+    return 1;
+}
+
+/* Game's Pause menu (UIMgrGame *data_007142C8 -> +0xEC, StateFlag bytes +0xD current / +0xE next:
+ * 0/0 = closed, 1 = opening, 3 = open, 2/4 = closing; func_00442C8C / func_00518FA4 / func_0051C54C /
+ * func_0012C85C). Weak reference so standalone platform/render builds without albw_game.o still link. */
+extern char data_007142C8[] __attribute__((weak));
+static int game_pause_open(void) {
+    if (!data_007142C8 || at_title()) return 0;
+    uint32_t ui = *(uint32_t *)data_007142C8;
+    if (!ui) return 0;
+    uint32_t pause = *(uint32_t *)(uintptr_t)(ui + 0xEC);
+    if (!pause) return 0;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)pause;
+    return p[0xD] != 0 || p[0xE] != 0;
+}
+
 /* Bottom screen brought up for the title's file select (see plat_poll): while set, the game keeps
  * Start and the D-pad (its own file cursor), the bottom-screen selector stays off, and the top
  * screen comes back by itself once Link is in the field. */
@@ -1530,7 +1559,7 @@ static unsigned g_title_rb_frame;
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
     Readback *rb = &g_rb[RB_TITLE];
-    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
+    if (!plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
         g_title_prompt = 0; g_title_pending = 0;
         rb_cancel(rb);
         return;
@@ -1616,7 +1645,7 @@ static unsigned g_items_rb_frame;
 
 static void items_composite(GLuint fbo, const Layout *l) {
     Readback *rb = &g_rb[RB_ITEMS];
-    if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
+    if (!plat_single_screen_active() || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
         !l->visible[SCREEN_TOP] || at_title()) {
         g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
         rb_cancel(rb);
@@ -1755,7 +1784,7 @@ static unsigned g_skip_rb_frame;
 
 static void skip_composite(GLuint fbo, const Layout *l) {
     Readback *rb = &g_rb[RB_SKIP];
-    if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
+    if (!plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
         g_skip_shown = 0;
         g_skip_seen = 0;
         rb_cancel(rb);
@@ -1985,7 +2014,7 @@ static void plat_reset_press(void) {
     plat_restart();
 }
 static void plat_single_screen_flip(void) {
-    if (!g_layout_cfg.single_screen) return;
+    if (!plat_single_screen_active()) return;
     g_layout_cfg.show_bottom ^= 1;
     g_ss_front = 0;   /* a manual flip takes over from the file-select switch */
     extern long g_plat_frames;
@@ -2547,7 +2576,18 @@ int plat_poll(void) {
         g_menu_sel = 0;
         g_menu_note[0] = 0;
     }
-    if (in.screen) plat_single_screen_flip();
+    int ss_active = plat_single_screen_active();
+    int paused = ss_active && game_pause_open();
+    int was_bottom = ss_active && g_layout_cfg.show_bottom;
+    if (!ss_active && (g_layout_cfg.show_bottom || g_ss_front)) {
+        g_layout_cfg.show_bottom = 0;
+        g_ss_front = 0;
+    }
+    if (ss_active && !g_ss_front && g_layout_cfg.show_bottom && paused) {
+        plat_single_screen_flip();   /* e.g. save state loaded into Pause while overlay was up */
+    }
+    if (in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
+        plat_single_screen_flip();
     if (g_geom_dirty_ns && plat_ticks_ns() - g_geom_dirty_ns > 500000000ull) {  /* moves settled */
         g_geom_dirty_ns = 0;
         if (layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
@@ -2637,7 +2677,7 @@ int plat_poll(void) {
      * the highlighted file. In single-screen mode, Start or A at the title (no player yet)
      * brings the bottom screen up; the top comes back once the player update runs (a save was
      * loaded). The game keeps its buttons meanwhile (g_ss_front). */
-    if (g_layout_cfg.single_screen) {
+    if (ss_active) {
         uint32_t pressed = in.held & ~prev;
         /* at_title(), not "!in_field": during a long
          * cutscene (Yuga's speech) the player update pauses for over 10 s, and every A press to
@@ -2659,17 +2699,36 @@ int plat_poll(void) {
     /* also outside the field once past the title: in a cutscene the player update stops (Mother
      * Maiamai: "tap the Maiamai Map icon on your Touch Screen") and Start went to the game's Pause,
      * leaving no way to reach the bottom screen without Tab (user) */
-    if (g_layout_cfg.single_screen && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
+    static int start_prev;
+    static int sel_suppressed;
+    int st = (in.held & KEY_START) != 0;
+    int sel = (in.held & KEY_SELECT) != 0;
+    if (!sel) sel_suppressed = 0;
+    if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
         /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
          * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
-         * does not use Select on the field. */
-        static int start_prev;
-        int st = (in.held & KEY_START) != 0;
-        if (st && !start_prev) plat_single_screen_flip();
-        start_prev = st;
+         * does not use Select on the field.
+         * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
+         * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
+         * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
+         * emit a new game Start trigger). */
+        if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
+            plat_single_screen_flip();
         in.held &= ~KEY_START;
-        if (in.held & KEY_SELECT) in.held = (in.held & ~KEY_SELECT) | KEY_START;
+        if (was_bottom || g_layout_cfg.show_bottom) {
+            if (sel) sel_suppressed = 1;
+            in.held &= ~KEY_SELECT;
+        } else if (sel && !sel_suppressed) {
+            in.held = (in.held & ~KEY_SELECT) | KEY_START;
+        } else {
+            in.held &= ~KEY_SELECT;
+        }
+    } else if (sel) {
+        /* keep a Select held from outside the remap (title, file select, two-screen, portrait
+         * override) suppressed until release */
+        sel_suppressed = 1;
     }
+    start_prev = st;
     sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;

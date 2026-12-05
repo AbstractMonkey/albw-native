@@ -43,7 +43,7 @@
 #define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
-typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized; } Sym;
+typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, dup, local; } Sym;   /* dup: key not unique */
 typedef struct {
     Sec sec[SS_MAX_SECS];
     int nsec;
@@ -65,7 +65,11 @@ static uint32_t fnv(const char *a, const char *b) {
     for (; *b; b++) h = (h ^ (uint8_t)*b) * 16777619u;
     return h;
 }
+/* key = name + file + binding: a global and a local of the same name are different symbols
+ * (merged objects whose locals lack STT_FILE entries would otherwise collide and mark both
+ * ambiguous, leaving global pointers unmapped) */
 static int same_key(const Sym *x, const Sym *y) {
+    if (x->local != y->local) return 0;
     if (strcmp(x->name, y->name)) return 0;
     if (!x->file != !y->file) return 0;
     return !x->file || !strcmp(x->file, y->file);
@@ -101,6 +105,7 @@ static int image_syms(Image *im, const Elf32_Sym *st, uint32_t n, const char *st
         d->size = s->st_size;
         d->name = nm;
         d->file = bind == STB_LOCAL ? file : NULL;
+        d->local = bind == STB_LOCAL;
         d->exec = (sc->flags & SHF_EXECINSTR) != 0;
         d->sized = s->st_size != 0;
     }
@@ -122,7 +127,13 @@ static int image_syms(Image *im, const Elf32_Sym *st, uint32_t n, const char *st
     for (int i = 0; i < im->nsym; i++) {
         uint32_t h = fnv(im->sym[i].file, im->sym[i].name) & (im->hcap - 1);
         while (im->hash[h]) {
-            if (same_key(&im->sym[im->hash[h] - 1], &im->sym[i])) break;   /* first definition wins */
+            if (same_key(&im->sym[im->hash[h] - 1], &im->sym[i])) {
+                /* multiple copies sharing a key (e.g. duplicated local helpers) are ambiguous:
+                 * mark both so find_key returns NULL and lets sym_at fall back or leave unmapped */
+                im->sym[im->hash[h] - 1].dup = 1;
+                im->sym[i].dup = 1;
+                break;
+            }
             h = (h + 1) & (im->hcap - 1);
         }
         if (!im->hash[h]) im->hash[h] = (uint32_t)i + 1;
@@ -134,7 +145,7 @@ static const Sym *find_key(const Image *im, const Sym *k) {
     uint32_t h = fnv(k->file, k->name) & (im->hcap - 1);
     while (im->hash[h]) {
         const Sym *s = &im->sym[im->hash[h] - 1];
-        if (same_key(s, k)) return s;
+        if (same_key(s, k)) return s->dup || k->dup ? NULL : s;
         h = (h + 1) & (im->hcap - 1);
     }
     return NULL;

@@ -114,7 +114,7 @@ static void sel_ss_loaded(void) {
     g_sel_wood_frames = 0;
 }
 
-static int sel_active(void) { return g_layout_cfg.single_screen && g_layout_cfg.show_bottom && !g_ss_front; }
+static int sel_active(void) { return plat_single_screen_active() && g_layout_cfg.show_bottom && !g_ss_front; }
 
 static int sel_nearest(int page, int x, int y) {
     const SelTarget *t = SEL_PAGES[page].t;
