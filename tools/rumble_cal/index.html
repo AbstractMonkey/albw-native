@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALBW Rumble Cal</title>
+<style>
+:root {
+  --bg: #0d1014; --panel: #151a21; --panel2: #1b222b; --line: #2a333f; --text: #d9e0e8; --dim: #8492a3;
+  --faint: #5b6778; --lo: #f0a23c; --hi: #4cc9f0; --duck: #b48cff; --ok: #4cd08a; --warn: #f2c14e;
+  --bad: #ff5c5c; --accent: #6aa8ff; --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:active { transform: translateY(1px); }
+button.on { background: #24406b; border-color: var(--accent); }
+button.danger { background: #5a1717; border-color: #a33; font-weight: 700; }
+button.danger:hover { background: #7a1d1d; }
+button.small { padding: 2px 7px; font-size: 12px; }
+select, input[type=number], input[type=text] { background: #0f141a; border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
+input[type=number] { width: 78px; }
+input[type=range] { accent-color: var(--accent); }
+.mono { font-family: var(--mono); }
+.dim { color: var(--dim); }
+.faint { color: var(--faint); }
+header { position: sticky; top: 0; z-index: 10; background: #0b0e12ee; backdrop-filter: blur(6px); border-bottom: 1px solid var(--line);
+  padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+header h1 { font-size: 14px; margin: 0 6px 0 0; letter-spacing: .04em; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.pill.good .dot { background: var(--ok); } .pill.bad .dot { background: var(--bad); } .pill.warn .dot { background: var(--warn); }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel2); white-space: nowrap; }
+.badge.good { border-color: #2d7a52; color: #8ff0bd; } .badge.bad { border-color: #8a2b2b; color: #ff9d9d; }
+.badge.warn { border-color: #8a6d1f; color: #ffe08a; } .badge.mod { border-color: #7d5bd6; color: #cdb8ff; }
+.meter { display: inline-flex; align-items: center; gap: 6px; }
+.meter .bar { width: 90px; height: 8px; background: #0f141a; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.meter .fill { height: 100%; width: 0; }
+.led { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #222a33; border: 1px solid var(--line); vertical-align: middle; }
+.led.lo.on { background: var(--lo); box-shadow: 0 0 6px var(--lo); } .led.hi.on { background: var(--hi); box-shadow: 0 0 6px var(--hi); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.spacer { flex: 1; }
+main { padding: 12px 14px 40px; display: grid; gap: 12px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.card h2 { font-size: 13px; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; text-transform: uppercase; letter-spacing: .06em; color: #b8c4d2; }
+.card h3 { font-size: 12px; margin: 12px 0 6px; color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+.c8 { grid-column: span 8; } .c4 { grid-column: span 4; } .c12 { grid-column: span 12; } .c6 { grid-column: span 6; }
+@media (max-width: 1200px) { .c8, .c4, .c6 { grid-column: span 12; } }
+canvas { display: block; width: 100%; background: #0a0d11; border: 1px solid var(--line); border-radius: 6px; }
+#scope { height: 260px; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 12px; }
+.legend label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+.sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+#log { height: 290px; overflow: auto; font-family: var(--mono); font-size: 11.5px; background: #0a0d11; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+#log div { white-space: pre-wrap; word-break: break-word; padding: 1px 0; border-bottom: 1px solid #141a21; }
+.k { display: inline-block; min-width: 58px; font-weight: 600; }
+.k-cue { color: var(--ok); } .k-merge { color: var(--warn); } .k-preempt { color: #ff9f43; } .k-reject { color: var(--bad); }
+.k-action { color: var(--hi); } .k-hp { color: #ff7ab8; } .k-quake { color: var(--lo); } .k-hook { color: var(--duck); }
+.k-stop { color: #ff8080; } .k-hotplug { color: #7fe3ff; } .k-config, .k-info, .k-raw { color: var(--dim); } .k-error { color: var(--bad); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+.row label.l { min-width: 92px; color: var(--dim); }
+.row input[type=range] { flex: 1; min-width: 120px; }
+.val { font-family: var(--mono); min-width: 56px; text-align: right; }
+#curve { height: 220px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid #222a34; vertical-align: top; }
+th { color: var(--dim); font-weight: 600; }
+details > summary { cursor: pointer; color: var(--dim); margin: 8px 0 4px; }
+.presets { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); }
+.pc { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.pc.modified { border-color: #6a4fc4; }
+.pc header { all: unset; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.pc header b { font-family: var(--mono); font-size: 13px; }
+.pc canvas { height: 84px; margin: 4px 0 6px; }
+.pf { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.pf .f { display: flex; align-items: center; gap: 6px; font-size: 12px; min-width: 0; }
+.pf .f span.n { color: var(--dim); min-width: 74px; }
+.pf .f.diff span.n { color: #cdb8ff; }
+.pf .f input[type=range] { width: 70px; flex: 1; }
+.pf .f input[type=number] { width: 64px; }
+.pf .f select { max-width: 120px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.trig-groups { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); }
+.tg { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+.tg h4 { margin: 2px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.tr { display: grid; grid-template-columns: 46px 1fr auto; gap: 6px; align-items: center; padding: 2px 0; border-bottom: 1px solid #222a34; font-size: 12px; }
+.tr:last-child { border-bottom: 0; }
+.tr .nm { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; }
+.tr .note { grid-column: 2 / 4; color: var(--faint); font-size: 11px; margin-top: -2px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; transition: border-color .4s, background .4s; }
+.stat b { display: block; font-family: var(--mono); font-size: 18px; }
+.stat span { color: var(--dim); font-size: 11px; }
+.stat.flash { border-color: var(--ok); background: #183326; transition: none; }
+.note-box { font-size: 12px; color: var(--dim); background: #10151b; border: 1px dashed var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.modal { position: fixed; inset: 0; background: #000a; display: none; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.modal.open { display: flex; }
+.modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; width: min(980px, 100%); max-height: 90vh; display: flex; flex-direction: column; gap: 8px; }
+.modal textarea { width: 100%; min-height: min(380px, 65vh); flex: 1; background: #0a0d11; color: var(--text); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.45 var(--mono); padding: 8px; }
+#toast { position: fixed; right: 14px; bottom: 14px; background: #1d2733; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: none; z-index: 60; max-width: 420px; }
+.kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--dim); }
+@media (max-width: 480px) {
+  .pf { grid-template-columns: 1fr; }
+  .card { padding-inline: 8px; }
+  main { padding-inline: 8px; }
+  details { overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>ALBW RUMBLE CAL</h1>
+  <span id="conn" class="pill bad"><span class="dot"></span><span id="connText">server…</span></span>
+  <span id="padName" class="mono dim">no controller</span>
+  <select id="padSel" style="display:none" title="Active controller"></select>
+  <span id="badgeLink" class="badge">—</span>
+  <span id="badgeRumble" class="badge">rumble ?</span>
+  <span id="badgeRate" class="badge">— ms</span>
+  <span class="meter" title="Last report sent, low-frequency motor (0..65535)"><span class="dim">Lo</span><span class="bar"><span id="barLo" class="fill" style="background:var(--lo)"></span></span><span id="valLo" class="val">0</span></span>
+  <span class="meter" title="Last report sent, high-frequency motor (0..65535)"><span class="dim">Hi</span><span class="bar"><span id="barHi" class="fill" style="background:var(--hi)"></span></span><span id="valHi" class="val">0</span></span>
+  <span title="Active voices">voices <b id="voices" class="mono">0</b></span>
+  <span title="Lower-bus duck factor (RMB_DUCK_LEVEL..1)">duck <b id="duck" class="mono">1.00</b></span>
+  <span title="Kick-start active">kick <span id="kickLo" class="led lo"></span> <span id="kickHi" class="led hi"></span></span>
+  <span title="SDL_RumbleGamepad calls (mixer + raw)">HID <b id="sends" class="mono">0</b></span>
+  <span class="spacer"></span>
+  <button id="btnPause" title="rumble_set_paused">Pause</button>
+  <span class="seg" id="segHz" title="Simulation step rate"><button data-hz="30">30 Hz</button><button data-hz="60">60 Hz</button><button data-hz="120">120 Hz</button></span>
+  <span class="seg" id="segAB" title="Which presets the hook state machines fire"><button data-ab="1">Edited Presets</button><button data-ab="0">Stock ALBW</button></span>
+  <button id="btnStop" class="danger" title="rumble_hard_stop(true) + raw off (Space / Esc)">HARD STOP <span class="kbd">Space</span></button>
+</header>
+
+<main>
+  <section class="card c8">
+    <h2>Dual-motor oscilloscope <span class="faint" style="text-transform:none;letter-spacing:0">last 4 s · pre-curve mix (dashed) vs sent report (solid)</span></h2>
+    <canvas id="scope"></canvas>
+    <div class="legend" id="legend">
+      <label><input type="checkbox" data-tr="mix_lo" checked><span class="sw" style="background:var(--lo);opacity:.55"></span>mix lo</label>
+      <label><input type="checkbox" data-tr="mix_hi" checked><span class="sw" style="background:var(--hi);opacity:.55"></span>mix hi</label>
+      <label><input type="checkbox" data-tr="sent_lo" checked><span class="sw" style="background:var(--lo)"></span>sent lo</label>
+      <label><input type="checkbox" data-tr="sent_hi" checked><span class="sw" style="background:var(--hi)"></span>sent hi</label>
+      <label><input type="checkbox" data-tr="duck" checked><span class="sw" style="background:var(--duck)"></span>duck</label>
+      <label><input type="checkbox" data-tr="kick" checked><span class="sw" style="background:#fff"></span>kick-start</label>
+      <span class="faint">red band = raw SDL test (mixer bypassed)</span>
+    </div>
+  </section>
+
+  <section class="card c4">
+    <h2>Event log <span class="spacer"></span></h2>
+    <div class="row" style="margin-top:0">
+      <input id="logFilter" type="text" placeholder="filter text…" style="flex:1;min-width:90px">
+      <select id="logKind"><option value="">all kinds</option></select>
+      <button class="small" id="logClear">Clear</button>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <section class="card c6">
+    <h2>Global tuning &amp; motor calibration <span id="lockBadge" class="badge warn" style="display:none">ALBW_RUMBLE locked</span></h2>
+    <div class="row"><label class="l">Master</label>
+      <span class="seg" id="segLevel"><button data-lv="0">Off</button><button data-lv="1">Low</button><button data-lv="2">Medium</button><button data-lv="3">High</button></span>
+      <input id="master" type="range" min="0" max="100" step="1"><span id="masterVal" class="val">100%</span></div>
+    <div class="row"><label class="l">Sustain</label><input id="sustain" type="range" min="0" max="100" step="1"><span id="sustainVal" class="val">60%</span></div>
+    <h3>ERM transfer curve (rumble_motor_curve)</h3>
+    <div class="row"><label class="l">floor_lo</label><input id="floorLo" type="range" min="0" max="0.6" step="0.005"><span id="floorLoVal" class="val">0.180</span></div>
+    <div class="row"><label class="l">floor_hi</label><input id="floorHi" type="range" min="0" max="0.6" step="0.005"><span id="floorHiVal" class="val">0.120</span></div>
+    <div class="row"><label class="l">gamma</label><input id="gamma" type="range" min="0.11" max="3.99" step="0.01"><span id="gammaVal" class="val">1.15</span>
+      <button class="small" id="curveDefaults">ALBW defaults</button></div>
+    <canvas id="curve"></canvas>
+    <div class="faint" style="font-size:11px;margin-top:4px">x = mixed level after user gain (debug.mix_*), y = report / 65535. Dots = live operating point (mix → sent). Curves drawn client-side from the same formula; the dots are the engine's real values.</div>
+
+    <h3>Raw deadzone finder (SDL_RumbleGamepad, mixer bypassed)</h3>
+    <div class="row"><label class="l">raw lo</label><input id="rawLo" type="range" min="0" max="65535" step="1" value="0"><input id="rawLoN" type="number" min="0" max="65535" value="0"></div>
+    <div class="row"><label class="l">raw hi</label><input id="rawHi" type="range" min="0" max="65535" step="1" value="0"><input id="rawHiN" type="number" min="0" max="65535" value="0"></div>
+    <div class="row">
+      <button id="rawPulse">Pulse 400 ms</button>
+      <button id="rawHold">Hold (live, ≤5 s)</button>
+      <button id="rawSweepLo">Sweep lo ↑</button>
+      <button id="rawSweepHi">Sweep hi ↑</button>
+      <button id="rawSpin" title="Mark the current value as the first one that spins">It spins!</button>
+      <button id="rawOff">Raw off</button>
+      <span id="rawStatus" class="dim mono"></span>
+    </div>
+    <div class="row">
+      <span class="dim">Min spinning:</span> <span class="mono">lo <b id="minLo">—</b> · hi <b id="minHi">—</b></span>
+      <button class="small" id="applyLo">Apply lo → floor_lo</button>
+      <button class="small" id="applyHi">Apply hi → floor_hi</button>
+    </div>
+    <div class="note-box">Raw tests time out by themselves (default/max 5000 ms) so a closed tab cannot leave motors spinning. A sweep steps every 150 ms; press <b>It spins!</b> the moment you feel the motor, then apply it as that motor's floor.</div>
+
+    <details id="constDetails"><summary>ALBW mixer &amp; HID engine constants (generated from rumble.c / rumble_hooks.c at build time)</summary>
+      <table><thead><tr><th>Constant</th><th>Value</th><th>Source</th></tr></thead><tbody id="constBody"></tbody></table>
+    </details>
+  </section>
+
+  <section class="card c6">
+    <h2>Current ALBW trigger states</h2>
+    <div class="row">
+      <span class="dim">Scenarios:</span><span id="scenarios" class="row" style="margin:0"></span>
+    </div>
+    <div class="row"><label class="l">Pulse hold</label><input id="holdMs" type="range" min="50" max="3000" step="10" value="400"><span id="holdVal" class="val">400 ms</span></div>
+    <div id="simStatus" class="note-box mono"></div>
+    <h3>RumbleHooksStats</h3>
+    <div class="stats" id="stats"></div>
+    <div class="row"><button id="hookReset">rumble_hooks_reset()</button><span class="faint">re-baselines and arms the 500 ms grace window; the next simulate auto-steps through it</span></div>
+    <div id="loops"></div>
+
+    <h3>HP-drop fallback</h3>
+    <div id="hpStatus" class="note-box"></div>
+    <div class="row">
+      <button data-hp="1">−¼ heart</button><button data-hp="4">−1 heart</button><button data-hp="8">−2 hearts (heavy)</button>
+      <button data-hp="ko">To 0 HP (KO)</button><button data-hp="refill">Refill 80</button><button data-hp="unknown">HP unknown</button>
+      <span class="mono dim">hp <b id="hpNow">?</b></span>
+    </div>
+
+    <h3>Camera quake</h3>
+    <div id="quakeStatus" class="note-box"></div>
+    <div class="row"><label class="l">push magnitude</label><input id="qMag" type="range" min="0" max="1" step="0.01" value="0.6"><span id="qMagVal" class="val">0.60</span></div>
+    <div class="row"><label class="l">push duration</label><input id="qDur" type="range" min="0" max="4000" step="50" value="300"><span id="qDurVal" class="val">300 ms</span>
+      <button id="qPush">Push rumble_hooks_camera_quake()</button></div>
+    <div class="row"><label class="l">polled level</label><input id="qLvl" type="range" min="0" max="1" step="0.01" value="0"><span id="qLvlVal" class="val">0.00</span>
+      <button id="qHold">Hold level</button><button id="qPulse">Pulse 300 ms</button></div>
+    <div class="row">
+      <button data-ql="0.10">0.10 noise (&lt; 0.15)</button><button data-ql="0.25">0.25 impulse</button><button data-ql="0.45">0.45 hold → 250 ms tremor</button>
+      <button data-ql="0">Release (0)</button><button data-ql="off">Off (−1)</button>
+      <span class="mono dim">level <b id="qNow">—</b></span>
+    </div>
+  </section>
+
+  <section class="card c12">
+    <h2>ALBW preset matrix &amp; live editor
+      <span class="spacer"></span>
+      <button class="small" id="resetAll">Reset all</button>
+      <button class="small" id="exportJson">Export JSON</button>
+      <button class="small" id="importJson">Import JSON</button>
+      <input id="importFile" type="file" accept="application/json,.json" style="display:none">
+      <button class="small" id="copyC">Copy C snippet</button>
+    </h2>
+    <div class="presets" id="presets"></div>
+  </section>
+
+  <section class="card c12">
+    <h2>Player action catalog <span class="faint" style="text-transform:none;letter-spacing:0" id="trigSrc"></span></h2>
+    <div class="trig-groups" id="trigGroups"></div>
+  </section>
+</main>
+
+<div class="modal" id="cModal"><div class="box">
+  <div class="row" style="margin:0"><b>C snippet for native/platform/rumble.c</b><span class="spacer"></span><button id="cCopy">Copy</button><button id="cClose">Close</button></div>
+  <textarea id="cText" spellcheck="false" readonly></textarea>
+</div></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const S = { frames: [], frameSeq: 0, eventSeq: 0, events: [], state: null, presets: null, enums: null, triggers: null,
+            online: false, lastStats: null, rawMin: { lo: null, hi: null }, sweep: null, rawHolding: false };
+const GROUPS = ["Light Hit", "Heavy Hit", "Element Hit", "Guard", "Death", "Tracked Non-Trigger"];
+const GROUP_COLOR = { "Light Hit": "var(--ok)", "Heavy Hit": "var(--bad)", "Element Hit": "var(--warn)", "Guard": "var(--hi)",
+                      "Death": "#ff7ab8", "Tracked Non-Trigger": "var(--faint)" };
+
+function toast(msg, bad) {
+  const t = $("toast"); t.textContent = msg; t.style.display = "block"; t.style.borderColor = bad ? "var(--bad)" : "var(--line)";
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = "none"), 2600);
+}
+async function api(method, path, body) {
+  const opt = { method, headers: {}, signal: AbortSignal.timeout(5000) };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  try {
+    const response = await fetch(path, opt);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || response.status);
+    return result;
+  } catch (error) {
+    if (method === "POST") toast(path + ": " + error.message, true);
+    throw error;
+  }
+}
+let pendingPost = Promise.resolve();
+function post(path, body = {}) {
+  const request = pendingPost.then(() => api("POST", path, body));
+  pendingPost = request.catch(() => {});
+  return request;
+}
+const hex4 = (n) => (n >>> 0).toString(16).toUpperCase().padStart(4, "0");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* ---------------------------------------------------------------- canvas helpers */
+function fitCanvas(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const ctx = c.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: r.width, h: r.height };
+}
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+/* the mixer's envelope + curve formulas, mirrored for previews only */
+function envAt(env, t, dur, loop, period) {
+  const u = (!loop && dur > 0) ? Math.min(1, Math.max(0, t / dur)) : 0;
+  switch (env) {
+    case 0: return 1;
+    case 1: return Math.exp(-4 * u);
+    case 2: return 1 - u;
+    case 3: return loop ? 1 : u;
+    case 4: if (!(period > 0)) return 1; return (t % period) < period * 0.35 ? 1 : 0;
+    default: return 0;
+  }
+}
+function motorAt(p, high, t) {
+  const amp = high ? p.high : p.low, dur = high ? p.dur_hi_ms : p.dur_lo_ms;
+  if (amp <= 0 || dur <= 0) return 0;
+  if (!p.loop && t >= dur) return 0;
+  return amp * envAt(high ? p.env_hi : p.env_lo, t, dur, p.loop, p.pulse_period_ms);
+}
+function curveJS(x, floor, gamma) {
+  x = !(x > 0) ? 0 : Math.min(1, x);
+  if (x <= 0.01) return 0;
+  return Math.min(1, Math.max(0, floor + (1 - floor) * Math.pow(x, gamma)));
+}
+
+/* ---------------------------------------------------------------- polling */
+async function poll() {
+  try {
+    let st = await api("GET", `/api/state?since=${S.frameSeq}&esince=${S.eventSeq}`);
+    if (S.state && st.session !== S.state.session) {
+      S.frames = []; S.frameSeq = 0; S.events = []; S.eventSeq = 0;
+      S.lastStats = null; KINDS.clear(); $("logKind").replaceChildren(new Option("all kinds", ""));
+      rerenderLog();
+      stopRawInput();
+      constRendered = false;
+      for (const id of Object.keys(loopHandle)) delete loopHandle[id];
+      st = await api("GET", "/api/state");
+      await loadPresets();
+      await loadTriggers();
+    }
+    if (S.state && st.pad.instance_id !== S.state.pad.instance_id) stopRawInput();
+    S.online = true; S.state = st;
+    for (const f of st.frames) S.frames.push(f);
+    if (st.frames.length) S.frameSeq = st.frames[st.frames.length - 1].seq;
+    if (S.frames.length > 1200) S.frames.splice(0, S.frames.length - 1200);
+    for (const e of st.events) addEvent(e);
+    if (st.events.length) S.eventSeq = st.events[st.events.length - 1].seq;
+    renderState(st);
+  } catch (e) {
+    S.online = false;
+    stopRawInput();
+    $("conn").className = "pill bad"; $("connText").textContent = "server offline";
+  }
+  setTimeout(poll, S.online ? 50 : 1000);
+}
+
+/* ---------------------------------------------------------------- header + state */
+let constRendered = false;
+function setSeg(id, attr, val) {
+  for (const b of $(id).querySelectorAll("button")) b.classList.toggle("on", String(b.dataset[attr]) === String(val));
+}
+function setRange(id, v, label, fmt) {
+  const el = $(id);
+  if (document.activeElement !== el && !el.dataset.dragging) el.value = v;
+  if (label) $(label).textContent = fmt(v);
+}
+function renderState(st) {
+  const p = st.pad, d = st.debug, c = st.config, h = st.hooks;
+  const conn = $("conn");
+  if (!p.connected) { conn.className = "pill warn"; $("connText").textContent = "no controller"; }
+  else if (!d.is_active_target) { conn.className = "pill warn"; $("connText").textContent = c.paused ? "paused" : (!p.has_rumble ? "no rumble" : "master off"); }
+  else { conn.className = "pill good"; $("connText").textContent = "driving"; }
+  $("padName").textContent = p.connected ? `${p.name}  ${hex4(p.vid)}:${hex4(p.pid)}  ${p.type_name}` : "no controller (hotplug watched)";
+  const sel = $("padSel");
+  if (p.all_pads.length > 1) {
+    sel.style.display = "";
+    const key = p.all_pads.map((x) => x.instance_id + x.name).join("|");
+    if (sel.dataset.key !== key) {
+      sel.dataset.key = key;
+      sel.innerHTML = p.all_pads.map((x) => `<option value="${x.instance_id}">#${x.instance_id} ${esc(x.name)} (${hex4(x.vid)}:${hex4(x.pid)})</option>`).join("");
+    }
+    if (document.activeElement !== sel && p.connected) sel.value = String(p.instance_id);
+  } else sel.style.display = "none";
+  const bl = $("badgeLink");
+  bl.textContent = !p.connected ? "—" : p.connection_state === "wired" ? "Wired" : p.connection_state === "wireless" ? "Wireless" : `link ${p.connection_state}${p.wireless ? " (treated wireless)" : ""}`;
+  bl.className = "badge" + (p.connected ? (p.wireless ? " warn" : " good") : "");
+  const br = $("badgeRumble");
+  br.textContent = !p.connected ? "rumble ?" : p.has_rumble ? "Rumble cap ✓" : "NO rumble cap";
+  br.className = "badge" + (p.connected ? (p.has_rumble ? " good" : " bad") : "");
+  $("badgeRate").textContent = p.connected ? `${p.wireless ? "BT" : "USB"} ${Math.round(p.min_send_interval_ms)} ms` : "— ms";
+  $("barLo").style.width = (d.sent_lo / 655.35) + "%"; $("valLo").textContent = d.sent_lo;
+  $("barHi").style.width = (d.sent_hi / 655.35) + "%"; $("valHi").textContent = d.sent_hi;
+  $("voices").textContent = d.active_voices;
+  $("duck").textContent = d.duck.toFixed(2);
+  $("kickLo").classList.toggle("on", d.kick_lo_ms > 0); $("kickHi").classList.toggle("on", d.kick_hi_ms > 0);
+  $("sends").textContent = d.sends + d.raw_sends;
+  $("btnPause").textContent = c.paused ? "Resume" : "Pause"; $("btnPause").classList.toggle("on", c.paused);
+  setSeg("segHz", "hz", c.sim_hz); setSeg("segAB", "ab", c.hooks_use_edited ? 1 : 0); setSeg("segLevel", "lv", c.level);
+  $("lockBadge").style.display = c.master_locked ? "" : "none";
+  $("master").disabled = c.master_locked;
+  for (const b of $("segLevel").querySelectorAll("button")) b.disabled = c.master_locked;
+  setRange("master", Math.round(c.master * 100), "masterVal", (v) => v + "%");
+  setRange("sustain", Math.round(c.sustain * 100), "sustainVal", (v) => v + "%");
+  setRange("floorLo", c.floor_lo, "floorLoVal", (v) => (+v).toFixed(3));
+  setRange("floorHi", c.floor_hi, "floorHiVal", (v) => (+v).toFixed(3));
+  setRange("gamma", c.gamma, "gammaVal", (v) => (+v).toFixed(2));
+  $("rawStatus").textContent = c.raw_active ? `RAW ${c.raw_lo}/${c.raw_hi} · ${Math.ceil(c.raw_remaining_ms)} ms left` : "";
+  $("rawHold").classList.toggle("on", c.raw_active && S.rawHolding);
+  if (!c.raw_active && !S.rawPending && !S.sweep) S.rawHolding = false;
+  if (!constRendered) {
+    constRendered = true;
+    $("constBody").innerHTML = Object.keys(st.constants).map((k) =>
+      `<tr><td class="mono">${k}</td><td class="mono">${st.constants[k]}</td><td class="mono dim">${esc(st.constants_source[k])}</td></tr>`).join("");
+  }
+  renderHooks(h, st.constants);
+  drawCurve();
+}
+
+/* ---------------------------------------------------------------- hooks panel */
+const STAT_LABELS = { hits_light: "light hits", hits_heavy: "heavy hits", hits_element: "element hits", guards: "guards",
+  deaths: "deaths", quake_impulses: "quake impulses", quake_tremors: "quake tremors", quakes_filtered: "quakes filtered", rebaselines: "rebaselines" };
+function renderHooks(h, k) {
+  const box = $("stats");
+  if (!box.children.length)
+    box.innerHTML = Object.keys(STAT_LABELS).map((key) => `<div class="stat" id="st_${key}"><b>0</b><span>${STAT_LABELS[key]}</span></div>`).join("");
+  for (const key of Object.keys(STAT_LABELS)) {
+    const el = $("st_" + key), v = h.stats[key];
+    if (S.lastStats && S.lastStats[key] !== v) { el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 60); }
+    el.querySelector("b").textContent = v;
+  }
+  S.lastStats = h.stats;
+  $("simStatus").innerHTML =
+    `sim ${h.sim_active ? '<span style="color:var(--ok)">observing</span>' : '<span class="dim">idle</span>'} · ` +
+    `action <b>0x${h.action.toString(16).toUpperCase().padStart(2, "0")}</b> ${esc(h.action_name)} · ` +
+    `hold left ${Math.round(h.hold_left_ms)} ms · grace ≈ ${Math.round(h.grace_ms_est)} ms${h.baselined_est ? "" : " (no baseline yet)"}` +
+    `${h.scenario ? " · scenario <b>" + esc(h.scenario) + "</b>" : ""} · hooks fire <b>${h.use_edited ? "EDITED" : "STOCK"}</b> presets`;
+  $("hpNow").textContent = h.hp < 0 ? "unknown" : h.hp;
+  $("hpStatus").innerHTML = `ALBW: <span class="mono">albw_rumble_player_hp()</span> is a weak stub → <b class="mono">${h.probe_player_hp}</b> (unknown): the live HP field is not identified, so HP-drop rumble is <b>inactive in the game</b>. Here the simulator drives <span class="mono">sample.hp</span>: drop &lt; ${k.RMH_HEAVY_DROP} quarter hearts = light, ≥ ${k.RMH_HEAVY_DROP} = heavy, reaching 0 = KO (latched until a non-death action).`;
+  $("qNow").textContent = h.quake < 0 ? "−1 (none)" : h.quake.toFixed(2) + (h.quake_release_ms > 0 ? ` (${Math.round(h.quake_release_ms)} ms)` : "");
+  $("quakeStatus").innerHTML = `ALBW: <span class="mono">albw_camera_quake_level()</span> is a weak stub → <b class="mono">${h.probe_camera_quake_level}</b> and nothing calls <span class="mono">rumble_hooks_camera_quake()</span> yet, so quake rumble is <b>inactive in the game</b>. Push: &lt; ${k.RMH_QUAKE_MIN} filtered, &gt; ${k.RMH_PUSH_TREMOR_MIN_MS} ms adds a tremor. Poll: rise ≥ ${k.RMH_QUAKE_IMPULSE_RISE} to ≥ ${k.RMH_QUAKE_IMPULSE_LEVEL} = impulse; ≥ ${k.RMH_QUAKE_TREMOR_LEVEL} held ${k.RMH_QUAKE_TREMOR_HOLD_MS} ms = tremor (max ${k.RMH_QUAKE_TREMOR_MAX_MS} ms). <span style="color:var(--warn)">Known upstream issue: a polled level held ≥ ${k.RMH_QUAKE_TREMOR_LEVEL} re-tops the 4 s timer every frame, so that tremor stops immediately below ${k.RMH_QUAKE_MIN} or counts down when refreshes end (an isolated pushed quake is capped).</span>`;
+  const loops = h.active_loops;
+  const lk = loops.map((l) => l.handle).join(",");
+  if ($("loops").dataset.k !== lk) {
+    $("loops").dataset.k = lk;
+    $("loops").innerHTML = loops.length ? `<div class="row"><span class="dim">Active loops:</span>${loops.map((l) =>
+      `<button class="small" data-stoph="${l.handle}">■ #${l.handle} ${esc(l.cue_name)} (${esc(l.source)})</button>`).join("")}</div>` : "";
+  }
+  for (const id in loopBtn) loopBtn[id].classList.toggle("on", loops.some((l) => l.handle === loopHandle[id]));
+}
+
+/* ---------------------------------------------------------------- event log */
+const KINDS = new Set();
+function addEvent(e) {
+  S.events.push(e);
+  if (S.events.length > 600) S.events.shift();
+  if (!KINDS.has(e.kind)) {
+    KINDS.add(e.kind);
+    const o = document.createElement("option"); o.value = o.textContent = e.kind; $("logKind").appendChild(o);
+  }
+  if (!passFilter(e)) return;
+  const log = $("log"), pinned = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.appendChild(eventRow(e));
+  while (log.children.length > 400) log.removeChild(log.firstChild);
+  if (pinned) log.scrollTop = log.scrollHeight;
+}
+function eventRow(e) {
+  const div = document.createElement("div");
+  div.innerHTML = `<span class="faint">${(e.t_ms / 1000).toFixed(2).padStart(8)}</span> <span class="k k-${e.kind}">${e.kind}</span> ${esc(e.msg)}`;
+  return div;
+}
+function passFilter(e) {
+  const k = $("logKind").value, f = $("logFilter").value.trim().toLowerCase();
+  return (!k || e.kind === k) && (!f || e.msg.toLowerCase().includes(f) || e.kind.includes(f));
+}
+function rerenderLog() {
+  const log = $("log"); log.innerHTML = "";
+  for (const e of S.events.filter(passFilter).slice(-400)) log.appendChild(eventRow(e));
+  log.scrollTop = log.scrollHeight;
+}
+$("logFilter").addEventListener("input", rerenderLog);
+$("logKind").addEventListener("change", rerenderLog);
+$("logClear").addEventListener("click", () => { S.events = []; $("log").innerHTML = ""; });
+
+/* ---------------------------------------------------------------- oscilloscope */
+const TR = { mix_lo: true, mix_hi: true, sent_lo: true, sent_hi: true, duck: true, kick: true };
+for (const cb of document.querySelectorAll("#legend input")) cb.addEventListener("change", () => (TR[cb.dataset.tr] = cb.checked));
+function drawScope() {
+  const { ctx, w, h } = fitCanvas($("scope"));
+  ctx.clearRect(0, 0, w, h);
+  const padL = 34, padB = 16, pw = w - padL - 6, ph = h - padB - 8, top = 6;
+  ctx.font = "10px " + css("--mono"); ctx.fillStyle = css("--faint"); ctx.strokeStyle = "#1d252f"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = top + ph - ph * i / 4;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+    ctx.fillText((i * 25) + "%", 2, y + 3);
+  }
+  const fr = S.frames;
+  if (!fr.length) { requestAnimationFrame(drawScope); return; }
+  const tEnd = fr[fr.length - 1].t_ms, span = 4000, t0 = tEnd - span;
+  const X = (t) => padL + pw * (t - t0) / span, Y = (v) => top + ph - ph * Math.max(0, Math.min(1, v));
+  for (let s = Math.ceil(t0 / 1000) * 1000; s <= tEnd; s += 1000) {
+    const x = X(s); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, top + ph); ctx.stroke();
+    ctx.fillText(((s - tEnd) / 1000).toFixed(0) + " s", x - 8, h - 3);
+  }
+  let i0 = fr.length - 1;
+  while (i0 > 0 && fr[i0 - 1].t_ms >= t0) i0--;
+  /* raw bands + kick ticks */
+  for (let i = i0; i < fr.length; i++) {
+    const f = fr[i], x = X(f.t_ms);
+    const next = fr[i + 1];
+    const dx = next && next.seq === f.seq + 1 ? Math.max(1, X(next.t_ms) - x) : 1;
+    if (f.raw) { ctx.fillStyle = "#ff3b3b22"; ctx.fillRect(x, top, dx, ph); }
+    if (TR.kick && f.kick_lo > 0) { ctx.fillStyle = css("--lo"); ctx.fillRect(x, top + ph - 6, dx, 6); }
+    if (TR.kick && f.kick_hi > 0) { ctx.fillStyle = css("--hi"); ctx.fillRect(x, top, dx, 6); }
+  }
+  const line = (key, color, dash, width, alpha, map) => {
+    ctx.save(); ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    for (let i = i0; i < fr.length; i++) {
+      const x = X(fr[i].t_ms), y = Y(map(fr[i]));
+      if (i === i0 || fr[i].seq !== fr[i - 1].seq + 1) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke(); ctx.restore();
+  };
+  if (TR.duck) line("duck", css("--duck"), [], 1, 0.8, (f) => f.duck);
+  if (TR.mix_lo) line("mix_lo", css("--lo"), [4, 3], 1.2, 0.6, (f) => f.mix_lo);
+  if (TR.mix_hi) line("mix_hi", css("--hi"), [4, 3], 1.2, 0.6, (f) => f.mix_hi);
+  if (TR.sent_lo) line("sent_lo", css("--lo"), [], 2, 1, (f) => f.sent_lo / 65535);
+  if (TR.sent_hi) line("sent_hi", css("--hi"), [], 2, 1, (f) => f.sent_hi / 65535);
+  requestAnimationFrame(drawScope);
+}
+
+/* ---------------------------------------------------------------- curve graph */
+function drawCurve() {
+  const st = S.state; if (!st) return;
+  const { ctx, w, h } = fitCanvas($("curve"));
+  ctx.clearRect(0, 0, w, h);
+  const pad = 26, pw = w - pad - 8, ph = h - pad - 6, top = 6;
+  const X = (x) => pad + pw * x, Y = (y) => top + ph - ph * y;
+  ctx.strokeStyle = "#1d252f"; ctx.fillStyle = css("--faint"); ctx.font = "10px " + css("--mono");
+  for (let i = 0; i <= 4; i++) {
+    ctx.beginPath(); ctx.moveTo(X(i / 4), top); ctx.lineTo(X(i / 4), top + ph); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, Y(i / 4)); ctx.lineTo(pad + pw, Y(i / 4)); ctx.stroke();
+    ctx.fillText((i / 4).toFixed(2), X(i / 4) - 10, h - 4);
+  }
+  ctx.strokeStyle = "#333d4a"; ctx.setLineDash([3, 3]);
+  ctx.beginPath(); ctx.moveTo(X(0), Y(0)); ctx.lineTo(X(1), Y(1)); ctx.stroke(); ctx.setLineDash([]);
+  const c = st.config, d = st.debug;
+  const plot = (floor, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath();
+    for (let i = 0; i <= 200; i++) { const x = i / 200, y = curveJS(x, floor, c.gamma); i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y)); }
+    ctx.stroke();
+  };
+  plot(c.floor_lo, css("--lo")); plot(c.floor_hi, css("--hi"));
+  const dot = (mx, sent, color) => {
+    if (!(mx > 0) && !sent) return;
+    ctx.fillStyle = color; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(X(Math.min(1, mx)), Y(sent / 65535), 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  };
+  if (!c.raw_active) { dot(d.mix_lo, d.sent_lo, css("--lo")); dot(d.mix_hi, d.sent_hi, css("--hi")); }
+  ctx.fillStyle = css("--lo"); ctx.fillText(`lo floor ${c.floor_lo.toFixed(3)}`, pad + 6, top + 12);
+  ctx.fillStyle = css("--hi"); ctx.fillText(`hi floor ${c.floor_hi.toFixed(3)}  γ ${c.gamma.toFixed(2)}`, pad + 6, top + 24);
+}
+
+/* ---------------------------------------------------------------- global controls */
+$("btnStop").addEventListener("click", hardStop);
+async function hardStop() {
+  stopRawInput();
+  try { await post("/api/stop", { kill_loops: 1 }); toast("HARD STOP: rumble_hard_stop(true), raw off"); } catch (e) {}
+}
+document.addEventListener("keydown", (ev) => {
+  if (ev.repeat || (ev.key !== " " && ev.key !== "Escape")) return;
+  if ($("cModal").classList.contains("open")) {
+    if (ev.key === "Escape") $("cModal").classList.remove("open");
+    return;
+  }
+  if (ev.target.closest("input, textarea, select, button, a, [contenteditable]")) return;
+  ev.preventDefault();
+  hardStop();
+});
+$("btnPause").addEventListener("click", () => {
+  stopRawInput();
+  post("/api/config", { paused: !(S.state && S.state.config.paused) });
+});
+for (const b of $("segHz").querySelectorAll("button")) b.addEventListener("click", () => post("/api/config", { sim_hz: +b.dataset.hz }));
+for (const b of $("segAB").querySelectorAll("button")) b.addEventListener("click", () => post("/api/config", { hooks_use_edited: +b.dataset.ab }));
+for (const b of $("segLevel").querySelectorAll("button")) b.addEventListener("click", () => post("/api/config", { level: +b.dataset.lv }));
+$("padSel").addEventListener("change", () => {
+  stopRawInput();
+  post("/api/select_pad", { instance_id: +$("padSel").value });
+});
+function bindRange(id, label, fmt, toBody) {
+  const el = $(id);
+  el.addEventListener("pointerdown", () => (el.dataset.dragging = "1"));
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture", "blur"])
+    el.addEventListener(event, () => delete el.dataset.dragging);
+  el.addEventListener("input", () => { $(label).textContent = fmt(el.value); });
+  el.addEventListener("change", () => post("/api/config", toBody(+el.value)));
+}
+bindRange("master", "masterVal", (v) => v + "%", (v) => ({ master: v / 100 }));
+bindRange("sustain", "sustainVal", (v) => v + "%", (v) => ({ sustain: v / 100 }));
+bindRange("floorLo", "floorLoVal", (v) => (+v).toFixed(3), (v) => ({ floor_lo: v }));
+bindRange("floorHi", "floorHiVal", (v) => (+v).toFixed(3), (v) => ({ floor_hi: v }));
+bindRange("gamma", "gammaVal", (v) => (+v).toFixed(2), (v) => ({ gamma: v }));
+$("curveDefaults").addEventListener("click", () => {
+  if (!S.state) return;
+  const k = S.state.constants;
+  post("/api/config", { floor_lo: k.CAL_DEF_FLOOR_LO, floor_hi: k.CAL_DEF_FLOOR_HI, gamma: k.CAL_DEF_GAMMA });
+});
+
+/* ---------------------------------------------------------------- raw deadzone finder */
+function linkRaw(r, n) {
+  $(r).addEventListener("input", () => { $(n).value = $(r).value; if (S.rawHolding) rawSend(5000); });
+  $(n).addEventListener("change", () => { $(r).value = Math.max(0, Math.min(65535, Math.round(+$(n).value))); $(n).value = $(r).value; if (S.rawHolding) rawSend(5000); });
+}
+linkRaw("rawLo", "rawLoN"); linkRaw("rawHi", "rawHiN");
+let rawTimer;
+function rawSend(ms) {
+  clearTimeout(rawTimer);
+  rawTimer = setTimeout(() => {
+    if (S.rawHolding) sendRaw(ms);
+  }, 50);
+}
+function sendRaw(ms) {
+  S.rawPending = (S.rawPending || 0) + 1;
+  const request = post("/api/raw", { active: 1, lo: +$("rawLo").value, hi: +$("rawHi").value, timeout_ms: ms });
+  request.then(() => S.rawPending--, () => { S.rawPending--; stopRawInput(); });
+  return request;
+}
+$("rawPulse").addEventListener("click", () => { stopRawInput(); sendRaw(400); });
+$("rawHold").addEventListener("click", () => {
+  if (S.rawHolding) { stopRawInput(); post("/api/raw", { active: 0 }); return; }
+  S.rawHolding = true; sendRaw(5000);
+});
+$("rawOff").addEventListener("click", () => { stopRawInput(); post("/api/raw", { active: 0 }); });
+function stopSweep() { if (S.sweep) { clearInterval(S.sweep.timer); S.sweep = null; } }
+function stopRawInput() { stopSweep(); clearTimeout(rawTimer); S.rawHolding = false; }
+function startSweep(motor) {
+  stopRawInput();
+  const r = motor === "lo" ? "rawLo" : "rawHi", other = motor === "lo" ? "rawHi" : "rawLo";
+  $(other).value = 0; $(other + "N").value = 0; $(r).value = 0; $(r + "N").value = 0;
+  S.rawHolding = true;
+  S.sweep = { motor, timer: setInterval(() => {
+    if (S.rawPending) return;
+    const v = Math.min(65535, +$(r).value + 512);
+    $(r).value = v; $(r + "N").value = v;
+    sendRaw(1000);
+    if (v >= 65535) stopSweep();
+  }, 150) };
+}
+$("rawSweepLo").addEventListener("click", () => startSweep("lo"));
+$("rawSweepHi").addEventListener("click", () => startSweep("hi"));
+$("rawSpin").addEventListener("click", () => {
+  const motor = S.sweep ? S.sweep.motor : (+$("rawLo").value >= +$("rawHi").value ? "lo" : "hi");
+  const v = +$(motor === "lo" ? "rawLo" : "rawHi").value;
+  S.rawMin[motor] = v; $(motor === "lo" ? "minLo" : "minHi").textContent = `${v} (${(v / 65535).toFixed(3)})`;
+  stopRawInput(); post("/api/raw", { active: 0 });
+  toast(`min spinning ${motor} = ${v} → floor ${(v / 65535).toFixed(3)}`);
+});
+$("applyLo").addEventListener("click", () => {
+  if (S.rawMin.lo == null) return toast("find the lo motor's minimum first (sweep + It spins!)", true);
+  post("/api/config", { floor_lo: S.rawMin.lo / 65535 });
+});
+$("applyHi").addEventListener("click", () => {
+  if (S.rawMin.hi == null) return toast("find the hi motor's minimum first (sweep + It spins!)", true);
+  post("/api/config", { floor_hi: S.rawMin.hi / 65535 });
+});
+
+/* ---------------------------------------------------------------- preset matrix */
+const PF = [
+  { k: "low", n: "low amp", t: "amp" }, { k: "high", n: "high amp", t: "amp" },
+  { k: "dur_lo_ms", n: "low ms", t: "num", max: 10000 }, { k: "dur_hi_ms", n: "high ms", t: "num", max: 10000 },
+  { k: "env_lo", n: "low env", t: "enum", e: "env" }, { k: "env_hi", n: "high env", t: "enum", e: "env" },
+  { k: "bus", n: "bus", t: "enum", e: "bus" }, { k: "tier", n: "tier", t: "enum", e: "tier" },
+  { k: "cooldown_ms", n: "cooldown ms", t: "num", max: 10000 }, { k: "pulse_period_ms", n: "pulse ms", t: "num", max: 5000 },
+  { k: "cat", n: "category", t: "num", max: 31 }, { k: "loop", n: "loop", t: "bool" },
+];
+const loopHandle = {}, loopBtn = {}, gainOf = {};
+async function loadPresets() {
+  const j = await api("GET", "/api/presets");
+  S.presets = j.cues; S.enums = j.enums;
+  renderPresets();
+}
+function renderPresets() {
+  const box = $("presets"); box.innerHTML = "";
+  for (const cue of S.presets) box.appendChild(presetCard(cue));
+}
+function presetCard(cue) {
+  const el = document.createElement("div");
+  el.className = "pc"; el.id = "pc" + cue.id;
+  el.innerHTML = `<header><b>${cue.name}</b><span class="badge">${esc(cue.cat_name)}</span><span class="badge mod" style="display:none">Modified</span>
+    <span class="spacer"></span><span class="faint" style="font-size:11px">${esc(cue.label)}</span></header>
+    <canvas></canvas><div class="pf"></div>
+    <div class="acts"><span class="dim">gain</span><input type="range" min="0" max="1" step="0.01" value="1" style="width:80px"><span class="val gv">1.00</span>
+    <button class="small fire">Fire</button><button class="small fireStock" title="Play the stock ALBW preset (A/B)">Fire stock</button>
+    <button class="small loopb">Toggle loop</button><button class="small reset">Reset cue</button></div>`;
+  const pf = el.querySelector(".pf");
+  for (const f of PF) {
+    const div = document.createElement("div"); div.className = "f"; div.dataset.k = f.k;
+    let inner = `<span class="n">${f.n}</span>`;
+    if (f.t === "amp") inner += `<input type="range" min="0" max="1" step="0.01"><input type="number" min="0" max="1" step="any">`;
+    else if (f.t === "num") inner += `<input type="number" min="0" max="${f.max}" step="${f.k === "cat" ? 1 : "any"}">`;
+    else if (f.t === "enum") inner += `<select>${S.enums[f.e].map((n, i) => `<option value="${i}">${n}</option>`).join("")}</select>`;
+    else inner += `<input type="checkbox">`;
+    div.innerHTML = inner; pf.appendChild(div);
+    const send = (v) => updateField(cue.id, f.k, v);
+    if (f.t === "amp") {
+      const [r, n] = div.querySelectorAll("input");
+      r.addEventListener("input", () => { n.value = r.value; });
+      r.addEventListener("change", () => send(+r.value));
+      n.addEventListener("change", () => { r.value = n.value; send(+n.value); });
+    } else if (f.t === "num") div.querySelector("input").addEventListener("change", (ev) => send(+ev.target.value));
+    else if (f.t === "enum") div.querySelector("select").addEventListener("change", (ev) => send(+ev.target.value));
+    else div.querySelector("input").addEventListener("change", (ev) => send(ev.target.checked ? 1 : 0));
+  }
+  const gain = el.querySelector(".acts input[type=range]");
+  gainOf[cue.id] ??= 1;
+  gain.value = gainOf[cue.id];
+  el.querySelector(".gv").textContent = gainOf[cue.id].toFixed(2);
+  gain.addEventListener("input", () => { gainOf[cue.id] = +gain.value; el.querySelector(".gv").textContent = (+gain.value).toFixed(2); });
+  el.querySelector(".fire").addEventListener("click", () => play(cue.id, 1));
+  el.querySelector(".fireStock").addEventListener("click", () => play(cue.id, 0));
+  loopBtn[cue.id] = el.querySelector(".loopb");
+  loopBtn[cue.id].addEventListener("click", () => toggleLoop(cue.id));
+  el.querySelector(".reset").addEventListener("click", () => resetPresets(cue.id));
+  fillCard(el, cue);
+  return el;
+}
+function fillCard(el, cue) {
+  const e = cue.edited, s = cue.stock;
+  let modified = false;
+  for (const div of el.querySelectorAll(".pf .f")) {
+    const k = div.dataset.k, v = e[k], diff = v !== s[k];
+    modified = modified || diff;
+    div.classList.toggle("diff", diff);
+    div.title = `stock: ${s[k]}`;
+    const inputs = div.querySelectorAll("input,select");
+    for (const inp of inputs) {
+      if (document.activeElement === inp) continue;
+      if (inp.type === "checkbox") inp.checked = !!v; else inp.value = v;
+    }
+  }
+  el.classList.toggle("modified", modified);
+  el.querySelector(".badge.mod").style.display = modified ? "" : "none";
+  el.querySelector("header .badge").textContent = e.cat_name;
+  drawEnvelope(el.querySelector("canvas"), e, s);
+}
+async function updateField(id, k, v) {
+  try {
+    const j = await post("/api/presets/update", { cue: id, [k]: v });
+    const cue = S.presets[id]; cue.edited = j.edited;
+    fillCard($("pc" + id), cue);
+  } catch (e) { await loadPresets().catch(() => {}); }
+}
+async function play(id, edited) {
+  stopRawInput();
+  try {
+    const j = await post("/api/play", { cue: id, use_edited: edited, gain: gainOf[id] });
+    if (!j.ok) toast(`${S.presets[id].name}: ${j.reason}`, true);
+  } catch (e) {}
+}
+async function toggleLoop(id) {
+  const button = loopBtn[id];
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const h = loopHandle[id];
+    if (h) {
+      const stopped = await post("/api/stop_handle", { handle: h });
+      loopHandle[id] = 0;
+      if (stopped.was_playing) return;
+    }
+    stopRawInput();
+    const j = await post("/api/play", { cue: id, use_edited: 1, gain: gainOf[id], force_loop: 1 });
+    if (j.ok) loopHandle[id] = j.handle; else toast(`${S.presets[id].name}: ${j.reason}`, true);
+  } catch (e) {
+    // The API reports errors in the toast.
+  } finally { button.disabled = false; }
+}
+function drawEnvelope(canvas, e, s) {
+  const { ctx, w, h } = fitCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  const len = (p) => Math.max(p.dur_lo_ms, p.dur_hi_ms);
+  const span = Math.max(100, e.loop ? 1000 : len(e) * 1.15, s.loop ? 1000 : len(s) * 1.15);
+  const X = (t) => 4 + (w - 8) * t / span, Y = (v) => h - 4 - (h - 14) * v;
+  ctx.font = "10px " + css("--mono"); ctx.fillStyle = css("--faint");
+  ctx.fillText(`${Math.round(span)} ms${e.loop ? " (loop window)" : ""}`, w - 92, 10);
+  const trace = (p, high, color, dash, alpha) => {
+    ctx.save(); ctx.strokeStyle = color; ctx.setLineDash(dash); ctx.globalAlpha = alpha; ctx.lineWidth = dash.length ? 1 : 1.8;
+    ctx.beginPath();
+    for (let i = 0; i <= 300; i++) { const t = span * i / 300, v = motorAt(p, high, t); i ? ctx.lineTo(X(t), Y(v)) : ctx.moveTo(X(t), Y(v)); }
+    ctx.stroke(); ctx.restore();
+  };
+  trace(s, 0, css("--lo"), [3, 3], 0.45); trace(s, 1, css("--hi"), [3, 3], 0.45);
+  trace(e, 0, css("--lo"), [], 1); trace(e, 1, css("--hi"), [], 1);
+}
+async function resetPresets(cue) {
+  try {
+    await post("/api/presets/reset", { cue });
+    await loadPresets();
+    toast(cue === "all" ? "all presets reset to stock" : "cue reset to stock");
+  } catch (error) { toast("reset: " + error.message, true); }
+}
+$("resetAll").addEventListener("click", () => resetPresets("all"));
+$("exportJson").addEventListener("click", () => {
+  if (!S.state || !S.presets) return toast("wait for presets and config", true);
+  const c = S.state.config, out = { format: "albw-rumble-cal/presets@1", floors: { floor_lo: c.floor_lo, floor_hi: c.floor_hi, gamma: c.gamma }, presets: {} };
+  for (const cue of S.presets) {
+    const p = {}; for (const f of PF) p[f.k] = cue.edited[f.k]; out.presets[cue.name] = p;
+  }
+  const blob = new Blob([JSON.stringify(out, null, 2) + "\n"], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "albw-rumble-presets.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$("importJson").addEventListener("click", () => $("importFile").click());
+$("importFile").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0]; ev.target.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 64 * 1024) throw new Error("preset file exceeds 64 KiB");
+    const j = JSON.parse(await file.text());
+    const object = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!S.enums || !object(j) || (j.format !== undefined && j.format !== "albw-rumble-cal/presets@1"))
+      throw new Error("unsupported preset format");
+    const presets = j.presets ?? j;
+    if (!object(presets)) throw new Error("expected a presets object");
+    const edits = [];
+    for (const [name, preset] of Object.entries(presets)) {
+      if (!S.enums.cue.includes(name) || !object(preset)) throw new Error("invalid preset " + name);
+      for (const [key, value] of Object.entries(preset)) {
+        const f = PF.find((field) => field.k === key);
+        const max = f?.t === "enum" ? S.enums[f.e].length - 1 : f?.max ?? 1;
+        const integer = f?.t === "bool" || f?.t === "enum" || key === "cat";
+        if (!f || !Number.isFinite(value) || value < 0 || value > max || (integer && !Number.isInteger(value)))
+          throw new Error("invalid " + name + "." + key);
+      }
+      edits.push({ cue: name, preset });
+    }
+    if (j.floors !== undefined) {
+      if (!object(j.floors)) throw new Error("expected a floors object");
+      for (const [key, value] of Object.entries(j.floors)) {
+        if (!Number.isFinite(value) || (key === "gamma" ? Math.fround(value) <= Math.fround(0.1) || Math.fround(value) >= 4
+          : !["floor_lo", "floor_hi"].includes(key) || value < 0 || value > 1))
+          throw new Error("invalid curve setting " + key);
+      }
+    }
+    if (!edits.length && !j.floors) throw new Error("no presets or curve settings");
+    await post("/api/presets/update", { batch: edits, floors: j.floors });
+    await loadPresets();
+    toast("imported " + edits.length + " preset(s)" + (j.floors ? " + floors" : ""));
+  } catch (e) { toast("import failed: " + e.message, true); }
+});
+
+/* C snippet matching native/platform/rumble.c's rmb_presets[] layout */
+function cSnippet() {
+  const E = S.enums, c = S.state.config;
+  const decimal = (v, minimumDigits) => {
+    const target = Math.fround(v);
+    for (let digits = minimumDigits; digits <= 9; digits++) {
+      const candidate = v.toFixed(digits);
+      if (Math.fround(Number(candidate)) === target) return candidate;
+    }
+    return Number(target.toPrecision(9)).toString();
+  };
+  const flit = (v, digits) => {
+    const n = decimal(v, digits);
+    return n + (/[.e]/i.test(n) ? "f" : ".0f");
+  };
+  const fnum = (v) => Number.isInteger(v) ? String(v) : flit(v, 1);
+  const amp = (v) => flit(v, 2);
+  const lines = ["static const RumblePreset rmb_presets[RUMBLE_CUE_COUNT] = {"];
+  for (const cue of S.presets) {
+    const p = cue.edited, head = `    [RUMBLE_CUE_${cue.name}] = {`, ind = " ".repeat(head.length);
+    const cat = p.cat < E.cat.length ? `RMB_CAT_${E.cat[p.cat]}` : String(p.cat);
+    const l4 = [`.cat = ${cat}`];
+    if (p.loop) l4.push(".loop = 1");
+    if (p.cooldown_ms) l4.push(`.cooldown_ms = ${fnum(p.cooldown_ms)}`);
+    if (p.pulse_period_ms) l4.push(`.pulse_period_ms = ${fnum(p.pulse_period_ms)}`);
+    lines.push(`${head}.low = ${amp(p.low)}, .high = ${amp(p.high)}, .dur_lo_ms = ${fnum(p.dur_lo_ms)}, .dur_hi_ms = ${fnum(p.dur_hi_ms)},`);
+    lines.push(`${ind}.env_lo = RUMBLE_ENV_${E.env[p.env_lo]}, .env_hi = RUMBLE_ENV_${E.env[p.env_hi]},`);
+    lines.push(`${ind}.bus = RUMBLE_BUS_${E.bus[p.bus]}, .tier = RUMBLE_TIER_${E.tier[p.tier]},`);
+    lines.push(`${ind}${l4.join(", ")}},`);
+  }
+  lines.push("};", "");
+  const lo = flit(c.floor_lo, 3), hi = flit(c.floor_hi, 3), gamma = flit(c.gamma, 2);
+  lines.push("/* Add this call inside your initialization function. */");
+  lines.push("rumble_set_floors(" + [lo, hi, gamma].join(", ") + ");");
+  lines.push("/* Or set rmb initializer defaults: .floor_lo = " + lo + ", .floor_hi = " + hi + ", .gamma = " + gamma + " */");
+  return lines.join("\n") + "\n";
+}
+$("copyC").addEventListener("click", () => { if (!S.state || !S.presets) return toast("wait for presets and config", true); $("cText").value = cSnippet(); $("cModal").classList.add("open"); });
+$("cClose").addEventListener("click", () => $("cModal").classList.remove("open"));
+$("cCopy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("cText").value); toast("C snippet copied"); }
+  catch (e) { $("cText").select(); if (document.execCommand("copy")) toast("C snippet copied"); else toast("Copy the selected snippet manually", true); }
+});
+
+/* ---------------------------------------------------------------- triggers */
+async function loadTriggers() {
+  const t = await api("GET", "/api/triggers");
+  S.triggers = t;
+  $("trigSrc").textContent = `${t.count} actions tracked in rumble_hooks.c · ${t.action_source}`;
+  const box = $("trigGroups"); box.innerHTML = "";
+  for (const g of GROUPS) {
+    const acts = t.actions.filter((a) => a.group === g);
+    if (!acts.length) continue;
+    const div = document.createElement("div"); div.className = "tg";
+    div.innerHTML = `<h4 style="color:${GROUP_COLOR[g]}">${g} <span class="faint">(${acts.length}${acts[0].cue ? " → " + acts[0].cue : ""})</span></h4>` +
+      acts.map((a) => `<div class="tr"><span class="mono">${a.hex}</span><span class="nm" title="${esc(a.ident)}">${esc(a.state)}</span>
+        <button class="small" data-act="${a.id}">Simulate</button>${a.note ? `<span class="note">${esc(a.note)}</span>` : ""}</div>`).join("");
+    box.appendChild(div);
+  }
+  $("scenarios").innerHTML = t.scenarios.map((s) => `<button class="small" data-sc="${s.id}" title="${esc(s.expect)}">${esc(s.label)}</button>`).join("");
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button"); if (!b) return;
+  if (b.dataset.act || b.dataset.sc || b.dataset.hp || b.dataset.ql) stopRawInput();
+  if (b.dataset.act) post("/api/hook/action", { action: +b.dataset.act, hold_ms: +$("holdMs").value });
+  else if (b.dataset.sc) post("/api/hook/action", { scenario: b.dataset.sc }).then((j) => toast("expect: " + j.expect), () => {});
+  else if (b.dataset.stoph) post("/api/stop_handle", { handle: +b.dataset.stoph });
+  else if (b.dataset.hp) {
+    const v = b.dataset.hp;
+    const body = v === "ko" ? { to_zero: 1 } : v === "refill" ? { hp: 80 } : v === "unknown" ? { unknown: 1 } : { delta: +v };
+    post("/api/hook/hp", body);
+  } else if (b.dataset.ql) {
+    const v = b.dataset.ql;
+    if (v === "off") post("/api/hook/quake", { mode: "poll", off: 1 });
+    else { $("qLvl").value = v; $("qLvlVal").textContent = (+v).toFixed(2); post("/api/hook/quake", { mode: "poll", level: +v }); }
+  }
+});
+$("holdMs").addEventListener("input", () => ($("holdVal").textContent = $("holdMs").value + " ms"));
+$("hookReset").addEventListener("click", () => post("/api/hook/reset"));
+$("qMag").addEventListener("input", () => ($("qMagVal").textContent = (+$("qMag").value).toFixed(2)));
+$("qDur").addEventListener("input", () => ($("qDurVal").textContent = $("qDur").value + " ms"));
+$("qLvl").addEventListener("input", () => ($("qLvlVal").textContent = (+$("qLvl").value).toFixed(2)));
+$("qPush").addEventListener("click", () => { stopRawInput(); post("/api/hook/quake", { mode: "push", magnitude: +$("qMag").value, duration_ms: +$("qDur").value }); });
+$("qHold").addEventListener("click", () => { stopRawInput(); post("/api/hook/quake", { mode: "poll", level: +$("qLvl").value }); });
+$("qPulse").addEventListener("click", () => { stopRawInput(); post("/api/hook/quake", { mode: "poll", level: +$("qLvl").value, hold_ms: 300 }); });
+
+/* ---------------------------------------------------------------- boot */
+window.addEventListener("resize", () => { if (S.presets) for (const c of S.presets) drawEnvelope($("pc" + c.id).querySelector("canvas"), c.edited, c.stock); });
+(async function boot() {
+  poll();
+  requestAnimationFrame(drawScope);
+  for (;;) {
+    try { await loadPresets(); await loadTriggers(); break; }
+    catch (e) { await new Promise((r) => setTimeout(r, 1000)); }
+  }
+})();
+</script>
+</body>
+</html>
