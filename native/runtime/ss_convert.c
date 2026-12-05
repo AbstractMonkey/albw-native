@@ -683,14 +683,17 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "plat_layout_event", "plat_composite",
                                                     /* Wave 2 non-blocking helpers (all verified count==1 in build/albw) */
                                                     "plat_rumble_frame", "plat_rumble_pause_set", "plat_rumble_focus_sync",
-                                                    "plat_ss_loaded", "tex_bytes_hash", "tex_aux", "texhash_backoff_unchanged",
+                                                    "plat_ss_loaded", "plat_poll", "prof_init", "prof_frame",
+                                                    "menu_gl_init", "plat_init", "update_ui_last_error",
+                                                    "tex_bytes_hash", "tex_aux", "texhash_backoff_unchanged",
                                                     "rng_add_span", "tex_write_overlaps", "tex_put_replacement", "tp_drain",
                                                     "render_debug_tex_count", "render_debug_tex_info",
                                                     "render_debug_tex_set_dirty", "render_mem_written", "texpack_active",
                                                     "texpack_load", "lookup_hashed", "texpack_async_enabled",
                                                     "texpack_request", "texpack_poll", "texpack_pending",
                                                     "texpack_async_pause", "rb_mode_init", "rb_drop", "rb_free_gl",
-                                                    "rb_cpu_reserve", "rb_fail_async", "rb_begin", "rb_px", "rb_end",
+                                                    "rb_cpu_reserve", "rb_fail_async", "rb_retire", "rb_invalidate_all",
+                                                    "rb_begin", "rb_px", "rb_end",
                                                     "rb_poll", "rb_cancel", "rb_shutdown_all", "skip_px", "sel_composite",
                                                     "plat_shutdown", "update_ui_init", "update_ui_set_enabled",
                                                     "update_ui_enabled", "update_ui_poll", "update_ui_available",
@@ -702,6 +705,7 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "rumble_get_master", "rumble_master_locked", "rumble_set_sustain",
                                                     "rumble_get_sustain", "rumble_set_floors", "rmb_atexit", "rumble_init",
                                                     "rumble_hard_stop", "rumble_set_gamepad", "rumble_set_paused",
+                                                    "rumble_is_active_target",
                                                     "rumble_play", "rumble_play_cue", "rumble_stop", "rumble_is_playing",
                                                     "rumble_tick", "rumble_debug", "rumble_hooks_action_hit_kind",
                                                     "rumble_hooks_action_is_death", "rumble_hooks_reset",
@@ -721,9 +725,14 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
          * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
          * func_0064E9F4+0xF after a rebuild changed that function) */
         if (off >= 5 && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
+        uint32_t fpt = frame_point_tail(c, s, oc, osz, v);
+        if (fpt) {
+            c->code++;
+            logw(c, at, v, fpt, "ret-callsite", s->name, off);
+            return fpt;
+        }
         if (n->size != osz || !same_code(c, oc, (const uint8_t *)(uintptr_t)n->addr, osz)) {
             uint32_t na = callsite_map(c, s, n, oc, osz, v);
-            if (!na) na = frame_point_tail(c, s, oc, osz, v);
             if (na) {
                 c->code++;
                 logw(c, at, v, na, "ret-callsite", s->name, off);

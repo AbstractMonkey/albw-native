@@ -1,6 +1,7 @@
 /* Replacement textures (see texpack.h). Nothing here lists a directory: the file name is built from what the
  * game uploads (size, format, hash), so it only needs fopen and works with the Windows loader's libc shims. */
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,13 +46,14 @@ static int try_dir(const char *base, const char *sub) {
     snprintf(g_dir[g_ndir++], sizeof g_dir[0], "%s%s%s", base, sub[0] ? "/" : "", sub);
     return 1;
 }
-static char *slurp(const char *path, size_t *n) {
+static char *slurp(const char *path, size_t *n, size_t max_bytes) {
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    char *b = sz > 0 ? (char *)malloc((size_t)sz) : NULL;
+    if (sz <= 0 || (uint64_t)sz > (uint64_t)max_bytes) { fclose(f); return NULL; }
+    char *b = (char *)malloc((size_t)sz);
     if (b && fread(b, 1, (size_t)sz, f) != (size_t)sz) { free(b); b = NULL; }
     fclose(f);
     if (b) *n = (size_t)sz;
@@ -100,7 +102,7 @@ static void init(void) {
         char pj[1700];
         size_t n = 0;
         snprintf(pj, sizeof pj, "%s/pack.json", g_dir[i]);
-        char *js = slurp(pj, &n);
+        char *js = slurp(pj, &n, 1u << 20);
         if (js) {
             char *z = (char *)realloc(js, n + 1);
             if (z) { js = z; js[n] = 0; }
@@ -158,7 +160,7 @@ static uint8_t *lookup_hashed(int fmt, int w, int h, uint64_t hash, size_t rawsi
     char *png = NULL;
     for (int i = 0; i < g_ndir && !png; i++) {
         snprintf(path, sizeof path, "%s/tex1_%dx%d_%016llX_%d_mip0.png", g_dir[i], w, h, (unsigned long long)hash, fmt);
-        png = slurp(path, &n);
+        png = slurp(path, &n, 64u << 20);
     }
     double t2 = g_log ? now_ms() : 0;
     if (g_log) fprintf(stderr, "texpack: %dx%d fmt %d hash %016llX %s\n", w, h, fmt, (unsigned long long)hash, png ? "FOUND" : "none");
@@ -167,6 +169,16 @@ static uint8_t *lookup_hashed(int fmt, int w, int h, uint64_t hash, size_t rawsi
     if (!png) { st_miss++; seen_put(hash, 2); pthread_mutex_unlock(&g_seen_mx); return NULL; }
     st_bytes_png += (long)n;
     pthread_mutex_unlock(&g_seen_mx);
+    int iw = 0, ih = 0, icomp = 0;
+    if (n > (size_t)INT_MAX || !stbi_info_from_memory((const stbi_uc *)png, (int)n, &iw, &ih, &icomp) ||
+        iw <= 0 || ih <= 0 || iw > 8192 || ih > 8192 || (uint64_t)iw * (uint64_t)ih > 67108864ull) {
+        fprintf(stderr, "texpack: rejecting %s (%dx%d, %zu bytes)\n", path, iw, ih, n);
+        free(png);
+        pthread_mutex_lock(&g_seen_mx);
+        seen_put(hash, 2);
+        pthread_mutex_unlock(&g_seen_mx);
+        return NULL;
+    }
     int cw = 0, ch = 0, comp = 0;
     uint8_t *px = stbi_load_from_memory((const uint8_t *)png, (int)n, &cw, &ch, &comp, 4);
     const char *why = px ? NULL : stbi_failure_reason();
@@ -262,7 +274,7 @@ static size_t g_jbytes;
 static TpRes *g_rh, *g_rt;
 static int g_rn;
 static size_t g_rbytes;
-static int g_busy, g_stop, g_paused, g_started, g_exited, g_shut, g_atexit;
+static int g_busy, g_rwait, g_stop, g_paused, g_started, g_exited, g_shut, g_atexit;
 static int g_async = -1;   /* ALBW_NO_ASYNC_TEXPACK unset (decided once) */
 static pthread_t g_thr;
 
@@ -303,6 +315,21 @@ static void *tp_worker(void *arg) {
         free(j);
 
         pthread_mutex_lock(&g_qm);
+        if (res) {
+            if (res->bytes > RES_BYTES) {
+                static int warned;
+                if (!warned++) fprintf(stderr, "texpack: result too large (%zu > %zu bytes); dropping\n", res->bytes, RES_BYTES);
+                free(res->r.rgba);
+                free(res);
+                res = NULL;
+            } else if (!g_stop && (g_rn >= RES_CAP || res->bytes > RES_BYTES - g_rbytes)) {
+                g_rwait = 1;
+                g_busy = 0;
+                pthread_cond_broadcast(&g_idle_cv);
+                while (!g_stop && (g_rn >= RES_CAP || res->bytes > RES_BYTES - g_rbytes)) pthread_cond_wait(&g_wcv, &g_qm);
+                g_rwait = 0;
+            }
+        }
         g_busy = 0;
         if (res) {
             if (g_stop) { free(res->r.rgba); free(res); }
@@ -341,7 +368,7 @@ int texpack_request(int fmt, int w, int h, const void *raw, size_t rawsize, uint
     j->tag = tag; j->seq = seq;
     j->n = rawsize;
     pthread_mutex_lock(&g_qm);
-    if (g_shut || g_jn >= JOB_CAP || g_jbytes + rawsize > JOB_BYTES) {
+    if (g_shut || g_jn >= JOB_CAP || rawsize > JOB_BYTES - g_jbytes) {
         pthread_mutex_unlock(&g_qm);
         free(j);
         return TEXPACK_SYNC;
@@ -372,12 +399,11 @@ int texpack_poll(TexpackResult *out) {
     pthread_mutex_lock(&g_qm);
     TpRes *res = g_rh;
     if (res) {
-        int was_full = res_full();
         g_rh = res->next;
         if (!g_rh) g_rt = NULL;
         g_rn--;
         g_rbytes -= res->bytes;
-        if (was_full && !res_full()) pthread_cond_signal(&g_wcv);
+        pthread_cond_signal(&g_wcv);
     }
     pthread_mutex_unlock(&g_qm);
     if (!res) return 0;
@@ -396,7 +422,7 @@ int texpack_pending(void) {
 void texpack_quiesce(void) {
     pthread_mutex_lock(&g_qm);
     /* until the worker is idle and can run nothing more (held, out of result room, or nothing queued) */
-    while (g_started && !g_exited && (g_busy || (g_jh && !g_paused && !res_full()))) pthread_cond_wait(&g_idle_cv, &g_qm);
+    while (g_started && !g_exited && !g_rwait && (g_busy || (g_jh && !g_paused && !res_full()))) pthread_cond_wait(&g_idle_cv, &g_qm);
     pthread_mutex_unlock(&g_qm);
 }
 
@@ -433,4 +459,5 @@ static void tp_stop(int bounded) {
 }
 
 void texpack_shutdown(void) { tp_stop(0); }
+void texpack_shutdown_bounded(void) { tp_stop(1); }
 static void tp_atexit(void) { tp_stop(1); }

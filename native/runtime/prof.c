@@ -81,7 +81,7 @@ static void prof_dump(void) {
     uint32_t total = g_total, out = g_outside;
     fprintf(f, "# samples %u in_text %u outside %u frames %ld hz %ld platform linux\n", total, total - out, out, g_frames, g_hz);
     size_t n = (g_hi - g_lo) >> 4;
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i <= n; i++)
         if (g_hist[i]) fprintf(f, "%lx %u\n", (unsigned long)(g_lo + (i << 4)), g_hist[i]);
     /* outside samples (up to the last OUT_RING): "@ <library> <symbol> <count>" */
     struct { const char *lib, *sym; uintptr_t off; uint32_t n; } agg[512];

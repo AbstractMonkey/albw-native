@@ -91,7 +91,20 @@ static GLuint g_sel_tex;
 static int g_sel_fresh;                    /* the page was recognised since the bottom screen came up (sel_composite) */
 static uint32_t g_sel_cell_tag;            /* the Items cell whose bracket corner was last read (SEL_CELL_TAG), 0 = none */
 static int g_sel_cell_lit;                 /* ... and the game's bracket was drawn there */
+static int g_sel_bell, g_sel_wood_frames;
 #define SEL_CELL_TAG(page, idx) (0x80000000u | (uint32_t)(page) << 16 | (uint32_t)(idx))
+
+static void sel_ss_loaded(void) {
+    g_sel_fresh = 0;
+    g_sel_on = 0;
+    g_sel_warp = g_sel_warp_ok = 0;
+    g_sel_close_in = 0;
+    g_sel_touch = g_sel_autotap = g_sel_arrive = 0;
+    g_sel_cell_tag = 0;
+    g_sel_cell_lit = 0;
+    g_sel_bell = 0;
+    g_sel_wood_frames = 0;
+}
 
 static int sel_active(void) { return g_layout_cfg.single_screen && g_layout_cfg.show_bottom && !g_ss_front; }
 
@@ -124,7 +137,7 @@ static int sel_step(int page, int cur, int dx, int dy) {
 
 /* plat_poll: D-pad / circle-pad flicks move, A taps (both taken from the game while active) */
 static void sel_input(PlatInput *pin) {
-    if (!sel_active()) {
+    if (!sel_active() || !g_sel_fresh) {
         g_sel_on = 0;
         g_sel_touch = 0;
         g_sel_prev = pin->held;
@@ -200,7 +213,7 @@ static int sel_is_items_rim(const uint8_t *p) { return p[0] > 150 && p[0] < 210 
 /* plat_composite (the screens were just drawn into the window): recognise the page from the bottom
  * screen's target, draw the selector over the bottom screen's place in the window.
  * Not in render_scanout / plat_end_frame: save states resume inside those (their code must stay). */
-static __attribute__((noinline)) void sel_composite(const Layout *l) {
+static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint restore_fbo) {
     Readback *rb = &g_rb[RB_SEL];
     if (!sel_active() || !l->visible[SCREEN_BOTTOM]) { rb_cancel(rb); g_sel_fresh = 0; return; }
     const Target *bt = &screens[SCREEN_BOTTOM];
@@ -237,7 +250,7 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
             /* the game's bracket marks the selected Items cell (only cells holding an item): its bottom-right
                corner is light just outside the cell (x + 27, y + 19) */
             if (ct) rb_px(rb, cell_off, (ct->x + 27) * w / 320, h - 1 - (ct->y + 19) * h / 240, 1, 1);
-            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
+            glBindFramebuffer(GL_FRAMEBUFFER, restore_fbo);
             rb_end(rb);
         }
         uint32_t rtag = 0;
@@ -264,17 +277,16 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
                only when the wood of a Gear tab stays in its place for half a second; anything else (the buttons
                fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves the map
                with the layout it had */
-            static int bell, wood_frames;
-            if (world_map && c[0] > 230 && c[1] > 190 && c[2] < 60) bell = 1, wood_frames = 0;
-            else if (!world_map || !(c[0] > 150 && c[2] > 25)) wood_frames = 0;
-            else if (++wood_frames >= 30) bell = 0;
+            if (world_map && c[0] > 230 && c[1] > 190 && c[2] < 60) g_sel_bell = 1, g_sel_wood_frames = 0;
+            else if (!world_map || !(c[0] > 150 && c[2] > 25)) g_sel_wood_frames = 0;
+            else if (++g_sel_wood_frames >= 30) g_sel_bell = 0;
             int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                      : rim >= 2 ? SEL_PAGE_ITEMS
                      : (d[2] > 140 && d[2] > d[0] + 10) ? SEL_PAGE_DUNGEON          /* blue-grey dungeon frame */
                      : !world_map && d[0] > 70 && d[0] < 170 && d[1] > 45 && d[1] < 125 && d[2] < 60 &&
                        mi[0] > 190 && mi[1] > 100 && mi[1] < 185 && mi[2] < 50 ? SEL_PAGE_MAIAMAI   /* dimmed map scroll (about 108, 82, 29), icon lit */
                      : !world_map ? SEL_PAGE_OTHER                                    /* no orange map scroll: warp menu */
-                     : bell ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP;
+                     : g_sel_bell ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP;
             {   /* warp map: dark wood top left (about 72, 47, 19) and left of the scroll, the scroll's orange at x 40 */
                 int dark = d[0] > 50 && d[0] < 100 && d[1] > 30 && d[1] < 65 && d[2] < 35 && ws[1][0] < 100 && ws[1][2] < 35;
                 int warp = page == SEL_PAGE_OTHER && dark && ws[0][0] > 200 && ws[0][1] > 140 && ws[0][1] < 210 && ws[0][2] < 100;
@@ -297,6 +309,19 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
                 g_sel_x = t->x;
                 g_sel_y = t->y;
                 g_sel_arrive = page == SEL_PAGE_ITEMS ? 20 : 0;
+            }
+            if (rb->sync && page != SEL_PAGE_OTHER) {
+                int ci = g_sel_idx < SEL_PAGES[page].n ? g_sel_idx : 0;
+                const SelTarget *nt = &SEL_PAGES[page].t[ci];
+                uint32_t want_tag = SEL_CELL_TAG(page, ci);
+                if (nt->native && g_sel_cell_tag != want_tag) {
+                    uint8_t cpx[4] = {0};
+                    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+                    glReadPixels((nt->x + 27) * w / 320, h - 1 - (nt->y + 19) * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, cpx);
+                    glBindFramebuffer(GL_FRAMEBUFFER, restore_fbo);
+                    g_sel_cell_tag = want_tag;
+                    g_sel_cell_lit = cpx[0] > 210 && cpx[2] > 155;
+                }
             }
         }
     }

@@ -15,6 +15,7 @@
 typedef struct { SDL_Gamepad *pad; uint16_t lo, hi; uint32_t dur; double t; } Call;
 static Call g_calls[4096];
 static int g_ncalls;
+static int g_fail_zero_once;
 static bool g_has_rumble = true;
 static SDL_JoystickConnectionState g_conn = SDL_JOYSTICK_CONNECTION_WIRED;
 static SDL_GamepadType g_type = SDL_GAMEPAD_TYPE_XBOXONE;
@@ -25,6 +26,7 @@ static char g_pad_a, g_pad_b;
 bool SDL_RumbleGamepad(SDL_Gamepad *g, Uint16 lo, Uint16 hi, Uint32 dur) {
     if (g_ncalls < (int)(sizeof g_calls / sizeof *g_calls)) g_calls[g_ncalls] = (Call){g, lo, hi, dur, rmb.now_ms};
     g_ncalls++;
+    if (g_fail_zero_once && lo == 0 && hi == 0) { g_fail_zero_once = 0; return false; }
     return true;
 }
 SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *g) { return g ? 7u : 0u; }
@@ -49,6 +51,12 @@ static void guest_init(void) {
     if (g_guest == MAP_FAILED) { perror("mmap"); exit(2); }
 }
 static uint32_t gaddr(size_t off) { return (uint32_t)(uintptr_t)(g_guest + off); }
+int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed) {
+    if (i != 0 || !g_guest) return -1;
+    *base = g_guest;
+    *committed = 4096u;
+    return 0;
+}
 #endif
 
 /* ------------------------------------------------------------------ harness */
@@ -63,6 +71,7 @@ static void reset_all(void) {
     rmh = g_rmh0;
     rmh.disabled = 0;
     g_ncalls = 0;
+    g_fail_zero_once = 0;
     g_has_rumble = true;
     g_conn = SDL_JOYSTICK_CONNECTION_WIRED;
     g_type = SDL_GAMEPAD_TYPE_XBOXONE;
@@ -295,8 +304,8 @@ static void test_connection_fallback(void) {
 }
 
 static void test_onset_floor_and_zeroing(void) {
+    /* wired: onset goes out at the 8 ms floor (before the 16 ms steady rate) */
     reset_all();
-    g_conn = SDL_JOYSTICK_CONNECTION_WIRELESS;          /* 30 ms steady rate */
     rumble_set_gamepad(PAD_A);
     RumblePreset p = P(0.0f, 0.8f, 20, RUMBLE_ENV_SQUARE, RUMBLE_BUS_TRANSIENT, RUMBLE_TIER_NORMAL);
     rumble_play(&p, 1.0f);
@@ -304,14 +313,28 @@ static void test_onset_floor_and_zeroing(void) {
     rumble_tick(4.0f);
     int c = g_ncalls;
     CHECK(g_calls[c - 1].hi == rumble_motor_curve(0.8f, 0.12f, 1.15f));
-    ticks(4, 4.0f);                                    /* cue over (20 ms): zero at once, < 30 ms */
+    ticks(4, 4.0f);                                    /* cue over (20 ms): zero at once */
     CHECK(g_ncalls == c + 1 && g_calls[c].lo == 0 && g_calls[c].hi == 0 && g_calls[c].dur == 0);
     c = g_ncalls;
     rumble_play(&p, 1.0f);                             /* restart 4 ms after the zero */
     rumble_tick(4.0f);
-    CHECK(g_ncalls == c);                              /* onset waits for the 8 ms floor */
+    CHECK(g_ncalls == c);                              /* wired onset waits for the 8 ms floor */
     rumble_tick(4.0f);
-    CHECK(g_ncalls == c + 1 && g_calls[c].hi != 0);    /* 8 ms: out, well before 30 ms */
+    CHECK(g_ncalls == c + 1 && g_calls[c].hi != 0);    /* 8 ms: out, before 16 ms */
+
+    /* wireless (Bluetooth): onset respects the 30 ms steady rate too; zeroing stays immediate */
+    reset_all();
+    g_conn = SDL_JOYSTICK_CONNECTION_WIRELESS;
+    rumble_set_gamepad(PAD_A);
+    RumblePreset pw = P(0.0f, 0.8f, 45, RUMBLE_ENV_SQUARE, RUMBLE_BUS_TRANSIENT, RUMBLE_TIER_NORMAL);
+    rumble_play(&pw, 1.0f);
+    ticks(6, 4.0f);                                    /* 24 ms: still held back by Bluetooth 30 ms rate */
+    CHECK(g_ncalls == 1);                              /* attach zero only */
+    rumble_tick(6.0f);                                 /* 30 ms: onset allowed */
+    c = g_ncalls;
+    CHECK(c == 2 && g_calls[c - 1].hi == rumble_motor_curve(0.8f, 0.12f, 1.15f));
+    ticks(5, 4.0f);                                    /* cue over (+20 ms): zero at once (< 30 ms) */
+    CHECK(g_ncalls == c + 1 && g_calls[c].lo == 0 && g_calls[c].hi == 0 && g_calls[c].dur == 0);
     c = g_ncalls;
     rumble_hard_stop(true);                            /* bypass: immediately, no throttle */
     CHECK(g_ncalls == c + 1 && g_calls[c].lo == 0 && g_calls[c].hi == 0 && g_calls[c].dur == 0);
@@ -398,9 +421,17 @@ static void test_hitch(void) {
     rumble_tick(100.0f);                               /* slow frame: clamped to a 50 ms step */
     CHECK(rumble_is_playing(ht));
     NEAR(rmb.v[1].t_ms, 50.0f, 1e-4);
-    rumble_tick(300.0f);                               /* hitch: transients dropped */
+    rumble_tick(300.0f);                               /* hitch: pre-existing transients dropped */
     CHECK(!rumble_is_playing(ht) && rumble_is_playing(hs));
     CHECK(dbg().mix_hi == 0.0f);
+    /* fresh transient started on the current frame (t_ms == 0) survives a hitch while an old one is dropped */
+    uint32_t ht_old = rumble_play(&t, 0.6f);
+    rumble_tick(10.0f);
+    uint32_t ht_new = rumble_play(&t, 0.8f);
+    rumble_tick(300.0f);
+    CHECK(!rumble_is_playing(ht_old) && rumble_is_playing(ht_new));
+    CHECK(dbg().mix_hi > 0.0f);
+    rumble_stop(ht_new);
     rumble_tick(NAN);                                  /* garbage dt is harmless */
     rumble_tick(-5.0f);
     CHECK(rumble_is_playing(hs));
@@ -548,9 +579,10 @@ static void test_hooks_reset(void) {
     feed(S(WAIT, 4), 10);
     CHECK(stats().hits_light == 0 && stats().hits_heavy == 0 && stats().deaths == 0);
     CHECK(dbg().active_voices == 0);
-    /* state flicker inside the grace window after a reset: still only a re-baseline */
+    /* state flicker inside the grace window after a reset: still only a re-baseline, even with large dt */
     rumble_hooks_reset();
     feed(S(WAIT, 24), 3);
+    rumble_hooks_observe(&(RumbleHooksSample){1, DMG_NORMAL_F, 24, -1.0f}, 500.0f);   /* clamped to 50 ms */
     feed(S(DMG_NORMAL_F, 8), 3);
     feed(S(DIE_BEFORE, 0), 3);
     CHECK(stats().hits_light == 0 && stats().hits_heavy == 0 && stats().deaths == 0);
@@ -661,8 +693,49 @@ static void test_hooks_read_game(void) {
     memcpy(g_guest + 0x200 + 0x42, &id, 2);
     rumble_hooks_tick(16.0f);
     CHECK(stats().deaths == 0);
+    rmh.disabled = 0;
+
+    /* out-of-bounds / boundary-straddling guest pointers are rejected by albw_mem_ss_region */
+    data_0070FB60 = 0x12345678u;
+    CHECK(rumble_hooks_read_game(&s) == 0);
+    data_0070FB60 = gaddr(4096 - 4);
+    CHECK(rumble_hooks_read_game(&s) == 0);
+    data_0070FB60 = root;
+    act = gaddr(4096 - 10);
+    memcpy(g_guest + 0x100 + 0x14, &act, 4);
+    CHECK(rumble_hooks_read_game(&s) == 0);
     data_0070FB60 = 0;
 #endif
+}
+
+static void test_active_target_and_stop_retry(void) {
+    reset_all();
+    CHECK(!rumble_is_active_target());
+    g_has_rumble = false;
+    rumble_set_gamepad(PAD_A);
+    CHECK(!rumble_is_active_target());
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    CHECK(rumble_is_active_target());
+    rumble_set_paused(true);
+    CHECK(!rumble_is_active_target());
+    rumble_set_paused(false);
+    CHECK(rumble_is_active_target());
+    rumble_set_master(0.0f);
+    CHECK(!rumble_is_active_target());
+    rumble_set_master(1.0f);
+    CHECK(rumble_is_active_target());
+
+    RumblePreset s = LOOP(0.6f, 0.0f, RUMBLE_BUS_SUSTAIN, RUMBLE_TIER_SUSTAIN);
+    rumble_play(&s, 1.0f);
+    rumble_tick(10.0f);
+    g_fail_zero_once = 1;
+    int c = g_ncalls;
+    rumble_hard_stop(true);
+    CHECK(g_ncalls == c + 1 && rmb.stop_pending == 1);
+    rumble_tick(16.0f);                                /* retries zeroing until SDL_RumbleGamepad succeeds */
+    CHECK(g_ncalls == c + 2 && g_calls[c + 1].lo == 0 && g_calls[c + 1].hi == 0 && g_calls[c + 1].dur == 0);
+    CHECK(rmb.stop_pending == 0);
 }
 
 static void test_env_lock(void) {
@@ -689,6 +762,7 @@ int main(void) {
         {"hooks_damage", test_hooks_damage}, {"hooks_hp", test_hooks_hp}, {"hooks_death", test_hooks_death},
         {"hooks_reset", test_hooks_reset}, {"hooks_quake", test_hooks_quake},
         {"hooks_read_game", test_hooks_read_game}, {"env_lock", test_env_lock},
+        {"active_target_stop_retry", test_active_target_and_stop_retry},
     };
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
         int f0 = g_fail;

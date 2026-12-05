@@ -10,9 +10,27 @@
 
 /* PlayerData instance pointer (native/GLOBALS.md); a 32-bit guest pointer word in every build */
 extern uint32_t data_0070FB60 __attribute__((weak));
+extern int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed) __attribute__((weak));
 /* optional probes: nothing in the tree defines them yet (see rumble_hooks.h) */
 int albw_rumble_player_hp(void) __attribute__((weak));
 float albw_camera_quake_level(void) __attribute__((weak));
+
+static const uint8_t *rmh_guest_ptr(uint32_t va, size_t need) {
+    if (!va) return NULL;
+    if (albw_mem_ss_region) {
+        for (int r = 0; r < 2; r++) {
+            uint8_t *base = NULL;
+            uint32_t committed = 0;
+            if (albw_mem_ss_region(r, &base, &committed) != 0 || !base || committed == 0) continue;
+            uint64_t rva = (uint64_t)(uintptr_t)base;
+            if ((uint64_t)va >= rva && (uint64_t)va - rva <= (uint64_t)committed &&
+                (uint64_t)need <= (uint64_t)committed - ((uint64_t)va - rva))
+                return base + ((uint64_t)va - rva);
+        }
+        return NULL;
+    }
+    return (uint64_t)va <= UINTPTR_MAX - need ? (const uint8_t *)(uintptr_t)va : NULL;
+}
 
 #define RMH_ACTION_COUNT 178            /* rows of data_007111A8 */
 #define RMH_ACT_OFS 0x14                /* PlayerData +0x14: the action object */
@@ -177,6 +195,7 @@ static void rmh_quake_level(float q, float dt) {
 
 void rumble_hooks_observe(const RumbleHooksSample *s, float dt) {
     if (!(dt > 0.0f)) dt = 0.0f;
+    if (dt > 50.0f) dt = 50.0f;
     rmh.now_ms += dt;
     if (rmh.tremor_left_ms > 0.0f) {
         rmh.tremor_left_ms -= dt;
@@ -226,9 +245,13 @@ int rumble_hooks_read_game(RumbleHooksSample *o) {
     o->hp = -1;
     o->quake = -1.0f;
     if (&data_0070FB60 != NULL && data_0070FB60) {
-        uint32_t act = *(const uint32_t *)(uintptr_t)(data_0070FB60 + RMH_ACT_OFS);
-        if (act) {
-            int id = *(const int16_t *)(uintptr_t)(act + RMH_ACT_ID_OFS);
+        const uint8_t *rp = rmh_guest_ptr(data_0070FB60, RMH_ACT_OFS + 4u);
+        uint32_t act = 0;
+        if (rp) memcpy(&act, rp + RMH_ACT_OFS, 4);
+        const uint8_t *ap = rmh_guest_ptr(act, RMH_ACT_ID_OFS + 2u);
+        if (ap) {
+            int16_t id = 0;
+            memcpy(&id, ap + RMH_ACT_ID_OFS, 2);
             if (id >= 0 && id < RMH_ACTION_COUNT) o->valid = 1, o->action = id;
         }
     }

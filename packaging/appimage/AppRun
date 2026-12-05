@@ -161,7 +161,7 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
     local api=https://api.github.com/repos/spacestate1/albw-native/releases/latest
     local rel_re='^https://github\.com/spacestate1/albw-native/releases/[A-Za-z0-9._~/%?=&+#:-]*$'
     local ver_re='^[vV]?(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z.-]+)?$'
-    local last="" etag="" lver="" url="" cver="" line k v now status hdr body tag rurl sz new_etag=""
+    local last="" etag="" lver="" url="" cver="" line k v now status hdr body tag rurl sz new_etag="" rc=0
     if [[ -f $cache && $(wc -c < "$cache") -le 4096 ]]; then   # same checks as update_ui.h albw_upd_cache_line
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%$'\r'}
@@ -170,7 +170,7 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
             k=${line%%=*} v=${line#*=}
             [[ $v =~ ^[[:print:]]*$ ]] || continue
             case $k in
-                last_check_epoch) [[ $v =~ ^[0-9]{1,12}$ ]] && last=$v ;;
+                last_check_epoch) [[ $v =~ ^(0|[1-9][0-9]{0,11})$ ]] && last=$v ;;
                 etag) (( ${#v} < 200 )) && etag=$v ;;
                 latest_ver) [[ ${#v} -lt 64 && $v =~ $ver_re ]] && lver=$v ;;
                 release_url) [[ ${#v} -lt 300 && $v =~ $rel_re && $v != *..* ]] && url=$v ;;
@@ -179,27 +179,31 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
         done < "$cache"
     fi
     now=$(date +%s) || return
-    if [[ -n $last && $cver == "$ver" ]] && (( now - last < 86400 && last - now <= 86400 )); then return; fi
+    [[ $now =~ ^[0-9]+$ ]] || return
+    now=$((10#$now))
+    if [[ -n $last && $cver == "$ver" ]] && (( now - 10#$last < 86400 && 10#$last - now <= 86400 )); then return; fi
     hdr=$(mktemp) || return
     body=$(mktemp) || { rm -f "$hdr"; return; }
-    trap 'rm -f "$hdr" "$body"' EXIT
+    trap "rm -f $(printf '%q %q' "$hdr" "$body")" EXIT
     local inm=()
     [[ -n $etag && $cver == "$ver" ]] && inm=(-H "If-None-Match: $etag")
     if command -v curl >/dev/null; then
-        status=$(curl -sS -L --proto =https --proto-redir =https --max-redirs 3 --connect-timeout 3 --max-time 5 \
+        status=$(curl -sS --proto =https --max-redirs 0 --connect-timeout 3 --max-time 5 \
                  --max-filesize 524288 -A "albw-native/${ver:-unknown}" -H 'Accept: application/vnd.github+json' \
-                 -H 'X-GitHub-Api-Version: 2022-11-28' "${inm[@]}" -D "$hdr" -o "$body" -w '%{http_code}' "$api" 2>/dev/null)
+                 -H 'X-GitHub-Api-Version: 2022-11-28' "${inm[@]}" -D "$hdr" -o "$body" -w '%{http_code}' "$api" 2>/dev/null) || return
         [[ $status =~ ^[1-5][0-9][0-9]$ ]] || return   # no answer: try again next start
         new_etag=$(grep -i '^etag:' "$hdr" | tail -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     elif command -v wget >/dev/null; then
         local to=()
         command -v timeout >/dev/null && to=(timeout 6)
         [[ ${#inm[@]} -gt 0 ]] && inm=(--header="If-None-Match: $etag")
-        "${to[@]}" wget -q -S -T 3 -t 1 --max-redirect=3 --https-only -U "albw-native/${ver:-unknown}" \
+        "${to[@]}" wget -q -S -T 3 -t 1 --max-redirect=0 --https-only -U "albw-native/${ver:-unknown}" \
             --header='Accept: application/vnd.github+json' --header='X-GitHub-Api-Version: 2022-11-28' "${inm[@]}" \
-            -O "$body" "$api" 2> "$hdr"
+            -O - "$api" 2> "$hdr" | head -c 524289 > "$body"
+        rc=${PIPESTATUS[0]}
         status=$(grep -E '^[[:space:]]*HTTP/[0-9.]+ [0-9]{3}' "$hdr" | tail -n 1 | sed -E 's/^[[:space:]]*HTTP\/[0-9.]+ ([0-9]{3}).*/\1/')
         [[ $status =~ ^[1-5][0-9][0-9]$ ]] || return
+        (( rc == 0 || (rc == 8 && status != 200) )) || return
         new_etag=$(grep -i '^[[:space:]]*etag:' "$hdr" | tail -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     else
         return
@@ -209,7 +213,9 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
     if [[ $status == 200 ]]; then   # same rules as update_ui.h albw_upd_apply_response
         sz=$(wc -c < "$body")
         tag="" rurl=""
-        if (( sz <= 524288 )); then
+        local jtail=""
+        jtail=$(tr -d ' \t\r\n' < "$body" | tail -c 1)
+        if (( sz <= 524288 )) && [[ $jtail == "}" ]]; then
             # only the release object has tag_name / prerelease / draft; html_url: the first one under .../releases/
             tag=$(tr -d '\r\n' < "$body" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"\\]*"' | head -n 1 | sed 's/.*:[[:space:]]*"//;s/"$//')
             rurl=$(tr -d '\r\n' < "$body" | grep -o '"html_url"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed 's/.*:[[:space:]]*"//;s/"$//' \
@@ -224,6 +230,7 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
         fi
     fi   # 304 and error answers (403 rate limit, 404, 5xx) keep the ETag and the release fields
     mkdir -p "$dir" || return
+    local stmp="$cache.tmp.${BASHPID:-$$}.$RANDOM"
     {
         printf '# albw-native update check (written by the launcher, read by the game)\n'
         printf 'last_check_epoch=%s\n' "$last"
@@ -231,7 +238,7 @@ upd_check() {   # $1 = config folder, $2 = running version; runs in the backgrou
         [[ -n $lver ]] && printf 'latest_ver=%s\n' "$lver"
         [[ -n $url ]] && printf 'release_url=%s\n' "$url"
         [[ -n $cver ]] && printf 'checked_ver=%s\n' "$cver"
-    } > "$cache.tmp.$$" && mv -f "$cache.tmp.$$" "$cache" || rm -f "$cache.tmp.$$"
+    } > "$stmp" && mv -f "$stmp" "$cache" || rm -f "$stmp"
 }
 UPD_CFG=$(upd_cfg_dir)
 if [[ -z ${ALBW_NO_UPDATE_CHECK:-} || ${ALBW_NO_UPDATE_CHECK} == 0 ]] && upd_enabled "${ALBW_LAYOUT_CFG:-$UPD_CFG/layout.cfg}"; then

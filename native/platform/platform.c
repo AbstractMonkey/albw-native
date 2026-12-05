@@ -349,9 +349,12 @@ static char g_menu_note[160];
 /* Rumble lifecycle helpers (noinline: keep plat_end_frame's stack frame unchanged). */
 static unsigned g_rumble_pause_mask;
 enum { RMB_PAUSE_MENU = 1u, RMB_PAUSE_NE = 2u, RMB_PAUSE_FOCUS = 4u };
+static uint64_t g_rumble_last_ns;
 static __attribute__((noinline)) void plat_rumble_pause_set(unsigned bit, int on) {
+    unsigned was = g_rumble_pause_mask;
     if (on) g_rumble_pause_mask |= bit;
     else g_rumble_pause_mask &= ~bit;
+    if (was && !g_rumble_pause_mask) g_rumble_last_ns = 0;
     rumble_set_paused(g_rumble_pause_mask != 0);
 }
 static __attribute__((noinline)) void plat_rumble_focus_sync(void) {
@@ -362,16 +365,23 @@ static __attribute__((noinline)) void plat_rumble_focus_sync(void) {
     plat_rumble_pause_set(RMB_PAUSE_FOCUS, !focused);
 }
 static __attribute__((noinline)) void plat_rumble_frame(void) {
-    static uint64_t last_ns;
     uint64_t now = plat_ticks_ns();
-    float dt_ms = (last_ns && now > last_ns) ? (float)(now - last_ns) * 1e-6f : 16.6667f;
-    last_ns = now;
+    float dt_ms = (g_rumble_last_ns && now > g_rumble_last_ns) ? (float)(now - g_rumble_last_ns) * 1e-6f : 16.6667f;
+    g_rumble_last_ns = now;
+    if (!rumble_is_active_target()) {
+        rumble_hooks_reset();
+        rumble_tick(dt_ms);
+        return;
+    }
     rumble_hooks_tick(dt_ms);
     rumble_tick(dt_ms);
 }
+static void plat_ss_reset_ui(void);
 void plat_ss_loaded(void) {
+    g_rumble_last_ns = 0;
     rumble_hard_stop(true);
     rumble_hooks_reset();
+    plat_ss_reset_ui();
 }
 /* Debug menu switches (menu.c): read by sdk/eft.c and render/render.c through weak references, so
  * builds without the platform layer see them as off. Speed: percent of 60 Hz, 0 = unlimited. */
@@ -453,6 +463,7 @@ typedef struct {
     int sync;                       /* this ring reads synchronously */
     int issuing;                    /* between rb_begin and rb_end */
     int fresh;                      /* synchronous: a result rb_poll has not returned yet */
+    int fail_streak;                /* consecutive wait / map / unmap failures -> sync fallback at 3 */
     unsigned gen_cur;               /* the g_target_gen the PBOs were made under */
     size_t issue_len;               /* bytes of the readback being issued (rb_px bounds) */
     uint32_t ctag;                  /* tag of the result in cpu */
@@ -519,7 +530,18 @@ static __attribute__((noinline)) void rb_fail_async(Readback *rb, const char *wh
     fprintf(stderr, "platform: %s failed: this pixel readback goes synchronous\n", what);
     glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
     rb_free_gl(rb);
+    rb->fail_streak = 0;
     rb->sync = 1;
+}
+
+/* retire a slot whose fence failed, timed out past RB_STALE, or failed map/unmap: delete the PBO so a
+   possibly live or wedged buffer is never reused, and fall back to sync after 3 consecutive failures */
+static __attribute__((noinline)) void rb_retire(Readback *rb, int i, const char *what) {
+    rb_drop(rb, i);
+    if (rb->pbo[i]) glDeleteBuffers(1, &rb->pbo[i]);
+    rb->pbo[i] = 0;
+    rb->cap[i] = rb->len[i] = 0;
+    if (++rb->fail_streak >= 3) rb_fail_async(rb, what);
 }
 
 /* start a readback of `bytes` bytes (RGBA8 pixels at the offsets the caller gives rb_px), tagged `tag`.
@@ -603,22 +625,30 @@ static __attribute__((noinline)) const uint8_t *rb_poll(Readback *rb, uint32_t *
             continue;
         }
         if (r == RB_TIMEOUT_EXPIRED && ++rb->age[i] < RB_STALE) break;
-        rb_drop(rb, i);   /* GL_WAIT_FAILED, or a fence that never signals: give the slot back */
+        rb_retire(rb, i, r == RB_TIMEOUT_EXPIRED ? "glClientWaitSync(stale)" : "glClientWaitSync");
+        if (rb->sync) return NULL;
     }
     if (last < 0) return NULL;
     const uint8_t *out = NULL;
+    int mapped_ok = 0;
     size_t n = rb->len[last];
     glBindBuffer(RB_PIXEL_PACK_BUFFER, rb->pbo[last]);
     const void *p = p_glMapBufferRange(RB_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)n, RB_MAP_READ_BIT);
     if (p) {
         if (rb_cpu_reserve(rb, n)) { memcpy(rb->cpu, p, n); out = rb->cpu; }
-        if (!p_glUnmapBuffer(RB_PIXEL_PACK_BUFFER)) out = NULL;   /* contents lost (e.g. a mode switch): skip it */
+        if (p_glUnmapBuffer(RB_PIXEL_PACK_BUFFER)) mapped_ok = 1;
+        else out = NULL;   /* contents lost (e.g. a mode switch): skip it */
     } else {
         (void)gl_drain_errors();
     }
     glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
     if (out) rb->ctag = rb->tag[last];
-    rb_drop(rb, last);
+    if (!p || !mapped_ok) {
+        rb_retire(rb, last, !p ? "glMapBufferRange" : "glUnmapBuffer");
+    } else {
+        rb->fail_streak = 0;
+        rb_drop(rb, last);
+    }
     if (out && tag) *tag = rb->ctag;
     return out;
 }
@@ -633,6 +663,11 @@ static __attribute__((noinline)) void rb_cancel(Readback *rb) {
     rb->fresh = 0;
     for (int i = 0; i < RB_SLOTS; i++)
         if (rb->fence[i]) rb_drop(rb, i);
+}
+
+/* save state loaded: discard every pending readback across all rings (from before the load) */
+static __attribute__((noinline)) void rb_invalidate_all(void) {
+    for (int k = 0; k < RB_COUNT; k++) rb_cancel(&g_rb[k]);
 }
 
 /* plat_shutdown, the context still current (have_ctx): every ring's GL objects and CPU buffer go; the next
@@ -1056,7 +1091,10 @@ sdl_ok:
     return 0;
 }
 
+void texpack_shutdown_bounded(void) __attribute__((weak));
+
 void plat_shutdown(void) {
+    if (texpack_shutdown_bounded) texpack_shutdown_bounded();
     rumble_hard_stop(true);
     rumble_set_gamepad(NULL);
     input_shutdown();
@@ -1463,6 +1501,7 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
 static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
 static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh);
 static void plat_single_screen_flip(void);
+static unsigned g_title_rb_frame;
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
     Readback *rb = &g_rb[RB_TITLE];
@@ -1473,10 +1512,9 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
     }
     const Target *bt = &screens[SCREEN_BOTTOM];
     int w = bt->w, h = bt->h;
-    static unsigned frame;
     /* readback (Readback): [0] file list parchment, [4] the same lower down, [8] the "Press A" block */
     int rw = 60 * w / 320 > 0 ? 60 * w / 320 : 1, rh = 14 * h / 240 > 0 ? 14 * h / 240 : 1;
-    if (w > 0 && h > 0 && frame++ % 6 == 0 && rb_begin(rb, (size_t)(2 + rw * rh) * 4, 0)) {
+    if (w > 0 && h > 0 && g_title_rb_frame++ % 6 == 0 && rb_begin(rb, (size_t)(2 + rw * rh) * 4, 0)) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
         rb_px(rb, 0, 160 * w / 320, h - 1 - 70 * h / 240, 1, 1);    /* file list: parchment */
         rb_px(rb, 4, 160 * w / 320, h - 1 - 130 * h / 240, 1, 1);
@@ -1548,25 +1586,26 @@ static void item_region(const Target *bt, int i, int *x0, int *y0, int *w, int *
     *w = (int)(2 * rr * bt->w / 320), *h = (int)(2 * rr * bt->h / 240);
 }
 
+static int g_items_have[3];
+static unsigned g_items_rb_frame;
+
 static void items_composite(GLuint fbo, const Layout *l) {
-    static int have[3];
-    static unsigned frame;
     Readback *rb = &g_rb[RB_ITEMS];
     if (!g_layout_cfg.single_screen || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
         !l->visible[SCREEN_TOP] || at_title()) {
-        have[0] = have[1] = have[2] = 0; frame = 0;
+        g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
         rb_cancel(rb);
         return;
     }
     extern long albw_ui_corner_frame, g_plat_frames;   /* sdk/lyt.c: a text box covers the corner (this or the last frame) */
     long since = g_plat_frames - albw_ui_corner_frame;   /* a save state restores the mark but not the frame count: */
     if (since >= 0 && since <= 1) {                     /* a mark "ahead" is stale (icons were hidden for minutes) */
-        have[0] = have[1] = have[2] = 0; frame = 0;
+        g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
         rb_cancel(rb);
         return;
     }
     Target *bt = &screens[SCREEN_BOTTOM];
-    if (bt->w <= 0 || bt->h <= 0) { have[0] = have[1] = have[2] = 0; frame = 0; rb_cancel(rb); return; }
+    if (bt->w <= 0 || bt->h <= 0) { g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0; rb_cancel(rb); return; }
     if (!icon_prog) {
         icon_prog = gl_program(BLIT_VS, ICON_FS);
         if (!icon_prog) return;
@@ -1580,7 +1619,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
        cutscenes the game dims the entire bottom screen with rgba(0, 0, 0, 200) (max RGB <= 55/255), which leaves
        high-contrast icons like the Master Sword above the variance threshold, so also require peak RGB >= 128. */
     /* the readback (Readback): the three slots' blocks one after the other (an empty block takes no bytes) */
-    if (frame++ % 6 == 0) {
+    if (g_items_rb_frame++ % 6 == 0) {
         size_t bytes = 0;
         for (int i = 0; i < 3; i++) {
             int x0, y0, w, h;
@@ -1607,7 +1646,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
         for (int i = 0; i < 3; i++) {
             int x0, y0, w, h;
             item_region(bt, i, &x0, &y0, &w, &h);
-            have[i] = 0;
+            g_items_have[i] = 0;
             if (w <= 0 || h <= 0) continue;
             const uint8_t *px = all + off;
             off += (size_t)w * h * 4;
@@ -1624,10 +1663,10 @@ static void items_composite(GLuint fbo, const Layout *l) {
                     double v = (q[0] + q[1] + q[2]) / 3.0;
                     sum += v; sq += v * v; n++;
                 }
-            if (n) { double m = sum / n, var = sq / n - m * m; have[i] = peak >= 128 && var > 12.0 * 12.0; }
+            if (n) { double m = sum / n, var = sq / n - m * m; g_items_have[i] = peak >= 128 && var > 12.0 * 12.0; }
         }
     }
-    if (!have[0] && !have[1] && !have[2]) return;
+    if (!g_items_have[0] && !g_items_have[1] && !g_items_have[2]) return;
     const LayoutRect *r = &l->r[SCREEN_TOP];
     float u = r->h / 240.0f, k = 0.7f * u;   /* window pixels per 3DS pixel; the icons' scale */
     float right = r->x + r->w - 72 * u, base = r->y + r->h - 5 * u;   /* left of the A prompt, 5 px above the bottom */
@@ -1645,7 +1684,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
     glBindTexture(GL_TEXTURE_2D, bt->color);
     target_filter(bt, GL_LINEAR);
     for (int i = 0; i < 3; i++) {
-        if (!have[i]) continue;
+        if (!g_items_have[i]) continue;
         const ItemSlot *s = &item_slots[i];
         icon_disc(l, s->cx, s->cy, s->r, cx[i], cy[i], s->r * k);
         icon_disc(l, s->lx, s->ly, s->lr, cx[i] + (s->lx - s->cx) * k, cy[i] + (s->ly - s->cy) * k, s->lr * k);
@@ -1686,20 +1725,22 @@ static int skip_lum(const uint8_t *px, int probe) {
     return (q[0] + q[1] + q[2]) / 3;
 }
 
+static int g_skip_seen;
+static unsigned g_skip_rb_frame;
+
 static void skip_composite(GLuint fbo, const Layout *l) {
     Readback *rb = &g_rb[RB_SKIP];
     if (!g_layout_cfg.single_screen || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
         g_skip_shown = 0;
+        g_skip_seen = 0;
         rb_cancel(rb);
         return;
     }
     Target *bt = &screens[SCREEN_BOTTOM];
-    if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; rb_cancel(rb); return; }
-    static int seen;
-    static unsigned frame;
+    if (bt->w <= 0 || bt->h <= 0) { g_skip_shown = 0; g_skip_seen = 0; rb_cancel(rb); return; }
     /* the bottom screen: black everywhere but the pill, white rim above and below its middle */
     static const short dark[][2] = {{160, 40}, {160, 200}, {30, 120}, {290, 120}, {20, 20}, {300, 220}, {60, 60}, {260, 180}};
-    if (frame++ % 6 == 0 && rb_begin(rb, SKIP_PROBES * 4, 0)) {
+    if (g_skip_rb_frame++ % 6 == 0 && rb_begin(rb, SKIP_PROBES * 4, 0)) {
         glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
         for (int i = 0; i < 8; i++) skip_px(rb, bt, SKIP_P_DARK + i, dark[i][0], dark[i][1]);
         for (int k = 0; k < 10; k++) skip_px(rb, bt, SKIP_P_TOP + k, 135, 99 + k);
@@ -1716,10 +1757,10 @@ static void skip_composite(GLuint fbo, const Layout *l) {
         for (int k = 0; ok && k < 10; k++) { int v = skip_lum(px, SKIP_P_TOP + k); if (v > top) top = v; }
         for (int k = 0; ok && k < 10; k++) { int v = skip_lum(px, SKIP_P_BOT + k); if (v > bot) bot = v; }
         int fill = ok ? skip_lum(px, SKIP_P_FILL) : 0;
-        seen = ok && top > 140 && bot > 140 && fill > 15 && fill < 110;
+        g_skip_seen = ok && top > 140 && bot > 140 && fill > 15 && fill < 110;
     }
-    g_skip_shown = seen;
-    if (!seen) return;
+    g_skip_shown = g_skip_seen;
+    if (!g_skip_seen) return;
     if (!skip_prog) {
         skip_prog = gl_program(BLIT_VS, SKIP_FS);
         if (!skip_prog) { g_skip_shown = 0; return; }
@@ -2420,6 +2461,19 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
 
 #include "selector.c"   /* single-screen bottom-screen selector (D-pad + A) */
 
+static void plat_ss_reset_ui(void) {
+    rb_invalidate_all();
+    g_title_prompt = 0;
+    g_title_pending = 0;
+    g_title_rb_frame = 0;
+    g_items_have[0] = g_items_have[1] = g_items_have[2] = 0;
+    g_items_rb_frame = 0;
+    g_skip_seen = 0;
+    g_skip_shown = 0;
+    g_skip_rb_frame = 0;
+    sel_ss_loaded();
+}
+
 int plat_poll(void) {
     if (g_quit_req) return 0;   /* "Quit game" in the Esc menu */
     uint32_t prev = in.held;
@@ -2677,7 +2731,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-    sel_composite(l);   /* single-screen selector over the bottom screen (selector.c) */
+    sel_composite(l, fbo);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
     menu_update_banner(fbo, l);
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */

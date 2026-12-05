@@ -40,4 +40,5 @@ void texpack_quiesce(void);             /* wait until the worker has no queued o
 void texpack_async_pause(int on);       /* hold the worker before its next lookup (tests, debugging) */
 void texpack_shutdown(void);            /* stop and join the worker, drop queued lookups and unpolled results;
                                            later requests answer TEXPACK_SYNC (also run at exit) */
+void texpack_shutdown_bounded(void);    /* bounded (~0.5 s) worker stop before _exit(0) (bypasses atexit) */
 #endif

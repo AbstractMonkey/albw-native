@@ -98,6 +98,7 @@ void rumble_set_gamepad(struct SDL_Gamepad *gp) __attribute__((weak));
  * (they resume with a 150 ms fade-in, no kick-start, on rumble_set_paused(false)). */
 void rumble_hard_stop(bool kill_loops) __attribute__((weak));
 void rumble_set_paused(bool paused);            /* pause: hard stop + suspend; resume: fade in */
+int rumble_is_active_target(void);              /* 1 when unpaused, enabled, and pad supports rumble */
 void rumble_tick(float real_dt_ms);             /* once per frame, unscaled wall time */
 
 /* Start a cue scaled by gain (distance / strength, 0..1). Returns a handle (0 = not played:

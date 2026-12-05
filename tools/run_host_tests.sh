@@ -84,7 +84,10 @@ EOF
 
 # --- 2. Script syntax, gen_ssmap cap test (T6-1), AndroidManifest template + rewrite check (T6-5) ---
 suite_scripts_and_metadata() {
-    bash -n tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun || return 1
+    local sh
+    for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
+        bash -n "$sh" || return 1
+    done
     python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
@@ -189,6 +192,12 @@ resolve_sdl_cflags() {
     elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
         SDL_CFLAGS=($(pkg-config --cflags sdl3))
         return 0
+    elif [[ -f build/deps/sdl3-i686/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/sdl3-i686/include)
+        return 0
+    elif [[ -f build/deps/SDL/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/SDL/include)
+        return 0
     fi
     if [[ ! -f "$TMP/sdl_stub/SDL3/SDL.h" ]]; then
         mkdir -p "$TMP/sdl_stub/SDL3"
@@ -261,17 +270,22 @@ suite_render_standalone() {
             native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
         "$TMP/render_shadow_test$m" || return 1
+        ALBW_TEXHASH_BACKOFF=4 "$TMP/render_shadow_test$m" || return 1
     done
 }
 
-# --- 4. Standalone platform tests (update_ui, rumble) ---
+# --- 4. Standalone platform tests (update_ui, rumble, readback) ---
 suite_platform_standalone() {
     local m
     local -a SDL_CFLAGS=()
+    sed -n '/ALBW_RB_BLOCK_BEGIN/,/ALBW_RB_BLOCK_END/p' native/platform/platform.c > "$TMP/rb_block.inc" || return 1
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
         "$TMP/update_ui_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
+            native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
+        "$TMP/readback_test$m" || return 1
         resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_CFLAGS[@]}" \
             native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test$m" || return 1
@@ -282,11 +296,34 @@ suite_platform_standalone() {
     done
 }
 
-# --- 4. Qt frontend C modules (compile check) ---
+# --- 4. Qt frontend C modules (compile check) + input.c without rumble.c ---
 suite_qt_c_compile() {
     local cf=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/render -Inative/frontend/qt)
+    local -a SDL_CFLAGS=()
     clang "${cf[@]}" -c native/frontend/qt/fe_gl.c -o "$TMP/fe_gl.o" || return 1
     clang "${cf[@]}" -c native/frontend/qt/fe_plat.c -o "$TMP/fe_plat.o" || return 1
+    clang "${cf[@]}" -Inative/platform -c native/platform/layout.c -o "$TMP/qt_layout.o" || return 1
+    resolve_sdl_cflags 64
+    cat > "$TMP/rumble_weak_link.c" <<'EOF'
+#include "rumble.h"
+int main(void) {
+    if (rumble_set_gamepad) rumble_set_gamepad(0);
+    if (rumble_hard_stop) rumble_hard_stop(true);
+    return (rumble_set_gamepad != 0 || rumble_hard_stop != 0) ? 1 : 0;
+}
+EOF
+    clang -std=gnu11 -O2 -Wall -Wextra -Werror -Inative/platform "${SDL_CFLAGS[@]}" \
+        "$TMP/rumble_weak_link.c" -o "$TMP/rumble_weak_link" || return 1
+    "$TMP/rumble_weak_link" || return 1
+    if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+        clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
+            -c native/platform/input.c -o "$TMP/input_no_rumble.o" || return 1
+        if nm -u "$TMP/input_no_rumble.o" | grep -E '^[[:space:]]*U[[:space:]]+rumble_' >/dev/null; then
+            echo "input.c has strong (non-weak) undefined reference to rumble_*:" >&2
+            nm -u "$TMP/input_no_rumble.o" | grep 'rumble_' >&2
+            return 1
+        fi
+    fi
 }
 
 # --- 5. Runtime savestate / ss_convert compile checks ---
@@ -422,8 +459,8 @@ suite_lms() {
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
 run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
-run_suite "platform_standalone (update_ui, rumble)" suite_platform_standalone
-run_suite "qt_c_compile (fe_gl, fe_plat)" suite_qt_c_compile
+run_suite "platform_standalone (update_ui, rumble, readback)" suite_platform_standalone
+run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework

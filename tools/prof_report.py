@@ -29,36 +29,59 @@ def parse_profile(path):
     threads=[(tid, role, samples, idle)])"""
     hdr, info, buckets, outside, threads = "", {}, [], [], []
     with open(path) as fh:
-        for line in fh:
+        for lineno, line in enumerate(fh, 1):
             line = line.rstrip("\r\n")
             if not line.strip():
                 continue
             if line.startswith("# thread "):
                 f = line.split()
-                threads.append((f[2], f[3], int(f[4]), int(f[5]) if len(f) > 5 else 0))
+                if len(f) < 5:
+                    sys.exit("%s:%d: malformed '# thread' line: %r" % (path, lineno, line))
+                try:
+                    samples = int(f[4])
+                    idle = int(f[5]) if len(f) > 5 else 0
+                except ValueError:
+                    sys.exit("%s:%d: invalid '# thread' numbers: %r" % (path, lineno, line))
+                threads.append((f[2], f[3], samples, idle))
             elif line.startswith("#"):
                 if line.startswith("# samples") or not hdr:
                     hdr = line.strip()
                     f = hdr.split()[1:]
                     info = {f[i]: f[i + 1] for i in range(0, len(f) - 1, 2)}
             elif line.startswith("@ "):
-                body, c = line[2:].rsplit(None, 1)
+                parts = line[2:].rsplit(None, 1)
+                if len(parts) != 2 or not parts[0].strip():
+                    sys.exit("%s:%d: malformed '@' line: %r" % (path, lineno, line))
+                body, c = parts
+                try:
+                    cnt = int(c)
+                except ValueError:
+                    sys.exit("%s:%d: invalid sample count in '@' line: %r" % (path, lineno, line))
                 lib, sym = body.rsplit(None, 1) if len(body.split()) > 1 else (body, "?")
-                outside.append((lib, sym, int(c)))
+                outside.append((lib, sym, cnt))
             else:
-                a, c = line.split()
-                buckets.append((int(a, 16), int(c)))
+                f = line.split()
+                if len(f) != 2:
+                    sys.exit("%s:%d: expected '<hex> <count>': %r" % (path, lineno, line))
+                try:
+                    addr, cnt = int(f[0], 16), int(f[1])
+                except ValueError:
+                    sys.exit("%s:%d: invalid bucket entry: %r" % (path, lineno, line))
+                buckets.append((addr, cnt))
     return dict(header=hdr, info=info, buckets=buckets, outside=outside, threads=threads)
 
 
 def nm_symbols(nm, binary):
     """sorted [(address, name)] of a binary's code symbols"""
     try:
-        out = subprocess.run([nm, "-n", "-C", binary], capture_output=True, text=True).stdout
+        res = subprocess.run([nm, "-n", "-C", binary], capture_output=True, text=True)
     except OSError as e:
         sys.exit("cannot run %s: %s" % (nm, e))
+    if res.returncode != 0:
+        msg = res.stderr.strip() or ("exit %d" % res.returncode)
+        sys.exit("%s %s failed: %s" % (nm, binary, msg))
     syms = []
-    for line in out.splitlines():
+    for line in res.stdout.splitlines():
         parts = line.split(" ", 2)
         if len(parts) == 3 and parts[0] and parts[1] in "TtWw":
             syms.append((int(parts[0], 16), parts[2]))
@@ -67,11 +90,24 @@ def nm_symbols(nm, binary):
 
 def pe_image_base(path):
     """the preferred image base in a PE file's optional header (nm's addresses are relative to it)"""
-    with open(path, "rb") as fh:
-        d = fh.read(4096)
-    off = struct.unpack_from("<I", d, 0x3C)[0]
-    magic = struct.unpack_from("<H", d, off + 24)[0]
-    return struct.unpack_from("<I", d, off + 24 + 28)[0] if magic == 0x10B else struct.unpack_from("<Q", d, off + 24 + 24)[0]
+    try:
+        with open(path, "rb") as fh:
+            dos = fh.read(0x40)
+            if len(dos) < 0x40 or dos[:2] != b"MZ":
+                sys.exit("%s: not a valid PE file (missing MZ header)" % path)
+            off = struct.unpack_from("<I", dos, 0x3C)[0]
+            fh.seek(off)
+            pe = fh.read(64)
+    except OSError as e:
+        sys.exit("cannot read %s: %s" % (path, e))
+    if len(pe) < 24 + 32 or pe[:4] != b"PE\x00\x00":
+        sys.exit("%s: not a valid PE file (bad PE header at %#x)" % (path, off))
+    magic = struct.unpack_from("<H", pe, 24)[0]
+    if magic == 0x10B:
+        return struct.unpack_from("<I", pe, 24 + 28)[0]
+    if magic == 0x20B:
+        return struct.unpack_from("<Q", pe, 24 + 24)[0]
+    sys.exit("%s: unsupported PE optional header magic %#x" % (path, magic))
 
 
 def leaf(lib):

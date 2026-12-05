@@ -670,8 +670,12 @@ static BOOL CALLBACK hung_window_cb(HWND w, LPARAM p) {
     if (pid == GetCurrentProcessId() && IsWindowVisible(w) && IsHungAppWindow(w)) *(int *)p = 1;
     return TRUE;
 }
+static volatile LONG g_watchdog_tid;
+static volatile LONG g_prof_tid;
+
 static DWORD WINAPI watchdog_main(void *p) {
     (void)p;
+    InterlockedExchange(&g_watchdog_tid, (LONG)GetCurrentThreadId());
     static const int secs[] = {4, 4, 8, 16, 30, 60};   /* samples after 4, 8, 16, 32, 62, 122 s */
     int t = 0;
     for (unsigned r = 0; r < sizeof secs / sizeof *secs; r++) {
@@ -698,12 +702,16 @@ static DWORD WINAPI watchdog_main(void *p) {
         static ThreadSnap snaps[64];
         int ns = 0;
         THREADENTRY32 te = {sizeof te};
+        DWORD ptid = (DWORD)InterlockedCompareExchange(&g_prof_tid, 0, 0);
         for (BOOL ok = Thread32First(snap, &te); ok && ns < 64; ok = Thread32Next(snap, &te))
-            if (te.th32OwnerProcessID == GetCurrentProcessId() && te.th32ThreadID != me && snap_thread(te.th32ThreadID, &snaps[ns])) ns++;
+            if (te.th32OwnerProcessID == GetCurrentProcessId() && te.th32ThreadID != me && (!ptid || te.th32ThreadID != ptid) &&
+                snap_thread(te.th32ThreadID, &snaps[ns]))
+                ns++;
         CloseHandle(snap);
         for (int i = 0; i < ns; i++) print_snap((int)r + 1, &snaps[i]);
         fflush(stderr);
     }
+    InterlockedExchange(&g_watchdog_tid, 0);
     return 0;
 }
 
@@ -747,6 +755,7 @@ static volatile LONG g_prof_on;          /* the sampler runs: threads register t
 static volatile LONG g_prof_stop;        /* the sampler is asked to end */
 static volatile LONG g_prof_stopping;    /* prof_stop() claimed by one thread */
 static HANDLE g_prof_thread;
+static HANDLE g_prof_done;
 static char g_prof_path[MAX_PATH * 2];
 static uint32_t *g_prof_hist;            /* 16-byte buckets of the game program's text */
 static uint32_t g_prof_lo, g_prof_hi;
@@ -801,10 +810,11 @@ static int prof_stat(DWORD tid) {
 static void prof_refresh(DWORD self) {
     static DWORD want[PROF_MAX_THREADS];
     int nw = 0;
+    DWORD wtid = (DWORD)InterlockedCompareExchange(&g_watchdog_tid, 0, 0);
     if (g_prof_game_only) {
         for (int i = 0; i < PROF_REG && nw < PROF_MAX_THREADS; i++) {
             DWORD t = (DWORD)g_prof_reg[i].tid;
-            if (t && t != self) want[nw++] = t;
+            if (t && t != self && (!wtid || t != wtid)) want[nw++] = t;
         }
     } else {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -812,7 +822,8 @@ static void prof_refresh(DWORD self) {
         THREADENTRY32 te = {sizeof te};
         DWORD pid = GetCurrentProcessId();
         for (BOOL ok = Thread32First(snap, &te); ok && nw < PROF_MAX_THREADS; ok = Thread32Next(snap, &te))
-            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self) want[nw++] = te.th32ThreadID;
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self && (!wtid || te.th32ThreadID != wtid))
+                want[nw++] = te.th32ThreadID;
         CloseHandle(snap);
     }
     for (int i = 0; i < g_prof_nt;) {
@@ -873,42 +884,78 @@ static void prof_tick(void) {
     }
 }
 
-/* nearest exported name at or below rva in a loaded module (NULL if none within 64 KB: an unexported function
-   far from any export would get a wrong name) */
-static const char *prof_export_below(uintptr_t base, uint32_t rva) {
+/* verify a NUL-terminated string starting at `rva` lies within a pinned module's readable image */
+static const char *prof_rva_cstr(uintptr_t base, uint32_t size, uint32_t rva) {
+    if (!rva || rva >= size) return NULL;
+    const char *s = (const char *)(base + rva);
+    size_t avail = readable_bytes(s), limit = (size_t)(size - rva);
+    if (avail > limit) avail = limit;
+    return avail && memchr(s, '\0', avail) != NULL ? s : NULL;
+}
+/* nearest exported name at or below rva in a pinned loaded module (NULL if none within 64 KB or invalid PE:
+   an unexported function far from any export would get a wrong name) */
+static const char *prof_export_below(uintptr_t base, uint32_t size, uint32_t rva) {
+    if (size < sizeof(IMAGE_DOS_HEADER) || !readable((const void *)base, sizeof(IMAGE_DOS_HEADER))) return NULL;
     const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)base;
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return NULL;
+    if (dos->e_lfanew < 0 || (uint32_t)dos->e_lfanew > size - sizeof(IMAGE_NT_HEADERS)) return NULL;
     const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(base + (uint32_t)dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT) return NULL;
+    if (!readable(nt, sizeof *nt) || nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXPORT) return NULL;
     const IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (!dd->VirtualAddress || !dd->Size) return NULL;
+    if (!dd->VirtualAddress || !dd->Size || dd->VirtualAddress >= size ||
+        dd->Size > size - dd->VirtualAddress || dd->VirtualAddress > size - sizeof(IMAGE_EXPORT_DIRECTORY)) return NULL;
     const IMAGE_EXPORT_DIRECTORY *ed = (const IMAGE_EXPORT_DIRECTORY *)(base + dd->VirtualAddress);
+    if (!readable(ed, sizeof *ed) || !ed->NumberOfNames || !ed->NumberOfFunctions) return NULL;
+    if (ed->AddressOfFunctions >= size || ed->NumberOfFunctions > (size - ed->AddressOfFunctions) / sizeof(DWORD)) return NULL;
+    if (ed->AddressOfNames >= size || ed->NumberOfNames > (size - ed->AddressOfNames) / sizeof(DWORD)) return NULL;
+    if (ed->AddressOfNameOrdinals >= size || ed->NumberOfNames > (size - ed->AddressOfNameOrdinals) / sizeof(WORD)) return NULL;
     const DWORD *fn = (const DWORD *)(base + ed->AddressOfFunctions), *nm = (const DWORD *)(base + ed->AddressOfNames);
     const WORD *ord = (const WORD *)(base + ed->AddressOfNameOrdinals);
+    if (!readable(fn, ed->NumberOfFunctions * sizeof(DWORD)) ||
+        !readable(nm, ed->NumberOfNames * sizeof(DWORD)) ||
+        !readable(ord, ed->NumberOfNames * sizeof(WORD))) return NULL;
     const char *best = NULL;
     uint32_t bv = 0;
     for (DWORD i = 0; i < ed->NumberOfNames; i++) {
         if (ord[i] >= ed->NumberOfFunctions) continue;
         uint32_t f = fn[ord[i]];
         if (f >= dd->VirtualAddress && f < dd->VirtualAddress + dd->Size) continue;   /* a forwarder string */
-        if (f <= rva && (!best || f >= bv)) { bv = f; best = (const char *)(base + nm[i]); }
+        if (f <= rva && (!best || f >= bv)) {
+            const char *cand = prof_rva_cstr(base, size, nm[i]);
+            if (cand) { bv = f; best = cand; }
+        }
     }
     return best && rva - bv < 0x10000 ? best : NULL;
 }
-static struct { uintptr_t base, size; char path[MAX_PATH]; } g_prof_mod[64];
+#define PROF_MOD_MAX 256
+static struct { HMODULE mod; uintptr_t base, size; char path[MAX_PATH]; } g_prof_mod[PROF_MOD_MAX];
 static int g_prof_nmod;
-static int prof_module(uint32_t pc) {   /* index into g_prof_mod, -1 when no module holds pc */
+static int prof_module(uint32_t pc) {   /* index into g_prof_mod (pinned for this dump), -1 when no module holds pc */
     for (int i = 0; i < g_prof_nmod; i++)
-        if (pc - g_prof_mod[i].base < g_prof_mod[i].size) return i;
+        if ((uintptr_t)pc - g_prof_mod[i].base < g_prof_mod[i].size) return i;
     HMODULE m;
-    if (g_prof_nmod == 64 ||
-        !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(uintptr_t)pc, &m))
+    if (g_prof_nmod == PROF_MOD_MAX ||
+        !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)(uintptr_t)pc, &m))
         return -1;
     uintptr_t b = (uintptr_t)m;
-    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(b + (uint32_t)((const IMAGE_DOS_HEADER *)b)->e_lfanew);
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)b;
+    if (!readable(dos, sizeof *dos) || dos->e_magic != IMAGE_DOS_SIGNATURE ||
+        dos->e_lfanew < 0 || (uint32_t)dos->e_lfanew >= 0x100000u) {
+        FreeLibrary(m);
+        return -1;
+    }
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *)(b + (uint32_t)dos->e_lfanew);
+    if (!readable(nt, sizeof *nt) || nt->Signature != IMAGE_NT_SIGNATURE ||
+        nt->OptionalHeader.SizeOfImage < sizeof(IMAGE_DOS_HEADER)) {
+        FreeLibrary(m);
+        return -1;
+    }
+    g_prof_mod[g_prof_nmod].mod = m;
     g_prof_mod[g_prof_nmod].base = b;
     g_prof_mod[g_prof_nmod].size = nt->OptionalHeader.SizeOfImage;
-    if (!GetModuleFileNameA(m, g_prof_mod[g_prof_nmod].path, MAX_PATH)) snprintf(g_prof_mod[g_prof_nmod].path, MAX_PATH, "module@%08x", (unsigned)b);
+    if (!GetModuleFileNameA(m, g_prof_mod[g_prof_nmod].path, MAX_PATH))
+        snprintf(g_prof_mod[g_prof_nmod].path, MAX_PATH, "module@%08x", (unsigned)b);
     slashes(g_prof_mod[g_prof_nmod].path);
     return g_prof_nmod++;
 }
@@ -931,10 +978,10 @@ static void prof_dump(void) {
     double secs = g_prof_qpf.QuadPart ? (double)(now.QuadPart - g_prof_t0.QuadPart) / (double)g_prof_qpf.QuadPart : 0;
     uint32_t total = g_prof_total, out = g_prof_outside;
     fprintf(f, "# samples %u in_text %u outside %u frames %lu idle %u threads %d hz %u ticks %u seconds %.1f mode %s%s platform windows\n",
-            total, total - out, out, g_prof_frames ? (unsigned long)*g_prof_frames : 0ul, g_prof_idle, g_prof_nst, g_prof_hz,
-            g_prof_ticks, secs, g_prof_game_only ? "game" : "all", g_prof_wall ? "-wall" : "");
+            total, total - out, out, g_prof_frames ? (unsigned long)__atomic_load_n(g_prof_frames, __ATOMIC_RELAXED) : 0ul,
+            g_prof_idle, g_prof_nst, g_prof_hz, g_prof_ticks, secs, g_prof_game_only ? "game" : "all", g_prof_wall ? "-wall" : "");
     size_t n = (g_prof_hi - g_prof_lo) >> 4;
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i <= n; i++)
         if (g_prof_hist[i]) fprintf(f, "%x %u\n", (unsigned)(g_prof_lo + (i << 4)), g_prof_hist[i]);
     uint32_t nr = out < PROF_OUT_RING ? out : PROF_OUT_RING;
     uint32_t *pcs = nr ? malloc(nr * sizeof *pcs) : NULL;
@@ -954,7 +1001,8 @@ static void prof_dump(void) {
                 mod = -2;
                 if (nm) snprintf(sym, sizeof sym, "%s", nm); else snprintf(sym, sizeof sym, "+%x", blk);
             } else if ((mod = prof_module(pc)) >= 0) {
-                const char *nm = prof_export_below(g_prof_mod[mod].base, pc - (uint32_t)g_prof_mod[mod].base);
+                const char *nm = prof_export_below(g_prof_mod[mod].base, (uint32_t)g_prof_mod[mod].size,
+                                                   pc - (uint32_t)g_prof_mod[mod].base);
                 if (nm) snprintf(sym, sizeof sym, "%s", nm);
                 else snprintf(sym, sizeof sym, "+%x", (unsigned)(blk - g_prof_mod[mod].base));
             } else {
@@ -974,6 +1022,8 @@ static void prof_dump(void) {
             fprintf(f, "@ %s %s %u\n", agg[k].mod >= 0 ? g_prof_mod[agg[k].mod].path : agg[k].mod == -2 ? "albw" : "[anonymous]",
                     agg[k].sym, agg[k].n);
     }
+    for (int i = 0; i < g_prof_nmod; i++) FreeLibrary(g_prof_mod[i].mod);
+    g_prof_nmod = 0;
     for (int i = 0; i < g_prof_nst; i++)
         fprintf(f, "# thread %lu %s %u %u\n", (unsigned long)g_prof_st[i].tid, g_prof_role_name[g_prof_st[i].role],
                 g_prof_st[i].samples, g_prof_st[i].idle);
@@ -983,6 +1033,7 @@ static void prof_dump(void) {
 static DWORD WINAPI prof_main(void *p) {
     (void)p;
     DWORD self = GetCurrentThreadId();
+    InterlockedExchange(&g_prof_tid, (LONG)self);
     timeBeginPeriod(1);   /* scoped to the sampler (main() holds its own period for the game) */
     HANDLE tm = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!tm) tm = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);   /* before Windows 10 1803 */
@@ -992,7 +1043,7 @@ static DWORD WINAPI prof_main(void *p) {
     LONG gen = g_prof_reg_gen;
     QueryPerformanceCounter(&last_refresh);
     last_dump = last_refresh;
-    uint32_t dumped_at = g_prof_frames ? *g_prof_frames / 600 : 0;
+    uint32_t dumped_at = g_prof_frames ? __atomic_load_n(g_prof_frames, __ATOMIC_RELAXED) / 600 : 0;
     /* ticks on a fixed schedule (QPC deadlines): the time a tick takes does not stretch the period; a tick that is
        late by more than a period is dropped rather than caught up in a burst */
     LONGLONG period = g_prof_qpf.QuadPart / g_prof_hz, next = last_refresh.QuadPart + period;
@@ -1014,7 +1065,7 @@ static DWORD WINAPI prof_main(void *p) {
             last_refresh = now;
         }
         prof_tick();
-        uint32_t fr = g_prof_frames ? *g_prof_frames / 600 : 0;
+        uint32_t fr = g_prof_frames ? __atomic_load_n(g_prof_frames, __ATOMIC_RELAXED) / 600 : 0;
         if (fr != dumped_at || now.QuadPart - last_dump.QuadPart >= 10 * g_prof_qpf.QuadPart) {
             dumped_at = fr;
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);   /* the dump is not time-critical */
@@ -1025,11 +1076,16 @@ static DWORD WINAPI prof_main(void *p) {
     }
     if (tm) CloseHandle(tm);
     timeEndPeriod(1);
+    InterlockedExchange(&g_prof_tid, 0);
     return 0;
 }
-/* end the sampler and write the final profile; any thread, any number of times (only the first does it) */
+/* end the sampler and write the final profile; any thread, any number of times (the first runs it, others wait) */
 static void prof_stop(void) {
-    if (!g_prof_thread || InterlockedExchange(&g_prof_stopping, 1)) return;
+    if (!g_prof_thread) return;
+    if (InterlockedExchange(&g_prof_stopping, 1)) {
+        if (g_prof_done) WaitForSingleObject(g_prof_done, 2500);
+        return;
+    }
     InterlockedExchange(&g_prof_stop, 1);
     DWORD w = WaitForSingleObject(g_prof_thread, 2000);
     InterlockedExchange(&g_prof_on, 0);
@@ -1043,6 +1099,7 @@ static void prof_stop(void) {
         fprintf(stderr, "albw: profile: the sampler did not stop within 2 s; no final dump (the last periodic one stays)\n");
     }
     fflush(stderr);
+    if (g_prof_done) SetEvent(g_prof_done);
 }
 static void prof_stop_atexit(void) { prof_stop(); }
 /* ALBW_PROFILE set: start the sampler. In the process that runs the game, after the game program is mapped and
@@ -1073,12 +1130,16 @@ static void prof_start(void) {
     QueryPerformanceCounter(&g_prof_t0);
     InterlockedExchange(&g_prof_on, 1);
     prof_register(PROF_ROLE_MAIN);
-    g_prof_thread = CreateThread(NULL, 256 << 10, prof_main, NULL, 0, NULL);
+    g_prof_done = CreateEventA(NULL, TRUE, FALSE, NULL);
+    DWORD ptid = 0;
+    g_prof_thread = CreateThread(NULL, 256 << 10, prof_main, NULL, 0, &ptid);
     if (!g_prof_thread) {
+        if (g_prof_done) { CloseHandle(g_prof_done); g_prof_done = NULL; }
         InterlockedExchange(&g_prof_on, 0);
         fprintf(stderr, "albw: profile: cannot start the sampler thread (error %lu); not sampling\n", GetLastError());
         return;
     }
+    InterlockedExchange(&g_prof_tid, (LONG)ptid);
     atexit(prof_stop_atexit);   /* a CRT exit that bypasses lx_exit */
     _putenv("ALBW_PROFILE_LOADER=1");
     fprintf(stderr, "albw: profile: sampling %s threads at %u Hz (%s), text %#x..%#x%s -> %s\n",
@@ -2271,7 +2332,11 @@ int main(int argc, char **argv) {
     pick_rom();
     fprintf(stderr, "albw: stage: starting the game\n");
     prof_start();   /* ALBW_PROFILE: here, not in launch_reserved()'s outer process (it never gets this far) */
-    if (!getenv("ALBW_NO_WATCHDOG")) { HANDLE wt = CreateThread(NULL, 256 << 10, watchdog_main, NULL, 0, NULL); if (wt) CloseHandle(wt); }
+    if (!getenv("ALBW_NO_WATCHDOG")) {
+        DWORD wtid = 0;
+        HANDLE wt = CreateThread(NULL, 256 << 10, watchdog_main, NULL, 0, &wtid);
+        if (wt) { InterlockedExchange(&g_watchdog_tid, (LONG)wtid); CloseHandle(wt); }
+    }
 
     /* argv for the game: argv[0] = the ELF's path (the game finds albw.ssmap next to it) */
     char **eargv = calloc((size_t)argc + 1, sizeof *eargv);

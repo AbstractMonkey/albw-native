@@ -112,18 +112,27 @@ static void albw_win_update_cache_load(const char *cfg_dir, AlbwUpdCache *c) {
     if (buf) { albw_upd_cache_parse(buf, n, c); free(buf); }
 }
 
-/* 0 = written (update.cache.tmp, then moved over update.cache) */
+/* 0 = written (exclusive temp file, then moved over update.cache) */
 static int albw_win_update_cache_save(const char *cfg_dir, const AlbwUpdCache *c) {
-    char path[MAX_PATH * 2], tmp[MAX_PATH * 2 + 8], text[ALBW_UPD_CACHE_MAX];
+    char path[MAX_PATH * 2], tmp[MAX_PATH * 2 + 48], text[ALBW_UPD_CACHE_MAX];
     int len = albw_upd_cache_format(c, text, sizeof text);
     if (len < 0) return -1;
     snprintf(path, sizeof path, "%s/update.cache", cfg_dir);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
     albw_win_upd_mkdirs(path, 1);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) return -1;
-    int ok = fwrite(text, 1, (size_t)len, f) == (size_t)len;
-    ok = fclose(f) == 0 && ok;
+    static LONG seq;
+    DWORD pid = GetCurrentProcessId(), tid = GetCurrentThreadId();
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 8; attempt++) {
+        LONG s = InterlockedIncrement(&seq);
+        snprintf(tmp, sizeof tmp, "%s.%lu.%lu.%ld.tmp", path, (unsigned long)pid, (unsigned long)tid, (long)s);
+        h = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, NULL);
+        if (h != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_FILE_EXISTS) return -1;
+    }
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    DWORD written = 0;
+    int ok = WriteFile(h, text, (DWORD)len, &written, NULL) && written == (DWORD)len;
+    ok = CloseHandle(h) && ok;
     if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileA(tmp);
         return -1;
@@ -133,9 +142,20 @@ static int albw_win_update_cache_save(const char *cfg_dir, const AlbwUpdCache *c
 
 /* ---- WinHTTP, loaded at run time */
 
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+#ifndef WINHTTP_OPTION_REDIRECT_POLICY
+#define WINHTTP_OPTION_REDIRECT_POLICY 88
+#endif
+#ifndef WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+#define WINHTTP_OPTION_REDIRECT_POLICY_NEVER 0
+#endif
+
 typedef HINTERNET(WINAPI *albw_WinHttpOpen_t)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
 typedef HINTERNET(WINAPI *albw_WinHttpConnect_t)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
 typedef HINTERNET(WINAPI *albw_WinHttpOpenRequest_t)(HINTERNET, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR, LPCWSTR *, DWORD);
+typedef BOOL(WINAPI *albw_WinHttpSetOption_t)(HINTERNET, DWORD, LPVOID, DWORD);
 typedef BOOL(WINAPI *albw_WinHttpSetTimeouts_t)(HINTERNET, int, int, int, int);
 typedef BOOL(WINAPI *albw_WinHttpSendRequest_t)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
 typedef BOOL(WINAPI *albw_WinHttpReceiveResponse_t)(HINTERNET, LPVOID);
@@ -148,6 +168,7 @@ typedef struct {
     albw_WinHttpOpen_t Open;
     albw_WinHttpConnect_t Connect;
     albw_WinHttpOpenRequest_t OpenRequest;
+    albw_WinHttpSetOption_t SetOption;
     albw_WinHttpSetTimeouts_t SetTimeouts;
     albw_WinHttpSendRequest_t SendRequest;
     albw_WinHttpReceiveResponse_t ReceiveResponse;
@@ -157,20 +178,24 @@ typedef struct {
     albw_WinHttpCloseHandle_t CloseHandle;
 } AlbwWinHttp;
 
-/* winhttp.dll from the system folder only (never one next to ALBW.exe or in the mesa folder) */
+/* winhttp.dll from System32 only (never from ALBW.exe's directory or PATH) */
 static int albw_win_http_load(AlbwWinHttp *w) {
-    char path[MAX_PATH + 16];
-    UINT k = GetSystemDirectoryA(path, MAX_PATH);
-    if (!k || k >= MAX_PATH) return -1;
-    snprintf(path + k, sizeof path - k, "\\winhttp.dll");
-    HMODULE m = LoadLibraryA(path);
+    HMODULE m = LoadLibraryExA("winhttp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m && GetLastError() == ERROR_INVALID_PARAMETER) {
+        char path[MAX_PATH + 16];
+        UINT k = GetSystemDirectoryA(path, MAX_PATH);
+        if (k && k < MAX_PATH) {
+            snprintf(path + k, sizeof path - k, "\\winhttp.dll");
+            m = LoadLibraryExA(path, NULL, 0);
+        }
+    }
     if (!m) return -1;
 #define ALBW_WH(field, name) (w->field = (__typeof__(w->field))(void (*)(void))GetProcAddress(m, name)) != NULL
     if (ALBW_WH(Open, "WinHttpOpen") && ALBW_WH(Connect, "WinHttpConnect") && ALBW_WH(OpenRequest, "WinHttpOpenRequest") &&
-        ALBW_WH(SetTimeouts, "WinHttpSetTimeouts") && ALBW_WH(SendRequest, "WinHttpSendRequest") &&
-        ALBW_WH(ReceiveResponse, "WinHttpReceiveResponse") && ALBW_WH(QueryHeaders, "WinHttpQueryHeaders") &&
-        ALBW_WH(QueryDataAvailable, "WinHttpQueryDataAvailable") && ALBW_WH(ReadData, "WinHttpReadData") &&
-        ALBW_WH(CloseHandle, "WinHttpCloseHandle"))
+        ALBW_WH(SetOption, "WinHttpSetOption") && ALBW_WH(SetTimeouts, "WinHttpSetTimeouts") &&
+        ALBW_WH(SendRequest, "WinHttpSendRequest") && ALBW_WH(ReceiveResponse, "WinHttpReceiveResponse") &&
+        ALBW_WH(QueryHeaders, "WinHttpQueryHeaders") && ALBW_WH(QueryDataAvailable, "WinHttpQueryDataAvailable") &&
+        ALBW_WH(ReadData, "WinHttpReadData") && ALBW_WH(CloseHandle, "WinHttpCloseHandle"))
         return 0;
 #undef ALBW_WH
     FreeLibrary(m);
@@ -215,6 +240,8 @@ static int albw_win_update_fetch(const AlbwWinHttp *w, const char *cur_ver, cons
     if (!c) goto done;
     r = w->OpenRequest(c, L"GET", L"" ALBW_UPD_API_PATH, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!r) goto done;
+    DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (!w->SetOption(r, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof redir)) goto done;
     if (!w->SendRequest(r, hdr, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) || !w->ReceiveResponse(r, NULL)) goto done;
     DWORD code = 0, sz = sizeof code;
     if (!w->QueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz,
@@ -238,9 +265,9 @@ static int albw_win_update_fetch(const AlbwWinHttp *w, const char *cur_ver, cons
             DWORD avail = 0, got = 0;
             if (!b || !w->QueryDataAvailable(r, &avail)) { free(b); b = NULL; break; }
             if (!avail) break;
-            if (n + avail > ALBW_UPD_BODY_MAX) { free(b); b = NULL; break; }   /* not a release answer */
-            if (n + avail > cap) {
-                while (n + avail > cap) cap *= 2;
+            if (avail > ALBW_UPD_BODY_MAX - n) { free(b); b = NULL; break; }   /* not a release answer */
+            if (avail > cap - n) {
+                while (avail > cap - n) cap *= 2;
                 char *nb = (char *)realloc(b, cap + 1);
                 if (!nb) { free(b); b = NULL; break; }
                 b = nb;

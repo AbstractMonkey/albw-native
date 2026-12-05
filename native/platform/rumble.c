@@ -48,7 +48,7 @@ static struct {
     float kick_lo_ms, kick_hi_ms;
     float mix_lo, mix_hi;
     uint16_t sent_lo, sent_hi;
-    int paused, inited;
+    int paused, inited, stop_pending;
     uint32_t next_handle, sends;
 } rmb = {
     .min_send_ms = RMB_SEND_USB_MS, .duck = 1.0f, .resume_fade = 1.0f, .master = 1.0f, .sustain = 0.6f,
@@ -137,29 +137,43 @@ static int rmb_absdiff(int a, int b) { return a > b ? a - b : b - a; }
 static void rmb_send(uint16_t lo, uint16_t hi) {
     if (!rmb.pad || !rmb.has_rumble) {     /* nothing to drive: keep the bookkeeping only */
         rmb.sent_lo = lo, rmb.sent_hi = hi;
+        rmb.stop_pending = 0;
         return;
     }
     double since = rmb.now_ms - rmb.last_send_ms;
     int nonzero = lo || hi, was = rmb.sent_lo || rmb.sent_hi;
-    int zeroing = !nonzero && was;
+    int zeroing = !nonzero && (was || rmb.stop_pending);
     int onset = (!rmb.sent_lo && lo) || (!rmb.sent_hi && hi);
+    double onset_min = rmb.wireless ? rmb.min_send_ms : RMB_ONSET_MIN_MS;
     int changed = rmb_absdiff(lo, rmb.sent_lo) > RMB_QUANT || rmb_absdiff(hi, rmb.sent_hi) > RMB_QUANT;
     int due = changed && since >= rmb.min_send_ms;
     int keepalive = nonzero && since >= RMB_KEEPALIVE_MS;
-    if (!(zeroing || (onset && since >= RMB_ONSET_MIN_MS) || due || keepalive)) return;
-    SDL_RumbleGamepad((SDL_Gamepad *)rmb.pad, lo, hi, nonzero ? RMB_SDL_DURATION_MS : 0);
+    if (!(zeroing || (onset && since >= onset_min) || due || keepalive)) return;
+    bool ok = SDL_RumbleGamepad((SDL_Gamepad *)rmb.pad, lo, hi, nonzero ? RMB_SDL_DURATION_MS : 0);
     rmb.sends++;
-    rmb.sent_lo = lo, rmb.sent_hi = hi;
-    rmb.last_send_ms = rmb.now_ms;
+    if (ok) {
+        rmb.sent_lo = lo, rmb.sent_hi = hi;
+        rmb.stop_pending = 0;
+        rmb.last_send_ms = rmb.now_ms;
+    } else if (!nonzero) {
+        rmb.sent_lo = rmb.sent_hi = 0;
+        rmb.stop_pending = 1;
+    }
 }
 
 static void rmb_force_zero(void) {
+    int ok = 1;
     if (rmb.pad && rmb.has_rumble) {
-        SDL_RumbleGamepad((SDL_Gamepad *)rmb.pad, 0, 0, 0);
+        ok = SDL_RumbleGamepad((SDL_Gamepad *)rmb.pad, 0, 0, 0) ? 1 : 0;
         rmb.sends++;
     }
     rmb.sent_lo = rmb.sent_hi = 0;
-    rmb.last_send_ms = rmb.now_ms;
+    rmb.stop_pending = !ok;
+    if (ok) rmb.last_send_ms = rmb.now_ms;
+}
+
+int rumble_is_active_target(void) {
+    return !rmb.paused && rmb.master > 0.0f && rmb.pad != NULL && rmb.has_rumble;
 }
 
 /* ------------------------------------------------------------------ settings */
@@ -347,10 +361,14 @@ int rumble_is_playing(uint32_t handle) {
 /* ------------------------------------------------------------------ tick */
 void rumble_tick(float real_dt_ms) {
     if (!(real_dt_ms > 0.0f)) real_dt_ms = 0.0f;          /* negative / NaN */
-    if (real_dt_ms > RMB_HITCH_MS) {                       /* hitch: late one-shots are wrong ones */
+    if (real_dt_ms > RMB_HITCH_MS) {                       /* hitch: drop late pre-existing transients */
+        int any_old = 0;
         for (int i = 0; i < RUMBLE_MAX_VOICES; i++)
-            if (rmb.v[i].active && rmb.v[i].p.bus == RUMBLE_BUS_TRANSIENT) rmb.v[i].active = 0;
-        rmb.kick_lo_ms = rmb.kick_hi_ms = 0.0f;
+            if (rmb.v[i].active && rmb.v[i].p.bus == RUMBLE_BUS_TRANSIENT && rmb.v[i].t_ms > 0.0f) {
+                rmb.v[i].active = 0;
+                any_old = 1;
+            }
+        if (any_old) rmb.kick_lo_ms = rmb.kick_hi_ms = 0.0f;
     }
     float dt = real_dt_ms > RMB_DT_CLAMP_MS ? RMB_DT_CLAMP_MS : real_dt_ms;
     rmb.now_ms += real_dt_ms;

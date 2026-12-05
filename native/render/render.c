@@ -2568,7 +2568,7 @@ static int vtx_opt(void) {
 
 /* counters (tests, ALBW_PASS_TRACE-style probes in gdb) */
 unsigned long render_texhash_checked, render_texhash_skipped, render_texidx_queries, render_texidx_scans;
-unsigned long render_idx_cache_hits, render_idx_cache_misses, render_vtx_uploads, render_vtx_uploads_saved;
+unsigned long render_vtx_uploads, render_vtx_uploads_saved;
 unsigned long render_texpack_queued, render_texpack_applied, render_texpack_dropped, render_texpack_kept;
 
 /* 64-bit content hash for the dirty checks: independent 32-bit lanes (4 on i386: registers; 8 on 64-bit), ONE
@@ -2657,13 +2657,13 @@ static TexAux *tex_aux(size_t idx) {
 }
 
 /* re-hash backoff of small textures nobody announces writes to: after 30 unchanged checks every 2nd frame,
-   after 90 every ALBW_TEXHASH_BACKOFF-th (default 4, 1 = every frame). A texture the CPU was once seen to change
-   (font sheets, glyph caches) is marked volatile and keeps its per-frame check. */
+   after 90 every ALBW_TEXHASH_BACKOFF-th (default 1 = every frame; opt-in 2..60). A texture the CPU was once seen
+   to change (font sheets, glyph caches) is marked volatile and keeps its per-frame check. */
 static int texhash_backoff_max(void) {
     static int mx = -1;
     if (mx < 0) {
         const char *e = getenv("ALBW_TEXHASH_BACKOFF");
-        mx = e ? atoi(e) : 4;
+        mx = e ? atoi(e) : 1;
         if (mx < 1) mx = 1;
         if (mx > 60) mx = 60;
     }
@@ -2727,15 +2727,21 @@ static void rng_add_page(uintptr_t page, uint32_t tex) {
     g_rng_node[g_rng_nnode] = (RngNode){tex, g_rng_head[s]};
     g_rng_head[s] = (uint32_t)(++g_rng_nnode);
 }
+static uint64_t span_end(uintptr_t a, size_t bytes) {
+    return (uint64_t)a <= UINT64_MAX - (uint64_t)bytes ? (uint64_t)a + (uint64_t)bytes : UINT64_MAX;
+}
+static int span_overlaps(uintptr_t a, uint64_t ae, uintptr_t b, uint64_t be) {
+    return (uint64_t)a < be && (uint64_t)b < ae;
+}
 static void rng_add_span(uintptr_t a, size_t bytes, uint32_t tex) {
     if (!bytes) return;   /* never overlaps anything (render_mem_written's test) */
-    uintptr_t last = a + (bytes - 1);
-    if (last < a || (last >> RNG_SHIFT) - (a >> RNG_SHIFT) >= RNG_MAX_PAGES) {
+    uint64_t last = (uint64_t)a + (uint64_t)(bytes - 1);
+    if (last < (uint64_t)a || last > (uint64_t)UINTPTR_MAX || (last >> RNG_SHIFT) - ((uint64_t)a >> RNG_SHIFT) >= RNG_MAX_PAGES) {
         VEC_PUSH(g_rng_big, g_rng_nbig, g_rng_capbig);
         g_rng_big[g_rng_nbig++] = tex;
         return;
     }
-    for (uintptr_t pg = a >> RNG_SHIFT; pg <= last >> RNG_SHIFT; pg++) rng_add_page(pg, tex);
+    for (uintptr_t pg = a >> RNG_SHIFT; pg <= (uintptr_t)last >> RNG_SHIFT; pg++) rng_add_page(pg, tex);
 }
 static size_t tex_dirty_span(const TexEnt *t) { return texfmt_size(t->fmt, t->w, t->h) * (t->cube ? 1 : 2); }
 static void rng_sync(void) {
@@ -2752,21 +2758,21 @@ static void rng_sync(void) {
         else rng_add_span(t->addr, bytes, (uint32_t)g_rng_indexed);
     }
 }
-/* render_mem_written's per-texture test, unchanged */
-static bool tex_write_overlaps(const TexEnt *t, uintptr_t a, uintptr_t e) {
+/* render_mem_written's per-texture test, overflow-safe */
+static bool tex_write_overlaps(const TexEnt *t, uintptr_t a, uint64_t e) {
     size_t bytes = tex_dirty_span(t); /* + mip chain bound */
     if (t->cube) {
         for (int f = 0; f < 6; f++)
-            if (t->faces[f] < e && t->faces[f] + bytes > a) return true;
+            if (span_overlaps(t->faces[f], span_end(t->faces[f], bytes), a, e)) return true;
         return false;
     }
-    return t->addr < e && t->addr + bytes > a;
+    return span_overlaps(t->addr, span_end(t->addr, bytes), a, e);
 }
-static void tex_mark_written_linear(uintptr_t a, uintptr_t e) {
+static void tex_mark_written_linear(uintptr_t a, uint64_t e) {
     for (size_t i = 0; i < R.ntex; i++)
         if (tex_write_overlaps(&R.tex[i], a, e)) R.tex[i].dirty = true;
 }
-static void rng_check(uint32_t ti, uintptr_t a, uintptr_t e) {
+static void rng_check(uint32_t ti, uintptr_t a, uint64_t e) {
     if (ti >= R.ntex || g_rng_seen[ti] == g_rng_stamp) return;
     g_rng_seen[ti] = g_rng_stamp;
     TexEnt *t = &R.tex[ti];
@@ -2774,8 +2780,9 @@ static void rng_check(uint32_t ti, uintptr_t a, uintptr_t e) {
 }
 /* exactly the textures the linear scan marks: every overlapping range shares a page with [a, e) (or is in the
    big list) and each candidate goes through the same test */
-static void tex_mark_written(uintptr_t a, uintptr_t e) {
-    if (!texhash_opt() || e <= a || ((e - 1) >> RNG_SHIFT) - (a >> RNG_SHIFT) >= RNG_QUERY_MAX_PAGES) {
+static void tex_mark_written(uintptr_t a, uint64_t e) {
+    if (!texhash_opt() || e <= (uint64_t)a || e - 1 > (uint64_t)UINTPTR_MAX ||
+        (((uintptr_t)(e - 1)) >> RNG_SHIFT) - (a >> RNG_SHIFT) >= RNG_QUERY_MAX_PAGES) {
         render_texidx_scans++;
         tex_mark_written_linear(a, e);
         return;
@@ -2795,34 +2802,15 @@ static void tex_mark_written(uintptr_t a, uintptr_t e) {
     }
     for (size_t i = 0; i < g_rng_nbig; i++) rng_check(g_rng_big[i], a, e);
     if (!g_rng_used) return;
-    for (uintptr_t pg = a >> RNG_SHIFT; pg <= (e - 1) >> RNG_SHIFT; pg++) {
+    uintptr_t last = (uintptr_t)(e - 1);
+    for (uintptr_t pg = a >> RNG_SHIFT; pg <= last >> RNG_SHIFT; pg++) {
         size_t s = rng_slot(pg);
         if (!g_rng_key[s]) continue;
         for (uint32_t nd = g_rng_head[s]; nd; nd = g_rng_node[nd - 1].next) rng_check(g_rng_node[nd - 1].tex, a, e);
     }
 }
 
-/* ---------------------------------------------------------------- T2-2: index range cache
- * min / max of an index buffer, cached per (address, count, size) for the rest of the frame (models drawn more
- * than once: shadow passes, instances). Dropped at frame end, on a state load and on a write announced over it. */
-#define IDX_CACHE 256u
-typedef struct { uintptr_t ptr; uint32_t count, gen, mn, mx; uint8_t u16; } IdxEnt;
-static IdxEnt g_idx_cache[IDX_CACHE];
-static uint32_t g_idx_gen = 1;
-static uint32_t g_idx_live;   /* entries filled in this generation */
-static void idx_cache_reset(void) {
-    if (++g_idx_gen == 0) { memset(g_idx_cache, 0, sizeof g_idx_cache); g_idx_gen = 1; }
-    g_idx_live = 0;
-}
-static void idx_cache_written(uintptr_t a, uintptr_t e) {
-    if (!g_idx_live) return;
-    for (unsigned i = 0; i < IDX_CACHE; i++) {
-        IdxEnt *c = &g_idx_cache[i];
-        if (c->gen != g_idx_gen) continue;
-        uintptr_t ce = c->ptr + (uintptr_t)c->count * (c->u16 ? 2u : 1u);
-        if (c->ptr < e && ce > a) c->gen = 0;
-    }
-}
+/* ---------------------------------------------------------------- T2-2: branchless index min/max */
 static void idx_scan(const void *indices, int index_u16, uint32_t count, uint32_t *mn_out, uint32_t *mx_out) {
     uint32_t mn = 0xFFFFFFFFu, mx = 0;
     if (index_u16) {
@@ -2843,27 +2831,12 @@ static void idx_scan(const void *indices, int index_u16, uint32_t count, uint32_
     *mn_out = mn;
     *mx_out = mx;
 }
-static void idx_minmax(const void *indices, int index_u16, uint32_t count, uint32_t *mn, uint32_t *mx) {
-    uintptr_t p = (uintptr_t)indices;
-    uint8_t u = index_u16 ? 1 : 0;
-    uint32_t h = (uint32_t)(((uint64_t)p * 0x9E3779B97F4A7C15ull) >> 40) ^ count * 0x85EBCA6Bu ^ u;
-    IdxEnt *c = &g_idx_cache[h & (IDX_CACHE - 1)];
-    if (c->gen == g_idx_gen && c->ptr == p && c->count == count && c->u16 == u) {
-        render_idx_cache_hits++;
-        *mn = c->mn;
-        *mx = c->mx;
-        return;
-    }
-    render_idx_cache_misses++;
-    idx_scan(indices, index_u16, count, mn, mx);
-    if (c->gen != g_idx_gen) g_idx_live++;
-    *c = (IdxEnt){p, count, g_idx_gen, *mn, *mx, u};
-}
 
 void render_mem_written(const void *addr, size_t size) {
     if (!addr || !size) return;
     if (R.ext.mem) R.ext.mem((uintptr_t)addr, size);
-    uintptr_t a = (uintptr_t)addr, e = a + size;
+    uintptr_t a = (uintptr_t)addr;
+    uint64_t e = span_end(a, size);
     lock();
     static int dbg = -1;
     if (dbg < 0) dbg = getenv("ALBW_SURF_WRITE_TRACE") != NULL;
@@ -2872,7 +2845,7 @@ void render_mem_written(const void *addr, size_t size) {
     if (dbg)
         for (size_t i = 0; i < R.nsurf; i++) {
             Surface *s = R.surf[i];
-            if (s->addr < e && s->addr + s->bytes > a) {
+            if (span_overlaps(s->addr, span_end(s->addr, s->bytes), a, e)) {
                 const uint32_t *w = (const uint32_t *)addr;
                 size_t n = size / 4, same = 1;
                 for (size_t k = 1; k < n; k++) if (w[k] != w[0]) { same = 0; break; }
@@ -2882,7 +2855,6 @@ void render_mem_written(const void *addr, size_t size) {
             }
         }
     tex_mark_written(a, e);
-    if (vtx_opt()) idx_cache_written(a, e);
     unlock();
 }
 
@@ -4094,7 +4066,7 @@ static bool vtx_upload_coalesced(uint32_t vmin, uint32_t nv, size_t *off) {
             int esz = ATTR_SIZE[R.attr[j].type] * R.attr[j].count;
             size_t sj = (size_t)(R.attr[j].stride ? R.attr[j].stride : esz);
             size_t d = (size_t)(R.attr[j].ptr - base);
-            if (sj != stride || d >= stride || d % (size_t)ATTR_SIZE[R.attr[j].type]) break;
+            if (sj != stride || d >= stride || d > end || d % (size_t)ATTR_SIZE[R.attr[j].type]) break;
             size_t ej = d + (size_t)(nv - 1) * stride + (size_t)esz;
             if (ej > STREAM_BYTES / 2) break;
             if (ej > end) end = ej;
@@ -4301,7 +4273,7 @@ void render_draw_indexed(int prim, const void *indices, int index_u16, uint32_t 
     if (!count || !indices || !render_ready()) return;
     lock();
     uint32_t mn = 0xFFFFFFFFu, mx = 0;
-    if (vtx_opt()) idx_minmax(indices, index_u16, count, &mn, &mx);   /* T2-2: cached per frame, split loops */
+    if (vtx_opt()) idx_scan(indices, index_u16, count, &mn, &mx);   /* T2-2: branchless scan */
     else
         for (uint32_t i = 0; i < count; i++) {
             uint32_t v = index_u16 ? ((const uint16_t *)indices)[i] : ((const uint8_t *)indices)[i];
@@ -4498,23 +4470,29 @@ static __attribute__((noinline)) void tp_drain(void) {
         size_t idx = (size_t)res.tag;
         TexEnt *t = res.tag < (uint64_t)R.ntex ? &R.tex[idx] : NULL;
         TexAux *x = t ? tex_aux(idx) : NULL;
-        if (!t || t->cube || t->dirty || !res.rgba || x->tp_seq != res.seq || t->hash != x->tp_req_hash) {
+        size_t lv0 = (t && !t->cube && t->addr) ? level_bytes(t->fmt, t->w, t->h, 1) : 0;
+        if (!t || t->cube || t->dirty || !res.rgba || x->tp_seq != res.seq ||
+            t->hash != x->tp_req_hash || !lv0 || tex_bytes_hash((const void *)t->addr, lv0) != x->tp_req_hash) {
+            if (t && !t->cube && t->addr && lv0 && x && x->tp_seq == res.seq && t->hash == x->tp_req_hash) {
+                t->dirty = true;
+                x->tp_seq = 0;
+            }
             free(res.rgba);
             render_texpack_dropped++;
-            continue;
-        }
-        x->tp_seq = 0;
-        if (!bound) { set_active_tex(7); bound = true; }   /* a unit draws do not use (as tex_prewarm) */
-        bind_tex2d(7, t->tex);
-        if (tex_put_replacement(t, GL_TEXTURE_2D, res.rgba, res.w, res.h, 1)) {
-            x->tp_shown = 1;
-            x->tp_hash = t->hash;
-            x->tp_levels = (uint8_t)t->up_levels;
-            t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
-            t->p_maxl = t->p_minl = -1;
-            tex_lodbias_ensure(idx + 1);
-            g_tex_lodbias[idx] = -1e9f;
-            render_texpack_applied++;
+        } else {
+            x->tp_seq = 0;
+            if (!bound) { set_active_tex(7); bound = true; }   /* a unit draws do not use (as tex_prewarm) */
+            bind_tex2d(7, t->tex);
+            if (tex_put_replacement(t, GL_TEXTURE_2D, res.rgba, res.w, res.h, 1)) {
+                x->tp_shown = 1;
+                x->tp_hash = t->hash;
+                x->tp_levels = (uint8_t)t->up_levels;
+                t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
+                t->p_maxl = t->p_minl = -1;
+                tex_lodbias_ensure(idx + 1);
+                g_tex_lodbias[idx] = -1e9f;
+                render_texpack_applied++;
+            }
         }
         if (SDL_GetTicksNS() - t0 > 2000000) break;
     }
@@ -4620,7 +4598,6 @@ void render_frame_end(void) {
     }
     tp_drain();       /* finished texture-pack replacements (T2-4) */
     tex_prewarm();    /* textures of models just loaded */
-    idx_cache_reset();   /* T2-2: index ranges are cached within a frame */
     gl_shadow_invalidate_all();
     g_gl_rvao_enabled_valid = false;
     /* at most once every POOL_GC_EVERY frames: above the high-water mark the scan of the whole pool and the
@@ -5059,7 +5036,6 @@ void render_ss_loaded(void) {
        state stays: a shown replacement is matched by the bytes' hash, a pending one is dropped by tp_drain. */
     for (size_t i = 0; i < g_tex_aux_cap; i++) { g_tex_aux[i].bo_streak = 0; g_tex_aux[i].bo_next = 0; }
     g_rng_stale = true;
-    idx_cache_reset();
     g_tex_ht_ntex = (size_t)-1;
     g_nrt_samp = 0;
     gl_shadow_invalidate_all();

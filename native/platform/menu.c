@@ -1084,9 +1084,9 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
  * next to title_composite; noinline like that one, so the composite's stack frame stays small. */
 static __attribute__((noinline, unused)) void menu_update_banner(GLuint fbo, const Layout *l) {
     char txt[96];
-    if (fbo != 0 || g_menu_open || !l->visible[SCREEN_TOP] || !at_title()) return;
+    if (fbo != 0 || g_menu_open || !l->visible[SCREEN_TOP]) return;
     menu_update_sync();
-    if (!update_ui_banner_text(txt, sizeof txt)) return;
+    if (!update_ui_banner_text(txt, sizeof txt) || !at_title()) return;
     menu_gl_init();
     float rx = l->r[SCREEN_TOP].x, ry = l->r[SCREEN_TOP].y, rw = l->r[SCREEN_TOP].w, rh = l->r[SCREEN_TOP].h;
     float s = rw / (MENU_FONT_W * 60.0f);
