@@ -50,3 +50,18 @@ void plat_begin_screen(int screen);         /* bind that screen's render target 
 void plat_screen_size(int screen, int *w, int *h);   /* render-target size in pixels */
 void plat_end_frame(void);                  /* composite both screens into the window, present, pace 60 Hz */
 uint64_t plat_ticks_ns(void);
+
+/* Split non-blocking GL shader/program helpers (batched prewarm & async runtime compilation) */
+GLuint gl_shader_start(GLenum type, const char *src);
+void gl_shader_finish(GLuint shader, const char *src);
+GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable);
+int gl_program_finish(GLuint prog, GLuint vs_obj, GLuint fs_obj, int abort_on_fail);
+void gl_delete_program(GLuint prog);
+int gl_has_parallel_compile(void);
+int gl_program_poll_ready(GLuint prog);
+int gl_program_binary_supported(void);
+int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *fmt, void *bin);
+int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len);
+
+/* Throttled (~50 ms) prewarm progress bar overlay; pumps window events, returns 1 if quit requested */
+int plat_prewarm_progress(int done, int total);
