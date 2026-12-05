@@ -41,6 +41,7 @@ SDL_InitFlags SDL_WasInit(SDL_InitFlags f) { return f; }
 /* ------------------------------------------------------------------ fake game memory */
 #ifndef RUMBLE_TEST_NO_GAME
 uint32_t data_0070FB60;                 /* strong here: PlayerData instance pointer (guest word) */
+uint32_t data_00708998;                 /* strong here: CameraMgr instance pointer (guest word) */
 static uint8_t *g_guest;                /* below 4 GiB in both builds */
 static void guest_init(void) {
 #if UINTPTR_MAX > 0xFFFFFFFFu
@@ -648,6 +649,40 @@ static void test_hooks_quake(void) {
     s.valid = 1, s.action = WAIT, s.hp = 24;
     rumble_hooks_observe(&s, 16.0f);
     CHECK(rmh.tremor == 0);
+
+    /* 4 s polled tremor safety cap: must stop and stay spent until q < 0.15 */
+    g_q = 0.45f;
+    for (int i = 0; i < 20; i++) {
+        rumble_hooks_read_game(&s);
+        s.valid = 1, s.action = WAIT, s.hp = 24;
+        rumble_hooks_observe(&s, 16.0f);
+        rumble_tick(16.0f);
+    }
+    uint32_t capped_h = rmh.tremor;
+    CHECK(capped_h != 0 && rumble_is_playing(capped_h));
+    for (int i = 0; i < 280; i++) {                    /* ~4.5 s while still >= 0.30 */
+        rumble_hooks_read_game(&s);
+        s.valid = 1, s.action = WAIT, s.hp = 24;
+        rumble_hooks_observe(&s, 16.0f);
+        rumble_tick(16.0f);
+    }
+    CHECK(rmh.tremor == 0 && !rumble_is_playing(capped_h) && rmh.tremor_spent == 1);
+    CHECK(stats().quake_tremors == 2);
+    g_q = 0.10f;                                       /* drop below 0.15 re-arms */
+    rumble_hooks_read_game(&s);
+    s.valid = 1, s.action = WAIT, s.hp = 24;
+    rumble_hooks_observe(&s, 16.0f);
+    CHECK(rmh.tremor_spent == 0);
+
+    /* preset 4 damage-path dedup: quake impulse suppressed during player damage action */
+    hooks_start();
+    rumble_hooks_set_quake_probe(quake_probe);
+    g_q = 0.6f;
+    rumble_hooks_read_game(&s);
+    s.valid = 1, s.action = DMG_NORMAL_F, s.hp = 22;
+    rumble_hooks_observe(&s, 16.0f);
+    rumble_tick(16.0f);
+    CHECK(stats().hits_light == 1 && stats().quake_impulses == 0);
     rumble_hooks_set_quake_probe(NULL);
 }
 
@@ -655,22 +690,57 @@ static void test_hooks_read_game(void) {
     reset_all();
     RumbleHooksSample s;
 #ifdef RUMBLE_TEST_NO_GAME
-    CHECK(&data_0070FB60 == NULL);                     /* weak, undefined: no game linked */
-    CHECK(rumble_hooks_read_game(&s) == 0 && s.action == -1 && s.hp == -1);
+    CHECK(&data_0070FB60 == NULL && &data_00708998 == NULL);
+    CHECK(rumble_hooks_read_game(&s) == 0 && s.action == -1 && s.hp == -1 && s.quake < 0.0f);
+    CHECK(albw_rumble_player_hp() == -1 && albw_camera_quake_level() < 0.0f);
     rumble_hooks_reset();
     for (int i = 0; i < 100; i++) rumble_hooks_tick(16.0f);   /* harmless without the game */
     CHECK(stats().hits_light + stats().hits_heavy + stats().deaths == 0);
 #else
     guest_init();
     data_0070FB60 = 0;
+    data_00708998 = 0;
     CHECK(rumble_hooks_read_game(&s) == 0);            /* no PlayerData yet */
-    uint32_t root = gaddr(0x100), act = gaddr(0x200);
+    uint32_t root = gaddr(0x100), act = gaddr(0x200), actor = gaddr(0x300);
     data_0070FB60 = root;
     CHECK(rumble_hooks_read_game(&s) == 0);            /* no action object yet */
     memcpy(g_guest + 0x100 + 0x14, &act, 4);
+    memcpy(g_guest + 0x100 + 0x10, &actor, 4);
+    g_guest[0x300 + 0x598] = 24;
+    g_guest[0x300 + 0x599] = 48;                       /* 12 max hearts = 0x30 quarter-hearts */
     int16_t id = DMG_BIG_F;
     memcpy(g_guest + 0x200 + 0x42, &id, 2);
-    CHECK(rumble_hooks_read_game(&s) == 1 && s.action == DMG_BIG_F && s.hp == -1);
+    CHECK(rumble_hooks_read_game(&s) == 1 && s.action == DMG_BIG_F && s.hp == 24 && s.quake < 0.0f);
+    g_guest[0x300 + 0x598] = 80;                       /* hp > max_hp: rejected */
+    CHECK(albw_rumble_player_hp() == -1);
+    g_guest[0x300 + 0x598] = 24;
+
+    /* CameraMgr -> +0x18 ctrl -> +0x184 CameraQuake */
+    uint32_t cam_mgr = gaddr(0x800), cam_ctrl = gaddr(0x880), cam_q = gaddr(0xB00);
+    memset(g_guest + 0x800, 0, 0x800);
+    data_00708998 = cam_mgr;
+    memcpy(g_guest + 0x800 + 0x18, &cam_ctrl, 4);
+    memcpy(g_guest + 0x880 + 0x184, &cam_q, 4);
+    CHECK(fabsf(albw_camera_quake_level()) < 1e-6f);   /* valid & idle = 0.0f */
+    g_guest[0xB00 + 0x10] = 3;                         /* slots 0 and 1 active */
+    uint16_t tot0 = 40, rem0 = 20, dly0 = 0;
+    float amp0 = -0.50f;                               /* |-0.50| * (20/40) / 0.50 = 0.50 */
+    memcpy(g_guest + 0xB00 + 0x14 + 0x00, &tot0, 2);
+    memcpy(g_guest + 0xB00 + 0x14 + 0x04, &amp0, 4);
+    memcpy(g_guest + 0xB00 + 0x14 + 0x10, &rem0, 2);
+    memcpy(g_guest + 0xB00 + 0x14 + 0x12, &dly0, 2);
+    uint16_t tot1 = 25, rem1 = 25, dly1 = 2;           /* delayed slot ignored until dly_left == 0 */
+    float amp1 = 0.90f;
+    memcpy(g_guest + 0xB00 + 0x2C + 0x00, &tot1, 2);
+    memcpy(g_guest + 0xB00 + 0x2C + 0x04, &amp1, 4);
+    memcpy(g_guest + 0xB00 + 0x2C + 0x10, &rem1, 2);
+    memcpy(g_guest + 0xB00 + 0x2C + 0x12, &dly1, 2);
+    NEAR(albw_camera_quake_level(), 0.50f, 1e-5);
+    dly1 = 0;
+    memcpy(g_guest + 0xB00 + 0x2C + 0x12, &dly1, 2);
+    NEAR(albw_camera_quake_level(), 1.00f, 1e-5);      /* 0.90 / 0.50 clamped to 1.0 */
+    data_00708998 = 0;
+
     id = 178;                                          /* out of the table: not trusted */
     memcpy(g_guest + 0x200 + 0x42, &id, 2);
     CHECK(rumble_hooks_read_game(&s) == 0);
@@ -706,6 +776,70 @@ static void test_hooks_read_game(void) {
     CHECK(rumble_hooks_read_game(&s) == 0);
     data_0070FB60 = 0;
 #endif
+}
+
+static void test_wave3c_presets_feathering_and_p1(void) {
+    CHECK(RUMBLE_CUE_COUNT == 19);
+    for (int c = 0; c < RUMBLE_CUE_COUNT; c++) {
+        const RumblePreset *p = rumble_preset((RumbleCue)c);
+        CHECK(p != NULL && (p->dur_lo_ms > 0.0f || p->dur_hi_ms > 0.0f));
+        CHECK(p->cat == (uint8_t)(c + 1));
+    }
+
+    /* damage feathering monotonicity: 1/4 < 1/2 < 1 < 1.5 <= 1.75 (light), 1/2 < 1 < 2 < 4 (heavy) */
+    float l1 = rumble_hooks_damage_gain(RUMBLE_HIT_LIGHT, 1);
+    float l2 = rumble_hooks_damage_gain(RUMBLE_HIT_LIGHT, 2);
+    float l4 = rumble_hooks_damage_gain(RUMBLE_HIT_LIGHT, 4);
+    float l7 = rumble_hooks_damage_gain(RUMBLE_HIT_LIGHT, 7);
+    CHECK(l1 < l2 && l2 < l4 && l4 < l7 && fabsf(l7 - 1.0f) < 1e-6f);
+    float h2 = rumble_hooks_damage_gain(RUMBLE_HIT_HEAVY, 2);
+    float h8 = rumble_hooks_damage_gain(RUMBLE_HIT_HEAVY, 8);
+    float h16 = rumble_hooks_damage_gain(RUMBLE_HIT_HEAVY, 16);
+    CHECK(h2 < h8 && h8 < h16 && fabsf(h16 - 1.0f) < 1e-6f);
+    CHECK(rumble_hooks_damage_gain(RUMBLE_HIT_GUARD, 4) == 1.0f);
+
+    /* action-edge cues & negative locomotion exclusions */
+    float g = 0.0f;
+    CHECK(rumble_hooks_action_event_cue(0x06, &g) == RUMBLE_CUE_IMPACT_HEAVY && g > 0.9f);
+    CHECK(rumble_hooks_action_event_cue(0x2F, &g) == RUMBLE_CUE_SPIN_ATTACK && g == 1.0f);
+    CHECK(rumble_hooks_action_event_cue(0x69, &g) == RUMBLE_CUE_MERGE_TICK && g == 1.0f);
+    CHECK(rumble_hooks_action_event_cue(0x7C, &g) == RUMBLE_CUE_CHEST_OPEN && g == 1.0f);
+    CHECK(rumble_hooks_action_event_cue(0x84, &g) == RUMBLE_CUE_PORTAL_SWELL);
+    CHECK(rumble_hooks_action_event_cue(0x00, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x07, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x2A, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x44, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x74, &g) == -1);
+
+    hooks_start();
+    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f}, 1);
+    CHECK(stats().action_events == 1);
+    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f}, 10);   /* holding action does not re-fire */
+    CHECK(stats().action_events == 1);
+
+    /* SFX allowlist, denylist, grace discard, and SPSC drain */
+    CHECK(rumble_hooks_sfx_match("SE_EN_BOSS_LAST_DAMAGE", &g) == RUMBLE_CUE_BOSS_FINAL_HIT);
+    CHECK(rumble_hooks_sfx_match("SE_BombS_EXPLOSION", &g) == RUMBLE_CUE_EXPLOSION);
+    CHECK(rumble_hooks_sfx_match("SE_PL_Sword_SWING_360", &g) == RUMBLE_CUE_SPIN_ATTACK);
+    CHECK(rumble_hooks_sfx_match("SE_EN_DAMAGE", &g) == RUMBLE_CUE_HIT_CONFIRM);
+    CHECK(rumble_hooks_sfx_match("SE_PL_HookShot_SHOT", &g) == RUMBLE_CUE_SHOT_KICK);
+    CHECK(rumble_hooks_sfx_match("SE_ENV_WIND", &g) == -1);
+    CHECK(rumble_hooks_sfx_match("SE_PL_DASH_FOOTSTEPS", &g) == -1);
+    CHECK(rumble_hooks_sfx_match("SE_S_HART_WARNING", &g) == -1);
+    CHECK(rumble_hooks_sfx_match("SE_S_DECIDE", &g) == -1);
+    CHECK(rumble_hooks_sfx_match("SE_EN_DAMAGE_VOICE", &g) == -1);
+
+    rumble_hooks_sfx_name("SE_BombL_EXPLOSION");
+    rumble_hooks_sfx_name("SE_PL_DASH_FOOTSTEPS");
+    rumble_hooks_sfx_name("SE_EN_DAMAGE");
+    feed((RumbleHooksSample){1, 0x00, 24, 0.0f}, 1);
+    CHECK(stats().sfx_cues == 2);
+
+    /* SFX queued during reset / grace are discarded */
+    rumble_hooks_reset();
+    rumble_hooks_sfx_name("SE_BombL_EXPLOSION");
+    rumble_hooks_observe(&(RumbleHooksSample){1, 0x00, 24, 0.0f}, 16.0f);
+    CHECK(stats().sfx_cues == 2);
 }
 
 static void test_active_target_and_stop_retry(void) {
@@ -761,7 +895,8 @@ int main(void) {
         {"hitch", test_hitch}, {"preemption", test_preemption}, {"hooks_classes", test_hooks_classes},
         {"hooks_damage", test_hooks_damage}, {"hooks_hp", test_hooks_hp}, {"hooks_death", test_hooks_death},
         {"hooks_reset", test_hooks_reset}, {"hooks_quake", test_hooks_quake},
-        {"hooks_read_game", test_hooks_read_game}, {"env_lock", test_env_lock},
+        {"hooks_read_game", test_hooks_read_game}, {"wave3c_presets_feathering_p1", test_wave3c_presets_feathering_and_p1},
+        {"env_lock", test_env_lock},
         {"active_target_stop_retry", test_active_target_and_stop_retry},
     };
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) {

@@ -47,6 +47,18 @@ void rumble_hooks_tick(float real_dt_ms);       /* once per frame, before rumble
 /* An explicit, gameplay-driven screen shake: magnitude 0..1, duration_ms of the shake. */
 void rumble_hooks_camera_quake(float magnitude, float duration_ms);
 
+/* Live guest memory probes (implemented in rumble_hooks.c; return < 0 when unavailable). */
+int albw_rumble_player_hp(void);
+float albw_camera_quake_level(void);
+
+/* Feathered per-hit gain scalar (quarter_hearts <= 0 falls back when HP source is unavailable). */
+float rumble_hooks_damage_gain(int hit_kind, int quarter_hearts);
+
+/* Wave 3C P1 action-edge and effect-sound cue classifiers (returns RumbleCue or -1). */
+int rumble_hooks_action_event_cue(int action, float *gain_out);
+int rumble_hooks_sfx_match(const char *label, float *gain_out);
+void rumble_hooks_sfx_name(const char *label);  /* SPSC enqueue (safe from sound wrapper) */
+
 /* One frame of observed state (rumble_hooks_read_game fills it from game memory). */
 typedef struct RumbleHooksSample {
     int valid;          /* a player exists */
@@ -65,6 +77,7 @@ int rumble_hooks_action_is_death(int action);
 typedef struct RumbleHooksStats {
     uint32_t hits_light, hits_heavy, hits_element, guards, deaths;
     uint32_t quake_impulses, quake_tremors, quakes_filtered;
+    uint32_t action_events, sfx_cues, sfx_dropped;
     uint32_t rebaselines;
 } RumbleHooksStats;
 void rumble_hooks_stats(RumbleHooksStats *out);

@@ -75,15 +75,27 @@ typedef struct RumblePreset {
     float pulse_period_ms;          /* RUMBLE_ENV_PULSES: on for the first 35 % of each period */
 } RumblePreset;
 
-/* Built-in cues (rumble_preset()). */
+/* Built-in cues (rumble_preset()). Indices 0..6 match Phase 1; 7..18 add Wave 3C cues. */
 typedef enum RumbleCue {
     RUMBLE_CUE_HIT_LIGHT,           /* light hit taken: high-motor snap */
     RUMBLE_CUE_HIT_HEAVY,           /* heavy hit taken: high snap + low body */
     RUMBLE_CUE_HIT_ELEMENT,         /* shock / fire / ice hit */
-    RUMBLE_CUE_GUARD,               /* hit blocked by the shield: metallic double tap */
-    RUMBLE_CUE_DEATH,               /* KO: high drops at 150 ms, low fades over 800 ms */
-    RUMBLE_CUE_QUAKE_IMPULSE,       /* explicit impulsive screen shake (slam, explosion) */
+    RUMBLE_CUE_GUARD,               /* hit blocked by the shield / deflect */
+    RUMBLE_CUE_DEATH,               /* KO: high drops at 250 ms, low fades over 1000 ms */
+    RUMBLE_CUE_QUAKE_IMPULSE,       /* explicit impulsive screen shake / ground slam */
     RUMBLE_CUE_QUAKE_TREMOR,        /* long shake: sustain loop */
+    RUMBLE_CUE_EXPLOSION,           /* bombs, boss death explosion */
+    RUMBLE_CUE_BOSS_FINAL_HIT,      /* boss finishing blow */
+    RUMBLE_CUE_IMPACT_HEAVY,        /* rock/ice break, statues, hammer big land, dash break */
+    RUMBLE_CUE_SPIN_ATTACK,         /* sword spin attack 360 */
+    RUMBLE_CUE_CHARGE_READY,        /* sword spin charge complete tick */
+    RUMBLE_CUE_CLANK,               /* sword deflect / armor bounce / locked door */
+    RUMBLE_CUE_HIT_CONFIRM,         /* enemy hit confirm */
+    RUMBLE_CUE_CHEST_OPEN,          /* treasure chest / big chest / get-item flourish */
+    RUMBLE_CUE_HEAVY_DOOR,          /* boss door opening stone grind */
+    RUMBLE_CUE_MERGE_TICK,          /* wall merge enter / exit / force-out */
+    RUMBLE_CUE_PORTAL_SWELL,        /* Lorule fissure portal / warp swell */
+    RUMBLE_CUE_SHOT_KICK,           /* bow, hookshot, boomerang, sand/tornado rod shot */
     RUMBLE_CUE_COUNT
 } RumbleCue;
 
