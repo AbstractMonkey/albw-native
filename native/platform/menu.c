@@ -73,7 +73,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -86,7 +86,7 @@ static const int menu_video_items[] = {
     MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
     MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
 #endif
-    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_VSYNC, MI_EDIT, MI_STYLE};
+    MI_WINDOWS, MI_FULLSCREEN, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_VSYNC, MI_SHADERS, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -275,6 +275,7 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_INTEGER: snprintf(buf, n, "Integer scale  < %s >", g_layout_cfg.integer_scale ? "On" : "Off"); break;
     case MI_RES: snprintf(buf, n, "Resolution     < %dx (%dx%d) >", render_get_scale(), 400 * render_get_scale(), 240 * render_get_scale()); break;
     case MI_FULLSCREEN: snprintf(buf, n, "Fullscreen     < %s >", menu_fullscreen() ? "On" : "Off"); break;
+    case MI_SHADERS: snprintf(buf, n, "Shader loading < %s >", g_layout_cfg.shader_startup ? "At start-up" : "While playing"); break;
     case MI_VSYNC: {   /* the setting, then what it does on this display */
         static const char *const nm[3] = {"Off", "On", "Auto"};
         char st[48] = "";
@@ -597,6 +598,14 @@ static void route_saveset(const char *name) {
     set_load();
 }
 
+/* Esc > Video > Shader loading. noinline: menu_activate is inlined into plat_end_frame (its stack frame must not
+ * change: save states resume inside it) */
+static __attribute__((noinline)) void menu_shader_loading_toggle(void) {
+    g_layout_cfg.shader_startup = !g_layout_cfg.shader_startup;
+    plat_layout_changed();
+    snprintf(g_menu_note, sizeof g_menu_note, "Saved; applies from the next start");
+}
+
 static void menu_activate(int i, int dir) {
     g_menu_note[0] = 0;
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
@@ -664,6 +673,7 @@ static void menu_activate(int i, int dir) {
         break;
     }
     case MI_FULLSCREEN: plat_fullscreen_set(!menu_fullscreen()); break;
+    case MI_SHADERS: menu_shader_loading_toggle(); break;   /* the next start (render.c startup_prewarm) */
     case MI_VSYNC:   /* Auto -> On -> Off (Left: the other way) */
         g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
         plat_apply_vsync();
@@ -993,6 +1003,15 @@ static void menu_draw(int ww, int wh) {
         float c = i == MI_SWAP && g_separate ? 0.5f : 1.0f;   /* swap only arranges the joined window */
         menu_text(g.dx + cw, y + (g.row - th) * 0.5f, s, buf, c, c, c, 1);
         if (menu_is_slider(i)) menu_zoom_bar(g.dx + cw + ZOOM_BAR_AT * cw, y + g.row * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(i));
+    }
+    /* a list taller than the window scrolls: say so at the right of the first / last row (issue 50: Fullscreen
+     * was below the bottom of a short window's Video list, with nothing showing the list went on) */
+    for (int e = 0; e < 2; e++) {
+        int more = e ? g_menu_scroll + rows < d->n : g_menu_scroll > 0;
+        if (!more) continue;
+        const char *t = e ? "v more" : "^ more";
+        float y = g.dy + g.row * 0.25f + (e ? rows - 1 : 0) * g.row;
+        menu_text(g.dx + g.dw - 7 * cw, y + (g.row - th) * 0.5f, s, t, 0.85f, 0.70f, 0.25f, 1);
     }
     for (int k = 0; k < g.nnotes; k++) {
         float hs = s * 0.75f;

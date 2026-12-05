@@ -2628,6 +2628,10 @@ void plat_end_frame(void) {
  * responsive by pumping SDL events, and returns 1 if quit / window close was requested.
  * Non-window / non-hotplug events (early key/touch inputs during startup) are intentionally
  * discarded here so stale inputs from the loading screen are not replayed on frame 1. */
+/* render.c startup_prewarm: build the recorded shaders before the game starts (layout.cfg shader_loading start,
+ * the default) or while playing (play). Read once at start-up; the Esc menu setting applies from the next start. */
+int plat_shader_startup(void) { return g_layout_cfg.shader_startup; }
+
 int plat_prewarm_progress(int done, int total) {
     if (!win || !ctx) return 0;
     if (g_quit_req) return 1;

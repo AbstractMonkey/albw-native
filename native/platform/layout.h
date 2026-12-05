@@ -44,6 +44,10 @@
  *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
  *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
  *   fullscreen 0              1 = start primary window fullscreen (Esc > Video > Fullscreen)
+ *   shader_loading start      start | play (Esc > Video > Shader loading): build the shaders recorded in
+ *                             programs.cache before the game starts (a progress bar; no stutter later), or
+ *                             a few per frame while playing (no wait, as before v0.2.30); from the next start.
+ *                             ALBW_NO_STARTUP_PREWARM=1 forces play for a run; older builds ignore the key
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
@@ -116,6 +120,7 @@ typedef struct {
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
     int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
     int fullscreen;          /* 1 = start primary window in fullscreen mode; Esc > Video > Fullscreen */
+    int shader_startup;      /* 1 (default): shaders built at start-up; 0: while playing (render.c startup_prewarm) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */
