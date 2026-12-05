@@ -163,6 +163,14 @@ Replacement textures in the Citra / Azahar format work, for example
 GPUs with little memory. Textures drawn by the game at run time are not replaced (as in Citra). Stereoscopic 3D
 (issue 1) is not part of this.
 
+## RomFS overrides
+
+Loose files matching paths inside the European ROM's RomFS (for example translation patches or layout edits)
+override the ROM's copies at start-up. Put them in `~/.local/share/albw-port/romfs/` (portable / launcher mode:
+`<data>/share/albw-port/romfs/`), or point `ALBW_ROMFS_DIR=<folder>` at the directory (for example
+`EU_English/FieldLight.szs` inside it). Only files that already exist in the ROM's RomFS are replaced;
+`ALBW_FS_LOG=1` logs each matched override.
+
 ## Save sets (speed runs)
 
 Keep several sets of save files and switch between them in the game. Make a folder `save-sets` next
