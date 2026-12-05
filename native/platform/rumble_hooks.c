@@ -352,16 +352,22 @@ void rumble_hooks_sfx_name(const char *label) {
 static void rmh_drain_sfx(int emit) {
     uint32_t tail = __atomic_load_n(&rmh_sfx_q.tail, __ATOMIC_RELAXED);
     uint32_t head = __atomic_load_n(&rmh_sfx_q.head, __ATOMIC_ACQUIRE);
+    int log_sfx = rmh_sfx_log_enabled();
     while (tail != head) {
         uint32_t idx = tail & (RMH_SFX_Q_CAP - 1u);
-        if (emit) {
+        if (emit || log_sfx) {
             float gain = 0.0f;
             int cue = rumble_hooks_sfx_match(rmh_sfx_q.labels[idx], &gain);
-            if (rmh_sfx_log_enabled()) {
-                if (cue >= 0) fprintf(stderr, "rumble_sfx: %s -> cue=%d gain=%.2f\n", rmh_sfx_q.labels[idx], cue, gain);
-                else fprintf(stderr, "rumble_sfx: %s -> ignored\n", rmh_sfx_q.labels[idx]);
+            if (log_sfx) {
+                if (cue >= 0) {
+                    fprintf(stderr, "rumble_sfx: %s -> cue=%d gain=%.2f%s\n",
+                            rmh_sfx_q.labels[idx], cue, gain, emit ? "" : " [dormant]");
+                } else {
+                    fprintf(stderr, "rumble_sfx: %s -> ignored%s\n",
+                            rmh_sfx_q.labels[idx], emit ? "" : " [dormant]");
+                }
             }
-            if (cue >= 0 && rumble_play_cue((RumbleCue)cue, gain)) rmh.st.sfx_cues++;
+            if (emit && cue >= 0 && rumble_play_cue((RumbleCue)cue, gain)) rmh.st.sfx_cues++;
         }
         tail++;
         __atomic_store_n(&rmh_sfx_q.tail, tail, __ATOMIC_RELEASE);
