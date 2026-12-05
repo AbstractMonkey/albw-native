@@ -3,6 +3,15 @@
 # native/platform/rumble.c + rumble_hooks.c plus rumble_cal.c. Run inside WSL:
 #   wsl -d mac-recomp -u root -- bash tools/rumble_cal/build.sh
 # Output: tools/rumble_cal/build/{albw-rumble-cal.exe,SDL3.dll,index.html} (gitignored).
+#
+# build/gen/rumble_consts.h is generated on every build and carries, straight from the sources:
+#   - every RMB_* / RMH_* #define of rumble.c / rumble_hooks.c (thresholds, guest offsets, queue sizes);
+#   - the mixer's runtime defaults (CAL_DEF_*), from the rmb initializer;
+#   - CAL_GEN_CUE_NAMES (enum RumbleCue, rumble.h), CAL_GEN_CAT_NAMES (RMB_CAT_*, rumble.c) and
+#     CAL_GEN_SFX_PREFIXES (every label literal rumble_hooks_sfx_match() tests).
+# rumble_cal.c lays out its fake guest image with the offsets, and --self-test compares the three
+# lists with the tool's own tables, so a new cue, category or effect-sound rule fails the self-test
+# until the tool covers it.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -74,10 +83,28 @@ HDR="$GEN/rumble_consts.h"
         echo "#define CAL_DEF_$up $val"
         echo "#define CALSRC_CAL_DEF_$up \"rumble.c:$ln\""
     done
+    # name lists (comma-separated string literals, in source order)
+    cues="$(awk '/^typedef enum RumbleCue/ { on = 1 } on { print } on && /^}/ { exit }' "$NP/rumble.h" |
+        grep -o 'RUMBLE_CUE_[A-Z0-9_]*' | grep -v '^RUMBLE_CUE_COUNT$' | sed 's/^RUMBLE_CUE_//')"
+    cats="$(awk '/^enum [{] RMB_CAT_NONE/ { on = 1 } on { print } on && /};/ { exit }' "$NP/rumble.c" |
+        grep -o 'RMB_CAT_[A-Z0-9_]*' | sed 's/^RMB_CAT_//')"
+    sfx="$(awk '/^int rumble_hooks_sfx_match[(]/ { on = 1 } on { print } on && /^}/ { exit }' "$NP/rumble_hooks.c" |
+        grep -oE 'rmh_(starts_with|contains)[(]label, "[^"]*"[)]' | sed -E 's/.*[(]label, "(.*)"[)]/\1/')"
+    [ -n "$cues" ] && [ -n "$cats" ] && [ -n "$sfx" ] || {
+        echo "build.sh: could not extract RumbleCue / RMB_CAT_* / rumble_hooks_sfx_match literals" >&2; exit 1;
+    }
+    list() { sed 's/.*/"&"/' | paste -sd, -; }
+    echo "#define CAL_GEN_CUE_NAMES $(printf '%s\n' "$cues" | list)"
+    echo "#define CAL_GEN_CAT_NAMES $(printf '%s\n' "$cats" | list)"
+    echo "#define CAL_GEN_SFX_PREFIXES $(printf '%s\n' "$sfx" | list)"
 } > "$HDR.tmp"
 mv "$HDR.tmp" "$HDR"
-for need in RMB_DUCK_LEVEL RMB_QUANT RMB_MIN_GAIN RMH_GRACE_MS RMH_MERGE_MS RMH_HEAVY_DROP RMH_QUAKE_MIN \
-            RMH_PUSH_TREMOR_MIN_MS RMH_ACTION_COUNT; do
+for need in RMB_DUCK_LEVEL RMB_QUANT RMB_MIN_GAIN RMB_KICK_LO_MS RMB_KICK_HI_MS RMB_KICK_MAX_TARGET \
+            RMH_GRACE_MS RMH_MERGE_MS RMH_HEAVY_DROP RMH_QUAKE_MIN RMH_QUAKE_TREMOR_MAX_MS \
+            RMH_PUSH_TREMOR_MIN_MS RMH_ACTION_COUNT RMH_ACTOR_OFS RMH_ACT_OFS RMH_ACT_ID_OFS RMH_HP_OFS \
+            RMH_MAX_HP_OFS RMH_CAM_CTRL_OFS RMH_CAM_QUAKE_OFS RMH_QUAKE_MASK_OFS RMH_QUAKE_SLOT_OFS \
+            RMH_QUAKE_SLOT_STRIDE RMH_QUAKE_AMP_REF RMH_SFX_Q_CAP RMH_SFX_LABEL_MAX \
+            CAL_GEN_CUE_NAMES CAL_GEN_CAT_NAMES CAL_GEN_SFX_PREFIXES; do
     grep -q "^#define $need[[:space:]]" "$HDR" || { echo "build.sh: $need not found (rumble sources changed?)" >&2; exit 1; }
 done
 

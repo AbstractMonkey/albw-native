@@ -1,11 +1,13 @@
 # albw-rumble-cal
 
-A small standalone Windows tool for calibrating controller rumble and auditing the triggers that fire it. It
-drives a real controller through ALBW's **own** rumble code:
+A small standalone Windows tool for tuning controller rumble by feel and auditing the triggers that fire
+it. It drives a real controller through ALBW's **own** rumble code:
 
-- `native/platform/rumble.c` (the mixer, motor curve and HID throttle), compiled unmodified;
-- `native/platform/rumble_hooks.c` (the player-damage and camera-quake observers), compiled unmodified with
-  one rename, `-Drumble_play_cue=cal_rumble_play_cue`. Every cue its state machines fire lands in
+- `native/platform/rumble.c` (the mixer, the 19 cue presets, motor curve and HID throttle), compiled
+  unmodified;
+- `native/platform/rumble_hooks.c` (damage / KO observer, damage feathering, action-edge and effect-sound
+  classifiers, camera-quake observer, and the live HP / quake probes), compiled unmodified with one
+  rename, `-Drumble_play_cue=cal_rumble_play_cue`. Every cue its state machines fire lands in
   `cal_rumble_play_cue()` (in `rumble_cal.c`), which logs it and plays either your **edited** preset or
   the **stock** ALBW preset through the real `rumble_play()`. The header's A/B switch picks which.
 
@@ -19,7 +21,9 @@ From Windows, inside WSL:
 wsl -d mac-recomp -u root -- bash /mnt/c/<path-to-checkout>/tools/rumble_cal/build.sh
 ```
 
-- Compiler: `i686-w64-mingw32-gcc` (32-bit PE, the same ABI as ALBW's `SDL3.dll`).
+- Compiler: `i686-w64-mingw32-gcc` (32-bit PE, the same ABI as ALBW's `SDL3.dll`). `rumble_cal.c` builds
+  warning-free with `-Wall -Wextra -Wshadow -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes
+  -Wformat=2`.
 - SDL3: `/root/albw-work/build/win-deps/SDL3-3.4.20/i686-w64-mingw32` (override with `SDL3_PREFIX=`).
 - Output (gitignored): `tools/rumble_cal/build/albw-rumble-cal.exe`, `SDL3.dll`, `index.html`, and
   `gen/rumble_consts.h`. You can run it straight from `build/`.
@@ -27,28 +31,29 @@ wsl -d mac-recomp -u root -- bash /mnt/c/<path-to-checkout>/tools/rumble_cal/bui
 ### Zero drift
 
 `build.sh` generates `build/gen/rumble_consts.h` on every build. It copies every private `#define RMB_*`
-and `#define RMH_*` from `rumble.c` / `rumble_hooks.c`, records each one's `file:line` (`CALSRC_*`), and
-takes the runtime defaults (`floor_lo`, `floor_hi`, `gamma`, `sustain`, `master`) from `rumble.c`'s
-initializer. The compiler supplies the active macro values for the Windows build. The constants table in the UI and `GET /api/state` comes from
-that header, and the self-test checks that the extracted defaults match the mixer's real output.
+and `#define RMH_*` from `rumble.c` / `rumble_hooks.c` with its `file:line` (`CALSRC_*`), the cue and
+category names from `rumble.h` / `rumble.c`, the effect-sound prefixes `rumble_hooks_sfx_match()` names,
+and the runtime defaults (`floor_lo`, `floor_hi`, `gamma`, `sustain`, `master`) from `rumble.c`'s
+initializer. The self-test checks the extracted values against the linked code.
 
-The player action catalog (the ids, `State_*` names and hit kinds) is written out in `rumble_cal.c`
-because `rumble_hooks.c` keeps its enum private. The self-test runs every catalog entry through the real
-`rumble_hooks_action_hit_kind()` / `_is_death()`. It also scans action ids -2..0xFFFF, so any id that
-fires a cue but is missing from the catalog fails the test.
+The UI has no copy of the mixer's arithmetic: every gain, mix and report percentage it prints comes from
+the server, which runs the real functions. Two things are written out in `rumble_cal.c` because the
+sources keep them private, and the self-test pins both to the real code:
 
-### Toolchain notes (why the extra flags)
+- the player action catalog (60 rows: 36 damage / guard / death rows and 24 action-event rows). Every row
+  goes through `rumble_hooks_action_hit_kind()`, `_is_death()` and `_action_event_cue()`, and a scan of
+  ids -2..0xFFFF fails the test if an id fires a cue but is missing from the catalog;
+- the trigger prediction shown on each gameplay card. Every card and every damage-matrix cell is fired
+  through the real `rumble_hooks_tick()` and must match its prediction.
 
-- The build copies `rumble.c` and generates a private `rumble.h` under `build/gen/`. It
-  removes weak attributes from the two exact gamepad declarations in that header so MinGW binds
-  the mixer entry points. The rest of the header and the mixer source are copied as-is. The build
-  checks the expected declarations, and the self-test calls both mixer functions.
-- For the same reason, `rumble_cal.c` gives strong definitions of `albw_rumble_player_hp()` (returns -1)
-  and `albw_camera_quake_level()` (returns -1.0f). They return exactly `rumble_hooks.c`'s weak defaults,
-  which is ALBW's status quo. It also defines `data_0070FB60 = 0` and an `albw_mem_ss_region()` stub that
-  returns -1, so `rumble_hooks_read_game()` always reports "no player".
-- ALBW itself is unaffected: its game program is a Linux ELF loaded by `windows/loader.c`, where weak
-  symbols work.
+### Toolchain notes
+
+- The build copies `rumble.c` and generates a private `rumble.h` under `build/gen/`, removing the weak
+  attribute from the two gamepad declarations so MinGW binds the mixer entry points.
+- `rumble_hooks.c` references `data_0070FB60`, `data_00708998` and `albw_mem_ss_region()` as weak
+  externals. PE/COFF does not resolve those reliably on i686 MinGW, so `rumble_cal.c` defines them. The
+  probes `albw_rumble_player_hp()` and `albw_camera_quake_level()` are `rumble_hooks.c`'s own.
+- ALBW itself is unaffected: its game program is a Linux ELF loaded by `windows/loader.c`.
 
 ## Run
 
@@ -56,100 +61,136 @@ fires a cue but is missing from the catalog fails the test.
 albw-rumble-cal.exe [--port N] [--no-open] [--verbose] [--self-test]
 ```
 
-- Default port `18492`, bound to `127.0.0.1` only. The browser opens to `http://127.0.0.1:<port>/`
-  unless you pass `--no-open`.
-- The tool sets `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` before `SDL_Init(SDL_INIT_GAMEPAD)`, so
-  input and rumble keep working while the browser has focus.
-- Ctrl+C or closing the console stops cleanly: the console handler asks the main thread (rumble is
-  main-thread only) to call `rumble_hard_stop(true)` and `SDL_RumbleGamepad(pad, 0, 0, 0)`, close the
-  pad and quit SDL. An `atexit` hook backs this up. If the process is killed, every non-zero report
-  still carries a 200 ms SDL duration, so the motors stop on their own.
-- `ALBW_RUMBLE=off|low|medium|high|0..100` locks the master level (as in the game), and the UI shows it
-  as locked.
-- Hotplug is handled. With several pads connected, choose one in the header.
+- Default port `18492`, bound to `127.0.0.1` only. The browser opens unless you pass `--no-open`.
+- `SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1` is set, so rumble keeps working while the browser has
+  focus. Hotplug is handled; with several pads connected, choose one in the header.
+- Ctrl+C or closing the console stops cleanly (`rumble_hard_stop(true)`, zero report, close the pad).
+  If the process is killed, every non-zero report still carries a 200 ms SDL duration, so the motors
+  stop on their own.
+- `ALBW_RUMBLE=off|low|medium|high|0..100` locks the strength as it does in the game; the UI shows the
+  lock. An inherited `ALBW_RUMBLE_HOOKS=0` is ignored here (and reported), because it would silence
+  every trigger test.
 
-### Self-test
+## What the page does
 
-`albw-rumble-cal.exe --self-test` runs deterministic checks and exits 0 on pass. It covers:
+**ALBW Rumble Strength** (always visible under the header). Off 0 % / Low 40 % / Medium 70 % / High 100 %
+are the game's menu levels (`rumble_set_level()`, the mixer's master gain); the slider sets any
+percentage. **Sustain** is `layout.cfg rumble_sustain` (default 60 %, not in the game menu) and scales
+loop cues on the SUSTAIN / AMBIENT bus only, which today means `QUAKE_TREMOR`. The bar shows the last
+cue's signal chain, per motor:
 
-- the link, and the defaults extracted at build time against the mixer's output;
-- all 7 presets and the out-of-range NULL;
-- `rumble_motor_curve` (the ≤ 0.01 off threshold, floor/gamma math, NaN and bounds);
-- the 36 player actions plus the coverage scan;
-- the 500 ms grace window, upgrades, the 200 ms merge, and non-triggers;
-- HP drops (< 8 light, ≥ 8 heavy, reaching 0 is a KO, and the KO latch);
-- death actions, Resurge and the latch;
-- polled quake noise (< 0.15), the impulse rise, the 250 ms tremor and its 4 s cap;
-- pushed quakes: the filter, impulse, and tremor duration;
-- `cal_rumble_play_cue` routing to the edited or stock preset;
-- the play audit: new, merged, preempted, and every reject reason;
-- the JSON escaper, writer and parser, preset validation, clamps, and HTTP header parsing.
+```
+mix    = preset amplitude x gameplay gain x strength [x sustain]
+report = mix <= 0.01 ? off : floor + (1 - floor) x mix^gamma     (floor 0.18 low / 0.12 high, gamma 1.15)
+```
 
-**Known upstream issue (reported, not failed):** a *polled* quake level held at ≥ 0.3 is never capped at
-4 s. `rmh_quake_level()` calls `rmh_tremor(q, RMH_QUAKE_TREMOR_MAX_MS)` on every frame of the hold, and
-`rmh_tremor()` restores `tremor_left_ms` to 4000 each time. Dropping below 0.15 stops it immediately.
-Between 0.15 and 0.3, or with the probe off, the timer can count down. An isolated pushed quake
-(`rumble_hooks_camera_quake`) is capped. If `rumble_hooks.c` is
-fixed, the check passes on its own.
+and the same cue's report percentage at Low, Medium and High side by side. A transient that starts a
+resting motor at a target below 0.60 gets a 100 % kick-start first (30 ms low, 16 ms high). The mixer
+runs that timer even while the mix is still under 1 %, so on a `RAMP_UP` envelope (`CHEST_OPEN`,
+`PORTAL_SWELL`) the kick only reaches the motor if the ramp passes 1 % in time; the bar says when an
+armed kick expires unused.
+
+**Test by gameplay moment.** 54 one-click cards in four groups (Damage Taken, Sword & Combat, Items &
+World, Bosses & Quakes). A click puts that frame's stimuli (action row, HP drop, effect-sound label,
+camera quake) through the real observer. Each card states what happens in the game, the cue and gain,
+the output at the current strength and at each level, and the code trace: the pointer chain or `SE_*`
+prefix that fires it, what stays silent, and the cooldown / dedup rule.
+
+**Damage feathering.** `rumble_hooks_damage_gain(kind, quarter_hearts)` scales a hit by the hearts lost:
+
+| Kind | Gain | Without an HP drop |
+|---|---|---|
+| Light | 0.40 + 0.60 x clamp((qh - 1) / 6) | 0.75 |
+| Heavy | 0.55 + 0.45 x clamp((qh - 2) / 14) | 0.75 |
+| Element | 0.55 + 0.45 x clamp((qh - 1) / 7) | 0.85 |
+| Guard | 1.00 | 1.00 |
+
+The card charts gain and per-level output across ¼, ½, 1, 1.5, 2, 3 and 4+ hearts, fires any column with
+one click, and **Play damage staircase** runs all seven in order, 900 ms apart. "Through observer" sends
+the damage action and HP drop through `rumble_hooks_tick()`; "Direct formula" plays the row's own curve.
+They differ because the observer takes the stronger of the action's kind and the HP drop's kind (an HP
+drop is Light below 8 quarter hearts, Heavy from there): cells marked `*` resolve to another kind than
+the row's action. The HP-lag selector shows what happens when the HP byte drops after the action.
+
+**Sound-effect trigger tester.** Type or pick an `SE_*` label to see how `rumble_hooks_sfx_match()`
+classifies it (denylist first, then the first allowlist prefix, default deny) and fire it through
+`rumble_hooks_sfx_name()` and the per-frame queue.
+
+**Preset matrix.** All 19 cues with envelope preview, per-level output, Edited / Stock audition, loop
+toggle, JSON export / import and **Copy C rmb_presets[]**, which writes initializers in `rumble.c`'s own
+layout with float values that round-trip, plus the matching `rumble_set_floors()` call.
+
+**Hook simulator, motor calibration, action catalog.** Scenarios, `RumbleHooksStats`, manual HP and
+camera-quake controls, the ERM curve editor, the raw deadzone finder (bypasses the mixer), the generated
+constants table, and every catalog row as a one-click action edge.
 
 ## Simulator model
 
-The tool's hook simulator holds one `RumbleHooksSample` (`valid`, `action`, `hp`, `quake`). Once any hook
-endpoint has been used, every tick feeds that sample to `rumble_hooks_observe()` and then calls
-`rumble_tick()` at the chosen rate (30, 60 or 120 Hz).
+The simulator builds a 4 KB fake guest image and points `data_0070FB60` (PlayerData) and `data_00708998`
+(CameraMgr) into it, so the **real** `rumble_hooks_read_game()` and both live probes walk their real
+pointer chains every tick:
 
-- **Auto-arm:** before a single action, HP change or quake, the tool steps `rumble_hooks_observe()`
-  through the baseline / 500 ms grace window in 50 ms steps if needed (logged as "auto-arm"), so one
-  click demonstrates one trigger. The grace scenario is the exception: it calls
-  `rumble_hooks_reset()` and shows the window swallowing a hit.
-- **Scripts** change at most one action per observed frame, so `rumble_hooks_observe()` sees every step.
-  A single action pulse goes neutral (0x00), then the action, then neutral again after `hold_ms`.
-- **HP** starts out unknown (-1, the ALBW weak stub). The first drop sets a baseline of 80 quarter
-  hearts.
-- **Push** switches off the polled source so calm poll frames cannot cut a pushed tremor short.
-- **Polled quake** starts out unknown (-1). The first poll feeds one calm frame (0.0) first, as a live
-  probe would.
-- **Grace / baseline:** the UI's grace and baseline values are mirrored estimates, because
-  `rumble_hooks.c` keeps that state file-static.
+```
+action  *(s16 *)(*(u32 *)(*data_0070FB60 + 0x14) + 0x42)
+HP      *(u8  *)(*(u32 *)(*data_0070FB60 + 0x10) + 0x598)     max HP at +0x599, valid 0x0C..0x50
+quake   *(u32 *)(*(u32 *)(*data_00708998 + 0x18) + 0x184)     CameraQuake: mask +0x10, two slots +0x14
+```
+
+- Until the first trigger test the simulator is idle and both probes report unknown (-1), as they do
+  before a player exists. Once armed it starts as the game does: HP known (80 quarter hearts) and the
+  quake source live at 0. "HP unknown" and "Source off" take a probe offline again.
+- **Auto-arm:** before a test the tool steps the observer through the baseline and 500 ms grace window if
+  needed (logged), so one click demonstrates one trigger. The grace scenario is the exception.
+- **Polled quake:** below 0.15 is noise; a one-frame rise of 0.15 to at least 0.2 fires `QUAKE_IMPULSE`
+  at gain = level; 0.3 held for 250 ms starts `QUAKE_TREMOR`. The tremor stops below 0.15 or **exactly
+  4 s after it started**, and does not restart until the level has dropped below 0.15. The self-test
+  asserts the cap (held level, sagging level, direct samples and through the guest image).
+- **Camera quake presets** (0..8, the `func_004ED46C` call sites) are written into the image as real
+  slots. Their amplitudes and frame counts are ROM data that is not in the source tree: the defaults
+  (0.10..0.90, 12 frames) are assumptions, and the simulator panel lets you change them.
+- **Push** (`rumble_hooks_camera_quake()`) has no call site in the game. A live polled level of 0 stops a
+  pushed tremor on the next frame, so the tool takes the polled source offline while you audition one.
+- The grace / baseline readouts are mirrored estimates; `rumble_hooks.c` keeps that state file-static.
+
+## Self-test
+
+`albw-rumble-cal.exe --self-test` runs deterministic checks without a controller and exits 0 only when
+every check passes. There is no known-issue allowance. It covers the link and extracted defaults; all 19
+presets and their categories; the motor curve; the 60-row action catalog and coverage scan; the guest
+image and both probes; feathering (range, monotonicity, fallbacks, the matrix); grace, upgrade and merge
+rules; HP drops, KO and the death latch; polled and pushed quakes including the 4 s tremor cap; every
+action-edge trigger; the effect-sound allowlist, denylist and queue; all 54 gameplay moments and all
+scenarios against the real observer; the signal chain against the mixer's sent reports at every level;
+cue routing and the play audit; and the JSON / HTTP layer with every endpoint's validation.
 
 ## HTTP API
 
-API bodies and responses use JSON (`{"ok":false,"error":...}` on 4xx/5xx). Requests are
-limited to 64 KB, sent with `Content-Length` (chunked bodies get 411) and served one per connection
-(`Connection: close`). A single loopback `Host` header is required. If a POST has an `Origin` header, it must match that host.
+Bodies and responses are JSON (`{"ok":false,"error":...}` on 4xx/5xx). Requests are limited to 64 KB,
+sent with `Content-Length`, and served one per connection. A loopback `Host` header is required; a POST
+with an `Origin` header must match it.
 
 | Method | Path | Body / query | Notes |
 |---|---|---|---|
-| GET | `/` | | `index.html` from the exe's folder (`GetModuleFileNameW`) |
-| GET | `/api/state` | `?since=<frame seq>&esince=<event seq>` | `session`, `pad`, `debug`, `config`, `constants` + `constants_source`, `hooks`, `frames[]` (seq > since, ring of 512), `events[]` (seq > esince, ring of 256) |
-| GET | `/api/presets` | | 7 cues: `id`, `name`, `label`, `cat_name`, `modified`, `stock{}`, `edited{}` plus enum names |
-| GET | `/api/triggers` | | the 36 actions (hex, `State_*`, group, hit kind, cue, live kind, notes), `hp_rules`, `quake_rules`, `scenarios` |
-| GET | `/api/config` | | the `config` object |
-| POST | `/api/presets/update` | `{cue, <fields>}` or `{cue, preset:{…}}` | `low`/`high` clamped to 0..1; durations, `cooldown_ms` and `pulse_period_ms` must be finite and are clamped (10 s / 10 s / 5 s); enums take an index or a name; `cat` 0..31; `loop` 0 or 1 |
-| POST | `/api/presets/update` | `{batch:[{cue,preset},...], floors?}` | Validates and applies the entire import together |
+| GET | `/` | | `index.html` from the exe's folder |
+| GET | `/api/state` | `?since=<frame seq>&esince=<event seq>` | `pad`, `debug`, `config`, `strength` (levels, curve, last cue's `chain` and `tiers`), `tuning_rev`, `constants`, `hooks`, `frames[]`, `events[]` |
+| GET | `/api/presets` | | 19 cues: `stock{}`, `edited{}`, `tiers[]`, `stock_tiers[]`, enum names |
+| POST | `/api/presets/update` | `{cue, <fields>}`, `{cue, preset:{…}}` or `{batch:[…], floors?}` | validated and clamped; a batch applies as a whole |
 | POST | `/api/presets/reset` | `{cue}` or `{cue:"all"}` | |
-| POST | `/api/play` | `{cue, use_edited?, gain?, force_loop?}` or `{custom:{…}, gain?}` | `{ok, handle, reason, outcome: new\|merged\|preempted\|rejected}` |
+| POST | `/api/play` | `{cue, use_edited?, gain?, force_loop?}` or `{custom:{…}, gain?}` | `{ok, handle, reason, outcome, chain}` |
 | POST | `/api/stop_handle` | `{handle}` | `rumble_stop()` |
+| GET/POST | `/api/strength` | `{level}` (0..3 or name), `{percent}` or `{master}`; `{sustain}` or `{sustain_percent}` | 409 when locked by `ALBW_RUMBLE` |
+| GET | `/api/damage` | `?kind=&quarter_hearts=` | formulas, rules, the feathering `matrix` (4 rows x 7 heart amounts x 4 levels), optional `preview` |
+| POST | `/api/damage` | `{kind, quarter_hearts?, via?, hp_lag_ms?}` or `{kind, staircase:true}` | `kind`: `light`, `heavy`, `element`, `hp_only`, `guard`; `via`: `observe` (default) or `direct` |
+| GET | `/api/sfx` | `?label=` | sample labels with their live classification, optional `preview` |
+| POST | `/api/sfx` | `{label, preview?}` | classify and (unless `preview`) fire through the observer |
+| GET | `/api/moments` | | the gameplay cards: `stimuli`, `sources[]` with traces, `silent[]`, `rule`, `chain`, `tiers` |
+| POST | `/api/moment` | `{id}` | fires it; returns `fired[]` |
+| GET | `/api/triggers` | | the 60 actions, `hp_rules`, `quake_rules` (with `presets[]`), `sfx`, `scenarios` |
+| POST | `/api/action` | `{action, hold_ms?, quarter_hearts?, sfx?}` or `{scenario}` | `action` 0..177 (number or `"0x2E"`); alias `/api/hook/action` |
+| POST | `/api/hook/hp` | `{delta}` / `{hp}` / `{to_zero}` / `{refill}` / `{unknown}` | |
+| POST | `/api/hook/quake` | `{mode:"poll", level, hold_ms?}` / `{mode:"poll", off}` / `{mode:"preset", preset, amp?, frames?, fire?}` / `{mode:"preset", reset}` / `{mode:"push", magnitude, duration_ms}` | |
+| POST | `/api/hook/reset` | | `rumble_hooks_reset()` |
+| GET/POST | `/api/config` | `level`, `master`, `sustain`, `floor_lo`, `floor_hi`, `gamma`, `paused`, `sim_hz`, `hooks_use_edited` | |
 | POST | `/api/select_pad` | `{instance_id}` | |
-| POST | `/api/config` | `master`, `level` (0..3), `sustain`, `floor_lo`, `floor_hi`, `gamma` (0.1..4, exclusive), `paused`, `sim_hz` (30/60/120), `hooks_use_edited` | |
-| POST | `/api/raw` | `{active, lo, hi, timeout_ms}` | `SDL_RumbleGamepad` directly, bypassing the mixer; `timeout_ms` is clamped to 100..5000 ms of wall time and reaching it stops the motors; `active:false` sends (0, 0) at once |
-| POST | `/api/stop` | `{kill_loops?}` (default 1) | turns raw mode off and calls `rumble_hard_stop()`. With `kill_loops:1`, cancels pending hook simulation too |
-| POST | `/api/hook/action` | `{action, hold_ms?}` or `{scenario}` | scenarios: `upgrade_light_to_heavy`, `merge_200ms`, `death_flow`, `shield_double_tap`, `grace_window` |
-| POST | `/api/hook/hp` | `{delta}` / `{hp}` / `{to_zero:1}` / `{unknown:1}` (+ `init`) | |
-| POST | `/api/hook/quake` | `{mode:"push", magnitude, duration_ms}` / `{mode:"poll", level, hold_ms?}` / `{mode:"poll", off:1}` | |
-| POST | `/api/hook/reset` | | `rumble_hooks_reset()`; the simulator goes idle |
-
-## Status in ALBW today (what the trigger panel shows)
-
-- **Player actions:** live in the game through `rumble_hooks_tick()`, which reads PlayerData
-  `+0x14 -> +0x42`.
-- **HP drops:** inactive in the game. `albw_rumble_player_hp()` is the weak stub that returns -1,
-  because the live HP field has not been identified.
-- **Camera quakes:** inactive in the game. Nothing calls `rumble_hooks_camera_quake()`, and
-  `albw_camera_quake_level()` is the weak stub that returns -1.
-
-## Copy C snippet
-
-**Copy C snippet** in the preset matrix generates `rmb_presets[]` initializers in `rumble.c`'s own
-layout with float values that round-trip to the mixer, plus the matching `rumble_set_floors(floor_lo, floor_hi, gamma)` call (and the equivalent
-`rmb` initializer values). It uses the edited presets and the current curve settings.
+| POST | `/api/raw` | `{active, lo, hi, timeout_ms}` | `SDL_RumbleGamepad` directly; times out by itself (100..5000 ms) |
+| POST | `/api/stop` | `{kill_loops?}` | raw off + `rumble_hard_stop()` |
