@@ -230,14 +230,19 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
     {   /* every frame: the screen has just come up, or its page has just changed, and the selector takes that
            page's place and size within a few frames (looking every 10th frame left the old page's size on
            screen). The pixels are read into a Readback (platform.c) and judged when they arrive, 1-3 frames
-           later: [0] a, [4..12] b, [16] c, [20] d, [24] mi, [28] ws[0], [32] ws[1], [36] the "A OK" block,
-           then the selected Items cell's bracket corner (tagged with that cell) */
-        enum { SEL_P_A = 0, SEL_P_B = 1, SEL_P_C = 4, SEL_P_D = 5, SEL_P_MI = 6, SEL_P_WS = 7, SEL_P_N = 9 };
+           later: [0] a, [4..12] b, [16] c, [20] d, [24] mi, [28] ws[0], [32] ws[1], [36] wood_ref,
+           two bell-gap rows, the "A OK" block, then the selected Items cell's bracket corner (tagged with that cell) */
+        enum { SEL_P_A = 0, SEL_P_B = 1, SEL_P_C = 4, SEL_P_D = 5, SEL_P_MI = 6, SEL_P_WS = 7, SEL_P_WD = 9, SEL_P_N = 10 };
+        int gx0 = 57 * w / 320, gw = 61 * w / 320 - gx0;
+        if (gw < 1) gw = 1;
+        if (gw > 64) gw = 64;
+        size_t gap0_off = SEL_P_N * 4;
+        size_t gap1_off = gap0_off + (size_t)gw * 4;
         /* the "A OK" label: a block over it (x 244..263, y 221..230), dark letters counted (only wood otherwise) */
         int bx = 244 * w / 320, by = h - 1 - 230 * h / 240, bw = 20 * w / 320, bh = 10 * h / 240;
         if (bw > 64) bw = 64;
         if (bh > 32) bh = 32;
-        size_t blk_off = SEL_P_N * 4, cell_off = blk_off + (bw > 0 && bh > 0 ? (size_t)bw * bh * 4 : 0);
+        size_t blk_off = gap1_off + (size_t)gw * 4, cell_off = blk_off + (bw > 0 && bh > 0 ? (size_t)bw * bh * 4 : 0);
         const SelTarget *ct = NULL;   /* the selected target, when the game draws its own cursor there */
         uint32_t ctag = 0;
         if (g_sel_page != SEL_PAGE_OTHER) {
@@ -254,6 +259,9 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
             rb_px(rb, SEL_P_MI * 4, 22 * w / 320, h - 1 - 72 * h / 240, 1, 1);
             rb_px(rb, SEL_P_WS * 4, 40 * w / 320, h - 1 - 120 * h / 240, 1, 1);
             rb_px(rb, (SEL_P_WS + 1) * 4, 25 * w / 320, h - 1 - 120 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_WD * 4, 75 * w / 320, h - 1 - 238 * h / 240, 1, 1);
+            rb_px(rb, gap0_off, gx0, h - 1 - 216 * h / 240, gw, 1);
+            rb_px(rb, gap1_off, gx0, h - 1 - 238 * h / 240, gw, 1);
             rb_px(rb, blk_off, bx, by, bw, bh);
             /* the game's bracket marks the selected Items cell (only cells holding an item): its bottom-right
                corner is light just outside the cell (x + 27, y + 19) */
@@ -277,18 +285,29 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
             const uint8_t *mi = px + SEL_P_MI * 4;
             /* the bell's warp map: the scroll rolled at x 40, dark wood left of it */
             const uint8_t *ws[2] = {px + SEL_P_WS * 4, px + (SEL_P_WS + 1) * 4};
+            /* the gap between the bell button and the Gear tab (3DS x 57..60, dark in both rows below) against the
+               wood of the tab at x 75 (row 238 is below the tab labels). Without the bell the Gear tab covers it. The
+               layout, not a texture: texture packs draw the bell in other colours (GitHub #43 / #55, HD pack: bell
+               about (181, 112, 9), as orange as the wood), so its icon's yellow alone missed it */
+            int gap_min[2] = {255, 255}, wood_ref = px[SEL_P_WD * 4];
+            for (int i = 0; i < gw; i++) {
+                if (px[gap0_off + (size_t)i * 4] < gap_min[0]) gap_min[0] = px[gap0_off + (size_t)i * 4];
+                if (px[gap1_off + (size_t)i * 4] < gap_min[1]) gap_min[1] = px[gap1_off + (size_t)i * 4];
+            }
             int ok_dark = 0;
             if (bw > 0 && bh > 0)
                 for (int i = 0; i < bw * bh; i++) ok_dark += px[blk_off + (size_t)i * 4] < 120;
             int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
             int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
             int map_page = world_map || dungeon;                       /* both have the bell button once Link has it */
-            /* the map's bell button: its icon at full brightness means it is there. It is taken to be gone
-               only when the wood of a Gear tab stays in its place for half a second; anything else (the buttons
-               fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves the map
-               with the layout it had */
-            if (map_page && c[0] > 230 && c[1] > 190 && c[2] < 60) g_sel_bell = 1, g_sel_wood_frames = 0;
-            else if (!map_page || !(c[0] > 150 && c[2] > 25)) g_sel_wood_frames = 0;
+            /* the map's bell button: its yellow icon (original textures) or the gap left of the Gear tab means it is there.
+               It is taken to be gone only when the Gear tab's wood stays in its place for half a second; anything else
+               (the buttons fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves
+               the map with the layout it had */
+            int lit = wood_ref > 130;                                   /* the tabs at full brightness */
+            int gap = lit && gap_min[0] * 10 < wood_ref * 6 && gap_min[1] * 10 < wood_ref * 6;
+            if (map_page && ((c[0] > 230 && c[1] > 190 && c[2] < 60) || gap)) g_sel_bell = 1, g_sel_wood_frames = 0;
+            else if (!map_page || !lit) g_sel_wood_frames = 0;
             else if (++g_sel_wood_frames >= 30) g_sel_bell = 0;
             int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                      : rim >= 2 ? SEL_PAGE_ITEMS

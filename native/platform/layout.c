@@ -56,6 +56,7 @@ void layout_defaults(LayoutConfig *c) {
     c->touch_controls = LAYOUT_TOUCH_ON;
     c->second_screen = LAYOUT_S2_AUTO;
     c->vsync = LAYOUT_VSYNC_AUTO;
+    c->shader_startup = 1;
     c->update_check = 1;
     c->rumble = LAYOUT_RUMBLE_HIGH;
     c->rumble_sustain = 60;
@@ -563,6 +564,7 @@ int layout_load(LayoutConfig *c, const char *path) {
             else if (!strcmp(arg, "on") || !strcmp(arg, "1")) c->vsync = LAYOUT_VSYNC_ON;
             else if (!strcmp(arg, "auto")) c->vsync = LAYOUT_VSYNC_AUTO;
         }
+        else if (!strcmp(key, "shader_loading")) c->shader_startup = strcmp(arg, "play") != 0;   /* unknown: start */
         else if (!strcmp(key, "fullscreen")) c->fullscreen = !strcmp(arg, "on") || (!strcmp(arg, "off") || !strcmp(arg, "0") ? 0 : iv != 0);
         else if (!strcmp(key, "update_check")) {   /* same values as update_ui.h albw_upd_cfg_enabled */
             if (!strcmp(arg, "off") || !strcmp(arg, "0")) c->update_check = 0;
@@ -609,7 +611,7 @@ int layout_save(const LayoutConfig *c, const char *path) {
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
     fprintf(f, "# ALBW native port: screen layout (shared by the SDL and Qt frontends; see native/platform/layout.h)\n"
                "windows %s\npreset %s\nswap %d\ninteger_scale %d\nlinear_filter %d\nlarge_ratio %s\nkeep_aspect %d\nsnap %d\n"
-               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nupdate_check %d\nrumble %s\nrumble_sustain %d\n",
+               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nshader_loading %s\nupdate_check %d\nrumble %s\nrumble_sustain %d\n",
             c->separate ? "separate" : "joined", layout_preset_key(c->preset), c->swap, c->integer_scale, c->linear_filter, r, c->keep_aspect, c->snap,
             c->render_scale < 1 ? 1 : c->render_scale, c->menu_centered ? "centered" : "bar", c->custom_front ? "bottom" : "top", c->single_screen, c->ss_items, c->widescreen, c->zoom, c->brightness, c->contrast,
             (const char *const[]){"system", "en", "fr", "de", "it", "es"}[(unsigned)c->language < 6 ? c->language : 0],
@@ -617,6 +619,7 @@ int layout_save(const LayoutConfig *c, const char *path) {
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->second_screen < 3 ? c->second_screen : 2],
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->vsync < 3 ? c->vsync : LAYOUT_VSYNC_AUTO],
             c->fullscreen ? 1 : 0,
+            c->shader_startup ? "start" : "play",
             c->update_check ? 1 : 0,
             (const char *const[]){"off", "low", "medium", "high"}[(unsigned)c->rumble < 4 ? c->rumble : LAYOUT_RUMBLE_HIGH],
             c->rumble_sustain < 0 ? 0 : c->rumble_sustain > 100 ? 100 : c->rumble_sustain);

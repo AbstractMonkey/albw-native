@@ -1579,14 +1579,22 @@ static void spec_record_key(const SpecKey *k) {
 
 #define PREWARM_BATCH 32
 
+/* platform.c: layout.cfg shader_loading (1 = start, the default); this default when there is no platform
+ * (render tests). A weak definition, not a bare weak declaration: tools/gen_stubs.py (AGENTS.md 1). */
+__attribute__((weak)) int plat_shader_startup(void) { return 1; }
+
 static void startup_prewarm(int *bin_hits, int *bin_fails) {
     spec_cache_open();
     if (getenv("ALBW_NO_SPEC") || getenv("ALBW_NO_PREWARM")) {
         if (g_prog_cache) prog_cache_free_blobs(g_prog_cache);
         return;
     }
-    if (getenv("ALBW_NO_STARTUP_PREWARM")) {
+    /* Esc > Video > Shader loading: While playing (layout.cfg shader_loading play), or ALBW_NO_STARTUP_PREWARM:
+     * no build here; spec_prewarm builds the recorded set-ups a few per frame in play, as before v0.2.30 */
+    if (getenv("ALBW_NO_STARTUP_PREWARM") || !plat_shader_startup()) {
         if (g_spec_npre == 0 && g_prog_cache) prog_cache_free_blobs(g_prog_cache);
+        rlog("shader prewarm: at start-up off (Esc > Video > Shader loading: While playing); %d set-ups built during play",
+             g_spec_npre);
         return;
     }
 

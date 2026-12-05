@@ -83,7 +83,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -96,7 +96,7 @@ static const int menu_video_items[] = {
     MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
     MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
 #endif
-    MI_WINDOWS, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_VSYNC, MI_EDIT, MI_STYLE};
+    MI_WINDOWS, MI_FULLSCREEN, MI_RES, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_VSYNC, MI_SHADERS, MI_EDIT, MI_STYLE};
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
@@ -251,6 +251,65 @@ static void slider_set(int i, int v) {
     fprintf(stderr, "layout: %s %d %%\n", i == MI_BRIGHT ? "brightness" : "contrast", v);
     snprintf(g_menu_note, sizeof g_menu_note, "Saved. Enter: back to 100 %%");
 }
+/* Esc menu: one or two plain sentences on what the highlighted row does (drawn beside it, menu_draw_tip) */
+static const char *menu_help(int i) {
+    if (i >= MI_BIND_BASE) return "Press Enter, then the new key or button for this action. Delete clears it.";
+    switch (i) {
+    case MI_RESUME: return "Close the menu and go back to the game.";
+    case MI_SS_SLOT: return "Which of the 10 slots Save state and Load state use.";
+    case MI_SS_SAVE: return "Save the game exactly as it is now into the chosen slot.";
+    case MI_SS_LOAD: return "Jump back to the moment saved in the chosen slot.";
+    case MI_SET_SEL: return "Choose a save set: a folder of game save files, kept under save-sets.";
+    case MI_SET_LOAD: return "Use the chosen save set's files and restart the game.";
+    case MI_LANG: return "Language of the game's text. Used after File > Reset game.";
+    case MI_CONTROLS: return "Read input.cfg again after editing it by hand.";
+    case MI_RESET: return "Restart from the title screen. Progress since your last save is lost.";
+    case MI_QUIT: return "Close the game.";
+    case MI_BIND_DEV: return "Show and change the keyboard keys or the controller buttons.";
+    case MI_RUMBLE: return "Controller vibration strength (Off, Low, Medium, or High).";
+    case MI_BIND_RESET: return "Put every key or button for this device back to the default.";
+    case MI_TOUCH: return "On-screen buttons for touch screens. Auto hides them when a controller is connected.";
+    case MI_SCREEN2: return "Show the bottom screen on a second display, if one is connected.";
+    case MI_WINDOWS: return "Joined: both screens in one window. Separate: one window per screen.";
+    case MI_FULLSCREEN: return "Fill the whole display with the game window.";
+    case MI_RES: return "How sharp the 3D picture is: 1x is the 3DS's own size. Higher is sharper but slower.";
+    case MI_SINGLE: return "Show one screen at a time. Tab (or the button you set) switches to the other.";
+    case MI_SS_ITEMS: return "In single-screen mode, show your X / Y / B items in a corner of the top screen.";
+    case MI_WIDE: return "Stretch the view to 16:9 to show more of the world at the sides.";
+    case MI_ZOOM: return "Pull the camera back to see more around Link. The game's own view is 100 %.";
+    case MI_PRESET: return "How the two screens are arranged in the joined window.";
+    case MI_SWAP: return "Swap the places of the top and bottom screens.";
+    case MI_FILTER: return "Linear: smooth when scaled up. Nearest: sharp, blocky pixels.";
+    case MI_BRIGHT: return "Make the picture lighter or darker. Enter sets it back to 100 %.";
+    case MI_CONTRAST: return "Make the picture punchier or flatter. Enter sets it back to 100 %.";
+    case MI_INTEGER: return "Scale the screens by whole numbers only, for even, crisp pixels.";
+    case MI_VSYNC: return "Wait for the display to avoid tearing. Auto uses it only on 60, 120 or 240 Hz displays.";
+    case MI_SHADERS: return "At start-up: prepare effects before playing (no stutter later). While playing: start at once.";
+    case MI_EDIT: return "Drag and resize the screens in the joined window with the mouse.";
+    case MI_STYLE: return "Bar: menus along the top. Centered: one panel in the middle of the window.";
+    case MI_LOG_COPY: return "Copy the log, to paste into a bug report.";
+    case MI_LOG_FOLDER: return "Open the folder that holds the log files.";
+    case MI_REPORT: return "Open the GitHub page where you can report a problem.";
+    case MI_LOG_PATH: return "Where this run's log file is.";
+    case MI_ABOUT_VER: return "The version of the port you are running.";
+    case MI_ABOUT_BUILD: return "When this copy of the port was built.";
+    case MI_ABOUT_SITE: return "Open the project's GitHub page.";
+    case MI_UPD_STATUS: return "Shows if a newer release is available. Enter opens the releases page.";
+    case MI_UPD_CHECK: return "Check once a day at start-up for a newer release (off: never checks).";
+    case MI_WARP_COURSE: return "Test tool: the area to warp to.";
+    case MI_WARP_ROOM: return "Test tool: the room of that area to warp to.";
+    case MI_WARP_GO: return "Test tool: go to the chosen area and room. Save first.";
+    case MI_SPAWN_SEL: return "Test tool: an enemy that is loaded in this room.";
+    case MI_SPAWN_GO: return "Test tool: make the chosen enemy appear next to Link.";
+    case MI_DBG_LOG: return "Write a log file, to help with bug reports.";
+    case MI_DBG_EFT: return "Turn particle effects (sparks, dust, smoke) off or on.";
+    case MI_DBG_FOG: return "Turn the game's fog off or on.";
+    case MI_DBG_FPS: return "Show frames per second in the window's title bar.";
+    case MI_DBG_SPEED: return "Game speed. Unlimited runs as fast as your computer can.";
+    default: return NULL;
+    }
+}
+
 static void menu_label(int i, char *buf, size_t n) {
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
         int a = i - MI_BIND_BASE;
@@ -304,6 +363,7 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_INTEGER: snprintf(buf, n, "Integer scale  < %s >", g_layout_cfg.integer_scale ? "On" : "Off"); break;
     case MI_RES: snprintf(buf, n, "Resolution     < %dx (%dx%d) >", render_get_scale(), 400 * render_get_scale(), 240 * render_get_scale()); break;
     case MI_FULLSCREEN: snprintf(buf, n, "Fullscreen     < %s >", menu_fullscreen() ? "On" : "Off"); break;
+    case MI_SHADERS: snprintf(buf, n, "Shader loading < %s >", g_layout_cfg.shader_startup ? "At start-up" : "While playing"); break;
     case MI_VSYNC: {   /* the setting, then what it does on this display */
         static const char *const nm[3] = {"Off", "On", "Auto"};
         char st[48] = "";
@@ -631,6 +691,14 @@ static void route_saveset(const char *name) {
     set_load();
 }
 
+/* Esc > Video > Shader loading. noinline: menu_activate is inlined into plat_end_frame (its stack frame must not
+ * change: save states resume inside it) */
+static __attribute__((noinline)) void menu_shader_loading_toggle(void) {
+    g_layout_cfg.shader_startup = !g_layout_cfg.shader_startup;
+    plat_layout_changed();
+    snprintf(g_menu_note, sizeof g_menu_note, "Saved; applies from the next start");
+}
+
 static void menu_activate(int i, int dir) {
     g_menu_note[0] = 0;
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
@@ -706,6 +774,7 @@ static void menu_activate(int i, int dir) {
         break;
     }
     case MI_FULLSCREEN: plat_fullscreen_set(!menu_fullscreen()); break;
+    case MI_SHADERS: menu_shader_loading_toggle(); break;   /* the next start (render.c startup_prewarm) */
     case MI_VSYNC:   /* Auto -> On -> Off (Left: the other way) */
         g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
         plat_apply_vsync();
@@ -863,8 +932,39 @@ static int menu_zoom_point(float mx, int dragging) {
 }
 static int g_zoom_dragging;
 
+/* the list's scroll bar: a track at the right edge of the rows, the thumb showing which part is in view
+ * (replaces the "^ more" / "v more" markers of BOOT_LOG 219) */
+static void menu_scrollbar_rect(const MenuGeom *g, int rows, float *x, float *y, float *w, float *h) {
+    *w = 6 * g->s;
+    *x = g->dx + g->dw - *w - 4 * g->s;
+    *y = g->dy + g->row * 0.25f;
+    *h = rows * g->row;
+}
+static __attribute__((noinline)) void menu_draw_scrollbar(const MenuGeom *g, int rows, int n) {
+    if (n <= rows) return;
+    float x, y, w, h;
+    menu_scrollbar_rect(g, rows, &x, &y, &w, &h);
+    menu_rect(x, y, w, h, 1, 1, 1, 0.12f);                                   /* track */
+    float th = h * rows / n, minh = 2.5f * w;
+    if (th < minh) th = minh;
+    float ty = y + (h - th) * g_menu_scroll / (float)(n - rows);
+    menu_rect(x, ty, w, th, 0.85f, 0.70f, 0.25f, 0.9f);                     /* thumb */
+}
+/* mouse y on the track -> the list's first row (drag / click on the scroll bar) */
+static void menu_scroll_to(const MenuGeom *g, int rows, int n, float my) {
+    float x, y, w, h;
+    menu_scrollbar_rect(g, rows, &x, &y, &w, &h);
+    float f = (my - y) / h;
+    if (f < 0) f = 0;
+    if (f > 1) f = 1;
+    int sc = (int)(f * (n - rows) + 0.5f);
+    g_menu_scroll = sc;
+    if (g_menu_sel < sc) g_menu_sel = sc;                    /* keep the highlight in view */
+    if (g_menu_sel >= sc + rows) g_menu_sel = sc + rows - 1;
+}
+
 /* mouse position (window pixels of the menu window) -> 0..n-1 item of the open menu, 1000 + m the
- * title of menu m, -1 on the bar / dropdown but not on an item, -2 outside both */
+ * title of menu m, -1 on the bar / dropdown but not on an item, -2 outside both, -3 the scroll bar */
 static int menu_hit(float mx, float my) {
     SDL_Window *mw = menu_window();
     float pd = SDL_GetWindowPixelDensity(mw);
@@ -879,10 +979,43 @@ static int menu_hit(float mx, float my) {
         return -1;
     }
     if (mx < g.dx || mx > g.dx + g.dw || my < g.dy || my > g.dy + g.dh) return -2;
+    {   /* the scroll bar (a long list): -3; the grab area is wider than the bar */
+        int n = menu_defs[g_menu_cur].n, rows = n < g_menu_max_rows ? n : g_menu_max_rows;
+        float x, y, w, h;
+        menu_scrollbar_rect(&g, rows, &x, &y, &w, &h);
+        if (n > rows && mx >= x - 6 * g.s && my >= y && my < y + h) return -3;
+    }
     int i = (int)((my - (g.dy + g.row * 0.25f)) / g.row);
     if (i < 0 || i >= g_menu_max_rows) return -1;
     i += g_menu_scroll;
     return i < menu_defs[g_menu_cur].n ? i : -1;
+}
+
+static int g_scroll_dragging;   /* the left button went down on the list's scroll bar */
+/* the open list's rows in view for the menu window's current size */
+static int menu_rows_in_view(MenuGeom *g) {
+    SDL_Window *mw = menu_window();
+    int ww, wh;
+    SDL_GetWindowSizeInPixels(mw, &ww, &wh);
+    menu_geom(ww, wh, g);
+    int n = menu_defs[g_menu_cur].n;
+    return n < g_menu_max_rows ? n : g_menu_max_rows;
+}
+static __attribute__((noinline)) void menu_scroll_point(float my) {
+    MenuGeom g;
+    int rows = menu_rows_in_view(&g), n = menu_defs[g_menu_cur].n;
+    if (n > rows) menu_scroll_to(&g, rows, n, my * SDL_GetWindowPixelDensity(menu_window()));
+}
+static __attribute__((noinline)) void menu_wheel_scroll(int by) {
+    MenuGeom g;
+    int rows = menu_rows_in_view(&g), n = menu_defs[g_menu_cur].n;
+    if (n <= rows) return;
+    int sc = g_menu_scroll + by;
+    if (sc > n - rows) sc = n - rows;
+    if (sc < 0) sc = 0;
+    g_menu_scroll = sc;
+    if (g_menu_sel < sc) g_menu_sel = sc;                    /* keep the highlight in view */
+    if (g_menu_sel >= sc + rows) g_menu_sel = sc + rows - 1;
 }
 
 #ifdef ALBW_ANDROID
@@ -948,16 +1081,19 @@ static void menu_event(const SDL_Event *e) {
         return;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         g_zoom_dragging = 0;
+        g_scroll_dragging = 0;
         return;
     case SDL_EVENT_MOUSE_WHEEL:
         if (menu_on_slider() && e->wheel.y != 0) {
             int item = menu_on_slider(), lo, hi, v = *slider_val(item, &lo, &hi);
             slider_set(item, v + (e->wheel.y < 0 ? -5 : 5));
-        }
+        } else if (e->wheel.y != 0) menu_wheel_scroll(e->wheel.y > 0 ? -3 : 3);   /* a long list scrolls */
         return;
     case SDL_EVENT_MOUSE_MOTION:
         if (g_zoom_dragging && (e->motion.state & SDL_BUTTON_LMASK)) { menu_zoom_point(e->motion.x, 1); return; }
         g_zoom_dragging = 0;
+        if (g_scroll_dragging && (e->motion.state & SDL_BUTTON_LMASK)) { menu_scroll_point(e->motion.y); return; }
+        g_scroll_dragging = 0;
         if (e->motion.windowID == SDL_GetWindowID(menu_window())) {
             int i = menu_hit(e->motion.x, e->motion.y);
             if (i >= 1000 && i - 1000 != g_menu_cur) { g_menu_cur = i - 1000; g_menu_sel = 0; }   /* hover switches */
@@ -969,6 +1105,7 @@ static void menu_event(const SDL_Event *e) {
             e->button.windowID == SDL_GetWindowID(menu_window())) {
             int i = menu_hit(e->button.x, e->button.y);
             if (i >= 1000) { g_menu_cur = i - 1000; g_menu_sel = 0; }
+            else if (i == -3) { if (e->button.button == SDL_BUTTON_LEFT) { g_scroll_dragging = 1; menu_scroll_point(e->button.y); } }
             else if (i >= 0) {
                 g_menu_sel = i;
                 if (!menu_on_slider()) menu_do(e->button.button == SDL_BUTTON_RIGHT ? -1 : 1);
@@ -1011,6 +1148,41 @@ static void menu_zoom_bar(float x, float y, float w, float s, float share) {
     menu_rect(x, y - 2.5f * s, at - x, 5 * s, 0.85f, 0.70f, 0.25f, 1);
     menu_rect(at - 3 * s, y - 8 * s, 6 * s, 16 * s, 1.0f, 0.92f, 0.65f, 1);
 }
+/* the highlighted row's description, in a box beside the list (left of it if there is no room on the
+ * right, under it if neither side has room): word-wrapped to about 34 characters */
+static __attribute__((noinline)) void menu_draw_tip(const MenuGeom *g, int ww, int wh, int item, float row_y) {
+    const char *t = menu_help(item);
+    if (!t) return;
+    float hs = g->s * 0.8f, cw = MENU_FONT_W * hs, lh = MENU_FONT_H * hs * 1.35f, pad = 6 * g->s;
+    enum { MAXC = 34, MAXL = 4 };
+    char line[MAXL][MAXC + 1];
+    int nl = 0, longest = 0;
+    const char *p = t;
+    while (*p && nl < MAXL) {
+        while (*p == ' ') p++;
+        int len = (int)strlen(p), take = len;
+        if (len > MAXC) {   /* break at the last space that fits */
+            take = MAXC;
+            while (take > 0 && p[take] != ' ') take--;
+            if (take == 0) take = MAXC;
+        }
+        memcpy(line[nl], p, (size_t)take);
+        line[nl][take] = 0;
+        if (take > longest) longest = take;
+        nl++;
+        p += take;
+    }
+    float bw = longest * cw + 2 * pad, bh = nl * lh + 2 * pad - (lh - MENU_FONT_H * hs);
+    float x = g->dx + g->dw + pad, y = row_y;
+    if (x + bw > ww) x = g->dx - pad - bw;                   /* no room on the right: on the left */
+    if (x < 0) { x = g->dx + pad; y = g->dy + g->dh + pad; } /* nor there: under the list */
+    if (y + bh > wh) y = wh - bh;
+    if (y < 0) y = 0;
+    menu_rect(x, y, bw, bh, 0.05f, 0.06f, 0.08f, 0.95f);
+    menu_rect(x, y, 2 * g->s, bh, 0.85f, 0.70f, 0.25f, 1);   /* gold edge */
+    for (int k = 0; k < nl; k++) menu_text(x + pad, y + pad + k * lh, hs, line[k], 0.92f, 0.92f, 0.88f, 1);
+}
+
 static void menu_draw(int ww, int wh) {
     MenuGeom g;
     menu_geom(ww, wh, &g);
@@ -1055,12 +1227,17 @@ static void menu_draw(int ww, int wh) {
         menu_text(g.dx + cw, y + (g.row - th) * 0.5f, s, buf, c, c, c, 1);
         if (menu_is_slider(i)) menu_zoom_bar(g.dx + cw + ZOOM_BAR_AT * cw, y + g.row * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(i));
     }
+    /* a list taller than the window scrolls: a scroll bar at its right edge (issue 50: Fullscreen was below the
+     * bottom of a short window's Video list, with nothing showing the list went on) */
+    menu_draw_scrollbar(&g, rows, d->n);
     for (int k = 0; k < g.nnotes; k++) {
         float hs = s * 0.75f;
         float y = g.dy + g.row * 0.25f + rows * g.row + g.row * 0.3f + k * g.row * 0.8f;
         menu_text(g.dx + cw, y, hs, d->notes[k], 0.55f, 0.55f, 0.55f, 1);
     }
 
+    if (g_menu_sel >= g_menu_scroll && g_menu_sel < g_menu_scroll + rows && g_bind_wait < 0)
+        menu_draw_tip(&g, ww, wh, d->items[g_menu_sel], g.dy + g.row * 0.25f + (g_menu_sel - g_menu_scroll) * g.row);
     menu_flush(ww, wh);
 }
 

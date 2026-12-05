@@ -462,20 +462,29 @@ static const uint8_t *old_code(const Conv *c, uint32_t start, uint32_t *size) {
  * `add $imm, %ebx` and GOT-relative data offsets: they all shift with the layout). A same-size
  * change of an instruction or a small constant can pass; it keeps the frame layout, which is
  * what resuming needs. */
+static uint32_t g_same_code_fail;   /* ALBW_SS_CONVERT_LOG: where the last failed same_code stopped */
 static int same_code(const Conv *c, const uint8_t *o, const uint8_t *n, uint32_t len) {
     (void)c;
     for (uint32_t i = 0; i < len; i++) {
         if (o[i] == n[i]) continue;
+        /* a 32-bit field (call rel32, a GOT offset, an address) that moved: of the 4-byte windows
+         * holding byte i, take the one with the smallest difference - the window on the field itself.
+         * The first plausible window could start a byte or two early (a shifted delta can look small
+         * too) and leave the field's top byte unexplained: user slot 10 was refused for a
+         * `call rel32` at the very end of albw_os_ss_park_all after an unrelated rebuild */
+        uint32_t best_j = 0, best_d = 0;
         int ok = 0;
         for (uint32_t j = i >= 3 ? i - 3 : 0; j <= i && j + 4 <= len; j++) {
             int32_t d = (int32_t)(rd32(n + j) - rd32(o + j));
             if (d != 0 && d > -0x1000000 && d < 0x1000000) {
                 int clean = 1;   /* the bytes before j in this window's reach are equal */
                 for (uint32_t k = j; k < i; k++) if (o[k] != n[k]) { clean = 0; break; }
-                if (clean) { ok = 1; i = j + 3; break; }
+                uint32_t ad = d < 0 ? (uint32_t)-d : (uint32_t)d;
+                if (clean && (!ok || ad < best_d)) { ok = 1; best_j = j; best_d = ad; }
             }
         }
-        if (!ok) return 0;
+        if (!ok) { g_same_code_fail = i; return 0; }
+        i = best_j + 3;
     }
     return 1;
 }
@@ -487,6 +496,19 @@ static int after_call(const uint8_t *code, uint32_t start, uint32_t size, uint32
     for (int k = 2; k <= 7; k++)   /* ff /2 with modrm / sib / disp */
         if (off >= (uint32_t)k && code[off - k] == 0xFF && ((code[off - k + 1] >> 3) & 7) == 2) return 1;
     return 0;
+}
+
+/* the prologues of an old and a new function the same, but for the immediate of `add $imm32, %reg`
+ * (81 C0+r id, r != esp): the -fPIC GOT offset after `call 0; pop %ebx`, which changes whenever code
+ * placed after the function grows (a later compilefix) without the frame changing. Everything that
+ * shapes the frame (pushes, `sub $n, %esp`) must still match byte for byte. */
+static int same_prologue(const uint8_t *o, const uint8_t *n, uint32_t len) {
+    for (uint32_t i = 0; i < len; i++) {
+        if (i + 6 <= len && o[i] == 0x81 && n[i] == 0x81 && o[i + 1] == n[i + 1] &&
+            (o[i + 1] & 0xF8) == 0xC0 && (o[i + 1] & 7) != 4) { i += 5; continue; }
+        if (o[i] != n[i]) return 0;
+    }
+    return 1;
 }
 
 /* A return address into a function that changed: if it follows a direct call (E8 rel32), return
@@ -505,7 +527,7 @@ static uint32_t callsite_map(Conv *c, const Sym *s, const Sym *n, const uint8_t 
         if (oc[i] == 0x83 && oc[i + 1] == 0xEC) { pl = i + 3; break; }
         if (oc[i] == 0x81 && oc[i + 1] == 0xEC) { pl = i + 6; break; }
     }
-    if (!pl || pl > n->size || memcmp(oc, nc, pl)) return 0;
+    if (!pl || pl > n->size || !same_prologue(oc, nc, pl)) return 0;
     uint32_t otgt = v + (uint32_t)rd32(oc + off - 4);
     int f, k = sym_at(&c->old, otgt, &f);
     const Sym *ot = NULL;
@@ -717,7 +739,11 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "layout_window_geom_tracked",
                                                     "plat_window_geom_event", "plat_fullscreen_set",
                                                     "func_003308E0", "func_00330B40",
-                                                    "gr_rec_depth", "gr_rec_alphatest", "gr_rec_blend_fade", NULL };
+                                                    "gr_rec_depth", "gr_rec_alphatest", "gr_rec_blend_fade",
+                                                    "plat_shader_startup", "menu_shader_loading_toggle",
+                                                    "menu_draw_scrollbar", "menu_scroll_point",
+                                                    "menu_wheel_scroll", "menu_draw_tip",
+                                                    "func_00220C70", "func_002F61E4", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
@@ -752,6 +778,14 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
             }
             if (!c->err) snprintf(c->why, sizeof c->why, "%s was running and changed in this build", s->name);
             logw(c, at, v, v, "REFUSED", s->name, off);   /* which stack word stopped the load */
+            if (c->log && n->size == osz) {                 /* and the first byte same_code could not explain */
+                uint32_t f = g_same_code_fail, b = f >= 8 ? f - 8 : 0;
+                fprintf(c->log, "  same_code stops at +%#x; old", f);
+                for (uint32_t k = b; k < f + 8 && k < osz; k++) fprintf(c->log, " %02x", oc[k]);
+                fprintf(c->log, "; new");
+                for (uint32_t k = b; k < f + 8 && k < osz; k++) fprintf(c->log, " %02x", ((const uint8_t *)(uintptr_t)n->addr)[k]);
+                fprintf(c->log, "\n");
+            } else if (c->log) fprintf(c->log, "  size old %#x new %#x\n", osz, n->size);
             c->err = 1;
             return v;
         }
