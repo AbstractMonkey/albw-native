@@ -35,6 +35,9 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "../assets/romfs.h"
+#include "../assets/sarc.h"
+#include "../assets/yaz0.h"
 #include "runtime.h"
 #include "savestate.h"
 #include "ss_convert.h"
@@ -66,6 +69,8 @@ size_t fraglight_export(void **out);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
 void render_ss_loaded(void);
+const char *albw_rom_path(void);
+extern char data_00709DF8[] __attribute__((weak));   /* scene manager: +0x18 s8 course, +0x1C s32 scene */
 
 /* ------------------------------------------------------------------ ranges */
 typedef struct { const char *name; uint8_t *p; size_t n; } Range;
@@ -279,6 +284,288 @@ static int eft_texture_repair(uint8_t *base, size_t bytes, const EftTex *t, size
         fixed++;
     }
     return fixed;
+}
+
+/* ------------------------------------------------------------------ old states: KCL prisms
+ * Older ss_convert runs mistook packed KCL prism tail words ((attr << 16) | enrm3_i, e.g.
+ * 0x08E1xxxx / 0x08E4xxxx) for .rodata symbol or string-literal addresses and rewrote them,
+ * causing out-of-bounds normal reads (NaN) during collision sweeps. Scan restored memory for
+ * both loaded (pos_p == va + 0x3C) and cached raw (pos_p == 0x3C) KCLs; on clean states (0
+ * out-of-range prisms) return immediately with zero ROM I/O. When any bad prism is found,
+ * transiently open the ROM, match each broken KCL by header and vertex/normal payload, and
+ * restore every corrupted 16-byte prism bit-for-bit from the ROM. */
+static uint16_t ss_rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static uint32_t ss_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+
+static uint8_t *ss_region_ptr(uint8_t *const bases[2], const size_t lens[2], uint32_t va, uint64_t need) {
+    for (int r = 0; r < 2; r++) {
+        if (!bases[r] || lens[r] == 0) continue;
+        uint64_t rva = (uint64_t)(uintptr_t)bases[r];
+        if ((uint64_t)va >= rva && (uint64_t)va - rva <= (uint64_t)lens[r] &&
+            need <= (uint64_t)lens[r] - ((uint64_t)va - rva))
+            return bases[r] + ((uint64_t)va - rva);
+    }
+    return NULL;
+}
+
+static int ss_env_on(const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") != 0;
+}
+
+static int kcl_prism_bad(const uint8_t *pr, uint32_t n_pos, uint32_t n_nrm) {
+    if (!ss_kcl_f32_finite(ss_rd32(pr + 0x00))) return 1;
+    if (ss_rd16(pr + 0x04) >= n_pos) return 1;
+    if (ss_rd16(pr + 0x06) >= n_nrm) return 1;
+    if (ss_rd16(pr + 0x08) >= n_nrm) return 1;
+    if (ss_rd16(pr + 0x0A) >= n_nrm) return 1;
+    if (ss_rd16(pr + 0x0C) >= n_nrm) return 1;
+    return 0;
+}
+
+static uint64_t kcl_fnv1a64(const uint8_t *p, size_t n) {
+    uint64_t h = 14695981039346656037ull;
+    for (size_t i = 0; i < n; i++) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+static int kcl_ends_with(const char *s, const char *suf) {
+    size_t sl = strlen(s), sufl = strlen(suf);
+    return sl >= sufl && memcmp(s + sl - sufl, suf, sufl) == 0;
+}
+
+typedef struct {
+    uint8_t *hdr;
+    uint32_t va, nrm_o, prm_o, oct_o;
+    uint32_t n_pos, n_nrm, n_prm;
+    uint64_t vn_hash;
+    int bad;
+    int matched;
+} KclMesh;
+
+static void kcl_try_rom_blob(const uint8_t *raw, size_t raw_sz, const char *src_path, uint32_t sarc_hash,
+                             KclMesh *meshes, int nmeshes, int *remaining, int *remaining_bad,
+                             int *repaired_kcls, int *repaired_prisms, int log) {
+    KclHdr kh;
+    if (!ss_kcl_parse_hdr(raw, raw_sz, 0u, &kh)) return;
+    size_t vn_len = (size_t)(kh.prm_o + 16u - 0x3Cu);
+    int hashed = 0;
+    uint64_t vn_hash = 0;
+    for (int i = 0; i < nmeshes; i++) {
+        KclMesh *bk = &meshes[i];
+        if (bk->matched) continue;
+        if (bk->nrm_o != kh.nrm_o || bk->prm_o != kh.prm_o || bk->oct_o != kh.oct_o) continue;
+        if (memcmp(bk->hdr + 0x10, raw + 0x10, 0x2Cu) != 0) continue;
+        if (!hashed) {
+            vn_hash = kcl_fnv1a64(raw + 0x3C, vn_len);
+            hashed = 1;
+        }
+        if (vn_hash != bk->vn_hash) continue;
+        if (memcmp(bk->hdr + 0x3C, raw + 0x3C, vn_len) != 0) continue;
+        int fixed_here = 0;
+        for (uint32_t pi = 1; pi <= bk->n_prm; pi++) {
+            uint8_t *mp = bk->hdr + bk->prm_o + (size_t)pi * 16u;
+            const uint8_t *rp = raw + kh.prm_o + (size_t)pi * 16u;
+            if (memcmp(mp, rp, 16u) != 0) {
+                if (log)
+                    fprintf(stderr,
+                            "savestate: KCL repair VA %#x prism[%u] (%s hash_%08x): "
+                            "tail %#08x -> %#08x (enrm3 %u -> %u, attr %#04x -> %#04x)\n",
+                            bk->va, pi, src_path, sarc_hash,
+                            ss_rd32(mp + 0x0C), ss_rd32(rp + 0x0C),
+                            ss_rd16(mp + 0x0C), ss_rd16(rp + 0x0C),
+                            ss_rd16(mp + 0x0E), ss_rd16(rp + 0x0E));
+                memcpy(mp, rp, 16u);
+                fixed_here++;
+            }
+        }
+        bk->matched = 1;
+        (*remaining)--;
+        if (bk->bad > 0) (*remaining_bad)--;
+        if (fixed_here > 0) {
+            (*repaired_kcls)++;
+            *repaired_prisms += fixed_here;
+        }
+    }
+}
+
+static void kcl_try_archive(const char *rom_path, KclMesh *meshes, int nmeshes, int *remaining,
+                            int *remaining_bad, int *repaired_kcls, int *repaired_prisms, int log) {
+    size_t raw_n = 0;
+    uint8_t *raw = romfs_read(rom_path, &raw_n);
+    if (!raw) return;
+    uint8_t *buf = raw;
+    size_t len = raw_n;
+    if (yaz0_is(raw, raw_n)) {
+        size_t dec_n = 0;
+        uint8_t *dec = yaz0_decompress_alloc(raw, raw_n, &dec_n);
+        free(raw);
+        if (!dec) return;
+        buf = dec;
+        len = dec_n;
+    }
+    if (sarc_is(buf, len)) {
+        Sarc s;
+        if (sarc_open(&s, buf, len) == 0) {
+            for (size_t i = 0; i < s.count && *remaining > 0; i++)
+                kcl_try_rom_blob(s.files[i].data, s.files[i].size, rom_path, s.files[i].hash,
+                                 meshes, nmeshes, remaining, remaining_bad, repaired_kcls, repaired_prisms, log);
+            sarc_close(&s);
+        }
+    } else {
+        kcl_try_rom_blob(buf, len, rom_path, 0u, meshes, nmeshes, remaining, remaining_bad,
+                         repaired_kcls, repaired_prisms, log);
+    }
+    free(buf);
+}
+
+static __attribute__((noinline)) void kcl_prism_repair(const size_t lens[2]) {
+    static int skip = -1, log = -1;
+    if (skip < 0) {
+        skip = ss_env_on("ALBW_SS_NO_KCL_REPAIR");
+        log = ss_env_on("ALBW_SS_KCL_REPAIR_LOG");
+    }
+    if (skip) return;
+
+    uint8_t *bases[2] = {NULL, NULL};
+    for (int r = 0; r < 2; r++) {
+        uint32_t c = 0;
+        albw_mem_ss_region(r, &bases[r], &c);
+    }
+
+    KclMesh *meshes = NULL;
+    int nmeshes = 0, nbad_meshes = 0, cap = 0;
+    for (int r = 0; r < 2; r++) {
+        uint8_t *base = bases[r];
+        size_t bytes = lens[r];
+        if (!base || bytes < 0x60u) continue;
+        uintptr_t base_va = (uintptr_t)base;
+        /* Note: scans at 4-byte alignment (matching heap/SARC alignment and ss_convert's
+         * 4-byte word relocation); a raw KCL at a non-4-aligned offset is not matched. */
+        for (size_t off = 0; off + 0x60u <= bytes; off += 4u) {
+            uint64_t va64 = (uint64_t)base_va + (uint64_t)off;
+            if (va64 > 0xFFFFFFFFull) break;
+            uint32_t va = (uint32_t)va64;
+            uint8_t *hdr = base + off;
+            uint32_t pos_p = ss_rd32(hdr + 0x00);
+            uint32_t kcl_base;
+            if (va <= 0xFFFFFFFFu - 0x3Cu && pos_p == va + 0x3Cu) kcl_base = va;
+            else if (pos_p == 0x3Cu) kcl_base = 0u;
+            else continue;
+            KclHdr kh;
+            if (!ss_kcl_parse_hdr(hdr, bytes - off, kcl_base, &kh))
+                continue;
+            int bad = 0;
+            for (uint32_t pi = 1; pi <= kh.n_prm; pi++) {
+                if (kcl_prism_bad(hdr + kh.prm_o + (size_t)pi * 16u, kh.n_pos, kh.n_nrm)) bad++;
+            }
+            if (bad > 0) nbad_meshes++;
+            if (nmeshes == cap) {
+                int ncap = cap ? cap * 2 : 16;
+                KclMesh *tmp = realloc(meshes, (size_t)ncap * sizeof *meshes);
+                if (!tmp) break;
+                meshes = tmp;
+                cap = ncap;
+            }
+            meshes[nmeshes++] = (KclMesh){
+                hdr, va, kh.nrm_o, kh.prm_o, kh.oct_o, kh.n_pos, kh.n_nrm, kh.n_prm,
+                0ull, bad, 0
+            };
+            size_t adv = (size_t)kh.oct_o & ~(size_t)3u;
+            if (adv >= 4u) off += adv - 4u;
+        }
+    }
+    /* fast path: clean state -> zero ROM I/O, zero hashing, zero mutations */
+    if (nbad_meshes == 0) {
+        free(meshes);
+        return;
+    }
+
+    /* Once the state is known to have corrupted KCL prisms and the ROM is opened, hash and
+     * byte-compare every parsed KCL mesh (not only those whose corrupted index landed out of
+     * range) so meshes whose rewritten tail word stayed below n_nrm are repaired too. */
+    for (int i = 0; i < nmeshes; i++)
+        meshes[i].vn_hash = kcl_fnv1a64(meshes[i].hdr + 0x3C, (size_t)(meshes[i].prm_o + 16u - 0x3Cu));
+
+    struct timespec ts0, ts1;
+    clock_gettime(CLOCK_MONOTONIC, &ts0);
+
+    int was_open = romfs_count() > 0;
+    if (!was_open && romfs_open(albw_rom_path()) != 0) {
+        fprintf(stderr, "savestate: %d KCL mesh(es) have corrupted prisms, but ROM could not be opened for repair\n",
+                nbad_meshes);
+        free(meshes);
+        return;
+    }
+
+    int remaining = nmeshes, remaining_bad = nbad_meshes, repaired_kcls = 0, repaired_prisms = 0;
+    int used_fallback = 0;
+    char tried_stage[96] = {0}, tried_common[96] = {0};
+
+    /* try the restored scene's stage archive first for speed (course order = EU 0x120398) */
+    static const char *const kcl_courses[] = {
+        "FieldLight", "FieldDark", "IndoorLight", "IndoorDark",
+        "CaveLight", "CaveDark", "Dummy7", "CrossBattle", "Demo",
+        "DungeonEast", "DungeonWind", "DungeonHera", "DungeonCastle",
+        "DungeonDark", "DungeonWater", "DungeonDokuro", "DungeonHagure",
+        "DungeonIce", "DungeonSand", "DungeonKame", "DungeonGanon",
+        "DungeonBoss", "AttractionLight", "AttractionDark"
+    };
+    uint32_t mgr_va = &data_00709DF8 ? ss_rd32((const uint8_t *)data_00709DF8) : 0;
+    const uint8_t *sm = mgr_va ? ss_region_ptr(bases, lens, mgr_va, 0x20u) : NULL;
+    if (sm) {
+        int course = (int)(int8_t)sm[0x18];
+        int room = (int)(int32_t)ss_rd32(sm + 0x1C) + 1;
+        if (course >= 0 && course < (int)(sizeof kcl_courses / sizeof kcl_courses[0]) && room >= 1 && room <= 99) {
+            snprintf(tried_stage, sizeof tried_stage, "Archive/%s%d.szs", kcl_courses[course], room);
+            if (romfs_find(tried_stage))
+                kcl_try_archive(tried_stage, meshes, nmeshes, &remaining, &remaining_bad,
+                                &repaired_kcls, &repaired_prisms, log);
+            if (remaining > 0) {
+                snprintf(tried_common, sizeof tried_common, "Archive/%sCommon.szs", kcl_courses[course]);
+                if (romfs_find(tried_common))
+                    kcl_try_archive(tried_common, meshes, nmeshes, &remaining, &remaining_bad,
+                                    &repaired_kcls, &repaired_prisms, log);
+            }
+        }
+    }
+
+    /* fallback: scan remaining Archive/ and World/Stage entries until every KCL is matched */
+    size_t nrom = romfs_count();
+    for (size_t i = 0; i < nrom && remaining > 0; i++) {
+        const RomfsFile *rf = romfs_file(i);
+        if (!rf || !rf->path) continue;
+        const char *p = rf->path;
+        if (tried_stage[0] && !strcmp(p, tried_stage)) continue;
+        if (tried_common[0] && !strcmp(p, tried_common)) continue;
+        int want = 0;
+        if (!strncmp(p, "Archive/", 8) && (kcl_ends_with(p, ".szs") ||
+            (kcl_ends_with(p, ".arc") && strncmp(p, "Archive/Lyt_", 12) != 0)))
+            want = 1;
+        else if (!strncmp(p, "World/Stage", 11))
+            want = 1;
+        if (!want) continue;
+        used_fallback = 1;
+        kcl_try_archive(p, meshes, nmeshes, &remaining, &remaining_bad,
+                        &repaired_kcls, &repaired_prisms, log);
+    }
+
+    if (!was_open) romfs_close();
+
+    clock_gettime(CLOCK_MONOTONIC, &ts1);
+    double elapsed_ms = (double)(ts1.tv_sec - ts0.tv_sec) * 1000.0 +
+                        (double)(ts1.tv_nsec - ts0.tv_nsec) / 1e6;
+
+    if (repaired_prisms > 0)
+        fprintf(stderr, "savestate: %d KCL collision prism(s) across %d mesh(es) repaired from ROM in %.1f ms%s\n",
+                repaired_prisms, repaired_kcls, elapsed_ms, used_fallback ? " (fallback scan)" : "");
+    if (remaining_bad > 0)
+        fprintf(stderr, "savestate: warning: %d KCL mesh(es) with corrupted prisms had no ROM match (%.1f ms)\n",
+                remaining_bad, elapsed_ms);
+    free(meshes);
 }
 
 typedef struct { AlbwCtx ctx; uintptr_t sp, base; uint32_t len; } MainHdr;
@@ -507,6 +794,7 @@ static void do_load(int slot) {
     /* the effect texture section is this boot's (states from older builds hold 0 here): keep it for
        the next load's repair */
     if (&g_eft_tex_lo && eft_lo) { g_eft_tex_lo = eft_lo; g_eft_tex_hi = eft_hi; }
+    kcl_prism_repair(memn);
     pmem_arena_restore(arena, an);
     h3d_ss_state((void *)h3, hn, 1);
     if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln))

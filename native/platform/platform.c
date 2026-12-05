@@ -7,6 +7,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 /* the same for the renderer (native/render/render.c: internal resolution) and the profiler
  * (native/runtime/prof.c), which builds without them (asset viewer, render tests) lack */
 #include "../render/render.h"
+#include "../render/prog_cache.h"
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
@@ -45,14 +46,90 @@ __attribute__((weak)) void prof_frame(void) {}
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
+/* Optional GL extension / core-beyond-gl.h procs resolved lazily once per context */
+static void *(*g_gl_get_proc)(const char *);
+static int g_gl_ext_inited;
+static int g_gl_parallel_compile;
+static int g_gl_program_binary;
+
+static void (GLPCS *p_glDetachShader)(GLuint, GLuint);
+static void (GLPCS *p_glDeleteProgram)(GLuint);
+static void (GLPCS *p_glProgramParameteri)(GLuint, GLenum, GLint);
+static void (GLPCS *p_glGetProgramBinary)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
+static void (GLPCS *p_glProgramBinary)(GLuint, GLenum, const void *, GLsizei);
+static void (GLPCS *p_glMaxShaderCompilerThreads)(GLuint);
+
 int gl_load(void *(*get_proc)(const char *)) {
     int missing = 0;
+    g_gl_get_proc = get_proc;
+    g_gl_ext_inited = 0;
+    g_gl_parallel_compile = 0;
+    g_gl_program_binary = 0;
+    p_glDetachShader = NULL;
+    p_glDeleteProgram = NULL;
+    p_glProgramParameteri = NULL;
+    p_glGetProgramBinary = NULL;
+    p_glProgramBinary = NULL;
+    p_glMaxShaderCompilerThreads = NULL;
 #define GL_LOAD(ret, name, args) \
     name = (ret(GLPCS *) args)get_proc(#name); \
     if (!name) { fprintf(stderr, "GL: missing %s\n", #name); missing++; }
     GL_FUNCS(GL_LOAD)
 #undef GL_LOAD
     return missing;
+}
+
+static void *gl_resolve_opt(const char *name) {
+    if (g_gl_get_proc) return g_gl_get_proc(name);
+    return (void *)(uintptr_t)SDL_GL_GetProcAddress(name);
+}
+
+static GLenum gl_drain_errors(void) {
+    GLenum err = 0;
+    if (!glGetError) return 0;
+    for (int i = 0; i < 16; i++) {
+        GLenum e = glGetError();
+        if (e == 0) break;
+        err = e;
+    }
+    return err;
+}
+
+static void gl_ext_init(void) {
+    if (g_gl_ext_inited) return;
+    g_gl_ext_inited = 1;
+    p_glDetachShader = (void (GLPCS *)(GLuint, GLuint))gl_resolve_opt("glDetachShader");
+    p_glDeleteProgram = (void (GLPCS *)(GLuint))gl_resolve_opt("glDeleteProgram");
+    p_glProgramParameteri = (void (GLPCS *)(GLuint, GLenum, GLint))gl_resolve_opt("glProgramParameteri");
+    p_glGetProgramBinary = (void (GLPCS *)(GLuint, GLsizei, GLsizei *, GLenum *, void *))gl_resolve_opt("glGetProgramBinary");
+    p_glProgramBinary = (void (GLPCS *)(GLuint, GLenum, const void *, GLsizei))gl_resolve_opt("glProgramBinary");
+
+    int has_khr = SDL_GL_ExtensionSupported("GL_KHR_parallel_shader_compile") ? 1 : 0;
+    int has_arb = (!has_khr && SDL_GL_ExtensionSupported("GL_ARB_parallel_shader_compile")) ? 1 : 0;
+    if (has_khr || has_arb) {
+        g_gl_parallel_compile = 1;
+        p_glMaxShaderCompilerThreads = (void (GLPCS *)(GLuint))gl_resolve_opt(
+            has_khr ? "glMaxShaderCompilerThreadsKHR" : "glMaxShaderCompilerThreadsARB");
+        if (!p_glMaxShaderCompilerThreads) {
+            p_glMaxShaderCompilerThreads = (void (GLPCS *)(GLuint))gl_resolve_opt(
+                has_khr ? "glMaxShaderCompilerThreadsARB" : "glMaxShaderCompilerThreadsKHR");
+        }
+        if (p_glMaxShaderCompilerThreads)
+            p_glMaxShaderCompilerThreads(0xFFFFFFFFu);
+    }
+
+    if (p_glGetProgramBinary && p_glProgramBinary && p_glProgramParameteri && glGetIntegerv) {
+        GLint major = 0, minor = 0;
+        glGetIntegerv(GL_MAJOR_VERSION, &major);
+        glGetIntegerv(GL_MINOR_VERSION, &minor);
+        if (g_gl_es || major * 10 + minor >= 41 || SDL_GL_ExtensionSupported("GL_ARB_get_program_binary")) {
+            (void)gl_drain_errors();
+            GLint nfmt = 0;
+            glGetIntegerv(ALBW_GL_NUM_PROGRAM_BINARY_FORMATS, &nfmt);
+            GLenum err = gl_drain_errors();
+            if (err == 0 && nfmt > 0) g_gl_program_binary = 1;
+        }
+    }
 }
 
 /* KHR_debug (core in 4.3, extension on most 3.3 drivers): optional, never required */
@@ -77,7 +154,8 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
 
 int g_gl_es;
 
-/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader) */
+/* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader).
+ * Bump ALBW_ES_REWRITE_VER in platform.h if this rewrite changes so programs.bin invalidates. */
 static const char *es_source(const char *src, char **owned) {
     static const char V[] = "#version 330 core\n";
     static const char ES[] = "#version 320 es\n"
@@ -94,40 +172,136 @@ static const char *es_source(const char *src, char **owned) {
     return *owned = o;
 }
 
-static GLuint shader(GLenum type, const char *src) {
+GLuint gl_shader_start(GLenum type, const char *src) {
     GLuint s = glCreateShader(type);
-    char *owned;
-    src = es_source(src, &owned);
-    glShaderSource(s, 1, &src, NULL);
+    if (!s) return 0;
+    char *owned = NULL;
+    const char *gl_src = es_source(src, &owned);
+    glShaderSource(s, 1, &gl_src, NULL);
     glCompileShader(s);
-    GLint ok;
-    glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[1024];
-        glGetShaderInfoLog(s, sizeof log, NULL, log);
-        fprintf(stderr, "shader compile failed:\n%s\n", log);
-        if (g_gl_es) fprintf(stderr, "source:\n%s\n", src);
-        abort();
-    }
     free(owned);
     return s;
 }
 
-GLuint gl_program(const char *vs, const char *fs) {
-    GLuint p = glCreateProgram(), v = shader(GL_VERTEX_SHADER, vs), f = shader(GL_FRAGMENT_SHADER, fs);
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glLinkProgram(p);
-    GLint ok;
-    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+int gl_shader_finish(GLuint shader, const char *src, int abort_on_fail) {
+    GLint ok = 0;
+    if (shader) glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
     if (!ok) {
         char log[1024];
-        glGetProgramInfoLog(p, sizeof log, NULL, log);
-        fprintf(stderr, "program link failed:\n%s\n", log);
-        abort();
+        log[0] = '\0';
+        if (shader) glGetShaderInfoLog(shader, sizeof log, NULL, log);
+        fprintf(stderr, "shader compile failed:\n%s\n", log);
+        if (g_gl_es && src) {
+            char *owned = NULL;
+            const char *es_src = es_source(src, &owned);
+            fprintf(stderr, "source:\n%s\n", es_src);
+            free(owned);
+        }
+        if (abort_on_fail) abort();
     }
+    return ok != 0;
+}
+
+GLuint gl_program_start(GLuint vs_obj, GLuint fs_obj, int binary_retrievable) {
+    gl_ext_init();
+    GLuint p = glCreateProgram();
+    if (!p) return 0;
+    if (binary_retrievable && g_gl_program_binary && p_glProgramParameteri)
+        p_glProgramParameteri(p, ALBW_GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE);
+    if (vs_obj) glAttachShader(p, vs_obj);
+    if (fs_obj) glAttachShader(p, fs_obj);
+    glLinkProgram(p);
+    return p;
+}
+
+int gl_program_finish(GLuint prog, GLuint vs_obj, GLuint fs_obj, int abort_on_fail) {
+    gl_ext_init();
+    GLint ok = 0;
+    if (prog) glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        log[0] = '\0';
+        if (prog) glGetProgramInfoLog(prog, sizeof log, NULL, log);
+        fprintf(stderr, "program link failed:\n%s\n", log);
+        if (abort_on_fail) abort();
+    }
+    if (prog && vs_obj && p_glDetachShader) p_glDetachShader(prog, vs_obj);
+    if (fs_obj) {
+        if (prog && p_glDetachShader) p_glDetachShader(prog, fs_obj);
+        glDeleteShader(fs_obj);
+    }
+    if (!ok && prog && p_glDeleteProgram) p_glDeleteProgram(prog);
+    return ok != 0;
+}
+
+void gl_delete_program(GLuint prog) {
+    if (!prog) return;
+    gl_ext_init();
+    if (p_glDeleteProgram) p_glDeleteProgram(prog);
+}
+
+int gl_has_parallel_compile(void) {
+    gl_ext_init();
+    return g_gl_parallel_compile;
+}
+
+int gl_program_poll_ready(GLuint prog) {
+    if (!prog) return 1;
+    gl_ext_init();
+    if (!g_gl_parallel_compile) return 1;
+    GLint done = GL_TRUE;
+    glGetProgramiv(prog, ALBW_GL_COMPLETION_STATUS_KHR, &done);
+    return done != 0;
+}
+
+int gl_program_binary_supported(void) {
+    gl_ext_init();
+    return g_gl_program_binary;
+}
+
+int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *fmt, void *bin) {
+    if (len) *len = 0;
+    if (fmt) *fmt = 0;
+    gl_ext_init();
+    if (!g_gl_program_binary || !prog || !len || !fmt) return 0;
+    GLint bin_len = 0;
+    glGetProgramiv(prog, ALBW_GL_PROGRAM_BINARY_LENGTH, &bin_len);
+    if (bin_len <= 0) return 0;
+    if (!bin || bin_len > buf_size) {
+        *len = (GLsizei)bin_len;
+        return 0;
+    }
+    (void)gl_drain_errors();
+    GLsizei got = 0;
+    GLenum f = 0;
+    p_glGetProgramBinary(prog, buf_size, &got, &f, bin);
+    GLenum err = gl_drain_errors();
+    if (err != 0 || got <= 0 || got > buf_size) return 0;
+    *len = got;
+    *fmt = f;
+    return 1;
+}
+
+int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len) {
+    gl_ext_init();
+    if (!g_gl_program_binary || !prog || !bin || len <= 0) return 0;
+    (void)gl_drain_errors();
+    p_glProgramBinary(prog, fmt, bin, len);
+    GLenum err = gl_drain_errors();
+    if (err != 0) return 0;
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    return ok != 0;
+}
+
+GLuint gl_program(const char *vs, const char *fs) {
+    GLuint v = gl_shader_start(GL_VERTEX_SHADER, vs);
+    GLuint f = gl_shader_start(GL_FRAGMENT_SHADER, fs);
+    gl_shader_finish(v, vs, 1);
+    gl_shader_finish(f, fs, 1);
+    GLuint p = gl_program_start(v, f, 0);
+    gl_program_finish(p, v, f, 1);
     glDeleteShader(v);
-    glDeleteShader(f);
     return p;
 }
 
@@ -2284,4 +2458,104 @@ void plat_end_frame(void) {
         }
     }
     albw_sched_block_end();
+}
+
+/* Prewarm progress bar overlay shown during startup shader pre-loading.
+ * Throttled to ~50 ms (draws immediately on first call and completion), keeps the window
+ * responsive by pumping SDL events, and returns 1 if quit / window close was requested.
+ * Non-window / non-hotplug events (early key/touch inputs during startup) are intentionally
+ * discarded here so stale inputs from the loading screen are not replayed on frame 1. */
+int plat_prewarm_progress(int done, int total) {
+    if (!win || !ctx) return 0;
+    if (g_quit_req) return 1;
+
+    static uint64_t last_ns;
+    static int prev_done = -1;
+    uint64_t now = plat_ticks_ns();
+    int finished = (total <= 0) || (done >= total);
+    int first = (last_ns == 0) || (done == 0 && prev_done != 0);
+    if (!first && !finished && (now - last_ns) < 50000000ull)
+        return 0;
+
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            g_quit_req = 1;
+        } else if (ev.type == SDL_EVENT_WINDOW_MOVED ||
+                   ev.type == SDL_EVENT_WINDOW_RESIZED ||
+                   ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            plat_window_geom_event(ev.window.windowID);
+            if (!g_separate) plat_layout_update();
+        } else if (ev.type == SDL_EVENT_JOYSTICK_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_ADDED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMOVED ||
+                   ev.type == SDL_EVENT_GAMEPAD_REMAPPED) {
+            input_handle_event(&ev);
+        }
+    }
+    if (g_quit_req) {
+        last_ns = 0;
+        prev_done = -1;
+        return 1;
+    }
+
+    last_ns = finished ? 0 : now;
+    prev_done = finished ? -1 : done;
+
+    int clamped_total = total > 0 ? total : 1;
+    int clamped_done = done < 0 ? 0 : (done > clamped_total ? clamped_total : done);
+
+    SDL_Window *target = win;
+    if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP))
+        target = win_bottom;
+    SDL_GL_MakeCurrent(target, ctx);
+
+    int ww = 0, wh = 0;
+    SDL_GetWindowSizeInPixels(target, &ww, &wh);
+    if (ww > 0 && wh > 0) {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, ww, wh);
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.06f, 0.07f, 0.10f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        int bar_w = (ww * 6) / 10;
+        if (bar_w < 80) bar_w = ww > 16 ? ww - 16 : ww;
+        if (bar_w > 640) bar_w = 640;
+        if (bar_w > ww) bar_w = ww;
+        int bar_h = wh / 36;
+        if (bar_h < 10) bar_h = 10;
+        if (bar_h > 22) bar_h = 22;
+        if (bar_h > wh) bar_h = wh;
+        int bx = (ww - bar_w) / 2;
+        int by = (wh - bar_h) / 2;
+        int pad = 2;
+
+        glEnable(GL_SCISSOR_TEST);
+        if (bx >= pad && by >= pad && bar_w + 2 * pad <= ww && bar_h + 2 * pad <= wh) {
+            glScissor(bx - pad, by - pad, bar_w + 2 * pad, bar_h + 2 * pad);
+            glClearColor(0.24f, 0.27f, 0.34f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glScissor(bx, by, bar_w, bar_h);
+        glClearColor(0.14f, 0.16f, 0.21f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        int fill_w = (int)((double)bar_w * (double)clamped_done / (double)clamped_total);
+        if (fill_w > bar_w) fill_w = bar_w;
+        if (fill_w > 0) {
+            glScissor(bx, by, fill_w, bar_h);
+            glClearColor(0.86f, 0.69f, 0.22f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        SDL_GL_SwapWindow(target);
+    }
+
+    if (target != win) SDL_GL_MakeCurrent(win, ctx);
+    if (finished) next_frame_ns = plat_ticks_ns();
+    return 0;
 }

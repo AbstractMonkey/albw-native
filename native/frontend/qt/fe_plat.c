@@ -16,3 +16,4 @@ void plat_begin_screen(int screen) { fe_begin_screen(screen); }
 void plat_screen_size(int screen, int *w, int *h) { fe_screen_size(screen, w, h); }
 void plat_end_frame(void) { fe_end_frame(); }
 uint64_t plat_ticks_ns(void) { return fe_ticks_ns(); }
+int plat_prewarm_progress(int done, int total) { (void)done; (void)total; return 0; }

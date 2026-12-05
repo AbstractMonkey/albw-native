@@ -207,7 +207,9 @@ typedef struct {
     size_t xlay_n, rnga_n, syms_n, roda_n, code_n;
 } Parse;
 
+static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 
 static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, uint32_t tag) {
     if (ps->n >= 96) return -1;
@@ -573,24 +575,49 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         const uint8_t *oc = old_code(c, s->addr, &osz);
         int is_ret = oc && after_call(oc, s->addr, osz, v);
         if (!is_ret) return v;
+        /* functions that never block: a save is taken while every game thread waits in the kernel,
+         * so a return address into one of these is a stale word left in a reused stack slot (the
+         * thread trampoline calls 00106314 before the thread body), not a live frame: keep it */
+        /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
+         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout, render_frame_end,
+         * render_ready and shader build / prewarm / binary-cache helpers never block or park a game
+         * thread either and can appear only as stale stack return words; check before !n so
+         * renamed/removed non-blocking helpers are preserved. Names checked collision-free across native/.) */
+        static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
+                                                    "func_00650A24", "func_0064CB28", "func_0064E9F4",
+                                                    "func_001EA738", "func_00649E18", "func_0064B4A0",
+                                                    "render_scanout", "render_frame_end", "render_ready",
+                                                    "h3d_translate_live", "dec_finish",
+                                                    "fraglight_upload", "ext_op",
+                                                    "gl_program", "shader", "fs_source", "spec_cache_open",
+                                                    "spec_get", "spec_program", "spec_prewarm", "spec_record",
+                                                    "spec_state", "program_init", "program_build", "base_vs",
+                                                    "build_variant", "tex_prewarm", "spec_poll_pending",
+                                                    "variant_prewarm_step",
+                                                    "startup_prewarm", "spec_finalize_pending",
+                                                    "variant_finalize_pending", "program_init_locs",
+                                                    "prog_cache_try_load", "prog_cache_save_program",
+                                                    "prog_cache_maybe_reset", "base_vs_obj",
+                                                    "spec_record_key", "compute_prog_env_hash",
+                                                    "spec_fs_defines", "variant_vs_src", "base_vs_by_id",
+                                                    "gl_ext_init", "gl_shader_start", "gl_shader_finish",
+                                                    "gl_program_start", "gl_program_finish",
+                                                    "gl_delete_program", "gl_has_parallel_compile",
+                                                    "gl_program_poll_ready", "gl_program_binary_supported",
+                                                    "gl_get_program_binary", "gl_load_program_binary",
+                                                    "plat_prewarm_progress",
+                                                    "prog_cache_open", "prog_cache_find", "prog_cache_add",
+                                                    "prog_cache_invalidate", "prog_cache_free_blobs",
+                                                    "prog_cache_close",
+                                                    "spec_key_canonicalize", "spec_cache_load",
+                                                    "spec_cache_compact", NULL };
+        for (int i = 0; never_blocks[i]; i++)
+            if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
             if (!c->err) snprintf(c->why, sizeof c->why, "%s was running and is gone in this build", s->name);
             c->err = 1;
             return v;
         }
-        /* functions that never block: a save is taken while every game thread waits in the kernel,
-         * so a return address into one of these is a stale word left in a reused stack slot (the
-         * thread trampoline calls 00106314 before the thread body), not a live frame: keep it */
-        /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
-         * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout never blocks or
-         * parks a thread either and can appear only as a stale stack return word) */
-        static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
-                                                    "func_00650A24", "func_0064CB28", "func_0064E9F4",
-                                                    "func_001EA738", "func_00649E18", "func_0064B4A0",
-                                                    "render_scanout", "h3d_translate_live", "dec_finish",
-                                                    "fraglight_upload", NULL };
-        for (int i = 0; never_blocks[i]; i++)
-            if (!strcmp(s->name, never_blocks[i])) return v;
         /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
          * start of a function: the callee is the next line, it returns at once): never a live frame,
          * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
@@ -675,11 +702,95 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
     return v;
 }
 
+/* Walk a Nintendo KCL spatial octree conservatively within [oct_o, oct_lim) to find the payload
+ * end without ever stepping past the KCL or trusting malformed/unterminated leaves. */
+static void kcl_octree_walk_end(const uint8_t *kcl, size_t oct_lim, size_t node_off, uint32_t n_prm,
+                                size_t *max_end, int depth, int *budget) {
+    if (depth > 24 || *budget <= 0 || node_off > oct_lim || oct_lim - node_off < 32u) return;
+    (*budget)--;
+    if (node_off + 32u > *max_end) *max_end = node_off + 32u;
+    for (int k = 0; k < 8; k++) {
+        uint32_t w = rd32(kcl + node_off + (size_t)k * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - node_off || oct_lim - node_off - loff < 4u) continue;
+            size_t p = node_off + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(kcl + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > n_prm) break;
+            }
+            if (ok && p > *max_end) *max_end = p;
+        } else if (w >= 32u && (w & 3u) == 0 && w <= oct_lim - node_off && oct_lim - node_off - w >= 32u) {
+            kcl_octree_walk_end(kcl, oct_lim, node_off + w, n_prm, max_end, depth + 1, budget);
+        }
+    }
+}
+
+/* Structural check for a Nintendo KCL collision mesh in heap memory (either relocated in place
+ * with pos_ptr == va + 0x3C, or unrelocated inside an archive buffer with pos_off == 0x3C).
+ * KCL prism records end with {u16 edge_normal_3, u16 attribute}, which packs to 0x08E1xxxx /
+ * 0x08E4xxxx and collides with .rodata/.text symbol addresses; returns the byte span to skip. */
+static size_t kcl_skip_span(const uint8_t *hdr, size_t avail, uint32_t va) {
+    if (avail < 0x60u) return 0;
+    uint32_t pos_p = rd32(hdr + 0x00);
+    int relocated = (va != 0 && va <= 0xFFFFFFFFu - 0x3Cu && pos_p == va + 0x3Cu);
+    if (!relocated && pos_p != 0x3Cu) return 0;
+    KclHdr kh;
+    if (!ss_kcl_parse_hdr(hdr, avail, relocated ? va : 0u, &kh)) return 0;
+
+    size_t root_bytes = (size_t)kh.nroot * 4u;
+    size_t oct_lim = (avail - (size_t)kh.oct_o > 0x400000u) ? (size_t)kh.oct_o + 0x400000u : avail;
+    size_t max_end = (size_t)kh.oct_o + root_bytes;
+    int budget = 65536;
+    for (uint32_t slot = 0; slot < kh.nroot; slot++) {
+        uint32_t w = rd32(hdr + kh.oct_o + (size_t)slot * 4u);
+        if (w & 0x80000000u) {
+            uint32_t loff = w & 0x7FFFFFFFu;
+            if (loff > oct_lim - (size_t)kh.oct_o || oct_lim - (size_t)kh.oct_o - loff < 4u) continue;
+            size_t p = (size_t)kh.oct_o + loff + 2u;
+            int npr = 0, ok = 0;
+            while (p + 2u <= oct_lim && npr < 4096) {
+                uint16_t pi = rd16(hdr + p);
+                p += 2u;
+                npr++;
+                if (pi == 0) { ok = 1; break; }
+                if (pi > kh.n_prm) break;
+            }
+            if (ok && p > max_end) max_end = p;
+        } else if (w >= root_bytes && (w & 3u) == 0 && w <= oct_lim - (size_t)kh.oct_o &&
+                   oct_lim - (size_t)kh.oct_o - w >= 32u) {
+            kcl_octree_walk_end(hdr, oct_lim, (size_t)kh.oct_o + w, kh.n_prm, &max_end, 1, &budget);
+        }
+    }
+    return max_end;
+}
+
 static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
+    static int loose = -1;
+    if (loose < 0) loose = getenv("ALBW_SS_CONVERT_LOOSE") != NULL;
     size_t s0 = addr ? (4 - addr % 4) % 4 : 0;
     c->log_base = p;
     c->log_addr = addr;
+    /* Note: scans at 4-byte alignment (matching heap/SARC alignment and word relocation);
+     * a raw KCL at a non-4-aligned offset inside an archive buffer would not be matched. */
     for (size_t o = s0; o + 4 <= len; o += 4) {
+        if (!loose && pol == P_HEAP) {
+            size_t skip = kcl_skip_span(p + o, len - o, addr ? addr + (uint32_t)o : 0u);
+            if (skip >= 0x3Cu) {
+                size_t rem = len - o;
+                size_t max_step = rem & ~(size_t)3u;
+                size_t step = (skip <= SIZE_MAX - 3u) ? ((skip + 3u) & ~(size_t)3u) : max_step;
+                if (step > max_step) step = max_step;
+                if (step >= 4u) {
+                    o += step - 4u;
+                    continue;
+                }
+            }
+        }
         uint32_t v = rd32(p + o), w = map_word(c, p + o, v, pol);
         if (w != v) memcpy(p + o, &w, 4);
     }
@@ -769,6 +880,16 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
     c->rnga = ps.rnga;
     c->nrng = nold;
     if (nold != ps.nr) { snprintf(why, wl, "damaged state (ranges)"); goto out; }
+
+    for (int i = 0; i < 2; i++) {
+        uint8_t *base = NULL;
+        uint32_t committed = 0;
+        if (albw_mem_ss_region(i, &base, &committed) == 0 && base) {
+            uint32_t tag = TAG('M', 'E', 'M', '0' + i);
+            for (int j = 0; j < ps.n; j++)
+                if (ps.b[j].tag == tag && !ps.b[j].addr) ps.b[j].addr = (uint32_t)(uintptr_t)base;
+        }
+    }
 
     /* 1. words in the memory parts */
     for (int i = 0; i < ps.n; i++) {

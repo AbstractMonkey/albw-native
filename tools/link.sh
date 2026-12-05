@@ -106,7 +106,16 @@ for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c
     [[ -f "$o" && "$o" -nt "$f" && ( ${#EXTRA[@]} == 0 || "$o" -nt tools/link.sh ) ]] || stale=1
     # platform.c #includes layout.c, input.c, menu.c (+ menu_font.h): rebuild when any changed
     if [[ "$f" == native/platform/platform.c && $stale == 0 ]]; then
-        for inc in native/platform/{layout,input,menu,selector,debugtools,vpad}.c native/platform/{menu_font,layout,gl,selector_img,drmlease,debug_enemies}.h native/render/render.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
+        for inc in native/platform/{layout,input,menu,selector,debugtools,vpad}.c native/platform/{platform,menu_font,layout,gl,selector_img,drmlease,debug_enemies}.h native/render/{render,prog_cache}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
+    fi
+    if [[ "$f" == native/render/render.c && $stale == 0 ]]; then
+        for inc in native/render/{render,spec_key,prog_cache,fraglight,prim,effects,font,texdecode}.h native/platform/{platform,gl,layout}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
+    fi
+    if [[ ( "$f" == native/render/spec_key.c || "$f" == native/render/prog_cache.c ) && $stale == 0 ]]; then
+        [[ "${f%.c}.h" -nt "$o" ]] && stale=1
+    fi
+    if [[ ( "$f" == native/runtime/savestate.c || "$f" == native/runtime/ss_convert.c ) && $stale == 0 ]]; then
+        for inc in native/runtime/{runtime,savestate,ss_convert}.h; do [[ "$inc" -nt "$o" ]] && stale=1; done
     fi
     # the leased panel (drmlease.c): Wayland's client headers and the drm-lease protocol, vendored
     [[ "$f" == native/platform/drmlease.c || "$f" == third_party/wayland/* ]] && EXTRA=(-Ithird_party/wayland)
