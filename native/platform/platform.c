@@ -770,6 +770,8 @@ sdl_ok:
         SDL_SetWindowFullscreen(win, true);
         fprintf(stderr, "platform: gamescope / Steam Deck Game Mode: one full-screen window; "
                 "menu: both sticks clicked (L3+R3)\n");
+    } else if (g_layout_cfg.fullscreen) {
+        SDL_SetWindowFullscreen(win, true);
     }
     next_frame_ns = plat_ticks_ns();
     return 0;
@@ -851,17 +853,29 @@ static void plat_set_size_restored(SDL_Window *w, int ww, int wh) {
     SDL_SetWindowSize(w, ww, wh);
 }
 
+/* the window that shows screen s opens at, and saves, layout.cfg window_size / window_pos of s: the
+ * separate windows, and the single-screen window (the top screen's entry, which turning the mode on at
+ * run time sizes it to: plat_single_screen_set). Not the joined two-screen window, nor gamescope's
+ * full-screen one or Android's. */
+static int plat_geom_tracked(int s) {
+#ifdef ALBW_ANDROID
+    if (!g_separate) return 0;
+#endif
+    return !g_gamescope && layout_window_geom_tracked(&g_layout_cfg, g_separate, s);
+}
+
 /* First window: the joined window, or the top screen's window. Created hidden so that it can be
  * placed before it is mapped (window managers honour a position best at map time). */
 static int plat_windows_init(void) {
     int w = g_joined_w, h = g_joined_h, x, y;
-    if (g_separate) plat_separate_size(SCREEN_TOP, &w, &h);
+    int tracked = plat_geom_tracked(SCREEN_TOP);   /* separate, or single-screen: the saved size and place */
+    if (tracked) plat_separate_size(SCREEN_TOP, &w, &h);
     win = SDL_CreateWindow(g_layout_base_title, w, h, PLAT_WINDOW_FLAGS | SDL_WINDOW_HIDDEN);
     if (!win) {
         fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError());
         return -1;
     }
-    if (g_separate && plat_saved_pos(SCREEN_TOP, &x, &y)) {
+    if (tracked && plat_saved_pos(SCREEN_TOP, &x, &y)) {
         SDL_SetWindowPosition(win, x, y);
     } else if (g_separate && plat_pos_known()) {
         /* first separate run: centre the pair (top above bottom) on the primary display */
@@ -1068,12 +1082,12 @@ static void plat_window_layout(int s, Layout *l) {
     layout_compute_single(&g_layout_cfg, s, ww, wh, l);
 }
 
-/* separate window moved / resized: remember it (layout.cfg, written once it settles) */
-static void plat_window_geom_event(SDL_WindowID id) {
-    if (!g_separate) return;
+/* separate or single-screen window moved / resized: remember it (layout.cfg, written once it settles).
+ * noinline: out of line as before (menu_event, inlined into plat_end_frame, calls it) */
+static __attribute__((noinline)) void plat_window_geom_event(SDL_WindowID id) {
     for (int s = 0; s < 2; s++) {
         SDL_Window *w = plat_window_of(s);
-        if (!w || SDL_GetWindowID(w) != id) continue;
+        if (!w || SDL_GetWindowID(w) != id || !plat_geom_tracked(s)) continue;
         if (SDL_GetWindowFlags(w) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN))
             return;
         LayoutWindowGeom g = g_layout_cfg.window[s];
@@ -1466,6 +1480,12 @@ static void plat_widescreen_apply(int on);
 static void plat_widescreen_set(int on) {
     g_ws_pending = on ? 2 : 1;
     if (!render_ready()) { g_ws_pending = 0; plat_widescreen_apply(on); }
+}
+/* fullscreen (layout.cfg fullscreen, Esc > Video): persisted across boots; noinline for menu_activate */
+static __attribute__((noinline)) void plat_fullscreen_set(int on) {
+    g_layout_cfg.fullscreen = on ? 1 : 0;
+    if (win) SDL_SetWindowFullscreen(win, on != 0);
+    plat_layout_changed();
 }
 /* zoom out (layout.cfg zoom, Esc menu > Video, PageUp / PageDown, Ctrl + mouse wheel): the game builds its
  * top-screen projections for a wider view (gameplay/view_projection.c) */
