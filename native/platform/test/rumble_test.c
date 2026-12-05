@@ -265,7 +265,7 @@ static void test_cooldown_refresh(void) {
         CHECK(dbg().kick_hi_ms == 0.0f || i == 0);     /* no new kick on a refresh */
     }
     CHECK(rmb.v[0].gain == 1.0f);                      /* the larger gain kept */
-    ticks(20, 10.0f);                                  /* cue (90 ms) over, cooldown long past */
+    ticks(20, 10.0f);                                  /* cue (150 ms) over, cooldown long past */
     CHECK(dbg().active_voices == 0);
     uint32_t h3 = rumble_play_cue(RUMBLE_CUE_HIT_LIGHT, 0.5f);
     CHECK(h3 != 0 && h3 != h);
@@ -562,7 +562,7 @@ static void test_hooks_death(void) {
     CHECK(dbg().duck == 0.3f && dbg().mix_lo > 0.9f);  /* KO: full low motor, ducking the rest */
     feed(S(DIE_ANM, 0), 10);                           /* the rest of the death: once */
     CHECK(stats().deaths == 1);
-    feed(S(DIE_ANM, 0), 60);                           /* 800 ms fade, then hard zero */
+    feed(S(DIE_ANM, 0), 60);                           /* 1 s fade, then hard zero */
     CHECK(dbg().active_voices == 0 && dbg().sent_lo == 0 && dbg().sent_hi == 0);
     feed(S(RESURGE, 24), 10);                          /* fairy */
     feed(S(WAIT, 24), 70);

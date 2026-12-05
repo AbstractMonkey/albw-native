@@ -715,7 +715,9 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "in_pad_open", "in_pad_close", "input_handle_event",
                                                     "albw_rumble_player_hp", "albw_camera_quake_level",
                                                     "layout_window_geom_tracked",
-                                                    "plat_window_geom_event", "plat_fullscreen_set", NULL };
+                                                    "plat_window_geom_event", "plat_fullscreen_set",
+                                                    "func_003308E0", "func_00330B40",
+                                                    "gr_rec_depth", "gr_rec_alphatest", "gr_rec_blend_fade", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {

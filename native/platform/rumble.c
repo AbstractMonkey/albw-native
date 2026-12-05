@@ -56,26 +56,30 @@ static struct {
 };
 
 /* ------------------------------------------------------------------ presets (RUMBLE_RESEARCH 4.1) */
+/* damage cues retuned ~2x stronger by feel (higher amplitudes, longer decays): light 0.20/0.70 90 ms
+ * -> 0.45/0.95 150 ms, heavy 0.75/0.90 260/50 -> 1.0/1.0 400/90, element 0.15/0.45 70 -> 0.35/0.80
+ * 120, guard 0.10/0.85 110 -> 0.25/1.0 160, death 1.0/0.40 800/150 -> 1.0/0.70 1000/250 (still the
+ * longest and strongest: light < heavy < death) */
 enum { RMB_CAT_NONE, RMB_CAT_HIT_LIGHT, RMB_CAT_HIT_HEAVY, RMB_CAT_ELEMENT, RMB_CAT_GUARD, RMB_CAT_DEATH,
        RMB_CAT_QUAKE, RMB_CAT_TREMOR };
 static const RumblePreset rmb_presets[RUMBLE_CUE_COUNT] = {
-    [RUMBLE_CUE_HIT_LIGHT] = {.low = 0.20f, .high = 0.70f, .dur_lo_ms = 90, .dur_hi_ms = 90,
+    [RUMBLE_CUE_HIT_LIGHT] = {.low = 0.45f, .high = 0.95f, .dur_lo_ms = 150, .dur_hi_ms = 150,
                               .env_lo = RUMBLE_ENV_EXP_DECAY, .env_hi = RUMBLE_ENV_EXP_DECAY,
                               .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_CRITICAL,
                               .cat = RMB_CAT_HIT_LIGHT, .cooldown_ms = 80},
-    [RUMBLE_CUE_HIT_HEAVY] = {.low = 0.75f, .high = 0.90f, .dur_lo_ms = 260, .dur_hi_ms = 50,
+    [RUMBLE_CUE_HIT_HEAVY] = {.low = 1.00f, .high = 1.00f, .dur_lo_ms = 400, .dur_hi_ms = 90,
                               .env_lo = RUMBLE_ENV_EXP_DECAY, .env_hi = RUMBLE_ENV_SQUARE,
                               .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_CRITICAL,
                               .cat = RMB_CAT_HIT_HEAVY, .cooldown_ms = 120},
-    [RUMBLE_CUE_HIT_ELEMENT] = {.low = 0.15f, .high = 0.45f, .dur_lo_ms = 70, .dur_hi_ms = 70,
+    [RUMBLE_CUE_HIT_ELEMENT] = {.low = 0.35f, .high = 0.80f, .dur_lo_ms = 120, .dur_hi_ms = 120,
                                 .env_lo = RUMBLE_ENV_SQUARE, .env_hi = RUMBLE_ENV_SQUARE,
                                 .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_NORMAL,
                                 .cat = RMB_CAT_ELEMENT, .cooldown_ms = 500},
-    [RUMBLE_CUE_GUARD] = {.low = 0.10f, .high = 0.85f, .dur_lo_ms = 110, .dur_hi_ms = 110,
+    [RUMBLE_CUE_GUARD] = {.low = 0.25f, .high = 1.00f, .dur_lo_ms = 160, .dur_hi_ms = 160,
                           .env_lo = RUMBLE_ENV_SQUARE, .env_hi = RUMBLE_ENV_PULSES,
                           .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_NORMAL,
                           .cat = RMB_CAT_GUARD, .cooldown_ms = 100, .pulse_period_ms = 80},
-    [RUMBLE_CUE_DEATH] = {.low = 1.00f, .high = 0.40f, .dur_lo_ms = 800, .dur_hi_ms = 150,
+    [RUMBLE_CUE_DEATH] = {.low = 1.00f, .high = 0.70f, .dur_lo_ms = 1000, .dur_hi_ms = 250,
                           .env_lo = RUMBLE_ENV_EXP_DECAY, .env_hi = RUMBLE_ENV_SQUARE,
                           .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_CRITICAL,
                           .cat = RMB_CAT_DEATH, .cooldown_ms = 1000},

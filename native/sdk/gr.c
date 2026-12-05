@@ -241,6 +241,45 @@ uint32_t *func_00562488(const uint8_t *d, uint32_t *p, int32_t fbAccess) {
     return render_rec(p, &op);
 }
 
+/* Port helpers for the fade passes of the opaque-model draw items (native/game/func_00330B40.c,
+ * func_003308E0.c). The originals CALL two blocks the scene constructor 00132A20 built once with
+ * the MakeCommand replacements above (unpinned ops: collected by the pool GC long before a model
+ * fades, so the CALLs ran nothing) and write raw 0x103 / 0x104 words (never interpreted). These
+ * record the same states into the frame's list instead. `cmd` is the command-pointer word; the
+ * advanced word is returned. 2 words each, as the raw writes they stand in for. */
+uint32_t gr_rec_depth(uint32_t cmd, int test, int write, int func, int color_mask) {
+    ROp op = op_new(ROP_DEPTH);
+    op.u.frag.depth_test = test != 0;
+    op.u.frag.depth_write = write != 0;
+    op.u.frag.depth_func = (uint8_t)(func & 7);
+    op.u.frag.color_mask = (uint8_t)(color_mask & 15);
+    return (uint32_t)(uintptr_t)render_rec((uint32_t *)(uintptr_t)cmd, &op);
+}
+
+uint32_t gr_rec_alphatest(uint32_t cmd, int enable, int func, int ref) {
+    ROp op = op_new(ROP_ALPHATEST);
+    op.u.frag.alpha_test = enable != 0;
+    op.u.frag.alpha_func = (uint8_t)(func & 7);
+    op.u.frag.alpha_ref = (uint8_t)ref;
+    return (uint32_t)(uintptr_t)render_rec((uint32_t *)(uintptr_t)cmd, &op);
+}
+
+/* blend on, add/add, rgb CONST_ALPHA / 1-CONST_ALPHA, alpha ZERO / ZERO (block 1 of 00132A20),
+ * blend colour (0, 0, 0, alpha): the 0x103 word the fade pass writes is alpha << 24 */
+uint32_t gr_rec_blend_fade(uint32_t cmd, uint32_t alpha) {
+    ROp op = op_new(ROP_BLEND);
+    RFragState *f = &op.u.frag;
+    f->blend_enable = 1;
+    f->eq_rgb = 0;
+    f->eq_a = 0;
+    f->src_rgb = 12;
+    f->dst_rgb = 13;
+    f->src_a = 0;
+    f->dst_a = 0;
+    f->blend_color[3] = (uint8_t)alpha;
+    return (uint32_t)(uintptr_t)render_rec((uint32_t *)(uintptr_t)cmd, &op);
+}
+
 /* USA 00561F74  Culling::MakeCommand (const Culling *c, u32 *p, int fbAccess) -> p': 0x40 (see
  * cull_mode). Caller 003F9B70. 2 words. High (register), medium (front/cull naming). */
 uint32_t *func_00561F74(const uint8_t *c, uint32_t *p, int32_t fbAccess) {
