@@ -1,12 +1,13 @@
 # Where the port stands
 
-Last updated 2026-12-03 (release **v0.2.27**). Details of every fix:
+Last updated 2026-12-04 (release **v0.2.28**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.2.28](https://github.com/spacestate1/albw-native/releases/tag/v0.2.28) | 2026-12-04 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Android: crash on devices where the 3DS VRAM address is taken (AYN Thor, issue 31): the game code no longer hard-codes it (215); crash leaving a sage's room after the rescue (issue 37, PR 41); Rename on the file select opens a name box (issue 39); Dark Palace wall-merge clip, ladder depth layering, single-screen item buttons during dialogue (PR 41) |
 | [v0.2.27](https://github.com/spacestate1/albw-native/releases/tag/v0.2.27) | 2026-12-03 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | **Zoom out shows the neighbouring areas' landscape** past the area's edge (BOOT_LOG 211); crashes: Hyrule Castle sound (issue 34), Lorule item spawn (213), Arrghus hookshot / reflection and Rupee counter (PR 35), twin Rupee counter (PR 36); Thieves' Hideout wall-merge from the conveyor and chest item-get effect alignment (PR 36); Android: crash after the file select on devices where the VRAM range was taken (AYN Thor, issue 31) and the crash-handler loop (214); single-screen Skip button |
 | [v0.2.26](https://github.com/spacestate1/albw-native/releases/tag/v0.2.26) | 2026-12-01 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Wrong game file explained in a popup, exit code 3, Android's bad copy deleted (issues 21, 24, 26, 27); Android: bottom screen on a second display (AYN Thor, issue 23), touch controls On / Auto / Off (issue 25); RecompLauncher manifest and `ALBW.exe --rom` (issue 20); Lorule cave fog (BOOT_LOG 210) |
 | [v0.2.25](https://github.com/spacestate1/albw-native/releases/tag/v0.2.25) | 2026-11-30 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Tower of Hera springs throw Link the way they face; hammer shockwave on impact; Lost Woods ghosts in their ring of eight instead of on one spot; no slowdown (~6 fps) during the ghosts' dialogue (op-pool collector ran every frame); Link stays on the Master Sword pedestal during the cutscene (BOOT_LOG 205-209) |
