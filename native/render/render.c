@@ -39,6 +39,13 @@
 #include "texdecode.h"
 #include "texpack.h"
 
+/* the asynchronous texture-pack entry points (texpack.c, T2-4) are weak here: a harness that links render.c
+   with stubs of texpack_active / texpack_load only still links, and then the renderer loads synchronously */
+extern int texpack_async_enabled(void) __attribute__((weak));
+extern int texpack_request(int fmt, int w, int h, const void *raw, size_t rawsize, uint64_t tag, uint32_t seq)
+    __attribute__((weak));
+extern int texpack_poll(TexpackResult *out) __attribute__((weak));
+
 /* ================================================================== GL functions beyond gl.h */
 
 #define GL_READ_FRAMEBUFFER 0x8CA8
@@ -2543,6 +2550,316 @@ static uint64_t hash_bytes(const void *p, size_t n) {
     return h;
 }
 
+/* ---------------------------------------------------------------- T2-1: texture dirty checks
+ * Kept outside R / TexEnt (their layouts stay): a faster content hash, a re-hash backoff for small static
+ * textures and a page index so render_mem_written finds the textures a write overlaps without walking all
+ * of R.tex. ALBW_NO_TEXHASH_OPT=1 restores the plain FNV hash, the per-frame re-hash and the linear scan. */
+static int g_texhash_opt = -1;
+static int texhash_opt(void) {
+    if (g_texhash_opt < 0) g_texhash_opt = getenv("ALBW_NO_TEXHASH_OPT") == NULL;
+    return g_texhash_opt;
+}
+/* T2-2 kill switch: ALBW_NO_VTX_OPT=1 = one upload per vertex attribute and an index scan per draw */
+static int g_vtx_opt = -1;
+static int vtx_opt(void) {
+    if (g_vtx_opt < 0) g_vtx_opt = getenv("ALBW_NO_VTX_OPT") == NULL;
+    return g_vtx_opt;
+}
+
+/* counters (tests, ALBW_PASS_TRACE-style probes in gdb) */
+unsigned long render_texhash_checked, render_texhash_skipped, render_texidx_queries, render_texidx_scans;
+unsigned long render_idx_cache_hits, render_idx_cache_misses, render_vtx_uploads, render_vtx_uploads_saved;
+unsigned long render_texpack_queued, render_texpack_applied, render_texpack_dropped, render_texpack_kept;
+
+/* 64-bit content hash for the dirty checks: independent 32-bit lanes (4 on i386: registers; 8 on 64-bit), ONE
+   multiply per 4 bytes and no 64-bit multiply (the FNV-64 above is a serial multiply chain per 8 bytes). Every
+   step is a bijection of the lane for a given input word and of the input word for a given lane, so a change of
+   any single 32-bit word always changes the result. Unaligned / short input is read through memcpy. Measured
+   (clang 23 -O2, WSL, 1 KiB - 256 KiB): about 1.3-1.5x the FNV-64 on i386, 1.1-1.4x on x86-64 (the FNV prime
+   2^40 + 0x1b3 is cheap on i386). Only compared within one run (t->hash is not saved), so the lane count may
+   differ between builds. */
+#if UINTPTR_MAX > 0xFFFFFFFFu
+#define TH_LANES 8
+#else
+#define TH_LANES 4
+#endif
+#define TH_P1 2654435761u
+#define TH_P2 2246822519u
+#define TH_P3 3266489917u
+#define TH_P4 668265263u
+static inline uint32_t th_rotl(uint32_t x, int r) { return (x << r) | (x >> (32 - r)); }
+static inline uint32_t th_rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static inline uint32_t th_aval(uint32_t h) {
+    h ^= h >> 15; h *= TH_P2; h ^= h >> 13; h *= TH_P3; h ^= h >> 16;
+    return h;
+}
+static uint64_t tex_hash_fast(const void *data, size_t n) {
+    const uint8_t *p = (const uint8_t *)data, *end = p + n;
+#define TH_STEP(v, o) v = th_rotl((v + th_rd32(p + (o))) * TH_P1, 15)
+    uint32_t v0 = TH_P4, v1 = 2u * TH_P4, v2 = 3u * TH_P4, v3 = 4u * TH_P4;
+#if TH_LANES == 8
+    uint32_t v4 = 5u * TH_P4, v5 = 6u * TH_P4, v6 = 7u * TH_P4, v7 = 8u * TH_P4;
+#endif
+    for (const uint8_t *stop = p + n / (4 * TH_LANES) * (4 * TH_LANES); p < stop; p += 4 * TH_LANES) {
+        TH_STEP(v0, 0); TH_STEP(v1, 4); TH_STEP(v2, 8); TH_STEP(v3, 12);
+#if TH_LANES == 8
+        TH_STEP(v4, 16); TH_STEP(v5, 20); TH_STEP(v6, 24); TH_STEP(v7, 28);
+#endif
+    }
+#undef TH_STEP
+#if TH_LANES == 8
+    const uint32_t v[TH_LANES] = {v0, v1, v2, v3, v4, v5, v6, v7};
+#else
+    const uint32_t v[TH_LANES] = {v0, v1, v2, v3};
+#endif
+    uint64_t n64 = (uint64_t)n;
+    uint32_t lo = (uint32_t)n64 ^ 0x5BD1E995u, hi = (uint32_t)(n64 >> 32) ^ 0x1B873593u;
+    for (int k = 0; k < TH_LANES; k++) {
+        lo = th_rotl((lo ^ v[k]) * TH_P2, 13);
+        hi = th_rotl((hi + v[k]) * TH_P3, 17);
+    }
+    for (; end - p >= 4; p += 4) {
+        uint32_t w = th_rd32(p);
+        lo = th_rotl(lo + w * TH_P3, 17) * TH_P4;
+        hi = th_rotl(hi ^ (w * TH_P1), 15) * TH_P2;
+    }
+    for (; p < end; p++) {
+        lo = th_rotl(lo + *p * TH_P1, 11) * TH_P2;
+        hi = th_rotl(hi ^ (*p * TH_P4), 13) * TH_P3;
+    }
+    lo = th_aval(lo);
+    return (uint64_t)th_aval(hi ^ th_rotl(lo, 16)) << 32 | lo;
+}
+static uint64_t tex_bytes_hash(const void *p, size_t n) { return texhash_opt() ? tex_hash_fast(p, n) : hash_bytes(p, n); }
+
+/* per-TexEnt state that is not in TexEnt (indexed like R.tex) */
+typedef struct {
+    uint64_t tp_req_hash;  /* async texpack: t->hash when tp_seq was requested */
+    uint64_t tp_hash;      /* async texpack: t->hash of the bytes the shown replacement belongs to */
+    uint32_t tp_seq;       /* async texpack: the outstanding request (0: none) */
+    uint32_t bo_next;      /* backoff: frame of the next re-hash check */
+    uint8_t bo_streak;     /* backoff: consecutive unchanged checks (saturates) */
+    uint8_t bo_volatile;   /* backoff: the CPU changed it unannounced once: re-hash every frame for good */
+    uint8_t tp_shown;      /* async texpack: t->tex holds the replacement for content tp_hash */
+    uint8_t tp_levels;     /* async texpack: mip levels of the shown replacement */
+} TexAux;
+static TexAux *g_tex_aux;
+static size_t g_tex_aux_cap;
+static TexAux *tex_aux(size_t idx) {
+    if (idx >= g_tex_aux_cap) {
+        size_t nc = g_tex_aux_cap ? g_tex_aux_cap : 64;
+        while (nc <= idx) nc *= 2;
+        g_tex_aux = xrealloc(g_tex_aux, nc * sizeof *g_tex_aux);
+        memset(g_tex_aux + g_tex_aux_cap, 0, (nc - g_tex_aux_cap) * sizeof *g_tex_aux);
+        g_tex_aux_cap = nc;
+    }
+    return &g_tex_aux[idx];
+}
+
+/* re-hash backoff of small textures nobody announces writes to: after 30 unchanged checks every 2nd frame,
+   after 90 every ALBW_TEXHASH_BACKOFF-th (default 4, 1 = every frame). A texture the CPU was once seen to change
+   (font sheets, glyph caches) is marked volatile and keeps its per-frame check. */
+static int texhash_backoff_max(void) {
+    static int mx = -1;
+    if (mx < 0) {
+        const char *e = getenv("ALBW_TEXHASH_BACKOFF");
+        mx = e ? atoi(e) : 4;
+        if (mx < 1) mx = 1;
+        if (mx > 60) mx = 60;
+    }
+    return mx;
+}
+static void texhash_backoff_unchanged(TexAux *x) {
+    if (x->bo_streak < 255) x->bo_streak++;
+    int mx = texhash_backoff_max();
+    uint32_t iv = x->bo_streak >= 90 ? (uint32_t)mx : x->bo_streak >= 30 ? (uint32_t)(mx < 2 ? mx : 2) : 1u;
+    x->bo_next = R.frame + iv;
+}
+
+/* page index of the texture ranges render_mem_written checks: page -> list of R.tex indices whose range
+   (texfmt_size x2, or each cube face) touches it. Built incrementally (R.tex only grows); a range that wraps
+   the address space or spans more than RNG_MAX_PAGES pages goes to a list that every query checks. */
+#define RNG_SHIFT 16
+#define RNG_MAX_PAGES 512u
+#define RNG_QUERY_MAX_PAGES 1024u
+typedef struct { uint32_t tex, next; } RngNode;   /* next: node index + 1 (0: end) */
+static uintptr_t *g_rng_key;   /* page + 1 (0: empty slot) */
+static uint32_t *g_rng_head;   /* first node index + 1 */
+static size_t g_rng_cap, g_rng_used;
+static RngNode *g_rng_node;
+static size_t g_rng_nnode, g_rng_capnode;
+static uint32_t *g_rng_big;
+static size_t g_rng_nbig, g_rng_capbig;
+static size_t g_rng_indexed;   /* R.tex[0 .. g_rng_indexed) are in the index */
+static bool g_rng_stale = true;
+static uint32_t *g_rng_seen;   /* per R.tex index: query stamp (one candidate check per query) */
+static size_t g_rng_seen_cap;
+static uint32_t g_rng_stamp;
+
+static size_t rng_slot(uintptr_t page) {
+    size_t mask = g_rng_cap - 1;
+    size_t i = (size_t)(((uint64_t)page * 0x9E3779B97F4A7C15ull) >> 32) & mask;
+    while (g_rng_key[i] && g_rng_key[i] != page + 1) i = (i + 1) & mask;
+    return i;
+}
+static void rng_grow(void) {
+    size_t oc = g_rng_cap, nc = oc ? oc * 2 : 1024;
+    uintptr_t *ok = g_rng_key;
+    uint32_t *oh = g_rng_head;
+    g_rng_key = calloc(nc, sizeof *g_rng_key);
+    g_rng_head = calloc(nc, sizeof *g_rng_head);
+    if (!g_rng_key || !g_rng_head) { rlog("out of memory"); abort(); }
+    g_rng_cap = nc;
+    for (size_t i = 0; i < oc; i++)
+        if (ok[i]) {
+            size_t s = rng_slot(ok[i] - 1);
+            g_rng_key[s] = ok[i];
+            g_rng_head[s] = oh[i];
+        }
+    free(ok);
+    free(oh);
+}
+static void rng_add_page(uintptr_t page, uint32_t tex) {
+    if ((g_rng_used + 1) * 2 > g_rng_cap) rng_grow();
+    size_t s = rng_slot(page);
+    if (!g_rng_key[s]) { g_rng_key[s] = page + 1; g_rng_used++; }
+    VEC_PUSH(g_rng_node, g_rng_nnode, g_rng_capnode);
+    g_rng_node[g_rng_nnode] = (RngNode){tex, g_rng_head[s]};
+    g_rng_head[s] = (uint32_t)(++g_rng_nnode);
+}
+static void rng_add_span(uintptr_t a, size_t bytes, uint32_t tex) {
+    if (!bytes) return;   /* never overlaps anything (render_mem_written's test) */
+    uintptr_t last = a + (bytes - 1);
+    if (last < a || (last >> RNG_SHIFT) - (a >> RNG_SHIFT) >= RNG_MAX_PAGES) {
+        VEC_PUSH(g_rng_big, g_rng_nbig, g_rng_capbig);
+        g_rng_big[g_rng_nbig++] = tex;
+        return;
+    }
+    for (uintptr_t pg = a >> RNG_SHIFT; pg <= last >> RNG_SHIFT; pg++) rng_add_page(pg, tex);
+}
+static size_t tex_dirty_span(const TexEnt *t) { return texfmt_size(t->fmt, t->w, t->h) * (t->cube ? 1 : 2); }
+static void rng_sync(void) {
+    if (g_rng_stale || g_rng_indexed > R.ntex) {
+        if (g_rng_key) memset(g_rng_key, 0, g_rng_cap * sizeof *g_rng_key);
+        if (g_rng_head) memset(g_rng_head, 0, g_rng_cap * sizeof *g_rng_head);
+        g_rng_used = g_rng_nnode = g_rng_nbig = g_rng_indexed = 0;
+        g_rng_stale = false;
+    }
+    for (; g_rng_indexed < R.ntex; g_rng_indexed++) {
+        const TexEnt *t = &R.tex[g_rng_indexed];
+        size_t bytes = tex_dirty_span(t);
+        if (t->cube) for (int f = 0; f < 6; f++) rng_add_span(t->faces[f], bytes, (uint32_t)g_rng_indexed);
+        else rng_add_span(t->addr, bytes, (uint32_t)g_rng_indexed);
+    }
+}
+/* render_mem_written's per-texture test, unchanged */
+static bool tex_write_overlaps(const TexEnt *t, uintptr_t a, uintptr_t e) {
+    size_t bytes = tex_dirty_span(t); /* + mip chain bound */
+    if (t->cube) {
+        for (int f = 0; f < 6; f++)
+            if (t->faces[f] < e && t->faces[f] + bytes > a) return true;
+        return false;
+    }
+    return t->addr < e && t->addr + bytes > a;
+}
+static void tex_mark_written_linear(uintptr_t a, uintptr_t e) {
+    for (size_t i = 0; i < R.ntex; i++)
+        if (tex_write_overlaps(&R.tex[i], a, e)) R.tex[i].dirty = true;
+}
+static void rng_check(uint32_t ti, uintptr_t a, uintptr_t e) {
+    if (ti >= R.ntex || g_rng_seen[ti] == g_rng_stamp) return;
+    g_rng_seen[ti] = g_rng_stamp;
+    TexEnt *t = &R.tex[ti];
+    if (!t->dirty && tex_write_overlaps(t, a, e)) t->dirty = true;
+}
+/* exactly the textures the linear scan marks: every overlapping range shares a page with [a, e) (or is in the
+   big list) and each candidate goes through the same test */
+static void tex_mark_written(uintptr_t a, uintptr_t e) {
+    if (!texhash_opt() || e <= a || ((e - 1) >> RNG_SHIFT) - (a >> RNG_SHIFT) >= RNG_QUERY_MAX_PAGES) {
+        render_texidx_scans++;
+        tex_mark_written_linear(a, e);
+        return;
+    }
+    render_texidx_queries++;
+    rng_sync();
+    if (g_rng_seen_cap < R.ntex) {
+        size_t nc = g_rng_seen_cap ? g_rng_seen_cap : 64;
+        while (nc < R.ntex) nc *= 2;
+        g_rng_seen = xrealloc(g_rng_seen, nc * sizeof *g_rng_seen);
+        memset(g_rng_seen + g_rng_seen_cap, 0, (nc - g_rng_seen_cap) * sizeof *g_rng_seen);
+        g_rng_seen_cap = nc;
+    }
+    if (++g_rng_stamp == 0) {   /* wrapped: forget every stamp */
+        memset(g_rng_seen, 0, g_rng_seen_cap * sizeof *g_rng_seen);
+        g_rng_stamp = 1;
+    }
+    for (size_t i = 0; i < g_rng_nbig; i++) rng_check(g_rng_big[i], a, e);
+    if (!g_rng_used) return;
+    for (uintptr_t pg = a >> RNG_SHIFT; pg <= (e - 1) >> RNG_SHIFT; pg++) {
+        size_t s = rng_slot(pg);
+        if (!g_rng_key[s]) continue;
+        for (uint32_t nd = g_rng_head[s]; nd; nd = g_rng_node[nd - 1].next) rng_check(g_rng_node[nd - 1].tex, a, e);
+    }
+}
+
+/* ---------------------------------------------------------------- T2-2: index range cache
+ * min / max of an index buffer, cached per (address, count, size) for the rest of the frame (models drawn more
+ * than once: shadow passes, instances). Dropped at frame end, on a state load and on a write announced over it. */
+#define IDX_CACHE 256u
+typedef struct { uintptr_t ptr; uint32_t count, gen, mn, mx; uint8_t u16; } IdxEnt;
+static IdxEnt g_idx_cache[IDX_CACHE];
+static uint32_t g_idx_gen = 1;
+static uint32_t g_idx_live;   /* entries filled in this generation */
+static void idx_cache_reset(void) {
+    if (++g_idx_gen == 0) { memset(g_idx_cache, 0, sizeof g_idx_cache); g_idx_gen = 1; }
+    g_idx_live = 0;
+}
+static void idx_cache_written(uintptr_t a, uintptr_t e) {
+    if (!g_idx_live) return;
+    for (unsigned i = 0; i < IDX_CACHE; i++) {
+        IdxEnt *c = &g_idx_cache[i];
+        if (c->gen != g_idx_gen) continue;
+        uintptr_t ce = c->ptr + (uintptr_t)c->count * (c->u16 ? 2u : 1u);
+        if (c->ptr < e && ce > a) c->gen = 0;
+    }
+}
+static void idx_scan(const void *indices, int index_u16, uint32_t count, uint32_t *mn_out, uint32_t *mx_out) {
+    uint32_t mn = 0xFFFFFFFFu, mx = 0;
+    if (index_u16) {
+        const uint16_t *q = (const uint16_t *)indices;
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t v = q[i];
+            mn = v < mn ? v : mn;
+            mx = v > mx ? v : mx;
+        }
+    } else {
+        const uint8_t *q = (const uint8_t *)indices;
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t v = q[i];
+            mn = v < mn ? v : mn;
+            mx = v > mx ? v : mx;
+        }
+    }
+    *mn_out = mn;
+    *mx_out = mx;
+}
+static void idx_minmax(const void *indices, int index_u16, uint32_t count, uint32_t *mn, uint32_t *mx) {
+    uintptr_t p = (uintptr_t)indices;
+    uint8_t u = index_u16 ? 1 : 0;
+    uint32_t h = (uint32_t)(((uint64_t)p * 0x9E3779B97F4A7C15ull) >> 40) ^ count * 0x85EBCA6Bu ^ u;
+    IdxEnt *c = &g_idx_cache[h & (IDX_CACHE - 1)];
+    if (c->gen == g_idx_gen && c->ptr == p && c->count == count && c->u16 == u) {
+        render_idx_cache_hits++;
+        *mn = c->mn;
+        *mx = c->mx;
+        return;
+    }
+    render_idx_cache_misses++;
+    idx_scan(indices, index_u16, count, mn, mx);
+    if (c->gen != g_idx_gen) g_idx_live++;
+    *c = (IdxEnt){p, count, g_idx_gen, *mn, *mx, u};
+}
+
 void render_mem_written(const void *addr, size_t size) {
     if (!addr || !size) return;
     if (R.ext.mem) R.ext.mem((uintptr_t)addr, size);
@@ -2564,16 +2881,8 @@ void render_mem_written(const void *addr, size_t size) {
                      same, (unsigned)R.frame);
             }
         }
-    for (size_t i = 0; i < R.ntex; i++) {
-        TexEnt *t = &R.tex[i];
-        size_t bytes = texfmt_size(t->fmt, t->w, t->h) * (t->cube ? 1 : 2); /* + mip chain bound */
-        if (t->cube) {
-            for (int f = 0; f < 6; f++)
-                if (t->faces[f] < e && t->faces[f] + bytes > a) t->dirty = true;
-        } else if (t->addr < e && t->addr + bytes > a) {
-            t->dirty = true;
-        }
-    }
+    tex_mark_written(a, e);
+    if (vtx_opt()) idx_cache_written(a, e);
     unlock();
 }
 
@@ -2585,6 +2894,55 @@ static size_t level_bytes(int fmt, int w, int h, int levels) {
         n += texfmt_size(fmt, lw, lh);
     }
     return n;
+}
+
+static void (GLPCS *tex_genmip_fn(void))(GLenum) {
+    static void (GLPCS *genmip)(GLenum);
+    if (!genmip) genmip = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
+    return genmip;
+}
+/* mip levels a replacement texture gets (generated: packs ship level 0 only) */
+static int tex_pack_levels(const TexEnt *t) {
+    int n = 0;
+    while (n < t->levels && (t->w >> n) >= 8 && (t->h >> n) >= 8) n++;
+    return n < 1 ? 1 : n;
+}
+/* upload replacement `cp` (cw x ch RGBA8, freed here) into the texture bound to `target`; 0 when it is over the
+   GPU's size limit (the caller then uploads the game's texture). max_first: set the level range before
+   generating the mips (the asynchronous paths, where the texture already holds the game's own levels and a
+   per-draw GL_TEXTURE_MAX_LEVEL); 0 keeps the original order exactly (ALBW_NO_ASYNC_TEXPACK=1). */
+static int tex_put_replacement(TexEnt *t, GLenum target, uint8_t *cp, int cw, int ch, int max_first) {
+    static GLint maxtex;
+    if (!maxtex) glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &maxtex);
+    if (cw > maxtex || ch > maxtex) {   /* a 4K pack's 8192-pixel textures on a GPU that stops at 4096: keep the original */
+        static int warned;
+        if (!warned++) fprintf(stderr, "texpack: %dx%d is larger than this GPU's texture limit (%d); using the game's own texture\n", cw, ch, (int)maxtex);
+        free(cp);
+        return 0;
+    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, cp);
+    free(cp);
+    int n = tex_pack_levels(t);
+    void (GLPCS *genmip)(GLenum) = tex_genmip_fn();
+    if (max_first) {
+        glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+        glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, n - 1);
+        if (genmip && n > 1) genmip(GL_TEXTURE_2D);
+    } else {
+        if (genmip && n > 1) genmip(GL_TEXTURE_2D);
+        glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+        glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, n - 1);
+    }
+    t->up_levels = n;
+    t->dirty = false;
+    R.st.tex_uploads++;
+    return 1;
+}
+
+/* T2-4: the asynchronous texture pack is in use (texpack.c linked, a pack found, ALBW_NO_ASYNC_TEXPACK unset) */
+static uint32_t g_tp_seq;
+static int tp_async_on(void) {
+    return texpack_async_enabled && texpack_request && texpack_poll && texpack_async_enabled();
 }
 
 static void tex_upload(TexEnt *t) {
@@ -2609,30 +2967,46 @@ static void tex_upload(TexEnt *t) {
         /* a replacement texture (texture pack, issues 1 and 4): found by the hash of the game's own bytes; its
            mip levels are generated, as the packs ship level 0 only */
         int cw = 0, ch = 0;
-        uint8_t *cp = texpack_load(t->fmt, t->w, t->h, (const void *)t->addr, texfmt_size(t->fmt, t->w, t->h), &cw, &ch);
-        static GLint maxtex;
-        if (!maxtex) glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &maxtex);
-        if (cp && (cw > maxtex || ch > maxtex)) {   /* a 4K pack's 8192-pixel textures on a GPU that stops at 4096: keep the original */
-            static int warned;
-            if (!warned++) fprintf(stderr, "texpack: %dx%d is larger than this GPU's texture limit (%d); using the game's own texture\n", cw, ch, (int)maxtex);
-            free(cp);
-            cp = NULL;
-        }
-        if (cp) {
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, cw, ch, 0, GL_RGBA, GL_UNSIGNED_BYTE, cp);
-            free(cp);
-            int n = 0;
-            while (n < t->levels && (t->w >> n) >= 8 && (t->h >> n) >= 8) n++;
-            if (n < 1) n = 1;
-            static void (GLPCS *genmip)(GLenum);
-            if (!genmip) genmip = (void (GLPCS *)(GLenum))SDL_GL_GetProcAddress("glGenerateMipmap");
-            if (genmip && n > 1) genmip(GL_TEXTURE_2D);
-            glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
-            glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, n - 1);
-            t->up_levels = n;
-            t->dirty = false;
-            R.st.tex_uploads++;
-            return;
+        size_t rawn = texfmt_size(t->fmt, t->w, t->h);
+        if (tp_async_on()) {
+            /* T2-4: the lookup runs on the texpack worker; the game's own texture is drawn until the replacement
+               is drained (tp_drain, at frame end). A texture re-uploaded with the bytes its shown replacement
+               belongs to keeps the replacement (the synchronous path would decode the same PNG again). */
+            size_t idx = (size_t)(t - R.tex);
+            TexAux *x = tex_aux(idx);
+            int n = tex_pack_levels(t);
+            if (x->tp_shown && level_bytes(t->fmt, t->w, t->h, 1) && x->tp_hash == t->hash) {
+                if (n != x->tp_levels) {
+                    glTexParameteri(target, GL_TEXTURE_BASE_LEVEL, 0);
+                    glTexParameteri(target, GL_TEXTURE_MAX_LEVEL, n - 1);
+                    void (GLPCS *gm)(GLenum) = tex_genmip_fn();
+                    if (gm && n > 1) gm(GL_TEXTURE_2D);
+                    x->tp_levels = (uint8_t)n;
+                }
+                t->up_levels = n;
+                t->dirty = false;
+                render_texpack_kept++;
+                return;
+            }
+            x->tp_shown = 0;
+            uint32_t seq = ++g_tp_seq ? g_tp_seq : ++g_tp_seq;
+            if (texpack_request(t->fmt, t->w, t->h, (const void *)t->addr, rawn, (uint64_t)idx, seq) == TEXPACK_QUEUED) {
+                x->tp_seq = seq;
+                x->tp_req_hash = t->hash;
+                render_texpack_queued++;
+            } else {   /* queue full: as before, on this thread */
+                x->tp_seq = 0;
+                uint8_t *cp = texpack_load(t->fmt, t->w, t->h, (const void *)t->addr, rawn, &cw, &ch);
+                if (cp && tex_put_replacement(t, target, cp, cw, ch, 1)) {
+                    x->tp_shown = 1;
+                    x->tp_hash = t->hash;
+                    x->tp_levels = (uint8_t)t->up_levels;
+                    return;
+                }
+            }
+        } else {
+            uint8_t *cp = texpack_load(t->fmt, t->w, t->h, (const void *)t->addr, rawn, &cw, &ch);
+            if (cp && tex_put_replacement(t, target, cp, cw, ch, 0)) return;
         }
     }
     for (int f = 0; f < nfaces; f++) {
@@ -2851,23 +3225,38 @@ static void bind_unit(int i) {
     t->used_frame = R.frame;
     if (t->pre) {   /* uploaded ahead at load: the bytes may have changed since (any size, once) */
         t->pre = 0;
-        if (!t->dirty && !cube && t->hash != hash_bytes((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1))) t->dirty = true;
+        if (!t->dirty && !cube && t->hash != tex_bytes_hash((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1))) t->dirty = true;
     }
+    bool fresh = false;   /* t->hash was just computed from the current bytes (T2-1: no second hash for the upload) */
     if (!t->dirty && t->checked_frame != R.frame) {
         /* CPU-written textures (font sheets...) are not announced: re-hash small ones once a frame */
         size_t n = level_bytes(t->fmt, t->w, t->h, 1);
         static int all = -1;   /* ALBW_TEX_REHASH_ALL=1: re-hash every texture once a frame (test) */
         if (all < 0) all = getenv("ALBW_TEX_REHASH_ALL") != NULL;
         if (!cube && (all || n <= 256 * 1024)) {
-            uint64_t h = hash_bytes((const void *)t->addr, n);
-            if (h != t->hash) { t->hash = h; t->dirty = true; }
+            TexAux *x = texhash_opt() && !all ? tex_aux(tidx) : NULL;   /* T2-1 backoff */
+            if (x && !x->bo_volatile && (int32_t)(R.frame - x->bo_next) < 0) {
+                render_texhash_skipped++;
+            } else {
+                uint64_t h = tex_bytes_hash((const void *)t->addr, n);
+                render_texhash_checked++;
+                if (h != t->hash) {
+                    t->hash = h;
+                    t->dirty = true;
+                    fresh = texhash_opt() != 0;
+                    if (x) { x->bo_volatile = 1; x->bo_streak = 0; }
+                } else if (x) {
+                    texhash_backoff_unchanged(x);
+                }
+            }
         }
         t->checked_frame = R.frame;
     }
     int unit = cube ? 3 : i;
     GLenum target = cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
     if (t->dirty) {
-        if (!cube) t->hash = hash_bytes((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1));
+        if (!cube && !fresh) t->hash = tex_bytes_hash((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1));
+        if (texhash_opt()) { TexAux *x = tex_aux(tidx); x->bo_streak = 0; x->bo_next = R.frame + 1; }
         set_active_tex(unit);
         tex_upload(t);
         t->checked_frame = R.frame;
@@ -3675,6 +4064,51 @@ static const int ATTR_SIZE[4] = {1, 1, 2, 4};
 static const GLenum ATTR_GL[4] = {GL_BYTE, GL_UNSIGNED_BYTE, GL_SHORT, GL_FLOAT};
 static const GLenum PRIM_GL[3] = {GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
 
+/* T2-2: interleaved vertex arrays (several attributes inside one vertex record, same stride) go up as ONE
+ * stream() of the union of their ranges instead of one nearly identical copy each; each attribute's offset is
+ * the group's plus its byte distance from the group's first attribute, so the GPU reads exactly the bytes the
+ * per-attribute uploads gave it. An attribute joins the group only when that distance is below the stride and a
+ * multiple of its component size (the per-attribute offsets were 16-aligned). Returns false - nothing uploaded,
+ * the caller does it per attribute - when an attribute is over the size limit (draw_setup then drops the draw at
+ * the same attribute as before). */
+static bool vtx_upload_coalesced(uint32_t vmin, uint32_t nv, size_t *off) {
+    int ord[RENDER_MAX_ATTRIBS], na = 0;
+    for (int i = 0; i < RENDER_MAX_ATTRIBS; i++) {
+        if (!R.attr[i].array) continue;
+        int esz = ATTR_SIZE[R.attr[i].type] * R.attr[i].count;
+        int stride = R.attr[i].stride ? R.attr[i].stride : esz;
+        if ((size_t)(nv - 1) * (size_t)stride + (size_t)esz > STREAM_BYTES / 2) return false;
+        int k = na++;   /* insertion sort by address (RENDER_MAX_ATTRIBS entries at most) */
+        while (k > 0 && R.attr[ord[k - 1]].ptr > R.attr[i].ptr) { ord[k] = ord[k - 1]; k--; }
+        ord[k] = i;
+    }
+    for (int g = 0; g < na;) {
+        int i0 = ord[g];
+        int esz0 = ATTR_SIZE[R.attr[i0].type] * R.attr[i0].count;
+        size_t stride = (size_t)(R.attr[i0].stride ? R.attr[i0].stride : esz0);
+        uintptr_t base = R.attr[i0].ptr;
+        size_t end = (size_t)(nv - 1) * stride + (size_t)esz0;   /* bytes from the group's start */
+        int m = g + 1;
+        for (; m < na; m++) {
+            int j = ord[m];
+            int esz = ATTR_SIZE[R.attr[j].type] * R.attr[j].count;
+            size_t sj = (size_t)(R.attr[j].stride ? R.attr[j].stride : esz);
+            size_t d = (size_t)(R.attr[j].ptr - base);
+            if (sj != stride || d >= stride || d % (size_t)ATTR_SIZE[R.attr[j].type]) break;
+            size_t ej = d + (size_t)(nv - 1) * stride + (size_t)esz;
+            if (ej > STREAM_BYTES / 2) break;
+            if (ej > end) end = ej;
+        }
+        size_t o = stream(GL_ARRAY_BUFFER, R.vbo, &R.vbo_off, STREAM_BYTES,
+                          (const uint8_t *)base + (size_t)vmin * stride, end);
+        render_vtx_uploads++;
+        render_vtx_uploads_saved += (unsigned long)(m - g - 1);
+        for (int k = g; k < m; k++) off[ord[k]] = o + (size_t)(R.attr[ord[k]].ptr - base);
+        g = m;
+    }
+    return true;
+}
+
 static bool draw_setup(uint32_t vmin, uint32_t vmax) {
     g_render_draws++;
     if (!R.cur_fbo) { WARN_ONCE("draw without a render target (dropped)"); return false; }
@@ -3688,6 +4122,8 @@ static bool draw_setup(uint32_t vmin, uint32_t vmax) {
     for (int i = 0; i < 3; i++) bind_unit(i);
     bind_vao(R.vao);
     uint32_t nv = vmax - vmin + 1;
+    size_t coff[RENDER_MAX_ATTRIBS];
+    bool coalesced = vtx_opt() && vtx_upload_coalesced(vmin, nv, coff);
     for (int i = 0; i < RENDER_MAX_ATTRIBS; i++) {
         uint16_t bit = (uint16_t)(1u << i);
         if (!R.attr[i].array) {
@@ -3707,8 +4143,10 @@ static bool draw_setup(uint32_t vmin, uint32_t vmax) {
         int stride = R.attr[i].stride ? R.attr[i].stride : esz;
         size_t n = (size_t)(nv - 1) * (size_t)stride + (size_t)esz;
         if (n > STREAM_BYTES / 2) { WARN_ONCE("vertex range too large (%zu bytes)", n); return false; }
-        size_t o = stream(GL_ARRAY_BUFFER, R.vbo, &R.vbo_off, STREAM_BYTES,
-                          (const uint8_t *)R.attr[i].ptr + (size_t)vmin * (size_t)stride, n);
+        size_t o = coalesced ? coff[i]
+                             : stream(GL_ARRAY_BUFFER, R.vbo, &R.vbo_off, STREAM_BYTES,
+                                      (const uint8_t *)R.attr[i].ptr + (size_t)vmin * (size_t)stride, n);
+        if (!coalesced) render_vtx_uploads++;
         glVertexAttribPointer((GLuint)i, R.attr[i].count, ATTR_GL[R.attr[i].type], GL_FALSE, stride,
                               (const void *)(uintptr_t)o);
         if (!g_gl_rvao_enabled_valid || !(g_gl_rvao_enabled & bit)) {
@@ -3863,11 +4301,13 @@ void render_draw_indexed(int prim, const void *indices, int index_u16, uint32_t 
     if (!count || !indices || !render_ready()) return;
     lock();
     uint32_t mn = 0xFFFFFFFFu, mx = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t v = index_u16 ? ((const uint16_t *)indices)[i] : ((const uint8_t *)indices)[i];
-        if (v < mn) mn = v;
-        if (v > mx) mx = v;
-    }
+    if (vtx_opt()) idx_minmax(indices, index_u16, count, &mn, &mx);   /* T2-2: cached per frame, split loops */
+    else
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t v = index_u16 ? ((const uint16_t *)indices)[i] : ((const uint8_t *)indices)[i];
+            if (v < mn) mn = v;
+            if (v > mx) mx = v;
+        }
     /* eft non-instanced programs (JackAll 1, 3, 7, 12, 13, 16, 18, 21, 22, disassembled, BOOT_LOG 202) read the vertex
      * as a mesh vertex: v0.xyz position, v1 texture coordinate, v2 colour - whatever the draw's size (the old
      * "more than one quad" test was a guess); b bit 32 tells effects.c. ALBW_EFT_PRIM_SKIP=1 skips them as before. */
@@ -4027,7 +4467,7 @@ static __attribute__((noinline)) void tex_prewarm(void) {
         TexEnt *t = tex_lookup(u);
         if (!t->dirty) continue;
         if (!bound) { set_active_tex(7); bound = true; }   /* a unit draws do not use */
-        t->hash = hash_bytes((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1));
+        t->hash = tex_bytes_hash((const void *)t->addr, level_bytes(t->fmt, t->w, t->h, 1));
         tex_upload(t);
         t->pre = 1;
         t->checked_frame = R.frame;
@@ -4043,6 +4483,42 @@ static __attribute__((noinline)) void tex_prewarm(void) {
     }
     if (bound) { bind_tex2d(7, 0); set_active_tex(0); }
     if (g_texq_next >= g_ntexq) g_ntexq = g_texq_next = 0;
+}
+
+/* T2-4: upload the replacement textures the texpack worker finished (render_frame_end, GL thread, under
+ * lock), for up to ~2 ms a frame (at least one). A result whose texture was re-uploaded since its request
+ * (newer seq), is dirty, or whose bytes hash differently (a state load, an unannounced write) is dropped: its
+ * next upload asks again. */
+static __attribute__((noinline)) void tp_drain(void) {
+    if (!texpack_poll || !R.ready) return;
+    uint64_t t0 = SDL_GetTicksNS();
+    bool bound = false;
+    TexpackResult res;
+    while (texpack_poll(&res)) {
+        size_t idx = (size_t)res.tag;
+        TexEnt *t = res.tag < (uint64_t)R.ntex ? &R.tex[idx] : NULL;
+        TexAux *x = t ? tex_aux(idx) : NULL;
+        if (!t || t->cube || t->dirty || !res.rgba || x->tp_seq != res.seq || t->hash != x->tp_req_hash) {
+            free(res.rgba);
+            render_texpack_dropped++;
+            continue;
+        }
+        x->tp_seq = 0;
+        if (!bound) { set_active_tex(7); bound = true; }   /* a unit draws do not use (as tex_prewarm) */
+        bind_tex2d(7, t->tex);
+        if (tex_put_replacement(t, GL_TEXTURE_2D, res.rgba, res.w, res.h, 1)) {
+            x->tp_shown = 1;
+            x->tp_hash = t->hash;
+            x->tp_levels = (uint8_t)t->up_levels;
+            t->p_wrap_s = t->p_wrap_t = t->p_min = t->p_mag = -1;
+            t->p_maxl = t->p_minl = -1;
+            tex_lodbias_ensure(idx + 1);
+            g_tex_lodbias[idx] = -1e9f;
+            render_texpack_applied++;
+        }
+        if (SDL_GetTicksNS() - t0 > 2000000) break;
+    }
+    if (bound) { bind_tex2d(7, 0); set_active_tex(0); }
 }
 
 static uint32_t pool_put(const ROp *op, int pinned) {
@@ -4142,7 +4618,9 @@ void render_frame_end(void) {
         variant_prewarm_step();   /* pre-build remaining h3d program variants */
         spec_prewarm();           /* fallback incremental prewarm when ALBW_NO_STARTUP_PREWARM=1 */
     }
+    tp_drain();       /* finished texture-pack replacements (T2-4) */
     tex_prewarm();    /* textures of models just loaded */
+    idx_cache_reset();   /* T2-2: index ranges are cached within a frame */
     gl_shadow_invalidate_all();
     g_gl_rvao_enabled_valid = false;
     /* at most once every POOL_GC_EVERY frames: above the high-water mark the scan of the whole pool and the
@@ -4577,6 +5055,11 @@ RStats render_stats(void) { return R.st; }
 void render_ss_loaded(void) {
     for (size_t i = 0; i < R.ntex; i++) { R.tex[i].dirty = true; R.tex[i].hash = 0; }
     for (size_t i = 0; i < g_tex_lodbias_cap; i++) g_tex_lodbias[i] = -1e9f;
+    /* T2-1 / T2-2: forget backoff streaks and cached index ranges, rebuild the write index. The async texpack
+       state stays: a shown replacement is matched by the bytes' hash, a pending one is dropped by tp_drain. */
+    for (size_t i = 0; i < g_tex_aux_cap; i++) { g_tex_aux[i].bo_streak = 0; g_tex_aux[i].bo_next = 0; }
+    g_rng_stale = true;
+    idx_cache_reset();
     g_tex_ht_ntex = (size_t)-1;
     g_nrt_samp = 0;
     gl_shadow_invalidate_all();
@@ -4590,4 +5073,27 @@ uint32_t render_debug_pool_slot(uint32_t slot) {
     if (slot >= g_npool) return 0xFFFFFFFFu;
     const PoolEnt *p = &g_pool[slot];
     return (uint32_t)p->live | (uint32_t)p->op.type << 8 | (uint32_t)p->pinned << 16 | (uint32_t)p->gen << 24;
+}
+
+/* debug / tests (render_shadow_test): the texture cache as render_mem_written and the uploads see it */
+size_t render_debug_tex_count(void) { return R.ntex; }
+int render_debug_tex_info(size_t i, uintptr_t *addr, int *w, int *h, int *fmt, int *cube, int *dirty) {
+    lock();
+    int ok = i < R.ntex;
+    if (ok) {
+        const TexEnt *t = &R.tex[i];
+        if (addr) *addr = t->cube ? t->faces[0] : t->addr;
+        if (w) *w = t->w;
+        if (h) *h = t->h;
+        if (fmt) *fmt = t->fmt;
+        if (cube) *cube = t->cube;
+        if (dirty) *dirty = t->dirty;
+    }
+    unlock();
+    return ok;
+}
+void render_debug_tex_set_dirty(int dirty) {
+    lock();
+    for (size_t i = 0; i < R.ntex; i++) R.tex[i].dirty = dirty != 0;
+    unlock();
 }

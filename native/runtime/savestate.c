@@ -69,6 +69,7 @@ size_t fraglight_export(void **out);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
 void render_ss_loaded(void);
+extern void plat_ss_loaded(void) __attribute__((weak));
 const char *albw_rom_path(void);
 extern char data_00709DF8[] __attribute__((weak));   /* scene manager: +0x18 s8 course, +0x1C s32 scene */
 
@@ -871,6 +872,7 @@ static void do_load(int slot) {
     b->rd = os_at;
     albw_os_ss_load(b);   /* the other threads are back in their saved waits (still parked) */
     albw_os_ss_main_tls((void *)mtls, albw_os_ss_main_tls_size(), 1);
+    if (plat_ss_loaded) plat_ss_loaded();
     albw_ctx_run_on(g_main_alt + MAIN_ALT, main_restore_tramp, NULL);   /* -> do_save's second return */
 fail:
     note("Cannot load state %d: %s", slot + 1, why);

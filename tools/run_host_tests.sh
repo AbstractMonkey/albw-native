@@ -84,8 +84,8 @@ EOF
 
 # --- 2. Script syntax, gen_ssmap cap test (T6-1), AndroidManifest template + rewrite check (T6-5) ---
 suite_scripts_and_metadata() {
-    bash -n tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh || return 1
-    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py <<'PY' || return 1
+    bash -n tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun || return 1
+    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
@@ -179,25 +179,70 @@ PY
     python3 tools/fallthrough_bin.py "$TMP/ft_ok.o" || return 1
 }
 
-# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow) ---
-suite_render_standalone() {
-    local m pc
-    local -a sdl_cf=()
-    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
-        :
-    else
+resolve_sdl_cflags() {
+    local m=$1
+    local pc=""
+    [[ "$m" == 32 && -d /usr/lib32/pkgconfig ]] && pc=/usr/lib32/pkgconfig
+    if command -v pkg-config >/dev/null 2>&1 && PKG_CONFIG_LIBDIR="$pc" pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(PKG_CONFIG_LIBDIR="$pc" pkg-config --cflags sdl3))
+        return 0
+    elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(pkg-config --cflags sdl3))
+        return 0
+    fi
+    if [[ ! -f "$TMP/sdl_stub/SDL3/SDL.h" ]]; then
         mkdir -p "$TMP/sdl_stub/SDL3"
         cat > "$TMP/sdl_stub/SDL3/SDL.h" <<'EOF'
 #ifndef ALBW_CI_SDL_STUB_H
 #define ALBW_CI_SDL_STUB_H
+#include <stdbool.h>
 #include <stdint.h>
+typedef uint16_t Uint16;
+typedef uint32_t Uint32;
+typedef uint32_t SDL_PropertiesID;
+typedef uint32_t SDL_InitFlags;
+typedef struct SDL_Gamepad SDL_Gamepad;
 typedef void (*SDL_FunctionPointer)(void);
+#define SDL_INIT_GAMEPAD 0x00002000u
+#define SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN "SDL.gamepad.cap.rumble"
+typedef enum {
+    SDL_JOYSTICK_CONNECTION_INVALID = -1,
+    SDL_JOYSTICK_CONNECTION_UNKNOWN,
+    SDL_JOYSTICK_CONNECTION_WIRED,
+    SDL_JOYSTICK_CONNECTION_WIRELESS
+} SDL_JoystickConnectionState;
+typedef enum {
+    SDL_GAMEPAD_TYPE_UNKNOWN = 0,
+    SDL_GAMEPAD_TYPE_STANDARD,
+    SDL_GAMEPAD_TYPE_XBOX360,
+    SDL_GAMEPAD_TYPE_XBOXONE,
+    SDL_GAMEPAD_TYPE_PS3,
+    SDL_GAMEPAD_TYPE_PS4,
+    SDL_GAMEPAD_TYPE_PS5,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR
+} SDL_GamepadType;
 void *SDL_GL_GetCurrentContext(void);
 uint64_t SDL_GetTicksNS(void);
 SDL_FunctionPointer SDL_GL_GetProcAddress(const char *proc);
+bool SDL_RumbleGamepad(SDL_Gamepad *gamepad, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble, Uint32 duration_ms);
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *gamepad);
+bool SDL_GetBooleanProperty(SDL_PropertiesID props, const char *name, bool default_value);
+SDL_JoystickConnectionState SDL_GetGamepadConnectionState(SDL_Gamepad *gamepad);
+SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *gamepad);
+SDL_InitFlags SDL_WasInit(SDL_InitFlags flags);
 #endif
 EOF
     fi
+    SDL_CFLAGS=(-I"$TMP/sdl_stub")
+}
+
+# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow, texpack_async) ---
+suite_render_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/spec_key.c native/render/test/spec_key_test.c -lm -o "$TMP/spec_key_test$m" || return 1
@@ -205,20 +250,35 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/prog_cache.c native/render/test/prog_cache_test.c -lm -o "$TMP/prog_cache_test$m" || return 1
         "$TMP/prog_cache_test$m" || return 1
-        pc=""; [[ "$m" == 32 && -d /usr/lib32/pkgconfig ]] && pc=/usr/lib32/pkgconfig
-        if command -v pkg-config >/dev/null 2>&1 && PKG_CONFIG_LIBDIR="$pc" pkg-config --exists sdl3 2>/dev/null; then
-            sdl_cf=($(PKG_CONFIG_LIBDIR="$pc" pkg-config --cflags sdl3))
-        elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
-            sdl_cf=($(pkg-config --cflags sdl3))
-        else
-            sdl_cf=(-I"$TMP/sdl_stub")
-        fi
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
+            -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
+        "$TMP/texpack_async_test$m" || return 1
+        resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
-            -Inative/include "${sdl_cf[@]}" \
+            -Inative/include "${SDL_CFLAGS[@]}" \
             native/render/render.c native/render/spec_key.c native/render/prog_cache.c native/render/fraglight.c \
             native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
         "$TMP/render_shadow_test$m" || return 1
+    done
+}
+
+# --- 4. Standalone platform tests (update_ui, rumble) ---
+suite_platform_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
+        "$TMP/update_ui_test$m" || return 1
+        resolve_sdl_cflags "$m"
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test$m" || return 1
+        "$TMP/rumble_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DRUMBLE_TEST_NO_GAME "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test_nogame$m" || return 1
+        "$TMP/rumble_test_nogame$m" || return 1
     done
 }
 
@@ -361,7 +421,8 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache)" suite_render_standalone
+run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
+run_suite "platform_standalone (update_ui, rumble)" suite_platform_standalone
 run_suite "qt_c_compile (fe_gl, fe_plat)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
 run_suite "native/core" suite_core

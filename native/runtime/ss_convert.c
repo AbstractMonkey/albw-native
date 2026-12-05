@@ -680,7 +680,35 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "layout_defaults", "layout_load", "layout_save",
                                                     "menu_label", "menu_activate", "menu_event", "ne_event",
                                                     "target_init", "plat_place_bottom", "title_composite",
-                                                    "plat_layout_event", "plat_composite", NULL };
+                                                    "plat_layout_event", "plat_composite",
+                                                    /* Wave 2 non-blocking helpers (all verified count==1 in build/albw) */
+                                                    "plat_rumble_frame", "plat_rumble_pause_set", "plat_rumble_focus_sync",
+                                                    "plat_ss_loaded", "tex_bytes_hash", "tex_aux", "texhash_backoff_unchanged",
+                                                    "rng_add_span", "tex_write_overlaps", "tex_put_replacement", "tp_drain",
+                                                    "render_debug_tex_count", "render_debug_tex_info",
+                                                    "render_debug_tex_set_dirty", "render_mem_written", "texpack_active",
+                                                    "texpack_load", "lookup_hashed", "texpack_async_enabled",
+                                                    "texpack_request", "texpack_poll", "texpack_pending",
+                                                    "texpack_async_pause", "rb_mode_init", "rb_drop", "rb_free_gl",
+                                                    "rb_cpu_reserve", "rb_fail_async", "rb_begin", "rb_px", "rb_end",
+                                                    "rb_poll", "rb_cancel", "rb_shutdown_all", "skip_px", "sel_composite",
+                                                    "plat_shutdown", "update_ui_init", "update_ui_set_enabled",
+                                                    "update_ui_enabled", "update_ui_poll", "update_ui_available",
+                                                    "update_ui_status_text", "update_ui_banner_text",
+                                                    "update_ui_open_releases", "update_ui_set_url_opener",
+                                                    "update_ui_sdl_open", "menu_update_sync", "menu_update_banner",
+                                                    "rumble_preset", "rmb_motor", "rumble_motor_curve", "rumble_level_gain",
+                                                    "rumble_parse_level", "rumble_set_level", "rumble_set_master",
+                                                    "rumble_get_master", "rumble_master_locked", "rumble_set_sustain",
+                                                    "rumble_get_sustain", "rumble_set_floors", "rmb_atexit", "rumble_init",
+                                                    "rumble_hard_stop", "rumble_set_gamepad", "rumble_set_paused",
+                                                    "rumble_play", "rumble_play_cue", "rumble_stop", "rumble_is_playing",
+                                                    "rumble_tick", "rumble_debug", "rumble_hooks_action_hit_kind",
+                                                    "rumble_hooks_action_is_death", "rumble_hooks_reset",
+                                                    "rumble_hooks_set_quake_probe", "rumble_hooks_stats", "rmh_hit",
+                                                    "rumble_hooks_camera_quake", "rumble_hooks_observe",
+                                                    "rumble_hooks_read_game", "rumble_hooks_tick", "in_rumble_follow",
+                                                    "in_pad_open", "in_pad_close", "input_handle_event", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {

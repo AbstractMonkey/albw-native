@@ -16,7 +16,9 @@
  *         key / button, - or Delete: clear), Reset to defaults; saved to input.cfg at once
  *  Help   Copy log to clipboard (header + end of the log file, for GitHub issues), Open log folder,
  *         Report a problem (GitHub), log path
- *  About  Version (from VERSION) and build date / time
+ *  About  Version (from VERSION) and build date / time, update status (Enter: open the release page)
+ *         and Check for updates (on / off, layout.cfg update_check; update_ui.c reads what the
+ *         launcher found, the game itself never goes online)
  *  Debug  Warp to a room, spawn an enemy of the current room (debugtools.c), Logging (starts a log
  *         file when run from a terminal), Particles, Fog, Show FPS (window title), Speed (25 % ..
  *         unlimited). The retail code has no hidden debug menu to expose (searched: the only
@@ -32,6 +34,14 @@
  * Text: native/platform/menu_font.h (tools/gen_menu_font.py), one textured-quad program. */
 #include "menu_font.h"
 #include <sys/stat.h>
+/* Update notifier (update_ui.h): compiled into this translation unit like layout.c; the file is guarded,
+ * so platform.c may also include it before this one. A build that compiles it separately defines
+ * PLAT_UPDATE_UI_SEPARATE. */
+#ifndef PLAT_UPDATE_UI_SEPARATE
+#include "update_ui.c"
+#else
+#include "update_ui.h"
+#endif
 #define SET_MAX 48
 static char set_names[SET_MAX][64];   /* save sets (File menu), below */
 static int set_n, set_sel, set_scanned;
@@ -73,11 +83,11 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
-static int menu_controls_items[2 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_BIND_RESET};   /* rest: menu_gl_init */
+static int menu_controls_items[3 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_RUMBLE, MI_BIND_RESET};   /* rest: menu_gl_init */
 static const char *const menu_controls_notes[] = {"Enter: press the new key / button   - or Delete: clear",
                                                   "Several keys: edit input.cfg (\"A, B\" or \"Ctrl&X\")", NULL};
 static const int menu_file_items[] = {MI_RESUME, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_CONTROLS, MI_RESET, MI_QUIT};
@@ -90,7 +100,7 @@ static const int menu_video_items[] = {
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
-static const int menu_about_items[] = {MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE};
+static const int menu_about_items[] = {MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_UPD_STATUS, MI_UPD_CHECK};
 static const char *const menu_about_notes[] = {"Unofficial native port of A Link Between Worlds", "Needs your own ROM; none is included", NULL};
 static const int menu_debug_items[] = {MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO,
                                        MI_DBG_LOG, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED};
@@ -138,7 +148,7 @@ static const char *MENU_FS =
     "void main() { o = vec4(v_col.rgb, v_col.a * texture(tex, v_uv).r); }\n";
 
 static void menu_gl_init(void) {
-    for (int a = 0; a < IN_ACTION_COUNT; a++) menu_controls_items[2 + a] = MI_BIND_BASE + a;
+    for (int a = 0; a < IN_ACTION_COUNT; a++) menu_controls_items[3 + a] = MI_BIND_BASE + a;
     if (menu_prog) return;
     menu_prog = gl_program(MENU_VS, MENU_FS);
     menu_loc_size = glGetUniformLocation(menu_prog, "size");
@@ -199,6 +209,16 @@ static SDL_Window *menu_window(void) {
     return win;
 }
 
+/* the update notifier follows layout.cfg update_check and re-reads update.cache (at most every
+ * UPDATE_UI_POLL_SECONDS: a stat), so what a launcher finds after the start shows without a restart */
+static void menu_update_sync(void) {
+    update_ui_set_enabled(g_layout_cfg.update_check);
+    if (update_ui_poll()) {
+        char v[ALBW_UPD_VER_MAX + 2];
+        if (update_ui_available(v, sizeof v)) fprintf(stderr, "update: %s is available (Esc > About)\n", v);
+    }
+}
+
 static int menu_fullscreen(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
 
 static const char *log_file(void) { const char *p = getenv("ALBW_LOG_FILE"); return p && *p ? p : NULL; }
@@ -244,6 +264,15 @@ static void menu_label(int i, char *buf, size_t n) {
     switch (i) {
     case MI_RESUME: snprintf(buf, n, "Resume"); break;
     case MI_BIND_DEV: snprintf(buf, n, "Device         < %s >", g_bind_pad ? "Controller" : "Keyboard"); break;
+    case MI_RUMBLE: {
+        static const char *const nm[4] = {"Off", "Low", "Medium", "High"};
+        const char *cur = nm[(unsigned)g_layout_cfg.rumble < 4 ? g_layout_cfg.rumble : LAYOUT_RUMBLE_HIGH];
+        if (rumble_master_locked())
+            snprintf(buf, n, "Rumble         < %s (ALBW_RUMBLE: %d%%) >", cur, (int)(rumble_get_master() * 100.0f + 0.5f));
+        else
+            snprintf(buf, n, "Rumble         < %s >", cur);
+        break;
+    }
     case MI_BIND_RESET: snprintf(buf, n, "Reset %s controls to defaults", g_bind_pad ? "controller" : "keyboard"); break;
     case MI_WINDOWS: snprintf(buf, n, "Windows        < %s >", g_separate ? "Separate" : "Joined"); break;
     case MI_SINGLE: snprintf(buf, n, "Single screen  < %s >", g_layout_cfg.single_screen ? "On (Tab: other screen)" : "Off"); break;
@@ -316,6 +345,11 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_ABOUT_VER: { const char *v = getenv("ALBW_VERSION"); snprintf(buf, n, "Version: %s", v && *v ? v : "(unknown)"); break; }
     case MI_ABOUT_BUILD: snprintf(buf, n, "Built: %s %s", __DATE__, __TIME__); break;
     case MI_ABOUT_SITE: snprintf(buf, n, "github.com/spacestate1/albw-native"); break;
+    case MI_UPD_STATUS: menu_update_sync(); update_ui_status_text(buf, n); break;
+    case MI_UPD_CHECK:
+        snprintf(buf, n, "Check for updates  < %s >", !g_layout_cfg.update_check ? "Off"
+                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Off (ALBW_NO_UPDATE_CHECK)" : "On (daily, at start)");
+        break;
     case MI_WARP_COURSE:
         warp_init();
         snprintf(buf, n, "Warp: area     < %s >", dbg_courses[warp_course()].label);
@@ -606,6 +640,14 @@ static void menu_activate(int i, int dir) {
     }
     switch (i) {
     case MI_BIND_DEV: g_bind_pad ^= 1; break;
+    case MI_RUMBLE:
+        g_layout_cfg.rumble = (g_layout_cfg.rumble + (dir < 0 ? 3 : 1)) % 4;
+        rumble_set_level(g_layout_cfg.rumble);
+        if (layout_save(&g_layout_cfg, NULL))
+            snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the rumble setting");
+        else if (rumble_master_locked())
+            snprintf(g_menu_note, sizeof g_menu_note, "Saved; ALBW_RUMBLE overrides it this run");
+        break;
     case MI_BIND_RESET: {
         InputConfig c, d;
         input_get_config(&c);
@@ -700,6 +742,22 @@ static void menu_activate(int i, int dir) {
     case MI_SET_LOAD: set_load(); break;
     case MI_LOG_PATH: case MI_ABOUT_VER: case MI_ABOUT_BUILD: break;
     case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
+    case MI_UPD_STATUS:   /* the release page (validated: only github.com/spacestate1/albw-native/...) */
+        menu_update_sync();
+        if (update_ui_open_releases() == 0) snprintf(g_menu_note, sizeof g_menu_note, "Opened the releases page");
+        else snprintf(g_menu_note, sizeof g_menu_note, "%s", update_ui_last_error());
+        break;
+    case MI_UPD_CHECK:
+        g_layout_cfg.update_check ^= 1;
+        update_ui_set_enabled(g_layout_cfg.update_check);
+        if (layout_save(&g_layout_cfg, NULL))
+            snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the update setting");
+        else if (g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")))
+            snprintf(g_menu_note, sizeof g_menu_note, "Saved; ALBW_NO_UPDATE_CHECK keeps it off this run");
+        else
+            snprintf(g_menu_note, sizeof g_menu_note, g_layout_cfg.update_check ? "Saved: the launcher checks once a day at start"
+                                                                               : "Saved: no more update checks");
+        break;
     case MI_RESET: plat_reset_press(); break;
     case MI_STYLE: g_layout_cfg.menu_centered ^= 1; plat_layout_changed(); break;
     case MI_SS_SLOT: g_ss_slot = (g_ss_slot + (dir < 0 ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI; break;
@@ -835,6 +893,9 @@ static void menu_event(const SDL_Event *e) {
     if (vpad_menu_event(e)) return;   /* fingers act as the mouse */
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) { g_menu_open = 0; return; }   /* Back closes */
 #endif
+    if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+        e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
+        plat_rumble_focus_sync();
     if (g_bind_wait >= 0) {   /* Controls: waiting for the new key / button */
         if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return; }
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_ESCAPE) { g_bind_wait = -1; return; }
@@ -1018,6 +1079,27 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     menu_flush(ww, wh);
 }
 
+/* "Update available: vX.Y.Z  (Esc > About)" along the top of the top screen, at the title only (no player
+ * yet), for the window (fbo 0) and not under the Esc menu. platform.c calls it from plat_composite_to
+ * next to title_composite; noinline like that one, so the composite's stack frame stays small. */
+static __attribute__((noinline, unused)) void menu_update_banner(GLuint fbo, const Layout *l) {
+    char txt[96];
+    if (fbo != 0 || g_menu_open || !l->visible[SCREEN_TOP] || !at_title()) return;
+    menu_update_sync();
+    if (!update_ui_banner_text(txt, sizeof txt)) return;
+    menu_gl_init();
+    float rx = l->r[SCREEN_TOP].x, ry = l->r[SCREEN_TOP].y, rw = l->r[SCREEN_TOP].w, rh = l->r[SCREEN_TOP].h;
+    float s = rw / (MENU_FONT_W * 60.0f);
+    if (s < 0.8f) s = 0.8f;
+    float w = (float)strlen(txt) * MENU_FONT_W * s, h = MENU_FONT_H * s;
+    float x = rx + (rw - w) * 0.5f, y = ry + rh * 0.03f;
+    if (x < rx) x = rx;
+    menu_nv = 0;
+    menu_rect(x - 6 * s, y - 4 * s, w + 12 * s, h + 8 * s, 0.0f, 0.0f, 0.0f, 0.60f);
+    menu_text(x, y, s, txt, 1.0f, 0.85f, 0.45f, 1.0f);
+    menu_flush(l->ww, l->wh);
+}
+
 /* the zoom bar over the running game, for a moment after PageDown / PageUp / Ctrl + wheel */
 static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh) {
     menu_gl_init();
@@ -1036,6 +1118,7 @@ static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, floa
 
 /* modal loop: the last game frame + the menu until it closes (game paused) */
 static void menu_run(void) {
+    plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
     while (g_menu_open) {
         SDL_Event e;
@@ -1062,6 +1145,7 @@ static void menu_run(void) {
         }
         pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
     }
+    plat_rumble_pause_set(RMB_PAUSE_MENU, 0);
     pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
 }
 
@@ -1135,6 +1219,9 @@ static void ne_event(const SDL_Event *e) {
         input_handle_event(e);   /* controller hotplug etc. */
         if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
         if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) plat_check_display_vsync();
+        if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
+            e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
+            plat_rumble_focus_sync();
         return;
     }
 }
@@ -1164,6 +1251,7 @@ static void ne_draw(int ww, int wh) {
     menu_flush(ww, wh);
 }
 static void ne_run(void) {
+    plat_rumble_pause_set(RMB_PAUSE_NE, 1);
     menu_gl_init();
     SDL_Window *tw = g_separate ? plat_window_of(SCREEN_TOP) : win;
     SDL_StartTextInput(tw);
@@ -1193,6 +1281,7 @@ static void ne_run(void) {
         pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
     }
     SDL_StopTextInput(tw);
+    plat_rumble_pause_set(RMB_PAUSE_NE, 0);
     pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
 }
 /* plat_end_frame: a name entry asked from another thread */

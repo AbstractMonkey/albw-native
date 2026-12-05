@@ -1,5 +1,7 @@
 /* Replacement textures (see texpack.h). Nothing here lists a directory: the file name is built from what the
  * game uploads (size, format, hash), so it only needs fopen and works with the Windows loader's libc shims. */
+#include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +22,9 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &
 static double st_hash, st_read, st_dec, st_worst;
 static long st_n, st_hits, st_miss, st_seenmiss, st_bytes_hashed, st_bytes_png, st_bytes_rgba;
 static int g_init, g_on, g_flip = 1, g_log;
+static long g_maxpx;   /* ALBW_TEXPACK_MAX (0: off), read once in init() */
+/* g_seen and the st_ counters are shared by texpack_load (caller's thread) and the async worker */
+static pthread_mutex_t g_seen_mx = PTHREAD_MUTEX_INITIALIZER;
 static char g_dir[3][1500];   /* folders to look in, first match wins */
 static int g_ndir;
 
@@ -64,6 +69,7 @@ static int json_flag(const char *js, const char *key, int dflt) {   /* "key": tr
 static void init(void) {
     g_init = 1;
     g_log = getenv("ALBW_TEXPACK_LOG") != NULL;
+    { const char *e = getenv("ALBW_TEXPACK_MAX"); g_maxpx = e ? atol(e) : 0; }
     const char *env = getenv("ALBW_TEXTURE_PACK");
     char base[1100] = "";
     if (env && *env) snprintf(base, sizeof base, "%s", env);
@@ -140,14 +146,13 @@ int texpack_active(void) {
     return g_on;
 }
 
-uint8_t *texpack_load(int fmt, int w, int h, const void *raw, size_t rawsize, int *ow, int *oh) {
-    if (!g_init) init();
-    if (!g_on) return NULL;
-    double t0 = g_log ? now_ms() : 0;
-    uint64_t hash = city_hash64(raw, rawsize);
-    double t1 = g_log ? now_ms() : 0;
+/* the lookup of a texture whose raw bytes hash to `hash` (any thread: g_seen and the counters under g_seen_mx;
+   the folders and flags are set once by init(), before the worker exists) */
+static uint8_t *lookup_hashed(int fmt, int w, int h, uint64_t hash, size_t rawsize, double t0, double t1, int *ow, int *oh) {
+    pthread_mutex_lock(&g_seen_mx);
     st_n++; st_hash += t1 - t0; st_bytes_hashed += (long)rawsize;
-    if (seen_get(hash) == 2) { st_seenmiss++; return NULL; }
+    if (seen_get(hash) == 2) { st_seenmiss++; pthread_mutex_unlock(&g_seen_mx); return NULL; }
+    pthread_mutex_unlock(&g_seen_mx);
     char path[1800];
     size_t n = 0;
     char *png = NULL;
@@ -156,29 +161,38 @@ uint8_t *texpack_load(int fmt, int w, int h, const void *raw, size_t rawsize, in
         png = slurp(path, &n);
     }
     double t2 = g_log ? now_ms() : 0;
-    st_read += t2 - t1;
     if (g_log) fprintf(stderr, "texpack: %dx%d fmt %d hash %016llX %s\n", w, h, fmt, (unsigned long long)hash, png ? "FOUND" : "none");
-    if (!png) { st_miss++; seen_put(hash, 2); return NULL; }
+    pthread_mutex_lock(&g_seen_mx);
+    st_read += t2 - t1;
+    if (!png) { st_miss++; seen_put(hash, 2); pthread_mutex_unlock(&g_seen_mx); return NULL; }
     st_bytes_png += (long)n;
+    pthread_mutex_unlock(&g_seen_mx);
     int cw = 0, ch = 0, comp = 0;
     uint8_t *px = stbi_load_from_memory((const uint8_t *)png, (int)n, &cw, &ch, &comp, 4);
+    const char *why = px ? NULL : stbi_failure_reason();
     free(png);
     if (g_log) {
         double t3 = now_ms(), cost = t3 - t0;
+        pthread_mutex_lock(&g_seen_mx);
         st_dec += t3 - t2; st_hits++; st_bytes_rgba += (long)cw * ch * 4;
         if (cost > st_worst) st_worst = cost;
         fprintf(stderr, "texpack: load %dx%d %.1f ms (hash %.1f, read %.1f, png decode %.1f); so far: %ld lookups, %ld files loaded, "
-                "%ld hash-only misses, %ld new misses; hash %.0f ms, read %.0f ms, decode %.0f ms, worst %.1f ms, png %ld KB, rgba %ld MB\n",
-                cw, ch, cost, t1 - t0, t2 - t1, t3 - t2, st_n, st_hits, st_seenmiss, st_miss, st_hash, st_read, st_dec, st_worst,
+                "%ld hash-only misses, %ld new misses; hash %.0f ms (%ld KB), read %.0f ms, decode %.0f ms, worst %.1f ms, png %ld KB, rgba %ld MB\n",
+                cw, ch, cost, t1 - t0, t2 - t1, t3 - t2, st_n, st_hits, st_seenmiss, st_miss, st_hash, st_bytes_hashed >> 10, st_read, st_dec, st_worst,
                 st_bytes_png >> 10, st_bytes_rgba >> 20);
+        pthread_mutex_unlock(&g_seen_mx);
     }
     if (!px || cw < 1 || ch < 1) {
-        fprintf(stderr, "texpack: cannot read %s: %s\n", path, stbi_failure_reason());
+        fprintf(stderr, "texpack: cannot read %s: %s\n", path, why ? why : "empty image");
         if (px) stbi_image_free(px);
+        pthread_mutex_lock(&g_seen_mx);
         seen_put(hash, 2);
+        pthread_mutex_unlock(&g_seen_mx);
         return NULL;
     }
+    pthread_mutex_lock(&g_seen_mx);
     seen_put(hash, 1);
+    pthread_mutex_unlock(&g_seen_mx);
     /* a PNG's rows run top to bottom, GL's bottom to top: flip_png_files (Azahar's option; true for this port's
        target pack, checked against the title screen logo) means the rows have to be flipped to get GL order */
     if (g_flip) {
@@ -187,25 +201,236 @@ uint8_t *texpack_load(int fmt, int w, int h, const void *raw, size_t rawsize, in
             for (int x = 0; x < cw * 4; x++) { uint8_t t = a[x]; a[x] = b[x]; b[x] = t; }
         }
     }
-    {   /* ALBW_TEXPACK_MAX=<pixels>: shrink replacement textures whose width or height is above that by 2x box filters
-           (1024 / 2048 for GPUs with little memory: a 4K pack is about 1.9 GB of video memory at full size). Off by default. */
-        static long maxpx = -1;
-        if (maxpx < 0) { const char *e = getenv("ALBW_TEXPACK_MAX"); maxpx = e ? atol(e) : 0; }
-        while (maxpx >= 16 && (cw > maxpx || ch > maxpx) && cw >= 2 && ch >= 2) {
-            int nw = cw / 2, nh = ch / 2;
-            uint8_t *q = (uint8_t *)malloc((size_t)nw * nh * 4);
-            if (!q) break;
-            for (int y = 0; y < nh; y++)
-                for (int x = 0; x < nw; x++)
-                    for (int c = 0; c < 4; c++) {
-                        const uint8_t *r0 = px + ((size_t)(2 * y) * cw + 2 * x) * 4 + c, *r1 = r0 + (size_t)cw * 4;
-                        q[((size_t)y * nw + x) * 4 + c] = (uint8_t)((r0[0] + r0[4] + r1[0] + r1[4] + 2) / 4);
-                    }
-            free(px);
-            px = q; cw = nw; ch = nh;
-        }
+    /* ALBW_TEXPACK_MAX=<pixels>: shrink replacement textures whose width or height is above that by 2x box filters
+       (1024 / 2048 for GPUs with little memory: a 4K pack is about 1.9 GB of video memory at full size). Off by default. */
+    while (g_maxpx >= 16 && (cw > g_maxpx || ch > g_maxpx) && cw >= 2 && ch >= 2) {
+        int nw = cw / 2, nh = ch / 2;
+        uint8_t *q = (uint8_t *)malloc((size_t)nw * nh * 4);
+        if (!q) break;
+        for (int y = 0; y < nh; y++)
+            for (int x = 0; x < nw; x++)
+                for (int c = 0; c < 4; c++) {
+                    const uint8_t *r0 = px + ((size_t)(2 * y) * cw + 2 * x) * 4 + c, *r1 = r0 + (size_t)cw * 4;
+                    q[((size_t)y * nw + x) * 4 + c] = (uint8_t)((r0[0] + r0[4] + r1[0] + r1[4] + 2) / 4);
+                }
+        free(px);
+        px = q; cw = nw; ch = nh;
     }
     *ow = cw;
     *oh = ch;
     return px;   /* stbi_image_free == free */
 }
+
+uint8_t *texpack_load(int fmt, int w, int h, const void *raw, size_t rawsize, int *ow, int *oh) {
+    if (!g_init) init();
+    if (!g_on) return NULL;
+    double t0 = g_log ? now_ms() : 0;
+    uint64_t hash = city_hash64(raw, rawsize);
+    double t1 = g_log ? now_ms() : 0;
+    return lookup_hashed(fmt, w, h, hash, rawsize, t0, t1, ow, oh);
+}
+
+/* ================================================================== asynchronous lookups (texpack.h, T2-4)
+ * One worker thread, a bounded FIFO of requests (each with its own copy of the game's bytes) and a bounded FIFO
+ * of finished replacements. Everything below is under g_qm. The worker holds back (does not start the next
+ * lookup) while the finished results are over their cap, so an unpolled backlog cannot grow without end. */
+#define JOB_CAP 256                    /* queued lookups */
+#define JOB_BYTES ((size_t)64 << 20)   /* bytes copied into queued lookups */
+#define RES_CAP 32                     /* finished, unpolled replacements */
+#define RES_BYTES ((size_t)256 << 20)  /* their RGBA bytes (one 4K texture is 64 MiB) */
+
+typedef struct TpJob {
+    struct TpJob *next;
+    int fmt, w, h;
+    uint64_t tag;
+    uint32_t seq;
+    size_t n;
+    uint8_t data[];
+} TpJob;
+typedef struct TpRes {
+    struct TpRes *next;
+    TexpackResult r;
+    size_t bytes;
+} TpRes;
+
+static pthread_mutex_t g_qm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_wcv = PTHREAD_COND_INITIALIZER;      /* worker: a job, room for a result, unpause, stop */
+static pthread_cond_t g_idle_cv = PTHREAD_COND_INITIALIZER;  /* texpack_quiesce / shutdown: the worker progressed */
+static TpJob *g_jh, *g_jt;
+static int g_jn;
+static size_t g_jbytes;
+static TpRes *g_rh, *g_rt;
+static int g_rn;
+static size_t g_rbytes;
+static int g_busy, g_stop, g_paused, g_started, g_exited, g_shut, g_atexit;
+static int g_async = -1;   /* ALBW_NO_ASYNC_TEXPACK unset (decided once) */
+static pthread_t g_thr;
+
+static int res_full(void) { return g_rn >= RES_CAP || (g_rn > 0 && g_rbytes >= RES_BYTES); }
+
+static void *tp_worker(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&g_qm);
+    for (;;) {
+        while (!g_stop && (g_paused || !g_jh || res_full())) pthread_cond_wait(&g_wcv, &g_qm);
+        if (g_stop) break;
+        TpJob *j = g_jh;
+        g_jh = j->next;
+        if (!g_jh) g_jt = NULL;
+        g_jn--;
+        g_jbytes -= j->n;
+        g_busy = 1;
+        pthread_mutex_unlock(&g_qm);
+
+        double t0 = g_log ? now_ms() : 0;
+        uint64_t hash = city_hash64(j->data, j->n);
+        double t1 = g_log ? now_ms() : 0;
+        int cw = 0, ch = 0;
+        uint8_t *px = lookup_hashed(j->fmt, j->w, j->h, hash, j->n, t0, t1, &cw, &ch);
+        TpRes *res = NULL;
+        if (px) {
+            res = (TpRes *)malloc(sizeof *res);
+            if (res) {
+                res->next = NULL;
+                res->r.tag = j->tag;
+                res->r.seq = j->seq;
+                res->r.w = cw;
+                res->r.h = ch;
+                res->r.rgba = px;
+                res->bytes = (size_t)cw * (size_t)ch * 4;
+            } else free(px);
+        }
+        free(j);
+
+        pthread_mutex_lock(&g_qm);
+        g_busy = 0;
+        if (res) {
+            if (g_stop) { free(res->r.rgba); free(res); }
+            else {
+                if (g_rt) g_rt->next = res; else g_rh = res;
+                g_rt = res;
+                g_rn++;
+                g_rbytes += res->bytes;
+            }
+        }
+        pthread_cond_broadcast(&g_idle_cv);
+    }
+    g_busy = 0;
+    g_exited = 1;
+    pthread_cond_broadcast(&g_idle_cv);
+    pthread_mutex_unlock(&g_qm);
+    return NULL;
+}
+
+static void tp_atexit(void);
+
+int texpack_async_enabled(void) {
+    if (!g_init) init();
+    if (!g_on) return 0;
+    if (g_async < 0) g_async = getenv("ALBW_NO_ASYNC_TEXPACK") == NULL;
+    return g_async && !__atomic_load_n(&g_shut, __ATOMIC_ACQUIRE);
+}
+
+int texpack_request(int fmt, int w, int h, const void *raw, size_t rawsize, uint64_t tag, uint32_t seq) {
+    if (!raw || !rawsize || rawsize > JOB_BYTES || !texpack_async_enabled()) return TEXPACK_SYNC;
+    TpJob *j = (TpJob *)malloc(sizeof *j + rawsize);
+    if (!j) return TEXPACK_SYNC;
+    memcpy(j->data, raw, rawsize);   /* the snapshot: the game may rewrite or free its memory once we return */
+    j->next = NULL;
+    j->fmt = fmt; j->w = w; j->h = h;
+    j->tag = tag; j->seq = seq;
+    j->n = rawsize;
+    pthread_mutex_lock(&g_qm);
+    if (g_shut || g_jn >= JOB_CAP || g_jbytes + rawsize > JOB_BYTES) {
+        pthread_mutex_unlock(&g_qm);
+        free(j);
+        return TEXPACK_SYNC;
+    }
+    if (!g_started) {
+        g_stop = g_exited = 0;
+        if (pthread_create(&g_thr, NULL, tp_worker, NULL) != 0) {
+            fprintf(stderr, "texpack: no worker thread; loading replacement textures synchronously\n");
+            g_async = 0;
+            pthread_mutex_unlock(&g_qm);
+            free(j);
+            return TEXPACK_SYNC;
+        }
+        g_started = 1;
+        if (!g_atexit) { g_atexit = 1; atexit(tp_atexit); }
+    }
+    if (g_jt) g_jt->next = j; else g_jh = j;
+    g_jt = j;
+    g_jn++;
+    g_jbytes += rawsize;
+    pthread_cond_signal(&g_wcv);
+    pthread_mutex_unlock(&g_qm);
+    return TEXPACK_QUEUED;
+}
+
+int texpack_poll(TexpackResult *out) {
+    if (!out) return 0;
+    pthread_mutex_lock(&g_qm);
+    TpRes *res = g_rh;
+    if (res) {
+        int was_full = res_full();
+        g_rh = res->next;
+        if (!g_rh) g_rt = NULL;
+        g_rn--;
+        g_rbytes -= res->bytes;
+        if (was_full && !res_full()) pthread_cond_signal(&g_wcv);
+    }
+    pthread_mutex_unlock(&g_qm);
+    if (!res) return 0;
+    *out = res->r;
+    free(res);
+    return 1;
+}
+
+int texpack_pending(void) {
+    pthread_mutex_lock(&g_qm);
+    int n = g_jn + g_busy + g_rn;
+    pthread_mutex_unlock(&g_qm);
+    return n;
+}
+
+void texpack_quiesce(void) {
+    pthread_mutex_lock(&g_qm);
+    /* until the worker is idle and can run nothing more (held, out of result room, or nothing queued) */
+    while (g_started && !g_exited && (g_busy || (g_jh && !g_paused && !res_full()))) pthread_cond_wait(&g_idle_cv, &g_qm);
+    pthread_mutex_unlock(&g_qm);
+}
+
+void texpack_async_pause(int on) {
+    pthread_mutex_lock(&g_qm);
+    g_paused = on != 0;
+    pthread_cond_broadcast(&g_wcv);
+    pthread_mutex_unlock(&g_qm);
+}
+
+/* bounded: at exit wait at most ~0.5 s for a lookup in progress (a huge PNG decode) rather than hang the exit */
+static void tp_stop(int bounded) {
+    pthread_mutex_lock(&g_qm);
+    __atomic_store_n(&g_shut, 1, __ATOMIC_RELEASE);
+    g_stop = 1;
+    pthread_cond_broadcast(&g_wcv);
+    int started = g_started;
+    if (started && bounded) {
+        struct timespec dl;
+        clock_gettime(CLOCK_REALTIME, &dl);
+        dl.tv_nsec += 500000000L;
+        if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
+        while (!g_exited)
+            if (pthread_cond_timedwait(&g_idle_cv, &g_qm, &dl) == ETIMEDOUT) break;
+    }
+    int join = started && (g_exited || !bounded);
+    while (g_jh) { TpJob *j = g_jh; g_jh = j->next; free(j); }
+    g_jt = NULL; g_jn = 0; g_jbytes = 0;
+    while (g_rh) { TpRes *r = g_rh; g_rh = r->next; free(r->r.rgba); free(r); }
+    g_rt = NULL; g_rn = 0; g_rbytes = 0;
+    if (join) g_started = 0;
+    pthread_mutex_unlock(&g_qm);
+    if (join) pthread_join(g_thr, NULL);
+}
+
+void texpack_shutdown(void) { tp_stop(0); }
+static void tp_atexit(void) { tp_stop(1); }
