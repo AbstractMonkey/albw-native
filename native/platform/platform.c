@@ -2266,16 +2266,36 @@ int plat_poll(void) {
     /* also outside the field once past the title: in a cutscene the player update stops (Mother
      * Maiamai: "tap the Maiamai Map icon on your Touch Screen") and Start went to the game's Pause,
      * leaving no way to reach the bottom screen without Tab (user) */
+    static int ss_pause;
+    static long ss_pause_frame = -100000;
+    if (!g_layout_cfg.single_screen || at_title() ||
+        (ss_pause && g_plat_frames == field_frame && g_plat_frames > ss_pause_frame + 2)) {
+        ss_pause = 0;
+    }
     if (g_layout_cfg.single_screen && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
         /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
          * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
-         * does not use Select on the field. */
-        static int start_prev;
+         * does not use Select on the field.
+         * Block Start while the Pause box is open, and block Select while the bottom screen is up,
+         * so neither screen can be opened on top of the other. */
+        static int start_prev, sel_prev;
         int st = (in.held & KEY_START) != 0;
-        if (st && !start_prev) plat_single_screen_flip();
+        int sel = (in.held & KEY_SELECT) != 0;
+        if (st && !start_prev && !ss_pause) plat_single_screen_flip();
         start_prev = st;
         in.held &= ~KEY_START;
-        if (in.held & KEY_SELECT) in.held = (in.held & ~KEY_SELECT) | KEY_START;
+        if (!g_layout_cfg.show_bottom) {
+            if (sel && !sel_prev && !ss_pause && g_plat_frames - field_frame <= 2) {
+                ss_pause = 1;
+                ss_pause_frame = g_plat_frames;
+            }
+            if (sel) in.held = (in.held & ~KEY_SELECT) | KEY_START;
+        } else {
+            in.held &= ~KEY_SELECT;
+        }
+        sel_prev = sel;
+    } else {
+        ss_pause = 0;
     }
     sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
     in.down = in.held & ~prev;
