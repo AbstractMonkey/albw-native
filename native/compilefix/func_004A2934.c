@@ -18,166 +18,167 @@ extern int func_004A323C(float *param_1,int *param_2,int *param_3,int param_4);
 
 // USA 004A2934 <- EU 004A290C (Ghidra, non-matching)
 
-/* WARNING: Variable defined which should be unmapped: objStack_48 */
+/* WARNING: Variable defined which should be unmapped: work_buf (Ghidra objStack_48) */
 
-uint func_004A2934(int param_1)
+uint func_004A2934(int effect_key)
 
 {
-  char cVar1;
-  uint uVar2;
-  int *piVar3;
-  int iVar4;
+  char key_mode;
+  uint flags_or_param;
+  int *handle_or_listener;
+  int tmp_ptr_or_val;
   int extraout_r1;
-  int *piVar5;
-  int iVar6;
-  int *piVar7;
-  uint uVar8;
-  bool bVar9;
-  bool bVar10;
-  uint uVar11;
+  int *res_table;
+  int res_param_or_id;
+  int *resource_key;   /* effect_key + 0x0C: the resolved key record (001113A0's result) */
+  int *emitter_set;    /* effect_key + 0x20: emitter-set handle (+0xC is matched against the id at effect_key + 0x24) */
+  uint resolved_flag;
+  bool had_pending_flag;
+  bool owner_active;
+  uint extra_param;
   _Alignas(8) unsigned char albw_frame[0x50];
-  #define objStack_48 ((uint *)(albw_frame + 0x8))
-  uVar2 = *(uint *)(param_1 + 0x3c);
-  bVar9 = (uVar2 & 0x80) != 0;
-  *(uint *)(param_1 + 0x3c) = uVar2 & 0xffffff7f;
-  piVar7 = *(int **)(param_1 + 0xc);
-  if (((piVar7 != (int *)0x0) && (*(char *)(*(int *)(param_1 + 0x18) + 0x42) != '\0')) &&
-     (*(char *)((int)piVar7 + 0x37) == '\0')) {
-    *(uint *)(param_1 + 0x3c) = uVar2 & 0xffffff3b | 8;
-    piVar7 = *(int **)(param_1 + 0x20);
-    if (piVar7 == (int *)0x0) {
+  #define work_buf ((uint *)(albw_frame + 0x8))
+  flags_or_param = *(uint *)(effect_key + 0x3c);
+  had_pending_flag = (flags_or_param & 0x80) != 0;
+  *(uint *)(effect_key + 0x3c) = flags_or_param & 0xffffff7f;
+  resource_key = *(int **)(effect_key + 0xc);
+  if (((resource_key != (int *)0x0) && (*(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0')) &&
+     (*(char *)((int)resource_key + 0x37) == '\0')) {
+    *(uint *)(effect_key + 0x3c) = flags_or_param & 0xffffff3b | 8;
+    emitter_set = *(int **)(effect_key + 0x20);
+    if (emitter_set == (int *)0x0) {
       return 1;
     }
-    if (*(int *)(param_1 + 0x24) != piVar7[3]) {
+    if (*(int *)(effect_key + 0x24) != emitter_set[3]) {
       return 1;
     }
-    iVar4 = piVar7[1];
+    tmp_ptr_or_val = emitter_set[1];
     goto joined_r0x004a2aec;
   }
-  uVar8 = 0;
-  if ((*(char *)(*(int *)(param_1 + 8) + 0xc) == '\0') || ((uVar2 & 8) != 0)) {
+  resolved_flag = 0;
+  if ((*(char *)(*(int *)(effect_key + 8) + 0xc) == '\0') || ((flags_or_param & 8) != 0)) {
 LAB_004a2a88:
-    uVar2 = *(uint *)(param_1 + 0x3c);
-    if (piVar7 == (int *)0x0) {
-      if ((uVar2 & 8) != 0) {
+    flags_or_param = *(uint *)(effect_key + 0x3c);
+    if (resource_key == (int *)0x0) {
+      if ((flags_or_param & 8) != 0) {
         return 1;
       }
       return 0;
     }
   }
   else {
-    iVar4 = *(int *)(param_1 + 0x18);
-    uVar8 = 1;
-    iVar6 = *(int *)(iVar4 + 0x24);
-    uVar2 = *(uint *)(iVar4 + 0x28);
-    uVar11 = *(uint *)(iVar4 + 0x2c);
-    if ((piVar7 != (int *)0x0) &&
-       (piVar7[5] != 0xffffffff && piVar7[5] != uVar2 || piVar7[3] != -1 && piVar7[3] != iVar6)) {
-      iVar4 = *(int *)(param_1 + 0x20);
-      if (((iVar4 != 0) && (*(int *)(param_1 + 0x24) == *(int *)(iVar4 + 0xc))) &&
-         (0 < *(int *)(iVar4 + 4))) {
-        *(undefined1 *)(iVar4 + 0x280) = 1;
+    tmp_ptr_or_val = *(int *)(effect_key + 0x18);
+    resolved_flag = 1;
+    res_param_or_id = *(int *)(tmp_ptr_or_val + 0x24);
+    flags_or_param = *(uint *)(tmp_ptr_or_val + 0x28);
+    extra_param = *(uint *)(tmp_ptr_or_val + 0x2c);
+    if ((resource_key != (int *)0x0) &&
+       (resource_key[5] != 0xffffffff && resource_key[5] != flags_or_param || resource_key[3] != -1 && resource_key[3] != res_param_or_id)) {
+      tmp_ptr_or_val = *(int *)(effect_key + 0x20);
+      if (((tmp_ptr_or_val != 0) && (*(int *)(effect_key + 0x24) == *(int *)(tmp_ptr_or_val + 0xc))) &&
+         (0 < *(int *)(tmp_ptr_or_val + 4))) {
+        *(undefined1 *)(tmp_ptr_or_val + 0x280) = 1;
       }
-      *(uint *)(param_1 + 0x3c) = *(uint *)(param_1 + 0x3c) | 0x40;
+      *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) | 0x40;
     }
-    if ((*(uint *)(param_1 + 0x3c) & 0x40) == 0) goto LAB_004a2a88;
-    objStack_48[0] = uVar11;
-    piVar7 = (int *)func_001113A0(*(int *)(*(int *)(*(int *)(param_1 + 0x18) + 0xc) + 0xc),
-                                  *(int *)(param_1 + 8),iVar6,uVar2,uVar11);
-    if (piVar7 == (int *)0x0) {
+    if ((*(uint *)(effect_key + 0x3c) & 0x40) == 0) goto LAB_004a2a88;
+    work_buf[0] = extra_param;
+    resource_key = (int *)func_001113A0(*(int *)(*(int *)(*(int *)(effect_key + 0x18) + 0xc) + 0xc),
+                                  *(int *)(effect_key + 8),res_param_or_id,flags_or_param,extra_param);
+    if (resource_key == (int *)0x0) {
       return 0;
     }
-    *(int **)(param_1 + 0xc) = piVar7;
-    func_00111AA0(param_1,piVar7);
-    uVar2 = *(uint *)(param_1 + 0x3c) & 0xffffffbb;
-    *(uint *)(param_1 + 0x3c) = uVar2;
+    *(int **)(effect_key + 0xc) = resource_key;
+    func_00111AA0(effect_key,resource_key);
+    flags_or_param = *(uint *)(effect_key + 0x3c) & 0xffffffbb;
+    *(uint *)(effect_key + 0x3c) = flags_or_param;
   }
-  if ((uVar2 & 8) == 0) {
-    if ((*(char *)((int)piVar7 + 0x37) == '\x01') &&
-       (*(char *)(*(int *)(param_1 + 0x18) + 0x42) != '\0')) {
-      piVar7 = *(int **)(param_1 + 0x20);
-      if ((piVar7 != (int *)0x0) && ((*(int *)(param_1 + 0x24) == piVar7[3] && (0 < piVar7[1])))) {
-        func_003F7FA0(piVar7);
+  if ((flags_or_param & 8) == 0) {
+    if ((*(char *)((int)resource_key + 0x37) == '\x01') &&
+       (*(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0')) {
+      emitter_set = *(int **)(effect_key + 0x20);
+      if ((emitter_set != (int *)0x0) && ((*(int *)(effect_key + 0x24) == emitter_set[3] && (0 < emitter_set[1])))) {
+        func_003F7FA0(emitter_set);
       }
-      *(uint *)(param_1 + 0x3c) = *(uint *)(param_1 + 0x3c) | 4;
+      *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) | 4;
       return 0;
     }
   }
   else {
-    bVar10 = *(char *)(*(int *)(param_1 + 0x18) + 0x42) != '\0';
-    cVar1 = '\0';
-    if (bVar10) {
-      cVar1 = *(char *)((int)piVar7 + 0x37);
+    owner_active = *(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0';
+    key_mode = '\0';
+    if (owner_active) {
+      key_mode = *(char *)((int)resource_key + 0x37);
     }
-    if (bVar10 && cVar1 != '\x03') {
-      piVar7 = *(int **)(param_1 + 0x20);
-      if (piVar7 == (int *)0x0) {
+    if (owner_active && key_mode != '\x03') {
+      emitter_set = *(int **)(effect_key + 0x20);
+      if (emitter_set == (int *)0x0) {
         return 1;
       }
-      if (*(int *)(param_1 + 0x24) != piVar7[3]) {
+      if (*(int *)(effect_key + 0x24) != emitter_set[3]) {
         return 1;
       }
-      iVar4 = piVar7[1];
+      tmp_ptr_or_val = emitter_set[1];
 joined_r0x004a2aec:
-      if (0 < iVar4) {
-        func_003F7FA0(piVar7);
+      if (0 < tmp_ptr_or_val) {
+        func_003F7FA0(emitter_set);
       }
       return 1;
     }
-    *(uint *)(param_1 + 0x3c) = uVar2 & 0xfffffffb;
+    *(uint *)(effect_key + 0x3c) = flags_or_param & 0xfffffffb;
   }
-  if ((*(uint *)(param_1 + 0x3c) & 4) != 0) {
-    if (*(short *)((int)piVar7 + 0x26) != -1) {
-      func_00111AA0(param_1,piVar7);
+  if ((*(uint *)(effect_key + 0x3c) & 4) != 0) {
+    if (*(short *)((int)resource_key + 0x26) != -1) {
+      func_00111AA0(effect_key,resource_key);
     }
-    *(uint *)(param_1 + 0x3c) = *(uint *)(param_1 + 0x3c) & 0xfffffffb;
+    *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) & 0xfffffffb;
   }
-  iVar4 = *(int *)(param_1 + 0x20);
-  if ((iVar4 != 0) && (*(int *)(param_1 + 0x24) == *(int *)(iVar4 + 0xc))) {
-    if (*(char *)(*(int *)(param_1 + 0x18) + 0x42) == '\0') {
-      *(undefined1 *)(iVar4 + 0x282) = 0;
-      *(undefined1 *)(iVar4 + 0x283) = 0;
+  tmp_ptr_or_val = *(int *)(effect_key + 0x20);
+  if ((tmp_ptr_or_val != 0) && (*(int *)(effect_key + 0x24) == *(int *)(tmp_ptr_or_val + 0xc))) {
+    if (*(char *)(*(int *)(effect_key + 0x18) + 0x42) == '\0') {
+      *(undefined1 *)(tmp_ptr_or_val + 0x282) = 0;
+      *(undefined1 *)(tmp_ptr_or_val + 0x283) = 0;
     }
-    else if (*(char *)((int)piVar7 + 0x37) == '\x02') {
-      *(undefined1 *)(iVar4 + 0x282) = 1;
-      *(undefined1 *)(iVar4 + 0x283) = 1;
+    else if (*(char *)((int)resource_key + 0x37) == '\x02') {
+      *(undefined1 *)(tmp_ptr_or_val + 0x282) = 1;
+      *(undefined1 *)(tmp_ptr_or_val + 0x283) = 1;
     }
-    if (0 < *(int *)(*(int *)(param_1 + 0x20) + 4)) {
-      if ((*(uint *)(param_1 + 0x3c) & 1) != 0) {
-        func_004A323C((float *)objStack_48,piVar7,*(int **)(param_1 + 0x10),*(int *)(param_1 + 0x18)
+    if (0 < *(int *)(*(int *)(effect_key + 0x20) + 4)) {
+      if ((*(uint *)(effect_key + 0x3c) & 1) != 0) {
+        func_004A323C((float *)work_buf,resource_key,*(int **)(effect_key + 0x10),*(int *)(effect_key + 0x18)
                      );
-        func_003E6DD4(*(int *)(param_1 + 0x20),(float *)objStack_48);
-        if (*(char *)((int)piVar7 + 0x31) == '\x01') {
-          *(uint *)(param_1 + 0x3c) = *(uint *)(param_1 + 0x3c) & 0xfffffffe;
+        func_003E6DD4(*(int *)(effect_key + 0x20),(float *)work_buf);
+        if (*(char *)((int)resource_key + 0x31) == '\x01') {
+          *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) & 0xfffffffe;
         }
       }
-      func_004A2828(param_1);
-      iVar4 = 0;
-      iVar6 = extraout_r1;
-      if (bVar9) {
-        iVar4 = (int)(short)piVar7[0xe];
-        iVar6 = iVar4;
+      func_004A2828(effect_key);
+      tmp_ptr_or_val = 0;
+      res_param_or_id = extraout_r1;
+      if (had_pending_flag) {
+        tmp_ptr_or_val = (int)(short)resource_key[0xe];
+        res_param_or_id = tmp_ptr_or_val;
       }
-      if (((((bVar9 && iVar6 != 0) && -1 < iVar4) &&
-           (piVar3 = *(int **)(param_1 + 0x20), piVar3 != (int *)0x0)) &&
-          (*(int *)(param_1 + 0x24) == piVar3[3])) && (0 < piVar3[1])) {
-        func_003E6F60(piVar3,iVar6);
+      if (((((had_pending_flag && res_param_or_id != 0) && -1 < tmp_ptr_or_val) &&
+           (handle_or_listener = *(int **)(effect_key + 0x20), handle_or_listener != (int *)0x0)) &&
+          (*(int *)(effect_key + 0x24) == handle_or_listener[3])) && (0 < handle_or_listener[1])) {
+        func_003E6F60(handle_or_listener,res_param_or_id);
       }
-      piVar3 = *(int **)(*(int *)(*(int *)(param_1 + 0x18) + 8) + 0x38);
-      if (piVar3 != (int *)0x0) {
-        piVar5 = *(int **)(*(int *)(*(int *)(param_1 + 0x18) + 0xc) + 0xc);
-        objStack_48[0] = piVar5[3] + *piVar7 * *(int *)(*piVar5 + 0x18) * 4;
+      handle_or_listener = *(int **)(*(int *)(*(int *)(effect_key + 0x18) + 8) + 0x38);
+      if (handle_or_listener != (int *)0x0) {
+        res_table = *(int **)(*(int *)(*(int *)(effect_key + 0x18) + 0xc) + 0xc);
+        work_buf[0] = res_table[3] + *resource_key * *(int *)(*res_table + 0x18) * 4;
         /* compilefix: the five argument words EU 004A2CC0..004A2CD4 store with two stm (lost) */
-        objStack_48[1] = *(uint *)(*piVar5 + 0x18);
-        objStack_48[2] = (uint)(uintptr_t)piVar7;
-        objStack_48[3] = *(uint *)(param_1 + 0x18);
-        objStack_48[4] = (uint)(param_1 + 0x20);
-        objStack_48[5] = (uint)param_1;
-        (**(code **)(*piVar3 + 0x10))(piVar3,objStack_48);
+        work_buf[1] = *(uint *)(*res_table + 0x18);
+        work_buf[2] = (uint)(uintptr_t)resource_key;
+        work_buf[3] = *(uint *)(effect_key + 0x18);
+        work_buf[4] = (uint)(effect_key + 0x20);
+        work_buf[5] = (uint)effect_key;
+        (**(code **)(*handle_or_listener + 0x10))(handle_or_listener,work_buf);
       }
       return 0;
     }
   }
-  return uVar8 ^ 1;
+  return resolved_flag ^ 1;
 }
 

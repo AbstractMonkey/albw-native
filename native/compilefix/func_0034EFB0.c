@@ -24,50 +24,51 @@ extern float DAT_0034f064;
 // GLOBAL DAT_0034f060 float
 // GLOBAL DAT_0034f064 float
 
-undefined8 func_0034EFB0(int param_1)
+undefined8 func_0034EFB0(int cam)
 
 {
-  uint uVar1;
+  uint start_vel_bits;
   uint in_fpscr;
-  float fVar2;
-  float fVar3;
-  float fVar4;
-  float fVar5;
-  float fVar6;
-  float fVar7;
-  undefined8 uVar8;
+  float start_deg;
+  float t_or_scale;
+  float target_deg;
+  float start_vel_deg;
+  float t3_minus_t2;
+  float t2_minus_t;
+  undefined8 result_angle;
   
-  fVar2 = (float)VectorUnsignedToFloat
-                           (*(undefined4 *)(param_1 + 0x180),(byte)(in_fpscr >> 0x15) & 3);
-  fVar4 = (float)VectorUnsignedToFloat(*(undefined4 *)(param_1 + 0x30),(byte)(in_fpscr >> 0x15) & 3)
+  start_deg = (float)VectorUnsignedToFloat
+                           (*(undefined4 *)(cam + 0x180),(byte)(in_fpscr >> 0x15) & 3);
+  target_deg = (float)VectorUnsignedToFloat(*(undefined4 *)(cam + 0x30),(byte)(in_fpscr >> 0x15) & 3)
   ;
-  fVar2 = fVar2 * DAT_0034f04c;
-  fVar4 = fVar4 * DAT_0034f04c;
+  start_deg = start_deg * DAT_0034f04c;
+  target_deg = target_deg * DAT_0034f04c;
   /* wrap: the ARM code compares the float BITS of (end - start) with those of 180.0f (signed)
      and -180.0f (unsigned), i.e. end - start > 180 / < -180 degrees */
-  if (fVar4 - fVar2 > 180.0f) {
-    fVar2 = fVar2 + DAT_0034f054;
+  if (target_deg - start_deg > 180.0f) {
+    start_deg = start_deg + DAT_0034f054;
   }
-  else if (fVar4 - fVar2 < -180.0f) {
-    fVar4 = fVar4 + DAT_0034f054;
+  else if (target_deg - start_deg < -180.0f) {
+    target_deg = target_deg + DAT_0034f054;
   }
-  uVar1 = *(uint *)(param_1 + 0x18c);
-  fVar5 = (float)VectorUnsignedToFloat(uVar1,(byte)(in_fpscr >> 0x15) & 3);
-  fVar3 = DAT_0034f04c;
-  if ((int)uVar1 < 0) {
-    fVar3 = fVar5 * DAT_0034f04c;
-    fVar5 = fVar3 - DAT_0034f054;
+  start_vel_bits = *(uint *)(cam + 0x18c);
+  start_vel_deg = (float)VectorUnsignedToFloat(start_vel_bits,(byte)(in_fpscr >> 0x15) & 3);
+  t_or_scale = DAT_0034f04c;
+  if ((int)start_vel_bits < 0) {
+    t_or_scale = start_vel_deg * DAT_0034f04c;
+    start_vel_deg = t_or_scale - DAT_0034f054;
   }
-  if ((int)uVar1 >= 0) {
-    fVar5 = fVar5 * fVar3;
+  if ((int)start_vel_bits >= 0) {
+    start_vel_deg = start_vel_deg * t_or_scale;
   }
-  fVar3 = (*(float *)(param_1 + 0x194) - *(float *)(param_1 + 0x184)) /
-          (*(float *)(param_1 + 0x188) - *(float *)(param_1 + 0x184));
-  fVar7 = fVar3 * fVar3 - fVar3;
-  fVar6 = fVar7 * fVar3;
-  fVar3 = fVar3 * fVar3 - fVar6 * DAT_0034f060;
-  uVar8 = func_00114608((uint)ALBW_AS_U32((((fVar2 - fVar3 * fVar2) + fVar3 * fVar4 + (fVar6 - fVar7) * fVar5 +
-                               fVar6 * DAT_0034f05c) * DAT_0034f064)),uVar1);
-  return uVar8;
+  /* Cubic Hermite interpolation over normalized time t in [0, 1] */
+  t_or_scale = (*(float *)(cam + 0x194) - *(float *)(cam + 0x184)) /
+          (*(float *)(cam + 0x188) - *(float *)(cam + 0x184));
+  t2_minus_t = t_or_scale * t_or_scale - t_or_scale;
+  t3_minus_t2 = t2_minus_t * t_or_scale;
+  t_or_scale = t_or_scale * t_or_scale - t3_minus_t2 * DAT_0034f060;
+  result_angle = func_00114608((uint)ALBW_AS_U32((((start_deg - t_or_scale * start_deg) + t_or_scale * target_deg + (t3_minus_t2 - t2_minus_t) * start_vel_deg +
+                               t3_minus_t2 * DAT_0034f05c) * DAT_0034f064)),start_vel_bits);
+  return result_angle;
 }
 

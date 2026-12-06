@@ -46,104 +46,105 @@ extern int DAT_002f6514;
 // GLOBAL DAT_002f6510 float
 // GLOBAL DAT_002f6514 int
 
-undefined4 func_002F61E4(int *param_1)
+undefined4 func_002F61E4(int *boss)
 
 {
   _Alignas(8) unsigned char albw_frame[0x30]; /* entry_sp - 0x30 .. entry_sp + 0x0 */
-#define stack0xffffffd0 (*(undefined4 *)(albw_frame + 0x0))
-  int iVar1;
-  int iVar2;
-  uint uVar3;
-  int *piVar4;
-  int *piVar5;
-  int *piVar6;
-  float fVar7;
-  float fVar8;
-  undefined8 uVar9;
+#define sfx_name_buf (*(undefined4 *)(albw_frame + 0x0))
+  int die_ctrl_done;
+  int anim_finished;
+  int aux_val;
+  uint frame_timer;
+  int *phase_ptr;
+  int *timer_ptr;
+  int *die_ctrl;
+  float anim_frame;
+  float anim_end_frame;
+  undefined8 cur_anim_id;
   
-  piVar6 = param_1 + 0x259;
-  if (*(char *)((int)param_1 + 0xd45) == '\0') {
-    func_0036BE78((int)piVar6);
-    fVar7 = func_0058AA40(param_1);
-    fVar8 = func_0058AC38(param_1);
-    if ((fVar8 - DAT_002f64cc < fVar7) && (*(char *)((int)param_1 + 0xd46) == '\0')) {
-      *(undefined1 *)((int)param_1 + 0xd46) = 1;
+  die_ctrl = boss + 0x259;
+  if (*(char *)((int)boss + 0xd45) == '\0') {
+    func_0036BE78((int)die_ctrl);
+    anim_frame = func_0058AA40(boss);
+    anim_end_frame = func_0058AC38(boss);
+    if ((anim_end_frame - DAT_002f64cc < anim_frame) && (*(char *)((int)boss + 0xd46) == '\0')) {
+      *(undefined1 *)((int)boss + 0xd46) = 1;
     }
   }
   else {
-    iVar1 = func_0036BE78((int)piVar6);
-    iVar2 = DAT_002f64c8;
-    piVar4 = param_1 + 0x2df;
-    piVar5 = param_1 + 0x2c3;
-    switch(param_1[0x2df]) {
+    die_ctrl_done = func_0036BE78((int)die_ctrl);
+    aux_val = DAT_002f64c8;
+    phase_ptr = boss + 0x2df;
+    timer_ptr = boss + 0x2c3;
+    switch(boss[0x2df]) {
     case 0:
-      uVar9 = func_0058AB74((int)param_1);
-      if (((int)uVar9 == 0x29) && (iVar1 = func_0058A8F0((int)param_1), iVar1 != 0)) {
-        func_004FABDC((int)param_1,0x2a,0,0);
-        param_1[0x2c4] = 0x3c;
-        param_1[0x2c5] = iVar2;
-        *piVar5 = 0;
-        *piVar4 = param_1[0x2df] + 1;
+      cur_anim_id = func_0058AB74((int)boss);
+      if (((int)cur_anim_id == 0x29) && (anim_finished = func_0058A8F0((int)boss), anim_finished != 0)) {
+        func_004FABDC((int)boss,0x2a,0,0);
+        boss[0x2c4] = 0x3c;
+        boss[0x2c5] = aux_val;
+        *timer_ptr = 0;
+        *phase_ptr = boss[0x2df] + 1;
       }
       break;
     case 1:
-      if ((uint)param_1[0x2c3] < (uint)param_1[0x2c4]) {
-        param_1[0x2c3] = param_1[0x2c3] + 1;
+      if ((uint)boss[0x2c3] < (uint)boss[0x2c4]) {
+        boss[0x2c3] = boss[0x2c3] + 1;
         goto LAB_002f6480;
       }
-      param_1[0x167] = param_1[0x167] & 0xfffffffc;
-      iVar2 = func_0052FBA0(*DAT_002f64d0 + 0x3dbbc,param_1[0x324]);
-      if (iVar2 != 0) {
-        func_00668934((undefined4 *)(iVar2 + 0x40c),2);
+      boss[0x167] = boss[0x167] & 0xfffffffc;
+      aux_val = func_0052FBA0(*DAT_002f64d0 + 0x3dbbc,boss[0x324]);
+      if (aux_val != 0) {
+        func_00668934((undefined4 *)(aux_val + 0x40c),2);
       }
-      if ((short)param_1[0xe] != 0) {
-        func_00588C14((int)param_1,1,1);
+      if ((short)boss[0xe] != 0) {
+        func_00588C14((int)boss,1,1);
       }
       *(unsigned int *)(albw_frame + 0x0) = (unsigned int)(uintptr_t)&data_006F5988;            /* EU 2F636C */
       *(unsigned int *)(albw_frame + 0x4) = (unsigned int)(uintptr_t)"SE_EN_BOSS_DIE_FX";       /* EU 2F635C */
-      func_001509A4((int)param_1,(int *)&stack0xffffffd0,0);
+      func_001509A4((int)boss,(int *)&sfx_name_buf,0);
       *(unsigned int *)(albw_frame + 0x0) = (unsigned int)(uintptr_t)&data_006F5988;            /* EU 2F6388 */
       *(unsigned int *)(albw_frame + 0x4) = (unsigned int)(uintptr_t)"SE_EN_BOSS_DIE_FX_LAST";  /* EU 2F6378 */
-      func_00150A84(param_1,(int *)&stack0xffffffd0,0);
-      (**(code **)(param_1[200] + 0x30))(param_1 + 200);
-      iVar2 = DAT_002f6504;
-      *piVar4 = param_1[0x2df] + 1;
-      param_1[0x2c4] = 300;
-      param_1[0x2c5] = iVar2;
-      *piVar5 = 0;
+      func_00150A84(boss,(int *)&sfx_name_buf,0);
+      (**(code **)(boss[200] + 0x30))(boss + 200);
+      aux_val = DAT_002f6504;
+      *phase_ptr = boss[0x2df] + 1;
+      boss[0x2c4] = 300;
+      boss[0x2c5] = aux_val;
+      *timer_ptr = 0;
       break;
     case 2:
-      uVar3 = param_1[0x2c3];
-      if (uVar3 < (uint)param_1[0x2c4]) {
+      frame_timer = boss[0x2c3];
+      if (frame_timer < (uint)boss[0x2c4]) {
 LAB_002f63dc:
-        param_1[0x2c3] = uVar3 + 1;
+        boss[0x2c3] = frame_timer + 1;
         return 0;
       }
-      *piVar4 = 3;
-      param_1[0x2c4] = 0x3c;
-      param_1[0x2c5] = iVar2;
-      *piVar5 = 0;
-      func_0036720C((int)(param_1 + 0x35d),0x3c,0x1e,0x3c,0,3,1);
+      *phase_ptr = 3;
+      boss[0x2c4] = 0x3c;
+      boss[0x2c5] = aux_val;
+      *timer_ptr = 0;
+      func_0036720C((int)(boss + 0x35d),0x3c,0x1e,0x3c,0,3,1);
       break;
     case 3:
-      uVar3 = param_1[0x2c3];
-      if (uVar3 < (uint)param_1[0x2c4]) goto LAB_002f63dc;
-      func_0036B758((int)piVar6);
-      func_0036C408(piVar6,*DAT_002f6508);
-      *piVar4 = param_1[0x2df] + 1;
+      frame_timer = boss[0x2c3];
+      if (frame_timer < (uint)boss[0x2c4]) goto LAB_002f63dc;
+      func_0036B758((int)die_ctrl);
+      func_0036C408(die_ctrl,*DAT_002f6508);
+      *phase_ptr = boss[0x2df] + 1;
       break;
     case 4:
-      if (*(short *)(DAT_002f6514 + (int)param_1) != 0) {
+      if (*(short *)(DAT_002f6514 + (int)boss) != 0) {
         return 0;
       }
-      if (iVar1 != 0) {
-        *piVar4 = 5;
+      if (die_ctrl_done != 0) {
+        *phase_ptr = 5;
       }
       return 0;
     }
-    if (param_1[0x2df] < 2) {
+    if (boss[0x2df] < 2) {
 LAB_002f6480:
-      return func_002F14EC((int)param_1,0x3c,DAT_002f6510,DAT_002f650c);
+      return func_002F14EC((int)boss,0x3c,DAT_002f6510,DAT_002f650c);
     }
   }
   return 0;

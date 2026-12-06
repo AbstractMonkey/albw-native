@@ -24,121 +24,122 @@ extern undefined4 DAT_00220f04;
 // GLOBAL DAT_00220f00 int
 // GLOBAL DAT_00220f04 undefined4
 
-uint func_00220C70(int *param_1,uint param_2,int param_3)
+uint func_00220C70(int *boss,uint reaction_id,int hit_info)
 
 {
   _Alignas(8) unsigned char albw_frame[0x30]; /* entry_sp - 0x30 .. entry_sp + 0x0 */
-#define stack0xffffffd8 (*(undefined4 *)(albw_frame + 0x8))
-  char cVar1;
-  int iVar2;
-  uint uVar3;
-  uint uVar4;
-  bool bVar5;
-  bool bVar6;
+#define sfx_name_buf (*(undefined4 *)(albw_frame + 0x8))
+  char hit_or_state;
+  int timer_init;
+  uint reaction_or_flag;
+  uint reaction_delta;
+  bool cond_a;
+  bool cond_b;
   
-  if (((char)param_1[0x231] == '\x0f' || (char)param_1[0x231] == '\x10') &&
-     ((short)param_1[0x142] < 1)) {
-    func_004FC78C((int)param_1,1);
-    *(undefined1 *)((int)param_1 + 0xafe) = 1;
+  /* Boss HP at +0x508 (boss[0x142]): clamp to 1 during vulnerable states 0x0F / 0x10 */
+  if (((char)boss[0x231] == '\x0f' || (char)boss[0x231] == '\x10') &&
+     ((short)boss[0x142] < 1)) {
+    func_004FC78C((int)boss,1);
+    *(undefined1 *)((int)boss + 0xafe) = 1;
   }
-  iVar2 = DAT_00220f00;
-  uVar3 = param_2 & 0xff;
-  uVar4 = (param_2 & 0xff) - 0xe;
-  bVar6 = 0x1d < uVar3;
-  bVar5 = uVar3 == 0x1e;
-  if (!bVar5) {
-    bVar6 = 2 < uVar4;
+  timer_init = DAT_00220f00;
+  reaction_or_flag = reaction_id & 0xff;
+  reaction_delta = (reaction_id & 0xff) - 0xe;
+  cond_b = 0x1d < reaction_or_flag;
+  cond_a = reaction_or_flag == 0x1e;
+  if (!cond_a) {
+    cond_b = 2 < reaction_delta;
   }
-  cVar1 = *(char *)(param_3 + 0x24);
-  if (!bVar6 || (bVar5 || uVar4 == 3)) {
-    uVar3 = 1;
+  hit_or_state = *(char *)(hit_info + 0x24);
+  if (!cond_b || (cond_a || reaction_delta == 3)) {
+    reaction_or_flag = 1;
   }
-  if (bVar6 && (!bVar5 && uVar4 != 3)) {
-    uVar3 = 0;
+  if (cond_b && (!cond_a && reaction_delta != 3)) {
+    reaction_or_flag = 0;
   }
-  if (((short)param_1[0x142] < 1) && (uVar3 != 0)) {
-    param_1[0x167] = param_1[0x167] | 0x4000;
-    func_0036C42C((int)(param_1 + 0x23a));
+  if (((short)boss[0x142] < 1) && (reaction_or_flag != 0)) {
+    boss[0x167] = boss[0x167] | 0x4000;
+    func_0036C42C((int)(boss + 0x23a));
     return 0;
   }
-  if (*(byte *)(param_1 + 0x239) < 2) {
-    if ((char)param_1[0x2bf] == '\0') {
-      uVar3 = (uint)(char)param_1[0x231];
-      if (uVar3 != 0xf && uVar3 != 0x10) {
-        bVar6 = uVar3 != 0x13;
-        bVar5 = uVar3 != 0x14;
-        if (bVar6 && bVar5) {
-          uVar3 = (uint)*(byte *)(param_3 + 0x27);
+  if (*(byte *)(boss + 0x239) < 2) {
+    if ((char)boss[0x2bf] == '\0') {
+      reaction_or_flag = (uint)(char)boss[0x231];
+      if (reaction_or_flag != 0xf && reaction_or_flag != 0x10) {
+        cond_b = reaction_or_flag != 0x13;
+        cond_a = reaction_or_flag != 0x14;
+        if (cond_b && cond_a) {
+          reaction_or_flag = (uint)*(byte *)(hit_info + 0x27);
         }
-        if ((bVar6 && bVar5) && uVar3 != 0) {
-          *(undefined1 *)(param_1 + 0x2bf) = 1;
-          param_1[0x29e] = 100;
-          param_1[0x29f] = iVar2;
-          param_1[0x29d] = 0;
+        if ((cond_b && cond_a) && reaction_or_flag != 0) {
+          *(undefined1 *)(boss + 0x2bf) = 1;
+          boss[0x29e] = 100;
+          boss[0x29f] = timer_init;
+          boss[0x29d] = 0;
         }
       }
     }
     else {
-      if ((uint)param_1[0x29e] <= (uint)param_1[0x29d]) {
+      if ((uint)boss[0x29e] <= (uint)boss[0x29d]) {
         return 0x21;
       }
-      param_1[0x29d] = param_1[0x29d] + 1;
+      boss[0x29d] = boss[0x29d] + 1;
     }
   }
-  uVar3 = param_2 & 0xff;
-  bVar6 = 0x1d < uVar3;
-  if (uVar3 != 0x1e) {
-    bVar6 = 2 < uVar4;
+  reaction_or_flag = reaction_id & 0xff;
+  cond_b = 0x1d < reaction_or_flag;
+  if (reaction_or_flag != 0x1e) {
+    cond_b = 2 < reaction_delta;
   }
-  if ((bVar6 && (uVar3 != 0x1e && uVar4 != 3)) || ((short)param_1[0x142] < 1)) {
-    if (cVar1 == '\n' || cVar1 == '\t') {
-      func_004FC244(param_1,(int *)param_1[0x10f],0xc,1,1);
+  if ((cond_b && (reaction_or_flag != 0x1e && reaction_delta != 3)) || ((short)boss[0x142] < 1)) {
+    if (hit_or_state == '\n' || hit_or_state == '\t') {
+      func_004FC244(boss,(int *)boss[0x10f],0xc,1,1);
       return 0x21;
     }
-    if (cVar1 == '\x10') {
-      if ((char)param_1[0x231] == '\x0f' || (char)param_1[0x231] == '\x10') {
+    if (hit_or_state == '\x10') {
+      if ((char)boss[0x231] == '\x0f' || (char)boss[0x231] == '\x10') {
         return 0xe;
       }
     }
-    else if (cVar1 == '\x02') {
-      if ((char)param_1[0x231] == '\x0f' || (char)param_1[0x231] == '\x10') {
+    else if (hit_or_state == '\x02') {
+      if ((char)boss[0x231] == '\x0f' || (char)boss[0x231] == '\x10') {
         return 0xe;
       }
     }
-    else if (param_2 == 10) {
-      cVar1 = (char)param_1[0x231];
-      if (cVar1 == '\x0f' || cVar1 == '\x10') {
+    else if (reaction_id == 10) {
+      hit_or_state = (char)boss[0x231];
+      if (hit_or_state == '\x0f' || hit_or_state == '\x10') {
         return 0;
       }
-      if (cVar1 == '\x13') {
+      if (hit_or_state == '\x13') {
         return 0;
       }
     }
     else {
-      if (param_2 != 0xb) {
-        if (param_2 == 3) {
+      if (reaction_id != 0xb) {
+        if (reaction_id == 3) {
           return 0;
         }
-        return param_2;
+        return reaction_id;
       }
-      if ((char)param_1[0x231] == '\x0f' || (char)param_1[0x231] == '\x10') {
+      if ((char)boss[0x231] == '\x0f' || (char)boss[0x231] == '\x10') {
         return 0xe;
       }
     }
   }
   else {
-    cVar1 = (char)param_1[0x231];
-    if ((cVar1 == '\x17') && (0x77 < param_1[0x2ac] - (int)(short)param_1[0x142])) {
-      func_004FC78C((int)param_1,(short)param_1[0x2ac] + -0x78);
+    hit_or_state = (char)boss[0x231];
+    if ((hit_or_state == '\x17') && (0x77 < boss[0x2ac] - (int)(short)boss[0x142])) {
+      func_004FC78C((int)boss,(short)boss[0x2ac] + -0x78);
       return 0x21;
     }
-    if (cVar1 == '\x0f' || cVar1 == '\x10') {
+    if (hit_or_state == '\x0f' || hit_or_state == '\x10') {
       return 0xe;
     }
   }
   *(unsigned int *)(albw_frame + 0x8) = (unsigned int)(uintptr_t)&data_006F5988;                      /* EU 220D4C / 220E08 */
   *(unsigned int *)(albw_frame + 0xc) = (unsigned int)(uintptr_t)"SE_EN_DAMAGE_VOICE_EnemySandBoss";  /* EU 220E00 / 220E08 */
-  func_00150A84(param_1,(int *)&stack0xffffffd8,0);
+  func_00150A84(boss,(int *)&sfx_name_buf,0);
   return 0xe;
 }
 
