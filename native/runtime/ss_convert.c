@@ -759,7 +759,19 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "plat_shader_startup", "menu_shader_loading_toggle",
                                                     "menu_draw_scrollbar", "menu_scroll_point",
                                                     "menu_wheel_scroll", "menu_draw_tip",
-                                                    "func_00220C70", "func_002F61E4", NULL };
+                                                    "func_00220C70", "func_002F61E4",
+                                                    "clk_read", "clk_write_begin", "clk_write_end",
+                                                    "pace_cfg_load", "pace_clock_snap", "pace_frame_after",
+                                                    "pace_legacy_grid", "pace_lock_commit", "pace_mark_work_end",
+                                                    "pace_sleep_until", "pace_soft", "pace_trace",
+                                                    "plat_vblank_count", "plat_vblank_until",
+                                                    "vbl_count", "vbl_until",
+                                                    "menu_about_sync", "menu_upd_install_armed",
+                                                    "menu_upd_install_label", "menu_upd_install_exit",
+                                                    "menu_upd_install_press", "update_ui_can_install",
+                                                    "update_ui_confirm_boot", "update_ui_write_install_request",
+                                                    "update_ui_startup_status", "update_ui_write_token_file",
+                                                    "albw_upd_sha256_ok", NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
