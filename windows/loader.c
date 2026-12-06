@@ -45,6 +45,7 @@
 #include <mmsystem.h>
 #include <tlhelp32.h>
 #include "update_check.h"
+#include "update_install.h"
 
 /* ------------------------------------------------------------------ small helpers */
 
@@ -227,10 +228,36 @@ static int unload_blockers(uintptr_t base, size_t size) {
    run. Windows places every later DLL around them. The copy knows it was started this way from
    ALBW_LAUNCHED. If anything fails, this process carries on as before (reserve_fixed below). */
 static int g_launched;   /* this process was started by launch_reserved(): the ranges are already reserved */
-static void launch_reserved(void) {
+static void launch_reserved(const char *cur_ver) {
     char exe[MAX_PATH];
     if (!GetModuleFileNameA(NULL, exe, sizeof exe)) return;
+    /* F13e: never offer self-update when launched from a renamed *.old backup executable */
+    const char *leaf = strrchr(exe, '\\');
+    const char *leaf2 = strrchr(exe, '/');
+    if (leaf2 && (!leaf || leaf2 > leaf)) leaf = leaf2;
+    leaf = leaf ? leaf + 1 : exe;
+    int can_self_upd = !albw_upd_ends_ci(leaf, ".old");
+
+    char req_token[17] = "", req_file[MAX_PATH * 2] = "";
     _putenv("ALBW_LAUNCHED=1");
+    if (can_self_upd) {
+        char cfg_dir[MAX_PATH * 2], tok_env[64], file_env[MAX_PATH * 2 + 32];
+        albw_win_update_cfg_dir(cfg_dir, sizeof cfg_dir);
+        albw_win_upd_mkdirs(cfg_dir, 0);
+        albw_win_upd_gen_nonce(req_token);
+        snprintf(req_file, sizeof req_file, "%s/update.req", cfg_dir);
+        DeleteFileA(req_file);
+        snprintf(tok_env, sizeof tok_env, "%s=%s", ALBW_UPD_REQ_TOKEN_ENV, req_token);
+        snprintf(file_env, sizeof file_env, "%s=%s", ALBW_UPD_REQ_FILE_ENV, req_file);
+        _putenv(ALBW_UPD_CAN_INSTALL_ENV "=1");
+        _putenv(tok_env);
+        _putenv(file_env);
+    } else {
+        _putenv(ALBW_UPD_CAN_INSTALL_ENV "=");
+        _putenv(ALBW_UPD_REQ_TOKEN_ENV "=");
+        _putenv(ALBW_UPD_REQ_FILE_ENV "=");
+    }
+
     for (int attempt = 0; attempt < 6; attempt++) {
         STARTUPINFOA si = {sizeof si};
         PROCESS_INFORMATION pi;
@@ -247,6 +274,19 @@ static void launch_reserved(void) {
                 WaitForSingleObject(pi.hProcess, INFINITE);
                 GetExitCodeProcess(pi.hProcess, &code);
                 CloseHandle(pi.hProcess);
+                if (code == ALBW_UPD_EXIT_INSTALL && can_self_upd) {
+                    /* F4: authenticate exit 42 via one-shot request token file, then delete it immediately */
+                    int valid_req = albw_upd_token_file_matches(req_file, req_token);
+                    DeleteFileA(req_file);
+                    _putenv("ALBW_LAUNCHED=");
+                    _putenv(ALBW_UPD_CAN_INSTALL_ENV "=");
+                    _putenv(ALBW_UPD_REQ_TOKEN_ENV "=");
+                    _putenv(ALBW_UPD_REQ_FILE_ENV "=");
+                    if (valid_req)
+                        ExitProcess((UINT)albw_win_update_run_install(cur_ver, GetCommandLineA()));
+                } else if (can_self_upd && req_file[0]) {
+                    DeleteFileA(req_file);
+                }
                 ExitProcess(code);
             }
         }
@@ -254,7 +294,11 @@ static void launch_reserved(void) {
         TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
     }
+    if (can_self_upd && req_file[0]) DeleteFileA(req_file);
     _putenv("ALBW_LAUNCHED=");
+    _putenv(ALBW_UPD_CAN_INSTALL_ENV "=");
+    _putenv(ALBW_UPD_REQ_TOKEN_ENV "=");
+    _putenv(ALBW_UPD_REQ_FILE_ENV "=");
 }
 /* every range reserved by launch_reserved()? */
 static int already_reserved(uintptr_t base, size_t size) {
@@ -2214,9 +2258,41 @@ int main(int argc, char **argv) {
     if (sl) *sl = 0;
     snprintf(g_elf_path, sizeof g_elf_path, "%s/albw", g_exe_dir);
 
+    /* running version (VERSION next to ALBW.exe), needed by both launch_reserved()'s updater and ALBW_VERSION */
+    char vb[64] = "";
+    {
+        char vp[MAX_PATH * 2];
+        snprintf(vp, sizeof vp, "%s/VERSION", g_exe_dir);
+        FILE *vf = fopen(vp, "rb");
+        if (vf) { if (fgets(vb, sizeof vb, vf)) vb[strcspn(vb, "\r\n")] = 0; fclose(vf); }
+    }
+
     /* first: before any DLL is loaded */
     if (getenv("ALBW_LAUNCHED")) { g_launched = 1; _putenv("ALBW_LAUNCHED="); }   /* not inherited by "Reset game" */
-    else if (!getenv("ALBW_NO_LAUNCHER")) launch_reserved();
+    else {
+        /* F3: if another process is actively updating this folder, exit cleanly (skip when smoke-testing boot) */
+        const char *boot_tok = getenv(ALBW_UPD_BOOT_TOKEN_ENV);
+        if (!boot_tok || !*boot_tok) {
+            char mtx_name[96];
+            albw_upd_mutex_name(g_exe_dir, mtx_name, sizeof mtx_name);
+            HANDLE hm = OpenMutexA(SYNCHRONIZE, FALSE, mtx_name);
+            if (hm) {
+                CloseHandle(hm);
+                MessageBoxA(NULL,
+                            "An update is already in progress in this folder. Please wait for it to finish.",
+                            "A Link Between Worlds - Updater", MB_ICONINFORMATION | MB_OK);
+                ExitProcess(0);
+            }
+            /* clean up any leftover ALBW.exe.old from a previous self-update silently */
+            char old_exe[MAX_PATH * 2];
+            snprintf(old_exe, sizeof old_exe, "%s/ALBW.exe.old", g_exe_dir);
+            DeleteFileA(old_exe);
+        }
+        if (!getenv("ALBW_NO_LAUNCHER")) launch_reserved(vb);
+        _putenv(ALBW_UPD_CAN_INSTALL_ENV "=");
+        _putenv(ALBW_UPD_REQ_TOKEN_ENV "=");
+        _putenv(ALBW_UPD_REQ_FILE_ENV "=");
+    }
     if (!getenv("LANG") && !getenv("LC_ALL")) {   /* the game's language follows the computer's (services.c: LANG, e.g. fr_FR) */
         WCHAR wl[LOCALE_NAME_MAX_LENGTH];
         if (GetUserDefaultLocaleName(wl, LOCALE_NAME_MAX_LENGTH) > 0) {
@@ -2256,14 +2332,10 @@ int main(int argc, char **argv) {
     }
     /* ALBW_VERSION from the VERSION file next to ALBW.exe, in console mode too (the game's Help menu and the
        clipboard copy name it) */
-    char vb[64] = "";
-    {
+    if (vb[0]) {
         static char env_ver[80];
-        char vp[MAX_PATH * 2];
-        snprintf(vp, sizeof vp, "%s/VERSION", g_exe_dir);
-        FILE *vf = fopen(vp, "rb");
-        if (vf) { if (fgets(vb, sizeof vb, vf)) vb[strcspn(vb, "\r\n")] = 0; fclose(vf); }
-        if (vb[0]) { snprintf(env_ver, sizeof env_ver, "ALBW_VERSION=%s", vb); _putenv(env_ver); }
+        snprintf(env_ver, sizeof env_ver, "ALBW_VERSION=%s", vb);
+        _putenv(env_ver);
     }
     /* the game's log (stderr): albw.log in its data folder, unless run from a console */
     if (getenv("ALBW_CONSOLE") && !GetConsoleWindow()) {

@@ -19,7 +19,7 @@
 #endif
 
 static struct {
-    int inited, enabled;
+    int inited, enabled, boot_confirmed;
     char cfg_dir[1024];
     char cur_ver[ALBW_UPD_VER_MAX];
     AlbwUpdCache cache;
@@ -28,8 +28,9 @@ static struct {
     long long last_read;                /* time() of the last read (a re-read every 30 s catches a same-size, same-second rewrite) */
     long long mtime, size;              /* of the cache file when it was read; -1 = none */
     char err[160];
+    char status[160];
     int (*open_url)(const char *url);
-} g_upd = {0, 1, "", "", {0, "", "", "", ""}, 0, 0, 0, -1, -1, "", 0};
+} g_upd = { .enabled = 1, .mtime = -1, .size = -1 };
 
 #ifndef UPDATE_UI_NO_SDL
 static int update_ui_sdl_open(const char *url) { return SDL_OpenURL(url) ? 1 : 0; }
@@ -37,6 +38,20 @@ static int update_ui_sdl_open(const char *url) { return SDL_OpenURL(url) ? 1 : 0
 
 void update_ui_set_url_opener(int (*fn)(const char *url)) { g_upd.open_url = fn; }
 const char *update_ui_last_error(void) { return g_upd.err; }
+
+static void update_ui_capture_status(void) {
+    const char *s = getenv(ALBW_UPD_STATUS_ENV);
+    size_t k = 0;
+    if (s) {
+        while (s[k] && k + 1 < sizeof g_upd.status) {
+            unsigned char c = (unsigned char)s[k];
+            if (c < 0x20 || c > 0x7E) break;
+            g_upd.status[k++] = (char)c;
+        }
+    }
+    g_upd.status[k] = 0;
+    if (s && s[0]) setenv(ALBW_UPD_STATUS_ENV, "", 1);
+}
 
 void update_ui_init(const char *cfg_dir, const char *cur_ver) {
     if (cfg_dir && *cfg_dir) {
@@ -52,8 +67,10 @@ void update_ui_init(const char *cfg_dir, const char *cur_ver) {
     if (albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK"))) g_upd.enabled = 0;
     albw_upd_cache_clear(&g_upd.cache);
     g_upd.have_cache = 0;
+    g_upd.boot_confirmed = 0;
     g_upd.last_poll = g_upd.last_read = 0;
     g_upd.mtime = g_upd.size = -1;
+    update_ui_capture_status();
 #ifndef UPDATE_UI_NO_SDL
     if (!g_upd.open_url) g_upd.open_url = update_ui_sdl_open;
 #endif
@@ -85,7 +102,9 @@ static int update_ui_reload(long long mtime, long long size) {
     g_upd.mtime = mtime;
     g_upd.size = size;
     int changed = have != g_upd.have_cache || !albw_upd_streq(c.latest_ver, g_upd.cache.latest_ver) ||
-                  !albw_upd_streq(c.release_url, g_upd.cache.release_url) || c.last_check_epoch != g_upd.cache.last_check_epoch;
+                  !albw_upd_streq(c.release_url, g_upd.cache.release_url) || c.last_check_epoch != g_upd.cache.last_check_epoch ||
+                  !albw_upd_streq(c.win_zip_url, g_upd.cache.win_zip_url) ||
+                  !albw_upd_streq(c.win_zip_sha256, g_upd.cache.win_zip_sha256) || c.win_zip_size != g_upd.cache.win_zip_size;
     g_upd.cache = c;
     g_upd.have_cache = have;
     return changed;
@@ -119,12 +138,71 @@ int update_ui_available(char *ver_buf, size_t n) {
     return 1;
 }
 
+int update_ui_can_install(void) {
+#if defined(ALBW_WINDOWS) || defined(ALBW_UPD_HOST_TEST) || defined(UPDATE_UI_NO_SDL)
+    update_ui_ensure();
+    if (!g_upd.enabled) return 0;
+    const char *can = getenv(ALBW_UPD_CAN_INSTALL_ENV);
+    if (!can || can[0] != '1' || can[1] != 0) return 0;
+    if (!update_ui_available(NULL, 0)) return 0;
+    if (!albw_upd_asset_url_for_tag_ok(g_upd.cache.win_zip_url, g_upd.cache.latest_ver)) return 0;
+    if (!albw_upd_sha256_ok(g_upd.cache.win_zip_sha256, NULL)) return 0;
+    if (g_upd.cache.win_zip_size == 0 || g_upd.cache.win_zip_size > ALBW_UPD_ZIP_MAX_BYTES) return 0;
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* write "<token>\n" using only already-imported libc (fopen/fwrite/fclose) */
+static int update_ui_write_token_file(const char *path, const char *tok) {
+    if (!path || !path[0] || !tok || !tok[0] || !albw_upd_printable(tok, 64)) return -1;
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t len = albw_upd_strlen(tok);
+    char line[66];
+    for (size_t i = 0; i < len; i++) line[i] = tok[i];
+    line[len] = '\n';
+    int ok = fwrite(line, 1, len + 1, f) == len + 1;
+    if (fclose(f) != 0) ok = 0;
+    return ok ? 0 : -1;
+}
+
+void update_ui_confirm_boot(void) {
+    if (g_upd.boot_confirmed) return;
+    g_upd.boot_confirmed = 1;
+    const char *tok = getenv(ALBW_UPD_BOOT_TOKEN_ENV);
+    const char *path = getenv(ALBW_UPD_BOOT_MARKER_ENV);
+    if (tok && tok[0] && path && path[0])
+        (void)update_ui_write_token_file(path, tok);
+    if (tok && tok[0]) setenv(ALBW_UPD_BOOT_TOKEN_ENV, "", 1);
+    if (path && path[0]) setenv(ALBW_UPD_BOOT_MARKER_ENV, "", 1);
+}
+
+int update_ui_write_install_request(void) {
+    const char *tok = getenv(ALBW_UPD_REQ_TOKEN_ENV);
+    const char *path = getenv(ALBW_UPD_REQ_FILE_ENV);
+    int rc = update_ui_write_token_file(path, tok);
+    if (tok && tok[0]) setenv(ALBW_UPD_REQ_TOKEN_ENV, "", 1);
+    if (path && path[0]) setenv(ALBW_UPD_REQ_FILE_ENV, "", 1);
+    return rc;
+}
+
+const char *update_ui_startup_status(void) {
+    update_ui_ensure();
+    return g_upd.status;
+}
+
 void update_ui_status_text(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     update_ui_ensure();
     if (!n) return;
     if (!g_upd.enabled) { snprintf(buf, n, "Updates: not checked (off)"); return; }
-    if (update_ui_available(v, sizeof v)) { snprintf(buf, n, "Update available: %s (Enter: open)", v); return; }
+    if (update_ui_available(v, sizeof v)) {
+        if (update_ui_can_install()) snprintf(buf, n, "Open releases page (%s)", v);
+        else snprintf(buf, n, "Update available: %s (Enter: open)", v);
+        return;
+    }
     if (!g_upd.have_cache || !g_upd.cache.latest_ver[0]) { snprintf(buf, n, "Updates: not checked yet (Enter: releases)"); return; }
     AlbwUpdVer cur;
     if (albw_upd_parse_ver(g_upd.cur_ver, &cur)) {   /* a dev build without a version: just name the latest */

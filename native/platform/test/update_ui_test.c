@@ -471,6 +471,285 @@ static void test_ui(void) {
     CHECK_STR(g_upd.cfg_dir, "/home/test/.config/albw-port");
 }
 
+static void test_phase2_validators_and_json(void) {
+    /* SHA-256 validation & lowercase normalization */
+    const char *upper_sha = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+    const char *lower_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    char norm[65];
+    CHECK(albw_upd_sha256_ok(upper_sha, norm));
+    CHECK_STR(norm, lower_sha);
+    CHECK(albw_upd_sha256_ok(lower_sha, NULL));
+    CHECK(!albw_upd_sha256_ok("0123456789abcdef", NULL));
+    CHECK(!albw_upd_sha256_ok("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0", NULL));
+    CHECK(!albw_upd_sha256_ok("g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", NULL));
+    CHECK(!albw_upd_sha256_ok(NULL, NULL));
+
+    /* Asset download URL validator */
+    CHECK(albw_upd_asset_url_ok("https://github.com/spacestate1/albw-native/releases/download/v0.2.32/ALBW-windows-v0.2.32-experimental.zip"));
+    CHECK(!albw_upd_asset_url_ok("https://github.com/spacestate1/albw-native/releases/download/"));
+    CHECK(!albw_upd_asset_url_ok("https://github.com/spacestate1/albw-native/releases/tag/v0.2.32"));
+    CHECK(!albw_upd_asset_url_ok("http://github.com/spacestate1/albw-native/releases/download/v0.2.32/x.zip"));
+    CHECK(!albw_upd_asset_url_ok("https://evil.com/spacestate1/albw-native/releases/download/v0.2.32/x.zip"));
+    CHECK(!albw_upd_asset_url_ok("https://github.com/spacestate1/albw-native/releases/download/v0.2.32/../x.zip"));
+    CHECK(!albw_upd_asset_url_ok("https://github.com/spacestate1/albw-native/releases/download/v0.2.32/a b.zip"));
+
+    /* CDN redirect host allowlist */
+    CHECK(albw_upd_cdn_host_ok("github.com"));
+    CHECK(albw_upd_cdn_host_ok("objects.githubusercontent.com"));
+    CHECK(albw_upd_cdn_host_ok("release-assets.githubusercontent.com"));
+    CHECK(albw_upd_cdn_host_ok("github-releases.githubusercontent.com"));
+    CHECK(albw_upd_cdn_host_ok("Objects.GitHubUserContent.COM"));
+    CHECK(!albw_upd_cdn_host_ok("evil.com"));
+    CHECK(!albw_upd_cdn_host_ok("github.com.evil.com"));
+    CHECK(!albw_upd_cdn_host_ok("sub.objects.githubusercontent.com"));
+    CHECK(!albw_upd_cdn_host_ok("raw.githubusercontent.com"));
+    CHECK(!albw_upd_cdn_host_ok(""));
+    CHECK(!albw_upd_cdn_host_ok(NULL));
+
+    /* ZIP relative path validator */
+    CHECK(albw_upd_zip_relpath_ok("ALBW.exe"));
+    CHECK(albw_upd_zip_relpath_ok("mesa/opengl32.dll"));
+    CHECK(albw_upd_zip_relpath_ok("HOW TO PLAY.txt"));
+    CHECK(albw_upd_zip_relpath_ok("roms/PUT YOUR 3DS FILE HERE.txt"));
+    static const char *const bad_paths[] = {
+        "", "/", "/etc/passwd", "../evil", "a/../b", "a/./b", ".", "..",
+        "a\\b", "a\\..\\b", "C:foo", "C:/foo", "mesa/", "a//b",
+        "foo ", "foo.", "CON", "nul.txt", "COM1", "LPT9.bin",
+        "bad\x01name", "bad?name", "bad*name", "bad<name", "bad>name", "bad|name", "bad\"name",
+        "ALBW-D~1/save.bin", "ROMS~1/game.3ds", "foo~1.txt"
+    };
+    for (size_t i = 0; i < sizeof bad_paths / sizeof *bad_paths; i++)
+        CHECK(!albw_upd_zip_relpath_ok(bad_paths[i]));
+    CHECK(!albw_upd_zip_relpath_ok(NULL));
+
+    /* Protected user paths */
+    CHECK(albw_upd_is_protected_user_path("roms"));
+    CHECK(albw_upd_is_protected_user_path("roms/game.3ds"));
+    CHECK(albw_upd_is_protected_user_path("ROMS/PUT YOUR 3DS FILE HERE.txt"));
+    CHECK(albw_upd_is_protected_user_path("albw-data"));
+    CHECK(albw_upd_is_protected_user_path("albw-data/save.bin"));
+    CHECK(albw_upd_is_protected_user_path("ALBW-DATA/config/layout.cfg"));
+    CHECK(albw_upd_is_protected_user_path("albw.log"));
+    CHECK(albw_upd_is_protected_user_path("sub/ALBW.LOG"));
+    CHECK(albw_upd_is_protected_user_path("mygame.3ds"));
+    CHECK(albw_upd_is_protected_user_path("MYGAME.3DS"));
+    CHECK(albw_upd_is_protected_user_path("dump.cci"));
+    CHECK(albw_upd_is_protected_user_path("custom.state"));
+    CHECK(albw_upd_is_protected_user_path("layout.cfg"));
+    CHECK(!albw_upd_is_protected_user_path("ALBW.exe"));
+    CHECK(!albw_upd_is_protected_user_path("albw"));
+    CHECK(!albw_upd_is_protected_user_path("albw.ssmap"));
+    CHECK(!albw_upd_is_protected_user_path("SDL3.dll"));
+    CHECK(!albw_upd_is_protected_user_path("VERSION"));
+    CHECK(!albw_upd_is_protected_user_path("mesa/opengl32.dll"));
+    CHECK(!albw_upd_is_protected_user_path("HOW TO PLAY.txt"));
+    CHECK(!albw_upd_is_protected_user_path("roms_extra/readme.txt"));
+
+    /* Realistic v0.2.32 GitHub releases/latest JSON with assets[] */
+    const char *v32_json =
+        "{\n"
+        "  \"tag_name\": \"v0.2.32\",\n"
+        "  \"html_url\": \"https://github.com/spacestate1/albw-native/releases/tag/v0.2.32\",\n"
+        "  \"draft\": false,\n"
+        "  \"prerelease\": false,\n"
+        "  \"assets\": [\n"
+        "    {\n"
+        "      \"name\": \"ALBW-x86_64.AppImage\",\n"
+        "      \"size\": 22000000,\n"
+        "      \"digest\": \"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n"
+        "      \"browser_download_url\": \"https://github.com/spacestate1/albw-native/releases/download/v0.2.32/ALBW-x86_64.AppImage\"\n"
+        "    },\n"
+        "    {\n"
+        "      \"size\": 18452310,\n"
+        "      \"digest\": \"sha256:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\",\n"
+        "      \"browser_download_url\": \"https:\\/\\/github.com\\/spacestate1\\/albw-native\\/releases\\/download\\/v0.2.32\\/ALBW-windows-v0.2.32-experimental.zip\",\n"
+        "      \"name\": \"ALBW-windows-v0.2.32-experimental.zip\"\n"
+        "    }\n"
+        "  ]\n"
+        "}\n";
+    AlbwUpdRelease rel;
+    CHECK(albw_upd_parse_github_json(v32_json, strlen(v32_json), &rel) == 0);
+    CHECK_STR(rel.tag, "v0.2.32");
+    CHECK_STR(rel.release_url, "https://github.com/spacestate1/albw-native/releases/tag/v0.2.32");
+    CHECK(!rel.prerelease && !rel.draft);
+    CHECK_STR(rel.win_zip_url, "https://github.com/spacestate1/albw-native/releases/download/v0.2.32/ALBW-windows-v0.2.32-experimental.zip");
+    CHECK_STR(rel.win_zip_sha256, lower_sha);
+    CHECK(rel.win_zip_size == 18452310ull);
+
+    /* Cache apply + format + parse roundtrip for all 8 keys */
+    AlbwUpdCache c, r;
+    albw_upd_cache_clear(&c);
+    CHECK(albw_upd_apply_response(&c, 200, "W/\"v32\"", v32_json, strlen(v32_json), 1764900000LL, "0.2.31") == 1);
+    CHECK_STR(c.win_zip_url, rel.win_zip_url);
+    CHECK_STR(c.win_zip_sha256, lower_sha);
+    CHECK(c.win_zip_size == 18452310ull);
+    char text[ALBW_UPD_CACHE_MAX];
+    int len = albw_upd_cache_format(&c, text, sizeof text);
+    CHECK(len > 0 && albw_upd_cache_parse(text, (size_t)len, &r) == 8);
+    CHECK_STR(r.win_zip_url, c.win_zip_url);
+    CHECK_STR(r.win_zip_sha256, c.win_zip_sha256);
+    CHECK(r.win_zip_size == c.win_zip_size);
+
+    /* Stale win_zip_* cleared when a newer release has no Windows zip asset */
+    const char *no_win = "{\"tag_name\":\"v0.2.33\",\"draft\":false,\"prerelease\":false,\"assets\":[]}";
+    CHECK(albw_upd_apply_response(&c, 200, "W/\"v33\"", no_win, strlen(no_win), 1765000000LL, "0.2.31") == 1);
+    CHECK_STR(c.latest_ver, "v0.2.33");
+    CHECK(!c.win_zip_url[0] && !c.win_zip_sha256[0] && c.win_zip_size == 0);
+
+    /* Malformed asset fields rejected cleanly */
+    const char *bad_asset =
+        "{\"tag_name\":\"v0.2.34\",\"assets\":[{\"name\":\"ALBW-windows-v0.2.34.zip\","
+        "\"browser_download_url\":\"https://evil.com/x.zip\",\"digest\":\"sha256:short\",\"size\":999999999999}]}";
+    CHECK(albw_upd_parse_github_json(bad_asset, strlen(bad_asset), &rel) == 0);
+    CHECK(!rel.win_zip_url[0] && !rel.win_zip_sha256[0] && rel.win_zip_size == 0);
+
+    /* F10: tag-bound asset name & download URL checks (reject -symbols.zip, mismatched tag, wrong case;
+     * accept exact ALBW-windows-<tag>.zip / -experimental.zip even when assets precedes tag_name) */
+    CHECK(albw_upd_win_asset_name_ok("ALBW-windows-v0.2.32-experimental.zip", "v0.2.32"));
+    CHECK(albw_upd_win_asset_name_ok("ALBW-windows-v0.2.32.zip", "v0.2.32"));
+    CHECK(!albw_upd_win_asset_name_ok("ALBW-windows-v0.2.32-symbols.zip", "v0.2.32"));
+    CHECK(!albw_upd_win_asset_name_ok("ALBW-windows-v0.2.31-experimental.zip", "v0.2.32"));
+    CHECK(!albw_upd_win_asset_name_ok("ALBW-windows-V0.2.32.zip", "v0.2.32"));
+    CHECK(albw_upd_asset_url_for_tag_ok(
+        "https://github.com/spacestate1/albw-native/releases/download/v0.2.32/ALBW-windows-v0.2.32.zip", "v0.2.32"));
+    CHECK(!albw_upd_asset_url_for_tag_ok(
+        "https://github.com/spacestate1/albw-native/releases/download/v0.2.31/ALBW-windows-v0.2.32.zip", "v0.2.32"));
+    CHECK(!albw_upd_asset_url_for_tag_ok(
+        "https://github.com/spacestate1/albw-native/releases/download/V0.2.32/ALBW-windows-v0.2.32.zip", "v0.2.32"));
+    CHECK(!albw_upd_asset_url_for_tag_ok(
+        "https://github.com/spacestate1/albw-native/releases/download/v0.2.32-extra/ALBW-windows-v0.2.32.zip", "v0.2.32"));
+
+    const char *symbols_only =
+        "{\"tag_name\":\"v0.2.35\",\"assets\":[{"
+        "\"name\":\"ALBW-windows-v0.2.35-symbols.zip\","
+        "\"size\":12345,"
+        "\"digest\":\"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+        "\"browser_download_url\":\"https://github.com/spacestate1/albw-native/releases/download/v0.2.35/ALBW-windows-v0.2.35-symbols.zip\""
+        "}]}";
+    CHECK(albw_upd_parse_github_json(symbols_only, strlen(symbols_only), &rel) == 0);
+    CHECK(!rel.win_zip_url[0] && !rel.win_zip_sha256[0] && rel.win_zip_size == 0);
+
+    const char *wrong_tag_url =
+        "{\"tag_name\":\"v0.2.35\",\"assets\":[{"
+        "\"name\":\"ALBW-windows-v0.2.35.zip\","
+        "\"size\":12345,"
+        "\"digest\":\"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+        "\"browser_download_url\":\"https://github.com/spacestate1/albw-native/releases/download/v0.2.34/ALBW-windows-v0.2.35.zip\""
+        "}]}";
+    CHECK(albw_upd_parse_github_json(wrong_tag_url, strlen(wrong_tag_url), &rel) == 0);
+    CHECK(!rel.win_zip_url[0]);
+
+    /* assets before tag_name in JSON still binds strictly to tag_name */
+    const char *assets_first =
+        "{\"assets\":[{"
+        "\"name\":\"ALBW-windows-v0.2.36.zip\","
+        "\"size\":54321,"
+        "\"digest\":\"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\","
+        "\"browser_download_url\":\"https://github.com/spacestate1/albw-native/releases/download/v0.2.36/ALBW-windows-v0.2.36.zip\""
+        "}],\"tag_name\":\"v0.2.36\"}";
+    CHECK(albw_upd_parse_github_json(assets_first, strlen(assets_first), &rel) == 0);
+    CHECK_STR(rel.win_zip_url, "https://github.com/spacestate1/albw-native/releases/download/v0.2.36/ALBW-windows-v0.2.36.zip");
+    CHECK(rel.win_zip_size == 54321ull);
+
+    /* update_ui_can_install() and update_ui_startup_status() (F13d: cleared on init) */
+    char s[160];
+    unsetenv(ALBW_UPD_CAN_INSTALL_ENV);
+    unsetenv(ALBW_UPD_STATUS_ENV);
+    write_file("update.cache", text);
+    update_ui_init(g_dir, "0.2.31");
+    update_ui_set_enabled(1);
+    update_ui_poll();
+    CHECK(update_ui_available(NULL, 0) == 1);
+    CHECK(update_ui_can_install() == 0);   /* off without ALBW_CAN_SELF_UPDATE=1 */
+    update_ui_status_text(s, sizeof s);
+    CHECK_STR(s, "Update available: v0.2.32 (Enter: open)");
+
+    setenv(ALBW_UPD_CAN_INSTALL_ENV, "1", 1);
+    CHECK(update_ui_can_install() == 1);
+    update_ui_status_text(s, sizeof s);
+    CHECK_STR(s, "Open releases page (v0.2.32)");
+
+    update_ui_set_enabled(0);
+    CHECK(update_ui_can_install() == 0);
+    update_ui_set_enabled(1);
+    CHECK(update_ui_can_install() == 1);
+
+    /* F13d: ALBW_UPDATE_STATUS captured into g_upd.status and cleared from env in update_ui_init() */
+    setenv(ALBW_UPD_STATUS_ENV, "Updated to v0.2.32 (backup in backup-0.2.31/)", 1);
+    update_ui_init(g_dir, "0.2.32");
+    CHECK_STR(update_ui_startup_status(), "Updated to v0.2.32 (backup in backup-0.2.31/)");
+    {
+        const char *after = getenv(ALBW_UPD_STATUS_ENV);
+        CHECK(!after || !after[0]);
+    }
+    /* A subsequent init (simulating Reset game) does not repeat stale status */
+    update_ui_init(g_dir, "0.2.32");
+    CHECK_STR(update_ui_startup_status(), "");
+
+    setenv(ALBW_UPD_STATUS_ENV, "Line1\nLine2", 1);
+    update_ui_init(g_dir, "0.2.32");
+    CHECK_STR(update_ui_startup_status(), "Line1");
+    unsetenv(ALBW_UPD_STATUS_ENV);
+    update_ui_init(g_dir, "0.2.32");
+    CHECK_STR(update_ui_startup_status(), "");
+    unsetenv(ALBW_UPD_CAN_INSTALL_ENV);
+
+    /* F2: update_ui_confirm_boot() writes token once and clears both env vars */
+    {
+        char boot_path[512], rbuf[128];
+        snprintf(boot_path, sizeof boot_path, "%s/boot-ok", g_dir);
+        unlink(boot_path);
+        setenv(ALBW_UPD_BOOT_TOKEN_ENV, "0123456789abcdef", 1);
+        setenv(ALBW_UPD_BOOT_MARKER_ENV, boot_path, 1);
+        update_ui_init(g_dir, "0.2.32");
+        update_ui_confirm_boot();
+        FILE *bf = fopen(boot_path, "rb");
+        CHECK(bf != NULL);
+        if (bf) {
+            size_t bn = fread(rbuf, 1, sizeof rbuf - 1, bf);
+            fclose(bf);
+            rbuf[bn] = 0;
+            CHECK_STR(rbuf, "0123456789abcdef\n");
+        }
+        const char *bt = getenv(ALBW_UPD_BOOT_TOKEN_ENV), *bm = getenv(ALBW_UPD_BOOT_MARKER_ENV);
+        CHECK((!bt || !bt[0]) && (!bm || !bm[0]));
+        /* Calling confirm_boot again after removing marker does NOT recreate it (runs once per process) */
+        unlink(boot_path);
+        setenv(ALBW_UPD_BOOT_TOKEN_ENV, "fedcba9876543210", 1);
+        setenv(ALBW_UPD_BOOT_MARKER_ENV, boot_path, 1);
+        update_ui_confirm_boot();
+        CHECK(fopen(boot_path, "rb") == NULL);
+        unsetenv(ALBW_UPD_BOOT_TOKEN_ENV);
+        unsetenv(ALBW_UPD_BOOT_MARKER_ENV);
+    }
+
+    /* F4: update_ui_write_install_request() writes one-shot token and clears env vars */
+    {
+        char req_path[512], rbuf[128];
+        snprintf(req_path, sizeof req_path, "%s/update.req", g_dir);
+        unlink(req_path);
+        unsetenv(ALBW_UPD_REQ_TOKEN_ENV);
+        unsetenv(ALBW_UPD_REQ_FILE_ENV);
+        CHECK(update_ui_write_install_request() == -1);
+
+        setenv(ALBW_UPD_REQ_TOKEN_ENV, "deadbeefcafebabe", 1);
+        setenv(ALBW_UPD_REQ_FILE_ENV, req_path, 1);
+        CHECK(update_ui_write_install_request() == 0);
+        FILE *rf = fopen(req_path, "rb");
+        CHECK(rf != NULL);
+        if (rf) {
+            size_t rn = fread(rbuf, 1, sizeof rbuf - 1, rf);
+            fclose(rf);
+            rbuf[rn] = 0;
+            CHECK_STR(rbuf, "deadbeefcafebabe\n");
+        }
+        const char *rt = getenv(ALBW_UPD_REQ_TOKEN_ENV), *rp = getenv(ALBW_UPD_REQ_FILE_ENV);
+        CHECK((!rt || !rt[0]) && (!rp || !rp[0]));
+        /* Second call fails because env vars were cleared */
+        CHECK(update_ui_write_install_request() == -1);
+    }
+}
+
 int main(void) {
     snprintf(g_dir, sizeof g_dir, "/tmp/albw_upd_test_XXXXXX");
     if (!mkdtemp(g_dir)) { perror("mkdtemp"); return 2; }
@@ -483,6 +762,7 @@ int main(void) {
     test_cfg_enabled();
     test_layout_roundtrip();
     test_ui();
+    test_phase2_validators_and_json();
     char cmd[300];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", g_dir);
     if (system(cmd)) fprintf(stderr, "cleanup of %s failed\n", g_dir);

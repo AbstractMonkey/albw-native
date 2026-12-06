@@ -1,9 +1,11 @@
-/* Background update check of ALBW.exe (GitHub issue 38, phase 1). #included by windows/loader.c.
+/* Background update check of ALBW.exe (GitHub issue 38, phase 1 & 2). #included by windows/loader.c.
  *
  * Once per day (ALBW_UPD_COOLDOWN, or at once when the running version changed) a low-priority thread
- * asks GitHub for the latest release and writes what it learns to <config dir>/update.cache; the game
+ * asks GitHub for the latest release and writes what it learns (tag, release URL, ETag, and Windows
+ * zip asset URL / SHA-256 digest / byte size) to <config dir>/update.cache; the game
  * (native/platform/update_ui.c) reads that file and shows "Update available" at the title and in
- * Esc > About. The game program itself has no network code.
+ * Esc > About (and opt-in "Download and install" when ALBW_CAN_SELF_UPDATE=1). The game program
+ * itself has no network code.
  *
  *   - WinHTTP is loaded at run time from the system folder (LoadLibrary + GetProcAddress): ALBW.exe
  *     keeps no import of it, and a system without it simply never checks.

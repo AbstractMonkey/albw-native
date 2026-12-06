@@ -83,7 +83,7 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
@@ -100,8 +100,8 @@ static const int menu_video_items[] = {
 static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
 static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
                                               "The log holds no ROM data or personal files", NULL};
-static const int menu_about_items[] = {MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_UPD_STATUS, MI_UPD_CHECK};
-static const char *const menu_about_notes[] = {"Unofficial native port of A Link Between Worlds", "Needs your own ROM; none is included", NULL};
+static int menu_about_items[6] = {MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_UPD_STATUS, MI_UPD_CHECK, 0};
+static const char *menu_about_notes[4] = {"Unofficial native port of A Link Between Worlds", "Needs your own ROM; none is included", NULL, NULL};
 static const int menu_debug_items[] = {MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO,
                                        MI_DBG_LOG, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED};
 static const char *const menu_debug_notes[] = {"Warp and spawn are test tools: save first (F6)",
@@ -125,12 +125,13 @@ static const char *spawn_choice(int *k, int *n) {
     return dbg_enemy_here(i, NULL);
 }
 #define MENU_N(a) ((int)(sizeof(a) / sizeof(a)[0]))
-static const MenuDef menu_defs[] = {
+#define MENU_ABOUT_IDX 4
+static MenuDef menu_defs[] = {
     {"File", menu_file_items, MENU_N(menu_file_items), NULL},
     {"Video", menu_video_items, MENU_N(menu_video_items), NULL},
     {"Controls", menu_controls_items, MENU_N(menu_controls_items), menu_controls_notes},
     {"Help", menu_help_items, MENU_N(menu_help_items), menu_help_notes},
-    {"About", menu_about_items, MENU_N(menu_about_items), menu_about_notes},
+    {"About", menu_about_items, 5, menu_about_notes},
     {"Debug", menu_debug_items, MENU_N(menu_debug_items), menu_debug_notes},
 };
 #define MENU_COUNT MENU_N(menu_defs)
@@ -209,14 +210,101 @@ static SDL_Window *menu_window(void) {
     return win;
 }
 
+static uint64_t g_upd_install_armed_ns;
+
+/* keep About tab items (optional Download and install row) and ALBW_UPDATE_STATUS note in sync.
+ * Preserves the selected MI_* item ID across row insertion/removal (clamp only if removed).
+ * noinline: menu_run / menu_activate / menu_label are inlined into plat_end_frame */
+static __attribute__((noinline)) void menu_about_sync(void) {
+    int sel_id = -1;
+    if (g_menu_cur == MENU_ABOUT_IDX && g_menu_sel >= 0 && g_menu_sel < menu_defs[MENU_ABOUT_IDX].n)
+        sel_id = menu_about_items[g_menu_sel];
+    if (update_ui_can_install()) {
+        menu_about_items[0] = MI_ABOUT_VER;
+        menu_about_items[1] = MI_ABOUT_BUILD;
+        menu_about_items[2] = MI_ABOUT_SITE;
+        menu_about_items[3] = MI_UPD_INSTALL;
+        menu_about_items[4] = MI_UPD_STATUS;
+        menu_about_items[5] = MI_UPD_CHECK;
+        menu_defs[MENU_ABOUT_IDX].n = 6;
+    } else {
+        menu_about_items[0] = MI_ABOUT_VER;
+        menu_about_items[1] = MI_ABOUT_BUILD;
+        menu_about_items[2] = MI_ABOUT_SITE;
+        menu_about_items[3] = MI_UPD_STATUS;
+        menu_about_items[4] = MI_UPD_CHECK;
+        menu_defs[MENU_ABOUT_IDX].n = 5;
+        g_upd_install_armed_ns = 0;
+    }
+    if (g_menu_cur == MENU_ABOUT_IDX) {
+        int found = -1;
+        if (sel_id >= 0) {
+            for (int k = 0; k < menu_defs[MENU_ABOUT_IDX].n; k++) {
+                if (menu_about_items[k] == sel_id) { found = k; break; }
+            }
+        }
+        if (found >= 0) g_menu_sel = found;
+        else if (g_menu_sel >= menu_defs[MENU_ABOUT_IDX].n) g_menu_sel = menu_defs[MENU_ABOUT_IDX].n - 1;
+        else if (g_menu_sel < 0) g_menu_sel = 0;
+    }
+    const char *st = update_ui_startup_status();
+    menu_about_notes[2] = (st && st[0]) ? st : NULL;
+}
+
+static __attribute__((noinline)) int menu_upd_install_armed(void) {
+    return g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull;
+}
+
+static __attribute__((noinline)) void menu_upd_install_label(char *buf, size_t n) {
+    char v[ALBW_UPD_VER_MAX + 2];
+    if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "update");
+    if (menu_upd_install_armed())
+        snprintf(buf, n, "Install %s: unsaved progress lost - press again", v);
+    else
+        snprintf(buf, n, "Download and install %s", v);
+}
+
+static __attribute__((noinline)) void menu_upd_install_exit(void) {
+    if (update_ui_write_install_request() != 0) {
+        fprintf(stderr, "update: failed to write one-shot install request token\n");
+        snprintf(g_menu_note, sizeof g_menu_note, "Cannot initiate update handoff (token write failed)");
+        return;
+    }
+    fprintf(stderr, "update: handoff to Windows launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
+    fflush(NULL);
+    plat_shutdown();
+    fflush(NULL);
+    _exit(ALBW_UPD_EXIT_INSTALL);
+}
+
 /* the update notifier follows layout.cfg update_check and re-reads update.cache (at most every
  * UPDATE_UI_POLL_SECONDS: a stat), so what a launcher finds after the start shows without a restart */
-static void menu_update_sync(void) {
+static __attribute__((noinline)) void menu_update_sync(void) {
     update_ui_set_enabled(g_layout_cfg.update_check);
     if (update_ui_poll()) {
         char v[ALBW_UPD_VER_MAX + 2];
         if (update_ui_available(v, sizeof v)) fprintf(stderr, "update: %s is available (Esc > About)\n", v);
     }
+    menu_about_sync();
+}
+
+static __attribute__((noinline)) void menu_upd_install_press(void) {
+    menu_update_sync();
+    if (!update_ui_can_install()) {
+        g_upd_install_armed_ns = 0;
+        snprintf(g_menu_note, sizeof g_menu_note, "In-app update is not available for this release");
+        return;
+    }
+    if (!menu_upd_install_armed()) {
+        g_upd_install_armed_ns = plat_ticks_ns();
+        const char *cur = getenv("ALBW_VERSION");
+        snprintf(g_menu_note, sizeof g_menu_note,
+                 "Unsaved progress will be lost! Old files -> backup-%s/; states convert (ss_convert). Press again",
+                 cur && *cur ? cur : "prev");
+        return;
+    }
+    g_upd_install_armed_ns = 0;
+    menu_upd_install_exit();
 }
 
 static int menu_fullscreen(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
@@ -294,6 +382,10 @@ static const char *menu_help(int i) {
     case MI_ABOUT_VER: return "The version of the port you are running.";
     case MI_ABOUT_BUILD: return "When this copy of the port was built.";
     case MI_ABOUT_SITE: return "Open the project's GitHub page.";
+    case MI_UPD_INSTALL:
+        return menu_upd_install_armed()
+                   ? "Unsaved progress will be lost! Old files -> backup-<ver>/; states convert (ss_convert). Press Enter again."
+                   : "Download, verify SHA-256 & install. Unsaved progress lost; old files -> backup-<ver>/; states convert (ss_convert).";
     case MI_UPD_STATUS: return "Shows if a newer release is available. Enter opens the releases page.";
     case MI_UPD_CHECK: return "Check once a day at start-up for a newer release (off: never checks).";
     case MI_WARP_COURSE: return "Test tool: the area to warp to.";
@@ -405,7 +497,8 @@ static void menu_label(int i, char *buf, size_t n) {
     case MI_ABOUT_VER: { const char *v = getenv("ALBW_VERSION"); snprintf(buf, n, "Version: %s", v && *v ? v : "(unknown)"); break; }
     case MI_ABOUT_BUILD: snprintf(buf, n, "Built: %s %s", __DATE__, __TIME__); break;
     case MI_ABOUT_SITE: snprintf(buf, n, "github.com/spacestate1/albw-native"); break;
-    case MI_UPD_STATUS: menu_update_sync(); update_ui_status_text(buf, n); break;
+    case MI_UPD_INSTALL: menu_upd_install_label(buf, n); break;
+    case MI_UPD_STATUS: update_ui_status_text(buf, n); break;
     case MI_UPD_CHECK:
         snprintf(buf, n, "Check for updates  < %s >", !g_layout_cfg.update_check ? "Off"
                  : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Off (ALBW_NO_UPDATE_CHECK)" : "On (daily, at start)");
@@ -811,6 +904,7 @@ static void menu_activate(int i, int dir) {
     case MI_SET_LOAD: set_load(); break;
     case MI_LOG_PATH: case MI_ABOUT_VER: case MI_ABOUT_BUILD: break;
     case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
+    case MI_UPD_INSTALL: menu_upd_install_press(); break;
     case MI_UPD_STATUS:   /* the release page (validated: only github.com/spacestate1/albw-native/...) */
         menu_update_sync();
         if (update_ui_open_releases() == 0) snprintf(g_menu_note, sizeof g_menu_note, "Opened the releases page");
@@ -819,6 +913,7 @@ static void menu_activate(int i, int dir) {
     case MI_UPD_CHECK:
         g_layout_cfg.update_check ^= 1;
         update_ui_set_enabled(g_layout_cfg.update_check);
+        menu_about_sync();
         if (layout_save(&g_layout_cfg, NULL))
             snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the update setting");
         else if (g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")))
@@ -889,12 +984,14 @@ static void menu_activate(int i, int dir) {
 static void menu_move(int d) {
     int n = menu_defs[g_menu_cur].n;
     g_menu_sel = (g_menu_sel + d + n) % n;
+    g_upd_install_armed_ns = 0;
 }
 static void menu_switch(int d) {
     g_menu_cur = (g_menu_cur + d + MENU_COUNT) % MENU_COUNT;
     g_menu_sel = 0;
     g_menu_scroll = 0;
     g_menu_note[0] = 0;
+    g_upd_install_armed_ns = 0;
 }
 static void menu_do(int dir) { menu_activate(menu_defs[g_menu_cur].items[g_menu_sel], dir); }
 /* the selected row when it is a slider, else 0 */
@@ -1261,7 +1358,9 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
  * next to title_composite; noinline like that one, so the composite's stack frame stays small. */
 static __attribute__((noinline, unused)) void menu_update_banner(GLuint fbo, const Layout *l) {
     char txt[96];
-    if (fbo != 0 || g_menu_open || !l->visible[SCREEN_TOP]) return;
+    if (fbo != 0) return;
+    update_ui_confirm_boot();
+    if (g_menu_open || !l->visible[SCREEN_TOP]) return;
     menu_update_sync();
     if (!update_ui_banner_text(txt, sizeof txt) || !at_title()) return;
     menu_gl_init();
@@ -1297,10 +1396,13 @@ static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, floa
 static void menu_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
+    g_upd_install_armed_ns = 0;
+    menu_update_sync();
     while (g_menu_open) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) menu_event(&e);
         if (!g_menu_open) break;
+        menu_update_sync();
         if (!g_separate) {
             plat_layout_update();
             SDL_GL_MakeCurrent(win, ctx);

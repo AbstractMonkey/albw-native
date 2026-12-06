@@ -43,7 +43,17 @@ extern "C" {
 #define ALBW_UPD_API_PATH "/repos/spacestate1/albw-native/releases/latest"
 #define ALBW_UPD_REPO_URL "https://github.com/spacestate1/albw-native/"
 #define ALBW_UPD_RELEASES_PREFIX "https://github.com/spacestate1/albw-native/releases/"
+#define ALBW_UPD_DOWNLOAD_PREFIX "https://github.com/spacestate1/albw-native/releases/download/"
 #define ALBW_UPD_RELEASES_LATEST "https://github.com/spacestate1/albw-native/releases/latest"
+#define ALBW_UPD_EXIT_INSTALL 42
+#define ALBW_UPD_CAN_INSTALL_ENV "ALBW_CAN_SELF_UPDATE"
+#define ALBW_UPD_STATUS_ENV "ALBW_UPDATE_STATUS"
+#define ALBW_UPD_BOOT_TOKEN_ENV "ALBW_UPD_BOOT_TOKEN"
+#define ALBW_UPD_BOOT_MARKER_ENV "ALBW_UPD_BOOT_MARKER"
+#define ALBW_UPD_REQ_TOKEN_ENV "ALBW_UPD_REQ_TOKEN"
+#define ALBW_UPD_REQ_FILE_ENV "ALBW_UPD_REQ_FILE"
+#define ALBW_UPD_ZIP_MAX_BYTES (256u * 1024u * 1024u)
+#define ALBW_UPD_SHA256_LEN 64
 
 typedef struct {
     long long last_check_epoch;               /* 0 = never */
@@ -51,7 +61,20 @@ typedef struct {
     char latest_ver[ALBW_UPD_VER_MAX];
     char release_url[ALBW_UPD_URL_MAX];
     char checked_ver[ALBW_UPD_VER_MAX];
+    char win_zip_url[ALBW_UPD_URL_MAX];
+    char win_zip_sha256[ALBW_UPD_SHA256_LEN + 1]; /* 64 lowercase hex digits + NUL */
+    unsigned long long win_zip_size;          /* bytes; valid when > 0 && <= ALBW_UPD_ZIP_MAX_BYTES */
 } AlbwUpdCache;
+
+typedef struct {
+    char tag[ALBW_UPD_VER_MAX];
+    char release_url[ALBW_UPD_URL_MAX];
+    int prerelease;
+    int draft;
+    char win_zip_url[ALBW_UPD_URL_MAX];
+    char win_zip_sha256[ALBW_UPD_SHA256_LEN + 1];
+    unsigned long long win_zip_size;
+} AlbwUpdRelease;
 
 /* A parsed version: v?N[.N[.N[.N]]][-prerelease][+build], numbers up to 9 digits. */
 typedef struct {
@@ -190,7 +213,154 @@ static inline int albw_upd_url_ok(const char *url, const char *prefix) {
     }
     return 1;
 }
+static inline char albw_upd_ascii_lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+static inline int albw_upd_strieq(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b)
+        if (albw_upd_ascii_lower(*a++) != albw_upd_ascii_lower(*b++)) return 0;
+    return *a == *b;
+}
+static inline int albw_upd_ends(const char *s, const char *suffix) {
+    if (!s || !suffix) return 0;
+    size_t ls = albw_upd_strlen(s), lf = albw_upd_strlen(suffix);
+    if (ls < lf) return 0;
+    return albw_upd_streq(s + ls - lf, suffix);
+}
+static inline int albw_upd_ends_ci(const char *s, const char *suffix) {
+    if (!s || !suffix) return 0;
+    size_t ls = albw_upd_strlen(s), lf = albw_upd_strlen(suffix);
+    if (ls < lf) return 0;
+    return albw_upd_strieq(s + ls - lf, suffix);
+}
 static inline int albw_upd_release_url_ok(const char *url) { return albw_upd_url_ok(url, ALBW_UPD_RELEASES_PREFIX); }
+
+/* 1 when s is exactly 64 hex digits; when out != NULL (at least 65 bytes), writes lowercase hex + NUL */
+static inline int albw_upd_sha256_ok(const char *s, char *out) {
+    if (!s) return 0;
+    char tmp[ALBW_UPD_SHA256_LEN + 1];
+    for (int i = 0; i < ALBW_UPD_SHA256_LEN; i++) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') tmp[i] = c;
+        else if (c >= 'a' && c <= 'f') tmp[i] = c;
+        else if (c >= 'A' && c <= 'F') tmp[i] = (char)(c - 'A' + 'a');
+        else return 0;
+    }
+    if (s[ALBW_UPD_SHA256_LEN] != 0) return 0;
+    tmp[ALBW_UPD_SHA256_LEN] = 0;
+    if (out) for (int i = 0; i <= ALBW_UPD_SHA256_LEN; i++) out[i] = tmp[i];
+    return 1;
+}
+
+/* strict release asset download URL: https://github.com/spacestate1/albw-native/releases/download/<...> */
+static inline int albw_upd_asset_url_ok(const char *url) {
+    if (!albw_upd_url_ok(url, ALBW_UPD_DOWNLOAD_PREFIX)) return 0;
+    return url[sizeof(ALBW_UPD_DOWNLOAD_PREFIX) - 1] != 0;
+}
+
+/* strict release asset URL bound to exact tag segment: .../releases/download/<tag>/<asset> */
+static inline int albw_upd_asset_url_for_tag_ok(const char *url, const char *tag) {
+    if (!tag || !tag[0] || !albw_upd_asset_url_ok(url)) return 0;
+    const char *r = url + sizeof(ALBW_UPD_DOWNLOAD_PREFIX) - 1;
+    if (!albw_upd_starts(r, tag)) return 0;
+    r += albw_upd_strlen(tag);
+    return *r == '/' && r[1] != 0;
+}
+
+/* exact Windows release asset filename for <tag>: ALBW-windows-<tag>-experimental.zip or ALBW-windows-<tag>.zip */
+static inline int albw_upd_win_asset_name_ok(const char *aname, const char *tag) {
+    if (!aname || !tag || !tag[0]) return 0;
+    static const char pfx[] = "ALBW-windows-";
+    if (!albw_upd_starts(aname, pfx)) return 0;
+    const char *r = aname + sizeof(pfx) - 1;
+    if (!albw_upd_starts(r, tag)) return 0;
+    r += albw_upd_strlen(tag);
+    return albw_upd_streq(r, "-experimental.zip") || albw_upd_streq(r, ".zip");
+}
+
+/* strict allowlist for manual HTTPS redirect hops during Windows release zip download */
+static inline int albw_upd_cdn_host_ok(const char *host) {
+    if (!host || !*host) return 0;
+    return albw_upd_strieq(host, "github.com") ||
+           albw_upd_strieq(host, "objects.githubusercontent.com") ||
+           albw_upd_strieq(host, "release-assets.githubusercontent.com") ||
+           albw_upd_strieq(host, "github-releases.githubusercontent.com");
+}
+
+/* Windows reserved DOS device names (CON, PRN, AUX, NUL, COM1..COM9, LPT1..LPT9) */
+static inline int albw_upd_win_reserved_seg(const char *seg, size_t len) {
+    size_t base = 0;
+    while (base < len && seg[base] != '.') base++;
+    if (base == 3) {
+        char a = albw_upd_ascii_lower(seg[0]), b = albw_upd_ascii_lower(seg[1]), c = albw_upd_ascii_lower(seg[2]);
+        if ((a == 'c' && b == 'o' && c == 'n') || (a == 'p' && b == 'r' && c == 'n') ||
+            (a == 'a' && b == 'u' && c == 'x') || (a == 'n' && b == 'u' && c == 'l'))
+            return 1;
+    } else if (base == 4) {
+        char a = albw_upd_ascii_lower(seg[0]), b = albw_upd_ascii_lower(seg[1]),
+             c = albw_upd_ascii_lower(seg[2]), d = seg[3];
+        if (d >= '1' && d <= '9' &&
+            ((a == 'c' && b == 'o' && c == 'm') || (a == 'l' && b == 'p' && c == 't')))
+            return 1;
+    }
+    return 0;
+}
+
+/* strict normalized relative path inside a release ZIP (no leading/trailing '/', no '//', no '\\',
+ * no ':' drive letters, no '.' or '..' segments, no control/high-risk chars, no Windows device names) */
+static inline int albw_upd_zip_relpath_ok(const char *path) {
+    if (!path || !*path) return 0;
+    size_t len = albw_upd_strlen(path);
+    if (len == 0 || len >= 240) return 0;
+    if (path[0] == '/' || path[0] == '\\' || path[len - 1] == '/') return 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)path[i];
+        if (c < 0x20 || c > 0x7E) return 0;
+        if (c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '~') return 0;
+    }
+    size_t i = 0;
+    while (i < len) {
+        size_t s = i;
+        while (i < len && path[i] != '/') i++;
+        size_t sl = i - s;
+        if (sl == 0) return 0;                                         /* empty segment ('//') */
+        if (sl == 1 && path[s] == '.') return 0;                       /* '.' */
+        if (sl == 2 && path[s] == '.' && path[s + 1] == '.') return 0; /* '..' */
+        if (path[s + sl - 1] == ' ' || path[s + sl - 1] == '.') return 0; /* Win32 trailing dot/space hazard */
+        if (albw_upd_win_reserved_seg(path + s, sl)) return 0;
+        if (i < len) i++;   /* skip '/' */
+    }
+    return 1;
+}
+
+/* 1 when a relative path belongs to user data (roms/, albw-data/, albw.log, *.3ds, *.cci, *.state, *.cfg;
+ * ASCII case-insensitive) that the updater must NEVER overwrite, extract over, or move into backups */
+static inline int albw_upd_is_protected_user_path(const char *path) {
+    if (!path || !*path) return 0;
+    /* first path segment */
+    size_t f = 0;
+    while (path[f] && path[f] != '/' && path[f] != '\\') f++;
+    if (f > 0 && f < 32) {
+        char first[32];
+        for (size_t k = 0; k < f; k++) first[k] = path[k];
+        first[f] = 0;
+        if (albw_upd_strieq(first, "roms") || albw_upd_strieq(first, "albw-data") ||
+            albw_upd_strieq(first, "albw.log"))
+            return 1;
+    }
+    /* basename (after last '/' or '\\') */
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    if (*base) {
+        if (albw_upd_strieq(base, "albw.log")) return 1;
+        if (albw_upd_ends_ci(base, ".3ds") || albw_upd_ends_ci(base, ".cci") ||
+            albw_upd_ends_ci(base, ".state") || albw_upd_ends_ci(base, ".cfg"))
+            return 1;
+    }
+    return 0;
+}
 
 /* a release tag that may be stored and shown: a version string of [0-9A-Za-z.+-] */
 static inline int albw_upd_tag_ok(const char *tag) {
@@ -201,6 +371,8 @@ static inline int albw_upd_tag_ok(const char *tag) {
 static inline void albw_upd_cache_clear(AlbwUpdCache *c) {
     c->last_check_epoch = 0;
     c->etag[0] = c->latest_ver[0] = c->release_url[0] = c->checked_ver[0] = 0;
+    c->win_zip_url[0] = c->win_zip_sha256[0] = 0;
+    c->win_zip_size = 0;
 }
 
 /* one "key=value" line (no newline) into the cache; 1 = a known key with a valid value */
@@ -248,6 +420,26 @@ static inline int albw_upd_cache_line(AlbwUpdCache *c, const char *line, size_t 
         albw_upd_copy(c->checked_ver, sizeof c->checked_ver, val);
         return 1;
     }
+    if (albw_upd_streq(key, "win_zip_url")) {
+        if (!albw_upd_asset_url_ok(val)) return 0;
+        albw_upd_copy(c->win_zip_url, sizeof c->win_zip_url, val);
+        return 1;
+    }
+    if (albw_upd_streq(key, "win_zip_sha256")) {
+        if (!albw_upd_sha256_ok(val, c->win_zip_sha256)) return 0;
+        return 1;
+    }
+    if (albw_upd_streq(key, "win_zip_size")) {
+        unsigned long long sz = 0;
+        if (!m || m > 12) return 0;
+        for (size_t j = 0; j < m; j++) {
+            if (!albw_upd_is_digit(val[j])) return 0;
+            sz = sz * 10 + (unsigned long long)(val[j] - '0');
+        }
+        if (sz == 0 || sz > ALBW_UPD_ZIP_MAX_BYTES) return 0;
+        c->win_zip_size = sz;
+        return 1;
+    }
     return 0;
 }
 
@@ -270,8 +462,9 @@ static inline int albw_upd_cache_parse(const char *buf, size_t n, AlbwUpdCache *
 
 /* the cache as file text into out; returns its length, or -1 if out is too small */
 static inline int albw_upd_cache_format(const AlbwUpdCache *c, char *out, size_t n) {
-    static const char *const keys[5] = {"last_check_epoch", "etag", "latest_ver", "release_url", "checked_ver"};
-    char num[24];
+    static const char *const keys[8] = {"last_check_epoch", "etag", "latest_ver", "release_url", "checked_ver",
+                                        "win_zip_url", "win_zip_sha256", "win_zip_size"};
+    char num[24], zsz[24];
     {
         long long t = c->last_check_epoch < 0 ? 0 : c->last_check_epoch;
         char rev[24];
@@ -280,11 +473,21 @@ static inline int albw_upd_cache_format(const AlbwUpdCache *c, char *out, size_t
         for (int j = 0; j < k; j++) num[j] = rev[k - 1 - j];
         num[k] = 0;
     }
-    const char *vals[5] = {num, c->etag, c->latest_ver, c->release_url, c->checked_ver};
+    zsz[0] = 0;
+    if (c->win_zip_size > 0 && c->win_zip_size <= ALBW_UPD_ZIP_MAX_BYTES) {
+        unsigned long long s = c->win_zip_size;
+        char rev[24];
+        int k = 0;
+        do { rev[k++] = (char)('0' + s % 10); s /= 10; } while (s && k < 20);
+        for (int j = 0; j < k; j++) zsz[j] = rev[k - 1 - j];
+        zsz[k] = 0;
+    }
+    const char *vals[8] = {num, c->etag, c->latest_ver, c->release_url, c->checked_ver,
+                           c->win_zip_url, c->win_zip_sha256, zsz};
     static const char head[] = "# albw-native update check (written by the launcher, read by the game)\n";
     size_t o = 0;
     for (const char *p = head; *p; p++) { if (o + 1 >= n) return -1; out[o++] = *p; }
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 8; i++) {
         if (i > 0 && !vals[i][0]) continue;   /* empty fields are left out */
         if (!albw_upd_printable(vals[i], ALBW_UPD_LINE_MAX)) continue;
         for (const char *p = keys[i]; *p; p++) { if (o + 1 >= n) return -1; out[o++] = *p; }
@@ -406,20 +609,115 @@ static inline const char *albw_upd_json_skip(const char *p, const char *e) {
     while (p < e && (albw_upd_is_alnum(*p) || *p == '+' || *p == '-' || *p == '.')) p++;
     return p > s ? p : NULL;
 }
-/* 0 and the fields when body is one JSON object with a usable tag_name; -1 otherwise. url gets
- * html_url only when it passes albw_upd_release_url_ok, else "" */
-static inline int albw_upd_json_release(const char *body, size_t n, char *tag, size_t tn, char *url, size_t un,
-                                        int *prerelease, int *draft) {
+/* inspect the top-level "assets" array in GitHub releases/latest JSON for the Windows zip asset
+ * strictly bound to tag_name (name ALBW-windows-<tag>-experimental.zip or ALBW-windows-<tag>.zip,
+ * browser_download_url under /releases/download/<tag>/); returns position after ']' or NULL */
+static inline const char *albw_upd_json_assets(const char *p, const char *e, const char *tag, AlbwUpdRelease *out) {
+    if (p >= e || *p != '[') return NULL;
+    p = albw_upd_json_ws(p + 1, e);
+    if (p < e && *p == ']') return p + 1;
+    int have_match = 0;
+    while (p < e) {
+        if (*p == '{') {
+            char aname[160], aurl[ALBW_UPD_URL_MAX], asha[ALBW_UPD_SHA256_LEN + 1];
+            unsigned long long asize = 0;
+            int name_ok = 0, url_ok = 0, sha_ok = 0, size_ok = 0;
+            aname[0] = aurl[0] = asha[0] = 0;
+            p = albw_upd_json_ws(p + 1, e);
+            if (p < e && *p == '}') {
+                p++;
+            } else {
+                while (p < e) {
+                    char key[32];
+                    int kclean = 0;
+                    p = albw_upd_json_str(p, e, key, sizeof key, &kclean);
+                    if (!p) return NULL;
+                    if (!kclean) key[0] = 0;
+                    p = albw_upd_json_ws(p, e);
+                    if (p >= e || *p != ':') return NULL;
+                    p = albw_upd_json_ws(p + 1, e);
+                    if (albw_upd_streq(key, "name") && p < e && *p == '"') {
+                        int clean = 0;
+                        p = albw_upd_json_str(p, e, aname, sizeof aname, &clean);
+                        if (!p) return NULL;
+                        name_ok = clean;
+                    } else if (albw_upd_streq(key, "browser_download_url") && p < e && *p == '"') {
+                        int clean = 0;
+                        p = albw_upd_json_str(p, e, aurl, sizeof aurl, &clean);
+                        if (!p) return NULL;
+                        url_ok = clean && albw_upd_asset_url_for_tag_ok(aurl, tag);
+                    } else if (albw_upd_streq(key, "digest") && p < e && *p == '"') {
+                        char dig[96];
+                        int clean = 0;
+                        p = albw_upd_json_str(p, e, dig, sizeof dig, &clean);
+                        if (!p) return NULL;
+                        sha_ok = clean && albw_upd_starts(dig, "sha256:") && albw_upd_sha256_ok(dig + 7, asha);
+                    } else if (albw_upd_streq(key, "size") && p < e && albw_upd_is_digit(*p)) {
+                        const char *s = p;
+                        p = albw_upd_json_skip(p, e);
+                        if (!p) return NULL;
+                        size_t slen = (size_t)(p - s);
+                        if (slen > 0 && slen <= 12) {
+                            unsigned long long v = 0;
+                            int all_d = 1;
+                            for (size_t k = 0; k < slen; k++) {
+                                if (!albw_upd_is_digit(s[k])) { all_d = 0; break; }
+                                v = v * 10 + (unsigned long long)(s[k] - '0');
+                            }
+                            if (all_d && v > 0 && v <= ALBW_UPD_ZIP_MAX_BYTES) { asize = v; size_ok = 1; }
+                        }
+                    } else {
+                        p = albw_upd_json_skip(p, e);
+                        if (!p) return NULL;
+                    }
+                    p = albw_upd_json_ws(p, e);
+                    if (p >= e) return NULL;
+                    if (*p == '}') { p++; break; }
+                    if (*p != ',') return NULL;
+                    p = albw_upd_json_ws(p + 1, e);
+                    if (p >= e || *p == '}') return NULL;   /* trailing comma */
+                }
+            }
+            if (name_ok && albw_upd_win_asset_name_ok(aname, tag)) {
+                int no_sep = 1;
+                for (const char *q = aname; *q; q++) if (*q == '/' || *q == '\\') { no_sep = 0; break; }
+                if (no_sep && (!have_match || (!out->win_zip_sha256[0] && sha_ok))) {
+                    have_match = 1;
+                    albw_upd_copy(out->win_zip_url, sizeof out->win_zip_url, url_ok ? aurl : "");
+                    albw_upd_copy(out->win_zip_sha256, sizeof out->win_zip_sha256, sha_ok ? asha : "");
+                    out->win_zip_size = size_ok ? asize : 0;
+                }
+            }
+        } else {
+            p = albw_upd_json_skip(p, e);
+            if (!p) return NULL;
+        }
+        p = albw_upd_json_ws(p, e);
+        if (p >= e) return NULL;
+        if (*p == ']') return p + 1;
+        if (*p != ',') return NULL;
+        p = albw_upd_json_ws(p + 1, e);
+        if (p >= e || *p == ']') return NULL;   /* trailing comma */
+    }
+    return NULL;
+}
+
+/* 0 and the fields when body is one JSON object with a usable tag_name; -1 otherwise.
+ * Populates release_url (when valid), prerelease, draft, and Windows release zip metadata from assets[]. */
+static inline int albw_upd_parse_github_json(const char *body, size_t n, AlbwUpdRelease *out) {
+    if (!body || !out) return -1;
+    out->tag[0] = out->release_url[0] = out->win_zip_url[0] = out->win_zip_sha256[0] = 0;
+    out->prerelease = out->draft = 0;
+    out->win_zip_size = 0;
     const char *p = body, *e = body + n;
+    const char *assets_p = NULL;
     int have_tag = 0;
-    tag[0] = url[0] = 0;
-    *prerelease = *draft = 0;
     p = albw_upd_json_ws(p, e);
     if (p >= e || *p != '{') return -1;
     p = albw_upd_json_ws(p + 1, e);
     if (p < e && *p == '}') return -1;
     while (p < e) {
-        char key[24];
+        char key[32];
         int kclean = 0;
         p = albw_upd_json_str(p, e, key, sizeof key, &kclean);
         if (!p) return -1;
@@ -433,33 +731,55 @@ static inline int albw_upd_json_release(const char *body, size_t n, char *tag, s
             int clean = 0;
             p = albw_upd_json_str(p, e, v, sizeof v, &clean);
             if (!p) return -1;
-            if (is_tag && clean && albw_upd_tag_ok(v)) { albw_upd_copy(tag, tn, v); have_tag = 1; }
-            else if (is_tag) { tag[0] = 0; have_tag = 0; }
-            if (is_url) albw_upd_copy(url, un, clean && albw_upd_release_url_ok(v) ? v : "");
+            if (is_tag && clean && albw_upd_tag_ok(v)) { albw_upd_copy(out->tag, sizeof out->tag, v); have_tag = 1; }
+            else if (is_tag) { out->tag[0] = 0; have_tag = 0; }
+            if (is_url) albw_upd_copy(out->release_url, sizeof out->release_url, clean && albw_upd_release_url_ok(v) ? v : "");
         } else if (albw_upd_streq(key, "prerelease") || albw_upd_streq(key, "draft")) {
             const char *s = p;
             p = albw_upd_json_skip(p, e);
             if (!p) return -1;
             int t = p - s == 4 && s[0] == 't' && s[1] == 'r' && s[2] == 'u' && s[3] == 'e';
-            if (key[0] == 'p') *prerelease = t;
-            else *draft = t;
+            if (key[0] == 'p') out->prerelease = t;
+            else out->draft = t;
+        } else if (albw_upd_streq(key, "assets") && p < e && *p == '[') {
+            assets_p = p;
+            p = albw_upd_json_skip(p, e);
+            if (!p) return -1;
         } else {
             p = albw_upd_json_skip(p, e);
             if (!p) return -1;
         }
         p = albw_upd_json_ws(p, e);
         if (p >= e) return -1;
-        if (*p == '}') return have_tag && tag[0] ? 0 : -1;
+        if (*p == '}') {
+            if (!have_tag || !out->tag[0]) return -1;
+            if (assets_p && !albw_upd_json_assets(assets_p, e, out->tag, out)) return -1;
+            return 0;
+        }
         if (*p != ',') return -1;
         p = albw_upd_json_ws(p + 1, e);
     }
     return -1;
 }
 
+/* backward-compatible Phase 1 wrapper around albw_upd_parse_github_json */
+static inline int albw_upd_json_release(const char *body, size_t n, char *tag, size_t tn, char *url, size_t un,
+                                        int *prerelease, int *draft) {
+    AlbwUpdRelease rel;
+    tag[0] = url[0] = 0;
+    *prerelease = *draft = 0;
+    if (albw_upd_parse_github_json(body, n, &rel) != 0) return -1;
+    albw_upd_copy(tag, tn, rel.tag);
+    albw_upd_copy(url, un, rel.release_url);
+    *prerelease = rel.prerelease;
+    *draft = rel.draft;
+    return 0;
+}
+
 /* A launcher's answer into the cache (status 0 = no answer: nothing to write). Returns 1 if the cache
  * changed and should be written.
  *   304            the release fields stay; the time (and the version that asked) is refreshed
- *   200 + release  latest_ver / release_url / etag from it (release_url: html_url, else .../releases/latest)
+ *   200 + release  latest_ver / release_url / etag / win_zip_* from it
  *   200 otherwise  (pre-release, draft, unreadable) the release fields stay, the ETag is dropped
  *   other status   (403 rate limit, 404, 5xx) the fields stay: asked again after the cooldown */
 static inline int albw_upd_apply_response(AlbwUpdCache *c, int status, const char *etag, const char *body, size_t n,
@@ -470,13 +790,15 @@ static inline int albw_upd_apply_response(AlbwUpdCache *c, int status, const cha
                   cur_ver && albw_upd_printable(cur_ver, ALBW_UPD_VER_MAX) ? cur_ver : "");
     if (status == 304) return 1;
     if (status != 200) return 1;
-    char tag[ALBW_UPD_VER_MAX], url[ALBW_UPD_URL_MAX];
-    int pre = 0, draft = 0;
-    if (body && albw_upd_json_release(body, n, tag, sizeof tag, url, sizeof url, &pre, &draft) == 0 && !pre && !draft) {
-        albw_upd_copy(c->latest_ver, sizeof c->latest_ver, tag);
-        albw_upd_copy(c->release_url, sizeof c->release_url, url[0] ? url : ALBW_UPD_RELEASES_LATEST);
+    AlbwUpdRelease rel;
+    if (body && albw_upd_parse_github_json(body, n, &rel) == 0 && !rel.prerelease && !rel.draft) {
+        albw_upd_copy(c->latest_ver, sizeof c->latest_ver, rel.tag);
+        albw_upd_copy(c->release_url, sizeof c->release_url, rel.release_url[0] ? rel.release_url : ALBW_UPD_RELEASES_LATEST);
         albw_upd_copy(c->etag, sizeof c->etag,
                       etag && albw_upd_strlen(etag) < ALBW_UPD_ETAG_MAX && albw_upd_printable(etag, ALBW_UPD_ETAG_MAX) ? etag : "");
+        albw_upd_copy(c->win_zip_url, sizeof c->win_zip_url, rel.win_zip_url);
+        albw_upd_copy(c->win_zip_sha256, sizeof c->win_zip_sha256, rel.win_zip_sha256);
+        c->win_zip_size = rel.win_zip_size;
     } else {
         c->etag[0] = 0;
     }
@@ -499,6 +821,14 @@ int update_ui_enabled(void);
 int update_ui_poll(void);
 /* 1 and "v0.2.29" when the cached latest release is newer than the running version */
 int update_ui_available(char *ver_buf, size_t n);
+/* 1 when opt-in in-app download & install is available (ALBW_CAN_SELF_UPDATE=1 + valid asset) */
+int update_ui_can_install(void);
+/* positive first-frame boot-ok handshake: writes ALBW_UPD_BOOT_TOKEN to ALBW_UPD_BOOT_MARKER once */
+void update_ui_confirm_boot(void);
+/* one-shot install request token: writes ALBW_UPD_REQ_TOKEN to ALBW_UPD_REQ_FILE before exit 42; 0 = ok */
+int update_ui_write_install_request(void);
+/* optional status message passed by the launcher in ALBW_UPDATE_STATUS (e.g. after update or rollback) */
+const char *update_ui_startup_status(void);
 /* one line for the About tab: "Update available: v0.2.29 (Enter: open)", "Up to date (v0.2.28)", ... */
 void update_ui_status_text(char *buf, size_t n);
 /* 1 and "Update available: v0.2.29  (Esc > About)" when a notice should be shown (title screen) */
