@@ -22,58 +22,58 @@ static const char *SEL_VS =
 typedef struct { int16_t x, y, w, h; uint8_t native; } SelTarget;   /* centre, size; native: the game draws its own cursor there */
 
 static const SelTarget SEL_MAP[] = {
-    {22, 20, 40, 40},                        /* + (pins) */
-    {22, 72, 40, 40},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
-    {22, 142, 36, 40},                       /* pin counter */
-    {288, 135, 46, 46},                      /* Y item slot */
-    {80, 226, 156, 26}, {240, 226, 156, 26}, /* Gear / Items tabs */
+    {22, 20, 40, 40, 0},                        /* + (pins) */
+    {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
+    {22, 142, 36, 40, 0},                       /* pin counter */
+    {288, 135, 46, 46, 0},                      /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0}, /* Gear / Items tabs */
 };
 /* the map page once Link has the bell (Irene's weather-vane warp): a bell button bottom left, the
    Gear / Items tabs move right and get narrower */
 static const SelTarget SEL_MAP_BELL[] = {
-    {22, 20, 40, 40},                        /* + (pins) */
-    {22, 72, 40, 40},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
-    {22, 142, 36, 40},                       /* pin counter */
-    {288, 135, 46, 46},                      /* Y item slot */
-    {28, 226, 52, 26},                       /* bell */
-    {124, 226, 124, 26}, {255, 226, 128, 26}, /* Gear / Items tabs */
+    {22, 20, 40, 40, 0},                        /* + (pins) */
+    {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
+    {22, 142, 36, 40, 0},                       /* pin counter */
+    {288, 135, 46, 46, 0},                      /* Y item slot */
+    {28, 226, 52, 26, 0},                       /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0}, /* Gear / Items tabs */
 };
 /* a dungeon's map: floor buttons on the left instead of the pins; wide Gear / Items tabs */
 static const SelTarget SEL_DUNGEON[] = {
-    {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
-    {288, 138, 46, 46},                                       /* Y item slot */
-    {80, 226, 156, 26}, {240, 226, 156, 26},                  /* Gear / Items tabs */
+    {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0},                  /* Gear / Items tabs */
 };
 /* a dungeon's map once Link has the bell: the same bell button and narrower tabs as the world map (GitHub #43) */
 static const SelTarget SEL_DUNGEON_BELL[] = {
-    {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
-    {288, 138, 46, 46},                                       /* Y item slot */
-    {28, 226, 52, 26},                                        /* bell */
-    {124, 226, 124, 26}, {255, 226, 128, 26},                 /* Gear / Items tabs */
+    {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {28, 226, 52, 26, 0},                                        /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0},                 /* Gear / Items tabs */
 };
 static const SelTarget SEL_ITEMS[] = {
     {33, 27, 46, 44, 1}, {80, 27, 46, 44, 1}, {127, 27, 46, 44, 1}, {174, 27, 46, 44, 1}, {221, 27, 46, 44, 1},
     {33, 72, 46, 44, 1}, {80, 72, 46, 44, 1}, {127, 72, 46, 44, 1}, {174, 72, 46, 44, 1}, {221, 72, 46, 44, 1},
     {33, 117, 46, 44, 1}, {80, 117, 46, 44, 1}, {127, 117, 46, 44, 1}, {174, 117, 46, 44, 1}, {221, 117, 46, 44, 1},
     {33, 162, 46, 44, 1}, {80, 162, 46, 44, 1}, {127, 162, 46, 44, 1}, {174, 162, 46, 44, 1}, {221, 162, 46, 44, 1},
-    {285, 135, 50, 50},                      /* Y item slot */
-    {160, 226, 300, 26},                     /* Close */
+    {285, 135, 50, 50, 0},                      /* Y item slot */
+    {160, 226, 300, 26, 0},                     /* Close */
 };
 static const SelTarget SEL_GEAR[] = {
-    {37, 40, 40, 40}, {82, 40, 40, 40}, {125, 40, 40, 40},                       /* sword, tunic, - */
-    {37, 92, 40, 40}, {80, 92, 40, 40}, {122, 92, 40, 40},                       /* rings */
-    {37, 133, 40, 40}, {80, 133, 40, 40}, {122, 133, 40, 40},
-    {232, 26, 30, 32}, {185, 40, 30, 32}, {285, 40, 30, 32}, {232, 63, 30, 30},  /* pendants etc. */
-    {169, 95, 28, 32}, {208, 101, 30, 30}, {256, 101, 30, 30}, {298, 95, 28, 32},
-    {202, 140, 30, 32}, {262, 140, 30, 32},
-    {33, 178, 40, 36},                                                            /* heart */
-    {85, 178, 40, 24}, {127, 178, 40, 24}, {165, 178, 40, 24}, {205, 178, 40, 24}, {245, 178, 40, 24}, {285, 178, 40, 24},
-    {160, 226, 300, 26},                                                          /* Close */
+    {37, 40, 40, 40, 0}, {82, 40, 40, 40, 0}, {125, 40, 40, 40, 0},                       /* sword, tunic, - */
+    {37, 92, 40, 40, 0}, {80, 92, 40, 40, 0}, {122, 92, 40, 40, 0},                       /* rings */
+    {37, 133, 40, 40, 0}, {80, 133, 40, 40, 0}, {122, 133, 40, 40, 0},
+    {232, 26, 30, 32, 0}, {185, 40, 30, 32, 0}, {285, 40, 30, 32, 0}, {232, 63, 30, 30, 0},  /* pendants etc. */
+    {169, 95, 28, 32, 0}, {208, 101, 30, 30, 0}, {256, 101, 30, 30, 0}, {298, 95, 28, 32, 0},
+    {202, 140, 30, 32, 0}, {262, 140, 30, 32, 0},
+    {33, 178, 40, 36, 0},                                                            /* heart */
+    {85, 178, 40, 24, 0}, {127, 178, 40, 24, 0}, {165, 178, 40, 24, 0}, {205, 178, 40, 24, 0}, {245, 178, 40, 24, 0}, {285, 178, 40, 24, 0},
+    {160, 226, 300, 26, 0},                                                          /* Close */
 };
 /* the world map dimmed by a cutscene with only the Maiamai Map icon lit (Mother Maiamai: "tap the Maiamai
    Map icon on your Touch Screen"): that icon is the one target */
 static const SelTarget SEL_MAIAMAI[] = {
-    {22, 72, 40, 40},
+    {22, 72, 40, 40, 0},
 };
 enum { SEL_PAGE_MAP, SEL_PAGE_ITEMS, SEL_PAGE_GEAR, SEL_PAGE_MAP_BELL, SEL_PAGE_DUNGEON, SEL_PAGE_MAIAMAI, SEL_PAGE_DUNGEON_BELL,
        SEL_PAGE_OTHER /* a page with controls of its own (the bell's warp menu): input passes through */ };

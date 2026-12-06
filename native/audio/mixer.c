@@ -97,6 +97,19 @@ void aud_init(void) { pthread_once(&g_once, once_init); }
 void aud_lock(void) { aud_init(); pthread_mutex_lock(&g_mu); g_mu_depth++; }
 void aud_unlock(void) { g_mu_depth--; pthread_mutex_unlock(&g_mu); }
 
+/* ALBW_MIX_DIAG (set, not empty, not "0"): mixer diagnostics on stderr. Read once, not on every voice
+   state change / mixed frame under aud_lock() (-1: not read yet) */
+static int g_mix_diag = -1;
+static int mix_diag_enabled(void) {
+    int d = __atomic_load_n(&g_mix_diag, __ATOMIC_RELAXED);
+    if (d < 0) {
+        const char *e = getenv("ALBW_MIX_DIAG");
+        d = (e && *e && *e != '0') ? 1 : 0;
+        __atomic_store_n(&g_mix_diag, d, __ATOMIC_RELAXED);
+    }
+    return d;
+}
+
 void aud_set_status_callback(AudStatusFn fn) {
     aud_lock();
     g_status_fn = fn;
@@ -207,7 +220,7 @@ void aud_voice_set_state(int v, int state) {
     if (!valid(v)) return;
     aud_lock();
     Voice *x = &g_v[v];
-    if (getenv("ALBW_MIX_DIAG"))
+    if (mix_diag_enabled())
         fprintf(stderr, "mixdiag: voice %d state %d -> %d vol %g mix %g %g %g %g pitch %g rate %u fmt %d q %d primed %d mono %d a %g\n", v,
                 x->state, state, x->volume, x->mix[0], x->mix[1], x->mix[4], x->mix[8], x->pitch, (unsigned)x->rate, x->fmt,
                 (int)x->qcount, (int)x->primed, (int)x->mono_en, x->mono_a);
@@ -452,8 +465,7 @@ void aud_mix_frame(float *out) {
     memset(aux, 0, sizeof aux);
     bool aux_on[2];
     for (int b = 0; b < 2; b++) aux_on[b] = g_aux[b].fn || g_aux[b].fx[0] || g_aux[b].fx[1];
-    static int diag = -1;
-    if (diag < 0) { const char *e = getenv("ALBW_MIX_DIAG"); diag = e && *e && *e != '0'; }
+    int diag = mix_diag_enabled();
     for (int i = 0; i < AUD_VOICES; i++) {
         if (!diag) { mix_voice(&g_v[i], ml, mr, aux, aux_on); continue; }
         float before = ml[AUD_FRAME - 1];

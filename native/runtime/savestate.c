@@ -653,8 +653,19 @@ static SsRangeInfo *ss_range_info(void) {
 
 static void put_blob(SsBuf *b, uint32_t tag, void *p, size_t n) { ss_section(b, tag, p, n); free(p); }
 
+/* the main thread's TLS block (MTLS, right after MAIN). Out of line so do_save's frame and its
+ * post-albw_ctx_save resume path keep the layout of the builds whose states it resumes. */
+static __attribute__((noinline)) void write_main_tls(SsBuf *b, size_t tls_n) {
+    if (b->err) return;
+    void *tls = tls_n ? calloc(1, tls_n) : NULL;
+    if (tls_n && !tls) { b->err = 1; return; }   /* out of memory: the save fails (do_save checks b->err) */
+    albw_os_ss_main_tls(tls, tls_n, 0);
+    put_blob(b, TAG('M', 'T', 'L', 'S'), tls, tls_n);
+}
+
 /* everything except the main thread (MAIN, written first by do_save) */
 static void write_body(SsBuf *b) {
+    if (b->err) return;
     ss_put_u32(b, TAG('R', 'N', 'G', 'S'));
     ss_put_u32(b, (uint32_t)g_nranges);
     for (int i = 0; i < g_nranges; i++) { ss_put_u32(b, (uint32_t)g_ranges[i].n); ss_put(b, g_ranges[i].p, g_ranges[i].n); }
@@ -670,8 +681,9 @@ static void write_body(SsBuf *b) {
     size_t asz;
     ss_section(b, TAG('A', 'R', 'N', 'A'), pmem_area(PMEM_ARENA, &asz), an);
     size_t hn = h3d_ss_state(NULL, 0, 0);
-    void *hs = malloc(hn);
-    h3d_ss_state(hs, hn, 0);
+    void *hs = hn ? malloc(hn) : NULL;
+    if (hn && !hs) { b->err = 1; return; }   /* out of memory: the save fails (do_save checks b->err) */
+    if (hs) h3d_ss_state(hs, hn, 0);
     put_blob(b, TAG('H', '3', 'D', 'R'), hs, hn);
     void *p;
     size_t n = render_pool_export(&p);
@@ -700,9 +712,7 @@ static __attribute__((noinline)) void do_save(int slot) {
     ss_put_u32(&b, TAG('M', 'A', 'I', 'N'));
     ss_put(&b, &mh, sizeof mh);
     ss_put(&b, (const void *)mh.sp, mh.len);
-    void *tls = calloc(1, tls_n);
-    albw_os_ss_main_tls(tls, tls_n, 0);
-    put_blob(&b, TAG('M', 'T', 'L', 'S'), tls, tls_n);
+    write_main_tls(&b, tls_n);
     write_body(&b);
     {   /* what a later build needs to convert this state */
         SsLayout lay;

@@ -129,12 +129,20 @@ static void seen_put(uint64_t h, uint8_t st) {
     }
     if (g_seen_n * 2 >= g_seen_cap) {
         size_t oc = g_seen_cap, nc = oc ? oc * 2 : 4096;
-        __typeof__(g_seen) old = g_seen;
-        g_seen = (__typeof__(g_seen))calloc(nc, sizeof *g_seen);
-        g_seen_cap = nc;
-        g_seen_n = 0;
-        for (size_t i = 0; i < oc; i++) if (old[i].state) seen_put(old[i].hash, old[i].state);
-        free(old);
+        __typeof__(g_seen) next = (__typeof__(g_seen))calloc(nc, sizeof *g_seen);
+        if (!next) {   /* out of memory: forget what the table holds (lookups only repeat) rather than grow */
+            if (!g_seen || !g_seen_cap) return;   /* no table at all: this hash is simply not remembered */
+            memset(g_seen, 0, g_seen_cap * sizeof *g_seen);
+            g_seen_n = 0;
+        } else {
+            __typeof__(g_seen) old = g_seen;
+            g_seen = next;
+            g_seen_cap = nc;
+            g_seen_n = 0;
+            /* at most oc / 2 entries into a table of 2 * oc: these inserts never grow it again */
+            for (size_t i = 0; i < oc; i++) if (old[i].state) seen_put(old[i].hash, old[i].state);
+            free(old);
+        }
     }
     size_t i = (size_t)(h * 0x9E3779B97F4A7C15ull >> 20) & (g_seen_cap - 1);
     while (g_seen[i].state && g_seen[i].hash != h) i = (i + 1) & (g_seen_cap - 1);
