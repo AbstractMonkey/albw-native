@@ -90,7 +90,7 @@ resting motor at a target below 0.60 gets a 100 % kick-start first (30 ms low, 1
 envelope is `RUMBLE_ENV_RAMP_UP` (`CHEST_OPEN`, `PORTAL_SWELL`), which suppresses the kick-start so swells
 never open with a 100 % spike; the bar notes when kick-start is suppressed on `RAMP_UP`.
 
-**Test by gameplay moment.** 60 one-click cards in four groups (Damage Taken, Sword & Combat, Items &
+**Test by gameplay moment.** 61 one-click cards in four groups (Damage Taken, Sword & Combat, Items &
 World, Bosses & Quakes). A click puts that frame's stimuli (action row, HP drop, effect-sound label,
 camera quake) through the real observer. Each card states what happens in the game, the cue and gain,
 the output at the current strength and at each level, and the code trace: the pointer chain or `SE_*`
@@ -162,7 +162,7 @@ presets and their categories; the motor curve; the 65-row action catalog and cov
 image and live probes (`HP`, `max_hp`, `quake`); feathering (range, monotonicity, fallbacks, the matrix);
 grace, upgrade, Low-HP muting and merge rules; HP drops, KO and the death latch; polled and pushed quakes
 including the 4 s tremor cap; every action-edge trigger; the effect-sound allowlist, denylist and queue;
-all 60 gameplay moments and all scenarios against the real observer; the signal chain against the mixer's
+all 61 gameplay moments and all scenarios against the real observer; the signal chain against the mixer's
 sent reports at every level; cue routing and the play audit; and the JSON / HTTP layer with every
 endpoint's validation.
 

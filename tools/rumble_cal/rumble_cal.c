@@ -415,6 +415,7 @@ static const CalSfxSample CAL_SFX[] = {
     {"SE_BombL_EXPLOSION", 1, "large bomb"},
     {"SE_BombS_EXPLOSION", 1, "bomb"},
     {"SE_BombIce_EXPLOSION", 1, "ice bomb"},
+    {"SE_RockL_BREAK", 1, "giant boulder shatters (MassRockL / ObjRockL)"},
     {"SE_EN_BOSS_DIE_FX", 1, "boss death effect"},
     {"SE_PL_Hammer_HIT_GROUND", 1, "hammer hits the ground"},
     {"SE_PL_HIT_WALL", 1, "Link hits a wall"},
@@ -577,6 +578,7 @@ static const CalMoment CAL_MOMENTS[] = {
      "action, SFX and camera quake all map to QUAKE_IMPULSE: one voice", 0x09, 0, "SE_PL_HIT_WALL", 8, 0, 0},
     {"dash_break", G_WORLD, "A dash smashes through an obstacle", "", 0x46, 0, NULL, 0, 0, 0},
     {"rock_break", G_WORLD, "A rock breaks (camera quake preset 0)", "", -1, 0, "SE_Rock_BREAK", 1, 0, 0},
+    {"boulder_break", G_WORLD, "A huge boulder shatters (MassRockL / Titan's Mitt)", "", -1, 0, "SE_RockL_BREAK", 0, 0, 0},
     {"lift_heavy", G_WORLD, "Link lifts a heavy object", "", 0x71, 0, NULL, 0, 0, 0},
     {"statue_land", G_WORLD, "A pushed statue lands", "", -1, 0, "SE_PushPullStatue_LAND", 0, 0, 0},
     {"merge_in", G_WORLD, "Wall merge: Link enters the wall", "", 0x67, 0, "SE_PL_WALL_IN", 0, 0, 0},
@@ -5289,6 +5291,7 @@ static void st_sfx(void) {
     } X[] = {
         {"SE_EN_BOSS_LAST_DAMAGE", RUMBLE_CUE_BOSS_FINAL_HIT, 1.00f}, {"SE_BombL_EXPLOSION", RUMBLE_CUE_EXPLOSION, 1.00f},
         {"SE_BombS_EXPLOSION", RUMBLE_CUE_EXPLOSION, 0.80f},          {"SE_BombIce_EXPLOSION", RUMBLE_CUE_EXPLOSION, 0.80f},
+        {"SE_RockL_BREAK", RUMBLE_CUE_EXPLOSION, 0.95f},
         {"SE_EN_BOSS_DIE_FX", RUMBLE_CUE_QUAKE_IMPULSE, 0.85f},       {"SE_EN_BOSS_DIE_FX_LAST", RUMBLE_CUE_EXPLOSION, 1.00f},
         {"SE_EN_BOSS_DIE_EXPLODE", RUMBLE_CUE_EXPLOSION, 1.00f},      {"SE_PL_Hammer_HIT_GROUND", RUMBLE_CUE_QUAKE_IMPULSE, 0.85f},
         {"SE_PL_Sword_SWING_360", RUMBLE_CUE_SPIN_ATTACK, 1.00f},     {"SE_PL_Sword_POWER_CHARGE_FIN", RUMBLE_CUE_CHARGE_READY, 1.00f},
@@ -5325,7 +5328,7 @@ static void st_sfx(void) {
         CHECK(cal_sfx_label_ok(CAL_SFX[i].label), "%s is a valid label", CAL_SFX[i].label);
         allow += CAL_SFX[i].allow;
     }
-    CHECK(allow == 38, "%d allowlisted sample labels", allow);
+    CHECK(allow == 39, "%d allowlisted sample labels", allow);
     /* every literal rumble_hooks_sfx_match() tests is exercised by a sample label */
     for (int k = 0; k < (int)(sizeof gen / sizeof *gen); k++) {
         int covered = 0, prefix = !strncmp(gen[k], "SE_", 3);

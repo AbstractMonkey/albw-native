@@ -323,6 +323,8 @@ int rumble_hooks_sfx_match(const char *label, float *gain_out) {
     } else if (rmh_starts_with(label, "SE_EN_BOSS_DIE_EXPLODE") || rmh_starts_with(label, "SE_EN_BOSS_DIE_FX_LAST") ||
                rmh_starts_with(label, "SE_BombL_EXPLOSION")) {
         cue = RUMBLE_CUE_EXPLOSION; gain = 1.00f;
+    } else if (rmh_starts_with(label, "SE_RockL_BREAK")) { /* thrown giant boulder (MassRockL / ObjRockL) shatters */
+        cue = RUMBLE_CUE_EXPLOSION; gain = 0.95f;
     } else if (rmh_starts_with(label, "SE_BombS_EXPLOSION") || rmh_starts_with(label, "SE_BombIce_EXPLOSION")) {
         cue = RUMBLE_CUE_EXPLOSION; gain = 0.80f;
     } else if (rmh_starts_with(label, "SE_EN_BOSS_DIE_FX") || rmh_starts_with(label, "SE_PL_Hammer_HIT_GROUND") ||

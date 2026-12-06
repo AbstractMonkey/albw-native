@@ -849,6 +849,46 @@ static void test_wave3c_presets_feathering_and_p1(void) {
     CHECK(stats().sfx_cues == 2);
 }
 
+/* peak mixed output over ~1 s after one effect-sound label reaches the observer */
+static void sfx_peak(const char *label, float *lo, float *hi) {
+    *lo = *hi = 0.0f;
+    rumble_hooks_sfx_name(label);
+    for (int i = 0; i < 64; i++) {
+        feed((RumbleHooksSample){1, 0x00, 24, 0.0f, 0}, 1);
+        RumbleDebug d = dbg();
+        if (d.mix_lo > *lo) *lo = d.mix_lo;
+        if (d.mix_hi > *hi) *hi = d.mix_hi;
+    }
+}
+
+static void test_boulder_break(void) {
+    /* thrown giant boulder (MassRockL / ObjRockL) shatters: SE_RockL_BREAK is an EXPLOSION boom at 0.95 */
+    float g = 9.0f;
+    CHECK(rumble_hooks_sfx_match("SE_RockL_BREAK", &g) == RUMBLE_CUE_EXPLOSION && g == 0.95f);
+    g = 9.0f;
+    CHECK(rumble_hooks_sfx_match("SE_Rock_BREAK", &g) == RUMBLE_CUE_IMPACT_HEAVY && g == 0.85f);
+    float gb = 0.0f;
+    CHECK(rumble_hooks_sfx_match("SE_BombL_EXPLOSION", &gb) == RUMBLE_CUE_EXPLOSION && gb == 1.00f);
+    CHECK(rumble_hooks_sfx_match("SE_RockL_BREAK", &g) == RUMBLE_CUE_EXPLOSION && g < gb);
+
+    /* end to end: the queued label fires one EXPLOSION through the observer */
+    hooks_start();
+    uint32_t n0 = stats().sfx_cues;
+    float boulder_lo, boulder_hi;
+    sfx_peak("SE_RockL_BREAK", &boulder_lo, &boulder_hi);
+    CHECK(stats().sfx_cues == n0 + 1);
+    NEAR(boulder_lo, 1.00f * 0.95f, 1e-3);
+    NEAR(boulder_hi, 0.75f * 0.95f, 1e-3);
+
+    /* a fresh observer: a plain thrown rock peaks below the boulder on both motors */
+    hooks_start();
+    n0 = stats().sfx_cues;
+    float rock_lo, rock_hi;
+    sfx_peak("SE_Rock_BREAK", &rock_lo, &rock_hi);
+    CHECK(stats().sfx_cues == n0 + 1);
+    CHECK(boulder_lo > rock_lo && boulder_hi > rock_hi);
+}
+
 static void test_bug1_element_vs_hp(void) {
     /* Same-frame DMG_BIRIBIRI + 4 qh drop fires HIT_ELEMENT (not HIT_LIGHT) with feathering */
     hooks_start();
@@ -1200,6 +1240,7 @@ int main(void) {
         {"hooks_damage", test_hooks_damage}, {"hooks_hp", test_hooks_hp}, {"hooks_death", test_hooks_death},
         {"hooks_reset", test_hooks_reset}, {"hooks_quake", test_hooks_quake},
         {"hooks_read_game", test_hooks_read_game}, {"wave3c_presets_feathering_p1", test_wave3c_presets_feathering_and_p1},
+        {"boulder_break", test_boulder_break},
         {"bug1_element_vs_hp", test_bug1_element_vs_hp}, {"bug2_ramp_up_no_kick", test_bug2_ramp_up_no_kick},
         {"bug3_hp_only_ko_latch", test_bug3_hp_only_ko_latch}, {"wave4_p2_actions", test_wave4_p2_actions},
         {"wave4_low_hp", test_wave4_low_hp},
