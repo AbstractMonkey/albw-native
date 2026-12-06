@@ -23,62 +23,63 @@ extern int DAT_002330a0;
 // GLOBAL DAT_0023309c int
 // GLOBAL DAT_002330a0 int
 
-undefined4 func_00232F40(int param_1)
+/* mapRoomVis_Update: worker thread updates per-model room-visibility (+0x35 hidden) via model_InFrustum (004CF600). */
+undefined4 func_00232F40(int vis_mgr)
 
 {
-  byte bVar1;
-  float fVar2;
-  int iVar3;
-  int iVar4;
-  float fVar5;
-  float *pfVar6;
-  int iVar7;
-  float fVar8;
-  float *pfVar9;
+  byte front_buf_idx;
+  float model_bits;
+  int in_frustum;
+  int swap_cs;
+  float entry_idx_bits;
+  float *room_entry;
+  int model_cs;
+  float entry_count_bits;
+  float *back_buf;
   
-  iVar4 = param_1 + 0xb8e8;
-  func_0010C0B8(iVar4);
-  bVar1 = *(byte *)(DAT_00233094 + param_1);
-  func_0010EEE0(iVar4);
-  pfVar9 = (float *)(param_1 + 0x10 + (int)(short)(1 - (ushort)bVar1) * (int)(short)DAT_00233098 * 4
+  swap_cs = vis_mgr + 0xb8e8;
+  func_0010C0B8(swap_cs);
+  front_buf_idx = *(byte *)(DAT_00233094 + vis_mgr);
+  func_0010EEE0(swap_cs);
+  back_buf = (float *)(vis_mgr + 0x10 + (int)(short)(1 - (ushort)front_buf_idx) * (int)(short)DAT_00233098 * 4
                     );
-  if ((*(char *)((int)pfVar9 + 0x7d) != '\0') && (*(char *)(DAT_0023309c + (int)pfVar9) != '\0')) {
-    iVar7 = param_1 + 0xb8cc;
-    fVar8 = pfVar9[0x583];
-    fVar5 = 0.0;
-    if (0 < (int)ALBW_AS_U32(fVar8)) {
+  if ((*(char *)((int)back_buf + 0x7d) != '\0') && (*(char *)(DAT_0023309c + (int)back_buf) != '\0')) {
+    model_cs = vis_mgr + 0xb8cc;
+    entry_count_bits = back_buf[0x583];
+    entry_idx_bits = 0.0;
+    if (0 < (int)ALBW_AS_U32(entry_count_bits)) {
       do {
-        if ((uint)ALBW_AS_U32(fVar5) < (uint)ALBW_AS_U32(pfVar9[0x583])) {
-          pfVar6 = (float *)((int)ALBW_AS_U32(pfVar9[0x585]) + (int)ALBW_AS_U32(fVar5) * 0x38);
+        if ((uint)ALBW_AS_U32(entry_idx_bits) < (uint)ALBW_AS_U32(back_buf[0x583])) {
+          room_entry = (float *)((int)ALBW_AS_U32(back_buf[0x585]) + (int)ALBW_AS_U32(entry_idx_bits) * 0x38);
         }
         else {
-          pfVar6 = (float *)CF_FBITS(pfVar9[0x585]);
+          room_entry = (float *)CF_FBITS(back_buf[0x585]);
         }
-        fVar2 = 0.0;
-        if (*(char *)(pfVar6 + 0xd) != '\0') {
-          fVar2 = pfVar6[0xc];
+        model_bits = 0.0;
+        if (*(char *)(room_entry + 0xd) != '\0') {
+          model_bits = room_entry[0xc];
         }
-        if ((*(char *)(pfVar6 + 0xd) != '\0' && fVar2 != 0.0) &&
-           (*(char *)((int)pfVar6 + 0x36) == '\0')) {
-          if (iVar7 != 0) {
-            func_0010C0B8(iVar7);
+        if ((*(char *)(room_entry + 0xd) != '\0' && model_bits != 0.0) &&
+           (*(char *)((int)room_entry + 0x36) == '\0')) {
+          if (model_cs != 0) {
+            func_0010C0B8(model_cs);
           }
-          iVar3 = func_004CF600((int)ALBW_AS_U32(pfVar6[0xc]),pfVar6,(int)(pfVar9 + 0x563));
-          *(byte *)((int)pfVar6 + 0x35) = (byte)iVar3 ^ 1;
-          if (iVar7 != 0) {
-            func_0010EEE0(iVar7);
+          in_frustum = func_004CF600((int)ALBW_AS_U32(room_entry[0xc]),room_entry,(int)(back_buf + 0x563));
+          *(byte *)((int)room_entry + 0x35) = (byte)in_frustum ^ 1;
+          if (model_cs != 0) {
+            func_0010EEE0(model_cs);
           }
         }
-        fVar5 = ALBW_AS_F32(((int)ALBW_AS_U32(fVar5) + 1));
-      } while ((int)ALBW_AS_U32(fVar5) < (int)ALBW_AS_U32(fVar8));
+        entry_idx_bits = ALBW_AS_F32(((int)ALBW_AS_U32(entry_idx_bits) + 1));
+      } while ((int)ALBW_AS_U32(entry_idx_bits) < (int)ALBW_AS_U32(entry_count_bits));
     }
-    *(undefined1 *)((int)pfVar9 + 0x1609) = 0;
-    *(undefined1 *)(pfVar9 + 0x582) = 1;
-    func_001B7E40(pfVar9,iVar7);
-    if (*(char *)(DAT_002330a0 + param_1) != '\0') {
-      func_0010C0B8(iVar4);
-      pfVar9[0x1706] = *(float *)(param_1 + 0xb8c8);
-      return func_0010EEE0(iVar4);
+    *(undefined1 *)((int)back_buf + 0x1609) = 0;
+    *(undefined1 *)(back_buf + 0x582) = 1;
+    func_001B7E40(back_buf,model_cs);
+    if (*(char *)(DAT_002330a0 + vis_mgr) != '\0') {
+      func_0010C0B8(swap_cs);
+      back_buf[0x1706] = *(float *)(vis_mgr + 0xb8c8);
+      return func_0010EEE0(swap_cs);
     }
   }
   return 0;

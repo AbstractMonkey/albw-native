@@ -11,20 +11,21 @@ extern int DAT_0060824c;
 // GLOBAL DAT_00608248 undefined4
 // GLOBAL DAT_0060824c int
 
-void *func_0060823C(uint *param_1)
+/* create_EnemyGraveyardPoe: allocate 0x9C4, run Poe_ConstructShared (001AD594), install vtables. */
+void *func_0060823C(uint *create_arg)
 {
   void *albw_ret = 0;
-  undefined4 *puVar1;
-  int *piVar2;
-  int iVar3;
+  undefined4 *raw_mem;
+  int *poe;
+  int secondary_vtable;
   
-  puVar1 = (undefined4 *)func_0010BAB4(DAT_00608248);
-  albw_ret = (void *)puVar1;   /* the ARM returns the new object in r0 */
-  if (puVar1 != (undefined4 *)0x0) {
-    piVar2 = (int *)func_001AD594(puVar1,param_1);
-    iVar3 = DAT_0060824c + 0x84;
-    *piVar2 = DAT_0060824c;
-    piVar2[200] = iVar3;
+  raw_mem = (undefined4 *)func_0010BAB4(DAT_00608248);
+  albw_ret = (void *)raw_mem;   /* the ARM returns the new object in r0 */
+  if (raw_mem != (undefined4 *)0x0) {
+    poe = (int *)func_001AD594(raw_mem,create_arg);
+    secondary_vtable = DAT_0060824c + 0x84;
+    *poe = DAT_0060824c;
+    poe[200] = secondary_vtable; /* +0x320 secondary vtable */
   }
   return albw_ret;
   return albw_ret;

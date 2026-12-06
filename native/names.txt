@@ -412,3 +412,383 @@ func_0036BA50  BossDieCtrl_Update
 func_002F61E4  Boss_DeathSounds
 func_00220C70  EnemySandBoss_OnDamage
 func_004F70A8  EnemyBase_CalcDamage
+
+# --- ARM EABI, C++ ABI, and Thumb C runtime (native/core, native/runtime, native/sdk)
+func_00100118  cxxabi_VecCtorNoCookieNoDtor            # Thumb __aeabi_vec_ctor_nocookie_nodtor (native/runtime/cxxabi.c)
+func_00100110  cxxabi_VecCtorNoCookieNoDtor_ArmThunk   # ARM->Thumb veneer to 00100118
+func_00100174  cxxabi_GuardAcquire                     # 4-byte ARM static-local guard acquire (native/runtime/cxxabi.c)
+func_00100950  cxxabi_VecDtor                          # __aeabi_vec_dtor (native/core/crt_thumb.c)
+func_00100A86  cxxabi_VecCCtorNoCookieNoDtor           # __aeabi_vec_cctor_nocookie_nodtor (native/core/crt_thumb.c)
+func_00110710  aeabi_uidivmod                          # __aeabi_uidivmod (native/core/crt_aeabi.c)
+func_001104E4  aeabi_idivmod                           # __aeabi_idivmod (native/core/crt_aeabi.c)
+func_00115F34  aeabi_uldivmod                          # __aeabi_uldivmod (native/core/crt_aeabi.c)
+func_0011624C  aeabi_ldivmod                           # __aeabi_ldivmod (native/core/crt_aeabi.c)
+func_00116224  aeabi_lasr                              # __aeabi_lasr (native/core/crt_aeabi.c)
+func_00114608  aeabi_f2lz                              # __aeabi_f2lz saturating float->s64 (native/core/crt_aeabi.c)
+func_00100986  crt_SetErrno                            # __set_errno -> data_007A9140 (native/core/crt_thumb.c)
+func_00100974  crt_SetErrno_ArmThunk                   # ARM->Thumb veneer to 00100986
+func_001006E0  crt_tolower                             # C-locale tolower (native/core/crt_thumb.c)
+func_00100858  crt_memcmp                              # word-aligned memcmp (native/core/crt_thumb.c)
+func_00100834  crt_strncat                             # bounded strncat (native/core/crt_thumb.c)
+func_00100910  crt_wcslen                              # UTF-16 wcslen (native/core/crt_thumb.c)
+func_001008E8  crt_wcsncmp                             # UTF-16 wcsncmp (native/core/crt_thumb.c)
+func_001008CC  crt_wcsncpy                             # UTF-16 wcsncpy (native/core/crt_thumb.c)
+func_00100744  crt_swprintf                            # UTF-16 swprintf (native/core/crt_thumb.c)
+func_0010013C  crt_vsnprintf                           # narrow vsnprintf (native/sdk/boot_extra.c)
+func_001006FC  crt_vswprintf                           # UTF-16 vswprintf (native/sdk/boot_extra.c)
+func_00100790  crt_mbstate_init                        # zero 8-byte mbstate (native/sdk/boot_extra.c)
+func_001007A2  crt_mbrlen                              # C-locale mbrlen (native/sdk/boot_extra.c)
+func_001007C0  crt_mbrtowc                             # C-locale mbrtowc -> UTF-16 (native/sdk/boot_extra.c)
+func_00103CBC  crt_strlen                              # armlib strlen (native/sdk/memory.c)
+func_0011629C  crt_strncmp                             # NUL-stopping strncmp (native/sdk/memory.c)
+func_0010E3C4  crt_memcpy                              # memcpy / __aeabi_memcpy (native/sdk/memory.c)
+func_00110D44  aeabi_memcpy4                           # word-aligned __aeabi_memcpy4 (native/sdk/memory.c)
+func_001163A0  aeabi_memcpy                            # second __aeabi_memcpy copy (native/sdk/memory.c)
+func_0010E74C  crt_memmove                             # memmove (native/sdk/memory.c)
+func_00116428  aeabi_memmove                           # second __aeabi_memmove copy (native/sdk/memory.c)
+func_001164A8  crt_memset                              # memset (native/sdk/memory.c)
+func_001164C4  aeabi_memset                            # __aeabi_memset(dst, n, c) (native/sdk/memory.c)
+func_001164F4  aeabi_memclr                            # __aeabi_memclr (native/sdk/memory.c)
+func_00110490  aeabi_memclr4                           # word-aligned __aeabi_memclr4 (native/sdk/memory.c)
+
+# --- nn::svc, nn::os, nn::srv, nn::apt, and nn::fs (native/sdk/{os,memory,services,fs}.c)
+func_00100B88  nn_svc_ExitProcess                      # svc #0x03
+func_00101DC4  nn_svc_ControlMemory                    # svc #0x01
+func_00101DE8  nn_svc_CreateAddressArbiter             # svc #0x21
+func_00103C68  nn_svc_CreateEvent                      # svc #0x17
+func_00103C80  nn_svc_CreateThread                     # svc #0x08
+func_00103CA4  nn_svc_GetResourceLimit                 # svc #0x38
+func_00106358  nn_svc_ConnectToPort                    # svc #0x2D
+func_00106370  nn_svc_GetProcessId                     # svc #0x35
+func_0010639C  nn_svc_WaitSynchronizationN             # svc #0x25
+func_0010998C  nn_svc_ExitThread                       # svc #0x09
+func_0010BE9C  nn_svc_ArbitrateAddress                 # svc #0x22
+func_0010D0EC  nn_svc_Break                            # svc #0x3C
+func_0010EAE8  nn_svc_GetThreadId                      # svc #0x37
+func_0010F228  nn_svc_GetThreadPriority                # svc #0x0B
+func_00115EDC  nn_svc_CreateMemoryBlock                # svc #0x1E
+func_00115EF8  nn_svc_CreateMutex                      # svc #0x13
+func_00102290  nn_os_GetAppMemorySize                  # reads APPMEMALLOC from kernel config page (native/sdk/memory.c)
+func_00104338  nn_os_Thread_Sleep                      # SleepThread or calibrated spin (native/sdk/os.c)
+func_0010C180  nn_os_Thread_Join                       # WaitSynchronization1 on thread handle (native/sdk/os.c)
+func_003CD8E8  nn_os_CriticalSection_TryEnter          # matched CriticalSection::TryEnter (native/sdk/os.c)
+func_003CD8E0  nn_os_CriticalSection_TryEnterMember    # adds 0x10 before TryEnter (native/sdk/os.c)
+func_00104164  nn_os_LightEvent_Initialize             # LightEvent init manual/auto reset (native/sdk/os.c)
+func_001080D4  nn_os_LightEvent_Signal                 # LightEvent signal (native/sdk/os.c)
+func_001080CC  nn_os_LightEvent_SignalMember           # adds 4 before LightEvent::Signal (native/sdk/os.c)
+func_0010A7BC  nn_os_LightEvent_Wait                   # LightEvent wait (native/sdk/os.c)
+func_0010A884  nn_os_LightEvent_TryWait                # LightEvent non-blocking wait (native/sdk/os.c)
+func_0010A8D4  nn_os_LightEvent_Clear                  # LightEvent clear signaled state (native/sdk/os.c)
+func_003CD7B4  nn_os_LightSemaphore_Acquire            # LightSemaphore acquire (native/sdk/os.c)
+func_003CD868  nn_os_LightSemaphore_Release            # LightSemaphore release (native/sdk/os.c)
+func_0010DA24  nn_os_Tick_Construct                    # stores GetSystemTick() into *this (native/sdk/os.c)
+func_005808BC  nn_os_Tick_GetElapsed                   # GetSystemTick() - *start (native/sdk/os.c)
+func_0049BCF4  nn_os_SleepTickSpan                     # converts TickSpan to ns and calls Thread::Sleep (native/sdk/os.c)
+func_00104800  nn_srv_Initialize                       # srv::Initialize (native/sdk/services.c)
+func_00104868  nn_srv_GetServiceHandle                 # srv::GetServiceHandle (native/sdk/services.c)
+func_00108878  nn_srv_IpcGetServiceHandle              # srv IPC 0x00050100 (native/sdk/services.c)
+func_0010489C  nn_srv_IpcRegisterClient                # srv IPC 0x00010002 (native/sdk/services.c)
+func_001029DC  nn_srv_IpcEnableNotification            # srv IPC 0x00020000 (native/sdk/services.c)
+func_001048D8  nn_srv_IpcReceiveNotification           # srv IPC 0x000B0000 (native/sdk/services.c)
+func_00108DF8  nn_apt_Lock                             # acquire APT mutex + APT:U session (native/sdk/services.c)
+func_00108F4C  nn_apt_Unlock                           # close APT:U session + release mutex (native/sdk/services.c)
+func_00102FB4  nn_apt_IpcInitialize                    # APT IPC 0x00020080 (native/sdk/services.c)
+func_00103004  nn_apt_IpcGetLockHandle                 # APT IPC 0x00010040 (native/sdk/services.c)
+func_00103060  nn_apt_IpcCloseApplication              # APT IPC 0x00270044 (native/sdk/services.c)
+func_001030B4  nn_apt_IpcPrepareToCloseApplication     # APT IPC 0x00220040 (native/sdk/services.c)
+func_001030F0  nn_apt_IpcEnable                        # APT IPC 0x00030040 (native/sdk/services.c)
+func_001058A8  nn_apt_IpcIsRegistered                  # APT IPC 0x00090040 (native/sdk/services.c)
+func_00105928  nn_apt_IpcSetApplicationCpuTimeLimit    # APT IPC 0x004F0080 (native/sdk/services.c)
+func_00109208  nn_apt_IpcSleepSystem                   # APT IPC 0x00420080 (native/sdk/services.c)
+func_00109240  nn_apt_IpcNotifyToWait                  # APT IPC 0x00430040 (native/sdk/services.c)
+func_00109278  nn_apt_IpcReplySleepQuery               # APT IPC 0x003E0080 (native/sdk/services.c)
+func_001092BC  nn_apt_IpcInquireNotification           # APT IPC 0x000B0040 (native/sdk/services.c)
+func_0010AFF8  nn_apt_IpcAppletUtility                 # APT IPC 0x004B00C2 (native/sdk/services.c)
+func_0010B074  nn_apt_IpcSendParameter                 # APT IPC 0x000C0104 (native/sdk/services.c)
+func_0010B0CC  nn_apt_IpcCancelParameter               # APT IPC 0x000F0100 (native/sdk/services.c)
+func_003E597C  nn_apt_IpcGetAppletManInfo              # APT IPC 0x00050040 (native/sdk/services.c)
+func_003C9880  nn_fs_OpenDirectory                     # fs:USER OpenDirectory cmd 0x080B0102 (native/sdk/fs.c)
+func_003C9A1C  nn_fs_File_SetPriority                  # File::SetPriority cmd 0x080A0040 (native/sdk/fs.c)
+func_003C9A4C  nn_fs_File_OpenLinkFile                 # File::OpenLinkFile cmd 0x080C0000 (native/sdk/fs.c)
+func_003C9BA0  nn_fs_Directory_Close                   # Directory::Close cmd 0x08020000 (native/sdk/fs.c)
+func_003C9250  nn_fs_FileServerObject_Destruct         # closes file handle in vtable+0x34 dtor (native/sdk/fs.c)
+func_003C93A0  nn_fs_DirectoryServerObject_Destruct    # closes dir handle in vtable+0x34 dtor (native/sdk/fs.c)
+
+# --- sead allocators, heaps, containers, strings, CRC32, and framework/tasks
+func_0010BAB4  sead_OperatorNew                        # operator new(size) from current heap (native/sdk/memory.c)
+func_0010BA78  sead_OperatorNewArray                   # operator new[](size) from current heap (native/sdk/memory.c)
+func_0010CEE0  sead_OperatorNewArrayHeapAlign          # operator new[](size, heap, align) (native/sdk/memory.c)
+func_0010CF28  sead_OperatorNewHeapAlign               # operator new(size, heap, align) (native/sdk/memory.c)
+func_0058FAAC  sead_OperatorNewAlign                   # operator new(size, align) from current heap (native/sdk/memory.c)
+func_0058FA08  sead_OperatorDelete                     # operator delete(ptr) via findContainHeap (native/sdk/memory.c)
+func_0058FA5C  sead_OperatorDeleteArray                # operator delete[](ptr) (native/sdk/memory.c)
+func_0010DF58  sead_Heap_Construct                     # Heap base ctor (vtable group 006F7418)
+func_0010EF18  sead_Heap_FindContainHeap               # recursive Heap::findContainHeap_ (native/core/sead_heap.c)
+func_0010E2A4  sead_HeapMgr_FindContainHeap            # HeapMgr::findContainHeap (native/core/sead_heap.c)
+func_0049AFE4  sead_Heap_RemoveDisposer                # Heap::removeDisposer_ (native/core/sead_heap.c)
+func_0049B044  sead_Heap_Dispose                       # Heap::dispose_(begin, end) (native/core/sead_heap.c)
+func_0049B0E4  sead_Heap_Destruct                      # Heap::destruct_ (native/core/sead_heap.c)
+func_0010B954  sead_ExpHeap_Create                     # ExpHeap::create(size, name, parent, dir, safe)
+func_0010CD0C  sead_ExpHeap_Construct                  # ExpHeap ctor storing vtable 006F7584
+func_0049CE64  sead_ExpHeap_Destruct                   # ExpHeap vtable 006F7584 slot 0
+func_0049CAF8  sead_ExpHeap_Destroy                    # ExpHeap vtable 006F7584 slot 4 (+0x10)
+func_0049C924  sead_ExpHeap_Adjust                     # ExpHeap vtable 006F7584 slot 5 (+0x14)
+func_0049CBE4  sead_ExpHeap_TryAlloc                   # ExpHeap vtable 006F7584 slot 6 (+0x18)
+func_0049C840  sead_ExpHeap_Free                       # ExpHeap vtable 006F7584 slot 7 (+0x1C)
+func_0049C334  sead_ExpHeap_ResizeFront                # ExpHeap vtable 006F7584 slot 8 (+0x20)
+func_0049C208  sead_ExpHeap_ResizeBack                 # ExpHeap vtable 006F7584 slot 9 (+0x24)
+func_0049CB68  sead_ExpHeap_FreeAll                    # ExpHeap vtable 006F7584 slot 10 (+0x28)
+func_00580354  sead_ExpHeap_GetStartAddress            # ExpHeap vtable 006F7584 slot 11 (+0x2C)
+func_00580734  sead_ExpHeap_GetSize                    # ExpHeap vtable 006F7584 slot 13 (+0x34)
+func_00580270  sead_ExpHeap_GetFreeSize                # ExpHeap vtable 006F7584 slot 14 (+0x38)
+func_0058035C  sead_ExpHeap_GetMaxAllocatableSize      # ExpHeap vtable 006F7584 slot 15 (+0x3C)
+func_0058073C  sead_ExpHeap_IsInclude                  # ExpHeap vtable 006F7584 slot 16 (+0x40)
+func_005801FC  sead_ExpHeap_IsFreeable                 # ExpHeap vtable 006F7584 slot 17 (+0x44), returns 1
+func_004A1240  sead_FrameHeap_Destruct                 # FrameHeap vtable 006F7D40 slot 0
+func_004A0D58  sead_FrameHeap_Destroy                  # FrameHeap vtable 006F7D40 slot 4 (+0x10)
+func_004A0C3C  sead_FrameHeap_Adjust                   # FrameHeap vtable 006F7D40 slot 5 (+0x14)
+func_004A0E58  sead_FrameHeap_TryAlloc                 # FrameHeap vtable 006F7D40 slot 6 (+0x18)
+func_004A0C38  sead_FrameHeap_Free                     # FrameHeap vtable 006F7D40 slot 7 (+0x1C)
+func_004A0C30  sead_FrameHeap_ResizeFront              # FrameHeap vtable 006F7D40 slot 8 (+0x20)
+func_004A0C28  sead_FrameHeap_ResizeBack               # FrameHeap vtable 006F7D40 slot 9 (+0x24)
+func_004A0DC8  sead_FrameHeap_FreeAll                  # FrameHeap vtable 006F7D40 slot 10 (+0x28)
+func_00580EBC  sead_FrameHeap_GetStartAddress          # FrameHeap vtable 006F7D40 slot 11 (+0x2C)
+func_00580EAC  sead_FrameHeap_GetEndAddress            # FrameHeap vtable 006F7D40 slot 12 (+0x30)
+func_00580F44  sead_FrameHeap_GetSize                  # FrameHeap vtable 006F7D40 slot 13 (+0x34)
+func_00580E64  sead_FrameHeap_GetFreeSize              # FrameHeap vtable 006F7D40 slot 14 (+0x38)
+func_00580EC4  sead_FrameHeap_GetMaxAllocatableSize    # FrameHeap vtable 006F7D40 slot 15 (+0x3C)
+func_00580F4C  sead_FrameHeap_IsInclude                # FrameHeap vtable 006F7D40 slot 16 (+0x40)
+func_00580E5C  sead_FrameHeap_IsFreeable               # FrameHeap vtable 006F7D40 slot 17 (+0x44), returns 0
+func_0049F6DC  sead_ListNode_InsertBack                # ListNode::insertBack_ (native/core/sead_container.c)
+func_0049F5FC  sead_ListImpl_Clear                     # ListImpl::clear (native/core/sead_list.c)
+func_0049F688  sead_ListImpl_PopFront                  # ListImpl::popFront (native/core/sead_list.c)
+func_0049F634  sead_ListImpl_PopBack                   # ListImpl::popBack (native/core/sead_list.c)
+func_0049F434  sead_ListImpl_Sort                      # ListImpl::sort stable insertion sort (native/core/sead_container.c)
+func_0010B380  sead_PtrArrayImpl_AllocBuffer           # PtrArrayImpl::allocBuffer (native/core/sead_container.c)
+func_0010B3C0  sead_PtrArrayImpl_CheckInsert           # PtrArrayImpl::checkInsert (native/core/sead_container.c)
+func_00687F18  sead_TreeMapImpl_Insert                 # LLRB TreeMapImpl::insert (native/core/sead_treemap.c)
+func_00112364  nw_ut_LinkListImpl_Insert               # nw::ut::LinkListImpl::Insert (native/core/sead_list.c)
+func_00111EF0  nw_ut_LinkListImpl_EraseNode            # nw::ut::LinkListImpl::Erase(Node*) (native/core/sead_list.c)
+func_003E696C  nw_ut_LinkListImpl_EraseIter            # nw::ut::LinkListImpl::Erase(Iterator) (native/core/sead_list.c)
+func_003E69B8  nw_ut_LinkListImpl_EraseRange           # nw::ut::LinkListImpl::Erase(first, last) (native/core/sead_list.c)
+func_0010BB00  sead_SafeString_CopyAssign              # SafeString 8-byte copy (native/core/sead_string.c)
+func_0069190C  sead_SafeString_Compare                 # SafeString::compare signed chars cap 0x40000 (native/core/sead_treemap.c)
+func_00691884  sead_SafeString_IsEqual                 # SafeStringBase<char>::isEqual (native/core/sead_string.c)
+func_006919D8  sead_SafeString_FindIndex               # SafeStringBase<char>::findIndex (native/core/sead_string.c)
+func_00691568  sead_SafeString_RFindIndex              # SafeStringBase<char>::rfindIndex (native/core/sead_string.c)
+func_006916F0  sead_SafeString_Include                 # SafeStringBase<char>::include (native/core/sead_string.c)
+func_00689A2C  sead_BufferedSafeString_Construct       # BufferedSafeStringBase<char>(buf, size) (native/core/sead_string.c)
+func_00691BD0  sead_BufferedSafeString_AssureTermination # BufferedSafeStringBase<char>::assureTerminationImpl_
+func_00689894  sead_BufferedSafeString_Copy            # BufferedSafeStringBase<char>::copy (native/core/sead_string.c)
+func_00689A64  sead_WBufferedSafeString_Copy           # BufferedSafeStringBase<char16>::copy (native/core/sead_string.c)
+func_00689928  sead_BufferedSafeString_Append          # BufferedSafeStringBase<char>::append (native/core/sead_string.c)
+func_00111A20  sead_BufferedSafeString_FormatV         # BufferedSafeString::formatV (native/core/sead_string.c)
+func_0010BDF0  sead_FixedSafeString24_Construct        # FixedSafeString<24> ctor (native/core/sead_string.c)
+func_00688F10  sead_FixedSafeString32_Construct        # FixedSafeString<32> ctor (native/core/sead_string.c)
+func_00689024  sead_FixedSafeString64_Construct        # FixedSafeString<64> ctor (native/core/sead_string.c)
+func_00688F58  sead_FixedSafeString64_ConstructCopy    # FixedSafeString<64>(const SafeString&) (native/core/sead_string.c)
+func_006890C8  sead_HeapSafeString_Construct           # HeapSafeString(heap, src) (native/core/sead_string.c)
+func_004A13D4  sead_HashCRC32_InitTable                # builds CRC-32 table data_0079D790 (native/core/sead_hash.c)
+func_004A143C  sead_HashCRC32_CalcHash                 # standard CRC-32 (native/core/sead_hash.c)
+func_003E300C  sead_HashCRC32_UpdateHash               # CRC-32 with caller state (native/core/sead_hash.c)
+func_0058A474  sead_Random_ChancePercent               # global random percent chance (native/core/sead_random.c)
+func_0010CDB8  sead_Framework_Initialize               # Framework::initialize (RootHeap, ThreadMgr)
+func_004A12E0  sead_Framework_Run                      # Framework::run (vtable 006F6D28 slot 4)
+func_0010B480  sead_GameFramework_Initialize           # GameFramework::initialize (SystemManagers, ResourceMgr, FileDeviceMgr)
+func_0048E670  sead_GameFramework_CreateSystemTasks    # GameFramework vtable 006F6D28 slot 5 (+0x14)
+func_0048E718  sead_GameFramework_CreateControllerMgr  # GameFramework vtable 006F6D28 slot 14 (+0x38)
+func_0048E7E4  sead_GameFramework_WaitStartDisplayLoop # GameFramework vtable 006F6D28 slot 22 (+0x58)
+func_004960AC  sead_GameFramework_ProcFrame            # per-frame calc/draw dispatch (native/sdk/os.c)
+func_00109868  sead_TaskBase_Construct                 # TaskBase ctor storing vtable 006F78DC
+func_0049FAD8  sead_TaskBase_Destruct                  # TaskBase vtable 006F78DC slot 0
+func_0049FA74  sead_TaskBase_Prepare                   # TaskBase vtable slot 10 (+0x28)
+func_0049F7D4  sead_TaskBase_EnterCommon               # TaskBase vtable slot 11 (+0x2C): attach + unpause + enter
+func_0049FA6C  sead_TaskBase_Enter                     # TaskBase vtable slot 12 (+0x30)
+func_0049FA68  sead_TaskBase_Exit                      # TaskBase vtable slot 13 (+0x34)
+func_0049FA70  sead_TaskBase_OnEvent                   # TaskBase vtable slot 14 (+0x38)
+func_00580860  sead_TaskBase_CheckDerivedRuntimeTypeInfo # TaskBase vtable 006F78DC slot 2 (+0x08)
+func_0049F920  sead_TaskBase_CreateArg_Construct       # CreateArg ctor (native/framework/func_0049F920.c)
+func_0049D3D8  sead_TaskMgr_CreateTaskInternal         # TaskMgr::createTask_ (native/framework/func_0049D3D8.c)
+func_0049D4A8  sead_TaskMgr_CreateTaskSync             # TaskMgr::createTaskSync (native/framework/func_0049D4A8.c)
+func_0049DA04  sead_TaskMgr_ChangeTaskState            # TaskMgr::changeTaskState_ (native/framework/func_0049DA04.c)
+func_0048D088  sead_CalculateTask_Construct            # CalculateTask ctor storing vtable 006F52FC
+func_0048D1B0  sead_CalculateTask_Destruct             # CalculateTask vtable 006F52FC slot 0
+func_0048D018  sead_CalculateTask_Calc                 # CalculateTask vtable 006F52FC slot 22 (+0x58)
+func_0048D01C  sead_CalculateTask_PauseCalc            # CalculateTask vtable 006F52FC slot 4 (+0x10)
+func_0048D084  sead_CalculateTask_PauseDraw            # CalculateTask vtable 006F52FC slot 5 (+0x14)
+func_00109630  sead_CalculateTask_PauseCalcRec         # CalculateTask vtable 006F52FC slot 6 (+0x18)
+func_0048CF74  sead_CalculateTask_AttachCalcImpl       # CalculateTask vtable 006F52FC slot 15 (+0x3C)
+func_00490C30  sead_CalculateTask_DetachCalcImpl       # CalculateTask vtable 006F52FC slot 17 (+0x44)
+func_0048D000  sead_CalculateTask_AttachDrawImpl       # CalculateTask vtable 006F52FC slot 16 (+0x40)
+func_0048D004  sead_CalculateTask_DetachDrawImpl       # CalculateTask vtable 006F52FC slot 18 (+0x48)
+func_0048D008  sead_CalculateTask_GetMethodTreeNode    # CalculateTask vtable 006F52FC slot 20 (+0x50)
+func_0057E0C4  sead_CalculateTask_CheckDerivedRuntimeTypeInfo # CalculateTask vtable 006F52FC slot 2 (+0x08)
+func_0048D41C  sead_ControllerMgr_Construct            # ControllerMgr ctor ('sead::ControllerMgr')
+func_0048D484  sead_ControllerMgr_Destruct             # ControllerMgr vtable 006F5360 slot 0
+func_0048D288  sead_ControllerMgr_Prepare              # ControllerMgr vtable 006F5360 slot 10 (+0x28)
+func_0048D210  sead_ControllerMgr_Calc                 # ControllerMgr vtable 006F5360 slot 22 (+0x58)
+func_0049BEAC  sead_Thread_Construct                   # Thread ctor storing vtable 006F751C
+func_0049C008  sead_Thread_Destruct                    # Thread vtable 006F751C slot 0 (native/sdk/os.c)
+func_0048C0EC  sead_Thread_SendMessage                 # Thread vtable 006F751C slot 3 (+0x0C)
+func_0049BD4C  sead_Thread_Start                       # Thread vtable 006F751C slot 5 (+0x14)
+func_0049BC70  sead_Thread_Quit                        # Thread vtable 006F751C slot 6 (+0x18)
+func_0049BE50  sead_Thread_WaitDone                    # Thread vtable 006F751C slot 7 (+0x1C)
+func_0049BC38  sead_Thread_QuitAndDestroySingleThread  # Thread vtable 006F751C slot 8 (+0x20)
+func_0049BC44  sead_Thread_QuitAndWaitDoneSingleThread # Thread vtable 006F751C slot 9 (+0x24)
+func_0010EFDC  sead_MainThread_ConstructBase           # MainThread ctor base ('sead::MainThread')
+
+# --- math: matrices, quaternions, segments, and scalar helpers (native/core/math_{mtx,vec}.c)
+func_00115224  Math_Mtx44Copy                          # Matrix44 copy (native/core/math_mtx.c)
+func_001150B8  Math_Mtx44CopySelfChecked               # Matrix44 self-checked copy (native/core/math_mtx.c)
+func_001151F8  Math_Mtx34FromMtx33AndPos               # Matrix34 from Matrix33 + Vec3 translation
+func_001151D8  Math_Mtx33FromMtx34                     # extract Matrix33 rotation from Matrix34
+func_001150CC  Math_Mtx34ToGpuUniform                  # pack Matrix34 into PICA float-uniform packet
+func_00115108  Math_Mtx44ToGpuUniform                  # pack Matrix44 into PICA float-uniform packet
+func_0011529C  Math_Mtx33Inverse                       # Matrix33 inverse, singular -> identity
+func_001153A0  Math_Mtx33InverseTranspose              # Matrix33 inverse-transpose
+func_0011558C  Math_Mtx34Inverse                       # Matrix34 inverse, singular -> identity
+func_00114F58  Math_Mtx34TryInverse                    # Matrix34 inverse returning bool ok
+func_00491404  Math_Mtx33FromQuat                      # Matrix33 from quaternion
+func_00491B3C  Math_Mtx34FromQuat                      # Matrix34 from quaternion
+func_00491C08  Math_QuatFromMtx34                      # quaternion from Matrix34 rotation
+func_004914B4  Math_QuatFromMtx33                      # quaternion from Matrix33
+func_00491338  Math_Mtx33FromEulerAngleIdx             # Matrix33 from Euler angle indices
+func_00491938  Math_Mtx34FromEulerAngleIdx             # Matrix34 from Euler angle indices
+func_00491A18  Math_Mtx34FromEulerAngleIdxAndPos       # Matrix34 from Euler angle indices + Vec3 translation
+func_0049216C  Math_Mtx34FromEulerAngleIdxTrans        # Matrix34 from Euler idx + translation returning m[5]
+func_00491D78  Math_Mtx34FromSRT                       # Matrix34 from scale, Euler radians, and translation
+func_004918CC  Math_Mtx34ScaleColumns                  # scale Matrix34 rotation columns in place
+func_00492078  Math_Mtx34MultiplyMtx33                 # Matrix34 = Matrix34 * Matrix33 keeping translation
+func_0049EF80  Math_ClosestPointOnSegment              # closest point on segment returning dist^2
+func_0049C154  Math_Vec4LerpClamped                    # Vec4 lerp with t clamped to [0, 1]
+func_003E2298  Math_Vec3CrossAlt                       # Vec3 cross product (native/core/math_vec.c)
+func_00115194  Math_TanAngleIdx                        # tan(angle idx) from sin/cos LUT
+func_004906A8  Math_LnApprox                           # natural log approximation via data_006C4BD0 LUT
+func_003E2134  Math_Mtx34GetIdentity                   # function-local static identity Matrix34
+
+# --- nn::snd audio engine (native/sdk/snd.c)
+func_003DE268  nn_snd_Initialize                       # nn::snd::Initialize
+func_003DE120  nn_snd_GetSoundOutputMode               # 0 mono, 1 stereo, 2 surround
+func_003DE188  nn_snd_SetAuxReturnVolume               # SetAuxReturnVolume(bus, volume)
+func_003DE198  nn_snd_RegisterAuxCallback              # RegisterAuxCallback(bus, cb, arg)
+func_003DD48C  nn_snd_GetAuxCallback                   # GetAuxCallback(bus, outCb, outArg)
+func_003DD77C  nn_snd_ClearAuxCallback                 # ClearAuxCallback(bus)
+func_003DBC38  nn_snd_ClearEffect                      # ClearEffect(bus)
+func_003E0B00  nn_snd_SetEffectDelay                   # SetEffect(bus, FxDelay*)
+func_003E0B14  nn_snd_SetEffectReverb                  # SetEffect(bus, FxReverb*)
+func_003DFF78  nn_snd_FxDelay_SetParameters            # FxDelay::SetParameters
+func_003E0828  nn_snd_FxReverb_SetParameters           # FxReverb::SetParameters
+func_003DB6DC  nn_snd_AllocVoice                       # AllocVoice(priority, dropCb, arg)
+func_003E0AF0  nn_snd_FreeVoice                        # FreeVoice(voice)
+func_003E16D4  nn_snd_Voice_SetState                   # Voice::SetState (0 play, 1 stop, 2 pause)
+func_003E14A0  nn_snd_Voice_AppendWaveBuffer           # Voice::AppendWaveBuffer
+func_003E11D0  nn_snd_Voice_SetAdpcmParam              # Voice::SetAdpcmParam
+func_003E1224  nn_snd_Voice_SetSampleRate              # Voice::SetSampleRate
+func_003E145C  nn_snd_Voice_SetChannelCount            # Voice::SetChannelCount
+func_003E147C  nn_snd_Voice_SetSampleFormat            # Voice::SetSampleFormat (PCM8/PCM16/ADPCM)
+func_003E15CC  nn_snd_Voice_SetInterpolationType       # Voice::SetInterpolationType
+func_003DE404  nn_snd_Voice_SetPriority                # Voice::SetPriority (0..0x7FFF)
+func_003E176C  nn_snd_Voice_SetVolume                  # Voice::SetVolume
+func_003DE4E4  nn_snd_Voice_SetPitch                   # Voice::SetPitch
+func_003E0C30  nn_snd_Voice_SetMixParam                # Voice::SetMixParam (main + aux A/B)
+func_003E11F0  nn_snd_Voice_SetMonoFilterEnabled       # enable one-pole low-pass filter
+func_003DE458  nn_snd_Voice_SetMonoFilterCoefficients  # Voice::SetMonoFilterCoefficients
+func_003DE438  nn_snd_Voice_SetBiquadFilterEnabled     # enable biquad filter
+func_003E1634  nn_snd_Voice_SetBiquadFilterCoefficients # Voice::SetBiquadFilterCoefficients
+
+# --- nngx, nn::gr, nw::lyt, lighting, and PrimitiveRenderer (native/sdk/{gfx,gr,light,lyt,prim}.c)
+func_0010BB14  nngx_GetVramEndAddr                     # GetVramEndAddr(area) paired with 00600660
+func_006003B4  nngx_GetAllocator                       # nngxGetAllocator(alloc, free)
+func_005FF850  nngx_CmdlistStorage                     # nngxCmdlistStorage(bufsize, reqcount)
+func_005FF9AC  nngx_DeleteCmdlists                     # nngxDeleteCmdlists(n, ids)
+func_00601600  nngx_StopCmdlist                        # nngxStopCmdlist
+func_005FF314  nngx_AddVramDmaCommand                  # nngxAddVramDmaCommand
+func_005FF2C8  nngx_AddMemoryFillCommand               # nngxAddMemoryFillCommand
+func_005FF018  nngx_AddB2LTransferCommand              # nngxAddB2LTransferCommand
+func_005FF064  nngx_AddBlockImageCopyCommand           # nngxAddBlockImageCopyCommand
+func_0060027C  nngx_GenDisplaybuffers                  # nngxGenDisplaybuffers
+func_005FEF2C  nngx_ActiveDisplay                      # nngxActiveDisplay
+func_005FF5DC  nngx_BindDisplaybuffer                  # nngxBindDisplaybuffer
+func_005FFAF0  nngx_DisplaybufferStorage               # nngxDisplaybufferStorage
+func_006005BC  nngx_GetDisplaybufferParameteri         # nngxGetDisplaybufferParameteri
+func_0060188C  nngx_WaitVSync                          # nngxWaitVSync(display)
+func_00561EB4  gr_Blend_MakeCommand                    # nn::gr Blend::MakeCommand (native/sdk/gr.c)
+func_00561FF0  gr_LogicOp_MakeCommand                  # nn::gr LogicOp::MakeCommand (native/sdk/gr.c)
+func_00562430  gr_AlphaTest_MakeCommand                # nn::gr AlphaTest::MakeCommand (native/sdk/gr.c)
+func_00561E28  gr_StencilTest_MakeCommand              # nn::gr StencilTest::MakeCommand (native/sdk/gr.c)
+func_00562488  gr_DepthTest_MakeCommand                # nn::gr DepthTest::MakeCommand (native/sdk/gr.c)
+func_00561F74  gr_Culling_MakeCommand                  # nn::gr Culling::MakeCommand (native/sdk/gr.c)
+func_00562060  gr_WBuffer_MakeCommand                  # nn::gr WBuffer::MakeCommand (native/sdk/gr.c)
+func_00562280  gr_FBAccess_MakeCommand                 # nn::gr FBAccess::MakeCommand (native/sdk/gr.c)
+func_00563220  gr_TextureConfig_MakeCommand            # nn::gr texture unit config 0x80 (native/sdk/gr.c)
+func_005632B0  gr_Texture0_MakeCommand                 # nn::gr texture unit 0 MakeCommand (native/sdk/gr.c)
+func_00563548  gr_Texture1_MakeCommand                 # nn::gr texture unit 1 MakeCommand (native/sdk/gr.c)
+func_00563750  gr_Texture2_MakeCommand                 # nn::gr texture unit 2 MakeCommand (native/sdk/gr.c)
+func_00563710  gr_TextureUnits_MakeCommand             # nn::gr all texture units MakeCommand (native/sdk/gr.c)
+func_00562B24  gr_ShaderLite_Bind                      # nn::gr ShaderLite full bind (native/sdk/gr.c)
+func_005626C0  gr_LightEnv_MakeCommand                 # nn::gr LightEnv::MakeCommand (native/sdk/light.c)
+func_00562978  gr_Light_MakeCommand                    # nn::gr single light all registers (native/sdk/light.c)
+func_00562930  gr_Lights_MakeAllCommand                # nn::gr all enabled lights (native/sdk/light.c)
+func_00562A88  gr_Light_MakeColorCommand               # nn::gr single light colors (native/sdk/light.c)
+func_00420028  Lyt_DrawBegin                           # layout DrawBegin (native/sdk/lyt.c)
+func_00420074  Lyt_RectDrawer_DrawBegin                # RectDrawer text DrawBegin (native/sdk/lyt.c)
+func_0041F43C  Lyt_RectDrawer_FlushText                # RectDrawer text batch flush (native/sdk/lyt.c)
+func_004018A8  Lyt_Material_BindTextures               # layout material up to 3 TexMaps (native/sdk/lyt.c)
+func_00401A98  Lyt_Material_SetBlendMode               # layout material blend mode (native/sdk/lyt.c)
+func_00401160  Lyt_Material_SetCombiner                # layout material combiner setup (native/sdk/lyt.c)
+func_00496A28  PrimRenderer_DrawQuad                   # PrimitiveRenderer untextured quad (native/sdk/prim.c)
+func_00496F50  PrimRenderer_DrawSphere                 # PrimitiveRenderer sphere (native/sdk/prim.c)
+func_00496ABC  PrimRenderer_DrawTexturedQuad           # PrimitiveRenderer textured quad (native/sdk/prim.c)
+
+# --- LibMessageStudio (LMS, verified against decomp/src and native/refs/lms)
+func_0011E674  LMS_CloseMessage                        # free(blocks) + free(self)
+func_0011EB40  LMS_GetText                             # TXT2 body + offset[i]
+func_0011EB7C  MsgStdBn_GetTextIndexByLabel            # SafeString wrapper -> LMS_GetTextIndexByLabel
+func_0011EBA8  LMS_GetTextIndexByLabel                 # LBL1 hash-table lookup
+func_0011EC80  LMS_GetTextNum                          # TXT2 entry count
+func_0011EDA4  LMS_InitFlow                            # alloc 0x1C + Analyze('MsgFlwBn')
+func_0011EE2C  LMS_InitMessage                         # alloc 0x20 + Analyze('MsgStdBn')
+func_0011EED0  LMS_InitProject                         # alloc 0x40 + Analyze('MsgPrjBn')
+func_0011F054  LMS_SetMemFuncs                         # stores {alloc, free} into data_007166D8
+func_0011F064  LMSi_AnalyzeMessageBinary               # parses 16-byte aligned LMS block header table
+func_0011F188  LMSi_Free                               # tail call via data_007166D8[1]
+func_0011F1D8  LMSi_Malloc                             # tail call via data_007166D8[0]
+func_0011F1E8  LMSi_MemCmp                             # signed byte compare of n bytes
+func_0011F2BC  LMSi_SearchBlockByName                  # linear scan of block 4CC table
+
+# --- game tasks, actors, animations, enemies, and collision (native/{framework,hot,route})
+func_0019B51C  ActorFactory_Register                   # Factory::Factory actor profile registration (native/hot/func_0019B51C.c)
+func_00150E40  Actor_Construct                         # Actor::Actor(CreateArg*) (native/hot/func_00150E40.c)
+func_001507D8  ActorBase_PlaySE2                       # ActorBase::playSE2 (native/framework/func_001507D8.c)
+func_004EDC9C  Model_ConstructBase                     # Model::Model() base ctor storing vtable 006ED880 (native/framework/func_004EDC9C.c)
+func_004BC8D8  Actor_UpdateModel                       # Actor::updateModel matrix + skel anim + world mtx (native/hot/func_004BC8D8.c)
+func_004C03B8  Actor_ApplyModelParam                   # Actor::applyModelParam scale + deg->angle idx (native/hot/func_004C03B8.c)
+func_004C0350  Actor_ChaseMoveSpeed                    # Actor::chaseMoveSpeed (native/hot/func_004C0350.c)
+func_004BFE7C  Actor_MoveOnPath                        # Actor::moveOnPath + anim rate clamp (native/hot/func_004BFE7C.c)
+func_004BFF60  Actor_SetPath                           # Actor::setPath (native/hot/func_004BFF60.c)
+func_004C01E4  Actor_UpdateLookTarget                  # Actor::updateLookTarget (native/hot/func_004C01E4.c)
+func_004CEA18  ModelInst_SetShapeVisible               # ModelInst::setShapeVisible visibility bitset (native/hot/func_004CEA18.c)
+func_002317C0  AnimSlotCtl_Play                        # AnimSlotCtl::play(rate) modes 0..4 (native/hot/func_002317C0.c)
+func_002313DC  AnimSlotCtl_StopAtStart                 # AnimSlotCtl::stopAtStart (native/hot/func_002313DC.c)
+func_00231524  AnimSlotCtl_StopAtEnd                   # AnimSlotCtl::stopAtEnd (native/hot/func_00231524.c)
+func_0016773C  AnimSet_AllocSlots                      # AnimSet::allocSlots (native/hot/func_0016773C.c)
+func_0016A2FC  SkelAnim_Construct                      # SkelAnim::SkelAnim(nBones, -, nLayers) (native/hot/func_0016A2FC.c)
+func_00166C20  LytAnimSet_Bind                         # LytAnimSet::bind '%s_%s.bflan' (native/hot/func_00166C20.c)
+func_004F5588  EnemyBase_CalcMove                      # EnemyBase::calcMove ground/wall resolution (native/hot/func_004F5588.c)
+func_004FABDC  EnemyBase_PlayAnim                      # EnemyBase::playAnim (native/hot/func_004FABDC.c)
+func_004FC07C  EnemyBase_ChangeAnim                    # EnemyBase::changeAnim (native/hot/func_004FC07C.c)
+func_004FB468  EnemyBase_ResetAnim                     # EnemyBase::resetAnim (native/hot/func_004FB468.c)
+func_0034C8F0  DamageInfo_Merge                        # DamageInfo::merge read by EnemyBase_CalcDamage (native/hot/func_0034C8F0.c)
+func_004A9120  ColMgr_Unregister                       # ColMgr::unregister two list unlinks (native/hot/func_004A9120.c)
+func_005826A4  MessageMgr_GetText                      # MessageMgr::getText MSBT lookup + fallback (native/hot/func_005826A4.c)
+func_004D838C  Math_ChasePos                           # chasePos(cur, target, rate, min, max) -> reached (native/hot/func_004D838C.c)
+func_004ECA48  TaskRoot_Prepare                        # TaskRoot vtable 006ED7DC slot 10 (+0x28) prepare
+func_0014CEE4  TaskRender_Construct                    # TaskRender ctor ('TaskRender', vtable 006C7CA8)
+func_0014BDE0  TaskRender_Prepare                      # TaskRender vtable 006C7CA8 slot 10 (+0x28) prepare
+func_0014B610  TaskRender_Calc                         # TaskRender vtable 006C7CA8 slot 22 (+0x58) calc
+func_0037B310  TaskFileFormatCheck_Construct           # TaskFileFormatCheck ctor ('TaskFileFormatCheck', vtable 006E5B40)
+func_0037AE48  TaskFileFormatCheck_Calc                # TaskFileFormatCheck vtable 006E5B40 +0x64 calc (native/route/func_0037AE48.c)
+func_0029D43C  TaskFileSelect_Construct                # TaskFileSelect ctor ('TaskFileSelect', vtable 006DAA14)
+func_0029B698  TaskFileSelect_Calc                     # TaskFileSelect vtable 006DAA14 +0x64 calc (native/route/func_0029B698.c)
+func_0014B148  TaskCourse_Construct                    # TaskCourse ctor ('TaskCourse', vtable 006C7C44)
+func_00518CCC  TaskStage_Construct                     # TaskStage ctor ('TaskStage', vtable 006EF524, native/game/func_00518CCC.c)

@@ -11,20 +11,21 @@ extern int DAT_00605898;
 // GLOBAL DAT_00605894 undefined4
 // GLOBAL DAT_00605898 int
 
-void *func_00605888(uint *param_1)
+/* create_EnemyForestPoe: allocate, run Poe_ConstructShared (001AD594), install primary/secondary vtables. */
+void *func_00605888(uint *create_arg)
 {
   void *albw_ret = 0;
-  undefined4 *puVar1;
-  int *piVar2;
-  int iVar3;
+  undefined4 *raw_mem;
+  int *poe;
+  int secondary_vtable;
   
-  puVar1 = (undefined4 *)func_0010BAB4(DAT_00605894);
-  albw_ret = (void *)puVar1;   /* the ARM returns the new object in r0 */
-  if (puVar1 != (undefined4 *)0x0) {
-    piVar2 = (int *)func_001AD594(puVar1,param_1);
-    iVar3 = DAT_00605898 + 0x84;
-    *piVar2 = DAT_00605898;
-    piVar2[200] = iVar3;
+  raw_mem = (undefined4 *)func_0010BAB4(DAT_00605894);
+  albw_ret = (void *)raw_mem;   /* the ARM returns the new object in r0 */
+  if (raw_mem != (undefined4 *)0x0) {
+    poe = (int *)func_001AD594(raw_mem,create_arg);
+    secondary_vtable = DAT_00605898 + 0x84;
+    *poe = DAT_00605898;
+    poe[200] = secondary_vtable; /* +0x320 secondary vtable */
   }
   return albw_ret;
   return albw_ret;

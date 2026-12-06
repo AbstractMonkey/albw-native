@@ -9,18 +9,18 @@
 typedef unsigned int u32;
 typedef u32 (*WallFn)(int *self, u32 a, u32 b);
 
-u32 func_001E8C44(int param_1, u32 param_2, u32 param_3)
+u32 func_001E8C44(int camera, u32 out_pos, u32 out_delta)
 {
-    int *obj = *(int **)(*(int *)(param_1 + 0x1c8) + 0xe34);
-    u32 r = ((WallFn)(*(u32 **)obj)[0x20 / 4])(obj, param_2, param_3);
+    int *wall_helper = *(int **)(*(int *)(camera + 0x1c8) + 0xe34);
+    u32 result = ((WallFn)(*(u32 **)wall_helper)[0x20 / 4])(wall_helper, out_pos, out_delta);
     static int tr = -1;
     if (tr < 0) tr = getenv("ALBW_CAMWALL_TRACE") != NULL;
     if (tr) {
-        float *p = (float *)param_2;
-        char *o = (char *)obj;
+        float *pos = (float *)out_pos;
+        char *helper_bytes = (char *)wall_helper;
         fprintf(stderr, "camwall: helper %08x out (%.3f %.3f %.3f) delta %d dir (%.3f %.3f) mode %d at38 %d\n",
-                (*(u32 **)obj)[0x20 / 4], p[0], p[1], p[2], *(int *)param_3,
-                *(float *)(o + 0x284), *(float *)(o + 0x28c), *(unsigned char *)(o + 0x26a), *(int *)(o + 0x38));
+                (*(u32 **)wall_helper)[0x20 / 4], pos[0], pos[1], pos[2], *(int *)out_delta,
+                *(float *)(helper_bytes + 0x284), *(float *)(helper_bytes + 0x28c), *(unsigned char *)(helper_bytes + 0x26a), *(int *)(helper_bytes + 0x38));
     }
-    return r;
+    return result;
 }
