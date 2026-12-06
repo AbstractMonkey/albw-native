@@ -50,6 +50,10 @@ void plat_begin_screen(int screen);         /* bind that screen's render target 
 void plat_screen_size(int screen, int *w, int *h);   /* render-target size in pixels */
 void plat_end_frame(void);                  /* composite both screens into the window, present, pace 60 Hz */
 uint64_t plat_ticks_ns(void);
+/* The 60 Hz master clock (pacing.h): the frame pacer's grid and the game's vblank counter on the
+ * plat_ticks_ns() timeline; any thread. sdk/gfx.c (nngxCheckVSync / WaitVSync) uses them. */
+uint64_t plat_vblank_count(void);           /* vblanks so far: monotonic (Debug > Speed scales the rate) */
+uint64_t plat_vblank_until(uint64_t n);     /* ns until the count passes n, 0 = it has */
 
 /* Split non-blocking GL shader/program helpers (batched prewarm & async runtime compilation) */
 #define ALBW_ES_REWRITE_VER "es320_v1"

@@ -1,5 +1,6 @@
 /* SDL3 + OpenGL 3.3 platform layer. */
 #include "platform.h"
+#include "pacing.h"   /* the 60 Hz master clock and the pacer's arithmetic (pacing_test.c) */
 /* native/sdk/os.c (app-core scheduler) in the game build; weak no-ops here so the platform layer
  * also links on its own (asset viewer, Qt frontend, tests) */
 __attribute__((weak)) void albw_sched_block_begin(void) {}
@@ -330,7 +331,9 @@ static uint64_t g_geom_dirty_ns;     /* a separate window moved/resized: save on
 static SDL_GLContext ctx;
 static PlatConfig cfg;
 static PlatInput in;
-static uint64_t next_frame_ns;
+static uint64_t next_frame_ns;   /* ALBW_PACING_LEGACY=1: the old pacer's last grid point (pace_to) */
+static void pace_restart(void);   /* the pacing section below */
+static void pace_mark_work_end(void);
 /* screen layout state (see the layout section below) */
 static LayoutConfig g_layout_cfg;
 static Layout g_layout;
@@ -382,6 +385,7 @@ void plat_ss_loaded(void) {
     rumble_hard_stop(true);
     rumble_hooks_reset();
     plat_ss_reset_ui();
+    pace_restart();   /* the loaded state's frame measures no frame time and no work */
 }
 /* Debug menu switches (menu.c): read by sdk/eft.c and render/render.c through weak references, so
  * builds without the platform layer see them as off. Speed: percent of 60 Hz, 0 = unlimited. */
@@ -1101,7 +1105,7 @@ sdl_ok:
     } else if (g_layout_cfg.fullscreen) {
         SDL_SetWindowFullscreen(win, true);
     }
-    next_frame_ns = plat_ticks_ns();
+    pace_restart();   /* the frame grid starts here */
     return 0;
 }
 
@@ -1268,8 +1272,8 @@ static void plat_place_bottom(void) {
 static int g_vsync_k, g_vsync_lock;
 static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
 /* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
- * row faster than the panel; ok = frames on the panel's clock since the last failure */
-static struct { uint64_t last; int locked, fails, ok, fast; long wait; } g_pace;
+ * row faster than the panel; ok = frames on the panel's clock since the last failure (pacing.h) */
+static PaceLock g_pace;
 
 static SDL_Window *plat_vsync_window(void) {
     if (g_separate && win_bottom && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return win_bottom;
@@ -1282,13 +1286,7 @@ static float plat_refresh_hz(SDL_Window *w) {
 }
 /* k >= 1 with |hz / k - 60| < 0.75 (the game's speed within about 1 % of 60 Hz when the swap paces it),
  * 1 for an unknown rate, 0 for none */
-static int vsync_multiple(float hz) {
-    if (hz <= 0) return 1;
-    int k = (int)(hz / 60.0f + 0.5f);
-    if (k < 1 || k > 8) return 0;
-    float d = hz / k - 60.0f;
-    return d < 0.75f && d > -0.75f ? k : 0;
-}
+static int vsync_multiple(float hz) { return pace_vsync_multiple(hz); }
 static void plat_apply_vsync(void) {
     SDL_Window *primary = plat_vsync_window();
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
@@ -1313,7 +1311,7 @@ static void plat_apply_vsync(void) {
         }
     }
     SDL_GL_MakeCurrent(win, ctx);
-    int lock = got >= 1 && got == want && (hz <= 0 || vsync_multiple(hz) == got);
+    int lock = pace_vsync_lockable(got, want, hz);
     if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
         static const char *const MODE[3] = {"off", "on", "auto"};
         if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
@@ -2858,67 +2856,266 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
             }
         }
     }
+    pace_mark_work_end();   /* the frame is submitted: the late start measures the work up to here */
 }
 
 static void plat_composite(const Layout *l) { plat_composite_to(0, l); }
 
 
 /* 60 Hz pacing: plat_end_frame (Debug > Speed: speed percent, 0 = unlimited) and the Esc menu / name entry
- * loops (100). A sleep on a 16.667 ms grid; next_frame_ns is the last grid point.
- * Vsync lock: while the primary window waits for vsync on a display at about k x 60 Hz (g_vsync_lock), a
- * swap already lasts one game frame by itself (k refreshes: k / refresh rate, 16.667 ms within about 1 %),
- * and a grid beside it drifts against the panel until a sleep runs over a refresh every few seconds (a
- * frame shown twice). Then the swap is tried alone: no sleep, the grid follows the swap (next_frame_ns =
- * now). The lock stays while frames come at the panel's period or slower (a heavy frame, a missed or late
- * refresh) and ends after 3 frames in a row shorter than 92 % of it (the swap does not wait: a compositor,
- * a hidden window, a driver ignoring the interval); one short frame (timer jitter, adaptive vsync back on
- * the refresh after a late frame, a queued frame draining) does not end it. Retried after 1 s, then 2, 4
- * ... up to about a minute. Speed != 100 % never locks.
+ * loops (100), on the master clock of pacing.h: one PaceClock on plat_ticks_ns() that is both the pacer's
+ * frame grid and the game's vblank counter (sdk/gfx.c nngxCheckVSync / WaitVSync, plat_vblank_count /
+ * plat_vblank_until below), so the game's vblank is where the pacer wakes or where the swap returns.
+ *   software   a sleep to the next vblank of an exact rational 60 Hz grid (no drift: vblank n at
+ *              epoch + ceil(n * 1e9 / 60)): SDL_DelayNS to ALBW_PACE_SPIN_US (default 1200 us, at most
+ *              4000, 0 = none) before it, then a spin on plat_ticks_ns(), so frames on 144 / 165 Hz, VRR,
+ *              a clamped interval or vsync off keep sub-millisecond intervals. A late frame waits for the
+ *              next vblank (no burst, the grid keeps its phase); over 100 ms late, the grid starts again
+ *              at now. Debug > Speed scales the grid (the vblank counter too); unlimited: a vblank every
+ *              frame, no sleep.
+ *   vsync lock while the primary window waits for vsync on a display at about k x 60 Hz (g_vsync_lock), a
+ *              swap already lasts one game frame by itself (k refreshes: k / refresh rate, 16.667 ms within
+ *              about 1 %), and a grid beside it drifts against the panel until a sleep runs over a refresh
+ *              every few seconds (a frame shown twice). Then the swap is tried alone: no sleep, the clock
+ *              follows the swap (its nearer vblank moves to the swap's return, and every swap is a vblank
+ *              past the last one's, so a swap that did not wait ends the game's vblank wait at once). The
+ *              lock stays while frames come at the panel's period or slower (a heavy frame, a missed or late
+ *              refresh) and ends after 3 frames in a row shorter than 92 % of it, or 96 % with a swap back
+ *              within 0.5 ms of the submit (the swap does not wait: a compositor, a hidden window, a driver
+ *              ignoring the interval); one short frame (timer jitter, adaptive vsync back
+ *              on the refresh after a late frame, a queued frame draining) does not end it. Retried after
+ *              1 s, then 2, 4 ... up to about a minute; 10 s on the panel's clock forgive the failures.
+ *              Speed != 100 % never locks.
+ *   late start (plat_end_frame only, locked at 100 %): after the swap returns, the next frame starts
+ *              period - (work + 2.5 ms + extra) later, so the game reads its input that much closer to the
+ *              refresh that shows it. work = the game's frame from the pacer's return to the frame's last
+ *              composite, smoothed (up at once, down slowly, at most a period); no delay for 30 frames after
+ *              a spike, 120 after a missed refresh, a lost lock or a swap that did not wait after a delayed
+ *              frame, none until 30 frames are measured, none at other speeds; each miss adds 2 ms to extra
+ *              (a GPU-bound frame), 30 s without one take 0.5 ms off; a pause (Esc menu, name entry,
+ *              prewarm, a save-state load) measures nothing.
+ * ALBW_PACING_LEGACY=1: the old pacer (a sleep on a 16.667 ms grid of its own, next_frame_ns; gfx.c keeps
+ * its own vblank counter), no late start. ALBW_LOW_LATENCY=0: no late start. ALBW_PACE_TRACE=1: a "pace:"
+ * line on stderr once a second.
  * noinline: plat_end_frame's stack frame must stay as in older builds (save states resume inside it), and
- * menu_run, which calls this too, is inlined into plat_end_frame. */
-static __attribute__((noinline)) void pace_to(uint64_t now, int speed) {
-    if (speed == 100 && g_vsync_lock) {
-        const uint64_t period = g_vsync_hz > 0 ? (uint64_t)(g_vsync_k * 1e9 / g_vsync_hz) : 16666667ull;
-        uint64_t d = g_pace.last && now > g_pace.last ? now - g_pace.last : 0;
-        g_pace.last = now;
-        if (g_pace.locked && d) {
-            if (d * 100 < period * 92) g_pace.fast++;
-            else g_pace.fast = 0;
-            if (d * 100 >= period * 92 && d * 100 <= period * 108 && ++g_pace.ok == 600) g_pace.fails = 0;   /* 10 s on the panel's clock */
+ * menu_run, which calls pace_to too, is inlined into plat_end_frame: every helper below stays out of it. */
+
+/* settings (environment, read once by the pacer's first call) */
+static struct { int init, legacy, low_latency, trace; uint64_t spin_ns; } g_pcfg;
+static __attribute__((noinline)) void pace_cfg_load(void) {
+    g_pcfg.legacy = pace_env_flag(getenv("ALBW_PACING_LEGACY"), 0);
+    g_pcfg.low_latency = pace_env_flag(getenv("ALBW_LOW_LATENCY"), 1);
+    g_pcfg.trace = pace_env_flag(getenv("ALBW_PACE_TRACE"), 0);
+    g_pcfg.spin_ns = (uint64_t)pace_parse_spin_us(getenv("ALBW_PACE_SPIN_US")) * 1000u;
+    g_pcfg.init = 1;
+    if (g_pcfg.legacy) fprintf(stderr, "platform: pacing: legacy (ALBW_PACING_LEGACY): no late start\n");
+    else if (!g_pcfg.low_latency) fprintf(stderr, "platform: pacing: no late start (ALBW_LOW_LATENCY=0)\n");
+}
+
+/* the master clock: written by the pacer (the main thread) only, read by every game thread through a
+ * sequence lock (a 32-bit counter, odd while a write is in progress: no 64-bit atomics, no library call).
+ * A writer samples its time inside the write, so a reader never sees the count go back. */
+static PaceClock g_clk = {0, 0, 100};
+static unsigned g_clk_seq;
+static uint64_t g_clk_frame;   /* the vblank of the pacer's last frame */
+static __attribute__((noinline)) uint64_t clk_write_begin(void) {
+    __atomic_store_n(&g_clk_seq, g_clk_seq + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    return plat_ticks_ns();
+}
+static __attribute__((noinline)) void clk_write_end(void) {
+    __atomic_store_n(&g_clk_seq, g_clk_seq + 1, __ATOMIC_RELEASE);
+}
+static __attribute__((noinline)) uint64_t clk_read(PaceClock *c) {
+    for (;;) {
+        unsigned s = __atomic_load_n(&g_clk_seq, __ATOMIC_ACQUIRE);
+        if (!(s & 1)) {
+            const volatile PaceClock *v = &g_clk;
+            c->epoch_ns = v->epoch_ns;
+            c->base = v->base;
+            c->speed = v->speed;
+            uint64_t now = plat_ticks_ns();
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if (__atomic_load_n(&g_clk_seq, __ATOMIC_RELAXED) == s) return now;
         }
-        if (g_pace.locked && g_pace.fast >= 3) {   /* faster than the panel 3 times: the swap does not wait */
-            g_pace.locked = 0;
-            g_pace.ok = g_pace.fast = 0;
-            g_pace.wait = 60l << (g_pace.fails < 6 ? g_pace.fails : 6);
-            if (++g_pace.fails <= 3)
-                fprintf(stderr, "platform: vsync: %.2f ms frames, the swap does not wait: software pacing (retry in %ld frames)\n",
-                        d / 1e6, g_pace.wait);
-        } else if (!g_pace.locked) {
-            if (g_pace.wait > 0) g_pace.wait--;
-            else g_pace.locked = 1, g_pace.fast = 0;   /* try: this frame does not sleep, the next ones decide */
-        }
-        if (g_pace.locked) {
-            next_frame_ns = now;
-            return;
-        }
-    } else {
-        g_pace.locked = 0;
-        g_pace.last = 0;
+        pace_cpu_relax();
     }
+}
+/* sdk/gfx.c: the vblank counter (nngxCheckVSync) and the wait for the vblank after n (nngxWaitVSync) */
+uint64_t plat_vblank_count(void) {
+    PaceClock c;
+    uint64_t now = clk_read(&c);
+    return pace_clock_count(&c, now);
+}
+uint64_t plat_vblank_until(uint64_t n) {
+    PaceClock c;
+    uint64_t now = clk_read(&c);
+    if (pace_clock_count(&c, now) > n) return 0;
+    uint64_t t = pace_clock_time(&c, n + 1);
+    return t > now ? t - now : 1;
+}
+
+/* the late start's state, the frame cadence and the trace */
+static PaceLate g_late;
+static PaceWork g_work;
+static int g_late_speed = 100;     /* the speed the estimate was measured at */
+static uint64_t g_frame_last;      /* the previous frame's swap return (0: none: a pause) */
+static uint64_t g_late_prev_delay; /* the late start the previous frame took (0: none, or not locked) */
+static uint64_t g_wake_err;        /* the latest wake after a target this trace second */
+static struct { uint64_t t0, dmin, dmax, dsum, delay_sum; unsigned n, frames, late; } g_ptrace;
+
+/* the game's frame is submitted (plat_composite_to: the last composite before the swap) */
+static __attribute__((noinline)) void pace_mark_work_end(void) { g_work.end = plat_ticks_ns(); }
+
+/* two-stage wake: SDL_DelayNS to spin_ns before target, then spin on the clock */
+static __attribute__((noinline)) void pace_sleep_until(uint64_t target) {
+    uint64_t now = plat_ticks_ns();
+    uint64_t coarse = pace_coarse_ns(now, target, g_pcfg.spin_ns);
+    if (coarse) SDL_DelayNS(coarse);
+    now = plat_ticks_ns();
+    if (g_pcfg.spin_ns)
+        while (now < target) {
+            pace_cpu_relax();
+            now = plat_ticks_ns();
+        }
+    if (now > target && now - target > g_wake_err) g_wake_err = now - target;
+}
+
+/* ALBW_PACING_LEGACY=1: the old software pacer, unchanged */
+static __attribute__((noinline)) void pace_legacy_grid(uint64_t now, int speed) {
     if (speed > 0) {
         next_frame_ns += 1666666700ull / (uint64_t)speed;
         if (next_frame_ns > now) SDL_DelayNS(next_frame_ns - now);
         else if (now - next_frame_ns > 100000000ull) next_frame_ns = now;
     } else next_frame_ns = now;
 }
-/* After a pause (the Esc menu or the name entry closed, without a swap since its last pace_to): the grid
- * starts at now and the next pace_to measures no frame time (the next frame is not "fast"; a lock stays) */
-static void pace_restart(void) {
+/* the swap paced the frame: the clock follows it */
+static __attribute__((noinline)) void pace_lock_commit(void) {
+    uint64_t t = clk_write_begin();
+    pace_clock_lock(&g_clk, &g_clk_frame, t);
+    clk_write_end();
+}
+/* the software pacer: to the next vblank on the grid */
+static __attribute__((noinline)) void pace_soft(int speed) {
+    uint64_t t = clk_write_begin();
+    uint64_t target = pace_soft_step(&g_clk, &g_clk_frame, t, speed, NULL);
+    clk_write_end();
+    if (target) pace_sleep_until(target);
+}
+
+static __attribute__((noinline)) void pace_to(uint64_t now, int speed) {
+    if (!g_pcfg.init) pace_cfg_load();
+    if (speed == 100 && g_vsync_lock) {
+        uint64_t d;
+        /* the swap came back at once (within 0.5 ms of the submit): it did not wait. After a late-started
+         * frame that ends the late start (its delay would pad the frame to about a period), and under
+         * 96 % of the period the frame counts as short (not ALBW_PACING_LEGACY=1: the old lock rule) */
+        int fast_swap = !g_pcfg.legacy && pace_swap_fast(g_work.end, now);
+        pace_late_check_swap(&g_late, g_late_prev_delay, fast_swap);
+        g_late_prev_delay = 0;
+        if (pace_lock_step(&g_pace, now, pace_lock_period(g_vsync_k, g_vsync_hz), fast_swap, &d) == PACE_LOCK_LOST) {
+            if (g_pace.fails <= 3)
+                fprintf(stderr, "platform: vsync: %.2f ms frames, the swap does not wait: software pacing (retry in %ld frames)\n",
+                        d / 1e6, g_pace.wait);
+            pace_late_miss(&g_late);
+        }
+        if (g_pace.locked) {   /* (a try: this frame does not sleep, the next ones decide) */
+            if (g_pcfg.legacy) next_frame_ns = now;
+            else pace_lock_commit();
+            return;
+        }
+    } else {
+        g_pace.locked = 0;
+        g_pace.last = 0;
+        g_late_prev_delay = 0;
+    }
+    if (g_pcfg.legacy) pace_legacy_grid(now, speed);
+    else pace_soft(speed);
+}
+/* After a pause (the Esc menu or the name entry closed, without a swap since its last pace_to; the
+ * prewarm; plat_init; a save-state load): the grid starts at now (the count never goes back), the next pace_to measures no
+ * frame time (the next frame is not "fast"; a lock stays) and the paused frame no work */
+static __attribute__((noinline)) void pace_restart(void) {
+    if (!g_pcfg.init) pace_cfg_load();
     next_frame_ns = plat_ticks_ns();
     g_pace.last = 0;
+    g_frame_last = 0;
+    g_late_prev_delay = 0;
+    g_work.skip = 1;
+    if (!g_pcfg.legacy) {
+        uint64_t t = clk_write_begin();
+        g_clk_frame = pace_clock_snap(&g_clk, t, g_clk.speed);
+        clk_write_end();
+    }
 }
+
+/* ALBW_PACE_TRACE=1: once a second */
+static __attribute__((noinline)) void pace_trace(uint64_t d, int missed, int locked, int speed, uint64_t delay) {
+    uint64_t t = plat_ticks_ns();
+    if (!g_ptrace.t0) {
+        memset(&g_ptrace, 0, sizeof g_ptrace);
+        g_ptrace.t0 = t;
+        g_ptrace.dmin = UINT64_MAX;
+    }
+    g_ptrace.frames++;
+    if (d) {
+        g_ptrace.n++;
+        g_ptrace.dsum += d;
+        if (d < g_ptrace.dmin) g_ptrace.dmin = d;
+        if (d > g_ptrace.dmax) g_ptrace.dmax = d;
+    }
+    if (missed) g_ptrace.late++;
+    g_ptrace.delay_sum += delay;
+    if (t - g_ptrace.t0 < 1000000000ull) return;
+    const char *mode = g_pcfg.legacy ? (locked ? "legacy-vsync-lock" : "legacy")
+                     : speed <= 0 ? "unlimited" : speed != 100 ? "speed" : locked ? "vsync-lock"
+                     : g_vsync_k ? "soft+vsync" : "soft";
+    double avg = g_ptrace.n ? (double)g_ptrace.dsum / g_ptrace.n / 1e6 : 0;
+    double jit = g_ptrace.n ? (double)(g_ptrace.dmax - g_ptrace.dmin) / 1e6 : 0;
+    fprintf(stderr, "pace: mode=%s speed=%d hz=%.2f k=%d work_ms=%.2f late_delay_ms=%.2f (avg %.2f) dt_ms=%.3f "
+            "jitter_ms=%.3f [%.3f..%.3f] late_frames=%u wake_err_ms=%.3f spin_us=%u frames=%u\n",
+            mode, speed, (double)g_vsync_hz, g_vsync_k, g_late.est / 1e6, delay / 1e6,
+            g_ptrace.frames ? (double)g_ptrace.delay_sum / g_ptrace.frames / 1e6 : 0, avg, jit,
+            g_ptrace.n ? g_ptrace.dmin / 1e6 : 0, g_ptrace.dmax / 1e6, g_ptrace.late, g_wake_err / 1e6,
+            (unsigned)(g_pcfg.spin_ns / 1000), g_ptrace.frames);
+    g_ptrace.t0 = 0;
+    g_wake_err = 0;   /* the next window's first frame keeps its wake */
+}
+
+/* after plat_end_frame's pacing: the work estimate, the late start, the trace. `now` is read here, after
+ * pace_to's sleep (the software pacer's wake, the locked swap's return), not before it */
+static __attribute__((noinline)) void pace_frame_after(void) {
+    uint64_t now = plat_ticks_ns();
+    int speed = g_dbg_speed;
+    int locked = speed == 100 && g_vsync_lock && g_pace.locked;
+    uint64_t period = locked ? pace_lock_period(g_vsync_k, g_vsync_hz) : pace_grid_ns(1, speed);
+    uint64_t d = g_frame_last && now > g_frame_last ? now - g_frame_last : 0;
+    int missed = speed > 0 && d && d * 2 > period * 3;   /* a refresh (a grid vblank) late */
+    uint64_t delay = 0, w;
+    g_frame_last = now;
+    if (!g_pcfg.legacy) {
+        int have = pace_work_take(&g_work, &w);
+        if (speed != g_late_speed) {   /* measured at another speed: start again */
+            pace_late_reset(&g_late);
+            g_late_speed = speed;
+        } else if (speed == 100) {
+            if (have) pace_late_sample(&g_late, w, locked && missed);
+            else if (locked && missed) pace_late_miss(&g_late);
+        }
+        if (pace_late_allowed(g_pcfg.legacy, g_pcfg.low_latency, locked, speed))
+            delay = pace_late_delay(&g_late, period, PACE_HEADROOM_NS);
+        if (delay) pace_sleep_until(now + delay);
+    }
+    g_late_prev_delay = delay;
+    if (g_pcfg.trace) pace_trace(d, missed, locked, speed, delay);
+    g_work.start = plat_ticks_ns();
+}
+
 /* plat_end_frame's pacing (Debug > Speed), out of its stack frame */
-static __attribute__((noinline)) void frame_pace(uint64_t now) { pace_to(now, g_dbg_speed); }
+static __attribute__((noinline)) void frame_pace(uint64_t now) {
+    pace_to(now, g_dbg_speed);
+    pace_frame_after();
+}
 
 #include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
 #ifdef ALBW_ANDROID
@@ -3180,6 +3377,6 @@ int plat_prewarm_progress(int done, int total) {
     }
 
     if (target != win) SDL_GL_MakeCurrent(win, ctx);
-    if (finished) next_frame_ns = plat_ticks_ns();
+    if (finished) pace_restart();   /* the grid starts after the prewarm, which measures no frame */
     return 0;
 }
