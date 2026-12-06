@@ -1,6 +1,7 @@
 /* Native input: keyboard + SDL3 game controllers -> 3DS inputs. Format and API: input.h. */
 #include "input.h"
 #include "platform.h"
+#include "rumble.h"
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <errno.h>
@@ -392,6 +393,19 @@ static in_Pad *in_find_pad(SDL_JoystickID id) {
     return NULL;
 }
 
+/* Rumble (rumble.h) drives the controller that drives the game (in_active_id). rumble.c is
+ * referenced weakly: the Qt frontend compiles this file without it. Called with in_mu held. */
+static void in_rumble_follow(void) {
+    if (!rumble_set_gamepad) return;
+    in_Pad *p = in_active_id ? in_find_pad(in_active_id) : NULL;
+    rumble_set_gamepad(p ? p->gp : NULL);   /* a change zeroes the old pad and drops every cue */
+}
+
+/* hotplug: motors to zero, cues dropped */
+static void in_rumble_stop(void) {
+    if (rumble_hard_stop) rumble_hard_stop(true);
+}
+
 /* A joystick without a gamepad mapping: give it a generic one. Button order of most generic USB
  * (DirectInput-style) in_pads: 0 = top, 1 = right, 2 = bottom, 3 = left face button, then L1 R1 L2
  * R2 Select Start L3 R3; axes 0/1 left stick, 2/3 right stick; hat 0 (or axes 4/5) D-pad. */
@@ -459,6 +473,8 @@ static void in_pad_open(SDL_JoystickID id) {
     in_compile_pad(p);
     in_pad_sensors(p);
     if (!in_active_id) in_active_id = id;
+    in_rumble_stop();
+    in_rumble_follow();
     const char *type = SDL_GetGamepadStringForType(SDL_GetGamepadType(g));
     fprintf(stderr, "input: controller connected: %s (%s, %04x:%04x, GUID %s%s%s%s)%s\n", p->name,
             type ? type : "unknown", SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g), p->guid,
@@ -470,6 +486,9 @@ static void in_pad_close(SDL_JoystickID id) {
     in_Pad *p = in_find_pad(id);
     if (!p) return;
     fprintf(stderr, "input: controller disconnected: %s\n", p->name);
+    /* let go of it before SDL frees it (rumble keeps the SDL_Gamepad pointer) */
+    if (p->id == in_active_id && rumble_set_gamepad) rumble_set_gamepad(NULL);
+    else in_rumble_stop();
     SDL_CloseGamepad(p->gp);
     *p = in_pads[--in_npads];
     for (int i = 0; i < in_nfallback; i++)
@@ -478,6 +497,7 @@ static void in_pad_close(SDL_JoystickID id) {
         in_active_id = in_npads ? in_pads[0].id : 0;
         if (in_active_id) fprintf(stderr, "input: active controller: %s\n", in_pads[0].name);
     }
+    in_rumble_follow();
 }
 
 static void in_joystick_added(SDL_JoystickID id) {
@@ -575,6 +595,7 @@ void input_handle_event(const union SDL_Event *ev) {
         if (in_active_id != e->gbutton.which && in_find_pad(e->gbutton.which)) {
             in_active_id = e->gbutton.which;
             if (in_npads > 1 && !g_input_cfg.multi) fprintf(stderr, "input: active controller: %s\n", in_find_pad(in_active_id)->name);
+            in_rumble_follow();
         }
         break;
     }
@@ -594,6 +615,7 @@ void input_handle_event(const union SDL_Event *ev) {
         if (in_active_id != p->id) {
             in_active_id = p->id;
             if (in_npads > 1 && !g_input_cfg.multi) fprintf(stderr, "input: active controller: %s\n", p->name);
+            in_rumble_follow();
         }
         break;
     }

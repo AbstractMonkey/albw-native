@@ -84,8 +84,109 @@ EOF
 
 # --- 2. Script syntax, gen_ssmap cap test (T6-1), AndroidManifest template + rewrite check (T6-5) ---
 suite_scripts_and_metadata() {
-    bash -n tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh || return 1
-    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py <<'PY' || return 1
+    local sh
+    for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
+        bash -n "$sh" || return 1
+    done
+    # LF tripwire (F11): no tracked text file may contain a CR byte (.gitattributes: eol=lf). Reads the
+    # git index; a tree git cannot read or lists nothing for (an unpacked tarball, a Windows-made
+    # worktree opened from WSL) falls back to walking the tree on disk (root build/ gen/ screenshots/,
+    # .git and __pycache__ excluded, symlinks skipped). Checking zero files is a failure, not a pass.
+    python3 - "$TMP" <<'PY' || return 1
+import os, subprocess, sys
+
+TEXT_EXT = {".c", ".h", ".cpp", ".hpp", ".sh", ".py", ".yml", ".yaml", ".txt", ".md", ".html",
+            ".json", ".xml", ".cfg", ".desktop", ".s", ".patch", ".java", ".svg"}
+TEXT_NAMES = {"VERSION", "AppRun", ".gitattributes", ".gitignore", "LICENSE"}
+SHOW = 50
+
+def is_text(path):
+    base = os.path.basename(path)
+    return (base in TEXT_NAMES or base.startswith("COPYING-")
+            or os.path.splitext(base)[1].lower() in TEXT_EXT)
+
+def has_cr(path):
+    with open(path, "rb") as f:
+        return b"\r" in f.read()
+
+# self-test: the detector must flag a CRLF file and pass an LF one, and the probe itself and the
+# metadata files must be classed as text
+probe = os.path.join(sys.argv[1], "lf_probe.sh")
+for name in (probe, ".gitattributes", ".gitignore", "LICENSE", "COPYING-wayland", "x/Foo.S",
+             "a.patch", "A.java", "icon.SVG"):
+    if not is_text(name):
+        sys.exit(f"LF tripwire self-test: {name} not classed as text")
+for name in ("a.png", "game.state", "rom.cia", "AppRun.png"):
+    if is_text(name):
+        sys.exit(f"LF tripwire self-test: {name} wrongly classed as text")
+with open(probe, "wb") as f:
+    f.write(b"echo ok\r\n")
+if not has_cr(probe):
+    sys.exit("LF tripwire self-test: CRLF probe not detected")
+with open(probe, "wb") as f:
+    f.write(b"echo ok\n")
+if has_cr(probe):
+    sys.exit("LF tripwire self-test: LF probe falsely flagged")
+
+files, why = None, None
+try:
+    r = subprocess.run(["git", "ls-files", "-z"], capture_output=True)
+    if r.returncode == 0:
+        files = [p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+        source = "tracked"
+        if not files:
+            files, why = None, "it listed no files"
+    else:
+        why = r.stderr.decode(errors="replace").strip().splitlines()
+        why = why[0] if why else f"exit {r.returncode}"
+except OSError as e:
+    why = str(e)
+
+walk_errors = []
+if files is None:
+    print(f"LF tripwire: git ls-files unusable ({why}); walking the tree instead")
+    files = []
+    for root, dirs, names in os.walk(".", onerror=walk_errors.append):
+        dirs[:] = sorted(d for d in dirs
+                         if d not in (".git", "__pycache__")
+                         and not (root == "." and d in ("build", "gen", "screenshots"))
+                         and not os.path.islink(os.path.join(root, d)))
+        files += [os.path.relpath(os.path.join(root, n)) for n in sorted(names)]
+    source = "on-disk"
+
+checked, bad, unreadable = 0, [], [f"{e.filename}: {e.strerror}" for e in walk_errors]
+for p in files:
+    # symlinks and tracked files deleted in the worktree are skipped
+    if not is_text(p) or os.path.islink(p) or not os.path.isfile(p):
+        continue
+    try:
+        cr = has_cr(p)
+    except OSError as e:
+        unreadable.append(f"{p}: {e.strerror or e}")
+        continue
+    checked += 1
+    if cr:
+        bad.append(p)
+
+def report(paths, head):
+    sys.stderr.write(head)
+    for p in paths[:SHOW]:
+        sys.stderr.write(f"  {p}\n")
+    if len(paths) > SHOW:
+        sys.stderr.write(f"  ... and {len(paths) - SHOW} more\n")
+
+if unreadable:
+    report(unreadable, f"LF tripwire: {len(unreadable)} {source} path(s) could not be read:\n")
+if bad:
+    report(bad, f"LF tripwire: {len(bad)} {source} text file(s) contain CR bytes "
+                f"(convert to LF; .gitattributes sets eol=lf):\n")
+if unreadable or bad:
+    sys.exit(1)
+if checked == 0:
+    sys.exit(f"LF tripwire: 0 {source} text files checked (wrong directory or empty checkout?)")
+print(f"LF tripwire ok ({checked} {source} text files, 0 with CR)")
+PY
+    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
@@ -177,27 +278,97 @@ PY
     printf 'int ft_ok(int x) { return x + 1; }\n' > "$TMP/ft_ok.c"
     clang -m"${ARCHES[0]}" -O2 -c "$TMP/ft_ok.c" -o "$TMP/ft_ok.o" || return 1
     python3 tools/fallthrough_bin.py "$TMP/ft_ok.o" || return 1
+
+    # Verify gen_stubs.py ignores weak undefined references (w) and collects only strong ones (U)
+    cat > "$TMP/stub_weak_test.c" <<'EOF'
+__attribute__((weak)) int albw_opt_weak_fn(void);
+int func_deadbeef(void);
+int stub_weak_probe(void) {
+    return (albw_opt_weak_fn ? albw_opt_weak_fn() : 0) + func_deadbeef();
+}
+EOF
+    clang -m"${ARCHES[0]}" -O1 -c "$TMP/stub_weak_test.c" -o "$TMP/stub_weak_test.o" || return 1
+    python3 - "$TMP/stub_weak_test.o" <<'PY' || return 1
+import sys
+sys.path.insert(0, "tools")
+import gen_stubs
+u = gen_stubs.strong_undefs(sys.argv[1])
+assert "func_deadbeef" in u, f"expected strong undef func_deadbeef, got {u}"
+assert "albw_opt_weak_fn" not in u, f"weak undef must not be stubbed, got {u}"
+print("gen_stubs strong_undefs ok (ignores weak undefs)")
+PY
 }
 
-# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow) ---
-suite_render_standalone() {
-    local m pc
-    local -a sdl_cf=()
-    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
-        :
-    else
+resolve_sdl_cflags() {
+    local m=$1
+    local pc=""
+    [[ "$m" == 32 && -d /usr/lib32/pkgconfig ]] && pc=/usr/lib32/pkgconfig
+    if command -v pkg-config >/dev/null 2>&1 && PKG_CONFIG_LIBDIR="$pc" pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(PKG_CONFIG_LIBDIR="$pc" pkg-config --cflags sdl3))
+        return 0
+    elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
+        SDL_CFLAGS=($(pkg-config --cflags sdl3))
+        return 0
+    elif [[ -f build/deps/sdl3-i686/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/sdl3-i686/include)
+        return 0
+    elif [[ -f build/deps/SDL/include/SDL3/SDL.h ]]; then
+        SDL_CFLAGS=(-Ibuild/deps/SDL/include)
+        return 0
+    fi
+    if [[ ! -f "$TMP/sdl_stub/SDL3/SDL.h" ]]; then
         mkdir -p "$TMP/sdl_stub/SDL3"
         cat > "$TMP/sdl_stub/SDL3/SDL.h" <<'EOF'
 #ifndef ALBW_CI_SDL_STUB_H
 #define ALBW_CI_SDL_STUB_H
+#include <stdbool.h>
 #include <stdint.h>
+typedef uint16_t Uint16;
+typedef uint32_t Uint32;
+typedef uint32_t SDL_PropertiesID;
+typedef uint32_t SDL_InitFlags;
+typedef struct SDL_Gamepad SDL_Gamepad;
 typedef void (*SDL_FunctionPointer)(void);
+#define SDL_INIT_GAMEPAD 0x00002000u
+#define SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN "SDL.gamepad.cap.rumble"
+typedef enum {
+    SDL_JOYSTICK_CONNECTION_INVALID = -1,
+    SDL_JOYSTICK_CONNECTION_UNKNOWN,
+    SDL_JOYSTICK_CONNECTION_WIRED,
+    SDL_JOYSTICK_CONNECTION_WIRELESS
+} SDL_JoystickConnectionState;
+typedef enum {
+    SDL_GAMEPAD_TYPE_UNKNOWN = 0,
+    SDL_GAMEPAD_TYPE_STANDARD,
+    SDL_GAMEPAD_TYPE_XBOX360,
+    SDL_GAMEPAD_TYPE_XBOXONE,
+    SDL_GAMEPAD_TYPE_PS3,
+    SDL_GAMEPAD_TYPE_PS4,
+    SDL_GAMEPAD_TYPE_PS5,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT,
+    SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR
+} SDL_GamepadType;
 void *SDL_GL_GetCurrentContext(void);
 uint64_t SDL_GetTicksNS(void);
 SDL_FunctionPointer SDL_GL_GetProcAddress(const char *proc);
+bool SDL_RumbleGamepad(SDL_Gamepad *gamepad, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble, Uint32 duration_ms);
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *gamepad);
+bool SDL_GetBooleanProperty(SDL_PropertiesID props, const char *name, bool default_value);
+SDL_JoystickConnectionState SDL_GetGamepadConnectionState(SDL_Gamepad *gamepad);
+SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *gamepad);
+SDL_InitFlags SDL_WasInit(SDL_InitFlags flags);
 #endif
 EOF
     fi
+    SDL_CFLAGS=(-I"$TMP/sdl_stub")
+}
+
+# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow, texpack_async) ---
+suite_render_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/spec_key.c native/render/test/spec_key_test.c -lm -o "$TMP/spec_key_test$m" || return 1
@@ -205,24 +376,50 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/prog_cache.c native/render/test/prog_cache_test.c -lm -o "$TMP/prog_cache_test$m" || return 1
         "$TMP/prog_cache_test$m" || return 1
-        pc=""; [[ "$m" == 32 && -d /usr/lib32/pkgconfig ]] && pc=/usr/lib32/pkgconfig
-        if command -v pkg-config >/dev/null 2>&1 && PKG_CONFIG_LIBDIR="$pc" pkg-config --exists sdl3 2>/dev/null; then
-            sdl_cf=($(PKG_CONFIG_LIBDIR="$pc" pkg-config --cflags sdl3))
-        elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists sdl3 2>/dev/null; then
-            sdl_cf=($(pkg-config --cflags sdl3))
-        else
-            sdl_cf=(-I"$TMP/sdl_stub")
-        fi
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
+            -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
+        "$TMP/texpack_async_test$m" || return 1
+        resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
-            -Inative/include "${sdl_cf[@]}" \
+            -Inative/include "${SDL_CFLAGS[@]}" \
             native/render/render.c native/render/spec_key.c native/render/prog_cache.c native/render/fraglight.c \
             native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
         "$TMP/render_shadow_test$m" || return 1
+        ALBW_TEXHASH_BACKOFF=4 "$TMP/render_shadow_test$m" || return 1
     done
 }
 
-# --- 3b. Screen layout / layout.cfg (native/platform/layout.c) ---
+# --- 4. Standalone platform tests (pacing, update_ui, update_install, rumble, readback) ---
+suite_platform_standalone() {
+    local m
+    local -a SDL_CFLAGS=()
+    sed -n '/ALBW_RB_BLOCK_BEGIN/,/ALBW_RB_BLOCK_END/p' native/platform/platform.c > "$TMP/rb_block.inc" || return 1
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/pacing_test.c -o "$TMP/pacing_test$m" || return 1
+        "$TMP/pacing_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
+        "$TMP/update_ui_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror \
+            native/platform/test/update_install_test.c -lz -o "$TMP/update_install_test$m" || return 1
+        "$TMP/update_install_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
+            native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
+        "$TMP/readback_test$m" || return 1
+        resolve_sdl_cflags "$m"
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test$m" || return 1
+        "$TMP/rumble_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DRUMBLE_TEST_NO_GAME "${SDL_CFLAGS[@]}" \
+            native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test_nogame$m" || return 1
+        "$TMP/rumble_test_nogame$m" || return 1
+    done
+}
+
+# --- 4b. Screen layout / layout.cfg (native/platform/layout.c) ---
 suite_layout() {
     local m
     for m in "${ARCHES[@]}"; do
@@ -232,11 +429,34 @@ suite_layout() {
     done
 }
 
-# --- 4. Qt frontend C modules (compile check) ---
+# --- 4c. Qt frontend C modules (compile check) + input.c without rumble.c ---
 suite_qt_c_compile() {
     local cf=(-std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/render -Inative/frontend/qt)
+    local -a SDL_CFLAGS=()
     clang "${cf[@]}" -c native/frontend/qt/fe_gl.c -o "$TMP/fe_gl.o" || return 1
     clang "${cf[@]}" -c native/frontend/qt/fe_plat.c -o "$TMP/fe_plat.o" || return 1
+    clang "${cf[@]}" -Inative/platform -c native/platform/layout.c -o "$TMP/qt_layout.o" || return 1
+    resolve_sdl_cflags 64
+    cat > "$TMP/rumble_weak_link.c" <<'EOF'
+#include "rumble.h"
+int main(void) {
+    if (rumble_set_gamepad) rumble_set_gamepad(0);
+    if (rumble_hard_stop) rumble_hard_stop(true);
+    return (rumble_set_gamepad != 0 || rumble_hard_stop != 0) ? 1 : 0;
+}
+EOF
+    clang -std=gnu11 -O2 -Wall -Wextra -Werror -Inative/platform "${SDL_CFLAGS[@]}" \
+        "$TMP/rumble_weak_link.c" -o "$TMP/rumble_weak_link" || return 1
+    "$TMP/rumble_weak_link" || return 1
+    if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+        clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
+            -c native/platform/input.c -o "$TMP/input_no_rumble.o" || return 1
+        if nm -u "$TMP/input_no_rumble.o" | grep -E '^[[:space:]]*U[[:space:]]+rumble_' >/dev/null; then
+            echo "input.c has strong (non-weak) undefined reference to rumble_*:" >&2
+            nm -u "$TMP/input_no_rumble.o" | grep 'rumble_' >&2
+            return 1
+        fi
+    fi
 }
 
 # --- 5. Runtime savestate / ss_convert compile checks ---
@@ -371,9 +591,10 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache)" suite_render_standalone
+run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
+run_suite "platform_standalone (pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
 run_suite "layout (layout.cfg, window geometry)" suite_layout
-run_suite "qt_c_compile (fe_gl, fe_plat)" suite_qt_c_compile
+run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework

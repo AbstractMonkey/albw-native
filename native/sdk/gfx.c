@@ -88,6 +88,7 @@
 #include <SDL3/SDL.h>
 
 #include "../platform/platform.h"
+#include "../platform/pacing.h"   /* the 60 Hz master clock (vcount / wait_vblank_paced) */
 #include "../render/render.h"
 #include "../runtime/runtime.h"
 #include "../include/gptr.h" /* ALBW_GP: game pointer words (x86-64 low-4GB build) */
@@ -124,7 +125,7 @@ enum { PICA_RGBA8 = 0, PICA_RGB8 = 1, PICA_RGB565 = 2, PICA_RGB5A1 = 3, PICA_RGB
 #define VRAM_SIZE     0x600000u
 #define VRAM_HALF     0x300000u
 
-#define VBLANK_NS 16666667ull       /* host vblank: 60 Hz, same grid as plat_end_frame */
+#define VBLANK_NS 16666667ull       /* ALBW_PACING_LEGACY=1: the old host vblank, a 60 Hz grid of its own */
 #define VCOUNT_WRAP 0x7FFFFFFFu     /* the SDK counter wraps like 006020AC (mod 0x7FFFFFFF) */
 #define KEEPALIVE_NS 100000000ull   /* re-present at least every 100 ms while the game swaps */
 #define PUMP_NS 4000000ull          /* SDL pump interval while the game spins on CheckVSync */
@@ -276,12 +277,22 @@ static struct {
 } G = {.next_list_id = 1, .next_dbuf_id = 1, .shown = {{0, 0, 0, 1}, {0, 0, 0, 1}}};
 
 static uint8_t *g_vram;              /* VRAM_SIZE bytes */
-static uint64_t g_t0;
+static uint64_t g_t0;                /* ALBW_PACING_LEGACY=1: the legacy vblank grid's start (now_ns) */
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
+/* The vblank counter (nngxCheckVSync / WaitVSync) is the platform's 60 Hz master clock (pacing.h,
+ * plat_vblank_count / plat_vblank_until: the pacer's grid, on plat_ticks_ns()). Weak: a platform layer
+ * without them gets a free-running exact 60 Hz grid here, on the same plat_ticks_ns(). Kept out of
+ * struct G (the "GFX1" save-state section is sizeof G). */
+__attribute__((weak)) uint64_t plat_vblank_count(void);
+__attribute__((weak)) uint64_t plat_vblank_until(uint64_t n);
+static int g_vbl_legacy;             /* ALBW_PACING_LEGACY=1 */
+static PaceClock g_vbl_clk = {0, 0, 100};   /* no plat_vblank_*: epoch at init */
 
 static void init_once(void) {
     g_trace = getenv("ALBW_GFX_TRACE") != NULL;
     g_t0 = now_ns();
+    g_vbl_legacy = pace_env_flag(getenv("ALBW_PACING_LEGACY"), 0);
+    if (!g_vbl_legacy && !plat_vblank_count) g_vbl_clk.epoch_ns = plat_ticks_ns();
     /* VRAM at its 3DS address if free (see header), else anywhere low */
     void *want = (void *)(uintptr_t)VRAM_3DS_BASE;
     void *p = MAP_FAILED;
@@ -762,9 +773,9 @@ void func_003E32EC(void *dst, const void *src, uint32_t size, uint32_t flush, ui
 /* USA 003E336C (+4 alias 003E3370)  wait for the next GSP interrupt (WaitSynchronization on the
  * relay event) () -> void; used by nngx Wait* loops. Native: the only periodic interrupt left is
  * the host vblank, so wait for the next one. Confidence: medium. */
-static void wait_vblank(void);
-void func_003E336C(void) { wait_vblank(); }
-void func_003E3370(void) { wait_vblank(); }
+static void wait_vblank_paced(void);
+void func_003E336C(void) { wait_vblank_paced(); }
+void func_003E3370(void) { wait_vblank_paced(); }
 
 /* USA 003E3380  GX command-queue header init (queue*, shm) -> void. Native: no queue. High. */
 void func_003E3380(void *queue, void *shm) {}
@@ -847,7 +858,7 @@ uint32_t func_003E3744(void) { return 0; }
  * Confidence: medium. */
 void func_003E376C(int32_t *state) {}
 void func_003E395C(int32_t *state) {}
-void func_003E3AB4(int32_t *state) { wait_vblank(); }
+void func_003E3AB4(int32_t *state) { wait_vblank_paced(); }
 
 /* USA 003E3AFC  GX command 3 DisplayTransfer (src, src_w, src_h, dst, dst_w, dst_h, flags);
  * flags bits 8-10 = input format, 12-14 = output format (dispatcher 0060226C). Native: if dst is
@@ -1607,12 +1618,36 @@ void func_00601658(uint32_t display) {
 
 /* ================================================================== nngx: vsync */
 
-static uint32_t vcount(void) {
-    ensure_init();
-    return (uint32_t)(((now_ns() - g_t0) / VBLANK_NS) % VCOUNT_WRAP);
+/* vblanks so far (not wrapped) */
+static __attribute__((noinline)) uint64_t vbl_count(void) {
+    if (g_vbl_legacy) return (now_ns() - g_t0) / VBLANK_NS;
+    if (plat_vblank_count) return plat_vblank_count();
+    return pace_clock_count(&g_vbl_clk, plat_ticks_ns());
 }
 
-static void wait_vblank(void) {
+/* ns until the count passes n (0: it has) */
+static __attribute__((noinline)) uint64_t vbl_until(uint64_t n) {
+    if (g_vbl_legacy) {
+        uint64_t t = now_ns() - g_t0, next = (n + 1) * VBLANK_NS;
+        return t >= next ? 0 : next - t;
+    }
+    if (plat_vblank_until) return plat_vblank_until(n);
+    uint64_t now = plat_ticks_ns();
+    if (pace_clock_count(&g_vbl_clk, now) > n) return 0;
+    uint64_t t = pace_clock_time(&g_vbl_clk, n + 1);
+    return t > now ? t - now : 1;
+}
+
+static uint32_t vcount(void) {
+    ensure_init();
+    return (uint32_t)(vbl_count() % VCOUNT_WRAP);
+}
+
+/* ALBW_PACING_LEGACY=1: the next vblank after the present on gfx.c's own 60 Hz grid. Kept exactly as in
+ * the builds before the master clock (body and code): a save state from them can hold a game thread
+ * parked here (savestate same_code), so this function never changes; the game reaches the master clock
+ * through wait_vblank_paced. */
+static __attribute__((used, noinline)) void wait_vblank(void) {
     ensure_init();
     if (on_gl_thread()) present_maybe(); /* a swapped frame is shown at this vblank (SwapBuffers) */
     uint64_t t = now_ns() - g_t0;
@@ -1622,6 +1657,35 @@ static void wait_vblank(void) {
         t = now_ns() - g_t0;
         if (t >= next) return;
         uint64_t left = next - t;
+        sleep_ns(left < PUMP_NS ? left : PUMP_NS);
+    }
+}
+
+/* present_maybe, and whether it presented: plat_end_frame ran (and paced the frame). GL thread only
+ * (G.presents is the GL thread's); present_maybe itself stays as it was (save states resume in it). */
+static inline bool present_maybe_ret(void) {
+    uint64_t before = G.presents;
+    present_maybe();
+    return G.presents != before;
+}
+
+/* nngxWaitVSync / the SDK's vblank waits on the master clock: the next vblank after the call. On the GL
+ * thread a present already waited for it (plat_end_frame: the pacer's sleep to the vblank, or the locked
+ * swap that steps the clock), so the wait ends with the present instead of a vblank later (59.94 Hz,
+ * adaptive vsync: no second dropped frame); with nothing to present, or on another thread, it waits
+ * until the count passes the one at its entry. ALBW_PACING_LEGACY=1: wait_vblank, as before. */
+static __attribute__((noinline)) void wait_vblank_paced(void) {
+    ensure_init();
+    if (g_vbl_legacy) {
+        wait_vblank();
+        return;
+    }
+    if (on_gl_thread() && present_maybe_ret()) return;
+    uint64_t n = vbl_count();
+    for (;;) {
+        pump(false);
+        uint64_t left = vbl_until(n);
+        if (!left) return;
         sleep_ns(left < PUMP_NS ? left : PUMP_NS);
     }
 }
@@ -1643,7 +1707,7 @@ int32_t func_005FF6E4(uint32_t display) {
  * high (body). */
 void func_0060188C(uint32_t display) {
     if (display < NN_GX_DISPLAY0 || display > NN_GX_DISPLAY_BOTH) return;
-    wait_vblank();
+    wait_vblank_paced();
 }
 
 /* ================================================================== native API (typed) */

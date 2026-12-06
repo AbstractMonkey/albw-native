@@ -10,7 +10,13 @@
  * Samples outside the executable (libc, the GL driver, SDL): the last 65536 are resolved with
  * dladdr to library + nearest exported symbol ("@ <lib> <sym> <count>" lines); no frame pointers
  * to attribute them to a caller.
- * Written because perf_event_open is not available in this environment (perf_event_paranoid). */
+ * Written because perf_event_open is not available in this environment (perf_event_paranoid).
+ *
+ * Windows (windows/loader.c): sigaction / setitimer are stubs there, so the loader samples instead - a helper
+ * thread suspends the game's threads ~1000 times a second and reads their EIP - and writes <file> in this format
+ * (plus "# thread" lines and more header fields). It sets ALBW_PROFILE_LOADER=1 before the game starts; then
+ * prof_init() leaves <file> to it and prof_frame() only counts frames in albw_prof_frames, which the loader
+ * reads for its 600-frame dumps and the header (two writers would clobber each other's file). */
 #define _GNU_SOURCE
 #include <signal.h>
 #include <stdint.h>
@@ -31,6 +37,10 @@ static uint32_t g_total, g_outside;
 static uintptr_t g_out_pc[OUT_RING];
 static const char *g_path;
 static long g_frames;
+static long g_hz;
+static int g_external;   /* another sampler (the Windows loader) owns ALBW_PROFILE's file: count frames only */
+/* presented frames, for an external sampler: windows/loader.c finds it by name in the symbol table */
+volatile uint32_t albw_prof_frames;
 
 static void on_prof(int sig, siginfo_t *si, void *ctx) {
     (void)sig; (void)si;
@@ -69,9 +79,9 @@ static void prof_dump(void) {
     FILE *f = fopen(tmp, "w");
     if (!f) return;
     uint32_t total = g_total, out = g_outside;
-    fprintf(f, "# samples %u in_text %u outside %u frames %ld\n", total, total - out, out, g_frames);
+    fprintf(f, "# samples %u in_text %u outside %u frames %ld hz %ld platform linux\n", total, total - out, out, g_frames, g_hz);
     size_t n = (g_hi - g_lo) >> 4;
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i <= n; i++)
         if (g_hist[i]) fprintf(f, "%lx %u\n", (unsigned long)(g_lo + (i << 4)), g_hist[i]);
     /* outside samples (up to the last OUT_RING): "@ <library> <symbol> <count>" */
     struct { const char *lib, *sym; uintptr_t off; uint32_t n; } agg[512];
@@ -105,6 +115,17 @@ static void prof_dump(void) {
 void prof_init(void) {
     const char *p = getenv("ALBW_PROFILE");
     if (!p || !*p) return;
+    const char *ext = getenv("ALBW_PROFILE_LOADER");
+    if (ext && *ext == '1') {
+        g_external = 1;
+        fprintf(stderr, "profile: sampled by the Windows loader (ALBW.exe) -> %s\n", p);
+        return;
+    }
+#ifdef ALBW_WINDOWS
+    /* no SIGPROF on Windows: without the loader's sampler, a dump here would only overwrite <file> with nothing */
+    fprintf(stderr, "profile: ALBW_PROFILE is set but ALBW.exe did not start its sampler; nothing is recorded\n");
+    return;
+#endif
     dl_iterate_phdr(find_text, NULL);
     if (g_hi <= g_lo) return;
     g_hist = calloc(((g_hi - g_lo) >> 4) + 1, sizeof *g_hist);
@@ -117,7 +138,8 @@ void prof_init(void) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, NULL);
     const char *hz = getenv("ALBW_PROFILE_HZ");
-    long us = 1000000 / (hz && atol(hz) > 0 ? atol(hz) : 1000);
+    g_hz = hz && atol(hz) > 0 ? atol(hz) : 1000;
+    long us = 1000000 / g_hz;
     struct itimerval it = {{0, us}, {0, us}};
     setitimer(ITIMER_PROF, &it, NULL);
     atexit(prof_dump);
@@ -125,6 +147,7 @@ void prof_init(void) {
 }
 
 void prof_frame(void) {
+    if (g_external) { __atomic_add_fetch(&albw_prof_frames, 1, __ATOMIC_RELAXED); return; }
     if (!g_path) return;
     if (++g_frames % 600 == 0) prof_dump();
 }

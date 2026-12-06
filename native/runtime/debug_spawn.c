@@ -23,11 +23,32 @@ void func_0019B064(int profile, int flag, uint32_t arg);
 uint32_t func_002E01AC(uint32_t id);   /* number of resource slots of a profile id */
 uint32_t func_002E0150(uint32_t id);   /* the profile's resource name list (ActorProfile data) */
 
+extern int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed) __attribute__((weak));
+
+static const uint8_t *dbg_guest_ptr(uint32_t va, size_t need) {
+    if (!va) return NULL;
+    if (albw_mem_ss_region) {
+        for (int r = 0; r < 2; r++) {
+            uint8_t *base = NULL;
+            uint32_t committed = 0;
+            if (albw_mem_ss_region(r, &base, &committed) != 0 || !base || committed == 0) continue;
+            uint64_t rva = (uint64_t)(uintptr_t)base;
+            if ((uint64_t)va >= rva && (uint64_t)va - rva <= (uint64_t)committed &&
+                (uint64_t)need <= (uint64_t)committed - ((uint64_t)va - rva))
+                return base + ((uint64_t)va - rva);
+        }
+        return NULL;
+    }
+    return (uint64_t)va <= UINTPTR_MAX - need ? (const uint8_t *)(uintptr_t)va : NULL;
+}
+
 const float *albw_debug_player_pos(void) {
-    uint32_t root = *(uint32_t *)data_0070FB60;
-    if (!root) return NULL;
-    uint32_t p = *(uint32_t *)(uintptr_t)(root + 0x1C);
-    return p ? (const float *)(uintptr_t)p : NULL;
+    uint32_t root = 0, p = 0;
+    memcpy(&root, data_0070FB60, 4);
+    const uint8_t *rp = dbg_guest_ptr(root, 0x20u);
+    if (!rp) return NULL;
+    memcpy(&p, rp + 0x1C, 4);
+    return (const float *)(const void *)dbg_guest_ptr(p, 12u);
 }
 
 int albw_debug_profile(const char *name) {
@@ -48,10 +69,12 @@ int albw_debug_profile(const char *name) {
 static struct { uint32_t actor, id, area; } g_spawned[SPAWNED_MAX];
 static uint32_t area_key(void) {
     extern char data_00709DF8[];
-    uint32_t mgr = *(uint32_t *)data_00709DF8;
-    if (!mgr) return 0;
-    return 1u << 31 | (uint32_t)*(uint8_t *)(uintptr_t)(mgr + 0x18) << 16 |
-           (*(uint32_t *)(uintptr_t)(mgr + 0x1C) & 0xFFFF);
+    uint32_t mgr = 0, scene = 0;
+    memcpy(&mgr, data_00709DF8, 4);
+    const uint8_t *mp = dbg_guest_ptr(mgr, 0x20u);
+    if (!mp) return 0;
+    memcpy(&scene, mp + 0x1C, 4);
+    return 1u << 31 | (uint32_t)mp[0x18] << 16 | (scene & 0xFFFF);
 }
 static void remember_spawn(uint32_t a) {
     for (int i = 0; i < SPAWNED_MAX; i++)

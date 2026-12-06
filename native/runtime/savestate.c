@@ -69,6 +69,7 @@ size_t fraglight_export(void **out);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
 void render_ss_loaded(void);
+extern void plat_ss_loaded(void) __attribute__((weak));
 const char *albw_rom_path(void);
 extern char data_00709DF8[] __attribute__((weak));   /* scene manager: +0x18 s8 course, +0x1C s32 scene */
 
@@ -633,6 +634,94 @@ static __attribute__((noinline)) void black_shueyes_pmf_repair(void) {
         fprintf(stderr, "savestate: %d EnemyBlackShueyes state-table pointer(s) from an older build repaired\n", fixed);
 }
 
+/* ------------------------------------------------------------------ old states: ObjIceFloor size
+ * Older builds suffered a Ghidra stack-spill bug in func_001920E4 that overwrote size=2.0f with
+ * ActorCreateParams's default 1.0f, spawning ObjIceFloor actors with a 1.0 x 0.5 x 1.0 OBB collider
+ * inside a 2.0 x 2.0 platform model and leaving a 1.0-unit lava gap between adjacent tiles. On
+ * load of a pre-fix state, repair active ObjIceFloor instances (and their attached OBB shape +
+ * world AABB) matching the strict 1.0f fingerprint back to 2.0f. Kept noinline so
+ * albw_ss_frame_point's stack frame stays unchanged. */
+extern char data_006CD980[] __attribute__((weak));   /* ObjIceFloor vtable */
+extern char data_006ED880[] __attribute__((weak));   /* ColComp vtable */
+
+static void ss_wr32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
+static void ss_wr_f32(uint8_t *p, float v) { memcpy(p, &v, 4); }
+static float ss_absf(float f) {
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    u &= 0x7FFFFFFFu;
+    memcpy(&f, &u, 4);
+    return f;
+}
+
+static __attribute__((noinline)) void icefloor_size_repair(const size_t lens[2]) {
+    if (!&data_006CD980 || !&data_006ED880) return;
+    uintptr_t ice_vt_p = (uintptr_t)data_006CD980;
+    uintptr_t col_vt_p = (uintptr_t)data_006ED880;
+    if (!ice_vt_p || !col_vt_p || ice_vt_p > 0xFFFFFFFFu || col_vt_p > 0xFFFFFFFFu) return;
+    uint32_t vt_icefloor = (uint32_t)ice_vt_p;
+    uint32_t vt_colcomp = (uint32_t)col_vt_p;
+
+    uint8_t *bases[2] = {NULL, NULL};
+    for (int r = 0; r < 2; r++) {
+        uint32_t c = 0;
+        albw_mem_ss_region(r, &bases[r], &c);
+    }
+
+    int fixed = 0;
+    for (int r = 0; r < 2; r++) {
+        if (!bases[r] || lens[r] < 0x42Au) continue;
+        for (size_t off = 0; off + 0x42Au <= lens[r]; off += 4u) {
+            uint8_t *a = bases[r] + off;
+            if (ss_rd32(a + 0x000) != vt_icefloor) continue;
+            if (ss_rd32(a + 0x320) != vt_icefloor + 0x54u) continue;
+            if (ss_rd32(a + 0x414) != 0x3F800000u) continue;   /* size == 1.0f */
+            uint32_t col_va = ss_rd32(a + 0x40C);
+            uint32_t eff_va = ss_rd32(a + 0x410);
+            const uint8_t *col = ss_region_ptr(bases, lens, col_va, 0x48u);
+            uint8_t *eff = ss_region_ptr(bases, lens, eff_va, 0x88u);
+            if (!col || !eff) continue;
+            if (ss_rd32(col + 0x00) != vt_colcomp || ss_rd32(col + 0x18) != eff_va) continue;
+            if (ss_rd16(eff + 0x54) != 8u || ss_rd16(eff + 0x28) != 0x02C1u) continue;
+            if (ss_rd32(eff + 0x58) != 0x3F800000u || ss_rd32(eff + 0x5C) != 0x3F000000u ||
+                ss_rd32(eff + 0x60) != 0x3F800000u)
+                continue;
+            if (!ss_kcl_f32_finite(ss_rd32(eff + 0x04)) || !ss_kcl_f32_finite(ss_rd32(eff + 0x08)) ||
+                !ss_kcl_f32_finite(ss_rd32(eff + 0x0C)))
+                continue;
+            int m_ok = 1;
+            float m[9];
+            for (int k = 0; k < 9; k++) {
+                uint32_t bits = ss_rd32(eff + 0x64 + (size_t)k * 4u);
+                if (!ss_kcl_f32_finite(bits)) { m_ok = 0; break; }
+                m[k] = ss_kcl_rd_f32(eff + 0x64 + (size_t)k * 4u);
+            }
+            if (!m_ok) continue;
+
+            float pos[3] = {
+                ss_kcl_rd_f32(eff + 0x04),
+                ss_kcl_rd_f32(eff + 0x08),
+                ss_kcl_rd_f32(eff + 0x0C),
+            };
+            ss_wr32(a + 0x414, 0x40000000u);     /* 2.0f */
+            ss_wr32(eff + 0x58, 0x40000000u);    /* 2.0f */
+            ss_wr32(eff + 0x60, 0x40000000u);    /* 2.0f */
+            float ex = ss_absf(m[0]) * 1.0f + ss_absf(m[1]) * 0.25f + ss_absf(m[2]) * 1.0f;
+            float ey = ss_absf(m[3]) * 1.0f + ss_absf(m[4]) * 0.25f + ss_absf(m[5]) * 1.0f;
+            float ez = ss_absf(m[6]) * 1.0f + ss_absf(m[7]) * 0.25f + ss_absf(m[8]) * 1.0f;
+            ss_wr_f32(eff + 0x34, pos[0] - ex);
+            ss_wr_f32(eff + 0x38, pos[1] - ey);
+            ss_wr_f32(eff + 0x3C, pos[2] - ez);
+            ss_wr_f32(eff + 0x40, pos[0] + ex);
+            ss_wr_f32(eff + 0x44, pos[1] + ey);
+            ss_wr_f32(eff + 0x48, pos[2] + ez);
+            fixed++;
+        }
+    }
+    if (fixed)
+        fprintf(stderr, "savestate: %d ObjIceFloor collider(s) from an older build repaired (size 1.0 -> 2.0)\n", fixed);
+}
+
 typedef struct { AlbwCtx ctx; uintptr_t sp, base; uint32_t len; } MainHdr;
 
 /* for ss_convert.c: the records' layout and the saved ranges */
@@ -652,8 +741,19 @@ static SsRangeInfo *ss_range_info(void) {
 
 static void put_blob(SsBuf *b, uint32_t tag, void *p, size_t n) { ss_section(b, tag, p, n); free(p); }
 
+/* the main thread's TLS block (MTLS, right after MAIN). Out of line so do_save's frame and its
+ * post-albw_ctx_save resume path keep the layout of the builds whose states it resumes. */
+static __attribute__((noinline)) void write_main_tls(SsBuf *b, size_t tls_n) {
+    if (b->err) return;
+    void *tls = tls_n ? calloc(1, tls_n) : NULL;
+    if (tls_n && !tls) { b->err = 1; return; }   /* out of memory: the save fails (do_save checks b->err) */
+    albw_os_ss_main_tls(tls, tls_n, 0);
+    put_blob(b, TAG('M', 'T', 'L', 'S'), tls, tls_n);
+}
+
 /* everything except the main thread (MAIN, written first by do_save) */
 static void write_body(SsBuf *b) {
+    if (b->err) return;
     ss_put_u32(b, TAG('R', 'N', 'G', 'S'));
     ss_put_u32(b, (uint32_t)g_nranges);
     for (int i = 0; i < g_nranges; i++) { ss_put_u32(b, (uint32_t)g_ranges[i].n); ss_put(b, g_ranges[i].p, g_ranges[i].n); }
@@ -669,8 +769,9 @@ static void write_body(SsBuf *b) {
     size_t asz;
     ss_section(b, TAG('A', 'R', 'N', 'A'), pmem_area(PMEM_ARENA, &asz), an);
     size_t hn = h3d_ss_state(NULL, 0, 0);
-    void *hs = malloc(hn);
-    h3d_ss_state(hs, hn, 0);
+    void *hs = hn ? malloc(hn) : NULL;
+    if (hn && !hs) { b->err = 1; return; }   /* out of memory: the save fails (do_save checks b->err) */
+    if (hs) h3d_ss_state(hs, hn, 0);
     put_blob(b, TAG('H', '3', 'D', 'R'), hs, hn);
     void *p;
     size_t n = render_pool_export(&p);
@@ -699,9 +800,7 @@ static __attribute__((noinline)) void do_save(int slot) {
     ss_put_u32(&b, TAG('M', 'A', 'I', 'N'));
     ss_put(&b, &mh, sizeof mh);
     ss_put(&b, (const void *)mh.sp, mh.len);
-    void *tls = calloc(1, tls_n);
-    albw_os_ss_main_tls(tls, tls_n, 0);
-    put_blob(&b, TAG('M', 'T', 'L', 'S'), tls, tls_n);
+    write_main_tls(&b, tls_n);
     write_body(&b);
     {   /* what a later build needs to convert this state */
         SsLayout lay;
@@ -861,6 +960,7 @@ static void do_load(int slot) {
     if (&g_eft_tex_lo && eft_lo) { g_eft_tex_lo = eft_lo; g_eft_tex_hi = eft_hi; }
     kcl_prism_repair(memn);
     black_shueyes_pmf_repair();
+    icefloor_size_repair(memn);
     pmem_arena_restore(arena, an);
     h3d_ss_state((void *)h3, hn, 1);
     if (render_pool_import(pool, pn) || fraglight_import(flr, fn) || light_ss_import(lsd, ln))
@@ -871,6 +971,7 @@ static void do_load(int slot) {
     b->rd = os_at;
     albw_os_ss_load(b);   /* the other threads are back in their saved waits (still parked) */
     albw_os_ss_main_tls((void *)mtls, albw_os_ss_main_tls_size(), 1);
+    if (plat_ss_loaded) plat_ss_loaded();
     albw_ctx_run_on(g_main_alt + MAIN_ALT, main_restore_tramp, NULL);   /* -> do_save's second return */
 fail:
     note("Cannot load state %d: %s", slot + 1, why);

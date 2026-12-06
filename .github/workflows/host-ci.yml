@@ -24,9 +24,25 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang \
             gcc-multilib \
+            gcc-mingw-w64-i686 \
+            libz-mingw-w64-dev \
             libc6-dev-i386 \
             zlib1g-dev \
+            lib32z1-dev \
             python3
 
       - name: Run host test suite
         run: bash tools/run_host_tests.sh
+
+      # The Windows loader with the release flags (windows/build_windows.sh), compiled to an object
+      # (not -fsyntax-only) so -O2 / -mstackrealign codegen, middle-end warnings and the inline
+      # __asm__ blocks are checked too. zlib.h / zconf.h come from libz-mingw-w64-dev, in MinGW's own
+      # sysroot (/usr/i686-w64-mingw32/include). -Wno-error=array-bounds: MinGW's NtCurrentTeb()
+      # (winnt.h -> __readfsdword) trips -Warray-bounds once inlined at -O2; -Wno-error=format-truncation:
+      # newer MinGW GCC flags snprintf path joins into MAX_PATH/MAX_PATH*2 buffers; both stay warnings.
+      - name: MinGW compile check (windows/loader.c)
+        run: |
+          set -euo pipefail
+          i686-w64-mingw32-gcc -O2 -mstackrealign -Wall -Wno-unused-function -Werror \
+            -Wno-error=array-bounds -Wno-error=format-truncation -c windows/loader.c -o /dev/null
+          echo "windows/loader.c: MinGW compile check ok"

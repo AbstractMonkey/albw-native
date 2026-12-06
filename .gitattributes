@@ -1,0 +1,37 @@
+# Every text file is stored and checked out with LF line endings, on every platform (a CR byte
+# breaks bash scripts, AppRun and the tools' parsers; tools/run_host_tests.sh has a CR tripwire).
+* text=auto eol=lf
+
+# Binary assets: `binary` (= -diff -merge -text): never line-ending normalised, diffed or
+# text-merged (checked-in ones: *.png, *.pkl; the rest are build outputs, ROM images, save states,
+# recordings and release packages that must stay byte-exact if they are ever added).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.ppm binary
+*.bin binary
+*.zip binary
+*.7z binary
+*.tgz binary
+*.gz binary
+*.xz binary
+*.o binary
+*.a binary
+*.dll binary
+*.exe binary
+*.so binary
+*.apk binary
+*.AppImage binary
+*.3ds binary
+*.cci binary
+*.cia binary
+*.cxi binary
+*.state binary
+*.pkl binary
+*.wav binary
+*.ogg binary
+*.mp4 binary
+*.ttf binary
+*.otf binary

@@ -22,58 +22,58 @@ static const char *SEL_VS =
 typedef struct { int16_t x, y, w, h; uint8_t native; } SelTarget;   /* centre, size; native: the game draws its own cursor there */
 
 static const SelTarget SEL_MAP[] = {
-    {22, 20, 40, 40},                        /* + (pins) */
-    {22, 72, 40, 40},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
-    {22, 142, 36, 40},                       /* pin counter */
-    {288, 135, 46, 46},                      /* Y item slot */
-    {80, 226, 156, 26}, {240, 226, 156, 26}, /* Gear / Items tabs */
+    {22, 20, 40, 40, 0},                        /* + (pins) */
+    {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
+    {22, 142, 36, 40, 0},                       /* pin counter */
+    {288, 135, 46, 46, 0},                      /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0}, /* Gear / Items tabs */
 };
 /* the map page once Link has the bell (Irene's weather-vane warp): a bell button bottom left, the
    Gear / Items tabs move right and get narrower */
 static const SelTarget SEL_MAP_BELL[] = {
-    {22, 20, 40, 40},                        /* + (pins) */
-    {22, 72, 40, 40},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
-    {22, 142, 36, 40},                       /* pin counter */
-    {288, 135, 46, 46},                      /* Y item slot */
-    {28, 226, 52, 26},                       /* bell */
-    {124, 226, 124, 26}, {255, 226, 128, 26}, /* Gear / Items tabs */
+    {22, 20, 40, 40, 0},                        /* + (pins) */
+    {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
+    {22, 142, 36, 40, 0},                       /* pin counter */
+    {288, 135, 46, 46, 0},                      /* Y item slot */
+    {28, 226, 52, 26, 0},                       /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0}, /* Gear / Items tabs */
 };
 /* a dungeon's map: floor buttons on the left instead of the pins; wide Gear / Items tabs */
 static const SelTarget SEL_DUNGEON[] = {
-    {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
-    {288, 138, 46, 46},                                       /* Y item slot */
-    {80, 226, 156, 26}, {240, 226, 156, 26},                  /* Gear / Items tabs */
+    {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0},                  /* Gear / Items tabs */
 };
 /* a dungeon's map once Link has the bell: the same bell button and narrower tabs as the world map (GitHub #43) */
 static const SelTarget SEL_DUNGEON_BELL[] = {
-    {35, 54, 62, 34}, {35, 97, 62, 34}, {35, 139, 62, 34},   /* floors */
-    {288, 138, 46, 46},                                       /* Y item slot */
-    {28, 226, 52, 26},                                        /* bell */
-    {124, 226, 124, 26}, {255, 226, 128, 26},                 /* Gear / Items tabs */
+    {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {28, 226, 52, 26, 0},                                        /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0},                 /* Gear / Items tabs */
 };
 static const SelTarget SEL_ITEMS[] = {
     {33, 27, 46, 44, 1}, {80, 27, 46, 44, 1}, {127, 27, 46, 44, 1}, {174, 27, 46, 44, 1}, {221, 27, 46, 44, 1},
     {33, 72, 46, 44, 1}, {80, 72, 46, 44, 1}, {127, 72, 46, 44, 1}, {174, 72, 46, 44, 1}, {221, 72, 46, 44, 1},
     {33, 117, 46, 44, 1}, {80, 117, 46, 44, 1}, {127, 117, 46, 44, 1}, {174, 117, 46, 44, 1}, {221, 117, 46, 44, 1},
     {33, 162, 46, 44, 1}, {80, 162, 46, 44, 1}, {127, 162, 46, 44, 1}, {174, 162, 46, 44, 1}, {221, 162, 46, 44, 1},
-    {285, 135, 50, 50},                      /* Y item slot */
-    {160, 226, 300, 26},                     /* Close */
+    {285, 135, 50, 50, 0},                      /* Y item slot */
+    {160, 226, 300, 26, 0},                     /* Close */
 };
 static const SelTarget SEL_GEAR[] = {
-    {37, 40, 40, 40}, {82, 40, 40, 40}, {125, 40, 40, 40},                       /* sword, tunic, - */
-    {37, 92, 40, 40}, {80, 92, 40, 40}, {122, 92, 40, 40},                       /* rings */
-    {37, 133, 40, 40}, {80, 133, 40, 40}, {122, 133, 40, 40},
-    {232, 26, 30, 32}, {185, 40, 30, 32}, {285, 40, 30, 32}, {232, 63, 30, 30},  /* pendants etc. */
-    {169, 95, 28, 32}, {208, 101, 30, 30}, {256, 101, 30, 30}, {298, 95, 28, 32},
-    {202, 140, 30, 32}, {262, 140, 30, 32},
-    {33, 178, 40, 36},                                                            /* heart */
-    {85, 178, 40, 24}, {127, 178, 40, 24}, {165, 178, 40, 24}, {205, 178, 40, 24}, {245, 178, 40, 24}, {285, 178, 40, 24},
-    {160, 226, 300, 26},                                                          /* Close */
+    {37, 40, 40, 40, 0}, {82, 40, 40, 40, 0}, {125, 40, 40, 40, 0},                       /* sword, tunic, - */
+    {37, 92, 40, 40, 0}, {80, 92, 40, 40, 0}, {122, 92, 40, 40, 0},                       /* rings */
+    {37, 133, 40, 40, 0}, {80, 133, 40, 40, 0}, {122, 133, 40, 40, 0},
+    {232, 26, 30, 32, 0}, {185, 40, 30, 32, 0}, {285, 40, 30, 32, 0}, {232, 63, 30, 30, 0},  /* pendants etc. */
+    {169, 95, 28, 32, 0}, {208, 101, 30, 30, 0}, {256, 101, 30, 30, 0}, {298, 95, 28, 32, 0},
+    {202, 140, 30, 32, 0}, {262, 140, 30, 32, 0},
+    {33, 178, 40, 36, 0},                                                            /* heart */
+    {85, 178, 40, 24, 0}, {127, 178, 40, 24, 0}, {165, 178, 40, 24, 0}, {205, 178, 40, 24, 0}, {245, 178, 40, 24, 0}, {285, 178, 40, 24, 0},
+    {160, 226, 300, 26, 0},                                                          /* Close */
 };
 /* the world map dimmed by a cutscene with only the Maiamai Map icon lit (Mother Maiamai: "tap the Maiamai
    Map icon on your Touch Screen"): that icon is the one target */
 static const SelTarget SEL_MAIAMAI[] = {
-    {22, 72, 40, 40},
+    {22, 72, 40, 40, 0},
 };
 enum { SEL_PAGE_MAP, SEL_PAGE_ITEMS, SEL_PAGE_GEAR, SEL_PAGE_MAP_BELL, SEL_PAGE_DUNGEON, SEL_PAGE_MAIAMAI, SEL_PAGE_DUNGEON_BELL,
        SEL_PAGE_OTHER /* a page with controls of its own (the bell's warp menu): input passes through */ };
@@ -96,6 +96,23 @@ static int g_sel_autotap;                  /* frames of a tap when moving onto a
 static int g_sel_arrive;                   /* frames until the Items page, just opened, gets that tap */
 static uint32_t g_sel_prev;
 static GLuint g_sel_tex;
+static int g_sel_fresh;                    /* the page was recognised since the bottom screen came up (sel_composite) */
+static uint32_t g_sel_cell_tag;            /* the Items cell whose bracket corner was last read (SEL_CELL_TAG), 0 = none */
+static int g_sel_cell_lit;                 /* ... and the game's bracket was drawn there */
+static int g_sel_bell, g_sel_wood_frames;
+#define SEL_CELL_TAG(page, idx) (0x80000000u | (uint32_t)(page) << 16 | (uint32_t)(idx))
+
+static void sel_ss_loaded(void) {
+    g_sel_fresh = 0;
+    g_sel_on = 0;
+    g_sel_warp = g_sel_warp_ok = 0;
+    g_sel_close_in = 0;
+    g_sel_touch = g_sel_autotap = g_sel_arrive = 0;
+    g_sel_cell_tag = 0;
+    g_sel_cell_lit = 0;
+    g_sel_bell = 0;
+    g_sel_wood_frames = 0;
+}
 
 static int sel_active(void) { return plat_single_screen_active() && g_layout_cfg.show_bottom && !g_ss_front; }
 
@@ -128,7 +145,7 @@ static int sel_step(int page, int cur, int dx, int dy) {
 
 /* plat_poll: D-pad / circle-pad flicks move, A taps (both taken from the game while active) */
 static void sel_input(PlatInput *pin) {
-    if (!sel_active()) {
+    if (!sel_active() || !g_sel_fresh) {
         g_sel_on = 0;
         g_sel_touch = 0;
         g_sel_prev = pin->held;
@@ -204,108 +221,140 @@ static int sel_is_items_rim(const uint8_t *p) { return p[0] > 150 && p[0] < 210 
 /* plat_composite (the screens were just drawn into the window): recognise the page from the bottom
  * screen's target, draw the selector over the bottom screen's place in the window.
  * Not in render_scanout / plat_end_frame: save states resume inside those (their code must stay). */
-static __attribute__((noinline)) void sel_composite(const Layout *l) {
-    if (!sel_active() || !l->visible[SCREEN_BOTTOM]) return;
+static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint restore_fbo) {
+    Readback *rb = &g_rb[RB_SEL];
+    if (!sel_active() || !l->visible[SCREEN_BOTTOM]) { rb_cancel(rb); g_sel_fresh = 0; return; }
     const Target *bt = &screens[SCREEN_BOTTOM];
     int w = bt->w, h = bt->h;
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) { rb_cancel(rb); g_sel_fresh = 0; return; }
     {   /* every frame: the screen has just come up, or its page has just changed, and the selector takes that
-           page's place and size at once (looking every 10th frame left the old page's size on screen) */
-        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        uint8_t a[4] = {0}, b[3][4] = {{0}}, c[4] = {0}, d[4] = {0};   /* d: top-left corner */
-        glReadPixels(300 * w / 320, h - 1 - 60 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, a);
-        /* the Items grid's panel, its rim below the last row: no item is drawn there (the middle of the grid,
-           checked before, is a bottle's cell in some games: the page was not recognised). The X / Y bubble of
-           the game's cursor reaches the rim, so two of three spots count */
-        int rim = 0;
-        for (int i = 0; i < 3; i++) {
+           page's place and size within a few frames (looking every 10th frame left the old page's size on
+           screen). The pixels are read into a Readback (platform.c) and judged when they arrive, 1-3 frames
+           later: [0] a, [4..12] b, [16] c, [20] d, [24] mi, [28] ws[0], [32] ws[1], [36] wood_ref,
+           two bell-gap rows, the "A OK" block, then the selected Items cell's bracket corner (tagged with that cell) */
+        enum { SEL_P_A = 0, SEL_P_B = 1, SEL_P_C = 4, SEL_P_D = 5, SEL_P_MI = 6, SEL_P_WS = 7, SEL_P_WD = 9, SEL_P_N = 10 };
+        int gx0 = 57 * w / 320, gw = 61 * w / 320 - gx0;
+        if (gw < 1) gw = 1;
+        if (gw > 64) gw = 64;
+        size_t gap0_off = SEL_P_N * 4;
+        size_t gap1_off = gap0_off + (size_t)gw * 4;
+        /* the "A OK" label: a block over it (x 244..263, y 221..230), dark letters counted (only wood otherwise) */
+        int bx = 244 * w / 320, by = h - 1 - 230 * h / 240, bw = 20 * w / 320, bh = 10 * h / 240;
+        if (bw > 64) bw = 64;
+        if (bh > 32) bh = 32;
+        size_t blk_off = gap1_off + (size_t)gw * 4, cell_off = blk_off + (bw > 0 && bh > 0 ? (size_t)bw * bh * 4 : 0);
+        const SelTarget *ct = NULL;   /* the selected target, when the game draws its own cursor there */
+        uint32_t ctag = 0;
+        if (g_sel_page != SEL_PAGE_OTHER) {
+            int ci = g_sel_idx < SEL_PAGES[g_sel_page].n ? g_sel_idx : 0;
+            if (SEL_PAGES[g_sel_page].t[ci].native) ct = &SEL_PAGES[g_sel_page].t[ci], ctag = SEL_CELL_TAG(g_sel_page, ci);
+        }
+        if (rb_begin(rb, cell_off + (ct ? 4 : 0), ctag)) {
             static const int x[3] = {80, 130, 176};
-            glReadPixels(x[i] * w / 320, h - 1 - 196 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, b[i]);
-            rim += sel_is_items_rim(b[i]);
+            glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+            rb_px(rb, SEL_P_A * 4, 300 * w / 320, h - 1 - 60 * h / 240, 1, 1);
+            for (int i = 0; i < 3; i++) rb_px(rb, (SEL_P_B + i) * 4, x[i] * w / 320, h - 1 - 196 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_C * 4, 28 * w / 320, h - 1 - 226 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_D * 4, 5 * w / 320, h - 1 - 5 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_MI * 4, 22 * w / 320, h - 1 - 72 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_WS * 4, 40 * w / 320, h - 1 - 120 * h / 240, 1, 1);
+            rb_px(rb, (SEL_P_WS + 1) * 4, 25 * w / 320, h - 1 - 120 * h / 240, 1, 1);
+            rb_px(rb, SEL_P_WD * 4, 75 * w / 320, h - 1 - 238 * h / 240, 1, 1);
+            rb_px(rb, gap0_off, gx0, h - 1 - 216 * h / 240, gw, 1);
+            rb_px(rb, gap1_off, gx0, h - 1 - 238 * h / 240, gw, 1);
+            rb_px(rb, blk_off, bx, by, bw, bh);
+            /* the game's bracket marks the selected Items cell (only cells holding an item): its bottom-right
+               corner is light just outside the cell (x + 27, y + 19) */
+            if (ct) rb_px(rb, cell_off, (ct->x + 27) * w / 320, h - 1 - (ct->y + 19) * h / 240, 1, 1);
+            glBindFramebuffer(GL_FRAMEBUFFER, restore_fbo);
+            rb_end(rb);
         }
-        glReadPixels(28 * w / 320, h - 1 - 226 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);   /* bell icon: pure yellow */
-        glReadPixels(5 * w / 320, h - 1 - 5 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, d);   /* map frame colour */
-        uint8_t mi[4] = {0};   /* the Maiamai Map icon's gold (about 230, 146, 3 lit) */
-        glReadPixels(22 * w / 320, h - 1 - 72 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, mi);
-        uint8_t ws[3][4] = {{0}};   /* the bell's warp map: the scroll rolled at x 40, dark wood left of it; "A OK" text */
-        glReadPixels(40 * w / 320, h - 1 - 120 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, ws[0]);
-        glReadPixels(25 * w / 320, h - 1 - 120 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, ws[1]);
-        int ok_dark = 0;
-        {   /* the "A OK" label: a block over it (x 244..263, y 221..230), dark letters counted (only wood otherwise) */
-            static uint8_t blk[64 * 32 * 4];
-            int bx = 244 * w / 320, by = h - 1 - 230 * h / 240, bw = 20 * w / 320, bh = 10 * h / 240;
-            if (bw > 64) bw = 64;
-            if (bh > 32) bh = 32;
-            if (bw > 0 && bh > 0) {
-                glReadPixels(bx, by, bw, bh, GL_RGBA, GL_UNSIGNED_BYTE, blk);
-                for (int i = 0; i < bw * bh; i++) ok_dark += blk[i * 4] < 120;
+        uint32_t rtag = 0;
+        const uint8_t *px = rb_poll(rb, &rtag);
+        if (px) {   /* something new arrived (else the page stays as last recognised) */
+            g_sel_fresh = 1;
+            g_sel_cell_tag = rtag;
+            g_sel_cell_lit = rtag && px[cell_off] > 210 && px[cell_off + 2] > 155;
+            const uint8_t *a = px + SEL_P_A * 4, *c = px + SEL_P_C * 4, *d = px + SEL_P_D * 4;   /* d: top-left corner */
+            /* the Items grid's panel, its rim below the last row: no item is drawn there (the middle of the grid,
+               checked before, is a bottle's cell in some games: the page was not recognised). The X / Y bubble of
+               the game's cursor reaches the rim, so two of three spots count */
+            int rim = 0;
+            for (int i = 0; i < 3; i++) rim += sel_is_items_rim(px + (SEL_P_B + i) * 4);
+            /* c: bell icon, pure yellow; d: map frame colour; mi: the Maiamai Map icon's gold (about 230, 146, 3 lit) */
+            const uint8_t *mi = px + SEL_P_MI * 4;
+            /* the bell's warp map: the scroll rolled at x 40, dark wood left of it */
+            const uint8_t *ws[2] = {px + SEL_P_WS * 4, px + (SEL_P_WS + 1) * 4};
+            /* the gap between the bell button and the Gear tab (3DS x 57..60, dark in both rows below) against the
+               wood of the tab at x 75 (row 238 is below the tab labels). Without the bell the Gear tab covers it. The
+               layout, not a texture: texture packs draw the bell in other colours (GitHub #43 / #55, HD pack: bell
+               about (181, 112, 9), as orange as the wood), so its icon's yellow alone missed it */
+            int gap_min[2] = {255, 255}, wood_ref = px[SEL_P_WD * 4];
+            for (int i = 0; i < gw; i++) {
+                if (px[gap0_off + (size_t)i * 4] < gap_min[0]) gap_min[0] = px[gap0_off + (size_t)i * 4];
+                if (px[gap1_off + (size_t)i * 4] < gap_min[1]) gap_min[1] = px[gap1_off + (size_t)i * 4];
             }
-            (void)ws[2];
-        }
-        /* the gap between the bell button and the Gear tab (3DS x 57..60, dark in both rows below) against the
-           wood of the tab at x 75 (row 238 is below the tab labels). Without the bell the Gear tab covers it. The
-           layout, not a texture: texture packs draw the bell in other colours (GitHub #43 / #55, HD pack: bell
-           about (181, 112, 9), as orange as the wood), so its icon's yellow alone missed it */
-        int gap_min[2] = {255, 255}, wood_ref = 0;
-        {
-            static uint8_t row[64 * 4];
-            int x0 = 57 * w / 320, bw = 61 * w / 320 - x0;
-            if (bw < 1) bw = 1;
-            if (bw > 64) bw = 64;
-            for (int r = 0; r < 2; r++) {
-                glReadPixels(x0, h - 1 - (r ? 238 : 216) * h / 240, bw, 1, GL_RGBA, GL_UNSIGNED_BYTE, row);
-                for (int i = 0; i < bw; i++)
-                    if (row[i * 4] < gap_min[r]) gap_min[r] = row[i * 4];
+            int ok_dark = 0;
+            if (bw > 0 && bh > 0)
+                for (int i = 0; i < bw * bh; i++) ok_dark += px[blk_off + (size_t)i * 4] < 120;
+            int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
+            int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
+            int map_page = world_map || dungeon;                       /* both have the bell button once Link has it */
+            /* the map's bell button: its yellow icon (original textures) or the gap left of the Gear tab means it is there.
+               It is taken to be gone only when the Gear tab's wood stays in its place for half a second; anything else
+               (the buttons fading in as the page opens, a button held down, the warp menu's Cancel bar passing) leaves
+               the map with the layout it had */
+            int lit = wood_ref > 130;                                   /* the tabs at full brightness */
+            int gap = lit && gap_min[0] * 10 < wood_ref * 6 && gap_min[1] * 10 < wood_ref * 6;
+            if (map_page && ((c[0] > 230 && c[1] > 190 && c[2] < 60) || gap)) g_sel_bell = 1, g_sel_wood_frames = 0;
+            else if (!map_page || !lit) g_sel_wood_frames = 0;
+            else if (++g_sel_wood_frames >= 30) g_sel_bell = 0;
+            int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
+                     : rim >= 2 ? SEL_PAGE_ITEMS
+                     : dungeon ? (g_sel_bell ? SEL_PAGE_DUNGEON_BELL : SEL_PAGE_DUNGEON)
+                     : !world_map && d[0] > 70 && d[0] < 170 && d[1] > 45 && d[1] < 125 && d[2] < 60 &&
+                       mi[0] > 190 && mi[1] > 100 && mi[1] < 185 && mi[2] < 50 ? SEL_PAGE_MAIAMAI   /* dimmed map scroll (about 108, 82, 29), icon lit */
+                     : !world_map ? SEL_PAGE_OTHER                                    /* no orange map scroll: warp menu */
+                     : g_sel_bell ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP;
+            {   /* warp map: dark wood top left (about 72, 47, 19) and left of the scroll, the scroll's orange at x 40 */
+                int dark = d[0] > 50 && d[0] < 100 && d[1] > 30 && d[1] < 65 && d[2] < 35 && ws[1][0] < 100 && ws[1][2] < 35;
+                int warp = page == SEL_PAGE_OTHER && dark && ws[0][0] > 200 && ws[0][1] > 140 && ws[0][1] < 210 && ws[0][2] < 100;
+                int ok = warp && ok_dark >= 4;   /* dark letters of "A OK" (wood there otherwise: about 181) */
+                if ((warp != g_sel_warp || ok != g_sel_warp_ok) && getenv("ALBW_SEL_TRACE"))
+                    fprintf(stderr, "selector: f=%ld warp map %d, OK offered %d\n", g_plat_frames, warp, ok);
+                g_sel_warp = warp;
+                g_sel_warp_ok = ok;
             }
-            uint8_t wd[4] = {0};
-            glReadPixels(75 * w / 320, h - 1 - 238 * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, wd);
-            wood_ref = wd[0];
-        }
-        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
-        int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
-        int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
-        int map_page = world_map || dungeon;                        /* both have the bell button once Link has it */
-        /* the bell button: its yellow icon (original textures) or the gap left of the Gear tab means it is there.
-           It is taken to be gone only when the Gear tab's wood runs unbroken over that spot for half a second;
-           anything else (the buttons fading in as the page opens, the warp menu's Cancel bar passing) leaves the
-           map with the layout it had */
-        static int bell, wood_frames;
-        int lit = wood_ref > 130;                                   /* the tabs at full brightness */
-        int gap = lit && gap_min[0] * 10 < wood_ref * 6 && gap_min[1] * 10 < wood_ref * 6;
-        if (map_page && ((c[0] > 230 && c[1] > 190 && c[2] < 60) || gap)) bell = 1, wood_frames = 0;
-        else if (!map_page || !lit) wood_frames = 0;
-        else if (++wood_frames >= 30) bell = 0;
-        int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
-                 : rim >= 2 ? SEL_PAGE_ITEMS
-                 : dungeon ? (bell ? SEL_PAGE_DUNGEON_BELL : SEL_PAGE_DUNGEON)
-                 : !world_map && d[0] > 70 && d[0] < 170 && d[1] > 45 && d[1] < 125 && d[2] < 60 &&
-                   mi[0] > 190 && mi[1] > 100 && mi[1] < 185 && mi[2] < 50 ? SEL_PAGE_MAIAMAI   /* dimmed map scroll (about 108, 82, 29), icon lit */
-                 : !world_map ? SEL_PAGE_OTHER                                    /* no orange map scroll: warp menu */
-                 : bell ? SEL_PAGE_MAP_BELL : SEL_PAGE_MAP;
-        {   /* warp map: dark wood top left (about 72, 47, 19) and left of the scroll, the scroll's orange at x 40 */
-            int dark = d[0] > 50 && d[0] < 100 && d[1] > 30 && d[1] < 65 && d[2] < 35 && ws[1][0] < 100 && ws[1][2] < 35;
-            int warp = page == SEL_PAGE_OTHER && dark && ws[0][0] > 200 && ws[0][1] > 140 && ws[0][1] < 210 && ws[0][2] < 100;
-            int ok = warp && ok_dark >= 4;   /* dark letters of "A OK" (wood there otherwise: about 181) */
-            if ((warp != g_sel_warp || ok != g_sel_warp_ok) && getenv("ALBW_SEL_TRACE"))
-                fprintf(stderr, "selector: f=%ld warp map %d, OK offered %d\n", g_plat_frames, warp, ok);
-            g_sel_warp = warp;
-            g_sel_warp_ok = ok;
-        }
-        if (page != g_sel_page && getenv("ALBW_SEL_TRACE")) {
-            extern long g_plat_frames;
-            fprintf(stderr, "selector: f=%ld sees page %d (was %d)\n", g_plat_frames, page, g_sel_page);
-        }
-        if (page != g_sel_page && page == SEL_PAGE_OTHER) {
-            g_sel_page = page;
-        } else if (page != g_sel_page) {
-            g_sel_page = page;
-            g_sel_idx = sel_nearest(page, g_sel_x, g_sel_y);
-            const SelTarget *t = &SEL_PAGES[page].t[g_sel_idx];
-            g_sel_x = t->x;
-            g_sel_y = t->y;
-            g_sel_arrive = page == SEL_PAGE_ITEMS ? 20 : 0;
+            if (page != g_sel_page && getenv("ALBW_SEL_TRACE")) {
+                extern long g_plat_frames;
+                fprintf(stderr, "selector: f=%ld sees page %d (was %d)\n", g_plat_frames, page, g_sel_page);
+            }
+            if (page != g_sel_page && page == SEL_PAGE_OTHER) {
+                g_sel_page = page;
+            } else if (page != g_sel_page) {
+                g_sel_page = page;
+                g_sel_idx = sel_nearest(page, g_sel_x, g_sel_y);
+                const SelTarget *t = &SEL_PAGES[page].t[g_sel_idx];
+                g_sel_x = t->x;
+                g_sel_y = t->y;
+                g_sel_arrive = page == SEL_PAGE_ITEMS ? 20 : 0;
+            }
+            if (rb->sync && page != SEL_PAGE_OTHER) {
+                int ci = g_sel_idx < SEL_PAGES[page].n ? g_sel_idx : 0;
+                const SelTarget *nt = &SEL_PAGES[page].t[ci];
+                uint32_t want_tag = SEL_CELL_TAG(page, ci);
+                if (nt->native && g_sel_cell_tag != want_tag) {
+                    uint8_t cpx[4] = {0};
+                    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
+                    glReadPixels((nt->x + 27) * w / 320, h - 1 - (nt->y + 19) * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, cpx);
+                    glBindFramebuffer(GL_FRAMEBUFFER, restore_fbo);
+                    g_sel_cell_tag = want_tag;
+                    g_sel_cell_lit = cpx[0] > 210 && cpx[2] > 155;
+                }
+            }
         }
     }
+    if (!g_sel_fresh) return;   /* warm-up: no page recognised since the bottom screen came up (1-3 frames) */
     if (g_sel_page == SEL_PAGE_OTHER) return;   /* the game's own menu: no selector */
     if (!g_sel_tex) {
         glGenTextures(1, &g_sel_tex);
@@ -316,17 +365,11 @@ static __attribute__((noinline)) void sel_composite(const Layout *l) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    const SelTarget *t = &SEL_PAGES[g_sel_page].t[g_sel_idx < SEL_PAGES[g_sel_page].n ? g_sel_idx : 0];
-    if (t->native) {
-        /* the game's bracket marks the selected Items cell (only cells holding an item): its
-         * bottom-right corner is light just outside the cell (x + 27, y + 19). Shown -> no
-         * selector of ours; an empty cell -> ours */
-        uint8_t c[4] = {0};
-        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, bt->fbo);
-        glReadPixels((t->x + 27) * w / 320, h - 1 - (t->y + 19) * h / 240, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
-        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
-        if (c[0] > 210 && c[2] > 155) return;
-    }
+    int ti = g_sel_idx < SEL_PAGES[g_sel_page].n ? g_sel_idx : 0;
+    const SelTarget *t = &SEL_PAGES[g_sel_page].t[ti];
+    /* the game's bracket marks the selected Items cell (read with the page above, for the cell selected
+     * then): shown -> no selector of ours; an empty cell, or no reading of this cell yet -> ours */
+    if (t->native && g_sel_cell_tag == SEL_CELL_TAG(g_sel_page, ti) && g_sel_cell_lit) return;
     static GLuint prog;
     if (!prog) prog = gl_program(SEL_VS, BLIT_FS);
     float pad = g_sel_touch ? 2.0f : 5.0f;   /* closes in a little while A is held */

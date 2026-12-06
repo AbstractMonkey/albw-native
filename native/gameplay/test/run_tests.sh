@@ -32,4 +32,5 @@ run sweep $G/test/sweep_test.c $G/func_004A7620.c $G/func_004A9F98.c $G/func_001
 run wall $G/test/wall_test.c $G/func_0038E13C.c $G/func_0038EA34.c $G/func_0038E8C8.c \
     $G/func_00115C54.c $G/func_00115C70.c $G/func_00115D70.c $G/func_00115DC8.c
 run action $G/test/action_test.c $G/func_002908B8.c
+run icefloor $G/test/icefloor_test.c $G/func_001920E4.c
 exit $fail

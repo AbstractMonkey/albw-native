@@ -9,13 +9,29 @@ block (also listed in the output). Generated into build/: the list changes as wo
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 
+_NM = shutil.which("llvm-nm") or "nm"
+
 
 def syms(obj, *flags):
-    out = subprocess.run(["llvm-nm", *flags, "--format=just-symbols", obj], capture_output=True, text=True)
+    out = subprocess.run([_NM, *flags, "--format=just-symbols", obj], capture_output=True, text=True)
     return set(out.stdout.split())
+
+
+def strong_undefs(obj):
+    """Return strong ('U') undefined symbols, ignoring weak ('w') optional references."""
+    out = subprocess.run([_NM, "-u", obj], capture_output=True, text=True)
+    if out.returncode != 0:
+        sys.exit(f"{_NM} -u failed on {obj}: {out.stderr.strip()}")
+    res = set()
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "U":
+            res.add(parts[-1])
+    return res
 
 
 # ALBW_ARCH=x86_64 (tools/link64.sh, build_decomp.py --arch x86_64): the 64-bit libraries. ALBW_ARCH=armhf: 32-bit ARM
@@ -46,17 +62,19 @@ def _find(name):
     sys.exit("gen_stubs: %s not found in %s (32-bit library missing?)" % (name, ", ".join(_DIRS)))
 
 
-if os.environ.get("ALBW_ARCH") == "android":
-    SYSTEM_LIBS = [_find(n) for n in ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so", "libandroid.so", "libEGL.so")]
-else:
-    SYSTEM_LIBS = [_find(n) for n in ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")]  # libz: save states
+def _system_libs():
+    if os.environ.get("ALBW_ARCH") == "android":
+        names = ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so", "libandroid.so", "libEGL.so")
+    else:
+        names = ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")  # libz: save states
+    return [_find(n) for n in names]
 
 
 def system_symbols():
     """Names the system libraries provide: never stub those (a stub would shadow libc)."""
     out = set()
-    for lib in SYSTEM_LIBS:
-        r = subprocess.run(["llvm-nm", "-D", "--defined-only", "--format=just-symbols", lib], capture_output=True, text=True)
+    for lib in _system_libs():
+        r = subprocess.run([_NM, "-D", "--defined-only", "--format=just-symbols", lib], capture_output=True, text=True)
         out |= {x.split("@")[0] for x in r.stdout.split()}
     # Android: what every NDK library links statically (atexit in crtbegin_so.o, __emutls_get_address
     # for thread-locals below API 29, the ARM EABI helpers, the unwinder)
@@ -66,13 +84,13 @@ def system_symbols():
         for a in (glob.glob(os.path.join(tc, "lib", "clang", "*", "lib", "linux", "libclang_rt.builtins-arm-android.a"))
                   + glob.glob(os.path.join(tc, "lib", "clang", "*", "lib", "linux", "arm", "libunwind.a"))
                   + [os.path.join(_DIRS[0], "crtbegin_so.o")]):
-            r = subprocess.run(["llvm-nm", "--defined-only", "--format=just-symbols", a], capture_output=True, text=True)
+            r = subprocess.run([_NM, "--defined-only", "--format=just-symbols", a], capture_output=True, text=True)
             out |= set(r.stdout.split())
     # and the static part of the C library every program links (ARM glibc has atexit only there)
     for d in _DIRS:
         nonshared = os.path.join(d, "libc_nonshared.a")
         if os.path.exists(nonshared):
-            r = subprocess.run(["llvm-nm", "--defined-only", "--format=just-symbols", nonshared], capture_output=True, text=True)
+            r = subprocess.run([_NM, "--defined-only", "--format=just-symbols", nonshared], capture_output=True, text=True)
             out |= set(r.stdout.split())
             break
     return out
@@ -89,7 +107,7 @@ def main():
             defined |= syms(x[len("--defs="):], "--defined-only", "--extern-only")
     for o in objs:
         defined |= syms(o, "--defined-only", "--extern-only")  # exported definitions only
-        undefined |= syms(o, "-u")
+        undefined |= strong_undefs(o)
     # versioned references (name@GLIBC_x, native/runtime/glibc_compat.c) are bound by the libraries
     missing = sorted(x for x in undefined - defined if "@" not in x)
     libc_like = re.compile(r"^(mem|str|__aeabi_|__cxa_|_Unwind|__gxx|__stack_chk|__asan_|__ubsan_|__sanitizer_|__lsan_|_GLOBAL_OFFSET_TABLE_$|__dso_handle$)")
