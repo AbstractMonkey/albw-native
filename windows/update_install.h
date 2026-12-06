@@ -12,7 +12,8 @@
  *      - Runs in windows/loader.c's outer launch_reserved() process when the game exits with
  *        ALBW_UPD_EXIT_INSTALL (42), after the game child has completely exited.
  *      - Pre-flight write & VirtualStore check, cache re-validation, single-instance mutex,
- *        WinHTTP HTTPS download with manual allowlisted redirects (<= 3 hops) and 180 s deadline,
+ *        WinHTTP HTTPS download with manual allowlisted redirects (<= 3 hops), a 30 s stall timeout and a
+ *        15 min overall cap,
  *        minimal Win32 progress window, same-handle SHA-256 verification + ZIP extraction,
  *        swap + backup, and a 60 s positive first-frame boot-ok handshake with automatic rollback. */
 #pragma once
@@ -994,6 +995,49 @@ static int albw_upd_is_backup_name(const char *name) {
     return albw_upd_streq(pfx, "backup-");
 }
 
+/* F14: list only the backup-* entries of dir. Unlike albw_upd_fs_list_top, unrelated entries are skipped before
+ * they are counted (an ALBW folder inside Downloads may hold thousands of files), names of 128 chars or more are
+ * skipped, and a full table stops the listing cleanly instead of failing. Returns the count, or -1 when dir
+ * cannot be read. */
+static int albw_upd_fs_list_backups(const char *dir, char (*names)[128], int max_n) {
+    int count = 0;
+    if (!dir || !*dir) return -1;
+    if (!names || max_n <= 0) return 0;
+#ifdef ALBW_UPD_HOST_TEST
+    DIR *dp = opendir(dir);
+    if (!dp) return -1;
+    struct dirent *de;
+    while (count < max_n && (de = readdir(dp)) != NULL) {
+        if (strlen(de->d_name) >= 128 || !albw_upd_is_backup_name(de->d_name)) continue;
+        /* only real backup folders count: regular files named backup-* must not crowd them out */
+        char full[1024];
+        int fr = snprintf(full, sizeof full, "%s/%s", dir, de->d_name);
+        if (fr < 0 || (size_t)fr >= sizeof full || !albw_upd_fs_is_dir(full)) continue;
+        albw_upd_copy(names[count++], 128, de->d_name);
+    }
+    closedir(dp);
+    return count;
+#else
+    char pat[1024];
+    int r = snprintf(pat, sizeof pat, "%s/backup-*", dir);
+    if (r < 0 || (size_t)r >= sizeof pat) return -1;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    do {
+        /* the pattern can also match an 8.3 short name: filter on the long name */
+        if (strlen(fd.cFileName) >= 128 || !albw_upd_is_backup_name(fd.cFileName)) continue;
+        /* only real backup folders count (no files, no reparse points): files named backup-* must not crowd
+         * them out */
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        albw_upd_copy(names[count++], 128, fd.cFileName);
+    } while (count < max_n && FindNextFileA(h, &fd));
+    FindClose(h);
+    return count;
+#endif
+}
+
 static int albw_upd_txn_is_reserved_name(const char *name) {
     if (!name || !*name) return 1;
     if (strchr(name, '~') != NULL) return 1;   /* F9: reject 8.3 short-name aliases */
@@ -1095,7 +1139,7 @@ static int albw_upd_txn_rollback(AlbwUpdTxn *txn, const char *trash_dir) {
 static int albw_upd_prune_backups(const char *exe_dir, int keep_max) {
     if (!exe_dir || !*exe_dir || keep_max < 0) return -1;
     char names[ALBW_UPD_TXN_MAX][128];
-    int n = albw_upd_fs_list_top(exe_dir, names, ALBW_UPD_TXN_MAX);
+    int n = albw_upd_fs_list_backups(exe_dir, names, ALBW_UPD_TXN_MAX);
     if (n <= 0) return 0;
 
     typedef struct {
@@ -1224,11 +1268,38 @@ static int albw_upd_txn_apply(AlbwUpdTxn *txn, const char *exe_dir, const char *
     return 0;
 }
 
+/* ---- F9: download deadlines (a stall timeout plus an overall cap, instead of one fixed wall-clock limit) */
+#define ALBW_UPD_DL_STALL_MS 30000ull    /* no forward progress for 30 s */
+#define ALBW_UPD_DL_MAX_MS 900000ull     /* 15 min overall, however steady the progress */
+
+/* Non-zero (and a message in err) when a download started at start_ms whose last forward progress was at
+ * last_progress_ms has stalled for ALBW_UPD_DL_STALL_MS or run for ALBW_UPD_DL_MAX_MS by now_ms. A clock that
+ * reads before either mark counts as no time elapsed. A slow but steady connection therefore finishes. */
+static int albw_upd_dl_timed_out(uint64_t now_ms, uint64_t start_ms, uint64_t last_progress_ms,
+                                 char *err, size_t err_n) {
+    uint64_t total = now_ms >= start_ms ? now_ms - start_ms : 0;
+    uint64_t idle = now_ms >= last_progress_ms ? now_ms - last_progress_ms : 0;
+    if (total >= ALBW_UPD_DL_MAX_MS) {
+        if (err && err_n) snprintf(err, err_n, "Download timed out (exceeded %llu minutes)",
+                                   (unsigned long long)(ALBW_UPD_DL_MAX_MS / 60000ull));
+        return 1;
+    }
+    if (idle >= ALBW_UPD_DL_STALL_MS) {
+        if (err && err_n) snprintf(err, err_n, "Download stalled (no data for %llu seconds)",
+                                   (unsigned long long)(ALBW_UPD_DL_STALL_MS / 1000ull));
+        return 1;
+    }
+    return 0;
+}
+
 /* ================================================================ 2. Win32 Supervisor */
 #ifndef ALBW_UPD_HOST_TEST
 
 #ifndef WINHTTP_QUERY_LOCATION
 #define WINHTTP_QUERY_LOCATION 33
+#endif
+#ifndef ERROR_WINHTTP_TIMEOUT
+#define ERROR_WINHTTP_TIMEOUT 12002
 #endif
 
 static void albw_win_upd_msg(UINT flags, const char *fmt, ...) {
@@ -1373,8 +1444,29 @@ static int albw_win_upd_check_writable(const char *exe_dir) {
     return 0;
 }
 
+/* F9: pump the progress window without charging the pump to the stall clock. Holding the title bar (or any
+ * other modal loop inside DispatchMessage) blocks here, and no network read runs meanwhile, so that time is
+ * moved off the stall clock; the overall cap still counts it because dl_start is never moved. */
+static void albw_win_upd_dl_pump(AlbwWinUpdUi *ui, ULONGLONG *last_progress_ms) {
+    ULONGLONG t0 = GetTickCount64();
+    albw_win_upd_ui_pump(ui);
+    ULONGLONG t1 = GetTickCount64();
+    if (t1 > t0) *last_progress_ms += t1 - t0;
+}
+
+/* F9: describe a failed WinHTTP call; a WinHTTP receive timeout is reported as the stall it is. */
+static void albw_win_upd_dl_fail(char *err, size_t err_n, DWORD e, const char *what) {
+    if (e == ERROR_WINHTTP_TIMEOUT) {
+        snprintf(err, err_n, "Download stalled (no data for %llu seconds)",
+                 (unsigned long long)(ALBW_UPD_DL_STALL_MS / 1000ull));
+    } else {
+        snprintf(err, err_n, "%s (error %lu)", what, (unsigned long)e);
+    }
+}
+
 /* Download url -> out_zip via System32 WinHTTP over HTTPS with manual allowlisted redirects (<= 3 hops),
- * 180 s overall deadline (F3), immediate overshoot abort (F11), streaming SHA-256, and UI updates. */
+ * a 30 s stall timeout plus a 15 min overall cap (F9), immediate overshoot abort (F11), streaming SHA-256, and
+ * UI updates. */
 static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, const char *target_ver,
                                  const char *initial_url, const char *out_zip,
                                  unsigned long long expected_size, AlbwWinUpdUi *ui,
@@ -1401,13 +1493,11 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
     w->SetTimeouts(sess, 10000, 10000, 15000, 30000);
 
     ULONGLONG dl_start = GetTickCount64();
+    ULONGLONG last_progress_ms = dl_start;   /* F9: the stall clock restarts on every forward step */
     int rc = -1;
     for (int hop = 0; hop <= 3; hop++) {
-        albw_win_upd_ui_pump(ui);
-        if (GetTickCount64() - dl_start >= 180000ull) {
-            snprintf(err, err_n, "Download timed out (exceeded 180 seconds)");
-            break;
-        }
+        if (albw_upd_dl_timed_out(GetTickCount64(), dl_start, last_progress_ms, err, err_n)) break;
+        albw_win_upd_dl_pump(ui, &last_progress_ms);
         if (albw_upd_parse_https_url(cur_url, host, sizeof host, path, sizeof path) != 0 ||
             !albw_upd_cdn_host_ok(host)) {
             snprintf(err, err_n, "Blocked redirect to untrusted host");
@@ -1436,7 +1526,7 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
             !w->ReceiveResponse(req, NULL)) {
             DWORD e = GetLastError();
             w->CloseHandle(req); w->CloseHandle(conn);
-            snprintf(err, err_n, "HTTPS download request failed (error %lu)", e);
+            albw_win_upd_dl_fail(err, err_n, e, "HTTPS download request failed");
             break;
         }
         DWORD code = 0, sz = sizeof code;
@@ -1479,12 +1569,20 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
                 break;
             }
             albw_upd_copy(cur_url, sizeof cur_url, next_url);
+            {
+                ULONGLONG redir_ms = GetTickCount64();   /* a valid redirect is forward progress */
+                if (redir_ms >= last_progress_ms) last_progress_ms = redir_ms;
+            }
             continue;
         }
         if (code != 200) {
             w->CloseHandle(req); w->CloseHandle(conn);
             snprintf(err, err_n, "Server returned HTTP %lu", (unsigned long)code);
             break;
+        }
+        {
+            ULONGLONG hdr_ms = GetTickCount64();   /* 200 headers received: forward progress */
+            if (hdr_ms >= last_progress_ms) last_progress_ms = hdr_ms;
         }
 
         FILE *of = fopen(out_zip, "wb");
@@ -1499,19 +1597,33 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
         unsigned long long total = 0;
         int dl_ok = buf != NULL;
         while (dl_ok) {
-            albw_win_upd_ui_pump(ui);
-            ULONGLONG now_ms = GetTickCount64();
-            if (now_ms - dl_start >= 180000ull) {
+            if (albw_upd_dl_timed_out(GetTickCount64(), dl_start, last_progress_ms, err, err_n)) {
                 dl_ok = 0;
-                snprintf(err, err_n, "Download timed out (exceeded 180 seconds)");
                 break;
             }
+            albw_win_upd_dl_pump(ui, &last_progress_ms);
             DWORD avail = 0, got = 0;
-            if (!w->QueryDataAvailable(req, &avail)) { dl_ok = 0; snprintf(err, err_n, "Download stream interrupted"); break; }
+            if (!w->QueryDataAvailable(req, &avail)) {
+                dl_ok = 0;
+                albw_win_upd_dl_fail(err, err_n, GetLastError(), "Download stream interrupted");
+                break;
+            }
             if (avail == 0) break;
             DWORD to_read = avail > 65536u ? 65536u : avail;
-            if (!w->ReadData(req, buf, to_read, &got)) { dl_ok = 0; snprintf(err, err_n, "Download read failed"); break; }
+            if (!w->ReadData(req, buf, to_read, &got)) {
+                dl_ok = 0;
+                albw_win_upd_dl_fail(err, err_n, GetLastError(), "Download read failed");
+                break;
+            }
             if (got == 0) break;
+            /* F9: QueryDataAvailable + ReadData can each wait just under WinHTTP's receive timeout, so judge the
+             * stall across both before this read counts as forward progress */
+            ULONGLONG got_ms = GetTickCount64();
+            if (albw_upd_dl_timed_out(got_ms, dl_start, last_progress_ms, err, err_n)) {
+                dl_ok = 0;
+                break;
+            }
+            if (got_ms >= last_progress_ms) last_progress_ms = got_ms;
             if (got > ALBW_UPD_ZIP_MAX_BYTES - total) {
                 dl_ok = 0;
                 snprintf(err, err_n, "Download exceeded 256 MiB safety limit");
@@ -1526,8 +1638,8 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
             if (fwrite(buf, 1, got, of) != got) { dl_ok = 0; snprintf(err, err_n, "Disk write failed"); break; }
             albw_sha256_update(&sha, buf, got);
             total += got;
-            if (ui && ui->hwnd && (now_ms - ui->last_text_ms >= 100ull || (expected_size > 0 && total == expected_size))) {
-                ui->last_text_ms = now_ms;
+            if (ui && ui->hwnd && (got_ms - ui->last_text_ms >= 100ull || (expected_size > 0 && total == expected_size))) {
+                ui->last_text_ms = got_ms;
                 char ptxt[128];
                 if (expected_size > 0) {
                     snprintf(ptxt, sizeof ptxt, "Downloading %s (%.1f / %.1f MB)",
@@ -1538,7 +1650,10 @@ static int albw_win_upd_download(const AlbwWinHttp *w, const char *cur_ver, cons
                              target_ver && *target_ver ? target_ver : "update",
                              (double)total / (1024.0 * 1024.0));
                 }
+                ULONGLONG set_t0 = GetTickCount64();   /* ui_set pumps too: keep a held title bar off the stall clock */
                 albw_win_upd_ui_set(ui, ptxt);
+                ULONGLONG set_t1 = GetTickCount64();
+                if (set_t1 > set_t0) last_progress_ms += set_t1 - set_t0;
             }
         }
         free(buf);
@@ -1768,7 +1883,12 @@ static int albw_win_update_run_install(const char *cur_ver, const char *orig_cmd
     STARTUPINFOA si = {sizeof si};
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof pi);
-    BOOL launched = CreateProcessA(new_exe, cmd_copy, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    /* F2: start the updated build suspended and put it in a job before it runs, so that on a failed or timed-out
+     * boot the whole tree (its reserved-address relaunch and any further descendants, which inherit the job) is
+     * ended and releases ALBW.exe / albw before the rollback moves them back. The job deliberately has no
+     * JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: after a good boot the first child may exit 0 through ALBW_RELAUNCH while
+     * the relaunched game keeps running, and closing such a job would end the player's game. */
+    BOOL launched = CreateProcessA(new_exe, cmd_copy, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &si, &pi);
     DWORD le = launched ? 0 : GetLastError();
     _putenv(ALBW_UPD_STATUS_ENV "=");
     _putenv(ALBW_UPD_BOOT_TOKEN_ENV "=");
@@ -1778,6 +1898,27 @@ static int albw_win_update_run_install(const char *cur_ver, const char *orig_cmd
         albw_win_upd_ui_destroy(&ui);
         char reason[256];
         snprintf(reason, sizeof reason, "Updated ALBW.exe could not start (error %lu).", (unsigned long)le);
+        return albw_win_upd_handle_rollback(&txn, exe_dir, stage_dir, trash_dir, cur_ver, orig_cmdline, &mtx, reason);
+    }
+    HANDLE job = CreateJobObjectA(NULL, NULL);
+    if (job && !AssignProcessToJobObject(job, pi.hProcess)) {   /* e.g. a parent job that forbids nesting */
+        CloseHandle(job);
+        job = NULL;
+    }
+    if (ResumeThread(pi.hThread) == (DWORD)-1) {
+        DWORD re = GetLastError();
+        if (job) {
+            TerminateJobObject(job, 1);
+            CloseHandle(job);
+            job = NULL;
+        }
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 3000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        albw_win_upd_ui_destroy(&ui);
+        char reason[256];
+        snprintf(reason, sizeof reason, "Updated ALBW.exe could not start (resume error %lu).", (unsigned long)re);
         return albw_win_upd_handle_rollback(&txn, exe_dir, stage_dir, trash_dir, cur_ver, orig_cmdline, &mtx, reason);
     }
     CloseHandle(pi.hThread);
@@ -1810,6 +1951,23 @@ static int albw_win_update_run_install(const char *cur_ver, const char *orig_cmd
                 /* child exited 0 without boot-ok (e.g. ALBW_RELAUNCH): keep polling remaining 60 s budget */
             }
         } else {
+            /* F2: P2 exited 0 (ALBW_RELAUNCH hands off to a relaunched child inside the job). When the job is
+             * already empty, nothing is left that could still write the boot marker: rule now instead of
+             * waiting out the rest of the 60 s budget. */
+            if (job) {
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acct;
+                memset(&acct, 0, sizeof acct);
+                if (QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &acct, sizeof acct, NULL) &&
+                    acct.ActiveProcesses == 0) {
+                    if (albw_upd_token_file_matches(boot_marker, boot_token)) {
+                        boot_ok = 1;
+                    } else {
+                        boot_failed = 1;
+                        child_code = 1;
+                    }
+                    break;
+                }
+            }
             Sleep(100);
         }
     }
@@ -1817,6 +1975,10 @@ static int albw_win_update_run_install(const char *cur_ver, const char *orig_cmd
         boot_ok = 1;
 
     if (boot_ok) {
+        if (job) {   /* no kill-on-close: closing the handle leaves the updated game running */
+            CloseHandle(job);
+            job = NULL;
+        }
         albw_win_upd_ui_destroy(&ui);
         albw_upd_fs_rm_rf(stage_dir);
         albw_upd_prune_backups(exe_dir, 2);   /* F13a: keep at most 2 newest backup-* folders */
@@ -1831,7 +1993,26 @@ static int albw_win_update_run_install(const char *cur_ver, const char *orig_cmd
         return 0;
     }
 
-    if (child_alive) {
+    if (job) {
+        /* end the whole tree, then wait (up to ~3 s) until no process of it is left holding the game files */
+        TerminateJobObject(job, 1);
+        if (child_alive) WaitForSingleObject(pi.hProcess, 3000);
+        ULONGLONG kill_start = GetTickCount64();
+        for (;;) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION acct;
+            memset(&acct, 0, sizeof acct);
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &acct, sizeof acct, NULL))
+                break;
+            if (acct.ActiveProcesses == 0 || GetTickCount64() - kill_start >= 3000ull) break;
+            Sleep(20);
+        }
+        CloseHandle(job);
+        job = NULL;
+        if (child_alive) {
+            CloseHandle(pi.hProcess);
+            pi.hProcess = NULL;
+        }
+    } else if (child_alive) {
         TerminateProcess(pi.hProcess, 1);
         WaitForSingleObject(pi.hProcess, 3000);
         CloseHandle(pi.hProcess);

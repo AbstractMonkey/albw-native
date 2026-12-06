@@ -1,16 +1,19 @@
 /* Host unit tests for Windows one-click updater core (windows/update_install.h):
  * FIPS 180-4 SHA-256, strict HTTPS/redirect parsing, Central-Directory ZIP extraction (STORED &
  * DEFLATED, CRC32, zip-slip, symlinks, duplicates, zip-bomb cap), payload verification, backup
- * rotation, protected user-path preservation, and full rollback.
+ * rotation (including a folder crowded with unrelated files), protected user-path preservation, full rollback,
+ * and the download stall / overall deadlines.
  *
  *   clang -m32 -std=gnu11 -O2 -Wall -Wextra -Werror native/platform/test/update_install_test.c -lz -o /tmp/upd_inst32 && /tmp/upd_inst32
  *   clang -m64 -std=gnu11 -O2 -Wall -Wextra -Werror native/platform/test/update_install_test.c -lz -o /tmp/upd_inst64 && /tmp/upd_inst64
  */
 #define ALBW_UPD_HOST_TEST 1
 #include "../../../windows/update_install.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static int g_pass, g_fail;
 #define CHECK(cond) do { if (cond) g_pass++; else { g_fail++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -618,6 +621,109 @@ static void test_hardening_helpers(void) {
     }
 }
 
+/* F9: the download deadline is a 30 s stall timeout plus a 15 min overall cap, not a fixed 180 s limit */
+static void test_download_deadlines(void) {
+    char err[128];
+    const uint64_t t0 = 5000000ull;   /* an arbitrary GetTickCount64() start */
+
+    /* slow but steady: 10 minutes in, last data 1 s ago -> still going (the old 180 s limit would have failed) */
+    err[0] = 0;
+    CHECK(!albw_upd_dl_timed_out(t0 + 600000ull, t0, t0 + 599000ull, err, sizeof err));
+    CHECK(err[0] == 0);
+    /* a steady download that progresses every 20 s runs well past 180 s without timing out */
+    {
+        int timed_out = 0;
+        uint64_t last = t0;
+        for (uint64_t now = t0; now <= t0 + 400000ull; now += 1000ull) {
+            if (albw_upd_dl_timed_out(now, t0, last, err, sizeof err)) { timed_out = 1; break; }
+            if ((now - t0) % 20000ull == 0) last = now;
+        }
+        CHECK(!timed_out);
+    }
+    /* just under the stall limit -> fine; at the stall limit -> stalled */
+    CHECK(!albw_upd_dl_timed_out(t0 + 100000ull, t0, t0 + 100000ull - ALBW_UPD_DL_STALL_MS + 1ull, err, sizeof err));
+    err[0] = 0;
+    CHECK(albw_upd_dl_timed_out(t0 + 100000ull, t0, t0 + 100000ull - ALBW_UPD_DL_STALL_MS, err, sizeof err));
+    CHECK(strstr(err, "stalled") != NULL);
+    /* a stall straight after the start (no data at all for 30 s) */
+    err[0] = 0;
+    CHECK(albw_upd_dl_timed_out(t0 + ALBW_UPD_DL_STALL_MS, t0, t0, err, sizeof err));
+    CHECK(strstr(err, "stalled") != NULL);
+    /* the overall cap: progress a moment ago does not save a 15-minute download */
+    CHECK(!albw_upd_dl_timed_out(t0 + ALBW_UPD_DL_MAX_MS - 1ull, t0, t0 + ALBW_UPD_DL_MAX_MS - 2ull, err, sizeof err));
+    err[0] = 0;
+    CHECK(albw_upd_dl_timed_out(t0 + ALBW_UPD_DL_MAX_MS, t0, t0 + ALBW_UPD_DL_MAX_MS - 1ull, err, sizeof err));
+    CHECK(strstr(err, "timed out") != NULL);
+    CHECK(ALBW_UPD_DL_STALL_MS == 30000ull);
+    CHECK(ALBW_UPD_DL_MAX_MS == 900000ull);
+    /* a clock reading before the marks counts as no time elapsed; a NULL err is allowed */
+    CHECK(!albw_upd_dl_timed_out(t0 - 1ull, t0, t0, err, sizeof err));
+    CHECK(albw_upd_dl_timed_out(t0 + ALBW_UPD_DL_MAX_MS, t0, t0, NULL, 0));
+}
+
+static void set_mtime_s(const char *path, time_t secs) {
+    struct timespec ts[2];
+    ts[0].tv_sec = ts[1].tv_sec = secs;
+    ts[0].tv_nsec = ts[1].tv_nsec = 0;
+    CHECK(utimensat(AT_FDCWD, path, ts, 0) == 0);
+}
+
+/* F14: pruning works in a folder with more unrelated entries than the listing table holds (e.g. Downloads) */
+static void test_prune_backups_crowded_dir(void) {
+    char pdir[512], p[1024];
+    snprintf(pdir, sizeof pdir, "%s/prune_crowded", g_root);
+    CHECK(albw_upd_fs_mkdirs(pdir, 0) == 0);
+    for (int i = 0; i < 200; i++) {
+        snprintf(p, sizeof p, "%s/unrelated-%03d.txt", pdir, i);
+        write_bytes(p, "X", 1);
+    }
+    /* backup-v1 oldest ... backup-v5 newest, with explicit mtimes so the order does not depend on timing */
+    for (int i = 1; i <= 5; i++) {
+        snprintf(p, sizeof p, "%s/backup-v%d/VERSION", pdir, i);
+        write_bytes(p, "v\n", 2);
+        snprintf(p, sizeof p, "%s/backup-v%d", pdir, i);
+        set_mtime_s(p, (time_t)(1700000000 + i * 100));
+    }
+    /* a file named backup-* is not a backup folder and is left alone */
+    snprintf(p, sizeof p, "%s/backup-notes.txt", pdir);
+    write_bytes(p, "N", 1);
+    /* more regular backup-*.zip files than the table holds must not crowd out the real backup folders */
+    for (int i = 0; i < ALBW_UPD_TXN_MAX + 8; i++) {
+        snprintf(p, sizeof p, "%s/backup-junk-%03d.zip", pdir, i);
+        write_bytes(p, "Z", 1);
+    }
+
+    char names[ALBW_UPD_TXN_MAX][128];
+    int n = albw_upd_fs_list_backups(pdir, names, ALBW_UPD_TXN_MAX);
+    CHECK(n == 5);   /* only the 5 folders: backup-notes.txt, the .zip files and the 200 unrelated are skipped */
+    for (int i = 0; i < n; i++) {
+        snprintf(p, sizeof p, "%s/%s", pdir, names[i]);
+        CHECK(albw_upd_fs_is_dir(p));
+    }
+    CHECK(albw_upd_fs_list_backups(pdir, names, 2) == 2);   /* a full table stops cleanly, no -1 */
+    CHECK(albw_upd_fs_list_backups("", names, ALBW_UPD_TXN_MAX) == -1);    /* empty dir is an error */
+    CHECK(albw_upd_fs_list_backups(NULL, names, ALBW_UPD_TXN_MAX) == -1);
+    CHECK(albw_upd_fs_list_backups(pdir, NULL, ALBW_UPD_TXN_MAX) == 0);
+    CHECK(albw_upd_fs_list_backups(pdir, names, 0) == 0);
+
+    CHECK(albw_upd_prune_backups(pdir, 2) == 0);
+    for (int i = 1; i <= 5; i++) {
+        snprintf(p, sizeof p, "%s/backup-v%d", pdir, i);
+        if (i <= 3) CHECK(!albw_upd_fs_exists(p));
+        else CHECK(albw_upd_fs_is_dir(p));
+    }
+    snprintf(p, sizeof p, "%s/backup-notes.txt", pdir);
+    CHECK(file_equals(p, "N", 1));
+    snprintf(p, sizeof p, "%s/backup-junk-000.zip", pdir);
+    CHECK(file_equals(p, "Z", 1));
+    int intact = 0;
+    for (int i = 0; i < 200; i++) {
+        snprintf(p, sizeof p, "%s/unrelated-%03d.txt", pdir, i);
+        intact += file_equals(p, "X", 1);
+    }
+    CHECK(intact == 200);
+}
+
 int main(void) {
     snprintf(g_root, sizeof g_root, "/tmp/albw_upd_inst_test_XXXXXX");
     if (!mkdtemp(g_root)) { perror("mkdtemp"); return 2; }
@@ -626,6 +732,8 @@ int main(void) {
     test_zip_extract_and_defenses();
     test_full_install_and_rollback();
     test_hardening_helpers();
+    test_download_deadlines();
+    test_prune_backups_crowded_dir();
     albw_upd_fs_rm_rf(g_root);
     printf("update_install_test (%zu-bit): %d passed, %d failed\n", sizeof(void *) * 8, g_pass, g_fail);
     return g_fail ? 1 : 0;

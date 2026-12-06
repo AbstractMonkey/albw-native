@@ -1224,6 +1224,7 @@ static void patch_canary(void) {
 /* --- memory (16-byte aligned like glibc on i386: the game's SSE code may rely on it) --- */
 static void *lx_malloc(size_t n) { return _aligned_malloc(n ? n : 1, 16); }
 static void *lx_calloc(size_t a, size_t b) {
+    if (b && a > SIZE_MAX / b) { errno = ENOMEM; return NULL; }   /* a * b would wrap */
     size_t n = a * b;
     void *p = _aligned_malloc(n ? n : 1, 16);
     if (p) memset(p, 0, n);
@@ -1362,7 +1363,40 @@ static int lx_pwrite(int fd, const void *b, size_t n, long off) {
     if (!WriteFile(h, b, (DWORD)n, &put, &ov)) { errno = EIO; return -1; }
     return (int)put;
 }
-static int lx_fcntl(int fd, int cmd, ...) { (void)fd; (void)cmd; return 0; }
+/* Linux F_DUPFD (0) / F_DUPFD_CLOEXEC (1030): the lowest free descriptor >= the third argument. _dup returns the
+   lowest free one, so dup until it clears min_fd, holding the lower ones open meanwhile (bounded at 64, then
+   EMFILE), and release them after. CLOEXEC maps to a non-inheritable handle. (MSVCRT's EINVAL / EMFILE match
+   Linux's, and __errno_location hands the guest this same errno.) */
+#define LX_FCNTL_DUP_TRIES 64
+static int lx_fcntl(int fd, int cmd, ...) {
+    if (cmd != 0 && cmd != 1030) return 0;
+    va_list ap;
+    va_start(ap, cmd);
+    int min_fd = va_arg(ap, int);
+    va_end(ap);
+    if (min_fd < 0) { errno = EINVAL; return -1; }
+    int held[LX_FCNTL_DUP_TRIES];
+    int n_held = 0;
+    int nfd = _dup(fd);
+    while (nfd >= 0 && nfd < min_fd) {
+        if (n_held == LX_FCNTL_DUP_TRIES) {
+            _close(nfd);
+            nfd = -1;
+            errno = EMFILE;
+            break;
+        }
+        held[n_held++] = nfd;
+        nfd = _dup(fd);
+    }
+    int saved_errno = errno;
+    while (n_held > 0) _close(held[--n_held]);
+    errno = saved_errno;
+    if (cmd == 1030 && nfd >= 0) {
+        HANDLE h = (HANDLE)_get_osfhandle(nfd);
+        if (h != INVALID_HANDLE_VALUE) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+    }
+    return nfd;
+}
 static int lx_fdatasync(int fd) { return _commit(fd); }
 static int lx_ftruncate(int fd, long len) { return _chsize(fd, len); }
 static void fill_stat(uint8_t *st, const struct _stat64 *w) {
@@ -1458,11 +1492,24 @@ static void now_ts(int clk, LxTs *ts) {
     }
 }
 static int lx_clock_gettime(int clk, LxTs *ts) { now_ts(clk, ts); return 0; }
+/* A game thread (lx_pthread_create). sleep_timer is that thread's waitable timer for sleep_ns, created on its first
+   sleep and closed by thread_on_exit on the thread itself, so a game that starts and ends threads does not leak one
+   timer handle per thread. */
+typedef struct {
+    void *fn, *arg; uint8_t *stack; size_t size; uintptr_t ret; HANDLE h; DWORD id; int detached, done;
+    HANDLE sleep_timer;
+} LxThread;
+static __thread LxThread *g_cur_thread;   /* set by thread_main; NULL on the main thread and other host threads */
+/* The main thread (and any host thread that is not a game thread) keeps a thread-local timer: it is never shared
+   between threads, since one thread's SetWaitableTimer would re-arm another's wait. It lives as long as the thread,
+   which for the main thread is the process. */
+static __thread HANDLE g_main_sleep_timer;
 static void sleep_ns(int64_t ns) {
     if (ns <= 0) return;
-    static __thread HANDLE timer;
-    if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, 2 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
-    if (!timer) timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+    HANDLE *ptimer = g_cur_thread ? &g_cur_thread->sleep_timer : &g_main_sleep_timer;
+    if (!*ptimer) *ptimer = CreateWaitableTimerExW(NULL, NULL, 2 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    if (!*ptimer) *ptimer = CreateWaitableTimerW(NULL, TRUE, NULL);
+    HANDLE timer = *ptimer;
     LARGE_INTEGER due;
     due.QuadPart = -(ns / 100);
     if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(timer, INFINITE);
@@ -1676,7 +1723,6 @@ static uintptr_t run_on_stack(void *fn, void *arg, uint8_t *lo, uint8_t *hi) {
     return r;
 }
 
-typedef struct { void *fn, *arg; uint8_t *stack; size_t size; uintptr_t ret; HANDLE h; DWORD id; int detached, done; } LxThread;
 static LxThread *g_threads[512];
 static SRWLOCK g_threads_lock = SRWLOCK_INIT;
 static LxThread *thread_find(DWORD id) {
@@ -1702,6 +1748,12 @@ static int thread_reclaim(LxThread *t, uintptr_t *ret_out) {
 }
 static void thread_on_exit(LxThread *t) {
     if (!t) return;
+    /* runs on the exiting thread (normal return and lx_pthread_exit): close its sleep timer before t is marked done,
+       since a joiner or detach may free t as soon as done is set */
+    HANDLE st = t->sleep_timer;
+    t->sleep_timer = NULL;
+    if (st) CloseHandle(st);
+    if (g_cur_thread == t) g_cur_thread = NULL;
     int detach_reap = 0;
     AcquireSRWLockExclusive(&g_threads_lock);
     t->done = 1;
@@ -1719,6 +1771,7 @@ static void thread_on_exit(LxThread *t) {
 }
 static DWORD WINAPI thread_main(void *p) {
     LxThread *t = p;
+    g_cur_thread = t;
     prof_register(PROF_ROLE_PTHREAD);
     if (t->stack) t->ret = run_on_stack(t->fn, t->arg, t->stack, t->stack + t->size);
     else t->ret = call_elf1(t->fn, (uintptr_t)t->arg);
