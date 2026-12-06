@@ -88,6 +88,104 @@ suite_scripts_and_metadata() {
     for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
         bash -n "$sh" || return 1
     done
+    # LF tripwire (F11): no tracked text file may contain a CR byte (.gitattributes: eol=lf). Reads the
+    # git index; a tree git cannot read or lists nothing for (an unpacked tarball, a Windows-made
+    # worktree opened from WSL) falls back to walking the tree on disk (root build/ gen/ screenshots/,
+    # .git and __pycache__ excluded, symlinks skipped). Checking zero files is a failure, not a pass.
+    python3 - "$TMP" <<'PY' || return 1
+import os, subprocess, sys
+
+TEXT_EXT = {".c", ".h", ".cpp", ".hpp", ".sh", ".py", ".yml", ".yaml", ".txt", ".md", ".html",
+            ".json", ".xml", ".cfg", ".desktop", ".s", ".patch", ".java", ".svg"}
+TEXT_NAMES = {"VERSION", "AppRun", ".gitattributes", ".gitignore", "LICENSE"}
+SHOW = 50
+
+def is_text(path):
+    base = os.path.basename(path)
+    return (base in TEXT_NAMES or base.startswith("COPYING-")
+            or os.path.splitext(base)[1].lower() in TEXT_EXT)
+
+def has_cr(path):
+    with open(path, "rb") as f:
+        return b"\r" in f.read()
+
+# self-test: the detector must flag a CRLF file and pass an LF one, and the probe itself and the
+# metadata files must be classed as text
+probe = os.path.join(sys.argv[1], "lf_probe.sh")
+for name in (probe, ".gitattributes", ".gitignore", "LICENSE", "COPYING-wayland", "x/Foo.S",
+             "a.patch", "A.java", "icon.SVG"):
+    if not is_text(name):
+        sys.exit(f"LF tripwire self-test: {name} not classed as text")
+for name in ("a.png", "game.state", "rom.cia", "AppRun.png"):
+    if is_text(name):
+        sys.exit(f"LF tripwire self-test: {name} wrongly classed as text")
+with open(probe, "wb") as f:
+    f.write(b"echo ok\r\n")
+if not has_cr(probe):
+    sys.exit("LF tripwire self-test: CRLF probe not detected")
+with open(probe, "wb") as f:
+    f.write(b"echo ok\n")
+if has_cr(probe):
+    sys.exit("LF tripwire self-test: LF probe falsely flagged")
+
+files, why = None, None
+try:
+    r = subprocess.run(["git", "ls-files", "-z"], capture_output=True)
+    if r.returncode == 0:
+        files = [p for p in r.stdout.decode("utf-8", "surrogateescape").split("\0") if p]
+        source = "tracked"
+        if not files:
+            files, why = None, "it listed no files"
+    else:
+        why = r.stderr.decode(errors="replace").strip().splitlines()
+        why = why[0] if why else f"exit {r.returncode}"
+except OSError as e:
+    why = str(e)
+
+walk_errors = []
+if files is None:
+    print(f"LF tripwire: git ls-files unusable ({why}); walking the tree instead")
+    files = []
+    for root, dirs, names in os.walk(".", onerror=walk_errors.append):
+        dirs[:] = sorted(d for d in dirs
+                         if d not in (".git", "__pycache__")
+                         and not (root == "." and d in ("build", "gen", "screenshots"))
+                         and not os.path.islink(os.path.join(root, d)))
+        files += [os.path.relpath(os.path.join(root, n)) for n in sorted(names)]
+    source = "on-disk"
+
+checked, bad, unreadable = 0, [], [f"{e.filename}: {e.strerror}" for e in walk_errors]
+for p in files:
+    # symlinks and tracked files deleted in the worktree are skipped
+    if not is_text(p) or os.path.islink(p) or not os.path.isfile(p):
+        continue
+    try:
+        cr = has_cr(p)
+    except OSError as e:
+        unreadable.append(f"{p}: {e.strerror or e}")
+        continue
+    checked += 1
+    if cr:
+        bad.append(p)
+
+def report(paths, head):
+    sys.stderr.write(head)
+    for p in paths[:SHOW]:
+        sys.stderr.write(f"  {p}\n")
+    if len(paths) > SHOW:
+        sys.stderr.write(f"  ... and {len(paths) - SHOW} more\n")
+
+if unreadable:
+    report(unreadable, f"LF tripwire: {len(unreadable)} {source} path(s) could not be read:\n")
+if bad:
+    report(bad, f"LF tripwire: {len(bad)} {source} text file(s) contain CR bytes "
+                f"(convert to LF; .gitattributes sets eol=lf):\n")
+if unreadable or bad:
+    sys.exit(1)
+if checked == 0:
+    sys.exit(f"LF tripwire: 0 {source} text files checked (wrong directory or empty checkout?)")
+print(f"LF tripwire ok ({checked} {source} text files, 0 with CR)")
+PY
     python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
