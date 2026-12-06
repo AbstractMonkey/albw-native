@@ -28,6 +28,7 @@ jobs:
             libz-mingw-w64-dev \
             libc6-dev-i386 \
             zlib1g-dev \
+            lib32z1-dev \
             python3
 
       - name: Run host test suite
