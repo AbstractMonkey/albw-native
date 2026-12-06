@@ -38,10 +38,11 @@ jobs:
       # (not -fsyntax-only) so -O2 / -mstackrealign codegen, middle-end warnings and the inline
       # __asm__ blocks are checked too. zlib.h / zconf.h come from libz-mingw-w64-dev, in MinGW's own
       # sysroot (/usr/i686-w64-mingw32/include). -Wno-error=array-bounds: MinGW's NtCurrentTeb()
-      # (winnt.h -> __readfsdword) trips -Warray-bounds once inlined at -O2; it stays a warning.
+      # (winnt.h -> __readfsdword) trips -Warray-bounds once inlined at -O2; -Wno-error=format-truncation:
+      # newer MinGW GCC flags snprintf path joins into MAX_PATH/MAX_PATH*2 buffers; both stay warnings.
       - name: MinGW compile check (windows/loader.c)
         run: |
           set -euo pipefail
           i686-w64-mingw32-gcc -O2 -mstackrealign -Wall -Wno-unused-function -Werror \
-            -Wno-error=array-bounds -c windows/loader.c -o /dev/null
+            -Wno-error=array-bounds -Wno-error=format-truncation -c windows/loader.c -o /dev/null
           echo "windows/loader.c: MinGW compile check ok"
