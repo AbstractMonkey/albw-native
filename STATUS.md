@@ -1,12 +1,13 @@
 # Where the port stands
 
-Last updated 2026-12-05 (release **v0.2.31**). Details of every fix:
+Last updated 2026-12-05 (release **v0.2.32**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.2.32](https://github.com/spacestate1/albw-native/releases/tag/v0.2.32) | 2026-12-05 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Mother Maiamai weapon-upgrade crash (issue 56, PR 59); single-screen: Start and Select no longer open the bottom screen and the Pause over each other (PR 58); RomFS overrides: loose files replace the ROM's copies (PR 57); camera look-around crash, render speed-up (PR 60) (223) |
 | [v0.2.31](https://github.com/spacestate1/albw-native/releases/tag/v0.2.31) | 2026-12-05 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Desert Palace boss crash when hit (issue 53) and boss death sounds (221); controller can reach Irene's bell with HD texture packs (issues 43 / 55, 220); Esc menu: a short description beside each setting, a scroll bar for long lists, Resolution moved up (220, 222); save states from older builds no longer refused after unrelated rebuilds (221) |
 | [v0.2.30](https://github.com/spacestate1/albw-native/releases/tag/v0.2.30) | 2026-12-05 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Thieves' Hideout bomb enemy lights and can be thrown (217); merged-wall camera picks the right fixed camera (218); Ice Ruins boss attack crash (PR 46); Sand Rod buried-chest crash (PR 48); collision repair for older save states (PR 45); shader pre-loading and binary cache (PR 45); Esc > Video > VSync, 60 Hz pacing, GL state caching, Windows loader hardening (PR 47); fullscreen / single-screen window remembered (PR 48); Esc > Video > Shader loading (start-up / while playing) and Fullscreen back in view with `more` markers (issue 50, 219) |
 | [v0.2.29](https://github.com/spacestate1/albw-native/releases/tag/v0.2.29) | 2026-12-04 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Esc > Video: Brightness and Contrast sliders; single-screen: the bell on dungeon maps is reachable with a controller (issue 43, 216); Linux: X11 when the 32-bit libEGL is missing (issue 33); models that turned invisible from a lost alpha argument (PR 41: 00273B3C, 004CF514); readable function names and globals catalog (PR 42, no code change) |
