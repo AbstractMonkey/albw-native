@@ -18,7 +18,7 @@ extern int func_004A323C(float *param_1,int *param_2,int *param_3,int param_4);
 
 // USA 004A2934 <- EU 004A290C (Ghidra, non-matching)
 
-/* WARNING: Variable defined which should be unmapped: objStack_48 */
+/* WARNING: Variable defined which should be unmapped: work_buf (Ghidra objStack_48) */
 
 uint func_004A2934(int effect_key)
 
@@ -30,7 +30,8 @@ uint func_004A2934(int effect_key)
   int extraout_r1;
   int *res_table;
   int res_param_or_id;
-  int *key_data;
+  int *resource_key;   /* effect_key + 0x0C: the resolved key record (001113A0's result) */
+  int *emitter_set;    /* effect_key + 0x20: emitter-set handle (+0xC is matched against the id at effect_key + 0x24) */
   uint resolved_flag;
   bool had_pending_flag;
   bool owner_active;
@@ -40,25 +41,25 @@ uint func_004A2934(int effect_key)
   flags_or_param = *(uint *)(effect_key + 0x3c);
   had_pending_flag = (flags_or_param & 0x80) != 0;
   *(uint *)(effect_key + 0x3c) = flags_or_param & 0xffffff7f;
-  key_data = *(int **)(effect_key + 0xc);
-  if (((key_data != (int *)0x0) && (*(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0')) &&
-     (*(char *)((int)key_data + 0x37) == '\0')) {
+  resource_key = *(int **)(effect_key + 0xc);
+  if (((resource_key != (int *)0x0) && (*(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0')) &&
+     (*(char *)((int)resource_key + 0x37) == '\0')) {
     *(uint *)(effect_key + 0x3c) = flags_or_param & 0xffffff3b | 8;
-    key_data = *(int **)(effect_key + 0x20);
-    if (key_data == (int *)0x0) {
+    emitter_set = *(int **)(effect_key + 0x20);
+    if (emitter_set == (int *)0x0) {
       return 1;
     }
-    if (*(int *)(effect_key + 0x24) != key_data[3]) {
+    if (*(int *)(effect_key + 0x24) != emitter_set[3]) {
       return 1;
     }
-    tmp_ptr_or_val = key_data[1];
+    tmp_ptr_or_val = emitter_set[1];
     goto joined_r0x004a2aec;
   }
   resolved_flag = 0;
   if ((*(char *)(*(int *)(effect_key + 8) + 0xc) == '\0') || ((flags_or_param & 8) != 0)) {
 LAB_004a2a88:
     flags_or_param = *(uint *)(effect_key + 0x3c);
-    if (key_data == (int *)0x0) {
+    if (resource_key == (int *)0x0) {
       if ((flags_or_param & 8) != 0) {
         return 1;
       }
@@ -71,8 +72,8 @@ LAB_004a2a88:
     res_param_or_id = *(int *)(tmp_ptr_or_val + 0x24);
     flags_or_param = *(uint *)(tmp_ptr_or_val + 0x28);
     extra_param = *(uint *)(tmp_ptr_or_val + 0x2c);
-    if ((key_data != (int *)0x0) &&
-       (key_data[5] != 0xffffffff && key_data[5] != flags_or_param || key_data[3] != -1 && key_data[3] != res_param_or_id)) {
+    if ((resource_key != (int *)0x0) &&
+       (resource_key[5] != 0xffffffff && resource_key[5] != flags_or_param || resource_key[3] != -1 && resource_key[3] != res_param_or_id)) {
       tmp_ptr_or_val = *(int *)(effect_key + 0x20);
       if (((tmp_ptr_or_val != 0) && (*(int *)(effect_key + 0x24) == *(int *)(tmp_ptr_or_val + 0xc))) &&
          (0 < *(int *)(tmp_ptr_or_val + 4))) {
@@ -82,22 +83,22 @@ LAB_004a2a88:
     }
     if ((*(uint *)(effect_key + 0x3c) & 0x40) == 0) goto LAB_004a2a88;
     work_buf[0] = extra_param;
-    key_data = (int *)func_001113A0(*(int *)(*(int *)(*(int *)(effect_key + 0x18) + 0xc) + 0xc),
+    resource_key = (int *)func_001113A0(*(int *)(*(int *)(*(int *)(effect_key + 0x18) + 0xc) + 0xc),
                                   *(int *)(effect_key + 8),res_param_or_id,flags_or_param,extra_param);
-    if (key_data == (int *)0x0) {
+    if (resource_key == (int *)0x0) {
       return 0;
     }
-    *(int **)(effect_key + 0xc) = key_data;
-    func_00111AA0(effect_key,key_data);
+    *(int **)(effect_key + 0xc) = resource_key;
+    func_00111AA0(effect_key,resource_key);
     flags_or_param = *(uint *)(effect_key + 0x3c) & 0xffffffbb;
     *(uint *)(effect_key + 0x3c) = flags_or_param;
   }
   if ((flags_or_param & 8) == 0) {
-    if ((*(char *)((int)key_data + 0x37) == '\x01') &&
+    if ((*(char *)((int)resource_key + 0x37) == '\x01') &&
        (*(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0')) {
-      key_data = *(int **)(effect_key + 0x20);
-      if ((key_data != (int *)0x0) && ((*(int *)(effect_key + 0x24) == key_data[3] && (0 < key_data[1])))) {
-        func_003F7FA0(key_data);
+      emitter_set = *(int **)(effect_key + 0x20);
+      if ((emitter_set != (int *)0x0) && ((*(int *)(effect_key + 0x24) == emitter_set[3] && (0 < emitter_set[1])))) {
+        func_003F7FA0(emitter_set);
       }
       *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) | 4;
       return 0;
@@ -107,28 +108,28 @@ LAB_004a2a88:
     owner_active = *(char *)(*(int *)(effect_key + 0x18) + 0x42) != '\0';
     key_mode = '\0';
     if (owner_active) {
-      key_mode = *(char *)((int)key_data + 0x37);
+      key_mode = *(char *)((int)resource_key + 0x37);
     }
     if (owner_active && key_mode != '\x03') {
-      key_data = *(int **)(effect_key + 0x20);
-      if (key_data == (int *)0x0) {
+      emitter_set = *(int **)(effect_key + 0x20);
+      if (emitter_set == (int *)0x0) {
         return 1;
       }
-      if (*(int *)(effect_key + 0x24) != key_data[3]) {
+      if (*(int *)(effect_key + 0x24) != emitter_set[3]) {
         return 1;
       }
-      tmp_ptr_or_val = key_data[1];
+      tmp_ptr_or_val = emitter_set[1];
 joined_r0x004a2aec:
       if (0 < tmp_ptr_or_val) {
-        func_003F7FA0(key_data);
+        func_003F7FA0(emitter_set);
       }
       return 1;
     }
     *(uint *)(effect_key + 0x3c) = flags_or_param & 0xfffffffb;
   }
   if ((*(uint *)(effect_key + 0x3c) & 4) != 0) {
-    if (*(short *)((int)key_data + 0x26) != -1) {
-      func_00111AA0(effect_key,key_data);
+    if (*(short *)((int)resource_key + 0x26) != -1) {
+      func_00111AA0(effect_key,resource_key);
     }
     *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) & 0xfffffffb;
   }
@@ -138,16 +139,16 @@ joined_r0x004a2aec:
       *(undefined1 *)(tmp_ptr_or_val + 0x282) = 0;
       *(undefined1 *)(tmp_ptr_or_val + 0x283) = 0;
     }
-    else if (*(char *)((int)key_data + 0x37) == '\x02') {
+    else if (*(char *)((int)resource_key + 0x37) == '\x02') {
       *(undefined1 *)(tmp_ptr_or_val + 0x282) = 1;
       *(undefined1 *)(tmp_ptr_or_val + 0x283) = 1;
     }
     if (0 < *(int *)(*(int *)(effect_key + 0x20) + 4)) {
       if ((*(uint *)(effect_key + 0x3c) & 1) != 0) {
-        func_004A323C((float *)work_buf,key_data,*(int **)(effect_key + 0x10),*(int *)(effect_key + 0x18)
+        func_004A323C((float *)work_buf,resource_key,*(int **)(effect_key + 0x10),*(int *)(effect_key + 0x18)
                      );
         func_003E6DD4(*(int *)(effect_key + 0x20),(float *)work_buf);
-        if (*(char *)((int)key_data + 0x31) == '\x01') {
+        if (*(char *)((int)resource_key + 0x31) == '\x01') {
           *(uint *)(effect_key + 0x3c) = *(uint *)(effect_key + 0x3c) & 0xfffffffe;
         }
       }
@@ -155,7 +156,7 @@ joined_r0x004a2aec:
       tmp_ptr_or_val = 0;
       res_param_or_id = extraout_r1;
       if (had_pending_flag) {
-        tmp_ptr_or_val = (int)(short)key_data[0xe];
+        tmp_ptr_or_val = (int)(short)resource_key[0xe];
         res_param_or_id = tmp_ptr_or_val;
       }
       if (((((had_pending_flag && res_param_or_id != 0) && -1 < tmp_ptr_or_val) &&
@@ -166,10 +167,10 @@ joined_r0x004a2aec:
       handle_or_listener = *(int **)(*(int *)(*(int *)(effect_key + 0x18) + 8) + 0x38);
       if (handle_or_listener != (int *)0x0) {
         res_table = *(int **)(*(int *)(*(int *)(effect_key + 0x18) + 0xc) + 0xc);
-        work_buf[0] = res_table[3] + *key_data * *(int *)(*res_table + 0x18) * 4;
+        work_buf[0] = res_table[3] + *resource_key * *(int *)(*res_table + 0x18) * 4;
         /* compilefix: the five argument words EU 004A2CC0..004A2CD4 store with two stm (lost) */
         work_buf[1] = *(uint *)(*res_table + 0x18);
-        work_buf[2] = (uint)(uintptr_t)key_data;
+        work_buf[2] = (uint)(uintptr_t)resource_key;
         work_buf[3] = *(uint *)(effect_key + 0x18);
         work_buf[4] = (uint)(effect_key + 0x20);
         work_buf[5] = (uint)effect_key;

@@ -52,6 +52,7 @@ undefined4 func_002F61E4(int *boss)
   _Alignas(8) unsigned char albw_frame[0x30]; /* entry_sp - 0x30 .. entry_sp + 0x0 */
 #define sfx_name_buf (*(undefined4 *)(albw_frame + 0x0))
   int die_ctrl_done;
+  int anim_finished;
   int aux_val;
   uint frame_timer;
   int *phase_ptr;
@@ -78,7 +79,7 @@ undefined4 func_002F61E4(int *boss)
     switch(boss[0x2df]) {
     case 0:
       cur_anim_id = func_0058AB74((int)boss);
-      if (((int)cur_anim_id == 0x29) && (die_ctrl_done = func_0058A8F0((int)boss), die_ctrl_done != 0)) {
+      if (((int)cur_anim_id == 0x29) && (anim_finished = func_0058A8F0((int)boss), anim_finished != 0)) {
         func_004FABDC((int)boss,0x2a,0,0);
         boss[0x2c4] = 0x3c;
         boss[0x2c5] = aux_val;

@@ -3,6 +3,11 @@
 # (tools/prof_report.py) and `nm` show them; the link itself keeps using the func_<ADDR> names.
 # One per line: func_<ADDR> <name> [# note]. Names: <area>_<what>, C identifier characters only.
 # Add a name when a function's role is established (BOOT_LOG / a native rewrite's header).
+# Adding a name is safe for older save states. Renaming or removing one that has shipped is not, yet:
+# the alias is a zero-size symbol at the function's address and native/runtime/ss_convert.c sizes it up
+# to the next symbol, so a state saved while that function was on a stack (return after an indirect
+# call) is refused by a build that no longer has the name. Keep shipped names until the converter
+# prefers the sized func_<ADDR> symbol.
 
 # --- nw::eft particle system (BOOT_LOG 120-121)
 func_00111F1C  eft_System_CreateEmitterSetID      # (system, handle, mtx, set id, resource, group, mask)
@@ -590,15 +595,15 @@ func_00688F58  sead_FixedSafeString64_ConstructCopy    # FixedSafeString<64>(con
 func_006890C8  sead_HeapSafeString_Construct           # HeapSafeString(heap, src) (native/core/sead_string.c)
 func_004A13D4  sead_HashCRC32_InitTable                # builds CRC-32 table data_0079D790 (native/core/sead_hash.c)
 func_004A143C  sead_HashCRC32_CalcHash                 # standard CRC-32 (native/core/sead_hash.c)
-func_003E300C  sead_HashCRC32_UpdateHash               # CRC-32 with caller state (native/core/sead_hash.c)
-func_0058A474  sead_Random_ChancePercent               # global random percent chance (native/core/sead_random.c)
+func_003E300C  Crc32_CalcFromState                     # CRC-32 from a caller-supplied raw state (stack-built table, not sead::HashCRC32); returns ~state, so re-complement before chaining (native/core/sead_hash.c)
+func_0058A474  sead_Random_ChancePercent               # game helper on the game's global sead::Random (*data_007124F0 + 0x660): getU32 * 100 >> 32 < pct (native/core/sead_random.c)
 func_0010CDB8  sead_Framework_Initialize               # Framework::initialize (RootHeap, ThreadMgr)
 func_004A12E0  sead_Framework_Run                      # Framework::run (vtable 006F6D28 slot 4)
 func_0010B480  sead_GameFramework_Initialize           # GameFramework::initialize (SystemManagers, ResourceMgr, FileDeviceMgr)
-func_0048E670  sead_GameFramework_CreateSystemTasks    # GameFramework vtable 006F6D28 slot 5 (+0x14)
-func_0048E718  sead_GameFramework_CreateControllerMgr  # GameFramework vtable 006F6D28 slot 14 (+0x38)
-func_0048E7E4  sead_GameFramework_WaitStartDisplayLoop # GameFramework vtable 006F6D28 slot 22 (+0x58)
-func_004960AC  sead_GameFramework_ProcFrame            # per-frame calc/draw dispatch (native/sdk/os.c)
+func_0048E670  sead_GameFramework_CreateSystemTasks    # GameFramework::createSystemTasks, GameFrameworkCtr vtable 006F6D28 slot 5 (+0x14)
+func_0048E718  sead_GameFramework_CreateControllerMgr  # GameFramework::createControllerMgr, GameFrameworkCtr vtable 006F6D28 slot 14 (+0x38)
+func_0048E7E4  sead_GameFramework_WaitStartDisplayLoop # GameFramework::waitStartDisplayLoop_, GameFrameworkCtr vtable 006F6D28 slot 22 (+0x58)
+func_004960AC  sead_GameFrameworkCtr_ProcFrame         # GameFrameworkCtr::procFrame_, vtable 006F6D28 slot 25 (+0x64): per-frame calc/draw dispatch (native/sdk/os.c)
 func_00109868  sead_TaskBase_Construct                 # TaskBase ctor storing vtable 006F78DC
 func_0049FAD8  sead_TaskBase_Destruct                  # TaskBase vtable 006F78DC slot 0
 func_0049FA74  sead_TaskBase_Prepare                   # TaskBase vtable slot 10 (+0x28)
@@ -635,7 +640,7 @@ func_0049BC70  sead_Thread_Quit                        # Thread vtable 006F751C 
 func_0049BE50  sead_Thread_WaitDone                    # Thread vtable 006F751C slot 7 (+0x1C)
 func_0049BC38  sead_Thread_QuitAndDestroySingleThread  # Thread vtable 006F751C slot 8 (+0x20)
 func_0049BC44  sead_Thread_QuitAndWaitDoneSingleThread # Thread vtable 006F751C slot 9 (+0x24)
-func_0010EFDC  sead_MainThread_ConstructBase           # MainThread ctor base ('sead::MainThread')
+func_0010EFDC  sead_Thread_ConstructForMainThread      # Thread ctor variant wrapping the running thread (stores Thread vtable 006F751C, name 'sead::MainThread'); caller 0010E1C8 then stores MainThread vtable 006F4EB8
 
 # --- math: matrices, quaternions, segments, and scalar helpers (native/core/math_{mtx,vec}.c)
 func_00115224  Math_Mtx44Copy                          # Matrix44 copy (native/core/math_mtx.c)
@@ -652,14 +657,14 @@ func_00491404  Math_Mtx33FromQuat                      # Matrix33 from quaternio
 func_00491B3C  Math_Mtx34FromQuat                      # Matrix34 from quaternion
 func_00491C08  Math_QuatFromMtx34                      # quaternion from Matrix34 rotation
 func_004914B4  Math_QuatFromMtx33                      # quaternion from Matrix33
-func_00491338  Math_Mtx33FromEulerAngleIdx             # Matrix33 from Euler angle indices
-func_00491938  Math_Mtx34FromEulerAngleIdx             # Matrix34 from Euler angle indices
-func_00491A18  Math_Mtx34FromEulerAngleIdxAndPos       # Matrix34 from Euler angle indices + Vec3 translation
-func_0049216C  Math_Mtx34FromEulerAngleIdxTrans        # Matrix34 from Euler idx + translation returning m[5]
+func_00491338  Math_Mtx33FromEulerYXZ                  # Matrix33 from Euler angle indices, Y-X-Z composition (cf. X-Y-Z 00491624)
+func_00491938  Math_Mtx34FromEulerYXZ                  # Matrix34 from Euler angle indices, Y-X-Z composition, zero translation (cf. X-Y-Z 00491E80)
+func_00491A18  Math_Mtx34FromEulerYXZAndPos            # Matrix34 from Euler angle indices ang[3] (Y-X-Z, rotation of 00491938) + Vec3 translation
+func_0049216C  Math_Mtx34FromEulerXYZAndPos            # Matrix34 from Euler angle indices ang[3] (X-Y-Z, rotation of 00491E80) + Vec3 translation; returns m[5]
 func_00491D78  Math_Mtx34FromSRT                       # Matrix34 from scale, Euler radians, and translation
 func_004918CC  Math_Mtx34ScaleColumns                  # scale Matrix34 rotation columns in place
 func_00492078  Math_Mtx34MultiplyMtx33                 # Matrix34 = Matrix34 * Matrix33 keeping translation
-func_0049EF80  Math_ClosestPointOnSegment              # closest point on segment returning dist^2
+func_0049EF80  Math_PointSegmentDistanceSquared        # squared distance from point p to segment {a, b}; optional *t_out = segment parameter t in [0, 1] of the closest point
 func_0049C154  Math_Vec4LerpClamped                    # Vec4 lerp with t clamped to [0, 1]
 func_003E2298  Math_Vec3CrossAlt                       # Vec3 cross product (native/core/math_vec.c)
 func_00115194  Math_TanAngleIdx                        # tan(angle idx) from sin/cos LUT

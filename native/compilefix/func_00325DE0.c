@@ -83,7 +83,8 @@ undefined4 func_00325DE0(int *pushable,float *target_pos)
   actor_mgr_ptr = DAT_003261a4;
   if ((player_y_or_dx <= *(float *)(tmp_val + 4) + ALBW_AS_F32(pushable[0x131])) &&
      (*(float *)(tmp_val + 4) - ALBW_AS_F32(pushable[0x131]) <= player_y_or_dx)) {
-    /* Reject if any blocking actor is within squared XZ distance <= 0.25 (0x3e800000) of target_pos */
+    /* Reject if an actor of kind 0x28 (*DAT_003261a8; Game::findNext 005841A8 filters by kind) is within
+     * squared XZ distance <= 0.25 (0x3e800000) of target_pos */
     actor_iter = (int *)func_005841A8(*DAT_003261a4,*DAT_003261a8,
                                   *(int **)(DAT_003261ac + *DAT_003261a4));
     actor_end = *(int **)(*actor_mgr_ptr + 0x3dbc8);
