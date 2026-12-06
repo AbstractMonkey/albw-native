@@ -83,11 +83,11 @@ static MenuVtx menu_vtx[MENU_MAX_VTX];
 static int menu_nv;
 
 enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_COUNT };
+       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_COUNT };
 
 typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
 #define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
-static int menu_controls_items[3 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_RUMBLE, MI_BIND_RESET};   /* rest: menu_gl_init */
+static int menu_controls_items[5 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_BIND_RESET};   /* rest: menu_gl_init */
 static const char *const menu_controls_notes[] = {"Enter: press the new key / button   - or Delete: clear",
                                                   "Several keys: edit input.cfg (\"A, B\" or \"Ctrl&X\")", NULL};
 static const int menu_file_items[] = {MI_RESUME, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_CONTROLS, MI_RESET, MI_QUIT};
@@ -149,7 +149,7 @@ static const char *MENU_FS =
     "void main() { o = vec4(v_col.rgb, v_col.a * texture(tex, v_uv).r); }\n";
 
 static void menu_gl_init(void) {
-    for (int a = 0; a < IN_ACTION_COUNT; a++) menu_controls_items[3 + a] = MI_BIND_BASE + a;
+    for (int a = 0; a < IN_ACTION_COUNT; a++) menu_controls_items[5 + a] = MI_BIND_BASE + a;
     if (menu_prog) return;
     menu_prog = gl_program(MENU_VS, MENU_FS);
     menu_loc_size = glGetUniformLocation(menu_prog, "size");
@@ -355,6 +355,8 @@ static const char *menu_help(int i) {
     case MI_QUIT: return "Close the game.";
     case MI_BIND_DEV: return "Show and change the keyboard keys or the controller buttons.";
     case MI_RUMBLE: return "Controller vibration strength (Off, Low, Medium, or High).";
+    case MI_RUMBLE_SUSTAIN: return "Sustained tremor & heartbeat intensity (0 to 100%).";
+    case MI_RUMBLE_LOW_HP: return "Gentle double-heartbeat rumble pulse when health is low.";
     case MI_BIND_RESET: return "Put every key or button for this device back to the default.";
     case MI_TOUCH: return "On-screen buttons for touch screens. Auto hides them when a controller is connected.";
     case MI_SCREEN2: return "Show the bottom screen on a second display, if one is connected.";
@@ -424,6 +426,12 @@ static void menu_label(int i, char *buf, size_t n) {
             snprintf(buf, n, "Rumble         < %s >", cur);
         break;
     }
+    case MI_RUMBLE_SUSTAIN:
+        snprintf(buf, n, "Rumble sustain < %d%% >", g_layout_cfg.rumble_sustain);
+        break;
+    case MI_RUMBLE_LOW_HP:
+        snprintf(buf, n, "Low-HP rumble  < %s >", g_layout_cfg.rumble_low_hp ? "On" : "Off");
+        break;
     case MI_BIND_RESET: snprintf(buf, n, "Reset %s controls to defaults", g_bind_pad ? "controller" : "keyboard"); break;
     case MI_WINDOWS: snprintf(buf, n, "Windows        < %s >", g_separate ? "Separate" : "Joined"); break;
     case MI_SINGLE: snprintf(buf, n, "Single screen  < %s >", g_layout_cfg.single_screen ? "On (Tab: other screen)" : "Off"); break;
@@ -615,7 +623,7 @@ static void menu_geom(int ww, int wh, MenuGeom *g) {
  * loader); a terminal run has none. Copy puts a header (port version, platform, GPU) and the last
  * part of it on the clipboard, to paste into a GitHub issue. */
 #define LOG_COPY_MAX (96 * 1024)
-static void log_copy(void) {
+static __attribute__((noinline)) void log_copy(void) {   /* noinline: menu_activate is inlined into plat_end_frame */
     const char *path = log_file();
     if (!path) { snprintf(g_menu_note, sizeof g_menu_note, "No log file: started from a terminal (the output is there)"); return; }
     fflush(stderr);
@@ -627,12 +635,14 @@ static void log_copy(void) {
     char *buf = malloc(LOG_COPY_MAX + 512);
     if (!buf) { fclose(f); return; }
     const char *ver = getenv("ALBW_VERSION");
+    const char *ren = (const char *)glGetString(GL_RENDERER);
     int h = snprintf(buf, 400, "ALBW native port %s | %s | %s\n%s", ver && *ver ? ver : "(version unknown)", SDL_GetPlatform(),
-                     (const char *)glGetString(GL_RENDERER), from ? "[log start cut off]\n" : "");
-    size_t got = fread(buf + h, 1, LOG_COPY_MAX, f);
+                     ren ? ren : "(unknown)", from ? "[log start cut off]\n" : "");
+    size_t hoff = h < 0 ? 0u : ((size_t)h >= 400u ? 399u : (size_t)h);   /* snprintf returns the untruncated length */
+    size_t got = fread(buf + hoff, 1, LOG_COPY_MAX, f);
     fclose(f);
-    buf[h + got] = 0;
-    if (SDL_SetClipboardText(buf)) snprintf(g_menu_note, sizeof g_menu_note, "Log copied (%zu KB): paste it into the issue", (h + got + 1023) / 1024);
+    buf[hoff + got] = 0;
+    if (SDL_SetClipboardText(buf)) snprintf(g_menu_note, sizeof g_menu_note, "Log copied (%zu KB): paste it into the issue", (hoff + got + 1023) / 1024);
     else snprintf(g_menu_note, sizeof g_menu_note, "Cannot copy: %s", SDL_GetError());
     free(buf);
 }
@@ -705,8 +715,10 @@ static int copy_file(const char *from, const char *to) {
     size_t k;
     int rc = 0;
     while ((k = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, k, out) != k) { rc = -1; break; }
+    if (ferror(in)) rc = -1;   /* a read error ends the loop like the end of the file */
     fclose(in);
     if (fclose(out) != 0) rc = -1;
+    if (rc != 0) remove(to);   /* no partial copy left behind */
     return rc;
 }
 static int same_file(const char *a, const char *b) {   /* 1 when both exist and have the same bytes */
@@ -721,6 +733,31 @@ static int same_file(const char *a, const char *b) {   /* 1 when both exist and 
     if (fa) fclose(fa);
     if (fb) fclose(fb);
     return same;
+}
+/* back up the save files there are in dst to bdir (made inside bk): 0 when every existing one was copied.
+ * A file that cannot be told missing (fopen fails other than ENOENT), a folder that cannot be made, a
+ * backup that is already there (two loads in the same second) or a failed copy: -1, and the caller
+ * leaves savedata/ as it is. noinline: set_load is reached from menu_activate (inlined into plat_end_frame) */
+static __attribute__((noinline)) int set_load_backup(const char *dst, const char *bdir, const char *bk,
+                                                     const char *const *files, size_t nfiles) {
+    if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
+    if (mkdir(bdir, 0755) != 0) return -1;   /* fresh only: an existing one is a same-second backup (or a file) */
+    for (size_t k = 0; k < nfiles; k++) {
+        char a[1500], b[1500];
+        if (snprintf(a, sizeof a, "%s/%s", dst, files[k]) >= (int)sizeof a) return -1;
+        if (snprintf(b, sizeof b, "%s/%s", bdir, files[k]) >= (int)sizeof b) return -1;
+        errno = 0;
+        FILE *t = fopen(a, "rb");
+        if (!t) {
+            if (errno == ENOENT) continue;   /* not there: nothing to keep */
+            return -1;
+        }
+        fclose(t);
+        t = fopen(b, "rb");
+        if (t) { fclose(t); return -1; }   /* never overwrite an earlier backup */
+        if (copy_file(a, b) != 0) return -1;
+    }
+    return 0;
 }
 static void set_load(void) {
     set_scan();
@@ -741,8 +778,14 @@ static void set_load(void) {
         char a[1500], b[1500];
         snprintf(a, sizeof a, "%s/%s", dst, files[k]);
         snprintf(b, sizeof b, "%s/%s/%s", sets, set_names[set_sel], files[k]);
+        errno = 0;
         FILE *t = fopen(a, "rb");
-        if (!t) continue;
+        if (!t) {
+            if (errno == ENOENT) continue;   /* not there: nothing to compare or keep */
+            /* there but unreadable (EACCES, EMFILE, a Windows lock): it cannot be backed up, so leave it */
+            snprintf(g_menu_note, sizeof g_menu_note, "Backup failed: save files left unchanged");
+            return;
+        }
         fclose(t);
         if (!same_file(a, b)) {
             snprintf(b, sizeof b, "%s/%s/savedata/%s", sets, set_names[set_sel], files[k]);
@@ -750,14 +793,11 @@ static void set_load(void) {
         }
     }
     snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    if (differs) {   /* back up what is there (not when a reload finds the set's own files: practice runs) */
-        mkdir(bk, 0755);
-        mkdir(bdir, 0755);
-        for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
-            char a[1500], b[1500];
-            snprintf(a, sizeof a, "%s/%s", dst, files[k]); snprintf(b, sizeof b, "%s/%s", bdir, files[k]);
-            copy_file(a, b);
-        }
+    /* back up what is there (not when a reload finds the set's own files: practice runs); a backup that
+       fails leaves the save files alone */
+    if (differs && set_load_backup(dst, bdir, bk, files, sizeof files / sizeof *files) != 0) {
+        snprintf(g_menu_note, sizeof g_menu_note, "Backup failed: save files left unchanged");
+        return;
     }
     mkdir(dst, 0755);
     for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
@@ -792,6 +832,23 @@ static __attribute__((noinline)) void menu_shader_loading_toggle(void) {
     snprintf(g_menu_note, sizeof g_menu_note, "Saved; applies from the next start");
 }
 
+static __attribute__((noinline)) void menu_rumble_sustain_step(int dir) {
+    int s = (g_layout_cfg.rumble_sustain / 10) * 10 + (dir < 0 ? -10 : 10);
+    if (s < 0) s = 100;
+    if (s > 100) s = 0;
+    g_layout_cfg.rumble_sustain = s;
+    rumble_set_sustain(s / 100.0f);
+    if (layout_save(&g_layout_cfg, NULL))
+        snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the rumble sustain setting");
+}
+
+static __attribute__((noinline)) void menu_rumble_low_hp_toggle(void) {
+    g_layout_cfg.rumble_low_hp = !g_layout_cfg.rumble_low_hp;
+    rumble_hooks_set_low_hp(g_layout_cfg.rumble_low_hp);
+    if (layout_save(&g_layout_cfg, NULL))
+        snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the low-HP rumble setting");
+}
+
 static void menu_activate(int i, int dir) {
     g_menu_note[0] = 0;
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
@@ -809,6 +866,8 @@ static void menu_activate(int i, int dir) {
         else if (rumble_master_locked())
             snprintf(g_menu_note, sizeof g_menu_note, "Saved; ALBW_RUMBLE overrides it this run");
         break;
+    case MI_RUMBLE_SUSTAIN: menu_rumble_sustain_step(dir); break;
+    case MI_RUMBLE_LOW_HP: menu_rumble_low_hp_toggle(); break;
     case MI_BIND_RESET: {
         InputConfig c, d;
         input_get_config(&c);

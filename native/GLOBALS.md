@@ -26,5 +26,27 @@ ELF linker symbols `data_XXXXXXXX` remain unchanged in decompiled C code; this c
 | `data_006A6D54` | `Math_FloatIdxSinCosLut` | `003E183C` selects one of 256 `{sin, cos, Δsin, Δcos}` records with the low eight bits of the integral index. [Indexed lookup](gameplay/func_003E183C.c:19) |
 | `data_006C53D8` | `Math_AtanAngleIdxLut` | `004905E0` reads an eight-byte `{u32 base, float slope}` record indexed by the scaled input. [Table format and lookup](gameplay/func_004905E0.c:1) |
 | `data_006C4AC8` | `Math_ExpInterpolationLut` | `00490628` reads `{base, slope}` floats at `i * 2`, interpolates, then applies the exponent adjustment. [Interpolation body](gameplay/func_00490628.c:19) |
+| `data_00708998` | `CameraMgr_InstancePtr` | `004ED46C` (`CameraMgr_StartQuake`) forwards `*(*data_00708998 + 0x18)` to `00351BF0` (`CameraController_StartQuakePreset`). [Quake caller](compilefix/func_002D5D40.c:83), [wall camera access](gameplay/func_0038E13C.c:219), [rumble probe](platform/rumble_hooks.c:15) |
+| `data_00711010` | `PlayerMgr_InstancePtr` | Singleton pointer holding the player manager/controller instance (parallel to `PlayerData_InstancePtr` `data_0070FB60`): `001DCDA4` reads `data_00711010->m10`, and `004C3A70` passes it to `001DBC94` (`Player_LoadStatus`). [manager access](../decomp/src/src/work4/agent2/func_001DCDA4.cpp:57,63), [Player_LoadStatus caller](../decomp/src/src/work8/opus1/004C3A70.c:38) |
+| `data_00711F50` | `SoundMgr_InstancePtr` | Passed as `this` to `004EA104` (`SoundMgr_PlayPlayerSE`), `004EBA20`, `00587FCC`, `005881C8`, and `00297674`. [ActorBase_PlaySE](framework/func_00150A84.c:27), [player SE caller](compilefix/func_002D5D40.c:32) |
+
+## Verified Struct Offsets
+
+| Struct / chain | Offset | Type / role | Exact evidence |
+|---|---|---|---|
+| `PlayerData` (`*data_0070FB60`) | `+0x10` | `Player*` (player actor) | [rumble probe](platform/rumble_hooks.c:36), `001DD484` (`PlayerData_AddLife`), `003613F0` (`PlayerData_BindPlayer`) |
+| `PlayerData` (`*data_0070FB60`) | `+0x14` | `ActionComponent*` | [rumble probe](platform/rumble_hooks.c:37), `005568C8` |
+| `PlayerData` (`*data_0070FB60`) | `+0x1C` | `Vec3*` (player position) | [Position code](runtime/debug_spawn.c:10,50), `00520FC0` |
+| Action component (`*(PlayerData+0x14)`) | `+0x42` | `s16` current action ID (`0..177`, `data_007111A8` row) | [rumble probe](platform/rumble_hooks.c:38), `005568C8` |
+| Action component (`*(PlayerData+0x14)`) | `+0x48` | `ActionMachine*` (pending state ID at `+0x04`) | [ApplyPendingChange](gameplay/func_002908B8.c:3) |
+| Player actor (`*(PlayerData+0x10)`) | `+0x3D0` | `Vec3` (`+0x3D0..+0x3D8`) world position | [PlayerData_BindPlayer](../decomp/src/src/work7/ds4/f_3613F0.cpp:6,9), [rumble probe](platform/rumble_hooks.c:36), [ActorBase_PlaySE](framework/func_00150A84.c:63) |
+| Player actor (`*(PlayerData+0x10)`) | `+0x598` | `u8` current life in quarter-hearts | [low-HP check](compilefix/func_001DE420.c:168), [rumble probe](platform/rumble_hooks.c:39) |
+| Player actor (`*(PlayerData+0x10)`) | `+0x599` | `u8` max life in quarter-hearts (`0x0C..0x50`) | [low-HP threshold table](compilefix/func_001DE420.c:147), [rumble probe](platform/rumble_hooks.c:40) |
+| Player actor (`*(PlayerData+0x10)`) | `+0x59A` | `u8` heart pieces (`0..3`) | [heart-piece get-demo](compilefix/func_0028E480.c:228) |
+| Player actor (`*(PlayerData+0x10)`) | `+0x6C1` | `u8` dead flag (non-zero when dead) | `0052E8A0` (`Player_IsDead`), `001DD484` |
+| `CameraMgr` -> `+0x18` -> `+0x184` | `+0x10` | `u8` active quake slot bitmask (bits `0..1`) | [CameraMgr_IsQuaking](../decomp/src/ghidra_fallback/ghidra_analyzed5_v4/005/func_0051D50C.c:9), [quake probe](platform/rumble_hooks.c:43) |
+| `CameraMgr` -> `+0x18` -> `+0x184` | `+0x14` / `+0x2C` | `QuakeSlot[2]` (stride `0x18`: `+0x00 u16 total`, `+0x04 f32 amp`, `+0x10 u16 rem`, `+0x12 u16 delay`) | [CameraMgr_IsQuaking](../decomp/src/ghidra_fallback/ghidra_analyzed5_v4/005/func_0051D50C.c:9), [quake probe](platform/rumble_hooks.c:44) |
+| `EnemyBase` | `+0x43C` | `DamageInfo*` (`+0x00` attacker, `+0x21 s8` type, `+0x30 u16` amount) | [EnemyBase_CalcDamage](hot/func_004F70A8.c:3) |
+| `EnemyBase` | `+0x508` | `s16` current HP | [EnemyBase_Construct](framework/func_004FD464.c:14), [KnockBackEnter](gameplay/func_002AD8A0.c:3) |
 
 The 97-entry item catalog in `ITEMS.md` identifies a RomFS `GetItem.byaml` array. The checkout establishes an address for the equipment **model-name** table above and gives no `data_` address for the BYAML array itself. [Item catalog](ITEMS.md:1)

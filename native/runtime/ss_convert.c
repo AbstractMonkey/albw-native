@@ -244,7 +244,8 @@ static int add_blob(Parse *ps, size_t off, size_t len, int pol, uint32_t addr, u
 static int parse_body(const uint8_t *p, size_t n, const Lay *L, Parse *ps, char *why, size_t wl) {
     memset(ps, 0, sizeof *ps);
     size_t o = 0;
-#define NEED(k) do { if (o + (k) > n) { snprintf(why, wl, "damaged state (at %zu)", o); return -1; } } while (0)
+    /* o <= n holds at every NEED (each advance is checked first): n - o cannot wrap, o + k could */
+#define NEED(k) do { size_t need_ = (size_t)(k); if (need_ > n - o) { snprintf(why, wl, "damaged state (at %zu)", o); return -1; } } while (0)
 #define ADD_BLOB(off_, len_, pol_, addr_, tag_) \
     do { \
         if (add_blob(ps, (off_), (len_), (pol_), (addr_), (tag_)) != 0) { \
@@ -375,30 +376,44 @@ void ss_convert_write_trailer(SsBuf *b, const SsLayout *lay, const SsRangeInfo *
                 fn = t;
             }
             fn[nfn++] = st;
-            code_bytes += 8 + sz;
+            if (sz > SIZE_MAX - 8 || code_bytes > SIZE_MAX - 8 - sz) {   /* the CODE section's size would wrap */
+                fprintf(stderr, "ss_convert: ERROR: conversion trailer code size overflows\n");
+                free(fn); free(ps); b->err = 1;
+                return;
+            }
+            code_bytes += 8 + (size_t)sz;
         }
     }
     free(ps);
-    put_sec(b, TAG('X', 'L', 'A', 'Y'), &L, sizeof L);
-    /* RNGA: per range u32 addr, u32 size, char name[24] */
-    size_t ra_n = (size_t)nr * 32;
-    uint8_t *ra = calloc(1, ra_n ? ra_n : 1);
-    for (int i = 0; ra && i < nr; i++) {
-        memcpy(ra + i * 32, &r[i].addr, 4);
-        memcpy(ra + i * 32 + 4, &r[i].size, 4);
-        snprintf((char *)ra + i * 32 + 8, 24, "%s", r[i].name);
-    }
-    if (ra) put_sec(b, TAG('R', 'N', 'G', 'A'), ra, ra_n);
-    free(ra);
-    /* SYMS: u32 nsec, Sec[nsec], u32 nsym, Elf32_Sym[nsym], u32 strn, str */
+    /* every section's buffer first: a failed allocation fails the save (b->err) instead of leaving a
+       trailer without some of its sections */
     const Elf32_Ehdr *eh = (const Elf32_Ehdr *)g_self_file;
     const Elf32_Shdr *sh = (const Elf32_Shdr *)(g_self_file + eh->e_shoff);
     const Elf32_Shdr *sym = NULL, *str = NULL;
     for (int i = 0; i < eh->e_shnum; i++)
         if (sh[i].sh_type == SHT_SYMTAB) { sym = &sh[i]; str = &sh[sh[i].sh_link]; }
+    if (!sym || !str) { free(fn); return; }   /* no symbols: the state loads in this build only (as above) */
+    size_t ra_n = (size_t)nr * 32;
     size_t sn = 4 + g_self.nsec * sizeof(Sec) + 4 + sym->sh_size + 4 + str->sh_size;
-    uint8_t *sp = malloc(sn);
-    if (sp) {
+    uint8_t *ra = calloc(1, ra_n ? ra_n : 1), *sp = malloc(sn), *ro = malloc(4 + g_self.ro_size);
+    uint8_t *cd = malloc(code_bytes ? code_bytes : 1);
+    if (!ra || !sp || !ro || !cd) {
+        fprintf(stderr, "ss_convert: ERROR: out of memory for the conversion trailer\n");
+        free(ra); free(sp); free(ro); free(cd); free(fn);
+        b->err = 1;
+        return;
+    }
+    put_sec(b, TAG('X', 'L', 'A', 'Y'), &L, sizeof L);
+    /* RNGA: per range u32 addr, u32 size, char name[24] */
+    for (int i = 0; i < nr; i++) {
+        memcpy(ra + i * 32, &r[i].addr, 4);
+        memcpy(ra + i * 32 + 4, &r[i].size, 4);
+        snprintf((char *)ra + i * 32 + 8, 24, "%s", r[i].name);
+    }
+    put_sec(b, TAG('R', 'N', 'G', 'A'), ra, ra_n);
+    free(ra);
+    /* SYMS: u32 nsec, Sec[nsec], u32 nsym, Elf32_Sym[nsym], u32 strn, str */
+    {
         uint8_t *q = sp;
         uint32_t v = (uint32_t)g_self.nsec;
         memcpy(q, &v, 4); q += 4;
@@ -413,22 +428,19 @@ void ss_convert_write_trailer(SsBuf *b, const SsLayout *lay, const SsRangeInfo *
         free(sp);
     }
     /* RODA: u32 addr, bytes */
-    uint8_t *ro = malloc(4 + g_self.ro_size);
-    if (ro) {
-        memcpy(ro, &g_self.ro_addr, 4);
-        memcpy(ro + 4, g_self.ro, g_self.ro_size);
-        put_sec(b, TAG('R', 'O', 'D', 'A'), ro, 4 + g_self.ro_size);
-        free(ro);
-    }
+    memcpy(ro, &g_self.ro_addr, 4);
+    memcpy(ro + 4, g_self.ro, g_self.ro_size);
+    put_sec(b, TAG('R', 'O', 'D', 'A'), ro, 4 + g_self.ro_size);
+    free(ro);
     /* CODE: per function u32 addr, u32 size, bytes */
-    uint8_t *cd = malloc(code_bytes ? code_bytes : 1), *q = cd;
-    for (size_t k = 0; cd && k < nfn; k++) {
+    uint8_t *q = cd;
+    for (size_t k = 0; k < nfn; k++) {
         uint32_t st, sz = self_func_of(fn[k], &st);
         memcpy(q, &st, 4); memcpy(q + 4, &sz, 4);
         memcpy(q + 8, (const void *)(uintptr_t)st, sz);
-        q += 8 + sz;
+        q += 8 + (size_t)sz;
     }
-    if (cd) put_sec(b, TAG('C', 'O', 'D', 'E'), cd, (size_t)(q - cd));
+    put_sec(b, TAG('C', 'O', 'D', 'E'), cd, (size_t)(q - cd));
     free(cd);
     free(fn);
 }
@@ -459,11 +471,14 @@ static void logw(Conv *c, const uint8_t *at, uint32_t v, uint32_t w, const char 
 }
 
 static const uint8_t *old_code(const Conv *c, uint32_t start, uint32_t *size) {
-    const uint8_t *p = c->old.code, *e = p + c->old.code_n;
-    while (p + 8 <= e) {
+    const uint8_t *p = c->old.code;
+    if (!p) return NULL;   /* no CODE section: checked before p + n (NULL + 0 is undefined) */
+    const uint8_t *e = p + c->old.code_n;
+    while ((size_t)(e - p) >= 8) {   /* sizes against what is left: no pointer past the section */
         uint32_t a = rd32(p), n = rd32(p + 4);
+        if ((size_t)n > (size_t)(e - p) - 8) return NULL;
         if (a == start) { *size = n; return p + 8; }
-        p += 8 + n;
+        p += 8 + (size_t)n;
     }
     return NULL;
 }
@@ -771,7 +786,12 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "menu_upd_install_press", "update_ui_can_install",
                                                     "update_ui_confirm_boot", "update_ui_write_install_request",
                                                     "update_ui_startup_status", "update_ui_write_token_file",
-                                                    "albw_upd_sha256_ok", NULL };
+                                                    "albw_upd_sha256_ok", "set_load_backup",
+                                                    "log_copy", "write_main_tls",
+                                                    "menu_rumble_sustain_step", "menu_rumble_low_hp_toggle",
+                                                    "albw_rumble_player_max_hp", "rumble_hooks_is_low_hp",
+                                                    "rumble_hooks_set_low_hp", "rumble_hooks_get_low_hp",
+                                                    NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
         if (!n) {
@@ -978,23 +998,29 @@ static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
 }
 
 static int old_image(Conv *c, const Parse *ps) {
-    const uint8_t *p = ps->syms, *e = p + ps->syms_n;
-    if (p + 4 > e) return -1;
+    /* every count is checked against the bytes left, (size_t)(e - p), by subtraction / division:
+       p + count * size could wrap on a 32-bit build */
+    const uint8_t *p = ps->syms;
+    if (!p) return -1;   /* checked before p + n (NULL + 0 is undefined) */
+    const uint8_t *e = p + ps->syms_n;
+    if ((size_t)(e - p) < 4) return -1;
     uint32_t nsec = rd32(p); p += 4;
     if (nsec > SS_MAX_SECS) {
         fprintf(stderr, "ss_convert: ERROR: state has %u ELF sections (limit %d)\n", nsec, SS_MAX_SECS);
         return -1;
     }
-    if (p + nsec * sizeof(Sec) > e) return -1;
-    memcpy(c->old.sec, p, nsec * sizeof(Sec));
+    if ((size_t)nsec > (size_t)(e - p) / sizeof(Sec)) return -1;
+    memcpy(c->old.sec, p, (size_t)nsec * sizeof(Sec));
     c->old.nsec = (int)nsec;
-    p += nsec * sizeof(Sec);
+    p += (size_t)nsec * sizeof(Sec);
+    if ((size_t)(e - p) < 4) return -1;
     uint32_t nsym = rd32(p); p += 4;
-    if (p + (size_t)nsym * sizeof(Elf32_Sym) + 4 > e) return -1;
+    if ((size_t)nsym > (size_t)(e - p) / sizeof(Elf32_Sym)) return -1;
     const Elf32_Sym *st = (const Elf32_Sym *)p;
     p += (size_t)nsym * sizeof(Elf32_Sym);
+    if ((size_t)(e - p) < 4) return -1;
     uint32_t strn = rd32(p); p += 4;
-    if (p + strn > e) return -1;
+    if ((size_t)strn > (size_t)(e - p)) return -1;
     if (image_syms(&c->old, st, nsym, (const char *)p, strn)) return -1;
     c->old_lo = 0xFFFFFFFFu;
     c->old_hi = 0;
@@ -1022,22 +1048,31 @@ static void initial_image(uint8_t *dst, uint32_t addr, uint32_t size) {
     if (!img) {
         FILE *f = fopen(albw_exe_path(), "rb");
         if (!f) return;
-        fseek(f, 0, SEEK_END); imglen = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
+        long len = -1;
+        if (fseek(f, 0, SEEK_END) == 0) len = ftell(f);
+        if (len <= 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return; }
+        imglen = (size_t)len;
         img = malloc(imglen);
-        if (!img || fread(img, 1, imglen, f) != imglen) { fclose(f); free(img); img = NULL; return; }
+        if (!img || fread(img, 1, imglen, f) != imglen) { fclose(f); free(img); img = NULL; imglen = 0; return; }
         fclose(f);
     }
     const Elf32_Ehdr *eh = (const Elf32_Ehdr *)img;
     if (imglen < sizeof *eh || memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS32) return;
+    /* the section table inside the file (subtraction / division: offset + count * size could wrap) */
+    if (eh->e_shoff > imglen || eh->e_shnum > (imglen - eh->e_shoff) / sizeof(Elf32_Shdr)) return;
     const Elf32_Shdr *sh = (const Elf32_Shdr *)(img + eh->e_shoff);
+    /* [lo, hi) in 64 bits: addr + size or sh_addr + sh_size can pass 4 GiB */
+    uint64_t want_lo = addr, want_hi = (uint64_t)addr + size;
     for (int i = 0; i < eh->e_shnum; i++) {
         if (!(sh[i].sh_flags & SHF_ALLOC) || (sh[i].sh_flags & SHF_EXECINSTR)) continue;
-        uint32_t lo = sh[i].sh_addr > addr ? sh[i].sh_addr : addr;
-        uint32_t hi = sh[i].sh_addr + sh[i].sh_size < addr + size ? sh[i].sh_addr + sh[i].sh_size : addr + size;
+        uint64_t s_lo = sh[i].sh_addr, s_hi = (uint64_t)sh[i].sh_addr + sh[i].sh_size;
+        uint64_t lo = s_lo > want_lo ? s_lo : want_lo;
+        uint64_t hi = s_hi < want_hi ? s_hi : want_hi;
         if (lo >= hi) continue;
-        if (sh[i].sh_type == SHT_NOBITS) memset(dst + (lo - addr), 0, hi - lo);
-        else if (sh[i].sh_offset + (lo - sh[i].sh_addr) + (hi - lo) <= imglen)
-            memcpy(dst + (lo - addr), img + sh[i].sh_offset + (lo - sh[i].sh_addr), hi - lo);
+        size_t at = (size_t)(lo - want_lo), cnt = (size_t)(hi - lo), in = (size_t)(lo - s_lo);
+        if (sh[i].sh_type == SHT_NOBITS) memset(dst + at, 0, cnt);
+        else if (sh[i].sh_offset <= imglen && in <= imglen - sh[i].sh_offset && cnt <= imglen - sh[i].sh_offset - in)
+            memcpy(dst + at, img + sh[i].sh_offset + in, cnt);
     }
 }
 
@@ -1109,12 +1144,19 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
      *    made must not keep this run's pre-load value - e.g. a pointer into the pmem arena, which
      *    the load replaces (crash after loading an older state, BOOT_LOG 155). */
     uint8_t **nb = calloc(ncur ? ncur : 1, sizeof *nb);
+    if (!nb) { snprintf(why, wl, "out of memory"); goto out; }
     size_t total = 8;
     for (int i = 0; i < ncur; i++) {
+        /* the new RNGS section's size (a 32-bit size_t can wrap) */
+        if ((size_t)cur[i].size > SIZE_MAX - 4 || total > SIZE_MAX - 4 - (size_t)cur[i].size) {
+            snprintf(why, wl, "save-state ranges too large");
+            goto out2;
+        }
         nb[i] = malloc(cur[i].size ? cur[i].size : 1);
+        if (!nb[i]) { snprintf(why, wl, "out of memory"); goto out2; }   /* out2 frees nb[0..ncur): the rest are NULL */
         memcpy(nb[i], (const void *)(uintptr_t)cur[i].addr, cur[i].size);
         if (!strcmp(cur[i].name, "static")) initial_image(nb[i], cur[i].addr, cur[i].size);
-        total += 4 + cur[i].size;
+        total += 4 + (size_t)cur[i].size;
     }
     const uint8_t *od[SS_MAX_RANGES];
     {
@@ -1124,6 +1166,11 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
             if (j >= SS_MAX_RANGES) {
                 snprintf(why, wl, "too many save-state ranges (limit %d)", SS_MAX_RANGES);
                 fprintf(stderr, "ss_convert: ERROR: %s\n", why);
+                goto out2;
+            }
+            /* the range's bytes are read up to the size RNGA records for it (whole-range or symbol copies) */
+            if (j < nold && ps->b[i].len < rd32(ps->rnga + (size_t)j * 32 + 4)) {
+                snprintf(why, wl, "damaged state (range %d shorter than recorded)", j);
                 goto out2;
             }
             od[j++] = st->p + ps->b[i].off;
@@ -1177,7 +1224,12 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
         }
     }
     /* 3. the new body: [..RNGS) + new RNGS + [RNGS end..trailer) */
+    if (ps->rngs_off > ps->rngs_end || ps->rngs_end > ps->body_end) {   /* RNGS after the trailer: tail would wrap */
+        snprintf(why, wl, "damaged state (ranges)");
+        goto out2;
+    }
     size_t head = ps->rngs_off, tail = ps->body_end - ps->rngs_end;
+    if (total > SIZE_MAX - head || tail > SIZE_MAX - head - total) { snprintf(why, wl, "save state too large"); goto out2; }
     uint8_t *nbody = malloc(head + total + tail);
     if (!nbody) { snprintf(why, wl, "out of memory"); goto out2; }
     memcpy(nbody, st->p, head);

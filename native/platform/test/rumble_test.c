@@ -473,7 +473,8 @@ static void test_preemption(void) {
 }
 
 /* ------------------------------------------------------------------ hook tests */
-static RumbleHooksSample S(int action, int hp) { return (RumbleHooksSample){1, action, hp, -1.0f}; }
+static RumbleHooksSample S(int action, int hp) { return (RumbleHooksSample){1, action, hp, -1.0f, 0}; }
+static RumbleHooksSample SM(int action, int hp, int max_hp) { return (RumbleHooksSample){1, action, hp, -1.0f, max_hp}; }
 static void feed(RumbleHooksSample s, int frames) {
     for (int i = 0; i < frames; i++) {
         rumble_hooks_observe(&s, 16.0f);
@@ -482,8 +483,8 @@ static void feed(RumbleHooksSample s, int frames) {
 }
 static RumbleHooksStats stats(void) { RumbleHooksStats s; rumble_hooks_stats(&s); return s; }
 enum { WAIT = 0, DMG_NORMAL_F = 0x0B, DMG_MIDDLE_F = 0x0D, DMG_BIG_F = 0x0F, DMG_TORNADE = 0x1A,
-       DMG_TORNADE_WAIT = 0x1B, DMG_BIRIBIRI = 0x15, DMG_SHIELD = 0x27, DMG_SCENE_CHANGE = 0x28,
-       DIE_BEFORE = 0x98, DIE_ANM = 0x99, RESURGE = 0x9A };
+       DMG_TORNADE_WAIT = 0x1B, DMG_BIRIBIRI = 0x15, DMG_PIYORI = 0x16, DMG_SHIELD = 0x27,
+       DMG_SCENE_CHANGE = 0x28, DIE_BEFORE = 0x98, DIE_ANM = 0x99, RESURGE = 0x9A };
 
 static void hooks_start(void) {
     reset_all();
@@ -583,7 +584,7 @@ static void test_hooks_reset(void) {
     /* state flicker inside the grace window after a reset: still only a re-baseline, even with large dt */
     rumble_hooks_reset();
     feed(S(WAIT, 24), 3);
-    rumble_hooks_observe(&(RumbleHooksSample){1, DMG_NORMAL_F, 24, -1.0f}, 500.0f);   /* clamped to 50 ms */
+    rumble_hooks_observe(&(RumbleHooksSample){1, DMG_NORMAL_F, 24, -1.0f, 0}, 500.0f);   /* clamped to 50 ms */
     feed(S(DMG_NORMAL_F, 8), 3);
     feed(S(DIE_BEFORE, 0), 3);
     CHECK(stats().hits_light == 0 && stats().hits_heavy == 0 && stats().deaths == 0);
@@ -592,7 +593,7 @@ static void test_hooks_reset(void) {
     CHECK(stats().hits_light == 1);
     /* no player for a while (loading): the next player only re-baselines */
     feed(S(WAIT, 22), 30);
-    RumbleHooksSample none = {0, -1, -1, -1.0f};
+    RumbleHooksSample none = {0, -1, -1, -1.0f, -1};
     feed(none, 5);
     feed(S(WAIT, 6), 1);
     CHECK(stats().hits_light == 1 && stats().hits_heavy == 0);
@@ -691,8 +692,8 @@ static void test_hooks_read_game(void) {
     RumbleHooksSample s;
 #ifdef RUMBLE_TEST_NO_GAME
     CHECK(&data_0070FB60 == NULL && &data_00708998 == NULL);
-    CHECK(rumble_hooks_read_game(&s) == 0 && s.action == -1 && s.hp == -1 && s.quake < 0.0f);
-    CHECK(albw_rumble_player_hp() == -1 && albw_camera_quake_level() < 0.0f);
+    CHECK(rumble_hooks_read_game(&s) == 0 && s.action == -1 && s.hp == -1 && s.max_hp == -1 && s.quake < 0.0f);
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1 && albw_camera_quake_level() < 0.0f);
     rumble_hooks_reset();
     for (int i = 0; i < 100; i++) rumble_hooks_tick(16.0f);   /* harmless without the game */
     CHECK(stats().hits_light + stats().hits_heavy + stats().deaths == 0);
@@ -710,10 +711,16 @@ static void test_hooks_read_game(void) {
     g_guest[0x300 + 0x599] = 48;                       /* 12 max hearts = 0x30 quarter-hearts */
     int16_t id = DMG_BIG_F;
     memcpy(g_guest + 0x200 + 0x42, &id, 2);
-    CHECK(rumble_hooks_read_game(&s) == 1 && s.action == DMG_BIG_F && s.hp == 24 && s.quake < 0.0f);
+    CHECK(rumble_hooks_read_game(&s) == 1 && s.action == DMG_BIG_F && s.hp == 24 && s.max_hp == 48 && s.quake < 0.0f);
+    CHECK(albw_rumble_player_max_hp() == 48);
     g_guest[0x300 + 0x598] = 80;                       /* hp > max_hp: rejected */
     CHECK(albw_rumble_player_hp() == -1);
+    g_guest[0x300 + 0x599] = 0x0B;                     /* max_hp < 0x0C: rejected */
+    CHECK(albw_rumble_player_max_hp() == -1);
+    g_guest[0x300 + 0x599] = 0x51;                     /* max_hp > 0x50: rejected */
+    CHECK(albw_rumble_player_max_hp() == -1);
     g_guest[0x300 + 0x598] = 24;
+    g_guest[0x300 + 0x599] = 48;
 
     /* CameraMgr -> +0x18 ctrl -> +0x184 CameraQuake */
     uint32_t cam_mgr = gaddr(0x800), cam_ctrl = gaddr(0x880), cam_q = gaddr(0xB00);
@@ -779,7 +786,7 @@ static void test_hooks_read_game(void) {
 }
 
 static void test_wave3c_presets_feathering_and_p1(void) {
-    CHECK(RUMBLE_CUE_COUNT == 19);
+    CHECK(RUMBLE_CUE_COUNT == 20);
     for (int c = 0; c < RUMBLE_CUE_COUNT; c++) {
         const RumblePreset *p = rumble_preset((RumbleCue)c);
         CHECK(p != NULL && (p->dur_lo_ms > 0.0f || p->dur_hi_ms > 0.0f));
@@ -812,9 +819,9 @@ static void test_wave3c_presets_feathering_and_p1(void) {
     CHECK(rumble_hooks_action_event_cue(0x74, &g) == -1);
 
     hooks_start();
-    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f}, 1);
+    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f, 0}, 1);
     CHECK(stats().action_events == 1);
-    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f}, 10);   /* holding action does not re-fire */
+    feed((RumbleHooksSample){1, 0x2F, 24, 0.0f, 0}, 10); /* holding action does not re-fire */
     CHECK(stats().action_events == 1);
 
     /* SFX allowlist, denylist, grace discard, and SPSC drain */
@@ -832,14 +839,311 @@ static void test_wave3c_presets_feathering_and_p1(void) {
     rumble_hooks_sfx_name("SE_BombL_EXPLOSION");
     rumble_hooks_sfx_name("SE_PL_DASH_FOOTSTEPS");
     rumble_hooks_sfx_name("SE_EN_DAMAGE");
-    feed((RumbleHooksSample){1, 0x00, 24, 0.0f}, 1);
+    feed((RumbleHooksSample){1, 0x00, 24, 0.0f, 0}, 1);
     CHECK(stats().sfx_cues == 2);
 
     /* SFX queued during reset / grace are discarded */
     rumble_hooks_reset();
     rumble_hooks_sfx_name("SE_BombL_EXPLOSION");
-    rumble_hooks_observe(&(RumbleHooksSample){1, 0x00, 24, 0.0f}, 16.0f);
+    rumble_hooks_observe(&(RumbleHooksSample){1, 0x00, 24, 0.0f, 0}, 16.0f);
     CHECK(stats().sfx_cues == 2);
+}
+
+static void test_bug1_element_vs_hp(void) {
+    /* Same-frame DMG_BIRIBIRI + 4 qh drop fires HIT_ELEMENT (not HIT_LIGHT) with feathering */
+    hooks_start();
+    feed(S(DMG_BIRIBIRI, 20), 1);                      /* drop = 4 qh */
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0 && stats().hits_heavy == 0);
+    float expected_gain = rumble_hooks_damage_gain(RUMBLE_HIT_ELEMENT, 4);
+    NEAR(dbg().mix_lo, 0.35f * expected_gain, 1e-4);
+    NEAR(dbg().mix_hi, 0.80f * expected_gain, 1e-4);
+
+    /* Same-frame DMG_BIRIBIRI + 8 qh drop upgrades to HIT_HEAVY */
+    feed(S(WAIT, 20), 40);
+    feed(S(DMG_BIRIBIRI, 12), 1);                      /* drop = 8 qh (>= RMH_HEAVY_DROP) */
+    CHECK(stats().hits_heavy == 1 && stats().hits_element == 1 && stats().hits_light == 0);
+
+    /* Lagged HP-only drop: DMG_BIRIBIRI (0 qh) followed 16 ms later by 2 qh drop refreshes ELEMENT without HIT_LIGHT */
+    hooks_start();
+    feed(S(DMG_BIRIBIRI, 24), 1);
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0);
+    feed(S(DMG_BIRIBIRI, 22), 1);                      /* 16 ms later, drop = 2 qh */
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0 && stats().hits_heavy == 0);
+    CHECK(dbg().active_voices == 1 && rmb.v[0].p.cat == RMB_CAT_ELEMENT);
+    /* Lagged larger drop (6 qh) refreshes ELEMENT gain upward without firing HIT_LIGHT */
+    feed(S(DMG_BIRIBIRI, 16), 1);                      /* 32 ms later, drop = 6 qh */
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0 && stats().hits_heavy == 0);
+    NEAR(rmb.v[0].gain, rumble_hooks_damage_gain(RUMBLE_HIT_ELEMENT, 6), 1e-4);
+
+    /* Lagged heavy HP-only drop (>= 8 qh) after DMG_BIRIBIRI still upgrades to HIT_HEAVY */
+    hooks_start();
+    feed(S(DMG_BIRIBIRI, 24), 1);
+    feed(S(DMG_BIRIBIRI, 16), 1);                      /* 16 ms later, drop = 8 qh */
+    CHECK(stats().hits_element == 1 && stats().hits_heavy == 1 && stats().hits_light == 0);
+
+    /* Genuine subsequent DMG_NORMAL_F action within 200 ms of DMG_BIRIBIRI still upgrades Element -> Light */
+    hooks_start();
+    feed(S(DMG_BIRIBIRI, 24), 1);
+    feed(S(DMG_NORMAL_F, 22), 1);
+    CHECK(stats().hits_element == 1 && stats().hits_light == 1);
+
+    /* Same-frame DMG_SHIELD + 4 qh drop fires HIT_LIGHT (not GUARD); 0 qh fires GUARD */
+    hooks_start();
+    feed(S(DMG_SHIELD, 20), 1);
+    CHECK(stats().hits_light == 1 && stats().guards == 0);
+    feed(S(WAIT, 20), 40);
+    feed(S(DMG_SHIELD, 20), 1);
+    CHECK(stats().guards == 1 && stats().hits_light == 1);
+
+    /* Same-frame DMG_SHIELD + >= 8 qh drop upgrades to HIT_HEAVY (not GUARD or HIT_LIGHT) */
+    hooks_start();
+    feed(S(DMG_SHIELD, 16), 1);                        /* drop = 8 qh */
+    CHECK(stats().hits_heavy == 1 && stats().guards == 0 && stats().hits_light == 0);
+
+    /* LIGHT -> ELEMENT transition (DMG_PIYORI -> DMG_BIRIBIRI after 200 ms merge window) classifies as ELEMENT */
+    hooks_start();
+    feed(S(DMG_PIYORI, 24), 1);
+    CHECK(stats().hits_light == 1 && stats().hits_element == 0);
+    feed(S(DMG_PIYORI, 24), 15);                       /* +240 ms: past 200 ms merge window */
+    feed(S(DMG_BIRIBIRI, 22), 1);                      /* drop = 2 qh: must fire ELEMENT, not HP-only LIGHT */
+    CHECK(stats().hits_element == 1 && stats().hits_light == 1 && stats().hits_heavy == 0);
+
+    /* LIGHT -> ELEMENT inside the 200 ms merge window: merged cleanly by rmh_hit() */
+    hooks_start();
+    feed(S(DMG_PIYORI, 24), 1);
+    CHECK(stats().hits_light == 1 && stats().hits_element == 0);
+    feed(S(DMG_BIRIBIRI, 22), 1);                      /* +16 ms (< 200 ms): weaker than LIGHT -> merged */
+    CHECK(stats().hits_light == 1 && stats().hits_element == 0);
+
+    /* Late HP drop at t = 150 ms after ELEMENT (past 120 ms voice dur, inside 200 ms merge & 500 ms cooldown) */
+    hooks_start();
+    feed(S(DMG_BIRIBIRI, 24), 1);
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0);
+    for (int i = 0; i < 9; i++) {                      /* +135 ms */
+        RumbleHooksSample s = S(DMG_BIRIBIRI, 24);
+        rumble_hooks_observe(&s, 15.0f);
+        rumble_tick(15.0f);
+    }
+    {
+        RumbleHooksSample s = S(DMG_BIRIBIRI, 22);     /* +150 ms total, drop = 2 qh */
+        rumble_hooks_observe(&s, 15.0f);
+        rumble_tick(15.0f);
+    }
+    CHECK(stats().hits_element == 1 && stats().hits_light == 0 && stats().hits_heavy == 0);
+    CHECK(dbg().active_voices == 0);
+}
+
+static void test_bug2_ramp_up_no_kick(void) {
+    /* PORTAL_SWELL: both motors RAMP_UP -> never arms kick_lo_ms or kick_hi_ms across first 40 ms */
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    CHECK(rumble_play_cue(RUMBLE_CUE_PORTAL_SWELL, 1.0f) != 0);
+    CHECK(dbg().kick_lo_ms == 0.0f && dbg().kick_hi_ms == 0.0f);
+    int saw_lo_sent = 0, saw_hi_sent = 0;
+    for (int i = 0; i < 10; i++) {                     /* 10 x 4 ms = 40 ms */
+        rumble_tick(4.0f);
+        RumbleDebug d = dbg();
+        CHECK(d.kick_lo_ms == 0.0f && d.kick_hi_ms == 0.0f);
+        CHECK(d.sent_lo != 65535 && d.sent_hi != 65535);
+        if (d.mix_lo > 0.01f && d.sent_lo > 0) saw_lo_sent = 1;
+        if (d.mix_hi > 0.01f && d.sent_hi > 0) saw_hi_sent = 1;
+    }
+    CHECK(saw_lo_sent && saw_hi_sent);
+
+    /* CHEST_OPEN: low is RAMP_UP, high is EXP_DECAY (0.65 >= 0.6 at gain=1.0) -> neither kicks */
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    CHECK(rumble_play_cue(RUMBLE_CUE_CHEST_OPEN, 1.0f) != 0);
+    CHECK(dbg().kick_lo_ms == 0.0f && dbg().kick_hi_ms == 0.0f);
+    int saw_chest_lo_sent = 0;
+    for (int i = 0; i < 10; i++) {                     /* 10 x 4 ms = 40 ms */
+        rumble_tick(4.0f);
+        RumbleDebug d = dbg();
+        CHECK(d.kick_lo_ms == 0.0f && d.kick_hi_ms == 0.0f);
+        CHECK(d.sent_lo != 65535 && d.sent_hi != 65535);
+        if (d.mix_lo > 0.01f && d.sent_lo > 0) saw_chest_lo_sent = 1;
+    }
+    CHECK(saw_chest_lo_sent);
+    /* At lower gain (0.75), RAMP_UP low motor still never kicks, while EXP_DECAY high motor (< 0.6) does */
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    CHECK(rumble_play_cue(RUMBLE_CUE_CHEST_OPEN, 0.75f) != 0);
+    CHECK(dbg().kick_lo_ms == 0.0f && dbg().kick_hi_ms > 0.0f);
+
+    /* LINEAR_DECAY, EXP_DECAY, SQUARE with modest target (< 0.6) still arm kick-start */
+    uint8_t envs[3] = {RUMBLE_ENV_LINEAR_DECAY, RUMBLE_ENV_EXP_DECAY, RUMBLE_ENV_SQUARE};
+    for (int i = 0; i < 3; i++) {
+        reset_all();
+        rumble_set_gamepad(PAD_A);
+        RumblePreset p = P(0.3f, 0.3f, 200, envs[i], RUMBLE_BUS_TRANSIENT, RUMBLE_TIER_NORMAL);
+        CHECK(rumble_play(&p, 1.0f) != 0);
+        CHECK(dbg().kick_lo_ms > 0.0f && dbg().kick_hi_ms > 0.0f);
+    }
+}
+
+static void test_bug3_hp_only_ko_latch(void) {
+    /* HP -> 0 -> 40 -> 0 in WAIT (no action change) fires deaths == 2 */
+    hooks_start();
+    feed(S(WAIT, 40), 1);
+    feed(S(WAIT, 0), 1);
+    CHECK(stats().deaths == 1 && rmh.dead == 1);
+    feed(S(WAIT, 0), 10);                              /* stays latched at 0 HP */
+    CHECK(stats().deaths == 1 && rmh.dead == 1);
+    feed(S(WAIT, 40), 1);                              /* HP recovers above 0 without action change */
+    CHECK(rmh.dead == 0);
+    feed(S(WAIT, 40), 65);                             /* past 1000 ms death cooldown */
+    feed(S(WAIT, 0), 1);                               /* second HP->0 KO fires again */
+    CHECK(stats().deaths == 2 && rmh.dead == 1);
+
+    /* Staying at HP == 0 across an action change keeps dead latched (no double KO) */
+    hooks_start();
+    feed(S(DMG_NORMAL_F, 0), 1);
+    CHECK(stats().deaths == 1 && rmh.dead == 1);
+    feed(S(WAIT, 0), 1);
+    CHECK(rmh.dead == 1);
+    feed(S(DIE_BEFORE, 0), 1);
+    CHECK(stats().deaths == 1 && rmh.dead == 1);
+
+    /* Re-baseline at hp == 0 suppresses subsequent KO until HP recovers */
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    rumble_hooks_reset();
+    feed(S(WAIT, 0), 40);                              /* clears grace while already at hp == 0 */
+    CHECK(stats().deaths == 0 && rmh.dead == 1);
+    feed(S(DIE_BEFORE, 0), 5);                         /* entering death action while dead: suppressed */
+    CHECK(stats().deaths == 0 && rmh.dead == 1);
+    feed(S(WAIT, 24), 1);                              /* HP recovers -> clears dead latch */
+    CHECK(rmh.dead == 0);
+    feed(S(WAIT, 0), 1);                               /* subsequent KO fires normally */
+    CHECK(stats().deaths == 1 && rmh.dead == 1);
+}
+
+static void test_wave4_p2_actions(void) {
+    float g = 0.0f;
+    CHECK(rumble_hooks_action_event_cue(0x34, &g) == RUMBLE_CUE_SHOT_KICK && fabsf(g - 0.90f) < 1e-6f);
+    CHECK(rumble_hooks_action_event_cue(0x4E, &g) == RUMBLE_CUE_CLANK && fabsf(g - 0.85f) < 1e-6f);
+    CHECK(rumble_hooks_action_event_cue(0x54, &g) == RUMBLE_CUE_SHOT_KICK && fabsf(g - 0.90f) < 1e-6f);
+    CHECK(rumble_hooks_action_event_cue(0x57, &g) == RUMBLE_CUE_SHOT_KICK && fabsf(g - 0.90f) < 1e-6f);
+    CHECK(rumble_hooks_action_event_cue(0xAC, &g) == RUMBLE_CUE_SHOT_KICK && fabsf(g - 1.00f) < 1e-6f);
+    /* SFX-driven rows must NOT be duplicated as action-edge cues */
+    CHECK(rumble_hooks_action_event_cue(0x36, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x4B, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0x4D, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0xAF, &g) == -1);
+    CHECK(rumble_hooks_action_event_cue(0xB0, &g) == -1);
+
+    hooks_start();
+    feed(S(0x4E, 24), 1);
+    CHECK(stats().action_events == 1);
+    feed(S(0x4E, 24), 5);
+    CHECK(stats().action_events == 1);
+    feed(S(WAIT, 24), 10);
+    feed(S(0xAC, 24), 1);
+    CHECK(stats().action_events == 2);
+}
+
+static void test_wave4_low_hp(void) {
+    /* Threshold table across all max-HP buckets (matching func_001DE420.c:147-168) */
+    const struct { int max_hp, thresh; } B[] = {
+        {12, 4}, {16, 6}, {20, 6}, {24, 8}, {28, 8}, {32, 10}, {36, 10}, {40, 12}, {80, 12}, {-1, 4}, {0, 4},
+    };
+    for (size_t i = 0; i < sizeof B / sizeof *B; i++) {
+        CHECK(!rumble_hooks_is_low_hp(0, B[i].max_hp));
+        CHECK(!rumble_hooks_is_low_hp(-1, B[i].max_hp));
+        CHECK(rumble_hooks_is_low_hp(1, B[i].max_hp));
+        CHECK(rumble_hooks_is_low_hp(B[i].thresh, B[i].max_hp));
+        CHECK(!rumble_hooks_is_low_hp(B[i].thresh + 1, B[i].max_hp));
+    }
+
+    /* Preset waveform: double heartbeat (ON 0..66.5, OFF 66.5..190, ON 190..256.5, ends at 260), ambient bus */
+    reset_all();
+    rumble_set_gamepad(PAD_A);
+    CHECK(rumble_play_cue(RUMBLE_CUE_LOW_HP, 1.0f) != 0);
+    CHECK(dbg().kick_lo_ms == 0.0f && dbg().kick_hi_ms == 0.0f);
+    rumble_tick(10.0f);                                /* t=0 evaluated: first beat ON */
+    CHECK(dbg().mix_lo > 0.0f && dbg().mix_hi == 0.0f);
+    ticks(9, 10.0f);                                   /* t=90 evaluated: gap OFF */
+    CHECK(dbg().mix_lo == 0.0f);
+    ticks(11, 10.0f);                                  /* t=200 evaluated: second beat ON */
+    CHECK(dbg().mix_lo > 0.0f);
+    ticks(7, 10.0f);                                   /* past 260 ms: ended */
+    CHECK(dbg().active_voices == 0);
+
+    /* Disabled by default: 0 pulses even at low HP */
+    hooks_start();
+    CHECK(rumble_hooks_get_low_hp() == 0);
+    feed(SM(WAIT, 4, 12), 100);                        /* 1600 ms at low HP */
+    CHECK(stats().low_hp_pulses == 0);
+
+    /* Opt-in toggle persists across rumble_hooks_reset() and fires every >= 1300 ms */
+    rumble_hooks_set_low_hp(1);
+    CHECK(rumble_hooks_get_low_hp() == 1);
+    rumble_hooks_reset();
+    CHECK(rumble_hooks_get_low_hp() == 1);
+    feed(SM(WAIT, 12, 12), 40);                        /* clear grace at full HP */
+    CHECK(stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 5, 12), 100);                        /* just above threshold (5 > 4): 0 pulses */
+    CHECK(stats().low_hp_pulses == 0);
+
+    /* Use reset + grace at low HP (no damage taken, so post-hit mute is inactive) */
+    hooks_start();
+    rumble_hooks_set_low_hp(1);
+    rumble_hooks_reset();
+    feed(SM(WAIT, 4, 12), 31);                         /* 496 ms: still inside 500 ms grace */
+    CHECK(stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 4, 12), 1);                          /* 512 ms: first post-grace frame -> pulse #1 */
+    CHECK(stats().low_hp_pulses == 1);
+    feed(SM(WAIT, 4, 12), 80);                         /* 80 * 16 = 1280 ms (< 1300 ms): still 1 */
+    CHECK(stats().low_hp_pulses == 1);
+    feed(SM(WAIT, 4, 12), 2);                          /* 82 * 16 = 1312 ms (>= 1300 ms): pulse #2 */
+    CHECK(stats().low_hp_pulses == 2);
+
+    /* 1500 ms post-hit mute after taking damage into low HP */
+    hooks_start();
+    rumble_hooks_set_low_hp(1);
+    rumble_hooks_reset();
+    feed(SM(WAIT, 12, 24), 40);                        /* baseline at 12/24 (above threshold 8) */
+    CHECK(stats().hits_light == 0 && stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 8, 24), 1);                          /* 4 qh drop -> light hit, now at threshold (8 <= 8) */
+    CHECK(stats().hits_light == 1 && stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 8, 24), 93);                         /* 93 * 16 = 1488 ms (< 1500 ms): muted */
+    CHECK(stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 8, 24), 1);                          /* 94 * 16 = 1504 ms (>= 1500 ms): pulse #1 */
+    CHECK(stats().low_hp_pulses == 1);
+
+    /* Muted while in a damage action (in_dmg) even past 1500 ms post-hit mute */
+    hooks_start();
+    rumble_hooks_set_low_hp(1);
+    feed(SM(DMG_NORMAL_F, 8, 24), 1);                  /* hit + enters DMG_NORMAL_F */
+    feed(SM(DMG_NORMAL_F, 8, 24), 120);                /* 1920 ms still in DMG_NORMAL_F: muted */
+    CHECK(stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 8, 24), 1);                          /* leaves damage action: pulse fires */
+    CHECK(stats().low_hp_pulses == 1);
+
+    /* Muted while dead (KO / RESURGE) */
+    hooks_start();
+    rumble_hooks_set_low_hp(1);
+    feed(SM(DIE_BEFORE, 0, 24), 1);
+    feed(SM(DIE_ANM, 0, 24), 120);                     /* 1920 ms dead */
+    feed(SM(RESURGE, 4, 24), 100);                     /* 1600 ms in RESURGE with low HP: still dead -> muted */
+    CHECK(stats().low_hp_pulses == 0);
+    feed(SM(WAIT, 4, 24), 1);                          /* revived into WAIT with low HP: pulse fires */
+    CHECK(stats().low_hp_pulses == 1);
+
+    /* Muted during cutscenes, dialogue, item-get demos, and stage transitions (0x58..0x60, 0x7C, 0x91..0x97) */
+    {
+        static const int muted_acts[] = {0x58, 0x60, 0x7C, 0x91, 0x96, 0x97};
+        for (size_t i = 0; i < sizeof muted_acts / sizeof *muted_acts; i++) {
+            hooks_start();
+            rumble_hooks_set_low_hp(1);
+            rumble_hooks_reset();
+            feed(SM(muted_acts[i], 4, 12), 40);        /* clear 500 ms grace inside muted action */
+            feed(SM(muted_acts[i], 4, 12), 100);       /* 1600 ms at low HP: stays muted */
+            CHECK(stats().low_hp_pulses == 0);
+            feed(SM(WAIT, 4, 12), 1);                  /* leaving muted action -> heartbeat resumes */
+            CHECK(stats().low_hp_pulses == 1);
+        }
+    }
 }
 
 static void test_active_target_and_stop_retry(void) {
@@ -896,6 +1200,9 @@ int main(void) {
         {"hooks_damage", test_hooks_damage}, {"hooks_hp", test_hooks_hp}, {"hooks_death", test_hooks_death},
         {"hooks_reset", test_hooks_reset}, {"hooks_quake", test_hooks_quake},
         {"hooks_read_game", test_hooks_read_game}, {"wave3c_presets_feathering_p1", test_wave3c_presets_feathering_and_p1},
+        {"bug1_element_vs_hp", test_bug1_element_vs_hp}, {"bug2_ramp_up_no_kick", test_bug2_ramp_up_no_kick},
+        {"bug3_hp_only_ko_latch", test_bug3_hp_only_ko_latch}, {"wave4_p2_actions", test_wave4_p2_actions},
+        {"wave4_low_hp", test_wave4_low_hp},
         {"env_lock", test_env_lock},
         {"active_target_stop_retry", test_active_target_and_stop_retry},
     };

@@ -56,6 +56,8 @@ static const uint8_t *rmh_guest_ptr(uint32_t va, size_t need) {
 #define RMH_PUSH_TREMOR_MIN_MS 400.0f   /* pushed shakes longer than this also get a tremor */
 #define RMH_SFX_Q_CAP 64                /* power of two lock-free SPSC ring */
 #define RMH_SFX_LABEL_MAX 64
+#define RMH_LOW_HP_INTERVAL_MS 1300.0   /* heartbeat repeat interval */
+#define RMH_LOW_HP_POST_HIT_MS 1500.0   /* post-damage quiet window before heartbeat resumes */
 
 /* player action ids (rows of data_007111A8, names from 005C88D4) */
 enum {
@@ -71,10 +73,16 @@ enum {
     RMH_ACT_SWORD_COMPETE = 0x2D,
     RMH_ACT_SWORD_ROLLING = 0x2E,
     RMH_ACT_SWORD_SPECIAL_ROLLING = 0x2F,
+    RMH_ACT_FIRE_SHOT = 0x34,
     RMH_ACT_TORNADE_ATTACK = 0x3B,
     RMH_ACT_TORNADE_LANDING = 0x3E,
     RMH_ACT_DASH_BREAK = 0x46,
     RMH_ACT_DASH_BREAK_UP = 0x47,
+    RMH_ACT_HOOKSHOT_HOOKED = 0x4E,
+    RMH_ACT_SAND_ROD_SHOT = 0x54,
+    RMH_ACT_ICE_ROD_SHOT = 0x57,
+    RMH_ACT_STAGE_TRANS_START = 0x58,
+    RMH_ACT_STAGE_TRANS_END = 0x60,
     RMH_ACT_URAOMOTE_IN = 0x61,
     RMH_ACT_URAOMOTE_OUT = 0x62,
     RMH_ACT_PREWALL_IN = 0x67,
@@ -87,13 +95,16 @@ enum {
     RMH_ACT_GET_DEMO_ANM = 0x7C,
     RMH_ACT_WARP_START = 0x83,
     RMH_ACT_WARP_END = 0x88,
+    RMH_ACT_TALK_START = 0x91,
+    RMH_ACT_FLOW_RAIL_MOVE = 0x97,                          /* 0x91..0x97: talk/check/AnmFromFlow/FlowRailMove */
     RMH_DIE_BEFORE = 0x98, RMH_DIE_ANM = 0x99, RMH_RESURGE = 0x9A, RMH_DIE_RENTAL = 0x9B,
+    RMH_ACT_BOW_LIGHT_SHOT = 0xAC,
 };
 
 static struct {
     int has_base, last_action, last_hp, dead;
     float grace_ms;
-    double now_ms, last_hit_ms;
+    double now_ms, last_hit_ms, last_low_hp_ms;
     int last_hit_kind;
     float quake_prev, quake_hold_ms;
     float tremor_left_ms, tremor_budget_ms;
@@ -103,9 +114,10 @@ static struct {
     float (*quake_probe)(void);
     int disabled;                       /* -1 = env not read yet */
     int sfx_log;                        /* -1 = env not read yet */
+    int low_hp_enabled;                 /* opt-in low-HP heartbeat (persists across reset) */
     RumbleHooksStats st;
 } rmh = {
-    .last_action = -1, .last_hp = -1, .last_hit_ms = -1e9,
+    .last_action = -1, .last_hp = -1, .last_hit_ms = -1e9, .last_low_hp_ms = -1e9,
     .tremor_budget_ms = RMH_QUAKE_TREMOR_MAX_MS, .disabled = -1, .sfx_log = -1,
 };
 
@@ -130,6 +142,19 @@ int albw_rumble_player_hp(void) {
     uint8_t max_hp = ap[RMH_MAX_HP_OFS];
     if (max_hp < 0x0Cu || max_hp > 0x50u || hp > max_hp) return -1;
     return (int)hp;
+}
+
+int albw_rumble_player_max_hp(void) {
+    if (&data_0070FB60 == NULL || !data_0070FB60) return -1;
+    const uint8_t *rp = rmh_guest_ptr(data_0070FB60, RMH_ACTOR_OFS + 4u);
+    uint32_t actor = 0;
+    if (!rp) return -1;
+    memcpy(&actor, rp + RMH_ACTOR_OFS, 4);
+    const uint8_t *ap = rmh_guest_ptr(actor, RMH_MAX_HP_OFS + 1u);
+    if (!ap) return -1;
+    uint8_t max_hp = ap[RMH_MAX_HP_OFS];
+    if (max_hp < 0x0Cu || max_hp > 0x50u) return -1;
+    return (int)max_hp;
 }
 
 float albw_camera_quake_level(void) {
@@ -203,6 +228,27 @@ float rumble_hooks_damage_gain(int hit_kind, int quarter_hearts) {
     }
 }
 
+int rumble_hooks_is_low_hp(int hp, int max_hp) {
+    if (hp <= 0) return 0;
+    int t;
+    /* Deliberate conservative host fallback when max_hp is unavailable (real game probes validate 0x0C..0x50). */
+    if (max_hp <= 0 || max_hp == 0x0C) t = 4;
+    else if (max_hp == 0x10 || max_hp == 0x14) t = 6;
+    else if (max_hp == 0x18 || max_hp == 0x1C) t = 8;
+    else if (max_hp == 0x20 || max_hp == 0x24) t = 10;
+    else t = 12;
+    return hp <= t;
+}
+
+static int rmh_action_mutes_low_hp(int a) {
+    return (a >= RMH_ACT_STAGE_TRANS_START && a <= RMH_ACT_STAGE_TRANS_END) ||
+           a == RMH_ACT_GET_DEMO_ANM ||
+           (a >= RMH_ACT_TALK_START && a <= RMH_ACT_FLOW_RAIL_MOVE);
+}
+
+void rumble_hooks_set_low_hp(int enabled) { rmh.low_hp_enabled = !!enabled; }
+int rumble_hooks_get_low_hp(void) { return rmh.low_hp_enabled; }
+
 int rumble_hooks_action_event_cue(int a, float *gain_out) {
     int cue = -1;
     float gain = 1.0f;
@@ -212,10 +258,14 @@ int rumble_hooks_action_event_cue(int a, float *gain_out) {
     case RMH_ACT_SWORD_COMPETE:         cue = RUMBLE_CUE_GUARD; gain = 0.90f; break;
     case RMH_ACT_SWORD_ROLLING:         cue = RUMBLE_CUE_SPIN_ATTACK; gain = 0.85f; break;
     case RMH_ACT_SWORD_SPECIAL_ROLLING: cue = RUMBLE_CUE_SPIN_ATTACK; gain = 1.00f; break;
+    case RMH_ACT_FIRE_SHOT:             cue = RUMBLE_CUE_SHOT_KICK; gain = 0.90f; break;
     case RMH_ACT_TORNADE_ATTACK:
     case RMH_ACT_TORNADE_LANDING:       cue = RUMBLE_CUE_IMPACT_HEAVY; gain = 0.65f; break;
     case RMH_ACT_DASH_BREAK:
     case RMH_ACT_DASH_BREAK_UP:         cue = RUMBLE_CUE_IMPACT_HEAVY; gain = 0.95f; break;
+    case RMH_ACT_HOOKSHOT_HOOKED:       cue = RUMBLE_CUE_CLANK; gain = 0.85f; break;
+    case RMH_ACT_SAND_ROD_SHOT:
+    case RMH_ACT_ICE_ROD_SHOT:          cue = RUMBLE_CUE_SHOT_KICK; gain = 0.90f; break;
     case RMH_ACT_URAOMOTE_IN:
     case RMH_ACT_URAOMOTE_OUT:          cue = RUMBLE_CUE_PORTAL_SWELL; gain = 0.90f; break;
     case RMH_ACT_PREWALL_IN:
@@ -225,6 +275,7 @@ int rumble_hooks_action_event_cue(int a, float *gain_out) {
     case RMH_ACT_OPEN_DOOR_SUCCESS:     cue = RUMBLE_CUE_HEAVY_DOOR; gain = 0.75f; break;
     case RMH_ACT_OPEN_DOOR_FAILURE:     cue = RUMBLE_CUE_CLANK; gain = 0.85f; break;
     case RMH_ACT_GET_DEMO_ANM:          cue = RUMBLE_CUE_CHEST_OPEN; gain = 1.00f; break;
+    case RMH_ACT_BOW_LIGHT_SHOT:        cue = RUMBLE_CUE_SHOT_KICK; gain = 1.00f; break;
     default:
         if (a >= RMH_ACT_WARP_START && a <= RMH_ACT_WARP_END) {
             cue = RUMBLE_CUE_PORTAL_SWELL;
@@ -389,6 +440,7 @@ void rumble_hooks_reset(void) {
     rmh.dead = 0;
     rmh.grace_ms = RMH_GRACE_MS;
     rmh.last_hit_ms = -1e9;
+    rmh.last_low_hp_ms = -1e9;
     rmh.last_hit_kind = RUMBLE_HIT_NONE;
     rmh.quake_prev = 0.0f;
     rmh.quake_hold_ms = 0.0f;
@@ -519,7 +571,7 @@ void rumble_hooks_observe(const RumbleHooksSample *s, float dt) {
         rmh.has_base = 1;
         rmh.last_action = s->action;
         rmh.last_hp = s->hp;
-        rmh.dead = rumble_hooks_action_is_death(s->action);
+        rmh.dead = rumble_hooks_action_is_death(s->action) || s->hp == 0;
         rmh.quake_prev = s->quake > 0.0f ? s->quake : 0.0f;
         rmh.quake_hold_ms = 0.0f;
         rmh.tremor_budget_ms = RMH_QUAKE_TREMOR_MAX_MS;
@@ -536,9 +588,19 @@ void rumble_hooks_observe(const RumbleHooksSample *s, float dt) {
     } else {
         int k = (a != old) ? rumble_hooks_action_hit_kind(a) : RUMBLE_HIT_NONE;
         int ko = rumble_hooks_action_hit_kind(old);
-        int act_kind = (k != RUMBLE_HIT_NONE && (a != old && k > ko)) ? k : RUMBLE_HIT_NONE;
+        int act_kind = (k != RUMBLE_HIT_NONE && (k > ko || (k == RUMBLE_HIT_ELEMENT && k != ko))) ? k : RUMBLE_HIT_NONE;
         int hp_kind = drop > 0 ? (drop >= RMH_HEAVY_DROP ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_LIGHT) : RUMBLE_HIT_NONE;
-        int best_kind = hp_kind > act_kind ? hp_kind : act_kind;
+        int best_kind;
+        if (act_kind == RUMBLE_HIT_ELEMENT) {
+            best_kind = (hp_kind == RUMBLE_HIT_HEAVY) ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_ELEMENT;
+        } else if (act_kind == RUMBLE_HIT_NONE && hp_kind == RUMBLE_HIT_LIGHT &&
+                   rmh.now_ms - rmh.last_hit_ms < RMH_MERGE_MS && rmh.last_hit_kind == RUMBLE_HIT_ELEMENT) {
+            best_kind = RUMBLE_HIT_ELEMENT;
+        } else if (act_kind == RUMBLE_HIT_GUARD) {
+            best_kind = (hp_kind != RUMBLE_HIT_NONE) ? hp_kind : RUMBLE_HIT_GUARD;
+        } else {
+            best_kind = hp_kind > act_kind ? hp_kind : act_kind;
+        }
         if (best_kind != RUMBLE_HIT_NONE) {
             rmh_hit(best_kind, drop);
         } else if (a != old) {
@@ -546,7 +608,9 @@ void rumble_hooks_observe(const RumbleHooksSample *s, float dt) {
             int cue = rumble_hooks_action_event_cue(a, &gain);
             if (cue >= 0 && rumble_play_cue((RumbleCue)cue, gain)) rmh.st.action_events++;
         }
-        if (a != old && a != RMH_RESURGE && !rumble_hooks_action_is_death(a)) rmh.dead = 0;
+        if (((a != old && s->hp != 0) || (s->hp > 0 && rmh.last_hp == 0)) &&
+            a != RMH_RESURGE && !rumble_hooks_action_is_death(a))
+            rmh.dead = 0;
     }
 
     rmh.last_action = a;
@@ -555,6 +619,15 @@ void rumble_hooks_observe(const RumbleHooksSample *s, float dt) {
     int suppress_quake_impulse = in_dmg || (rmh.now_ms - rmh.last_hit_ms < RMH_MERGE_MS);
     rmh_quake_level(s->quake, dt, suppress_quake_impulse);
     rmh_drain_sfx(!rmh_disabled());
+    if (rmh.low_hp_enabled && !rmh.dead && !in_dmg && !rmh_action_mutes_low_hp(a) &&
+        (rmh.now_ms - rmh.last_hit_ms >= RMH_LOW_HP_POST_HIT_MS) &&
+        rumble_hooks_is_low_hp(s->hp, s->max_hp) &&
+        (rmh.now_ms - rmh.last_low_hp_ms >= RMH_LOW_HP_INTERVAL_MS)) {
+        if (rumble_play_cue(RUMBLE_CUE_LOW_HP, 1.0f)) {
+            rmh.last_low_hp_ms = rmh.now_ms;
+            rmh.st.low_hp_pulses++;
+        }
+    }
 }
 
 int rumble_hooks_read_game(RumbleHooksSample *o) {
@@ -562,6 +635,7 @@ int rumble_hooks_read_game(RumbleHooksSample *o) {
     o->action = -1;
     o->hp = -1;
     o->quake = -1.0f;
+    o->max_hp = -1;
     if (&data_0070FB60 != NULL && data_0070FB60) {
         const uint8_t *rp = rmh_guest_ptr(data_0070FB60, RMH_ACT_OFS + 4u);
         uint32_t act = 0;
@@ -576,6 +650,7 @@ int rumble_hooks_read_game(RumbleHooksSample *o) {
     if (o->valid) {
         int hp = albw_rumble_player_hp();
         o->hp = hp >= 0 ? hp : -1;
+        o->max_hp = albw_rumble_player_max_hp();
     }
     float (*probe)(void) = rmh.quake_probe ? rmh.quake_probe : albw_camera_quake_level;
     {

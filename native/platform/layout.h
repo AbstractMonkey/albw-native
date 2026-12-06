@@ -57,6 +57,8 @@
  *   rumble high               off | low | medium | high (Esc > Controls). Dual-motor controller rumble
  *                             master intensity; ALBW_RUMBLE overrides it for that run
  *   rumble_sustain 60         0..100 percent intensity for sustained / ambient rumble loops (default 60)
+ *   rumble_low_hp 0           1 / on: opt-in low-HP double-heartbeat rumble pulse (plays on the ambient
+ *                             bus, scaled by rumble_sustain so rumble_sustain 0 silences it); 0 / off (default)
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */
@@ -130,6 +132,7 @@ typedef struct {
     int update_check;        /* 1 (default): launcher update check + notice (update_ui.h); 0: off */
     int rumble;              /* LAYOUT_RUMBLE_OFF / _LOW / _MEDIUM / _HIGH (default _HIGH) */
     int rumble_sustain;      /* 0..100 percent for SUSTAIN/AMBIENT buses (default 60) */
+    int rumble_low_hp;       /* 1 = opt-in low-HP double-heartbeat pulse, 0 = off (default) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

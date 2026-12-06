@@ -15,10 +15,16 @@
  * Entering a damage action fires a hit by its kind (light: Normal, stun, grabs; heavy: Middle, Big,
  * pits, drowning, lava, hammer, tornado, fire pillar; element: shock, fire, ice; shield block:
  * guard); entering a death action fires the KO fade. A hit landing while Link is already in a
- * lighter damage action upgrades. Two hits within 200 ms merge (the stronger one wins).
- * Optional HP source: a strong albw_rumble_player_hp() (quarter hearts, < 0 = unknown) adds HP-drop
- * detection (>= 2 hearts at once = heavy; reaching 0 = KO). Nothing defines it yet: the live HP
- * field is not identified in this tree (only the save file's 0xC0 byte, tools/item_save.py).
+ * lighter damage action upgrades (and entering an element action from light/heavy also classifies
+ * as element). Two hits within 200 ms merge (the stronger one wins).
+ * Live HP probes: albw_rumble_player_hp() and albw_rumble_player_max_hp() read the player actor's
+ * quarter-heart fields (*(PlayerData + 0x10) + 0x598 / +0x599, validated in 0x0C..0x50; < 0 when
+ * unavailable), driving feathered hit gain, HP-drop detection (>= 2 hearts at once = heavy;
+ * reaching 0 = KO), and the opt-in Low-HP heartbeat (matching func_001DE420's threshold table and
+ * muted during damage, death, cutscenes/dialogue, item-get demos, and stage transitions).
+ * Non-damage player action edges (P1 + P2 rows: rod shots, hookshot latch, light bow, spin
+ * attacks, hammer land, dash breaks, wall merge, warps, doors, get-demo) fire tactile cues via
+ * rumble_hooks_action_event_cue().
  *
  * ================================================================== camera quake
  * The tree has no camera quake / screen-shake symbol (no "quake" anywhere; "shake" only as
@@ -49,10 +55,16 @@ void rumble_hooks_camera_quake(float magnitude, float duration_ms);
 
 /* Live guest memory probes (implemented in rumble_hooks.c; return < 0 when unavailable). */
 int albw_rumble_player_hp(void);
+int albw_rumble_player_max_hp(void);
 float albw_camera_quake_level(void);
 
 /* Feathered per-hit gain scalar (quarter_hearts <= 0 falls back when HP source is unavailable). */
 float rumble_hooks_damage_gain(int hit_kind, int quarter_hearts);
+
+/* Opt-in low-HP warning heartbeat (matches Link's low-HP beep threshold table). */
+int rumble_hooks_is_low_hp(int hp, int max_hp);
+void rumble_hooks_set_low_hp(int enabled);
+int rumble_hooks_get_low_hp(void);
 
 /* Wave 3C P1 action-edge and effect-sound cue classifiers (returns RumbleCue or -1). */
 int rumble_hooks_action_event_cue(int action, float *gain_out);
@@ -65,6 +77,7 @@ typedef struct RumbleHooksSample {
     int action;         /* player action id (data_007111A8 row), -1 = unknown */
     int hp;             /* quarter hearts, -1 = unknown */
     float quake;        /* camera quake level 0..1, < 0 = unknown */
+    int max_hp;         /* max quarter hearts (0x0C..0x50), <= 0 = unknown */
 } RumbleHooksSample;
 int rumble_hooks_read_game(RumbleHooksSample *out);     /* returns out->valid */
 void rumble_hooks_observe(const RumbleHooksSample *s, float real_dt_ms);
@@ -79,6 +92,7 @@ typedef struct RumbleHooksStats {
     uint32_t quake_impulses, quake_tremors, quakes_filtered;
     uint32_t action_events, sfx_cues, sfx_dropped;
     uint32_t rebaselines;
+    uint32_t low_hp_pulses;
 } RumbleHooksStats;
 void rumble_hooks_stats(RumbleHooksStats *out);
 

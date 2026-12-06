@@ -75,7 +75,7 @@ typedef struct RumblePreset {
     float pulse_period_ms;          /* RUMBLE_ENV_PULSES: on for the first 35 % of each period */
 } RumblePreset;
 
-/* Built-in cues (rumble_preset()). Indices 0..6 match Phase 1; 7..18 add Wave 3C cues. */
+/* Built-in cues (rumble_preset()). Indices 0..6 match Phase 1; 7..18 add Wave 3C cues; 19 adds low-HP. */
 typedef enum RumbleCue {
     RUMBLE_CUE_HIT_LIGHT,           /* light hit taken: high-motor snap */
     RUMBLE_CUE_HIT_HEAVY,           /* heavy hit taken: high snap + low body */
@@ -96,6 +96,7 @@ typedef enum RumbleCue {
     RUMBLE_CUE_MERGE_TICK,          /* wall merge enter / exit / force-out */
     RUMBLE_CUE_PORTAL_SWELL,        /* Lorule fissure portal / warp swell */
     RUMBLE_CUE_SHOT_KICK,           /* bow, hookshot, boomerang, sand/tornado rod shot */
+    RUMBLE_CUE_LOW_HP,              /* opt-in low-HP warning: gentle double-heartbeat pulse */
     RUMBLE_CUE_COUNT
 } RumbleCue;
 

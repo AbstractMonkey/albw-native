@@ -63,7 +63,7 @@ static struct {
 enum { RMB_CAT_NONE, RMB_CAT_HIT_LIGHT, RMB_CAT_HIT_HEAVY, RMB_CAT_ELEMENT, RMB_CAT_GUARD, RMB_CAT_DEATH,
        RMB_CAT_QUAKE, RMB_CAT_TREMOR, RMB_CAT_EXPLOSION, RMB_CAT_BOSS_FINAL_HIT, RMB_CAT_IMPACT_HEAVY,
        RMB_CAT_SPIN_ATTACK, RMB_CAT_CHARGE_READY, RMB_CAT_CLANK, RMB_CAT_HIT_CONFIRM, RMB_CAT_CHEST_OPEN,
-       RMB_CAT_HEAVY_DOOR, RMB_CAT_MERGE_TICK, RMB_CAT_PORTAL_SWELL, RMB_CAT_SHOT_KICK };
+       RMB_CAT_HEAVY_DOOR, RMB_CAT_MERGE_TICK, RMB_CAT_PORTAL_SWELL, RMB_CAT_SHOT_KICK, RMB_CAT_LOW_HP };
 static const RumblePreset rmb_presets[RUMBLE_CUE_COUNT] = {
     [RUMBLE_CUE_HIT_LIGHT] = {.low = 0.45f, .high = 0.95f, .dur_lo_ms = 150, .dur_hi_ms = 150,
                               .env_lo = RUMBLE_ENV_EXP_DECAY, .env_hi = RUMBLE_ENV_EXP_DECAY,
@@ -141,6 +141,10 @@ static const RumblePreset rmb_presets[RUMBLE_CUE_COUNT] = {
                               .env_lo = RUMBLE_ENV_SQUARE, .env_hi = RUMBLE_ENV_EXP_DECAY,
                               .bus = RUMBLE_BUS_TRANSIENT, .tier = RUMBLE_TIER_SUSTAIN,
                               .cat = RMB_CAT_SHOT_KICK, .cooldown_ms = 90},
+    [RUMBLE_CUE_LOW_HP] = {.low = 0.25f, .high = 0.00f, .dur_lo_ms = 260, .dur_hi_ms = 0,
+                           .env_lo = RUMBLE_ENV_PULSES, .env_hi = RUMBLE_ENV_SQUARE,
+                           .bus = RUMBLE_BUS_AMBIENT, .tier = RUMBLE_TIER_AMBIENT,
+                           .cat = RMB_CAT_LOW_HP, .cooldown_ms = 1300, .pulse_period_ms = 190},
 };
 
 const RumblePreset *rumble_preset(RumbleCue c) {
@@ -389,12 +393,12 @@ uint32_t rumble_play(const RumblePreset *p, float gain) {
     v->handle = rmb.next_handle;
     v->active = 1;
     v->level = rmb_motor(v, 0) > rmb_motor(v, 1) ? rmb_motor(v, 0) : rmb_motor(v, 1);
-    /* kick-start: transients only, motor at rest, modest target */
+    /* kick-start: transients only, non-RAMP_UP motor at rest, modest target */
     if (p->bus == RUMBLE_BUS_TRANSIENT && !p->loop) {
         float tlo = p->dur_lo_ms > 0 ? p->low * gain * rmb.master : 0.0f;
         float thi = p->dur_hi_ms > 0 ? p->high * gain * rmb.master : 0.0f;
-        if (tlo > 0.01f && tlo < RMB_KICK_MAX_TARGET && !rmb.sent_lo && rmb.mix_lo <= 0.01f) rmb.kick_lo_ms = RMB_KICK_LO_MS;
-        if (thi > 0.01f && thi < RMB_KICK_MAX_TARGET && !rmb.sent_hi && rmb.mix_hi <= 0.01f) rmb.kick_hi_ms = RMB_KICK_HI_MS;
+        if (p->env_lo != RUMBLE_ENV_RAMP_UP && tlo > 0.01f && tlo < RMB_KICK_MAX_TARGET && !rmb.sent_lo && rmb.mix_lo <= 0.01f) rmb.kick_lo_ms = RMB_KICK_LO_MS;
+        if (p->env_hi != RUMBLE_ENV_RAMP_UP && thi > 0.01f && thi < RMB_KICK_MAX_TARGET && !rmb.sent_hi && rmb.mix_hi <= 0.01f) rmb.kick_hi_ms = RMB_KICK_HI_MS;
     }
     return v->handle;
 }

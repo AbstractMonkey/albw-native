@@ -1025,6 +1025,7 @@ sdl_ok:
     int have_layout_cfg = layout_load(&g_layout_cfg, NULL) == 0;  /* defaults if there is no layout.cfg yet */
     rumble_set_level(g_layout_cfg.rumble);
     rumble_set_sustain(g_layout_cfg.rumble_sustain / 100.0f);
+    rumble_hooks_set_low_hp(g_layout_cfg.rumble_low_hp);
     /* Steam Deck Game Mode / any gamescope session: one window is shown at a time, full screen, and
      * there may be no keyboard. Joined window, full screen (this run only); on the first start the
      * large-top layout (the bottom screen stays reachable through the touchscreen). */
@@ -3375,6 +3376,10 @@ int plat_prewarm_progress(int done, int total) {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         SDL_GL_SwapWindow(target);
     }
+    /* a live window and GL context pumping events through the prewarm is a successful boot, whether or not a
+     * frame was presented (a minimized window reports a 0x0 size): answer the updater's boot-OK watchdog here
+     * too, so a long first-run shader prewarm does not read as a failed update (idempotent, never blocks) */
+    update_ui_confirm_boot();
 
     if (target != win) SDL_GL_MakeCurrent(win, ctx);
     if (finished) pace_restart();   /* the grid starts after the prewarm, which measures no frame */

@@ -24,6 +24,7 @@ static void user_cfg(LayoutConfig *c) {
     c->vsync = LAYOUT_VSYNC_OFF;
     c->fullscreen = 1;
     c->brightness = 120;
+    c->rumble_low_hp = 1;
     c->window[LAYOUT_SCREEN_TOP] = (LayoutWindowGeom){40, 90, 2880, 1620, 1, 1};
     c->window[LAYOUT_SCREEN_BOTTOM] = (LayoutWindowGeom){2970, 90, 800, 600, 1, 1};
 }
@@ -37,6 +38,7 @@ static void check_same(const LayoutConfig *a, const LayoutConfig *b) {
     CHECK(a->vsync == b->vsync);
     CHECK(a->fullscreen == b->fullscreen);
     CHECK(a->brightness == b->brightness);
+    CHECK(a->rumble_low_hp == b->rumble_low_hp);
     for (int s = 0; s < 2; s++) CHECK(!memcmp(&a->window[s], &b->window[s], sizeof a->window[s]));
 }
 
@@ -72,23 +74,44 @@ static void test_round_trip(const char *dir) {
     /* a second save replaces the existing file (rename over it) */
     c.render_scale = 4;
     c.fullscreen = 0;
+    c.rumble_low_hp = 0;
     c.window[LAYOUT_SCREEN_TOP].w = 1920;
     c.window[LAYOUT_SCREEN_TOP].h = 1080;
     CHECK(layout_save(&c, path) == 0);
     CHECK(layout_load(&d, path) == 0);
     check_same(&c, &d);
-    /* fullscreen also accepts "on" / "off" keywords */
+    /* fullscreen and rumble_low_hp also accept "on" / "off" keywords */
     {
         char fpath[512];
         snprintf(fpath, sizeof fpath, "%s/fs_kw.cfg", dir);
         FILE *fp = fopen(fpath, "w");
         CHECK(fp != NULL);
-        if (fp) { fputs("fullscreen on\n", fp); fclose(fp); }
-        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 1);
+        if (fp) { fputs("fullscreen on\nrumble_low_hp on\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 1 && d.rumble_low_hp == 1);
         fp = fopen(fpath, "w");
         CHECK(fp != NULL);
-        if (fp) { fputs("fullscreen off\n", fp); fclose(fp); }
-        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 0);
+        if (fp) { fputs("fullscreen off\nrumble_low_hp off\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.fullscreen == 0 && d.rumble_low_hp == 0);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("rumble_low_hp 1\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.rumble_low_hp == 1);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("rumble_low_hp bogus\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.rumble_low_hp == 0);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("rumble_low_hp -1\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.rumble_low_hp == 0);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("rumble_low_hp 2\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.rumble_low_hp == 0);
+        fp = fopen(fpath, "w");
+        CHECK(fp != NULL);
+        if (fp) { fputs("rumble_low_hp 1\nrumble_low_hp -1\nrumble_low_hp 2\nrumble_low_hp bogus\n", fp); fclose(fp); }
+        CHECK(layout_load(&d, fpath) == 0 && d.rumble_low_hp == 1);
     }
     char tmp[600];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -110,6 +133,7 @@ static void test_old_file(const char *dir) {
     CHECK(c.separate == 0 && c.render_scale == 8 && c.single_screen == 1 && c.widescreen == 1);
     CHECK(c.vsync == LAYOUT_VSYNC_AUTO);
     CHECK(c.fullscreen == 0);
+    CHECK(c.rumble_low_hp == 0);
     CHECK(c.window[0].has_size && c.window[0].w == 2880 && c.window[0].h == 1620);
     CHECK(c.window[0].has_pos && c.window[0].x == 40 && c.window[0].y == 90);
     CHECK(layout_window_geom_tracked(&c, 0, LAYOUT_SCREEN_TOP));
