@@ -208,7 +208,7 @@ details > summary { cursor: pointer; color: var(--dim); margin: 8px 0 4px; }
       <input id="master" type="range" min="0" max="100" step="1" title="Fine strength, 0..100 % (the game menu only offers the four levels; ALBW_RUMBLE=&lt;percent&gt; sets any value)">
       <span id="masterVal" class="val">100%</span>
       <span class="sb-sep"></span>
-      <span class="dim" title="layout.cfg rumble_sustain (not in the Esc menu). Scales loop cues on the SUSTAIN / AMBIENT bus only: today that is QUAKE_TREMOR.">Sustain <span class="faint">(loops only)</span></span>
+      <span class="dim" title="layout.cfg rumble_sustain (not in the Esc menu). Scales the cues on the SUSTAIN / AMBIENT bus only: the QUAKE_TREMOR loop and the opt-in Low-HP heartbeat (LOW_HP). At 0 both still play, silently.">Sustain <span class="faint">(loops + heartbeat)</span></span>
       <input id="sustain" type="range" min="0" max="100" step="1" title="layout.cfg rumble_sustain, 0..100 %">
       <span id="sustainVal" class="val">60%</span>
       <span id="lockBadge" class="badge warn" style="display:none">strength locked by ALBW_RUMBLE</span>
@@ -263,7 +263,7 @@ details > summary { cursor: pointer; color: var(--dim); margin: 8px 0 4px; }
       <span class="seg" id="dmgKind"></span>
       <span class="seg" id="dmgVia" title="Through observer: damage action + HP drop go through rumble_hooks_tick(). Direct: the row's own formula straight to the cue.">
         <button data-via="observe">Through observer</button><button data-via="direct">Direct formula</button></span>
-      <select id="dmgLag" title="When the HP byte drops, relative to the damage action">
+      <select id="dmgLag" title="When the HP byte drops, relative to the damage action. Inside RMH_MERGE_MS the late drop is the same hit and replays its cue feathered: after an Element action a light-sized drop replays HIT_ELEMENT (no extra Light hit), a heavy-sized one still upgrades to HIT_HEAVY.">
         <option value="0">HP drops in the action's frame</option><option value="50">HP drops 50 ms later</option>
         <option value="100">HP drops 100 ms later</option><option value="250">HP drops 250 ms later</option></select>
     </div>
@@ -322,13 +322,32 @@ details > summary { cursor: pointer; color: var(--dim); margin: 8px 0 4px; }
     <div class="row"><button id="hookReset">rumble_hooks_reset()</button><span class="faint">re-baselines and arms the 500 ms grace window; the next test steps through it</span></div>
     <div id="loops"></div>
 
-    <h3>Player HP <span class="faint" style="text-transform:none;letter-spacing:0">u8 at *(*data_0070FB60+0x10)+0x598</span></h3>
+    <h3>Player HP <span class="faint" style="text-transform:none;letter-spacing:0">u8 at *(*data_0070FB60+0x10)+0x598 · max HP u8 at +0x599</span></h3>
     <div id="hpStatus" class="note-box"></div>
     <div class="row">
       <button data-hp="1">−¼ heart</button><button data-hp="4">−1 heart</button><button data-hp="8">−2 hearts (heavy)</button>
+      <button data-hp="low" title="Set the HP byte to 4 quarter hearts: low at every max HP. Coming from above it is a hit, so the heartbeat waits out its post-hit quiet window first.">To 1 heart (low)</button>
       <button data-hp="ko">To 0 HP (KO)</button><button data-hp="refill">Refill</button><button data-hp="unknown">HP unknown</button>
       <span class="mono dim">hp <b id="hpNow">?</b></span>
     </div>
+    <div class="row">
+      <label class="l" for="hpMax">max HP</label>
+      <select id="hpMax" title="The actor's max-HP byte (+0x599), 3 to 20 hearts. rumble_hooks_is_low_hp() takes the Low-HP threshold from it. Lowering it below the current HP clamps the HP through a re-baseline (no cue)."></select>
+      <span class="mono dim">probe <b id="hpMaxProbe">?</b> · low at ≤ <b id="lowThr">?</b> quarter hearts</span>
+    </div>
+
+    <h3>Low-HP heartbeat <span class="faint" style="text-transform:none;letter-spacing:0">opt-in · LOW_HP on the AMBIENT bus · rumble_hooks_set_low_hp()</span></h3>
+    <div class="row" style="margin-top:0">
+      <span class="seg" id="segLowHp" title="rumble_hooks_set_low_hp(): in the game Esc › Controls › Low-HP rumble (layout.cfg rumble_low_hp, default 0). The switch survives rumble_hooks_reset().">
+        <button data-lowhp="0">Off (default)</button><button data-lowhp="1">On</button></span>
+      <span id="lowHpBadge" class="badge">off</span>
+      <span class="mono dim">pulses <b id="lowHpPulses">0</b></span>
+    </div>
+    <div id="lowHpStatus" class="note-box"></div>
+    <details id="lowHpDetails"><summary>Low-HP thresholds, what mutes the heartbeat, and its mixer path</summary>
+      <div id="lowHpRules" class="note-box"></div>
+      <div class="scroll-x"><table id="lowHpTable"></table></div>
+    </details>
 
     <h3>Camera quake <span class="faint" style="text-transform:none;letter-spacing:0">CameraQuake at *(*(*data_00708998+0x18)+0x184)</span></h3>
     <div id="quakeStatus" class="note-box"></div>
@@ -405,7 +424,7 @@ details > summary { cursor: pointer; color: var(--dim); margin: 8px 0 4px; }
 "use strict";
 const $ = (id) => document.getElementById(id);
 const S = { frames: [], frameSeq: 0, eventSeq: 0, events: [], state: null, presets: null, enums: null, triggers: null,
-            moments: null, momentGroup: null, damage: null, sfx: null, tuningRev: null,
+            moments: null, momentGroup: null, damage: null, sfx: null, lowHp: null, tuningRev: null,
             online: false, lastStats: null, rawMin: { lo: null, hi: null }, sweep: null, rawHolding: false };
 const D = { kind: "light", via: "observe" };
 const GROUPS = ["Light Hit", "Heavy Hit", "Element Hit", "Guard", "Death", "Action Event", "Tracked Non-Trigger"];
@@ -500,9 +519,11 @@ function chainMotor(c, high) {
     (c.sustain_applies ? ` × ${f2(c.sustain)}` : "") + ` = ${mix.toFixed(3)} → <b>${pct(out)}</b>`;
 }
 function kickText(c) {
-  const part = (ms, lands, name) => !(ms > 0) ? "" : `${name} ${ms} ms${lands ? "" : " (armed, but the ramp is still below 1%: it expires unused)"}`;
-  const s = [part(c.kick_lo_ms, c.kick_lo_lands, "lo"), part(c.kick_hi_ms, c.kick_hi_lands, "hi")].filter(Boolean).join(" · ");
-  return s ? "kick-start 100%: " + s : "";
+  const part = (ms, name) => (ms > 0 ? `${name} ${ms} ms` : "");
+  const s = [part(c.kick_lo_ms, "lo"), part(c.kick_hi_ms, "hi")].filter(Boolean).join(" · ");
+  /* a RAMP_UP motor is never kick-started: the swell must not open with a 100 % spike */
+  const ramp = [c.kick_lo_ramp ? "lo" : "", c.kick_hi_ramp ? "hi" : ""].filter(Boolean).join(" + ");
+  return [s ? "kick-start 100%: " + s : "", ramp ? `no kick-start on ${ramp} (RAMP_UP envelope)` : ""].filter(Boolean).join(" · ");
 }
 
 /* ---------------------------------------------------------------- polling */
@@ -513,6 +534,7 @@ function scheduleRefresh() {
     loadMoments().catch(() => {});
     loadDamage().catch(() => {});
     refreshPresets().catch(() => {});
+    loadLowHp().catch(() => {});
     previewSfx();
   }, 120);
 }
@@ -653,7 +675,8 @@ bindStrength("sustain", "sustainVal", "sustain_percent", () => "");
 /* ---------------------------------------------------------------- hook simulator panel */
 const STAT_LABELS = { hits_light: "light hits", hits_heavy: "heavy hits", hits_element: "element hits", guards: "guards",
   deaths: "deaths", action_events: "action events", sfx_cues: "SFX cues", sfx_dropped: "SFX dropped",
-  quake_impulses: "quake impulses", quake_tremors: "quake tremors", quakes_filtered: "quakes filtered", rebaselines: "rebaselines" };
+  quake_impulses: "quake impulses", quake_tremors: "quake tremors", quakes_filtered: "quakes filtered", rebaselines: "rebaselines",
+  low_hp_pulses: "low-HP pulses" };
 const hx = (n) => "0x" + n.toString(16).toUpperCase().padStart(2, "0");
 function renderHooks(h, k) {
   const box = $("stats");
@@ -671,13 +694,15 @@ function renderHooks(h, k) {
     `action <b>${hx(h.action)}</b> ${esc(h.action_name)} · hold left ${Math.round(h.hold_left_ms)} ms · ` +
     `grace ≈ ${Math.round(h.grace_ms_est)} ms${h.baselined_est ? "" : " (no baseline yet)"}` +
     `${h.scenario ? " · scenario <b>" + esc(h.scenario) + "</b>" : ""} · game triggers play <b>${h.use_edited ? "EDITED" : "STOCK"}</b> presets<br>` +
-    `<span class="faint">rumble_hooks_read_game() read back: ${o.valid ? `action ${hx(o.action)} · hp ${o.hp < 0 ? "unknown" : o.hp} · quake ${o.quake < 0 ? "unknown" : o.quake.toFixed(2)}` : "no player"}` +
+    `<span class="faint">rumble_hooks_read_game() read back: ${o.valid ? `action ${hx(o.action)} · hp ${o.hp < 0 ? "unknown" : o.hp} · max hp ${o.max_hp > 0 ? o.max_hp : "unknown"} · quake ${o.quake < 0 ? "unknown" : o.quake.toFixed(2)}` : "no player"}` +
     `${h.hooks_env_was_off ? " · ALBW_RUMBLE_HOOKS=0 was set and is ignored here" : ""}</span>`;
   $("hpNow").textContent = h.hp < 0 ? "unknown" : `${h.hp}/${h.hp_max}`;
   $("dmgHp").textContent = h.hp < 0 ? "?" : h.hp; $("dmgHpMax").textContent = h.hp_max;
-  $("hpStatus").innerHTML = `Live in the game: <span class="mono">albw_rumble_player_hp()</span> reads this byte every frame (max-HP byte at +0x599 must be 0x0C..0x50). ` +
-    `The real probe reads <b class="mono">${h.probe_player_hp < 0 ? "−1 (unknown)" : h.probe_player_hp}</b> from the fake image now. ` +
-    `A drop below ${k.RMH_HEAVY_DROP} quarter hearts is a light hit, ${k.RMH_HEAVY_DROP} or more a heavy hit, reaching 0 a KO (once, until a non-death action).`;
+  $("hpStatus").innerHTML = `Live in the game: <span class="mono">albw_rumble_player_hp()</span> and <span class="mono">albw_rumble_player_max_hp()</span> read these two bytes every frame (the max-HP byte must be 0x0C..0x50, or both report −1). ` +
+    `The real probes read HP <b class="mono">${h.probe_player_hp < 0 ? "−1 (unknown)" : h.probe_player_hp}</b>, max HP <b class="mono">${h.probe_player_max_hp < 0 ? "−1 (unknown)" : h.probe_player_max_hp}</b> from the fake image now. ` +
+    `A drop below ${k.RMH_HEAVY_DROP} quarter hearts is a light hit, ${k.RMH_HEAVY_DROP} or more a heavy hit (an Element damage action keeps a light-sized drop as its own Element hit), ` +
+    `reaching 0 a KO: once, until the HP rises above 0 again or a non-death, non-Resurge action is entered with HP left.`;
+  renderLowHp(h, k);
   $("qNow").textContent = h.quake < 0 ? "−1 (no source)" : h.quake.toFixed(2) + (h.quake_release_ms > 0 ? ` (${Math.round(h.quake_release_ms)} ms)` : "");
   const qs = h.quake_slot;
   $("quakeStatus").innerHTML = `Live in the game: <span class="mono">albw_camera_quake_level()</span> reads the two shake slots every frame; level = |amplitude| × remaining / total frames ÷ ${k.RMH_QUAKE_AMP_REF}. ` +
@@ -694,6 +719,67 @@ function renderHooks(h, k) {
   }
   for (const id in loopBtn) loopBtn[id].classList.toggle("on", loops.some((l) => l.handle === loopHandle[id]));
 }
+
+/* ---------------------------------------------------------------- Low-HP heartbeat (opt-in)
+ * Live status comes with /api/state (hooks.low_hp); the threshold table, the muting rules and the
+ * AMBIENT-bus chain come from /api/hook/low_hp. Every threshold is asked from the game's own
+ * rumble_hooks_is_low_hp() on the server: nothing is recomputed here. */
+const LOW_HP_BADGE = { off: ["off", ""], muted: ["muted", "warn"], not_low: ["HP not low", ""], beating: ["beating", "good"] };
+function renderLowHp(h, k) {
+  const l = h.low_hp, sel = $("hpMax");
+  if (sel.options.length && document.activeElement !== sel) sel.value = String(h.hp_max);
+  $("hpMaxProbe").textContent = h.probe_player_max_hp < 0 ? "−1 (unknown)" : h.probe_player_max_hp;
+  $("lowThr").textContent = l.threshold;
+  setSeg("segLowHp", "lowhp", l.enabled ? 1 : 0);
+  const [text, cls] = LOW_HP_BADGE[l.state] || [l.state, ""];
+  const badge = $("lowHpBadge");
+  badge.textContent = text; badge.className = "badge" + (cls ? " " + cls : "");
+  $("lowHpPulses").textContent = l.pulses;
+  const key = [l.enabled, l.status, l.threshold, l.max_hp].join("|");
+  if ($("lowHpStatus").dataset.k === key) return;
+  $("lowHpStatus").dataset.k = key;
+  $("lowHpStatus").innerHTML = `<b>${esc(l.status)}</b><br><span class="faint">While on: LOW_HP × 1.00 every ${+k.RMH_LOW_HP_INTERVAL_MS} ms while 0 &lt; HP ≤ ${l.threshold} quarter hearts ` +
+    `(${heartsText(l.threshold)} at max HP ${l.max_hp / 4} hearts), quiet for ${+k.RMH_LOW_HP_POST_HIT_MS} ms after a hit. Level = preset × Sustain × ALBW Rumble Strength; it is never kick-started.</span>`;
+}
+function renderLowHpRules() {
+  const j = S.lowHp; if (!j) return;
+  const level = S.state ? S.state.strength.level : -1, c = j.chain;
+  const silent = c.plays && !(c.mix_lo > 0.01 || c.mix_hi > 0.01)
+    ? ` <span style="color:var(--warn)">(silent: the pulse still plays and is counted)</span>` : "";
+  const now = !c.plays ? `<span style="color:var(--warn)">refused at this setting (strength Off): no pulse is counted</span>` :
+    `${chainMotor(c, 0)} · ${chainMotor(c, 1)}${silent}`;
+  $("lowHpRules").innerHTML = `<div>${esc(j.rule)}</div><div style="margin-top:4px">${esc(j.mixer)}</div>` +
+    `<div class="mono" style="margin-top:4px">now: ${now} <span class="tiers">${tierChips(j.tiers, level)}</span></div>` +
+    `<div style="margin-top:4px">Muted while:</div><ul style="margin:2px 0 0;padding-left:18px">${j.mutes.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` +
+    `<div style="margin-top:4px">${esc(j.albw_status)}</div>`;
+  $("lowHpTable").innerHTML =
+    `<tr><th>Max HP (hearts)</th>${j.table.map((r) => `<th class="mono"${r.max_hp === j.max_hp ? ' style="color:var(--accent)"' : ""}>${r.hearts}</th>`).join("")}<th class="mono">unknown</th></tr>` +
+    `<tr><td>Low at ≤ (quarter hearts)</td>${j.table.map((r) => `<td class="mono"${r.max_hp === j.max_hp ? ' style="color:var(--accent)"' : ""}>${r.threshold}</td>`).join("")}<td class="mono">${j.unknown_max_threshold}</td></tr>`;
+}
+async function loadLowHp() {
+  const j = (await api("GET", "/api/hook/low_hp")).low_hp;
+  S.lowHp = j;
+  const sel = $("hpMax");
+  if (sel.options.length !== j.table.length)
+    sel.innerHTML = j.table.map((r) => `<option value="${r.max_hp}">${r.hearts} hearts (${r.max_hp}) · low ≤ ${r.threshold}</option>`).join("");
+  if (document.activeElement !== sel) sel.value = String(j.max_hp);
+  renderLowHpRules();
+}
+$("segLowHp").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button"); if (!b) return;
+  stopRawInput();
+  post("/api/hook/low_hp", { enabled: b.dataset.lowhp === "1" }).then((j) => {
+    S.lowHp = j.low_hp; renderLowHpRules();
+    loadMoments().catch(() => {});
+    toast(j.low_hp.enabled ? "Low-HP heartbeat ON — " + j.low_hp.status : "Low-HP heartbeat off (the game's default)");
+  }, () => {});
+});
+$("hpMax").addEventListener("change", () => {
+  stopRawInput();
+  post("/api/hook/hp", { max_hp: +$("hpMax").value }).then((j) => {
+    toast(`max HP ${j.hp_max / 4} hearts (probe reads ${j.probe_player_max_hp}): low at ≤ ${j.low_hp.threshold} quarter hearts, HP ${j.hp}`);
+  }, () => {}).finally(() => { $("hpMax").blur(); loadLowHp().catch(() => {}); loadMoments().catch(() => {}); });
+});
 
 /* ---------------------------------------------------------------- event log */
 const KINDS = new Set();
@@ -863,6 +949,9 @@ function stimuliChips(s) {
   if (s.action !== undefined) out.push(`<span class="chip act" title="player action row entered this frame">action ${esc(s.action_hex)} ${esc(s.state)}</span>`);
   if (s.ko) out.push(`<span class="chip hp" title="HP byte reaches 0 this frame">HP → 0</span>`);
   if (s.quarter_hearts) out.push(`<span class="chip hp" title="HP byte drops ${s.quarter_hearts} quarter hearts this frame">HP −${heartsText(s.quarter_hearts)}</span>`);
+  if (s.low_hp !== undefined)
+    out.push(`<span class="chip hp" title="HP byte set to ${s.low_hp} quarter hearts through a re-baseline (one frame without a player), so it is neither a hit nor a KO; max-HP byte ${s.low_hp_max}">HP = ${heartsText(s.low_hp)} of ${s.low_hp_max / 4}</span>` +
+      `<span class="chip ${s.low_hp_enabled ? "sfx" : ""}" title="The Low-HP heartbeat is opt-in: switch it under Hook simulator › Low-HP heartbeat (the game: Esc › Controls › Low-HP rumble)">heartbeat ${s.low_hp_enabled ? "on" : "off (opt-in)"}</span>`);
   if (s.sfx) out.push(`<span class="chip sfx" title="effect sound started this frame">${esc(s.sfx)}</span>`);
   if (s.quake_preset !== undefined) out.push(`<span class="chip qk" title="${esc(s.quake_site)}">camera quake preset ${s.quake_preset}</span>`);
   if (s.quake_hold_ms) out.push(`<span class="chip qk">quake level ${f2(s.quake_level)} for ${s.quake_hold_ms / 1000} s</span>`);
@@ -906,7 +995,8 @@ $("moments").addEventListener("click", async (ev) => {
     const j = await post("/api/moment", { id: b.dataset.moment });
     const card = $("mc_" + b.dataset.moment); if (!card) return;
     const res = card.querySelector(".mres");
-    res.textContent = firedText(j.fired) + (j.fired.some((f) => !f.played) ? " — " + j.last_reason : "");
+    const why = j.fired.some((f) => !f.played) ? j.last_reason : !j.fired.length && j.moment.silent.length ? j.moment.silent[0] : "";
+    res.textContent = firedText(j.fired) + (why ? " — " + why : "");
     res.classList.toggle("bad", !j.fired.length || j.fired.some((f) => !f.played));
     card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 80);
   } catch (e) {}
@@ -931,7 +1021,7 @@ function renderDamage() {
   }).join("")}</tr>`;
   const gainRow = `<tr><td>Gameplay gain</td>${row.cells.map((c) => {
     const g = direct ? c.kind_gain : c.gain;
-    const note = !direct && !c.reachable ? ` title="The ${esc(row.hit_kind)} formula alone would give ${f2(c.kind_gain)}; the HP drop outranks the action, so the observer plays ${esc(c.cue_name)}"` : "";
+    const note = !direct && !c.reachable ? ` title="The ${esc(row.hit_kind)} formula alone would give ${f2(c.kind_gain)}; this HP drop outranks the action (only a Heavy-sized drop outranks an Element action), so the observer plays ${esc(c.cue_name)}"` : "";
     return `<td class="mono"${note}><b>${f2(g)}</b>${!direct && !c.reachable ? '<span class="faint">*</span>' : ""}</td>`;
   }).join("")}</tr>`;
   const tierRows = direct ? `<tr><td colspan="${m.hearts.length + 1}" class="faint">Direct plays the row's own formula and cue, skipping the observer; fire one to read its output in the strength bar.</td></tr>` :
@@ -1413,7 +1503,7 @@ document.addEventListener("click", (ev) => {
   else if (b.dataset.stoph) post("/api/stop_handle", { handle: +b.dataset.stoph }).catch(() => {});
   else if (b.dataset.hp) {
     const v = b.dataset.hp;
-    const body = v === "ko" ? { to_zero: true } : v === "refill" ? { refill: true } : v === "unknown" ? { unknown: true } : { delta: +v };
+    const body = v === "ko" ? { to_zero: true } : v === "refill" ? { refill: true } : v === "unknown" ? { unknown: true } : v === "low" ? { hp: 4 } : { delta: +v };
     post("/api/hook/hp", body).then((j) => { if (v !== "refill" && v !== "unknown") toast(`HP ${j.hp_before} → ${j.hp}: ${firedText(j.fired)}`); }, () => {});
   } else if (b.dataset.ql) {
     const v = b.dataset.ql;
@@ -1432,7 +1522,7 @@ $("qPulse").addEventListener("click", () => { stopRawInput(); post("/api/hook/qu
 
 /* ---------------------------------------------------------------- boot */
 async function loadAll() {
-  await loadPresets(); await loadTriggers(); await loadMoments(); await loadDamage(); await loadSfx();
+  await loadPresets(); await loadTriggers(); await loadMoments(); await loadDamage(); await loadSfx(); await loadLowHp();
 }
 window.addEventListener("resize", () => {
   if (S.presets) for (const c of S.presets) { const el = $("pc" + c.id); if (el) drawEnvelope(el.querySelector("canvas"), c.edited, c.stock); }

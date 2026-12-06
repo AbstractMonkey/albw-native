@@ -3,7 +3,7 @@
 A small standalone Windows tool for tuning controller rumble by feel and auditing the triggers that fire
 it. It drives a real controller through ALBW's **own** rumble code:
 
-- `native/platform/rumble.c` (the mixer, the 19 cue presets, motor curve and HID throttle), compiled
+- `native/platform/rumble.c` (the mixer, the 20 cue presets, motor curve and HID throttle), compiled
   unmodified;
 - `native/platform/rumble_hooks.c` (damage / KO observer, damage feathering, action-edge and effect-sound
   classifiers, camera-quake observer, and the live HP / quake probes), compiled unmodified with one
@@ -40,7 +40,7 @@ The UI has no copy of the mixer's arithmetic: every gain, mix and report percent
 the server, which runs the real functions. Two things are written out in `rumble_cal.c` because the
 sources keep them private, and the self-test pins both to the real code:
 
-- the player action catalog (60 rows: 36 damage / guard / death rows and 24 action-event rows). Every row
+- the player action catalog (65 rows: 36 damage / guard / death rows and 29 action-event rows). Every row
   goes through `rumble_hooks_action_hit_kind()`, `_is_death()` and `_action_event_cue()`, and a scan of
   ids -2..0xFFFF fails the test if an id fires a cue but is missing from the catalog;
 - the trigger prediction shown on each gameplay card. Every card and every damage-matrix cell is fired
@@ -52,7 +52,8 @@ sources keep them private, and the self-test pins both to the real code:
   attribute from the two gamepad declarations so MinGW binds the mixer entry points.
 - `rumble_hooks.c` references `data_0070FB60`, `data_00708998` and `albw_mem_ss_region()` as weak
   externals. PE/COFF does not resolve those reliably on i686 MinGW, so `rumble_cal.c` defines them. The
-  probes `albw_rumble_player_hp()` and `albw_camera_quake_level()` are `rumble_hooks.c`'s own.
+  probes `albw_rumble_player_hp()`, `albw_rumble_player_max_hp()` and `albw_camera_quake_level()` are
+  `rumble_hooks.c`'s own.
 - ALBW itself is unaffected: its game program is a Linux ELF loaded by `windows/loader.c`.
 
 ## Run
@@ -75,9 +76,9 @@ albw-rumble-cal.exe [--port N] [--no-open] [--verbose] [--self-test]
 
 **ALBW Rumble Strength** (always visible under the header). Off 0 % / Low 40 % / Medium 70 % / High 100 %
 are the game's menu levels (`rumble_set_level()`, the mixer's master gain); the slider sets any
-percentage. **Sustain** is `layout.cfg rumble_sustain` (default 60 %, not in the game menu) and scales
-loop cues on the SUSTAIN / AMBIENT bus only, which today means `QUAKE_TREMOR`. The bar shows the last
-cue's signal chain, per motor:
+percentage. **Sustain** is `layout.cfg rumble_sustain` (default 60 %, Esc > Controls > Rumble sustain) and scales
+loop/ambient cues on the `SUSTAIN` / `AMBIENT` buses only (`QUAKE_TREMOR` and `LOW_HP`). The bar shows the
+last cue's signal chain, per motor:
 
 ```
 mix    = preset amplitude x gameplay gain x strength [x sustain]
@@ -85,12 +86,11 @@ report = mix <= 0.01 ? off : floor + (1 - floor) x mix^gamma     (floor 0.18 low
 ```
 
 and the same cue's report percentage at Low, Medium and High side by side. A transient that starts a
-resting motor at a target below 0.60 gets a 100 % kick-start first (30 ms low, 16 ms high). The mixer
-runs that timer even while the mix is still under 1 %, so on a `RAMP_UP` envelope (`CHEST_OPEN`,
-`PORTAL_SWELL`) the kick only reaches the motor if the ramp passes 1 % in time; the bar says when an
-armed kick expires unused.
+resting motor at a target below 0.60 gets a 100 % kick-start first (30 ms low, 16 ms high), unless its
+envelope is `RUMBLE_ENV_RAMP_UP` (`CHEST_OPEN`, `PORTAL_SWELL`), which suppresses the kick-start so swells
+never open with a 100 % spike; the bar notes when kick-start is suppressed on `RAMP_UP`.
 
-**Test by gameplay moment.** 54 one-click cards in four groups (Damage Taken, Sword & Combat, Items &
+**Test by gameplay moment.** 60 one-click cards in four groups (Damage Taken, Sword & Combat, Items &
 World, Bosses & Quakes). A click puts that frame's stimuli (action row, HP drop, effect-sound label,
 camera quake) through the real observer. Each card states what happens in the game, the cue and gain,
 the output at the current strength and at each level, and the code trace: the pointer chain or `SE_*`
@@ -109,14 +109,16 @@ The card charts gain and per-level output across ¼, ½, 1, 1.5, 2, 3 and 4+ hea
 one click, and **Play damage staircase** runs all seven in order, 900 ms apart. "Through observer" sends
 the damage action and HP drop through `rumble_hooks_tick()`; "Direct formula" plays the row's own curve.
 They differ because the observer takes the stronger of the action's kind and the HP drop's kind (an HP
-drop is Light below 8 quarter hearts, Heavy from there): cells marked `*` resolve to another kind than
-the row's action. The HP-lag selector shows what happens when the HP byte drops after the action.
+drop is Light below 8 quarter hearts, Heavy from there, except an Element damage action keeps a
+Light-sized HP drop as `HIT_ELEMENT` feathered by the Element curve): cells marked `*` resolve to
+another kind than the row's action. The HP-lag selector shows what happens when the HP byte drops after
+the action.
 
 **Sound-effect trigger tester.** Type or pick an `SE_*` label to see how `rumble_hooks_sfx_match()`
 classifies it (denylist first, then the first allowlist prefix, default deny) and fire it through
 `rumble_hooks_sfx_name()` and the per-frame queue.
 
-**Preset matrix.** All 19 cues with envelope preview, per-level output, Edited / Stock audition, loop
+**Preset matrix.** All 20 cues with envelope preview, per-level output, Edited / Stock audition, loop
 toggle, JSON export / import and **Copy C rmb_presets[]**, which writes initializers in `rumble.c`'s own
 layout with float values that round-trip, plus the matching `rumble_set_floors()` call.
 
@@ -155,13 +157,14 @@ quake   *(u32 *)(*(u32 *)(*data_00708998 + 0x18) + 0x184)     CameraQuake: mask 
 ## Self-test
 
 `albw-rumble-cal.exe --self-test` runs deterministic checks without a controller and exits 0 only when
-every check passes. There is no known-issue allowance. It covers the link and extracted defaults; all 19
-presets and their categories; the motor curve; the 60-row action catalog and coverage scan; the guest
-image and both probes; feathering (range, monotonicity, fallbacks, the matrix); grace, upgrade and merge
-rules; HP drops, KO and the death latch; polled and pushed quakes including the 4 s tremor cap; every
-action-edge trigger; the effect-sound allowlist, denylist and queue; all 54 gameplay moments and all
-scenarios against the real observer; the signal chain against the mixer's sent reports at every level;
-cue routing and the play audit; and the JSON / HTTP layer with every endpoint's validation.
+every check passes. There is no known-issue allowance. It covers the link and extracted defaults; all 20
+presets and their categories; the motor curve; the 65-row action catalog and coverage scan; the guest
+image and live probes (`HP`, `max_hp`, `quake`); feathering (range, monotonicity, fallbacks, the matrix);
+grace, upgrade, Low-HP muting and merge rules; HP drops, KO and the death latch; polled and pushed quakes
+including the 4 s tremor cap; every action-edge trigger; the effect-sound allowlist, denylist and queue;
+all 60 gameplay moments and all scenarios against the real observer; the signal chain against the mixer's
+sent reports at every level; cue routing and the play audit; and the JSON / HTTP layer with every
+endpoint's validation.
 
 ## HTTP API
 
@@ -173,7 +176,7 @@ with an `Origin` header must match it.
 |---|---|---|---|
 | GET | `/` | | `index.html` from the exe's folder |
 | GET | `/api/state` | `?since=<frame seq>&esince=<event seq>` | `pad`, `debug`, `config`, `strength` (levels, curve, last cue's `chain` and `tiers`), `tuning_rev`, `constants`, `hooks`, `frames[]`, `events[]` |
-| GET | `/api/presets` | | 19 cues: `stock{}`, `edited{}`, `tiers[]`, `stock_tiers[]`, enum names |
+| GET | `/api/presets` | | 20 cues: `stock{}`, `edited{}`, `tiers[]`, `stock_tiers[]`, enum names |
 | POST | `/api/presets/update` | `{cue, <fields>}`, `{cue, preset:{…}}` or `{batch:[…], floors?}` | validated and clamped; a batch applies as a whole |
 | POST | `/api/presets/reset` | `{cue}` or `{cue:"all"}` | |
 | POST | `/api/play` | `{cue, use_edited?, gain?, force_loop?}` or `{custom:{…}, gain?}` | `{ok, handle, reason, outcome, chain}` |
@@ -185,9 +188,10 @@ with an `Origin` header must match it.
 | POST | `/api/sfx` | `{label, preview?}` | classify and (unless `preview`) fire through the observer |
 | GET | `/api/moments` | | the gameplay cards: `stimuli`, `sources[]` with traces, `silent[]`, `rule`, `chain`, `tiers` |
 | POST | `/api/moment` | `{id}` | fires it; returns `fired[]` |
-| GET | `/api/triggers` | | the 60 actions, `hp_rules`, `quake_rules` (with `presets[]`), `sfx`, `scenarios` |
+| GET | `/api/triggers` | | the 65 actions, `hp_rules`, `low_hp`, `quake_rules` (with `presets[]`), `sfx`, `scenarios` |
 | POST | `/api/action` | `{action, hold_ms?, quarter_hearts?, sfx?}` or `{scenario}` | `action` 0..177 (number or `"0x2E"`); alias `/api/hook/action` |
-| POST | `/api/hook/hp` | `{delta}` / `{hp}` / `{to_zero}` / `{refill}` / `{unknown}` | |
+| POST | `/api/hook/hp` | `{delta}` / `{hp}` / `{to_zero}` / `{refill}` / `{unknown}` / `{max_hp}` | `max_hp` is 12..80 quarter hearts (step 4) |
+| GET/POST | `/api/hook/low_hp` | `{enabled}` | opt-in Low-HP heartbeat toggle, live threshold table and muting rules |
 | POST | `/api/hook/quake` | `{mode:"poll", level, hold_ms?}` / `{mode:"poll", off}` / `{mode:"preset", preset, amp?, frames?, fire?}` / `{mode:"preset", reset}` / `{mode:"push", magnitude, duration_ms}` | |
 | POST | `/api/hook/reset` | | `rumble_hooks_reset()` |
 | GET/POST | `/api/config` | `level`, `master`, `sustain`, `floor_lo`, `floor_hi`, `gamma`, `paused`, `sim_hz`, `hooks_use_edited` | |

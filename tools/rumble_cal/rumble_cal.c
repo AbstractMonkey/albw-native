@@ -1,8 +1,9 @@
 /* albw-rumble-cal: standalone controller rumble calibration and trigger audit for ALBW.
  *
- * Links the UNMODIFIED native/platform/rumble.c (mixer + HID throttle, 19 cue presets) and
+ * Links the UNMODIFIED native/platform/rumble.c (mixer + HID throttle, 20 cue presets) and
  * rumble_hooks.c (player damage / KO, damage-amount feathering, action-edge and effect-sound
- * classifiers, camera-quake observers and the live HP / quake probes). rumble_hooks.c alone is compiled with
+ * classifiers, the opt-in Low-HP heartbeat, camera-quake observers and the live HP / max-HP / quake
+ * probes). rumble_hooks.c alone is compiled with
  * -Drumble_play_cue=cal_rumble_play_cue, so every cue its state machines fire lands in
  * cal_rumble_play_cue() below, which logs it and plays either the user's edited preset or the
  * stock ALBW one (A/B switch) through the real rumble_play().
@@ -50,9 +51,10 @@
 /* ================================================================== game stubs + fake guest image
  * rumble_hooks.c references the two game instance pointers and albw_mem_ss_region() as weak
  * externals; PE/COFF weak undefined symbols do not resolve to NULL reliably on i686 MinGW, so
- * they are defined here. albw_rumble_player_hp() and albw_camera_quake_level() are rumble_hooks.c's
- * own strong probes (Wave 3C): with both instance pointers 0 they report "unknown" (-1 / -1.0f),
- * which is the state the tool starts in and the self-test's first sections check.
+ * they are defined here. albw_rumble_player_hp(), albw_rumble_player_max_hp() and
+ * albw_camera_quake_level() are rumble_hooks.c's own strong probes: with both instance pointers 0
+ * they report "unknown" (-1 / -1 / -1.0f), which is the state the tool starts in and the self-test's
+ * first sections check.
  *
  * The hook simulator then points the two globals into a 4 KB fake guest image, so the REAL probes
  * and rumble_hooks_read_game() walk their real pointer chains:
@@ -159,7 +161,10 @@ static void cal_img_off(void) {
 #define CAL_MAX_PULSE_MS 5000.0
 #define CAL_RAW_TIMEOUT_MIN 100.0
 #define CAL_RAW_TIMEOUT_MAX 5000.0
-#define CAL_HP_INIT 80                 /* the simulated player's max HP: 20 hearts = 0x50, the game's cap */
+#define CAL_HP_INIT 80                 /* the simulated player's max HP at start: 20 hearts = 0x50, the game's cap */
+#define CAL_HP_MAX_MIN 0x0C            /* max HP the probes accept: 3 hearts .. 20 hearts, in quarter hearts */
+#define CAL_HP_MAX_MAX 0x50
+#define CAL_LOW_HP_QH 4                /* 1 heart: at or below the Low-HP threshold for every max HP */
 #define CAL_NEUTRAL_ACTION 0           /* any non-damage action id */
 
 /* one entry per RumbleCue / RMB_CAT_*, in enum order. build.sh also extracts both enums from
@@ -167,7 +172,7 @@ static void cal_img_off(void) {
 static const char *const CUE_NAMES[] = {
     "HIT_LIGHT",   "HIT_HEAVY",      "HIT_ELEMENT",  "GUARD",       "DEATH",        "QUAKE_IMPULSE", "QUAKE_TREMOR",
     "EXPLOSION",   "BOSS_FINAL_HIT", "IMPACT_HEAVY", "SPIN_ATTACK", "CHARGE_READY", "CLANK",         "HIT_CONFIRM",
-    "CHEST_OPEN",  "HEAVY_DOOR",     "MERGE_TICK",   "PORTAL_SWELL", "SHOT_KICK"};
+    "CHEST_OPEN",  "HEAVY_DOOR",     "MERGE_TICK",   "PORTAL_SWELL", "SHOT_KICK",   "LOW_HP"};
 static const char *const CUE_LABELS[] = {
     "Light hit taken: high-motor snap",
     "Heavy hit taken: high snap + low body",
@@ -187,17 +192,19 @@ static const char *const CUE_LABELS[] = {
     "Door / boss door stone grind",
     "Wall merge enter / exit / force-out",
     "Lorule fissure, warp swell",
-    "Bow, hookshot, boomerang, rod shot kick"};
+    "Bow, hookshot, boomerang, rod shot kick",
+    "Low-HP heartbeat (opt-in): low-motor double pulse on the AMBIENT bus"};
 static const char *const ENV_NAMES[CAL_ENV_COUNT] = {"SQUARE", "EXP_DECAY", "LINEAR_DECAY", "RAMP_UP", "PULSES"};
 static const char *const BUS_NAMES[RUMBLE_BUS_COUNT] = {"TRANSIENT", "SUSTAIN", "AMBIENT"};
 static const char *const TIER_NAMES[CAL_TIER_COUNT] = {"AMBIENT", "SUSTAIN", "NORMAL", "CRITICAL"};
 /* rumble.c's private enum { RMB_CAT_NONE, RMB_CAT_HIT_LIGHT, ... }: NONE + one category per cue */
-#define CAL_CAT_NAMED 20
+#define CAL_CAT_NAMED 21
 static const char *const CAT_NAMES[] = {
     "NONE",         "HIT_LIGHT",    "HIT_HEAVY", "ELEMENT",     "GUARD",      "DEATH",      "QUAKE",
     "TREMOR",       "EXPLOSION",    "BOSS_FINAL_HIT", "IMPACT_HEAVY", "SPIN_ATTACK", "CHARGE_READY", "CLANK",
-    "HIT_CONFIRM",  "CHEST_OPEN",   "HEAVY_DOOR", "MERGE_TICK",  "PORTAL_SWELL", "SHOT_KICK"};
-_Static_assert(RUMBLE_CUE_COUNT == 19, "RumbleCue changed: update CUE_NAMES / CUE_LABELS / CAT_NAMES / CAL_MOMENTS");
+    "HIT_CONFIRM",  "CHEST_OPEN",   "HEAVY_DOOR", "MERGE_TICK",  "PORTAL_SWELL", "SHOT_KICK", "LOW_HP"};
+_Static_assert(RUMBLE_CUE_COUNT == 20, "RumbleCue changed: update CUE_NAMES / CUE_LABELS / CAT_NAMES / CAL_MOMENTS");
+_Static_assert(RUMBLE_CUE_LOW_HP == RUMBLE_CUE_COUNT - 1, "LOW_HP is the last cue (the self-test's range checks use it)");
 _Static_assert(sizeof CUE_NAMES / sizeof *CUE_NAMES == RUMBLE_CUE_COUNT, "CUE_NAMES must name every RumbleCue");
 _Static_assert(sizeof CUE_LABELS / sizeof *CUE_LABELS == RUMBLE_CUE_COUNT, "CUE_LABELS must cover every RumbleCue");
 _Static_assert(sizeof CAT_NAMES / sizeof *CAT_NAMES == CAL_CAT_NAMED, "CAT_NAMES must have CAL_CAT_NAMED entries");
@@ -224,7 +231,9 @@ static const CalDamageRow CAL_DAMAGE_ROWS[] = {
 #define CAL_DAMAGE_ROW_N ((int)(sizeof CAL_DAMAGE_ROWS / sizeof *CAL_DAMAGE_ROWS))
 #define CAL_DAMAGE_MATRIX_ROWS 4       /* the guard row is constant (gain 1.00): left out of the matrix */
 
-/* every player action rumble_hooks.c names (its enum; State_* names from 005C88D4's action table) */
+/* every player action row of rumble_hooks.c's enum that fires a cue or is tracked by the hit / death
+ * classifiers (State_* names from 005C88D4's action table). The rows that only mute the Low-HP
+ * heartbeat are CAL_LOW_HP_MUTES below. */
 typedef struct {
     int id;
     const char *state, *ident;
@@ -280,11 +289,16 @@ static const CalAction CAL_ACTIONS[] = {
           "spin attack; SE_PL_Sword_SWING_360 refreshes the same cue at 1.00"),
     A_EVT(0x2F, "State_SwordSpecialRolling", "RMH_ACT_SWORD_SPECIAL_ROLLING", RUMBLE_CUE_SPIN_ATTACK, 1.00f,
           "special spin attack"),
+    A_EVT(0x34, "State_FireShot", "RMH_ACT_FIRE_SHOT", RUMBLE_CUE_SHOT_KICK, 0.90f, "Fire Rod shot"),
     A_EVT(0x3B, "State_TornadeAttack", "RMH_ACT_TORNADE_ATTACK", RUMBLE_CUE_IMPACT_HEAVY, 0.65f, "Tornado Rod"),
     A_EVT(0x3E, "State_TornadeLanding", "RMH_ACT_TORNADE_LANDING", RUMBLE_CUE_IMPACT_HEAVY, 0.65f,
           "Tornado Rod landing"),
     A_EVT(0x46, "State_DashBreak", "RMH_ACT_DASH_BREAK", RUMBLE_CUE_IMPACT_HEAVY, 0.95f, "dash smashes an obstacle"),
     A_EVT(0x47, "State_DashBreakUp", "RMH_ACT_DASH_BREAK_UP", RUMBLE_CUE_IMPACT_HEAVY, 0.95f, ""),
+    A_EVT(0x4E, "State_HookShotHooked", "RMH_ACT_HOOKSHOT_HOOKED", RUMBLE_CUE_CLANK, 0.85f,
+          "hookshot latches onto a target (the shot itself is SE_PL_HookShot_SHOT)"),
+    A_EVT(0x54, "State_SandRodShot", "RMH_ACT_SAND_ROD_SHOT", RUMBLE_CUE_SHOT_KICK, 0.90f, "Sand Rod shot"),
+    A_EVT(0x57, "State_IceRodShot", "RMH_ACT_ICE_ROD_SHOT", RUMBLE_CUE_SHOT_KICK, 0.90f, "Ice Rod shot"),
     A_EVT(0x61, "State_UraOmoteIn", "RMH_ACT_URAOMOTE_IN", RUMBLE_CUE_PORTAL_SWELL, 0.90f, "Lorule fissure: in"),
     A_EVT(0x62, "State_UraOmoteOut", "RMH_ACT_URAOMOTE_OUT", RUMBLE_CUE_PORTAL_SWELL, 0.90f, "Lorule fissure: out"),
     A_EVT(0x67, "State_PreWallIn", "RMH_ACT_PREWALL_IN", RUMBLE_CUE_MERGE_TICK, 0.75f, "wall merge: enter"),
@@ -296,7 +310,8 @@ static const CalAction CAL_ACTIONS[] = {
     A_EVT(0x71, "State_GrabHeavyUp", "RMH_ACT_GRAB_HEAVY_UP", RUMBLE_CUE_IMPACT_HEAVY, 0.75f, "lifting a heavy object"),
     A_EVT(0x78, "State_OpenDoorSuccess", "RMH_ACT_OPEN_DOOR_SUCCESS", RUMBLE_CUE_HEAVY_DOOR, 0.75f, "door opens"),
     A_EVT(0x79, "State_OpenDoorFailure", "RMH_ACT_OPEN_DOOR_FAILURE", RUMBLE_CUE_CLANK, 0.85f, "locked door"),
-    A_EVT(0x7C, "State_GetDemoAnm", "RMH_ACT_GET_DEMO_ANM", RUMBLE_CUE_CHEST_OPEN, 1.00f, "item-get flourish"),
+    A_EVT(0x7C, "State_GetDemoAnm", "RMH_ACT_GET_DEMO_ANM", RUMBLE_CUE_CHEST_OPEN, 1.00f,
+          "item-get flourish; the row mutes the Low-HP heartbeat while it is held"),
     A_EVT(0x83, "State_WarpHoleOut", "RMH_ACT_WARP_START", RUMBLE_CUE_PORTAL_SWELL, 0.90f, "warp (rows 0x83..0x88)"),
     A_EVT(0x84, "State_WarpHoleIn", "RMH_ACT_WARP_START + 1", RUMBLE_CUE_PORTAL_SWELL, 0.90f, ""),
     A_EVT(0x85, "State_WarpFloorOut", "RMH_ACT_WARP_START + 2", RUMBLE_CUE_PORTAL_SWELL, 0.90f, ""),
@@ -306,14 +321,16 @@ static const CalAction CAL_ACTIONS[] = {
     A_DIE(0x98, "State_DieBefore", "RMH_DIE_BEFORE", "KO fade (once per death)"),
     A_DIE(0x99, "State_DieAnm", "RMH_DIE_ANM", "KO fade (once per death)"),
     A_HIT(0x9A, "State_Resurge", "RMH_RESURGE", RUMBLE_HIT_NONE,
-          "revival (fairy): keeps the KO latch, so no re-fire until a non-death, non-Resurge action"),
+          "revival (fairy): keeps the KO latch; it clears on the next non-death action entered with HP above 0, or when "
+          "the HP rises above 0"),
     A_DIE(0x9B, "State_DieRental", "RMH_DIE_RENTAL", "KO fade (once per death)"),
+    A_EVT(0xAC, "State_BowLightShot", "RMH_ACT_BOW_LIGHT_SHOT", RUMBLE_CUE_SHOT_KICK, 1.00f, "Bow of Light shot"),
 };
 #undef A_HIT
 #undef A_DIE
 #undef A_EVT
 #define CAL_ACTION_N ((int)(sizeof CAL_ACTIONS / sizeof *CAL_ACTIONS))
-#define CAL_ACTION_EVENT_N 24          /* P1 action-edge rows */
+#define CAL_ACTION_EVENT_N 29          /* action-edge rows: 24 P1 + 5 P2 (0x34, 0x4E, 0x54, 0x57, 0xAC) */
 
 static const CalAction *cal_action_find(int id) {
     for (int i = 0; i < CAL_ACTION_N; i++)
@@ -341,8 +358,47 @@ static int cal_kind_cue(int kind, int death) {
     default: return -1;
     }
 }
-/* rumble_hooks.c's in_dmg test: a polled quake impulse is suppressed while Link is in these rows */
+/* rumble_hooks.c's in_dmg test: a polled quake impulse is suppressed, and the Low-HP heartbeat muted,
+ * while Link is in these rows */
 static int cal_action_in_damage(int a) { return (a >= 0x0B && a <= 0x29) || a == 0x6A; }
+
+/* the hit kind one frame resolves to, from a calm baseline: ak = the damage action entered
+ * (RUMBLE_HIT_NONE = none), hk = the kind of the HP drop seen in the same frame. Mirrors
+ * rumble_hooks_observe(): an Element action keeps a Light-sized drop (only a Heavy drop outranks it);
+ * everything else takes the larger kind, so a Guard that still costs HP plays the drop's kind. */
+static int cal_resolve_kind(int ak, int hk) {
+    if (ak == RUMBLE_HIT_ELEMENT) return hk == RUMBLE_HIT_HEAVY ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_ELEMENT;
+    return hk > ak ? hk : ak;
+}
+
+/* action rows that mute the opt-in Low-HP heartbeat without being damage or death rows:
+ * rumble_hooks.c's static rmh_action_mutes_low_hp() (its enum values are not #defines, so the ids are
+ * written out; the self-test holds every action row through the real observer and compares) */
+typedef struct {
+    int from, to;
+    const char *ident, *what;
+} CalLowHpMute;
+static const CalLowHpMute CAL_LOW_HP_MUTES[] = {
+    {0x58, 0x60, "RMH_ACT_STAGE_TRANS_START..RMH_ACT_STAGE_TRANS_END",
+     "stage transition (State_StageIn .. State_StageOut .. State_ZeldaScroll, State_LayerScroll)"},
+    {0x7C, 0x7C, "RMH_ACT_GET_DEMO_ANM", "item-get demo (State_GetDemoAnm)"},
+    {0x91, 0x97, "RMH_ACT_TALK_START..RMH_ACT_FLOW_RAIL_MOVE",
+     "dialogue / cutscene (State_Talk, Read, Look, Check, Touch, AnmFromFlow, FlowRailMove)"},
+};
+#define CAL_LOW_HP_MUTE_N ((int)(sizeof CAL_LOW_HP_MUTES / sizeof *CAL_LOW_HP_MUTES))
+static const CalLowHpMute *cal_action_mutes_low_hp(int a) {
+    for (int i = 0; i < CAL_LOW_HP_MUTE_N; i++)
+        if (a >= CAL_LOW_HP_MUTES[i].from && a <= CAL_LOW_HP_MUTES[i].to) return &CAL_LOW_HP_MUTES[i];
+    return NULL;
+}
+/* the Low-HP threshold for a max HP, in quarter hearts: the largest HP rumble_hooks_is_low_hp() calls
+ * low (asked from the real function, so the table of func_001DE420 is not copied here) */
+static int cal_low_hp_threshold(int max_hp) {
+    int t = 0;
+    for (int hp = 1; hp <= CAL_HP_MAX_MAX; hp++)
+        if (rumble_hooks_is_low_hp(hp, max_hp)) t = hp;
+    return t;
+}
 
 /* effect-sound labels for the observer tester: one per prefix rumble_hooks_sfx_match() names, plus
  * denied examples. The self-test checks each against the live classifier, and that every prefix
@@ -442,10 +498,13 @@ static const char *const CAL_QUAKE_SITES[CAL_QUAKE_PRESETS] = {
  * Cue, gain, trace text and output levels are computed live from the real classifiers. */
 #define CAL_HP_REFILL (-1)
 #define CAL_HP_KO (-2)
+#define CAL_HP_LOW_DROP (-3)           /* script step: the HP drops to CAL_LOW_HP_QH (1 heart) in one hit */
+#define CAL_HP_LOW_HOLD (-4)           /* moment: Link stands at CAL_LOW_HP_QH with no hit (the Low-HP heartbeat) */
 typedef struct {
     const char *id, *group, *title, *note;
     int action;                        /* player action row entered, -1 = none */
-    int hp;                            /* quarter hearts lost in the same frame, CAL_HP_KO = to zero */
+    int hp;                            /* quarter hearts lost in the same frame, CAL_HP_KO = to zero,
+                                        * CAL_HP_LOW_HOLD = no drop: the opt-in Low-HP heartbeat's stimulus */
     const char *sfx;                   /* effect-sound label started, NULL = none */
     int quake_p1;                      /* camera quake preset + 1, 0 = none */
     float qlevel;                      /* polled quake level held ... */
@@ -466,17 +525,26 @@ static const CalMoment CAL_MOMENTS[] = {
     {"dmg_pit", G_DMG, "Link falls into a pit",
      "no HP drop in this frame, so the fallback gain applies; a later HP drop fires its own feathered hit", 0x11, 0,
      NULL, 0, 0, 0},
-    {"dmg_shock", G_DMG, "Link gets an electric shock",
-     "element cue only when no HP drop lands in the same frame: an HP drop makes the hit Light (or Heavy from 2 hearts)",
-     0x15, 0, NULL, 0, 0, 0},
-    {"dmg_fire", G_DMG, "Link is set on fire", "same rule as the shock", 0x1F, 0, NULL, 0, 0, 0},
+    {"dmg_shock", G_DMG, "Link gets an electric shock and loses 1 heart",
+     "stays HIT_ELEMENT with a Light-sized HP drop, feathered by the Element curve; a drop of 2 hearts or more makes it "
+     "HIT_HEAVY",
+     0x15, 4, NULL, 0, 0, 0},
+    {"dmg_fire", G_DMG, "Link is set on fire",
+     "no HP drop in this frame, so the 0.85 fallback gain applies; a Light-sized drop up to 200 ms later replays "
+     "HIT_ELEMENT at the feathered gain",
+     0x1F, 0, NULL, 0, 0, 0},
     {"dmg_guard", G_DMG, "The shield blocks a hit",
      "action and SFX both map to GUARD: the SFX refreshes the playing cue", 0x27, 0, "SE_PL_Shield_GARD", 0, 0, 0},
     {"dmg_wall_force", G_DMG, "Wall merge ends inside a wall: Link is forced out with damage", "", 0x6A, 2, NULL, 0, 0, 0},
     {"dmg_hp_only", G_DMG, "HP drops 2 hearts with no damage action (HP-only path)",
      "the HP probe alone decides: a drop of RMH_HEAVY_DROP quarter-hearts or more is a heavy hit", -1, 8, NULL, 0, 0, 0},
-    {"dmg_ko", G_DMG, "Link loses his last heart (KO)", "fires once per death (latched until a non-death action)",
+    {"dmg_ko", G_DMG, "Link loses his last heart (KO)",
+     "fires once per KO: latched until the HP rises above 0, or a non-death, non-Resurge action is entered with HP left",
      0x98, CAL_HP_KO, NULL, 0, 0, 0},
+    {"low_hp", G_DMG, "Link stands at 1 heart: Low-HP heartbeat (opt-in)",
+     "silent unless the Low-HP heartbeat is switched on (Hook simulator panel; in the game: Esc > Controls > Low-HP rumble, "
+     "layout.cfg rumble_low_hp). The HP is set through a re-baseline, as a loaded save would, so it is not a hit",
+     -1, CAL_HP_LOW_HOLD, NULL, 0, 0, 0},
 
     {"sword_spin", G_SWORD, "Spin attack released", "", 0x2E, 0, "SE_PL_Sword_SWING_360", 0, 0, 0},
     {"sword_spin_special", G_SWORD, "Special spin attack (State_SwordSpecialRolling)", "", 0x2F, 0,
@@ -492,9 +560,14 @@ static const CalMoment CAL_MOMENTS[] = {
      "SE_BombS_EXPLOSION", 0, 0, 0},
     {"bomb_large", G_WORLD, "A large bomb explodes", "", -1, 0, "SE_BombL_EXPLOSION", 0, 0, 0},
     {"bow", G_WORLD, "Bow fired", "", -1, 0, "SE_PL_Arrow_SHOT", 0, 0, 0},
+    {"bow_light", G_WORLD, "Bow of Light fired (State_BowLightShot)", "", 0xAC, 0, NULL, 0, 0, 0},
     {"hookshot", G_WORLD, "Hookshot fired", "", -1, 0, "SE_PL_HookShot_SHOT", 0, 0, 0},
+    {"hookshot_latch", G_WORLD, "The hookshot latches onto a target (State_HookShotHooked)", "", 0x4E, 0, NULL, 0, 0, 0},
     {"boomerang", G_WORLD, "Boomerang thrown", "", -1, 0, "SE_PL_Boomerang_SHOT", 0, 0, 0},
     {"rod_swing", G_WORLD, "RS swing (SE_PL_RS_SWING_* prefix)", "", -1, 0, "SE_PL_RS_SWING_", 0, 0, 0},
+    {"fire_rod", G_WORLD, "Fire Rod shot (State_FireShot)", "", 0x34, 0, NULL, 0, 0, 0},
+    {"sand_rod", G_WORLD, "Sand Rod shot (State_SandRodShot)", "", 0x54, 0, NULL, 0, 0, 0},
+    {"ice_rod", G_WORLD, "Ice Rod shot (State_IceRodShot)", "", 0x57, 0, NULL, 0, 0, 0},
     {"tornado_rod", G_WORLD, "Tornado Rod launches Link", "two cues: IMPACT_HEAVY from the action, SHOT_KICK from the SFX", 0x3B, 0,
      "SE_PL_TornadeRod_BLOWUP", 0, 0, 0},
     {"hammer_ground", G_WORLD, "Hammer hits the ground (camera quake preset 7)",
@@ -546,7 +619,7 @@ static const CalMoment CAL_MOMENTS[] = {
 typedef struct {
     float at;
     int action;                        /* -1 = unchanged */
-    int hp;                            /* quarter hearts to drop; CAL_HP_REFILL / CAL_HP_KO; 0 = none */
+    int hp;                            /* quarter hearts to drop; CAL_HP_REFILL / CAL_HP_KO / CAL_HP_LOW_DROP; 0 = none */
     const char *sfx;                   /* rumble_hooks_sfx_name() label, NULL = none */
     int quake_p1;                      /* camera quake preset + 1, 0 = none */
     float qlevel1;                     /* 1 + polled quake level to set, 0 = unchanged */
@@ -599,6 +672,26 @@ static const Scenario SCENARIOS[] = {
      "quake_impulses +1, quake_tremors +1 after 250 ms; the level is held 5.3 s but the tremor stops 4.0 s after it "
      "started and does not restart until the level drops below 0.15",
      0, 3, {SA(0, CAL_NEUTRAL_ACTION), SX(1, -1, 0, NULL, 0, 1.45f), SX(5300, -1, 0, NULL, 0, 1.0f)}},
+    {"element_same_frame", "Element hit + HP drop in one frame",
+     "hits_element +1 only: a shock (0x15) whose 1-heart HP drop lands in the same frame stays HIT_ELEMENT, feathered "
+     "to 0.74 by the Element curve; it is not turned into a Light hit",
+     0, 3, {SA(0, CAL_NEUTRAL_ACTION), SX(1, 0x15, 4, NULL, 0, 0.0f), SA(500, CAL_NEUTRAL_ACTION)}},
+    {"element_then_hp", "Element hit, HP drop 100 ms later",
+     "hits_element +1 at the fallback gain 0.85; the 1-heart drop 100 ms later is the same hit (inside RMH_MERGE_MS): "
+     "it replays HIT_ELEMENT at the feathered 0.74 and counts neither a second Element hit nor a Light hit",
+     0, 4, {SA(0, CAL_NEUTRAL_ACTION), SA(1, 0x15), SX(100, -1, 4, NULL, 0, 0.0f), SA(500, CAL_NEUTRAL_ACTION)}},
+    {"ko_hp_only_twice", "HP-only KO, revive, HP-only KO",
+     "deaths +2: the HP reaching 0 with no death action fires DEATH; the refill at +600 ms releases the KO latch "
+     "(the HP rises above 0), so the second HP-only KO at +1200 ms fires again",
+     0, 4, {SX(0, CAL_NEUTRAL_ACTION, CAL_HP_REFILL, NULL, 0, 0.0f), SX(100, -1, CAL_HP_KO, NULL, 0, 0.0f),
+            SX(600, -1, CAL_HP_REFILL, NULL, 0, 0.0f), SX(1200, -1, CAL_HP_KO, NULL, 0, 0.0f)}},
+    {"low_hp_heartbeat", "Low-HP heartbeat (opt-in)",
+     "needs the Low-HP heartbeat ON (Player HP panel); OFF, only the hit, the item-get cue and the KO fire. hits_heavy "
+     "+1 (the drop to 1 heart), then RMH_LOW_HP_POST_HIT_MS of quiet; low_hp_pulses +3 at about +1.6 / +2.9 / +4.2 s; "
+     "the item-get demo (0x7C, action_events +1) at +4.6 s mutes it; +1 pulse when it ends at +6.4 s; the KO at +7.1 s "
+     "(deaths +1) stops it",
+     0, 5, {SX(0, CAL_NEUTRAL_ACTION, CAL_HP_REFILL, NULL, 0, 0.0f), SX(100, -1, CAL_HP_LOW_DROP, NULL, 0, 0.0f),
+            SA(4600, 0x7C), SA(6400, CAL_NEUTRAL_ACTION), SX(7100, -1, CAL_HP_KO, NULL, 0, 0.0f)}},
 };
 #define CAL_SCENARIO_N ((int)(sizeof SCENARIOS / sizeof *SCENARIOS))
 
@@ -674,6 +767,13 @@ static struct {
 
     RumbleHooksSample observed;        /* what rumble_hooks_read_game() read back from the guest image */
     int hp_max;                        /* quarter hearts written to the actor's max-HP byte */
+    /* the observer's clock as this tool has stepped it, and when the last hit / Low-HP pulse was counted:
+     * estimates of rumble_hooks.c's file-static now_ms / last_hit_ms / last_low_hp_ms, for the status line */
+    double hooks_ms, hit_at_ms, low_hp_at_ms;
+    int last_obs_hp, ko_est;           /* ... and of its KO latch (rmh.dead), stepped by the same rules */
+    int rej_cue;                      /* last rejected play: repeats of it are logged once a second */
+    const char *rej_why;
+    double rej_ms;
     CalQuakeSlot qslot;                /* camera quake preset running in image slot 0 */
     int qslot_preset, qslot_fresh;
     double qframe_acc;
@@ -719,8 +819,9 @@ static struct {
     HANDLE cleanup_done;
     int cleaned, sdl_up, wsa_up, timer_period;
 } g = {.listen_s = INVALID_SOCKET, .hooks_use_edited = 1, .sim_hz = 60, .raw_timeout_ms = CAL_RAW_TIMEOUT_MAX,
-       .quake_release_at = -1.0, .sample = {1, CAL_NEUTRAL_ACTION, CAL_HP_INIT, 0.0f}, .last_obs_action = -1,
-       .observed = {0, -1, -1, -1.0f}, .hp_max = CAL_HP_INIT, .last_hook_cue = -1};
+       .quake_release_at = -1.0, .sample = {1, CAL_NEUTRAL_ACTION, CAL_HP_INIT, 0.0f, CAL_HP_INIT}, .last_obs_action = -1,
+       .observed = {0, -1, -1, -1.0f, -1}, .hp_max = CAL_HP_INIT, .hit_at_ms = -1e9, .low_hp_at_ms = -1e9,
+       .rej_cue = -2, .last_hook_cue = -1};
 
 /* ================================================================== small helpers */
 static double cal_clampd(double v, double lo, double hi, double def) {
@@ -1236,7 +1337,14 @@ static uint32_t cal_play_audited(const RumblePreset *p, float gain, int cue, con
         else why = "no voice: all RUMBLE_MAX_VOICES busy with higher tiers";
         snprintf(g.last_reason, sizeof g.last_reason, "%s", why);
         g.last_outcome = CAL_OUT_REJECT;
-        cal_ev("reject", "%s %s (%s) gain %.2f rejected: %s", src, name, set, (double)gain, why);
+        /* the Low-HP heartbeat retries a refused pulse every frame (e.g. at strength Off): one log line a second */
+        if (strcmp(src, "hook") || g.rej_cue != cue || g.rej_why != why || g.sim_ms - g.rej_ms >= 1000.0 ||
+            g.sim_ms < g.rej_ms) {
+            cal_ev("reject", "%s %s (%s) gain %.2f rejected: %s", src, name, set, (double)gain, why);
+            g.rej_cue = cue;
+            g.rej_why = why;
+            g.rej_ms = g.sim_ms;
+        }
         return 0;
     }
     int merged = 0;
@@ -1319,11 +1427,11 @@ uint32_t cal_rumble_play_cue(RumbleCue c, float gain) {
  *   mix    = clamp01(preset x event_gain [x sustain, SUSTAIN / AMBIENT bus only] x ALBW master)
  *   report = mix <= 0.01 ? 0 : 65535 x (floor + (1 - floor) x mix^gamma)
  *   kick   = a transient starting a resting motor at a target < RMB_KICK_MAX_TARGET: 100 % for
- *            RMB_KICK_LO_MS / RMB_KICK_HI_MS first. rumble_tick() applies the 100 % only while the
- *            mix is above 0.01 and runs the timer regardless, so on a RAMP_UP envelope (which starts
- *            at 0) the kick lands only if the ramp passes 1 % before the timer runs out: kick_*_lands
+ *            RMB_KICK_LO_MS / RMB_KICK_HI_MS first. A motor whose envelope is RAMP_UP is never
+ *            kick-started (a swell must not open with a 100 % spike): kick_*_ramp marks a motor whose
+ *            kick is withheld for that reason. Every armed kick lands (kick_*_lands == armed).
  * ALBW Rumble Strength (master) and Sustain therefore act BEFORE the ERM curve. The self-test
- * plays all 19 presets at every strength level and compares this prediction with the mixer. */
+ * plays all 20 presets at every strength level and compares this prediction with the mixer. */
 typedef struct {
     float preset_lo, preset_hi;        /* authored amplitude per motor (0 when that motor's duration is 0) */
     float event_gain;                  /* gameplay gain passed to rumble_play(), clamped to 1 */
@@ -1333,7 +1441,8 @@ typedef struct {
     float mix_lo, mix_hi;              /* RumbleDebug.mix_*: after the user gains, before the curve */
     uint16_t curve_lo, curve_hi;       /* report after the ERM curve */
     float kick_lo_ms, kick_hi_ms;      /* kick-start timer armed by rumble_play() */
-    int kick_lo_lands, kick_hi_lands;  /* ... and whether its 100 % reaches the motor (see above) */
+    int kick_lo_lands, kick_hi_lands;  /* ... and whether its 100 % reaches the motor: always, when armed */
+    int kick_lo_ramp, kick_hi_ramp;    /* the target qualifies, but the motor's RAMP_UP envelope withholds the kick */
 } CalChain;
 
 static float cal_clamp01f(float x) { return !(x > 0.0f) ? 0.0f : x > 1.0f ? 1.0f : x; }
@@ -1366,12 +1475,13 @@ static CalChain cal_chain(const RumblePreset *p, float gain, float master) {
     if (p->bus == RUMBLE_BUS_TRANSIENT && !p->loop) {
         float tlo = p->dur_lo_ms > 0 ? p->low * c.event_gain * c.master : 0.0f;
         float thi = p->dur_hi_ms > 0 ? p->high * c.event_gain * c.master : 0.0f;
-        if (tlo > 0.01f && tlo < RMB_KICK_MAX_TARGET) c.kick_lo_ms = RMB_KICK_LO_MS;
-        if (thi > 0.01f && thi < RMB_KICK_MAX_TARGET) c.kick_hi_ms = RMB_KICK_HI_MS;
-        /* a ramp reaches 1 % of full scale dur x 0.01 / target ms after it starts (frame timing
-         * moves this by up to one frame) */
-        c.kick_lo_lands = c.kick_lo_ms > 0.0f && (p->env_lo != RUMBLE_ENV_RAMP_UP || p->dur_lo_ms * 0.01f / tlo < c.kick_lo_ms);
-        c.kick_hi_lands = c.kick_hi_ms > 0.0f && (p->env_hi != RUMBLE_ENV_RAMP_UP || p->dur_hi_ms * 0.01f / thi < c.kick_hi_ms);
+        int want_lo = tlo > 0.01f && tlo < RMB_KICK_MAX_TARGET, want_hi = thi > 0.01f && thi < RMB_KICK_MAX_TARGET;
+        c.kick_lo_ramp = want_lo && p->env_lo == RUMBLE_ENV_RAMP_UP;
+        c.kick_hi_ramp = want_hi && p->env_hi == RUMBLE_ENV_RAMP_UP;
+        if (want_lo && !c.kick_lo_ramp) c.kick_lo_ms = RMB_KICK_LO_MS;
+        if (want_hi && !c.kick_hi_ramp) c.kick_hi_ms = RMB_KICK_HI_MS;
+        c.kick_lo_lands = c.kick_lo_ms > 0.0f;
+        c.kick_hi_lands = c.kick_hi_ms > 0.0f;
     }
     return c;
 }
@@ -1399,6 +1509,8 @@ static void json_chain(JW *w, const CalChain *c) {
     kv_r(w, "kick_ms", c->kick_lo_ms > c->kick_hi_ms ? c->kick_lo_ms : c->kick_hi_ms);
     kv_bool(w, "kick_lo_lands", c->kick_lo_lands);
     kv_bool(w, "kick_hi_lands", c->kick_hi_lands);
+    kv_bool(w, "kick_lo_ramp", c->kick_lo_ramp);
+    kv_bool(w, "kick_hi_ramp", c->kick_hi_ramp);
     jw_end(w);
 }
 
@@ -1497,7 +1609,7 @@ static void cal_predict(int action, int hp, const char *sfx, int quake_p1, float
     } else {
         int ak = action >= 0 ? rumble_hooks_action_hit_kind(action) : RUMBLE_HIT_NONE;
         int hk = drop > 0 ? (drop >= RMH_HEAVY_DROP ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_LIGHT) : RUMBLE_HIT_NONE;
-        int best = hk > ak ? hk : ak;
+        int best = cal_resolve_kind(ak, hk);
         o->resolved_kind = best;
         if (best != RUMBLE_HIT_NONE) {
             float gain = rumble_hooks_damage_gain(best, drop);
@@ -1509,7 +1621,9 @@ static void cal_predict(int action, int hp, const char *sfx, int quake_p1, float
             if (drop > 0)
                 cal_appendf(s->trace, sizeof s->trace, "HP u8 at *(*data_0070FB60+0x10)+0x598 drops %d quarter-heart%s%s; ", drop,
                             drop == 1 ? "" : "s",
-                            hk > ak && ak != RUMBLE_HIT_NONE ? (hk == RUMBLE_HIT_HEAVY ? " (>= RMH_HEAVY_DROP: Heavy outranks the action)"
+                            ak == RUMBLE_HIT_ELEMENT ? (hk == RUMBLE_HIT_HEAVY ? " (>= RMH_HEAVY_DROP: Heavy outranks the Element action)"
+                                                                               : " (< RMH_HEAVY_DROP: the hit stays Element)")
+                            : hk > ak && ak != RUMBLE_HIT_NONE ? (hk == RUMBLE_HIT_HEAVY ? " (>= RMH_HEAVY_DROP: Heavy outranks the action)"
                                                                                        : " (the HP drop's Light kind outranks the action)")
                             : ak == RUMBLE_HIT_NONE ? (hk == RUMBLE_HIT_HEAVY ? " (>= RMH_HEAVY_DROP = Heavy)" : " (< RMH_HEAVY_DROP = Light)")
                             : "");
@@ -1596,13 +1710,121 @@ static void cal_predict(int action, int hp, const char *sfx, int quake_p1, float
         if (same > 1) cal_appendf(o->rule, sizeof o->rule, " (%d sources, one voice, the larger gain)", same);
     }
     if (hit_fired)
-        cal_appendf(o->rule, sizeof o->rule, "; hits within RMH_MERGE_MS %.0f ms merge (the stronger kind wins)",
+        cal_appendf(o->rule, sizeof o->rule,
+                    "; hits within RMH_MERGE_MS %.0f ms merge (the stronger kind wins; an Element hit keeps a Light-sized HP drop)",
                     (double)RMH_MERGE_MS);
     if (o->n > 1) {
         int distinct = 0;
         for (int i = 1; i < o->n; i++) distinct |= o->src[i].cue != o->src[0].cue;
         if (distinct) cal_appendf(o->rule, sizeof o->rule, "; different cues share the transient bus: max per motor");
     }
+}
+
+/* ---- the opt-in Low-HP heartbeat
+ * rumble_hooks_observe() plays LOW_HP x 1.00 at the end of an armed frame when ALL of these hold:
+ * the heartbeat is on (rumble_hooks_set_low_hp); no KO latch; the action is neither a damage row
+ * (0x0B..0x29 / 0x6A) nor a CAL_LOW_HP_MUTES row; RMH_LOW_HP_POST_HIT_MS have passed since the last
+ * counted hit; rumble_hooks_is_low_hp(hp, max_hp); RMH_LOW_HP_INTERVAL_MS have passed since the last
+ * pulse. cal_low_hp_gate() evaluates the same conditions for a given HP / max HP / action. The KO
+ * latch and the two clocks are file-static in rumble_hooks.c, so the tool uses its own estimates
+ * (g.hooks_ms / hit_at_ms / low_hp_at_ms and g.ko_est, stepped in cal_sim_observe() by the observer's
+ * rules: exact while every observed frame goes through it). The self-test holds the heartbeat
+ * against this gate through the real observer. */
+#define CAL_RESURGE_ACTION 0x9A        /* RMH_RESURGE: keeps the KO latch */
+enum { CAL_LHP_OFF, CAL_LHP_MUTED, CAL_LHP_NOT_LOW, CAL_LHP_WAIT, CAL_LHP_FIRE };
+static const char *const CAL_LHP_NAMES[] = {"off", "muted", "not_low", "beating", "beating"};
+typedef struct {
+    int state;                         /* CAL_LHP_* */
+    int threshold;                     /* quarter hearts, for this max HP */
+    double wait_ms;                    /* post-hit quiet window left (MUTED) / time to the next pulse (WAIT) */
+    char why[240];
+} CalLowHp;
+
+static CalLowHp cal_low_hp_gate(int valid, int hp, int max_hp, int action, int ko, double grace_ms) {
+    CalLowHp r;
+    memset(&r, 0, sizeof r);
+    r.threshold = cal_low_hp_threshold(max_hp);
+    const CalLowHpMute *mu = cal_action_mutes_low_hp(action);
+    double post = RMH_LOW_HP_POST_HIT_MS - (g.hooks_ms - g.hit_at_ms);
+    double next = RMH_LOW_HP_INTERVAL_MS - (g.hooks_ms - g.low_hp_at_ms);
+    if (!rumble_hooks_get_low_hp()) {
+        r.state = CAL_LHP_OFF;
+        snprintf(r.why, sizeof r.why, "off: it is opt-in (rumble_hooks_set_low_hp; in the game Esc > Controls > Low-HP "
+                                      "rumble, layout.cfg rumble_low_hp)");
+    } else if (!valid) {
+        r.state = CAL_LHP_MUTED;
+        snprintf(r.why, sizeof r.why, "muted: no player (title, loading): the observers only re-baseline");
+    } else if (ko || hp == 0 || rumble_hooks_action_is_death(action)) {
+        r.state = CAL_LHP_MUTED;
+        snprintf(r.why, sizeof r.why, "muted: KO (the latch holds until the HP rises from 0, or a non-death, non-Resurge "
+                                      "action is entered with the HP above 0)");
+    } else if (!rumble_hooks_is_low_hp(hp, max_hp)) {      /* not low: none of the mutes below matters */
+        r.state = CAL_LHP_NOT_LOW;
+        if (hp < 0) snprintf(r.why, sizeof r.why, "silent: the HP is unknown");
+        else
+            snprintf(r.why, sizeof r.why, "silent: HP %d is above the low-HP threshold of %d quarter hearts (max HP %d)", hp,
+                     r.threshold, max_hp);
+    } else if (grace_ms > 0.0) {
+        r.state = CAL_LHP_MUTED;
+        r.wait_ms = grace_ms;
+        snprintf(r.why, sizeof r.why, "muted: post-reset grace window (~%.0f ms left)", grace_ms);
+    } else if (cal_action_in_damage(action)) {
+        r.state = CAL_LHP_MUTED;
+        snprintf(r.why, sizeof r.why, "muted: action row 0x%02X is a damage row (0x0B..0x29 / 0x6A)", (unsigned)action);
+    } else if (mu) {
+        r.state = CAL_LHP_MUTED;
+        snprintf(r.why, sizeof r.why, "muted: action row 0x%02X is a %s row (0x%02X..0x%02X)", (unsigned)action, mu->what,
+                 (unsigned)mu->from, (unsigned)mu->to);
+    } else if (post > 0.0) {
+        r.state = CAL_LHP_MUTED;
+        r.wait_ms = post;
+        snprintf(r.why, sizeof r.why, "muted: about %.0f ms of the RMH_LOW_HP_POST_HIT_MS %.0f ms quiet window after a hit "
+                                      "are left", post, (double)RMH_LOW_HP_POST_HIT_MS);
+    } else if (g.paused || rumble_get_master() <= 0.0f) {
+        r.state = CAL_LHP_MUTED;
+        snprintf(r.why, sizeof r.why, "muted: HP %d <= threshold %d, but rumble_play() refuses the pulse while %s (it is "
+                                      "retried every frame and not counted)",
+                 hp, r.threshold, g.paused ? "rumble is paused" : "ALBW Rumble Strength is Off");
+    } else if (next > 0.0) {
+        r.state = CAL_LHP_WAIT;
+        r.wait_ms = next;
+        snprintf(r.why, sizeof r.why, "beating: HP %d <= threshold %d, next pulse in about %.0f ms (every "
+                                      "RMH_LOW_HP_INTERVAL_MS %.0f ms)", hp, r.threshold, next, (double)RMH_LOW_HP_INTERVAL_MS);
+    } else {
+        r.state = CAL_LHP_FIRE;
+        snprintf(r.why, sizeof r.why, "beating: HP %d <= threshold %d, a pulse fires on the next observed frame", hp,
+                 r.threshold);
+    }
+    return r;
+}
+
+/* the Low-HP gameplay moment: Link at CAL_LOW_HP_QH in the neutral action, freshly baselined */
+static void cal_predict_low_hp(CalPred *o) {
+    memset(o, 0, sizeof *o);
+    /* cal_fire_low_hp() gets there through a re-baseline (which clears the KO latch) unless Link is there already */
+    int there = g.sample.valid && g.sample.hp == CAL_LOW_HP_QH && g.sample.action == CAL_NEUTRAL_ACTION;
+    CalLowHp gt = cal_low_hp_gate(1, CAL_LOW_HP_QH, g.hp_max, CAL_NEUTRAL_ACTION, there ? g.ko_est : 0, 0.0);
+    const RumblePreset *p = cal_cue_preset(RUMBLE_CUE_LOW_HP, g.hooks_use_edited);
+    if (gt.state == CAL_LHP_FIRE) {
+        CalSrc *s = cal_pred_add(o, "low_hp", RUMBLE_CUE_LOW_HP, 1.0f);
+        cal_appendf(s->trace, sizeof s->trace,
+                    "HP u8 at *(*data_0070FB60+0x10)+0x598 = %d, max HP u8 at +0x599 = %d: rumble_hooks_is_low_hp "
+                    "threshold %d quarter hearts (func_001DE420's table) -> LOW_HP x 1.00, again every "
+                    "RMH_LOW_HP_INTERVAL_MS %.0f ms",
+                    CAL_LOW_HP_QH, g.hp_max, gt.threshold, (double)RMH_LOW_HP_INTERVAL_MS);
+    } else {
+        snprintf(cal_pred_silent(o), sizeof o->silent[0], "Low-HP heartbeat %s", gt.why);
+    }
+    cal_appendf(o->rule, sizeof o->rule,
+                "LOW_HP: category %s cooldown %.0f ms; AMBIENT bus: x Sustain x ALBW Rumble Strength, ducked while a "
+                "transient of the NORMAL tier or higher plays; muted while KO'd, in damage rows, stage transitions, the "
+                "item-get demo and dialogue, and for RMH_LOW_HP_POST_HIT_MS %.0f ms after a hit",
+                cal_cat_name(p->cat), (double)p->cooldown_ms, (double)RMH_LOW_HP_POST_HIT_MS);
+}
+
+static void cal_moment_predict(const CalMoment *m, CalPred *o) {
+    if (m->hp == CAL_HP_LOW_HOLD) cal_predict_low_hp(o);
+    else cal_predict(m->action, m->hp, m->sfx, m->quake_p1, m->qlevel, m->qhold_ms, o);
 }
 
 /* peak of everything a prediction plays: one cue = its own chain, several = max per motor */
@@ -1673,7 +1895,14 @@ static void cal_stats_log(void) {
     CAL_STAT(sfx_cues)
     CAL_STAT(sfx_dropped)
     CAL_STAT(rebaselines)
+    CAL_STAT(low_hp_pulses)
 #undef CAL_STAT
+    /* rmh_hit() stamps last_hit_ms exactly when it counts a hit; the heartbeat stamps last_low_hp_ms
+     * when it counts a pulse: mirror both for cal_low_hp_gate() */
+    if (s.hits_light != o->hits_light || s.hits_heavy != o->hits_heavy || s.hits_element != o->hits_element ||
+        s.guards != o->guards)
+        g.hit_at_ms = g.hooks_ms;
+    if (s.low_hp_pulses != o->low_hp_pulses) g.low_hp_at_ms = g.hooks_ms;
     *o = s;
 }
 
@@ -1710,8 +1939,19 @@ static void cal_sim_observe(float dt) {
             cal_ev("hook", "grace window: action 0x%02X absorbed as the new baseline (%.0f ms grace left)",
                    (unsigned)g.observed.action, (double)(g.sim_grace_est > 0 ? g.sim_grace_est : 0));
         g.sim_baselined = 1;
+        g.ko_est = rumble_hooks_action_is_death(g.observed.action) || g.observed.hp == 0;
+    } else {                            /* the KO latch: set by an HP drop to 0 or a death action, cleared by an HP
+                                           rise from 0 or a non-death, non-Resurge action entered with HP != 0 */
+        int a = g.observed.action, old = g.last_obs_action, hp = g.observed.hp, lhp = g.last_obs_hp;
+        int death = a != old && rumble_hooks_action_is_death(a);
+        if ((hp == 0 && lhp > 0) || death) g.ko_est = 1;
+        else if (((a != old && hp != 0) || (hp > 0 && lhp == 0)) && a != CAL_RESURGE_ACTION &&
+                 !rumble_hooks_action_is_death(a))
+            g.ko_est = 0;
     }
     g.last_obs_action = g.observed.valid ? g.observed.action : -1;
+    g.last_obs_hp = g.observed.valid ? g.observed.hp : -1;
+    g.hooks_ms += d;                   /* rumble_hooks_observe() advances its clock by the same clamped dt */
     rumble_hooks_tick(dt);              /* the game's per-frame entry: read_game() + observe() */
     cal_stats_log();
 }
@@ -1740,13 +1980,17 @@ static void cal_sim_reset(void) {
     g.sample.valid = 1;
     g.sample.action = CAL_NEUTRAL_ACTION;
     g.sample.hp = g.hp_max;
+    g.sample.max_hp = g.hp_max;
     g.sample.quake = 0.0f;
     memset(&g.qslot, 0, sizeof g.qslot);
     g.qframe_acc = 0.0;
     g.last_obs_action = -1;
-    g.observed = (RumbleHooksSample){0, -1, -1, -1.0f};
+    g.observed = (RumbleHooksSample){0, -1, -1, -1.0f, -1};
+    g.ko_est = 0;
+    g.last_obs_hp = -1;
     cal_img_off();                      /* no game until the next observed frame */
     cal_stats_log();
+    g.hit_at_ms = g.low_hp_at_ms = -1e9;    /* rumble_hooks_reset() clears last_hit_ms / last_low_hp_ms */
 }
 
 static void cal_set_action(int a) {
@@ -1758,16 +2002,20 @@ static void cal_set_action(int a) {
     g.sample.action = a;
 }
 
-/* HP change of one script step (hp_step: quarter hearts to drop, CAL_HP_REFILL or CAL_HP_KO) */
+/* HP change of one script step (hp_step: quarter hearts to drop, CAL_HP_REFILL, CAL_HP_KO or
+ * CAL_HP_LOW_DROP = down to 1 heart in one hit) */
 static void cal_hp_apply(int hp_step) {
     int before = g.sample.hp;
+    if (hp_step == CAL_HP_LOW_HOLD) return;     /* a moment's stimulus (cal_fire_low_hp), never a script step */
     if (hp_step == CAL_HP_REFILL) {
         g.sample.hp = g.hp_max;
         if (before != g.hp_max) cal_ev("hp", "HP refilled %d -> %d quarter hearts (a rise never fires a cue)", before, g.hp_max);
         return;
     }
     if (before < 0) before = g.hp_max;
-    int target = hp_step == CAL_HP_KO ? 0 : before - hp_step;
+    int target = hp_step == CAL_HP_KO ? 0
+                 : hp_step == CAL_HP_LOW_DROP ? (before > CAL_LOW_HP_QH ? CAL_LOW_HP_QH : before)
+                 : before - hp_step;
     if (target < 0) target = 0;
     g.sample.hp = target;
     int drop = before - target;
@@ -1869,6 +2117,29 @@ static void cal_custom_add(float at, int action, int hp, const char *sfx, int qu
     if (g.custom_sc.n >= CAL_MAX_STEPS) return;
     g.custom_sc.steps[g.custom_sc.n++] = (SimStep){at, action, hp, sfx, quake_p1, qlevel1};
 }
+/* The simulated max HP (the actor's +0x599 byte, CAL_HP_MAX_MIN..CAL_HP_MAX_MAX). Lowering it below
+ * the current HP clamps the HP; that is shown to the observer as a re-baseline, so it is not a hit. */
+static void cal_hp_max_apply(int max, int observe_same_hp) {
+    int before = g.hp_max, hp = g.sample.hp;
+    if (max == before) return;
+    g.hp_max = max;
+    g.sample.max_hp = max;
+    if (hp > max) {
+        g.sample.valid = 0;
+        cal_sim_observe(0.0f);
+        g.sample.valid = 1;
+        g.sample.hp = max;
+        cal_sim_observe(0.0f);
+        cal_ev("hp", "max HP byte %d -> %d quarter hearts: HP clamped %d -> %d through a re-baseline (no cue); the "
+                     "low-HP threshold is now %d",
+               before, max, hp, max, cal_low_hp_threshold(max));
+    } else {
+        if (observe_same_hp) cal_sim_observe(0.0f);
+        cal_ev("hp", "max HP byte %d -> %d quarter hearts: the low-HP threshold is now %d", before, max,
+               cal_low_hp_threshold(max));
+    }
+}
+
 /* 1 when the simulated HP cannot take this drop and stay above 0 (so the script refills first) */
 static int cal_hp_needs_refill(int total_drop) { return g.sample.hp < 0 || g.sample.hp - total_drop < 1; }
 
@@ -1877,6 +2148,8 @@ static int cal_hp_needs_refill(int total_drop) { return g.sample.hp < 0 || g.sam
  * the simulated HP cannot take the drop, it is refilled first (a rise never fires a cue). */
 static void cal_fire_frame(int action, int hp, const char *sfx, int quake_p1, float qlevel1) {
     cal_sim_arm();
+    if (hp > 0 && hp < CAL_HP_MAX_MAX && g.hp_max <= hp)
+        cal_hp_max_apply(((hp / 4) + 1) * 4, 0);
     int refill = hp == CAL_HP_KO ? g.sample.hp < 1 : hp > 0 && cal_hp_needs_refill(hp);
     int to_neutral = action >= 0 && g.sample.action != CAL_NEUTRAL_ACTION;
     if (refill || to_neutral) {
@@ -1890,6 +2163,30 @@ static void cal_fire_frame(int action, int hp, const char *sfx, int quake_p1, fl
     cal_sim_observe(0.0f);
 }
 
+/* The Low-HP moment: put Link at CAL_LOW_HP_QH in the neutral action through a re-baseline (one frame
+ * without a player, as on a scene load, so the HP change is neither a hit nor a KO), then observe one
+ * armed frame and capture what the heartbeat does with it. */
+static void cal_fire_low_hp(void) {
+    cal_sim_arm();
+    if (g.sample.hp != CAL_LOW_HP_QH || g.sample.action != CAL_NEUTRAL_ACTION) {
+        g.sample.valid = 0;
+        cal_sim_observe(0.0f);
+        g.sample.valid = 1;
+        cal_set_action(CAL_NEUTRAL_ACTION);
+        cal_ev("hp", "HP byte %d -> %d through a re-baseline (one frame without a player): not a hit", g.sample.hp,
+               CAL_LOW_HP_QH);
+        g.sample.hp = CAL_LOW_HP_QH;
+        cal_sim_observe(0.0f);          /* the new baseline */
+    }
+    g.cap_n = 0;
+    cal_sim_observe(0.0f);
+}
+
+static void cal_moment_fire(const CalMoment *m) {
+    if (m->hp == CAL_HP_LOW_HOLD) cal_fire_low_hp();
+    else cal_fire_frame(m->action, m->hp, m->sfx, m->quake_p1, m->qhold_ms > 0 ? 1.0f + m->qlevel : 0.0f);
+}
+
 /* the feathering staircase: 1/4, 1/2, 1, 1.5, 2, 3, 4 hearts, 900 ms apart, from a full HP bar */
 #define CAL_STAIR_GAP_MS 900.0f
 static void cal_staircase_script(const CalDamageRow *row) {
@@ -1898,10 +2195,16 @@ static void cal_staircase_script(const CalDamageRow *row) {
     cal_custom_begin(id, "seven hits, 1/4 heart to 4 hearts, 900 ms apart: each one's gain is "
                          "rumble_hooks_damage_gain(resolved kind, quarter hearts), so each step feels stronger");
     cal_custom_add(0, CAL_NEUTRAL_ACTION, CAL_HP_REFILL, NULL, 0, 0.0f);
+    int sim_hp = g.hp_max;
     for (int i = 0; i < CAL_FEATHER_N; i++) {
         float t = 100.0f + (float)i * CAL_STAIR_GAP_MS;
         cal_custom_add(t, row->action, CAL_FEATHER_QH[i], NULL, 0, 0.0f);
-        if (row->action >= 0) cal_custom_add(t + 350.0f, CAL_NEUTRAL_ACTION, 0, NULL, 0, 0.0f);
+        sim_hp -= CAL_FEATHER_QH[i];
+        int need_refill = (i + 1 < CAL_FEATHER_N) && (sim_hp - CAL_FEATHER_QH[i + 1] < 1);
+        if (need_refill) sim_hp = g.hp_max;
+        if (row->action >= 0 || need_refill)
+            cal_custom_add(t + 350.0f, row->action >= 0 ? CAL_NEUTRAL_ACTION : -1,
+                           need_refill ? CAL_HP_REFILL : 0, NULL, 0, 0.0f);
     }
 }
 
@@ -2200,7 +2503,8 @@ static void json_strength(JW *w) {
     kv_str(w, "formula",
            "mix = clamp01(preset x gameplay gain [x Sustain, SUSTAIN / AMBIENT bus only] x ALBW Rumble Strength); "
            "report = mix <= 0.01 ? 0 : floor + (1 - floor) x mix^gamma; a transient that starts a resting motor at a "
-           "target below RMB_KICK_MAX_TARGET is driven at 100% for RMB_KICK_LO_MS / RMB_KICK_HI_MS first");
+           "target below RMB_KICK_MAX_TARGET is driven at 100% for RMB_KICK_LO_MS / RMB_KICK_HI_MS first, except a "
+           "motor whose envelope is RAMP_UP, which is never kick-started");
     jw_key(w, "last");
     if (!g.last_play.valid) jw_null(w);
     else {
@@ -2239,7 +2543,8 @@ static void json_constants(JW *w) {
         CC(RMH_GRACE_MS), CC(RMH_MERGE_MS), CC(RMH_HEAVY_DROP), CC(RMH_QUAKE_MIN), CC(RMH_QUAKE_IMPULSE_RISE),
         CC(RMH_QUAKE_IMPULSE_LEVEL), CC(RMH_QUAKE_TREMOR_LEVEL), CC(RMH_QUAKE_TREMOR_HOLD_MS),
         CC(RMH_QUAKE_TREMOR_MAX_MS), CC(RMH_PUSH_TREMOR_MIN_MS), CC(RMH_QUAKE_AMP_REF), CC(RMH_ACTION_COUNT),
-        CC(RMH_SFX_Q_CAP), CC(RMH_SFX_LABEL_MAX),
+        CC(RMH_SFX_Q_CAP), CC(RMH_SFX_LABEL_MAX), CC(RMH_LOW_HP_INTERVAL_MS), CC(RMH_LOW_HP_POST_HIT_MS),
+        CC(RMH_HP_OFS), CC(RMH_MAX_HP_OFS),
         CC(CAL_DEF_FLOOR_LO), CC(CAL_DEF_FLOOR_HI), CC(CAL_DEF_GAMMA), CC(CAL_DEF_SUSTAIN), CC(CAL_DEF_MASTER),
 #undef CC
     };
@@ -2251,6 +2556,85 @@ static void json_constants(JW *w) {
     jw_key(w, "constants_source");
     jw_obj(w);
     for (int i = 0; i < n; i++) kv_str(w, C[i].name, C[i].src);
+    jw_end(w);
+}
+
+/* the opt-in Low-HP heartbeat: switch, live threshold and why it is or is not beating right now. full
+ * adds the parts that do not change from frame to frame: the threshold for every max HP (asked from
+ * the real rumble_hooks_is_low_hp()), the muting rules and the mixer facts. */
+static void json_low_hp(JW *w, int full) {
+    RumbleHooksStats s;
+    rumble_hooks_stats(&s);
+    int max = g.sample.hp < 0 ? -1 : g.hp_max;      /* HP unknown = the max-HP byte is invalid too */
+    double grace = g.sim_active && g.sample.valid
+                       ? (!g.sim_baselined ? (double)RMH_GRACE_MS : (g.sim_grace_est > 0.0f ? (double)g.sim_grace_est : 0.0))
+                       : 0.0;
+    CalLowHp gt = cal_low_hp_gate(g.sample.valid, g.sample.hp, max, g.sample.action, g.ko_est, grace);
+    jw_obj(w);
+    kv_bool(w, "enabled", rumble_hooks_get_low_hp());
+    kv_str(w, "state", CAL_LHP_NAMES[gt.state]);
+    kv_str(w, "status", gt.why);
+    kv_int(w, "hp", g.sample.hp);
+    kv_int(w, "max_hp", g.hp_max);
+    kv_int(w, "threshold", cal_low_hp_threshold(g.hp_max));
+    kv_bool(w, "is_low", rumble_hooks_is_low_hp(g.sample.hp, max));
+    kv_num(w, "wait_ms_est", gt.wait_ms > 0.0 ? floor(gt.wait_ms + 0.5) : 0.0);
+    kv_u64(w, "pulses", s.low_hp_pulses);
+    kv_int(w, "probe_player_max_hp", albw_rumble_player_max_hp());
+    if (full) {
+        const RumblePreset *p = cal_cue_preset(RUMBLE_CUE_LOW_HP, g.hooks_use_edited);
+        CalChain c = cal_chain(p, 1.0f, rumble_get_master());
+        kv_r(w, "interval_ms", RMH_LOW_HP_INTERVAL_MS);
+        kv_r(w, "post_hit_ms", RMH_LOW_HP_POST_HIT_MS);
+        kv_int(w, "max_hp_min", CAL_HP_MAX_MIN);
+        kv_int(w, "max_hp_max", CAL_HP_MAX_MAX);
+        kv_int(w, "unknown_max_threshold", cal_low_hp_threshold(-1));
+        jw_key(w, "table");
+        jw_arr(w);
+        for (int m = CAL_HP_MAX_MIN; m <= CAL_HP_MAX_MAX; m += 4) {
+            jw_obj(w);
+            kv_int(w, "max_hp", m);
+            kv_int(w, "hearts", m / 4);
+            kv_int(w, "threshold", cal_low_hp_threshold(m));
+            jw_end(w);
+        }
+        jw_end_arr(w);
+        jw_key(w, "mutes");
+        jw_arr(w);
+        jw_str(w, "KO: HP 0, a death row (0x98, 0x99, 0x9B) or Resurge (0x9A) after one; the latch clears when the HP "
+                  "rises above 0 or a non-death, non-Resurge action is entered with HP above 0");
+        jw_str(w, "damage action rows 0x0B..0x29 and 0x6A");
+        for (int i = 0; i < CAL_LOW_HP_MUTE_N; i++) {
+            char line[200];
+            if (CAL_LOW_HP_MUTES[i].from == CAL_LOW_HP_MUTES[i].to)
+                snprintf(line, sizeof line, "action row 0x%02X: %s (%s)", (unsigned)CAL_LOW_HP_MUTES[i].from,
+                         CAL_LOW_HP_MUTES[i].what, CAL_LOW_HP_MUTES[i].ident);
+            else
+                snprintf(line, sizeof line, "action rows 0x%02X..0x%02X: %s (%s)", (unsigned)CAL_LOW_HP_MUTES[i].from,
+                         (unsigned)CAL_LOW_HP_MUTES[i].to, CAL_LOW_HP_MUTES[i].what, CAL_LOW_HP_MUTES[i].ident);
+            jw_str(w, line);
+        }
+        jw_str(w, "the first RMH_LOW_HP_POST_HIT_MS after a counted hit (Light, Heavy, Element or Guard)");
+        jw_end_arr(w);
+        kv_str(w, "rule",
+               "rumble_hooks_observe() plays LOW_HP x 1.00 every RMH_LOW_HP_INTERVAL_MS while the heartbeat is on and "
+               "0 < HP <= the threshold rumble_hooks_is_low_hp() takes from the max HP (func_001DE420's low-health beep "
+               "table; an unknown max HP uses the smallest threshold). It is off by default: rumble_hooks_set_low_hp(), "
+               "in the game Esc > Controls > Low-HP rumble (layout.cfg rumble_low_hp). The switch survives "
+               "rumble_hooks_reset().");
+        kv_str(w, "mixer",
+               "LOW_HP plays on the AMBIENT bus: its level is preset x Sustain x ALBW Rumble Strength (rumble_sustain 0 "
+               "silences it; strength Off refuses the pulse), it is never kick-started and it is ducked to RMB_DUCK_LEVEL "
+               "while a transient of the NORMAL tier or higher plays.");
+        kv_str(w, "albw_status",
+               "live in ALBW: albw_rumble_player_max_hp() (rumble_hooks.c) reads the u8 at *(*data_0070FB60 + 0x10) + "
+               "0x599 every frame and reports -1 unless it is 0x0C..0x50. This tool writes that byte into a fake guest "
+               "image, so probe_player_max_hp is the real probe's reading.");
+        jw_key(w, "chain");
+        json_chain(w, &c);
+        jw_key(w, "tiers");
+        json_tiers(w, p, 1.0f);
+    }
     jw_end(w);
 }
 
@@ -2272,6 +2656,7 @@ static void json_hooks(JW *w) {
     kv_u64(w, "quake_tremors", s.quake_tremors);
     kv_u64(w, "quakes_filtered", s.quakes_filtered);
     kv_u64(w, "rebaselines", s.rebaselines);
+    kv_u64(w, "low_hp_pulses", s.low_hp_pulses);
     jw_end(w);
     kv_bool(w, "sim_active", g.sim_active);
     kv_bool(w, "valid", g.sample.valid);
@@ -2287,8 +2672,11 @@ static void json_hooks(JW *w) {
     kv_bool(w, "valid", g.observed.valid);
     kv_int(w, "action", g.observed.action);
     kv_int(w, "hp", g.observed.hp);
+    kv_int(w, "max_hp", g.observed.max_hp);
     kv_r(w, "quake", g.observed.quake);
     jw_end(w);
+    jw_key(w, "low_hp");
+    json_low_hp(w, 0);
     jw_key(w, "quake_slot");
     jw_obj(w);
     kv_bool(w, "active", g.qslot.active);
@@ -2305,6 +2693,7 @@ static void json_hooks(JW *w) {
     kv_bool(w, "use_edited", g.hooks_use_edited);
     kv_bool(w, "hooks_env_was_off", g.hooks_env_off);
     kv_int(w, "probe_player_hp", albw_rumble_player_hp());
+    kv_int(w, "probe_player_max_hp", albw_rumble_player_max_hp());
     kv_r(w, "probe_camera_quake_level", albw_camera_quake_level());
     jw_key(w, "active_loops");
     jw_arr(w);
@@ -2626,13 +3015,15 @@ static void cal_damage_expect(const CalDamageRow *row, int qh, int lag, int dire
         return;
     }
     if (lag <= 0 || ak == RUMBLE_HIT_NONE || hk == RUMBLE_HIT_NONE) {
-        int best = hk > ak ? hk : ak;
+        int best = cal_resolve_kind(ak, hk);
         if (best == RUMBLE_HIT_NONE) {
             cal_appendf(b, n, "nothing fires: no damage action and no HP drop");
             return;
         }
         cal_appendf(b, n, "%s x %.2f", CUE_NAMES[cal_kind_cue(best, 0)], (double)rumble_hooks_damage_gain(best, qh));
-        if (ak != RUMBLE_HIT_NONE && hk > ak)
+        if (ak == RUMBLE_HIT_ELEMENT && hk == RUMBLE_HIT_LIGHT)
+            cal_appendf(b, n, ": the Element damage action keeps a Light-sized HP drop (feathered by the Element curve)");
+        else if (ak != RUMBLE_HIT_NONE && hk > ak)
             cal_appendf(b, n, ": the HP drop's %s kind outranks the %s damage action", HIT_NAMES[hk], HIT_NAMES[ak]);
         else if (hk == RUMBLE_HIT_NONE && best != RUMBLE_HIT_GUARD)
             cal_appendf(b, n, " (fallback gain: no HP drop in the action's frame)");
@@ -2646,6 +3037,10 @@ static void cal_damage_expect(const CalDamageRow *row, int qh, int lag, int dire
     double hg = (double)rumble_hooks_damage_gain(hk, qh);
     if ((float)lag >= RMH_MERGE_MS)
         cal_appendf(b, n, "the HP drop %d ms later is outside RMH_MERGE_MS: a separate %s x %.2f hit", lag, hc, hg);
+    else if (ak == RUMBLE_HIT_ELEMENT && hk == RUMBLE_HIT_LIGHT)
+        cal_appendf(b, n, "the Light-sized HP drop %d ms later is the same Element hit (inside RMH_MERGE_MS): HIT_ELEMENT is "
+                          "replayed at the feathered %.2f and not counted again; the mixer keeps the larger of the two gains",
+                    lag, (double)rumble_hooks_damage_gain(RUMBLE_HIT_ELEMENT, qh));
     else if (hk > ak)
         cal_appendf(b, n, "the HP drop %d ms later is a stronger kind inside RMH_MERGE_MS: %s x %.2f fires as an upgrade", lag,
                     hc, hg);
@@ -2670,10 +3065,12 @@ static void api_damage(JW *w, const CalDamageRow *preview, int preview_qh) {
     jw_end(w);
     jw_key(w, "rules");
     jw_arr(w);
-    jw_str(w, "The kind is max(damage action kind, HP-drop kind) with Guard < Element < Light < Heavy; an HP drop is "
-              "Light below RMH_HEAVY_DROP quarter hearts and Heavy from there.");
-    jw_str(w, "So an Element damage action whose HP drop lands in the same frame plays HIT_LIGHT (HIT_HEAVY from 2 "
-              "hearts): HIT_ELEMENT only plays when no HP drop is seen in that frame, at the 0.85 fallback.");
+    jw_str(w, "An HP drop is Light below RMH_HEAVY_DROP quarter hearts and Heavy from there. A Light or Heavy damage "
+              "action takes the larger of its own kind and the HP drop's kind (Light < Heavy).");
+    jw_str(w, "An Element damage action (shock, fire, ice) stays HIT_ELEMENT when its HP drop is Light-sized, whether the "
+              "drop lands in the same frame or up to RMH_MERGE_MS later, and is feathered by the Element curve. Only a "
+              "drop of 2 hearts or more turns it into HIT_HEAVY. Without an HP drop it plays at the 0.85 fallback.");
+    jw_str(w, "A shield block (Guard) that still costs HP plays the HP drop's kind instead of GUARD.");
     jw_str(w, "A Light hit of 2 hearts or more is always resolved as Heavy, so the top of the Light curve is not reached "
               "through the observer.");
     jw_str(w, "The feathered gain needs the HP drop in the action's frame. If the HP drops a frame or more later, the "
@@ -2709,9 +3106,7 @@ static const CalMoment *cal_moment_find(const char *id) {
     return NULL;
 }
 
-static void json_moment(JW *w, const CalMoment *m) {
-    CalPred pr;
-    cal_predict(m->action, m->hp, m->sfx, m->quake_p1, m->qlevel, m->qhold_ms, &pr);
+static void json_moment_pred(JW *w, const CalMoment *m, const CalPred *pr) {
     jw_obj(w);
     kv_str(w, "id", m->id);
     kv_str(w, "group", m->group);
@@ -2728,7 +3123,12 @@ static void json_moment(JW *w, const CalMoment *m) {
         kv_str(w, "state", ca ? ca->state : "");
     }
     if (m->hp == CAL_HP_KO) kv_bool(w, "ko", 1);
-    else if (m->hp > 0) kv_int(w, "quarter_hearts", m->hp);
+    else if (m->hp == CAL_HP_LOW_HOLD) {
+        /* no drop: the HP is held at 1 heart; the heartbeat needs its switch on */
+        kv_int(w, "low_hp", CAL_LOW_HP_QH);
+        kv_int(w, "low_hp_max", g.hp_max);
+        kv_bool(w, "low_hp_enabled", rumble_hooks_get_low_hp());
+    } else if (m->hp > 0) kv_int(w, "quarter_hearts", m->hp);
     if (m->sfx) kv_str(w, "sfx", m->sfx);
     if (m->quake_p1 > 0) {
         kv_int(w, "quake_preset", m->quake_p1 - 1);
@@ -2739,8 +3139,14 @@ static void json_moment(JW *w, const CalMoment *m) {
         kv_int(w, "quake_hold_ms", m->qhold_ms);
     }
     jw_end(w);
-    json_pred(w, &pr);
+    json_pred(w, pr);
     jw_end(w);
+}
+
+static void json_moment(JW *w, const CalMoment *m) {
+    CalPred pr;
+    cal_moment_predict(m, &pr);
+    json_moment_pred(w, m, &pr);
 }
 
 static void api_moments(JW *w) {
@@ -2819,8 +3225,17 @@ static void api_triggers(JW *w) {
     kv_int(w, "RMH_HEAVY_DROP", RMH_HEAVY_DROP);
     kv_str(w, "light", "HP drop < RMH_HEAVY_DROP quarter hearts (< 2 hearts) -> HIT_LIGHT");
     kv_str(w, "heavy", "HP drop >= RMH_HEAVY_DROP quarter hearts (>= 2 hearts at once) -> HIT_HEAVY");
-    kv_str(w, "death", "HP reaching 0 -> DEATH (once, until a non-death, non-Resurge action clears the latch)");
-    kv_str(w, "merge", "an action hit and its HP drop within RMH_MERGE_MS merge (the stronger wins)");
+    kv_str(w, "death",
+           "HP reaching 0 -> DEATH, once per KO: the latch holds while the HP stays at 0 and clears when the HP rises "
+           "above 0 again, or when a non-death, non-Resurge action is entered with the HP above 0 (or unknown). A second "
+           "HP-only KO after a revive therefore fires again");
+    kv_str(w, "merge",
+           "an action hit and its HP drop within RMH_MERGE_MS merge (the stronger wins; an Element hit keeps a "
+           "Light-sized HP drop and stays HIT_ELEMENT)");
+    kv_str(w, "low_hp",
+           "opt-in Low-HP heartbeat: LOW_HP x 1.00 every RMH_LOW_HP_INTERVAL_MS while 0 < HP <= the threshold for the "
+           "max HP; muted while KO'd, in damage rows, stage transitions (0x58..0x60), the item-get demo (0x7C), "
+           "dialogue / cutscene rows (0x91..0x97) and for RMH_LOW_HP_POST_HIT_MS after a hit; see /api/hook/low_hp");
     kv_str(w, "feather",
            "the gain of a hit is rumble_hooks_damage_gain(kind, quarter hearts lost in that frame); see /api/damage");
     kv_str(w, "albw_status",
@@ -2828,7 +3243,10 @@ static void api_triggers(JW *w) {
            "every frame; the max-HP byte at +0x599 must be 0x0C..0x50 and HP <= max, else it reports unknown (-1). "
            "This tool writes those bytes into a fake guest image, so the value below is the real probe's reading.");
     kv_int(w, "probe_value", albw_rumble_player_hp());
+    kv_int(w, "probe_max_value", albw_rumble_player_max_hp());
     jw_end(w);
+    jw_key(w, "low_hp");
+    json_low_hp(w, 1);
     jw_key(w, "quake_rules");
     jw_obj(w);
     kv_r(w, "RMH_QUAKE_MIN", RMH_QUAKE_MIN);
@@ -3087,7 +3505,7 @@ static int api_damage_post(const JDoc *d, int root, JW *w, ApiErr *e) {
     const CalDamageRow *row = cal_damage_row(jstr(d, root, "kind"));
     if (!row) return api_fail(e, 400, "kind must be light, heavy, element, hp_only (or auto) or guard");
     if ((r = jnum(d, root, "quarter_hearts", &v)) != 0) {
-        if (r < 0 || v != floor(v) || v < 0 || v > g.hp_max) return api_fail(e, 400, "quarter_hearts must be an integer 0..%d", g.hp_max);
+        if (r < 0 || v != floor(v) || v < 0 || v > CAL_HP_MAX_MAX) return api_fail(e, 400, "quarter_hearts must be an integer 0..%d", CAL_HP_MAX_MAX);
         qh = (int)v;
     } else if (row->kind == RUMBLE_HIT_GUARD) qh = 0;
     if ((r = jenum(d, root, "via", VIA, 2, &via)) < 0) return api_fail(e, 400, "via must be \"observe\" or \"direct\"");
@@ -3106,6 +3524,8 @@ static int api_damage_post(const JDoc *d, int root, JW *w, ApiErr *e) {
 
     if (stair) {
         cal_sim_arm();
+        if (g.hp_max <= CAL_FEATHER_QH[CAL_FEATHER_N - 1])
+            cal_hp_max_apply(20, 0);
         cal_staircase_script(row);
         cal_script_start(&g.custom_sc, 0);
         jw_obj(w);
@@ -3153,11 +3573,15 @@ static int api_damage_post(const JDoc *d, int root, JW *w, ApiErr *e) {
         kind = pr.resolved_kind;
         gain = pr.n ? pr.src[0].gain : 0.0f;
         if (pr.n) p = cal_cue_preset((RumbleCue)pr.src[0].cue, g.hooks_use_edited);
-        if (lag > 0 && qh > 0 && cal_hp_needs_refill(qh)) {
+        if (lag > 0 && qh > 0) {
             cal_sim_arm();
-            SimStep pre = {0, -1, CAL_HP_REFILL, NULL, 0, 0.0f};
-            cal_step_apply(&pre);
-            cal_sim_observe(0.0f);
+            if (qh < CAL_HP_MAX_MAX && g.hp_max <= qh)
+                cal_hp_max_apply(((qh / 4) + 1) * 4, 0);
+            if (cal_hp_needs_refill(qh)) {
+                SimStep pre = {0, -1, CAL_HP_REFILL, NULL, 0, 0.0f};
+                cal_step_apply(&pre);
+                cal_sim_observe(0.0f);
+            }
         }
         cal_fire_frame(row->action, lag > 0 ? 0 : qh, NULL, 0, 0.0f);
         if (lag > 0 && qh > 0) {                 /* the HP drop arrives later; then release the action */
@@ -3221,12 +3645,16 @@ static int api_moment_post(const JDoc *d, int root, JW *w, ApiErr *e) {
     const CalMoment *m = cal_moment_find(id);
     if (!m) return api_fail(e, 400, "unknown moment id '%.60s' (GET /api/moments lists them)", id ? id : "");
     if (g.raw_active) cal_raw_stop("hook simulation");
-    cal_fire_frame(m->action, m->hp, m->sfx, m->quake_p1, m->qhold_ms > 0 ? 1.0f + m->qlevel : 0.0f);
+    /* the card's prediction is taken BEFORE the frame is fired: for the Low-HP heartbeat the fired
+     * pulse itself restarts the interval clock the prediction reads */
+    CalPred pr;
+    cal_moment_predict(m, &pr);
+    cal_moment_fire(m);
     cal_followup(m->id, m->action, 400, m->qhold_ms);
     jw_obj(w);
     kv_bool(w, "ok", 1);
     jw_key(w, "moment");
-    json_moment(w, m);
+    json_moment_pred(w, m, &pr);
     json_fired(w);
     jw_end(w);
     return 0;
@@ -3518,22 +3946,31 @@ static int api_post(const char *path, const JDoc *d, int root, JW *w, ApiErr *e)
         return 0;
     }
     if (!strcmp(path, "/api/hook/hp")) {
-        double set = 0, delta = 0, zero = 0, unknown = 0, refill = 0;
+        double set = 0, delta = 0, zero = 0, unknown = 0, refill = 0, maxv = 0;
         int rs = jnum(d, root, "hp", &set), rd = jnum(d, root, "delta", &delta), ru = jnum(d, root, "unknown", &unknown);
-        int rz = jnum(d, root, "to_zero", &zero), rf = jnum(d, root, "refill", &refill);
+        int rz = jnum(d, root, "to_zero", &zero), rf = jnum(d, root, "refill", &refill), rm = jnum(d, root, "max_hp", &maxv);
         if (rs < 0 || rd < 0 || rz < 0 || ru < 0 || rf < 0)
             return api_fail(e, 400, "hp / delta must be numbers; to_zero / refill / unknown must be bools");
-        if (rs <= 0 && rd <= 0 && !(rz > 0 && zero) && !(ru > 0 && unknown) && !(rf > 0 && refill))
-            return api_fail(e, 400, "pass hp (set, quarter hearts), delta (quarter hearts to drop), to_zero, refill or unknown");
-        if (rs > 0 && (set != floor(set) || set < 0 || set > g.hp_max))
-            return api_fail(e, 400, "hp must be an integer 0..%d quarter hearts", g.hp_max);
-        if (rd > 0 && (delta != floor(delta) || delta < 0 || delta > g.hp_max))
-            return api_fail(e, 400, "delta must be an integer 0..%d quarter hearts", g.hp_max);
+        if (rm < 0 || (rm > 0 && (maxv != floor(maxv) || maxv < CAL_HP_MAX_MIN || maxv > CAL_HP_MAX_MAX || fmod(maxv, 4.0) != 0.0)))
+            return api_fail(e, 400, "max_hp must be whole hearts in quarter hearts: %d..%d in steps of 4", CAL_HP_MAX_MIN,
+                            CAL_HP_MAX_MAX);
+        int hp_op = rs > 0 || rd > 0 || (rz > 0 && zero) || (ru > 0 && unknown) || (rf > 0 && refill);
+        int new_max = rm > 0 ? (int)maxv : g.hp_max;
+        if (!hp_op && rm <= 0)
+            return api_fail(e, 400, "pass hp (set, quarter hearts), delta (quarter hearts to drop), to_zero, refill, unknown "
+                                    "or max_hp");
+        if (rs > 0 && (set != floor(set) || set < 0 || set > new_max))
+            return api_fail(e, 400, "hp must be an integer 0..%d quarter hearts", new_max);
+        if (rd > 0 && (delta != floor(delta) || delta < 0 || delta > new_max))
+            return api_fail(e, 400, "delta must be an integer 0..%d quarter hearts", new_max);
         if (g.raw_active) cal_raw_stop("hook simulation");
         cal_sim_arm();
-        int before = g.sample.hp;
         g.cap_n = 0;
-        if (ru > 0 && unknown) {
+        cal_hp_max_apply(new_max, !hp_op);
+        int before = g.sample.hp;
+        if (!hp_op) {
+            /* max_hp alone: nothing else to do */
+        } else if (ru > 0 && unknown) {
             g.sample.hp = -1;
             cal_sim_observe(0.0f);
             cal_ev("hp", "HP source offline: the max-HP byte is invalid, so albw_rumble_player_hp() reports -1 (unknown)");
@@ -3565,6 +4002,25 @@ static int api_post(const char *path, const JDoc *d, int root, JW *w, ApiErr *e)
         kv_int(w, "hp_max", g.hp_max);
         kv_int(w, "probe_player_hp", albw_rumble_player_hp());
         json_fired(w);
+        kv_int(w, "probe_player_max_hp", albw_rumble_player_max_hp());
+        jw_key(w, "low_hp");
+        json_low_hp(w, 0);
+        jw_end(w);
+        return 0;
+    }
+    if (!strcmp(path, "/api/hook/low_hp")) {
+        double en = 0;
+        if (jnum(d, root, "enabled", &en) <= 0) return api_fail(e, 400, "enabled must be a bool");
+        int was = rumble_hooks_get_low_hp();
+        rumble_hooks_set_low_hp(en != 0);
+        if (was != rumble_hooks_get_low_hp())
+            cal_ev("config", "Low-HP heartbeat %s: rumble_hooks_set_low_hp(%d) (the game: Esc > Controls > Low-HP rumble, "
+                             "layout.cfg rumble_low_hp)",
+                   en != 0 ? "ON" : "off", en != 0);
+        jw_obj(w);
+        kv_bool(w, "ok", 1);
+        jw_key(w, "low_hp");
+        json_low_hp(w, 1);
         jw_end(w);
         return 0;
     }
@@ -3744,6 +4200,12 @@ static int api_get(const char *path, const char *query, JW *w, ApiErr *e) {
         if (rl < 0 || (rl > 0 && !cal_sfx_label_ok(label)))
             return api_fail(e, 400, "label must be 1..%d characters of A-Z a-z 0-9 _", RMH_SFX_LABEL_MAX - 1);
         api_sfx(w, rl > 0 ? label : NULL);
+    } else if (!strcmp(path, "/api/hook/low_hp")) {
+        jw_obj(w);
+        kv_bool(w, "ok", 1);
+        jw_key(w, "low_hp");
+        json_low_hp(w, 1);
+        jw_end(w);
     } else {
         return 1;
     }
@@ -4287,13 +4749,16 @@ static int st_count(const char *hay, const char *needle) {
               st_b);                                                                                  \
     } while (0)
 
-/* ---- cue / category names and the 19 presets */
+/* ---- cue / category names and the 20 presets */
 static void st_names_and_presets(void) {
     static const char *const gen_cues[] = {CAL_GEN_CUE_NAMES};
     static const char *const gen_cats[] = {CAL_GEN_CAT_NAMES};
     int ncue = (int)(sizeof gen_cues / sizeof *gen_cues), ncat = (int)(sizeof gen_cats / sizeof *gen_cats);
-    CHECK(ncue == RUMBLE_CUE_COUNT && RUMBLE_CUE_COUNT == 19, "rumble.h names %d cues, RUMBLE_CUE_COUNT is %d", ncue,
+    CHECK(ncue == RUMBLE_CUE_COUNT && RUMBLE_CUE_COUNT == 20, "rumble.h names %d cues, RUMBLE_CUE_COUNT is %d", ncue,
           (int)RUMBLE_CUE_COUNT);
+    CHECK(!strcmp(CUE_NAMES[RUMBLE_CUE_LOW_HP], "LOW_HP") && !strcmp(CAT_NAMES[CAL_CAT_NAMED - 1], "LOW_HP") &&
+              RUMBLE_CUE_LOW_HP == 19,
+          "LOW_HP is cue 19, category %d", CAL_CAT_NAMED - 1);
     CHECK(ncat == CAL_CAT_NAMED, "rumble.c names %d categories, the tool %d", ncat, CAL_CAT_NAMED);
     for (int c = 0; c < RUMBLE_CUE_COUNT && c < ncue; c++)
         CHECK(!strcmp(gen_cues[c], CUE_NAMES[c]), "cue %d is RUMBLE_CUE_%s in rumble.h, %s in CUE_NAMES", c, gen_cues[c],
@@ -4313,8 +4778,20 @@ static void st_names_and_presets(void) {
         CHECK(p->cat == c + 1, "%s cat %u, expected %d (RMB_CAT_* order changed: update CAT_NAMES)", CUE_NAMES[c], p->cat,
               c + 1);
         CHECK(p->loop == (c == RUMBLE_CUE_QUAKE_TREMOR), "%s loop flag", CUE_NAMES[c]);
-        CHECK((p->bus == RUMBLE_BUS_TRANSIENT) == !p->loop, "%s bus vs loop", CUE_NAMES[c]);
+        /* the one loop is on the SUSTAIN bus, the Low-HP heartbeat on the AMBIENT bus, the rest are transients */
+        CHECK(p->bus == (p->loop ? RUMBLE_BUS_SUSTAIN : c == RUMBLE_CUE_LOW_HP ? RUMBLE_BUS_AMBIENT : RUMBLE_BUS_TRANSIENT),
+              "%s is on bus %u", CUE_NAMES[c], p->bus);
         CHECK(cal_presets_equal(p, &g.edited[c]), "%s edited copy starts equal to stock", CUE_NAMES[c]);
+    }
+    {   /* LOW_HP: what the heartbeat's timing and the tool's texts rely on (amplitudes stay free to tune) */
+        const RumblePreset *lp = rumble_preset(RUMBLE_CUE_LOW_HP);
+        CHECK(lp && lp->env_lo == RUMBLE_ENV_PULSES && lp->pulse_period_ms > 0.0f && lp->low > 0.0f && lp->dur_lo_ms > 0.0f,
+              "LOW_HP is a low-motor pulse train");
+        CHECK(lp && (lp->high == 0.0f || lp->dur_hi_ms == 0.0f), "LOW_HP leaves the high motor silent");
+        CHECK(lp && lp->tier == RUMBLE_TIER_AMBIENT, "LOW_HP is tier AMBIENT: every other cue preempts it");
+        CHECK(lp && (double)lp->cooldown_ms <= RMH_LOW_HP_INTERVAL_MS && (double)cal_preset_len(lp) < RMH_LOW_HP_INTERVAL_MS,
+              "LOW_HP: cooldown %.0f ms and length %.0f ms fit inside RMH_LOW_HP_INTERVAL_MS (no pulse is swallowed)",
+              lp ? (double)lp->cooldown_ms : 0.0, lp ? (double)cal_preset_len(lp) : 0.0);
     }
     CHECK(rumble_preset(RUMBLE_CUE_COUNT) == NULL, "preset out of range");
     CHECK(rumble_preset((RumbleCue)-1) == NULL, "preset -1");
@@ -4324,7 +4801,7 @@ static void st_names_and_presets(void) {
           "light < heavy < death by length");
 }
 
-/* ---- action catalog: damage / death rows and the P1 action-edge rows */
+/* ---- action catalog: damage / death rows and the P1 + P2 action-edge rows */
 static void st_actions(void) {
     int counts[5] = {0}, deaths = 0, events = 0, tracked = 0;
     for (int i = 0; i < CAL_ACTION_N; i++) {
@@ -4350,21 +4827,43 @@ static void st_actions(void) {
                    rumble_hooks_action_event_cue(id, NULL) >= 0;
         if (live) CHECK(cal_action_find(id) != NULL, "action 0x%X fires a cue but is missing from the catalog", (unsigned)id);
     }
-    CHECK(CAL_ACTION_N == 60, "catalog size %d", CAL_ACTION_N);
+    CHECK(CAL_ACTION_N == 65, "catalog size %d", CAL_ACTION_N);
     CHECK(counts[RUMBLE_HIT_LIGHT] == 13 && counts[RUMBLE_HIT_HEAVY] == 11 && counts[RUMBLE_HIT_ELEMENT] == 4 &&
               counts[RUMBLE_HIT_GUARD] == 1 && deaths == 3 && tracked == 4,
           "group sizes L%d H%d E%d G%d D%d T%d", counts[3], counts[4], counts[2], counts[1], deaths, tracked);
-    CHECK(events == CAL_ACTION_EVENT_N && events == 24, "%d action-event rows", events);
-    static const int quiet[] = {0x00, 0x05, 0x07, 0x08, 0x0A, 0x2A, 0x2C, 0x30, 0x3C, 0x44, 0x60, 0x6B, 0x74, 0x82, 0x89, 0xB1};
+    CHECK(events == CAL_ACTION_EVENT_N && events == 29, "%d action-event rows", events);
+    /* the five P2 rows (Wave 4), pinned against the live classifier and the catalog */
+    static const struct {
+        int id, cue;
+        float gain;
+    } P2[] = {{0x34, RUMBLE_CUE_SHOT_KICK, 0.90f}, {0x4E, RUMBLE_CUE_CLANK, 0.85f}, {0x54, RUMBLE_CUE_SHOT_KICK, 0.90f},
+              {0x57, RUMBLE_CUE_SHOT_KICK, 0.90f}, {0xAC, RUMBLE_CUE_SHOT_KICK, 1.00f}};
+    for (int i = 0; i < (int)(sizeof P2 / sizeof *P2); i++) {
+        float eg = -1.0f;
+        const CalAction *ca = cal_action_find(P2[i].id);
+        CHECK(rumble_hooks_action_event_cue(P2[i].id, &eg) == P2[i].cue && st_near(eg, P2[i].gain, 1e-6) && ca &&
+                  ca->ev_cue == P2[i].cue && st_near(ca->ev_gain, P2[i].gain, 1e-6),
+              "P2 action 0x%02X: %s x %.2f in the classifier and the catalog", (unsigned)P2[i].id, CUE_NAMES[P2[i].cue],
+              (double)P2[i].gain);
+    }
+    /* never events: untracked rows, the SFX-driven shots (bow 0x36, boomerang 0x4B, hookshot 0x4D, RS
+     * swings 0xAF / 0xB0) and the rows that only mute the Low-HP heartbeat */
+    static const int quiet[] = {0x00, 0x05, 0x07, 0x08, 0x0A, 0x2A, 0x2C, 0x30, 0x36, 0x3C, 0x44, 0x4B, 0x4D, 0x58,
+                                0x5C, 0x60, 0x6B, 0x74, 0x82, 0x89, 0x91, 0x96, 0x97, 0xAF, 0xB0, 0xB1};
     for (int i = 0; i < (int)(sizeof quiet / sizeof *quiet); i++) {
         float eg = 9.0f;
         CHECK(rumble_hooks_action_event_cue(quiet[i], &eg) == -1 && eg == 0.0f, "action 0x%02X is not an event",
               (unsigned)quiet[i]);
     }
+    for (int i = 0; i < CAL_LOW_HP_MUTE_N; i++)
+        CHECK(CAL_LOW_HP_MUTES[i].from <= CAL_LOW_HP_MUTES[i].to && CAL_LOW_HP_MUTES[i].to < RMH_ACTION_COUNT &&
+                  (i == 0 || CAL_LOW_HP_MUTES[i - 1].to < CAL_LOW_HP_MUTES[i].from),
+              "Low-HP mute range %d is ordered and inside the action table", i);
     RumbleHooksSample rs;
     CHECK(data_0070FB60 == 0 && data_00708998 == 0, "the game globals start at 0");
-    CHECK(rumble_hooks_read_game(&rs) == 0 && rs.action == -1 && rs.hp == -1 && rs.quake < 0.0f, "read_game: no player");
-    CHECK(albw_rumble_player_hp() == -1 && albw_camera_quake_level() == -1.0f,
+    CHECK(rumble_hooks_read_game(&rs) == 0 && rs.action == -1 && rs.hp == -1 && rs.quake < 0.0f && rs.max_hp == -1,
+          "read_game: no player");
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1 && albw_camera_quake_level() == -1.0f,
           "rumble_hooks.c's probes report unknown without a game");
 }
 
@@ -4378,27 +4877,32 @@ static void st_guest_image(void) {
     CHECK(rumble_hooks_read_game(&rs) == 1 && rs.valid && rs.action == 0x0B && rs.hp == 37 && rs.quake == 0.0f,
           "read_game through the image: valid %d action %d hp %d quake %f", rs.valid, rs.action, rs.hp, (double)rs.quake);
     CHECK(albw_rumble_player_hp() == 37, "HP byte at actor + RMH_HP_OFS");
+    CHECK(rs.max_hp == 80 && albw_rumble_player_max_hp() == 80, "max-HP byte at actor + RMH_MAX_HP_OFS (sample %d, probe %d)",
+          rs.max_hp, albw_rumble_player_max_hp());
     cal_img_player(1, 0, 12, 12);
-    CHECK(albw_rumble_player_hp() == 12, "max HP 0x0C (3 hearts) is valid");
+    CHECK(albw_rumble_player_hp() == 12 && albw_rumble_player_max_hp() == 12, "max HP 0x0C (3 hearts) is valid");
     cal_img_player(1, 0, 80, 80);
-    CHECK(albw_rumble_player_hp() == 80, "max HP 0x50 (20 hearts) is valid");
+    CHECK(albw_rumble_player_hp() == 80 && albw_rumble_player_max_hp() == 80, "max HP 0x50 (20 hearts) is valid");
     cal_img_player(1, 0, 0, 80);
     CHECK(albw_rumble_player_hp() == 0, "HP 0 reads as 0, not unknown");
     cal_img_player(1, 0, 3, 11);
-    CHECK(albw_rumble_player_hp() == -1, "max HP 0x0B is below the valid range: unknown");
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1, "max HP 0x0B is below the valid range: unknown");
+    CHECK(rumble_hooks_read_game(&rs) == 1 && rs.hp == -1 && rs.max_hp == -1, "an invalid max-HP byte: HP and max HP unknown");
     cal_img_player(1, 0, 3, 81);
-    CHECK(albw_rumble_player_hp() == -1, "max HP 0x51 is above the valid range: unknown");
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1, "max HP 0x51 is above the valid range: unknown");
     cal_img_player(1, 0, 41, 40);
     CHECK(albw_rumble_player_hp() == -1, "HP above max HP: unknown");
-    CHECK(rumble_hooks_read_game(&rs) == 1 && rs.hp == -1, "an unknown HP leaves the player valid");
+    CHECK(rumble_hooks_read_game(&rs) == 1 && rs.hp == -1 && rs.max_hp == 40,
+          "an unknown HP leaves the player valid and the max HP readable (%d)", rs.max_hp);
     cal_img_player(1, RMH_ACTION_COUNT - 1, 40, 80);
     CHECK(rumble_hooks_read_game(&rs) == 1 && rs.action == RMH_ACTION_COUNT - 1, "last action row is valid");
     cal_img_player(1, RMH_ACTION_COUNT, 40, 80);
-    CHECK(rumble_hooks_read_game(&rs) == 0 && rs.hp == -1, "action id past the table: no player");
+    CHECK(rumble_hooks_read_game(&rs) == 0 && rs.hp == -1 && rs.max_hp == -1, "action id past the table: no player");
     cal_img_player(1, -1, 40, 80);
     CHECK(rumble_hooks_read_game(&rs) == 0, "negative action id: no player");
     cal_img_player(0, 0, 40, 80);
-    CHECK(rumble_hooks_read_game(&rs) == 0 && albw_rumble_player_hp() == -1, "PlayerData pointer 0: no player, HP unknown");
+    CHECK(rumble_hooks_read_game(&rs) == 0 && albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1,
+          "PlayerData pointer 0: no player, HP and max HP unknown");
 
     q[0] = (CalQuakeSlot){1, 20, 20, 0, 0.25f};
     cal_img_camera(1, q);
@@ -4445,13 +4949,16 @@ static void st_guest_image(void) {
     /* every hop is bounds-checked against the region albw_mem_ss_region() reports */
     cal_img_player(1, 0, 40, 80);
     data_0070FB60 = cal_img_va(CAL_IMG_SIZE - 4);
-    CHECK(albw_rumble_player_hp() == -1 && rumble_hooks_read_game(&rs) == 0, "PlayerData straddling the region end: rejected");
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1 && rumble_hooks_read_game(&rs) == 0,
+          "PlayerData straddling the region end: rejected");
     data_0070FB60 = 0x10;
-    CHECK(albw_rumble_player_hp() == -1 && rumble_hooks_read_game(&rs) == 0, "PlayerData pointer outside the region: rejected");
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1 && rumble_hooks_read_game(&rs) == 0,
+          "PlayerData pointer outside the region: rejected");
     data_00708998 = 0x10;
     CHECK(albw_camera_quake_level() == -1.0f, "CameraMgr pointer outside the region: rejected");
     cal_img_off();
-    CHECK(albw_rumble_player_hp() == -1 && albw_camera_quake_level() == -1.0f && rumble_hooks_read_game(&rs) == 0,
+    CHECK(albw_rumble_player_hp() == -1 && albw_rumble_player_max_hp() == -1 && albw_camera_quake_level() == -1.0f &&
+              rumble_hooks_read_game(&rs) == 0,
           "image off: back to the no-game state");
 }
 
@@ -4519,7 +5026,10 @@ static void st_feathering(void) {
         for (int i = 0; i < CAL_FEATHER_N; i++) {
             int q = CAL_FEATHER_QH[i];
             int hk = q >= RMH_HEAVY_DROP ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_LIGHT;
-            int want = hk > row->kind ? hk : row->kind;
+            int want = cal_resolve_kind(row->kind, hk);
+            if (row->kind == RUMBLE_HIT_ELEMENT)
+                CHECK(want == (hk == RUMBLE_HIT_HEAVY ? RUMBLE_HIT_HEAVY : RUMBLE_HIT_ELEMENT),
+                      "%s + %d qh: an Element action keeps a Light-sized drop, a Heavy-sized drop outranks it", row->key, q);
             st_calm(1300.0f);
             CalPred pr;
             cal_predict(row->action, q, NULL, 0, 0.0f, 0, &pr);
@@ -4557,7 +5067,8 @@ static void st_feathering(void) {
         float gain;
     } DOC[] = {
         {0x15, 0, RUMBLE_CUE_HIT_ELEMENT, 0.85f},                    /* element, no HP drop in the frame: fallback */
-        {0x15, 4, RUMBLE_CUE_HIT_LIGHT, 0.70f},                      /* element + 1 heart: the HP drop's Light wins */
+        {0x15, 4, RUMBLE_CUE_HIT_ELEMENT, 0.55f + 0.45f * 3.0f / 7.0f},  /* element + 1 heart: stays Element, feathered */
+        {0x1F, 1, RUMBLE_CUE_HIT_ELEMENT, 0.55f},                    /* fire + 1/4 heart: stays Element */
         {0x15, 8, RUMBLE_CUE_HIT_HEAVY, 0.55f + 0.45f * 6.0f / 14.0f},
         {0x0B, 0, RUMBLE_CUE_HIT_LIGHT, 0.75f},
         {0x0B, 8, RUMBLE_CUE_HIT_HEAVY, 0.55f + 0.45f * 6.0f / 14.0f},   /* light action + 2 hearts: Heavy */
@@ -4608,9 +5119,37 @@ static void st_feathering(void) {
     g.cap_n = 0;
     cal_step_apply(&drop);
     cal_sim_observe(0.0f);
+    CHECK(g.cap_n == 1 && g.cap[0].cue == RUMBLE_CUE_HIT_ELEMENT &&
+              st_near(g.cap[0].gain, 0.55 + 0.45 * 3.0 / 7.0, 1e-6) && st_stats().hits_element == s0.hits_element + 1 &&
+              st_stats().hits_light == s0.hits_light,
+          "late Light-sized drop after an Element action: HIT_ELEMENT replayed feathered, one Element hit, no Light "
+          "(%d cue(s), %s x %f, element +%u, light +%u)",
+          g.cap_n, g.cap_n ? CUE_NAMES[g.cap[0].cue] : "-", g.cap_n ? (double)g.cap[0].gain : 0.0,
+          st_stats().hits_element - s0.hits_element, st_stats().hits_light - s0.hits_light);
+    st_neutral();
+    st_calm(1300.0f);
+    s0 = st_stats();
+    cal_fire_frame(0x15, 0, NULL, 0, 0.0f);
+    st_calm(100.0f);
+    g.cap_n = 0;
+    drop.hp = 8;
+    cal_step_apply(&drop);
+    cal_sim_observe(0.0f);
+    CHECK(g.cap_n == 1 && g.cap[0].cue == RUMBLE_CUE_HIT_HEAVY && st_stats().hits_heavy == s0.hits_heavy + 1,
+          "late Heavy-sized drop after an Element action: the Heavy hit still outranks it");
+    st_neutral();
+    cal_step_apply(&refill);
+    st_calm(1300.0f);
+    s0 = st_stats();
+    cal_fire_frame(0x15, 0, NULL, 0, 0.0f);
+    st_calm(RMH_MERGE_MS + 60.0f);
+    g.cap_n = 0;
+    drop.hp = 4;
+    cal_step_apply(&drop);
+    cal_sim_observe(0.0f);
     CHECK(g.cap_n == 1 && g.cap[0].cue == RUMBLE_CUE_HIT_LIGHT && st_near(g.cap[0].gain, 0.70, 1e-6) &&
-              st_stats().hits_element == s0.hits_element + 1 && st_stats().hits_light == s0.hits_light + 1,
-          "late drop after an Element action: Light outranks Element, a second hit fires");
+              st_stats().hits_light == s0.hits_light + 1,
+          "a Light-sized drop outside RMH_MERGE_MS of the Element action is a separate Light hit");
     st_neutral();
     st_calm(1300.0f);
     s0 = st_stats();
@@ -4727,7 +5266,7 @@ static void st_action_events(void) {
     st_neutral();
     /* grace window: an action entered right after a reset only re-baselines */
     rumble_hooks_reset();
-    RumbleHooksSample s = {1, 0, -1, -1.0f};
+    RumbleHooksSample s = {1, 0, -1, -1.0f, -1};
     st_step(&s, 16);
     s0 = st_stats();
     s.action = 0x06;
@@ -4805,7 +5344,7 @@ static void st_sfx(void) {
     rumble_hard_stop(true);
     cal_mixer_tick(2000.0f);
     rumble_hooks_reset();
-    RumbleHooksSample s = {1, 0, -1, -1.0f};
+    RumbleHooksSample s = {1, 0, -1, -1.0f, -1};
     st_step(&s, 16);
     RumbleHooksStats s0 = st_stats();
     rumble_hooks_sfx_name("SE_BombL_EXPLOSION");
@@ -4893,9 +5432,31 @@ static void st_moments(void) {
         CHECK(m->action < 0 || cal_action_find(m->action), "%s: action 0x%02X is in the catalog", m->id, (unsigned)m->action);
         st_calm(1300.0f);
         CalPred pr;
-        cal_predict(m->action, m->hp, m->sfx, m->quake_p1, m->qlevel, m->qhold_ms, &pr);
+        int low = m->hp == CAL_HP_LOW_HOLD;
+        if (low) {                               /* the heartbeat is opt-in: off, the moment is predicted and stays silent */
+            RumbleHooksStats z0 = st_stats();
+            cal_moment_predict(m, &pr);
+            cal_moment_fire(m);
+            RumbleHooksStats z1 = st_stats();
+            CHECK(pr.n == 0 && pr.n_silent >= 1 && strstr(pr.silent[0], "off") && pr.rule[0] && g.cap_n == 0 &&
+                      z1.low_hp_pulses == z0.low_hp_pulses,
+                  "%s: heartbeat off: predicted silent (%d source(s), '%s'), observer fired %d cue(s)", m->id, pr.n,
+                  pr.n_silent ? pr.silent[0] : "", g.cap_n);
+            CHECK(g.sample.hp == CAL_LOW_HP_QH && g.observed.hp == CAL_LOW_HP_QH &&
+                      g.observed.action == CAL_NEUTRAL_ACTION && g.observed.max_hp == g.hp_max,
+                  "%s: Link is at %d quarter hearts in the neutral action (image reads HP %d, max %d)", m->id,
+                  CAL_LOW_HP_QH, g.observed.hp, g.observed.max_hp);
+            CHECK(st_hits(&z1) == st_hits(&z0) && z1.deaths == z0.deaths,
+                  "%s: reaching 1 heart through the re-baseline is neither a hit nor a KO", m->id);
+            rumble_hooks_set_low_hp(1);
+            st_neutral();
+            SimStep refill = {0, -1, CAL_HP_REFILL, NULL, 0, 0.0f};
+            cal_step_apply(&refill);
+            st_calm(1300.0f);
+        }
+        cal_moment_predict(m, &pr);
         CHECK(pr.n >= 1 && pr.rule[0], "%s: predicts at least one cue and a cooldown rule", m->id);
-        cal_fire_frame(m->action, m->hp, m->sfx, m->quake_p1, m->qhold_ms > 0 ? 1.0f + m->qlevel : 0.0f);
+        cal_moment_fire(m);
         int same = g.cap_n == pr.n;
         for (int k = 0; same && k < pr.n; k++)
             same = g.cap[k].cue == pr.src[k].cue && st_near(g.cap[k].gain, pr.src[k].gain, 1e-6) &&
@@ -4918,18 +5479,27 @@ static void st_moments(void) {
                   (double)plo, (double)phi, (double)c.mix_lo, (double)c.mix_hi);
         }
         if (m->qhold_ms > 0) st_calm((float)m->qhold_ms + 200.0f);
+        if (low) {                               /* the pulse repeats while Link stays low; then back to the default */
+            RumbleHooksStats z0 = st_stats();
+            st_calm(RMH_LOW_HP_INTERVAL_MS);
+            CHECK(st_stats().low_hp_pulses == z0.low_hp_pulses + 1, "%s: the heartbeat repeats every RMH_LOW_HP_INTERVAL_MS",
+                  m->id);
+            rumble_hooks_set_low_hp(0);
+            SimStep refill = {0, -1, CAL_HP_REFILL, NULL, 0, 0.0f};
+            cal_step_apply(&refill);
+        }
     }
     for (int k = 0; k < 4; k++) CHECK(per_group[k] >= 5, "group '%s' has %d moments", groups[k], per_group[k]);
     for (int c = 0; c < RUMBLE_CUE_COUNT; c++)
         CHECK(g.cue_count[c] > c0[c], "no gameplay moment reaches cue %s", CUE_NAMES[c]);
 }
 
-/* ---- the signal-chain prediction against the real mixer: 19 presets x 4 strength levels */
+/* ---- the signal-chain prediction against the real mixer: 20 presets x 4 strength levels x 3 Sustain settings */
 static void st_chain(void) {
     static const float gains[] = {1.0f, 0.40f, RMB_MIN_GAIN};
     float sustain0 = rumble_get_sustain(), master0 = rumble_get_master();
-    for (int pass = 0; pass < 2; pass++) {
-        rumble_set_sustain(pass ? 0.3f : sustain0);
+    for (int pass = 0; pass < 3; pass++) {       /* Sustain: the default, 30 %, and 0 (rumble_sustain = 0) */
+        rumble_set_sustain(pass == 0 ? sustain0 : pass == 1 ? 0.3f : 0.0f);
         for (int c = 0; c < RUMBLE_CUE_COUNT; c++)
             for (int lv = 0; lv < RUMBLE_LEVEL_COUNT; lv++)
                 for (int gi = 0; gi < 3; gi++) {
@@ -4963,27 +5533,31 @@ static void st_chain(void) {
                           "%s x %.2f at %s (sustain %.1f): mix peak %f / %f, chain %f / %f", CUE_NAMES[c], (double)gain,
                           LEVEL_TITLES[lv], (double)rumble_get_sustain(), (double)plo, (double)phi, (double)ch.mix_lo,
                           (double)ch.mix_hi);
-                    /* the report: 100 % when the kick-start lands, else the curve of the mix peak. On a
-                     * RAMP_UP motor the kick lands only if the ramp passes 1 % inside the kick window; at
-                     * this test's 1 ms ticks that is decided up to 1 ms earlier than cal_chain()'s
-                     * continuous estimate, so a crossing that close to the window's end is not judged. */
-                    float tlo = p->low * gain * master, thi = p->high * gain * master;
-                    float xlo = p->env_lo == RUMBLE_ENV_RAMP_UP && tlo > 0.0f ? p->dur_lo_ms * 0.01f / tlo : 0.0f;
-                    float xhi = p->env_hi == RUMBLE_ENV_RAMP_UP && thi > 0.0f ? p->dur_hi_ms * 0.01f / thi : 0.0f;
-                    int edge_lo = ch.kick_lo_ms > 0.0f && xlo > ch.kick_lo_ms - 1.5f && xlo < ch.kick_lo_ms + 0.5f;
-                    int edge_hi = ch.kick_hi_ms > 0.0f && xhi > ch.kick_hi_ms - 1.5f && xhi < ch.kick_hi_ms + 0.5f;
+                    /* the report: 100 % when a kick-start is armed (it always lands), else the curve of the
+                     * mix peak. A RAMP_UP motor is never kick-started, so its report peak is the curve of
+                     * the ramp's top (sampled at this test's 1 ms ticks: a looser tolerance). */
                     uint16_t want_lo = ch.kick_lo_lands ? 65535 : ch.curve_lo, want_hi = ch.kick_hi_lands ? 65535 : ch.curve_hi;
                     int tl = p->env_lo == RUMBLE_ENV_RAMP_UP ? 1400 : 2, tu = p->env_hi == RUMBLE_ENV_RAMP_UP ? 1400 : 2;
-                    CHECK((edge_lo || abs((int)slo - (int)want_lo) <= tl) && (edge_hi || abs((int)shi - (int)want_hi) <= tu),
+                    CHECK(abs((int)slo - (int)want_lo) <= tl && abs((int)shi - (int)want_hi) <= tu,
                           "%s x %.2f at %s: report peak %u / %u, chain %u / %u (kick lands %d / %d)", CUE_NAMES[c], (double)gain,
                           LEVEL_TITLES[lv], slo, shi, want_lo, want_hi, ch.kick_lo_lands, ch.kick_hi_lands);
-                    CHECK(ch.kick_lo_lands <= (ch.kick_lo_ms > 0.0f) && ch.kick_hi_lands <= (ch.kick_hi_ms > 0.0f) &&
-                              (p->env_lo == RUMBLE_ENV_RAMP_UP || ch.kick_lo_lands == (ch.kick_lo_ms > 0.0f)) &&
-                              (p->env_hi == RUMBLE_ENV_RAMP_UP || ch.kick_hi_lands == (ch.kick_hi_ms > 0.0f)),
-                          "%s x %.2f at %s: a kick-start always lands except on a RAMP_UP envelope", CUE_NAMES[c], (double)gain,
+                    CHECK(ch.kick_lo_lands == (ch.kick_lo_ms > 0.0f) && ch.kick_hi_lands == (ch.kick_hi_ms > 0.0f),
+                          "%s x %.2f at %s: every armed kick-start lands", CUE_NAMES[c], (double)gain, LEVEL_TITLES[lv]);
+                    CHECK((p->env_lo != RUMBLE_ENV_RAMP_UP || ch.kick_lo_ms == 0.0f) &&
+                              (p->env_hi != RUMBLE_ENV_RAMP_UP || ch.kick_hi_ms == 0.0f),
+                          "%s x %.2f at %s: a RAMP_UP motor is never kick-started (the mixer agreed above)", CUE_NAMES[c],
+                          (double)gain, LEVEL_TITLES[lv]);
+                    CHECK(!(ch.kick_lo_ramp && ch.kick_lo_ms > 0.0f) && !(ch.kick_hi_ramp && ch.kick_hi_ms > 0.0f) &&
+                              ch.kick_lo_ramp <= (p->env_lo == RUMBLE_ENV_RAMP_UP) && ch.kick_hi_ramp <= (p->env_hi == RUMBLE_ENV_RAMP_UP),
+                          "%s x %.2f at %s: kick_*_ramp marks only a withheld RAMP_UP kick", CUE_NAMES[c], (double)gain,
                           LEVEL_TITLES[lv]);
-                    CHECK(ch.sustain_applies == (c == RUMBLE_CUE_QUAKE_TREMOR), "%s: sustain applies only to the loop bus",
-                          CUE_NAMES[c]);
+                    CHECK(ch.sustain_applies == (c == RUMBLE_CUE_QUAKE_TREMOR || c == RUMBLE_CUE_LOW_HP),
+                          "%s: Sustain applies only to the SUSTAIN and AMBIENT buses", CUE_NAMES[c]);
+                    if (pass == 2 && ch.sustain_applies)
+                        CHECK(ch.plays == (h != 0) && plo == 0.0f && phi == 0.0f && slo == 0 && shi == 0 && ch.mix_lo == 0.0f &&
+                                  ch.curve_lo == 0 && ch.curve_hi == 0,
+                              "%s x %.2f at %s: Sustain 0 plays it silently (mix %f / %f, report %u / %u)", CUE_NAMES[c],
+                              (double)gain, LEVEL_TITLES[lv], (double)plo, (double)phi, slo, shi);
                 }
     }
     rumble_set_sustain(sustain0);
@@ -4997,15 +5571,64 @@ static void st_chain(void) {
               hi.curve_hi == (uint16_t)lrintf(65535.0f * (CAL_DEF_FLOOR_HI + (1.0f - CAL_DEF_FLOOR_HI) * powf(hi.mix_hi, CAL_DEF_GAMMA))) &&
               hi.kick_lo_ms == RMB_KICK_LO_MS && hi.kick_hi_ms == 0.0f && hi.kick_lo_lands && !hi.kick_hi_lands,
           "HIT_LIGHT at High: mix 0.45 / 0.95, curve by the formula, low motor kicked (0.45 < 0.60)");
-    /* the RAMP_UP swell: at High the low motor's ramp passes 1 % after 380 x 0.01 / 0.55 = 6.9 ms, inside
-     * the 30 ms window (the swell opens with a 100 % kick); the high motor's passes after 6.8 ms, inside
-     * its 16 ms window. At Low x 0.40 neither does: both kicks expire unused. */
+    /* the RAMP_UP swell: both motors' targets (0.55 / 0.50) are under RMB_KICK_MAX_TARGET, so before
+     * Wave 4 the swell opened with a 100 % kick. rumble_play() now withholds the kick from a RAMP_UP
+     * motor at every strength: the swell starts from rest. */
     const RumblePreset *ps = rumble_preset(RUMBLE_CUE_PORTAL_SWELL);
     CalChain sw = cal_chain(ps, 1.0f, 1.0f), sq = cal_chain(ps, 0.4f, 0.4f);
-    CHECK(sw.kick_lo_ms == RMB_KICK_LO_MS && sw.kick_hi_ms == RMB_KICK_HI_MS && sw.kick_lo_lands && sw.kick_hi_lands,
-          "PORTAL_SWELL at High: both kick-starts land on the ramp");
-    CHECK(sq.kick_lo_ms == RMB_KICK_LO_MS && sq.kick_hi_ms == RMB_KICK_HI_MS && !sq.kick_lo_lands && !sq.kick_hi_lands,
-          "PORTAL_SWELL x 0.40 at Low: both kick-starts are armed and expire before the ramp passes 1 %%");
+    CHECK(ps->env_lo == RUMBLE_ENV_RAMP_UP && ps->env_hi == RUMBLE_ENV_RAMP_UP && sw.kick_lo_ms == 0.0f &&
+              sw.kick_hi_ms == 0.0f && !sw.kick_lo_lands && !sw.kick_hi_lands && sw.kick_lo_ramp && sw.kick_hi_ramp,
+          "PORTAL_SWELL at High: no kick-start on either RAMP_UP motor (kick %.0f / %.0f ms, withheld %d / %d)",
+          (double)sw.kick_lo_ms, (double)sw.kick_hi_ms, sw.kick_lo_ramp, sw.kick_hi_ramp);
+    CHECK(sq.kick_lo_ms == 0.0f && sq.kick_hi_ms == 0.0f && sq.kick_lo_ramp && sq.kick_hi_ramp,
+          "PORTAL_SWELL x 0.40 at Low: no kick-start either");
+    {                                    /* ... and through the real mixer: the report never jumps to 100 % */
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+        rumble_set_master(1.0f);
+        uint32_t h = cal_play(ps, 1.0f, RUMBLE_CUE_PORTAL_SWELL, "test", 0);
+        RumbleDebug d;
+        rumble_debug(&d);
+        uint16_t early_lo = 0, early_hi = 0;
+        int rising = 1;
+        float prev = 0.0f;
+        for (int k = 0; k < 60; k++) {
+            cal_mixer_tick(1.0f);
+            RumbleDebug e;
+            rumble_debug(&e);
+            if (e.sent_lo > early_lo) early_lo = e.sent_lo;
+            if (e.sent_hi > early_hi) early_hi = e.sent_hi;
+            if (e.mix_lo + 1e-6f < prev) rising = 0;
+            prev = e.mix_lo;
+        }
+        CHECK(h && d.kick_lo_ms == 0.0f && d.kick_hi_ms == 0.0f && early_lo < sw.curve_lo && early_hi < sw.curve_hi && rising,
+              "PORTAL_SWELL through the mixer: no kick armed, the first 60 ms stay below the ramp's top (%u / %u of %u / %u)",
+              early_lo, early_hi, sw.curve_lo, sw.curve_hi);
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+        rumble_set_master(master0);
+    }
+    /* CHEST_OPEN mixes the two: a RAMP_UP low motor (never kicked) and a SQUARE-family high motor whose
+     * kick depends on the target (0.65 at gain 1.00 is over RMB_KICK_MAX_TARGET; x 0.75 is under it) */
+    const RumblePreset *co = rumble_preset(RUMBLE_CUE_CHEST_OPEN);
+    CalChain c1 = cal_chain(co, 1.0f, 1.0f), c2 = cal_chain(co, 0.75f, 1.0f);
+    CHECK(co->env_lo == RUMBLE_ENV_RAMP_UP && co->env_hi != RUMBLE_ENV_RAMP_UP && c1.kick_lo_ms == 0.0f && c1.kick_lo_ramp &&
+              c1.kick_hi_ms == (co->high < RMB_KICK_MAX_TARGET ? RMB_KICK_HI_MS : 0.0f) && !c1.kick_hi_ramp,
+          "CHEST_OPEN at gain 1.00: the RAMP_UP low motor is not kicked; the high motor follows its target");
+    CHECK(c2.kick_lo_ms == 0.0f && c2.kick_lo_ramp &&
+              c2.kick_hi_ms == (co->high * 0.75f < RMB_KICK_MAX_TARGET ? RMB_KICK_HI_MS : 0.0f) && c2.kick_hi_lands == (c2.kick_hi_ms > 0.0f),
+          "CHEST_OPEN x 0.75: the low motor still is not kicked; the high motor's kick lands when armed");
+    /* LOW_HP: AMBIENT bus, so x Sustain x master before the curve, and never kick-started */
+    const RumblePreset *lh = rumble_preset(RUMBLE_CUE_LOW_HP);
+    CalChain l1 = cal_chain(lh, 1.0f, 1.0f), l2 = cal_chain(lh, 1.0f, rumble_level_gain(RUMBLE_LOW));
+    CHECK(st_near(l1.mix_lo, (double)lh->low * (double)rumble_get_sustain(), 1e-6) && l1.mix_hi == 0.0f && l1.curve_hi == 0 &&
+              l1.kick_lo_ms == 0.0f && l1.kick_hi_ms == 0.0f && !l1.kick_lo_ramp && l1.sustain_applies && l1.plays,
+          "LOW_HP at High: mix = preset x Sustain (%f), high motor silent, no kick-start", (double)l1.mix_lo);
+    CHECK(st_near(l2.mix_lo, (double)lh->low * (double)rumble_get_sustain() * (double)rumble_level_gain(RUMBLE_LOW), 1e-6) &&
+              l2.curve_lo < l1.curve_lo && l2.curve_lo > 0,
+          "LOW_HP at Low: ALBW Rumble Strength scales it before the curve (%f, report %u < %u)", (double)l2.mix_lo,
+          l2.curve_lo, l1.curve_lo);
+    CHECK(!cal_chain(lh, 1.0f, rumble_level_gain(RUMBLE_OFF)).plays, "LOW_HP at Off: refused");
     CHECK(st_near(lo.mix_lo, 0.18, 1e-6) && st_near(lo.mix_hi, 0.38, 1e-6) && lo.kick_lo_ms == RMB_KICK_LO_MS &&
               lo.kick_hi_ms == RMB_KICK_HI_MS,
           "HIT_LIGHT at Low: master scales the mix before the curve, both motors kicked");
@@ -5021,12 +5644,15 @@ static void st_scenarios(void) {
     static const struct {
         const char *id;
         int light, heavy, element, guards, deaths, events, sfx, impulses, tremors;
+        int pulses;                              /* Low-HP pulses with the heartbeat ON (OFF: always 0) */
     } EXP[] = {
-        {"upgrade_light_to_heavy", 1, 1, 0, 0, 0, 0, 0, 0, 0}, {"merge_200ms", 1, 1, 0, 0, 0, 0, 0, 0, 0},
-        {"death_flow", 1, 0, 0, 0, 1, 0, 0, 0, 0},             {"shield_double_tap", 0, 0, 0, 2, 0, 0, 0, 0, 0},
-        {"grace_window", 1, 0, 0, 0, 0, 0, 0, 0, 0},           {"feather_action_then_hp", 1, 0, 0, 0, 0, 0, 0, 0, 0},
-        {"spin_action_and_sfx", 0, 0, 0, 0, 0, 1, 1, 0, 0},    {"hammer_sfx_and_quake", 0, 0, 0, 0, 0, 0, 1, 1, 0},
-        {"damage_blocks_quake", 0, 1, 0, 0, 0, 0, 0, 0, 0},    {"tremor_cap_4s", 0, 0, 0, 0, 0, 0, 0, 1, 1},
+        {"upgrade_light_to_heavy", 1, 1, 0, 0, 0, 0, 0, 0, 0, 0}, {"merge_200ms", 1, 1, 0, 0, 0, 0, 0, 0, 0, 0},
+        {"death_flow", 1, 0, 0, 0, 1, 0, 0, 0, 0, 0},             {"shield_double_tap", 0, 0, 0, 2, 0, 0, 0, 0, 0, 0},
+        {"grace_window", 1, 0, 0, 0, 0, 0, 0, 0, 0, 0},           {"feather_action_then_hp", 1, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+        {"spin_action_and_sfx", 0, 0, 0, 0, 0, 1, 1, 0, 0, 0},    {"hammer_sfx_and_quake", 0, 0, 0, 0, 0, 0, 1, 1, 0, 0},
+        {"damage_blocks_quake", 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},    {"tremor_cap_4s", 0, 0, 0, 0, 0, 0, 0, 1, 1, 0},
+        {"element_same_frame", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0},     {"element_then_hp", 0, 0, 1, 0, 0, 0, 0, 0, 0, 0},
+        {"ko_hp_only_twice", 0, 0, 0, 0, 2, 0, 0, 0, 0, 0},       {"low_hp_heartbeat", 0, 1, 0, 0, 1, 1, 0, 0, 0, 4},
     };
     const float dt = 1000.0f / 60.0f;
     CHECK(CAL_SCENARIO_N == (int)(sizeof EXP / sizeof *EXP), "%d scenarios, %d expectations", CAL_SCENARIO_N,
@@ -5040,26 +5666,36 @@ static void st_scenarios(void) {
         CHECK(sc->n >= 1 && sc->n <= CAL_MAX_STEPS && sc->expect[0], "scenario %s: step count %d", sc->id, sc->n);
         for (int k = 1; k < sc->n; k++) CHECK(sc->steps[k].at > sc->steps[k - 1].at, "scenario %s: step %d out of order", sc->id, k);
         if (ei < 0) continue;
-        st_sim_fresh();
-        if (sc->grace_test) {
-            cal_sim_reset();
-            g.sim_active = 1;
+        /* heartbeat OFF (the default) for every scenario; ON as well for the ones that expect pulses */
+        for (int on = 0; on <= (EXP[ei].pulses > 0); on++) {
+            rumble_hooks_set_low_hp(on);
+            st_sim_fresh();
+            if (sc->grace_test) {
+                cal_sim_reset();
+                g.sim_active = 1;
+            }
+            RumbleHooksStats s0 = st_stats();
+            cal_script_start(sc, 0);
+            for (float t = 0.0f; t < sc->steps[sc->n - 1].at + 700.0f; t += dt) cal_step(dt);
+            RumbleHooksStats s1 = st_stats();
+            CHECK((int)(s1.hits_light - s0.hits_light) == EXP[ei].light && (int)(s1.hits_heavy - s0.hits_heavy) == EXP[ei].heavy &&
+                      (int)(s1.hits_element - s0.hits_element) == EXP[ei].element && (int)(s1.guards - s0.guards) == EXP[ei].guards &&
+                      (int)(s1.deaths - s0.deaths) == EXP[ei].deaths &&
+                      (int)(s1.action_events - s0.action_events) == EXP[ei].events && (int)(s1.sfx_cues - s0.sfx_cues) == EXP[ei].sfx &&
+                      (int)(s1.quake_impulses - s0.quake_impulses) == EXP[ei].impulses &&
+                      (int)(s1.quake_tremors - s0.quake_tremors) == EXP[ei].tremors,
+                  "scenario %s (heartbeat %s): light %u heavy %u element %u guards %u deaths %u events %u sfx %u impulses %u "
+                  "tremors %u",
+                  sc->id, on ? "on" : "off", s1.hits_light - s0.hits_light, s1.hits_heavy - s0.hits_heavy,
+                  s1.hits_element - s0.hits_element, s1.guards - s0.guards, s1.deaths - s0.deaths,
+                  s1.action_events - s0.action_events, s1.sfx_cues - s0.sfx_cues, s1.quake_impulses - s0.quake_impulses,
+                  s1.quake_tremors - s0.quake_tremors);
+            CHECK((int)(s1.low_hp_pulses - s0.low_hp_pulses) == (on ? EXP[ei].pulses : 0),
+                  "scenario %s (heartbeat %s): %u Low-HP pulse(s), want %d", sc->id, on ? "on" : "off",
+                  s1.low_hp_pulses - s0.low_hp_pulses, on ? EXP[ei].pulses : 0);
+            CHECK(!g.script || g.script_i >= g.script->n, "scenario %s ran to its last step", sc->id);
         }
-        RumbleHooksStats s0 = st_stats();
-        cal_script_start(sc, 0);
-        for (float t = 0.0f; t < sc->steps[sc->n - 1].at + 700.0f; t += dt) cal_step(dt);
-        RumbleHooksStats s1 = st_stats();
-        CHECK((int)(s1.hits_light - s0.hits_light) == EXP[ei].light && (int)(s1.hits_heavy - s0.hits_heavy) == EXP[ei].heavy &&
-                  (int)(s1.hits_element - s0.hits_element) == EXP[ei].element && (int)(s1.guards - s0.guards) == EXP[ei].guards &&
-                  (int)(s1.deaths - s0.deaths) == EXP[ei].deaths &&
-                  (int)(s1.action_events - s0.action_events) == EXP[ei].events && (int)(s1.sfx_cues - s0.sfx_cues) == EXP[ei].sfx &&
-                  (int)(s1.quake_impulses - s0.quake_impulses) == EXP[ei].impulses &&
-                  (int)(s1.quake_tremors - s0.quake_tremors) == EXP[ei].tremors,
-              "scenario %s: light %u heavy %u element %u guards %u deaths %u events %u sfx %u impulses %u tremors %u",
-              sc->id, s1.hits_light - s0.hits_light, s1.hits_heavy - s0.hits_heavy, s1.hits_element - s0.hits_element,
-              s1.guards - s0.guards, s1.deaths - s0.deaths, s1.action_events - s0.action_events, s1.sfx_cues - s0.sfx_cues,
-              s1.quake_impulses - s0.quake_impulses, s1.quake_tremors - s0.quake_tremors);
-        CHECK(!g.script || g.script_i >= g.script->n, "scenario %s ran to its last step", sc->id);
+        rumble_hooks_set_low_hp(0);
     }
     /* at the assumed preset lengths no camera quake preset can hold the tremor threshold for 250 ms */
     for (int i = 0; i < CAL_QUAKE_PRESETS; i++)
@@ -5128,10 +5764,25 @@ static void st_api(void) {
           "strength.last carries the last cue's chain and four tiers: %.300s", strstr(b, "\"last\"") ? strstr(b, "\"last\"") : b);
     ST_OK("/api/strength", "{\"level\":\"low\"}", "\"albw_master\":0.4,\"sustain\":0.6,\"sustain_applies\":false,\"mix_lo\":0.18,\"mix_hi\":0.38");
     ST_OK("/api/strength", "{\"level\":\"high\"}", "\"mix_lo\":0.45,\"mix_hi\":0.95");
-    ST_ERR("/api/play", "{\"cue\":19}", 400);
-    CHECK(strstr(st_body, "0..18"), "cue range message names 0..18: %s", st_body);
+    ST_ERR("/api/play", "{\"cue\":20}", 400);
+    CHECK(strstr(st_body, "0..19"), "cue range message names 0..19: %s", st_body);
     ST_ERR("/api/play", "{\"cue\":\"NOPE\"}", 400);
     ST_OK("/api/play", "{\"cue\":18,\"gain\":0.5}", "\"event_gain\":0.5");
+    b = st_req("/api/play", "{\"cue\":19,\"gain\":1,\"use_edited\":0}");
+    CHECK(st_status == 200 && strstr(b, "\"chain\":{\"plays\":true,\"preset_lo\":0.25,\"preset_hi\":0,\"event_gain\":1,\"albw_master\":1,"
+                                        "\"sustain\":0.6,\"sustain_applies\":true,\"mix_lo\":0.15,\"mix_hi\":0") &&
+              strstr(b, "\"kick_lo_ms\":0,\"kick_hi_ms\":0,\"kick_ms\":0,\"kick_lo_lands\":false,\"kick_hi_lands\":false,"
+                        "\"kick_lo_ramp\":false,\"kick_hi_ramp\":false"),
+          "/api/play LOW_HP (cue 19): AMBIENT bus chain, x Sustain, no kick: %.400s", b);
+    ST_OK("/api/play", "{\"cue\":\"LOW_HP\",\"gain\":1}", "\"ok\":true");
+    rumble_hard_stop(true);
+    cal_mixer_tick(2000.0f);
+    b = st_req("/api/play", "{\"cue\":\"PORTAL_SWELL\",\"gain\":1,\"use_edited\":0}");
+    CHECK(st_status == 200 && strstr(b, "\"kick_lo_ms\":0,\"kick_hi_ms\":0,\"kick_ms\":0,\"kick_lo_lands\":false,\"kick_hi_lands\":false,"
+                                        "\"kick_lo_ramp\":true,\"kick_hi_ramp\":true"),
+          "/api/play PORTAL_SWELL: both RAMP_UP motors report a withheld kick: %.400s", b);
+    rumble_hard_stop(true);
+    cal_mixer_tick(2000.0f);
 
     /* damage feathering */
     b = st_req("/api/damage", NULL);
@@ -5148,9 +5799,12 @@ static void st_api(void) {
     CHECK(strstr(b, "{\"quarter_hearts\":4,\"hearts\":1,\"resolved_kind\":\"Light\",\"cue\":0,\"cue_name\":\"HIT_LIGHT\",\"gain\":0.7,"
                     "\"kind_gain\":0.7,\"reachable\":true"),
           "light row, 1 heart: HIT_LIGHT x 0.70");
-    CHECK(strstr(b, "{\"quarter_hearts\":4,\"hearts\":1,\"resolved_kind\":\"Light\",\"cue\":0,\"cue_name\":\"HIT_LIGHT\",\"gain\":0.7,"
-                    "\"kind_gain\":0.742857,\"reachable\":false"),
-          "element row, 1 heart: resolved as HIT_LIGHT, formula value 0.742857 not reachable");
+    CHECK(strstr(b, "{\"quarter_hearts\":4,\"hearts\":1,\"resolved_kind\":\"Element\",\"cue\":2,\"cue_name\":\"HIT_ELEMENT\","
+                    "\"gain\":0.742857,\"kind_gain\":0.742857,\"reachable\":true"),
+          "element row, 1 heart: stays HIT_ELEMENT x 0.742857 (the formula value is reachable)");
+    CHECK(strstr(b, "{\"quarter_hearts\":8,\"hearts\":2,\"resolved_kind\":\"Heavy\",\"cue\":1,\"cue_name\":\"HIT_HEAVY\",\"gain\":0.742857,"
+                    "\"kind_gain\":1,\"reachable\":false"),
+          "element row, 2 hearts: the Heavy-sized drop outranks the Element action");
     ST_OK("/api/damage?kind=light&quarter_hearts=4", NULL, "\"preview\":{\"quarter_hearts\":4");
     CHECK(strstr(st_body, "rumble_hooks_damage_gain(Light, 4) = 0.70") && strstr(st_body, "data_0070FB60+0x10)+0x598"),
           "damage preview carries the code / data trace");
@@ -5174,8 +5828,23 @@ static void st_api(void) {
     CHECK(g.sample.action == CAL_NEUTRAL_ACTION, "the damage action is released afterwards");
     ST_OK("/api/damage", "{\"kind\":\"heavy\",\"quarter_hearts\":16}", "\"fired\":[{\"cue\":1,\"cue_name\":\"HIT_HEAVY\",\"gain\":1,");
     st_calm(1300.0f);
-    ST_OK("/api/damage", "{\"kind\":\"element\",\"quarter_hearts\":4}", "\"fired\":[{\"cue\":0,\"cue_name\":\"HIT_LIGHT\",\"gain\":0.7,");
-    CHECK(strstr(st_body, "outranks the Element damage action"), "element + HP drop explains the resolution: %.200s", st_body);
+    s0 = st_stats();
+    ST_OK("/api/damage", "{\"kind\":\"element\",\"quarter_hearts\":4}",
+          "\"fired\":[{\"cue\":2,\"cue_name\":\"HIT_ELEMENT\",\"gain\":0.742857,\"outcome\":\"new\",\"played\":true}]");
+    CHECK(strstr(st_body, "keeps a Light-sized HP drop") && st_stats().hits_element == s0.hits_element + 1 &&
+              st_stats().hits_light == s0.hits_light,
+          "element + 1-heart drop in one frame: one Element hit, explained: %.300s", st_body);
+    st_calm(1300.0f);
+    s0 = st_stats();
+    ST_OK("/api/damage", "{\"kind\":\"element\",\"quarter_hearts\":4,\"hp_lag_ms\":100}",
+          "\"fired\":[{\"cue\":2,\"cue_name\":\"HIT_ELEMENT\",\"gain\":0.85,");
+    st_calm(200.0f);
+    CHECK(st_near(g.last_hook_gain, 0.55 + 0.45 * 3.0 / 7.0, 1e-6) && g.last_hook_cue == RUMBLE_CUE_HIT_ELEMENT &&
+              st_stats().hits_element == s0.hits_element + 1 && st_stats().hits_light == s0.hits_light,
+          "element, HP lag 100 ms: the late drop replays HIT_ELEMENT feathered, no Light hit (last hook %d x %f)",
+          g.last_hook_cue, (double)g.last_hook_gain);
+    st_calm(1300.0f);
+    ST_OK("/api/damage", "{\"kind\":\"element\",\"quarter_hearts\":8}", "\"fired\":[{\"cue\":1,\"cue_name\":\"HIT_HEAVY\",\"gain\":0.742857,");
     st_calm(1300.0f);
     ST_OK("/api/damage", "{\"kind\":\"element\",\"quarter_hearts\":0}", "\"fired\":[{\"cue\":2,\"cue_name\":\"HIT_ELEMENT\",\"gain\":0.85,");
     st_calm(1300.0f);
@@ -5309,8 +5978,122 @@ static void st_api(void) {
     ST_OK("/api/hook/hp", "{\"unknown\":true}", "\"hp\":-1,\"hp_max\":80,\"probe_player_hp\":-1");
     ST_OK("/api/hook/hp", "{\"hp\":80}", "\"probe_player_hp\":80,\"fired\":[]");
     static const char *const bad_hp[] = {"{}", "{\"hp\":81}", "{\"hp\":-1}", "{\"hp\":2.5}", "{\"delta\":2.5}", "{\"delta\":-1}",
-                                         "{\"delta\":\"x\"}", "{\"to_zero\":\"x\"}"};
+                                         "{\"delta\":\"x\"}", "{\"to_zero\":\"x\"}", "{\"max_hp\":11}", "{\"max_hp\":84}",
+                                         "{\"max_hp\":13}", "{\"max_hp\":\"x\"}", "{\"max_hp\":12.5}", "{\"max_hp\":12,\"hp\":13}",
+                                         "{\"max_hp\":16,\"delta\":17}"};
     for (int i = 0; i < (int)(sizeof bad_hp / sizeof *bad_hp); i++) ST_ERR("/api/hook/hp", bad_hp[i], 400);
+    CHECK(g.hp_max == CAL_HP_INIT && g.sample.hp == 80 && albw_rumble_player_max_hp() == 80,
+          "rejected HP requests leave the HP and the max HP alone (%d / %d)", g.sample.hp, g.hp_max);
+
+    /* max HP and the opt-in Low-HP heartbeat */
+    CHECK(rumble_hooks_get_low_hp() == 0, "the Low-HP heartbeat is off unless asked for");
+    b = st_req("/api/hook/low_hp", NULL);
+    CHECK(st_status == 200 && strstr(b, "{\"enabled\":false,\"state\":\"off\"") && strstr(b, "\"max_hp\":80,\"threshold\":12") &&
+              strstr(b, "\"interval_ms\":1300,\"post_hit_ms\":1500,\"max_hp_min\":12,\"max_hp_max\":80,\"unknown_max_threshold\":4") &&
+              st_count(b, "\"hearts\":") == 18 && strstr(b, "{\"max_hp\":12,\"hearts\":3,\"threshold\":4}") &&
+              strstr(b, "{\"max_hp\":16,\"hearts\":4,\"threshold\":6}") && strstr(b, "{\"max_hp\":24,\"hearts\":6,\"threshold\":8}") &&
+              strstr(b, "{\"max_hp\":32,\"hearts\":8,\"threshold\":10}") && strstr(b, "{\"max_hp\":40,\"hearts\":10,\"threshold\":12}") &&
+              strstr(b, "\"probe_player_max_hp\":80"),
+          "GET /api/hook/low_hp: switch, live threshold and the table for 3..20 hearts: %.300s", b);
+    CHECK(strstr(b, "0x58..0x60") && strstr(b, "0x7C") && strstr(b, "0x91..0x97") && strstr(b, "0x0B..0x29") &&
+              strstr(b, "\"sustain_applies\":true") && st_count(b, "\"curve_lo_pct\":") == 5,
+          "Low-HP report lists the muting rows, the AMBIENT-bus chain and its four strength tiers");
+    b = st_req("/api/hook/hp", "{\"max_hp\":12}");
+    CHECK(st_status == 200 && strstr(b, "\"hp\":12,\"hp_max\":12,\"probe_player_hp\":12,\"fired\":[]") &&
+              strstr(b, "\"probe_player_max_hp\":12") && strstr(b, "\"max_hp\":12,\"threshold\":4") && g.observed.max_hp == 12,
+          "max_hp 12: the HP is clamped through a re-baseline, nothing fires, the probe reads 12: %.300s", b);
+    ST_OK("/api/hook/low_hp", "{\"enabled\":true}", "{\"enabled\":true,\"state\":\"not_low\"");
+    CHECK(rumble_hooks_get_low_hp() == 1, "POST /api/hook/low_hp drives rumble_hooks_set_low_hp");
+    s0 = st_stats();
+    b = st_req("/api/hook/hp", "{\"hp\":4}");
+    CHECK(st_status == 200 && strstr(b, "\"fired\":[{\"cue\":1,\"cue_name\":\"HIT_HEAVY\"") &&
+              strstr(b, "\"low_hp\":{\"enabled\":true,\"state\":\"muted\"") && strstr(b, "\"is_low\":true,\"wait_ms_est\":1500"),
+          "dropping to 1 heart is a hit first: the heartbeat waits RMH_LOW_HP_POST_HIT_MS: %.400s", b);
+    st_calm(RMH_LOW_HP_POST_HIT_MS - 100.0f);
+    CHECK(st_stats().low_hp_pulses == s0.low_hp_pulses, "no pulse inside the post-hit quiet window");
+    st_calm(200.0f);
+    CHECK(st_stats().low_hp_pulses == s0.low_hp_pulses + 1 && g.last_hook_cue == RUMBLE_CUE_LOW_HP && g.last_hook_gain == 1.0f,
+          "the first pulse fires when the quiet window ends (LOW_HP x 1.00)");
+    ST_OK("/api/hook/low_hp", NULL, "{\"enabled\":true,\"state\":\"beating\"");
+    ST_OK("/api/state", NULL, "\"low_hp_pulses\":");
+    CHECK(strstr(st_body, "\"low_hp\":{\"enabled\":true,\"state\":\"beating\"") && strstr(st_body, "\"probe_player_max_hp\":12"),
+          "/api/state carries the heartbeat status and the max-HP probe");
+    /* the fields index.html's Low-HP panel reads from /api/state */
+    CHECK(strstr(st_body, "\"RMH_LOW_HP_INTERVAL_MS\":1300") && strstr(st_body, "\"RMH_LOW_HP_POST_HIT_MS\":1500") &&
+              strstr(st_body, "\"RMH_MAX_HP_OFS\":") && strstr(st_body, "\"status\":\"beating: HP 4 <= threshold 4") &&
+              strstr(st_body, "\"hp\":4,\"max_hp\":12,\"threshold\":4,\"is_low\":true") && strstr(st_body, "\"pulses\":") &&
+              strstr(st_body, "\"max_hp\":12,\"quake\":"),
+          "/api/state: Low-HP constants, status text, threshold and the observed max HP: %.200s",
+          strstr(st_body, "\"low_hp\":{") ? strstr(st_body, "\"low_hp\":{") : st_body);
+    ST_OK("/api/hook/hp", "{\"max_hp\":80,\"hp\":13}", "\"hp\":13,\"hp_max\":80,\"probe_player_hp\":13,\"fired\":[]");
+    CHECK(strstr(st_body, "\"state\":\"not_low\"") && strstr(st_body, "\"threshold\":12"), "HP 13 of 80 is above the threshold of 12");
+    ST_OK("/api/hook/hp", "{\"max_hp\":12,\"hp\":6}", "\"hp\":6,\"hp_max\":12");
+    st_calm(RMH_LOW_HP_POST_HIT_MS + RMH_LOW_HP_INTERVAL_MS);
+    s0 = st_stats();
+    ST_OK("/api/hook/hp", "{\"max_hp\":80,\"hp\":16}", "\"hp\":16,\"hp_max\":80,\"probe_player_hp\":16,\"fired\":[]");
+    CHECK(st_stats().low_hp_pulses == s0.low_hp_pulses,
+          "combined max_hp + hp update does not fire a spurious intermediate LOW_HP pulse");
+    ST_OK("/api/hook/hp", "{\"refill\":true}", "\"hp\":80,\"hp_max\":80");
+    st_calm(RMH_LOW_HP_POST_HIT_MS + 200.0f);
+    ST_OK("/api/strength", "{\"sustain_percent\":0}", "\"sustain_percent\":0");
+    s0 = st_stats();
+    b = st_req("/api/moment", "{\"id\":\"low_hp\"}");
+    CHECK(st_status == 200 && strstr(b, "\"fired\":[{\"cue\":19,\"cue_name\":\"LOW_HP\",\"gain\":1,\"outcome\":\"new\",\"played\":true}]") &&
+              strstr(b, "\"sustain\":0,\"sustain_applies\":true,\"mix_lo\":0,\"mix_hi\":0,\"curve_lo\":0,\"curve_hi\":0") &&
+              st_stats().low_hp_pulses == s0.low_hp_pulses + 1 && st_hits(&s0) == st_hits((RumbleHooksStats[]){st_stats()}),
+          "Low-HP moment at Sustain 0: the pulse is counted and plays silently, no hit: %.400s", b);
+    {
+        float plo = 0.0f;
+        uint16_t slo = 0;
+        for (int k = 0; k < 300; k++) {
+            cal_step(2.0f);
+            RumbleDebug d;
+            rumble_debug(&d);
+            if (d.mix_lo > plo) plo = d.mix_lo;
+            if (d.sent_lo > slo) slo = d.sent_lo;
+        }
+        CHECK(plo == 0.0f && slo == 0, "rumble_sustain = 0: the heartbeat never reaches the motor (mix %f, report %u)",
+              (double)plo, slo);
+    }
+    ST_OK("/api/strength", "{\"sustain\":0.6}", "\"sustain\":0.6");
+    ST_OK("/api/hook/low_hp", "{\"enabled\":false}", "{\"enabled\":false,\"state\":\"off\"");
+    CHECK(rumble_hooks_get_low_hp() == 0, "heartbeat switched off again");
+    ST_OK("/api/hook/hp", "{\"refill\":true}", "\"hp\":80,\"hp_max\":80");
+    st_calm(RMH_LOW_HP_INTERVAL_MS + 100.0f);
+    s0 = st_stats();
+    b = st_req("/api/moment", "{\"id\":\"low_hp\"}");
+    CHECK(st_status == 200 && strstr(b, "\"fired\":[]") && strstr(b, "Low-HP heartbeat off") &&
+              st_stats().low_hp_pulses == s0.low_hp_pulses,
+          "Low-HP moment with the heartbeat off: nothing fires and the response says why: %.300s", b);
+    st_calm(RMH_LOW_HP_INTERVAL_MS * 2.0f);
+    CHECK(st_stats().low_hp_pulses == s0.low_hp_pulses, "off: Link stays at 1 heart and the motor stays quiet");
+    static const char *const bad_low[] = {"{}", "{\"enabled\":\"x\"}", "{\"enabled\":[]}", "{\"on\":true}"};
+    for (int i = 0; i < (int)(sizeof bad_low / sizeof *bad_low); i++) ST_ERR("/api/hook/low_hp", bad_low[i], 400);
+    CHECK(rumble_hooks_get_low_hp() == 0, "rejected Low-HP requests change nothing");
+    ST_OK("/api/hook/hp", "{\"max_hp\":12,\"refill\":true}", "\"hp\":12,\"hp_max\":12");
+    st_calm(1300.0f);
+    s0 = st_stats();
+    b = st_req("/api/moment", "{\"id\":\"dmg_heavy_four\"}");
+    CHECK(st_status == 200 && strstr(b, "\"cue_name\":\"HIT_HEAVY\"") && !strstr(b, "\"DEATH\"") &&
+              st_stats().deaths == s0.deaths,
+          "dmg_heavy_four at max_hp 12 raises max_hp instead of firing DEATH: %.200s", b);
+    st_calm(1300.0f);
+    ST_OK("/api/hook/hp", "{\"max_hp\":12,\"refill\":true}", "\"hp\":12,\"hp_max\":12");
+    st_calm(1300.0f);
+    s0 = st_stats();
+    ST_OK("/api/damage", "{\"kind\":\"heavy\",\"quarter_hearts\":16}", "\"cue_name\":\"HIT_HEAVY\",\"gain\":1");
+    CHECK(st_stats().deaths == s0.deaths, "damage feathering 16 qh at max_hp 12 avoids HTTP 400 and DEATH");
+    st_calm(1300.0f);
+    ST_OK("/api/hook/hp", "{\"max_hp\":20,\"refill\":true}", "\"hp\":20,\"hp_max\":20");
+    st_calm(1300.0f);
+    s0 = st_stats();
+    ST_OK("/api/damage", "{\"kind\":\"light\",\"staircase\":true}", "\"staircase\":true");
+    st_calm(100.0f + 7.0f * CAL_STAIR_GAP_MS + 500.0f);
+    CHECK(st_stats().deaths == s0.deaths && st_stats().hits_light == s0.hits_light + 4 &&
+              st_stats().hits_heavy == s0.hits_heavy + 3,
+          "staircase at max_hp 20 completes all 7 hits without KO (deaths %u)",
+          (unsigned)(st_stats().deaths - s0.deaths));
+    ST_OK("/api/hook/hp", "{\"max_hp\":80,\"refill\":true}", "\"hp\":80,\"hp_max\":80,\"probe_player_hp\":80");
     st_neutral();
     st_calm(1300.0f);
     ST_OK("/api/hook/quake", "{\"mode\":\"preset\",\"preset\":7}", "\"fired\":[{\"cue\":5,\"cue_name\":\"QUAKE_IMPULSE\",\"gain\":1,");
@@ -5334,30 +6117,41 @@ static void st_api(void) {
     /* presets and the trigger catalog */
     b = st_req("/api/presets", NULL);
     CHECK(st_status == 200 && st_count(b, "\"stock\":{") == RUMBLE_CUE_COUNT && st_count(b, "\"stock_tiers\":[") == RUMBLE_CUE_COUNT &&
-              strstr(b, "\"count\":19") && strstr(b, "\"name\":\"SHOT_KICK\""),
+              strstr(b, "\"count\":20") && strstr(b, "\"name\":\"SHOT_KICK\"") && strstr(b, "\"name\":\"LOW_HP\""),
           "GET /api/presets: %d cues", st_count(b, "\"stock\":{"));
     b = st_req("/api/triggers", NULL);
-    CHECK(st_status == 200 && st_count(b, "\"group\":\"Action Event\"") == CAL_ACTION_EVENT_N && strstr(b, "\"count\":60") &&
+    CHECK(st_status == 200 && st_count(b, "\"group\":\"Action Event\"") == CAL_ACTION_EVENT_N && strstr(b, "\"count\":65") &&
               st_count(b, "\"site\":") == CAL_QUAKE_PRESETS && st_count(b, "\"expect_allow\":") == CAL_SFX_N,
-          "GET /api/triggers: 60 actions (%d events), quake presets, SFX samples", st_count(b, "\"group\":\"Action Event\""));
+          "GET /api/triggers: 65 actions (%d events), quake presets, SFX samples", st_count(b, "\"group\":\"Action Event\""));
     CHECK(!strstr(b, "weak stub") && !strstr(b, "inactive in the game") && !strstr(b, "not identified") && strstr(b, "live in ALBW"),
           "the trigger catalog describes the HP / quake probes as live");
+    CHECK(strstr(b, "State_FireShot") && strstr(b, "State_HookShotHooked") && strstr(b, "State_SandRodShot") &&
+              strstr(b, "State_IceRodShot") && strstr(b, "State_BowLightShot"),
+          "the trigger catalog lists the five P2 action rows");
+    CHECK(strstr(b, "\"low_hp\":{\"enabled\":false,\"state\":\"off\"") && strstr(b, "\"table\":[{\"max_hp\":12,\"hearts\":3,\"threshold\":4}") &&
+              strstr(b, "{\"max_hp\":80,\"hearts\":20,\"threshold\":12}") && strstr(b, "\"mutes\":[") && strstr(b, "0x599"),
+          "the trigger catalog carries the Low-HP heartbeat: switch, threshold table, mutes, max-HP probe");
     rev = g.tuning_rev;
     ST_OK("/api/presets/update", "{\"cue\":18,\"preset\":{\"low\":0.5}}", "\"modified\":true");
     CHECK(g.edited[RUMBLE_CUE_SHOT_KICK].low == 0.5f && g.tuning_rev == rev + 1 && strstr(st_body, "\"tiers\":["),
           "cue 18 is editable and returns its strength tiers");
     ST_OK("/api/presets/update", "{\"cue\":\"SHOT_KICK\",\"preset\":{\"cat\":\"SHOT_KICK\"}}", "\"cat_name\":\"SHOT_KICK\"");
-    ST_ERR("/api/presets/update", "{\"cue\":19,\"preset\":{\"low\":0.5}}", 400);
-    CHECK(strstr(st_body, "0..18"), "preset update range message: %s", st_body);
+    ST_OK("/api/presets/update", "{\"cue\":19,\"preset\":{\"low\":0.3}}", "\"modified\":true");
+    CHECK(g.edited[RUMBLE_CUE_LOW_HP].low == 0.3f && strstr(st_body, "\"tiers\":["), "cue 19 (LOW_HP) is editable");
+    ST_OK("/api/presets/update", "{\"cue\":\"LOW_HP\",\"preset\":{\"cat\":\"LOW_HP\"}}", "\"cat_name\":\"LOW_HP\"");
+    ST_ERR("/api/presets/update", "{\"cue\":20,\"preset\":{\"low\":0.5}}", 400);
+    CHECK(strstr(st_body, "0..19"), "preset update range message: %s", st_body);
     ST_OK("/api/presets/update",
-          "{\"batch\":[{\"cue\":\"HIT_LIGHT\",\"preset\":{\"low\":0.4}},{\"cue\":\"SHOT_KICK\",\"preset\":{\"high\":0.6}}]}", "\"ok\":true");
-    CHECK(g.edited[RUMBLE_CUE_HIT_LIGHT].low == 0.4f && g.edited[RUMBLE_CUE_SHOT_KICK].high == 0.6f, "batch import reaches cue 18");
-    ST_ERR("/api/presets/update", "{\"batch\":[{\"cue\":18,\"preset\":{}},{\"cue\":18,\"preset\":{}}]}", 400);
+          "{\"batch\":[{\"cue\":\"HIT_LIGHT\",\"preset\":{\"low\":0.4}},{\"cue\":\"LOW_HP\",\"preset\":{\"low\":0.2}}]}", "\"ok\":true");
+    CHECK(g.edited[RUMBLE_CUE_HIT_LIGHT].low == 0.4f && g.edited[RUMBLE_CUE_LOW_HP].low == 0.2f, "batch import reaches cue 19");
+    ST_ERR("/api/presets/update", "{\"batch\":[{\"cue\":19,\"preset\":{}},{\"cue\":19,\"preset\":{}}]}", 400);
+    ST_ERR("/api/presets/update", "{\"batch\":[{\"cue\":20,\"preset\":{}}]}", 400);
     ST_OK("/api/presets/reset", "{\"cue\":\"all\"}", "\"ok\":true");
     CHECK(cal_presets_equal(&g.edited[RUMBLE_CUE_SHOT_KICK], rumble_preset(RUMBLE_CUE_SHOT_KICK)) &&
-              cal_presets_equal(&g.edited[RUMBLE_CUE_HIT_LIGHT], rumble_preset(RUMBLE_CUE_HIT_LIGHT)),
+              cal_presets_equal(&g.edited[RUMBLE_CUE_HIT_LIGHT], rumble_preset(RUMBLE_CUE_HIT_LIGHT)) &&
+              cal_presets_equal(&g.edited[RUMBLE_CUE_LOW_HP], rumble_preset(RUMBLE_CUE_LOW_HP)),
           "reset all restores stock");
-    ST_ERR("/api/presets/reset", "{\"cue\":19}", 400);
+    ST_ERR("/api/presets/reset", "{\"cue\":20}", 400);
     ST_ERR("/api/nope", "{}", 404);
     ST_ERR("/api/nope", NULL, 404);
     ST_ERR("/api/moment", NULL, 404);                       /* POST-only route: api_get does not answer it */
@@ -5367,6 +6161,349 @@ static void st_api(void) {
           "hook reset returns the tool to the no-game state");
     free(st_body);
     st_body = NULL;
+}
+
+/* ---- Wave 4, bug #1: an Element damage action and the HP drop of the same hit, with direct samples */
+static void st_wave4_hits(void) {
+    const double el4 = 0.55 + 0.45 * 3.0 / 7.0, hv8 = 0.55 + 0.45 * 6.0 / 14.0;
+    RumbleHooksSample s = {1, 0, 80, -1.0f, 80};
+    RumbleHooksStats a, b;
+    rumble_hard_stop(true);
+    cal_mixer_tick(2000.0f);
+    rumble_hooks_reset();
+    st_run(&s, RMH_GRACE_MS + 100.0f, 16);
+#define ST_REST()                 \
+    do {                          \
+        s.action = 0;             \
+        s.hp = 80;                \
+        st_run(&s, 1300.0f, 16);  \
+        a = st_stats();           \
+        g.cap_n = 0;              \
+    } while (0)
+#define ST_CAP1(c, gn) (g.cap_n == 1 && g.cap[0].cue == (c) && st_near(g.cap[0].gain, (gn), 1e-6) && g.cap[0].outcome != CAL_OUT_REJECT)
+
+    ST_REST();
+    s.action = 0x15;
+    s.hp = 76;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_ELEMENT, el4) && b.hits_element == a.hits_element + 1 && b.hits_light == a.hits_light &&
+              b.hits_heavy == a.hits_heavy,
+          "Element action + 1-heart drop in one frame: one HIT_ELEMENT x 0.742857, no Light hit (%d cue(s), %s x %f)", g.cap_n,
+          g.cap_n ? CUE_NAMES[g.cap[0].cue] : "-", g.cap_n ? (double)g.cap[0].gain : 0.0);
+
+    ST_REST();
+    s.action = 0x1F;
+    s.hp = 79;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_ELEMENT, 0.55) && b.hits_element == a.hits_element + 1 && b.hits_light == a.hits_light,
+          "fire action + 1/4-heart drop in one frame: HIT_ELEMENT x 0.55");
+
+    ST_REST();
+    s.action = 0x15;
+    s.hp = 72;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_HEAVY, hv8) && b.hits_heavy == a.hits_heavy + 1 && b.hits_element == a.hits_element,
+          "Element action + 2-heart drop in one frame: the Heavy hit outranks it (HIT_HEAVY x 0.742857)");
+
+    ST_REST();
+    s.action = 0x15;
+    st_step(&s, 16);
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_ELEMENT, 0.85), "Element action, HP not dropped yet: HIT_ELEMENT at the fallback gain 0.85");
+    st_run(&s, 96.0f, 16);
+    g.cap_n = 0;
+    s.hp = 76;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_ELEMENT, el4) && b.hits_element == a.hits_element + 1 && b.hits_light == a.hits_light,
+          "the 1-heart drop 100 ms later is the same Element hit: HIT_ELEMENT replayed x 0.742857, one hit counted "
+          "(%d cue(s), %s, element +%u, light +%u)",
+          g.cap_n, g.cap_n ? CUE_NAMES[g.cap[0].cue] : "-", b.hits_element - a.hits_element, b.hits_light - a.hits_light);
+
+    ST_REST();
+    s.action = 0x15;
+    st_step(&s, 16);
+    st_run(&s, 96.0f, 16);
+    g.cap_n = 0;
+    s.hp = 72;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_HEAVY, hv8) && b.hits_element == a.hits_element + 1 && b.hits_heavy == a.hits_heavy + 1,
+          "a lagged 2-heart drop after an Element action: the Heavy hit still upgrades it");
+
+    ST_REST();
+    s.action = 0x15;
+    st_step(&s, 16);
+    st_run(&s, RMH_MERGE_MS + 48.0f, 16);
+    g.cap_n = 0;
+    s.hp = 76;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_LIGHT, 0.70) && b.hits_element == a.hits_element + 1 && b.hits_light == a.hits_light + 1,
+          "a 1-heart drop after RMH_MERGE_MS is a separate Light hit");
+
+    ST_REST();
+    s.action = 0x0B;
+    st_step(&s, 16);
+    st_run(&s, 96.0f, 16);
+    g.cap_n = 0;
+    s.hp = 76;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_LIGHT, 0.70) && b.hits_light == a.hits_light + 1 && b.hits_element == a.hits_element,
+          "a lagged drop after a Light action still replays HIT_LIGHT (the Element rule does not leak)");
+
+    ST_REST();
+    s.action = 0x0B;
+    st_step(&s, 16);
+    st_run(&s, RMH_MERGE_MS + 48.0f, 16);
+    g.cap_n = 0;
+    s.action = 0x15;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_HIT_ELEMENT, 0.85) && b.hits_element == a.hits_element + 1,
+          "an Element action entered from a Light damage action is an Element hit");
+    st_run(&s, RMH_MERGE_MS + 48.0f, 16);
+    g.cap_n = 0;
+    s.action = 0x1F;
+    st_step(&s, 16);
+    CHECK(g.cap_n == 0 && st_stats().hits_element == b.hits_element, "Element -> Element (shock -> fire) is the same hit: silent");
+
+    ST_REST();
+    s.action = 0x15;
+    s.hp = 0;
+    st_step(&s, 16);
+    b = st_stats();
+    CHECK(ST_CAP1(RUMBLE_CUE_DEATH, 1.0) && b.deaths == a.deaths + 1 && st_hits(&b) == st_hits(&a),
+          "an Element action whose drop reaches HP 0 is a KO, not a hit");
+    ST_REST();
+#undef ST_REST
+#undef ST_CAP1
+}
+
+/* ---- the opt-in Low-HP heartbeat (Wave 4, P3) */
+static void st_low_hp(void) {
+    static const struct {
+        int max, t;
+    } TH[] = {{12, 4}, {16, 6}, {20, 6}, {24, 8}, {28, 8}, {32, 10}, {36, 10}, {40, 12},
+              {44, 12}, {60, 12}, {80, 12}, {-1, 4}, {0, 4}};
+    for (int i = 0; i < (int)(sizeof TH / sizeof *TH); i++) {
+        int m = TH[i].max, t = TH[i].t, ok = 1;
+        for (int hp = -1; hp <= 80; hp++)
+            if (rumble_hooks_is_low_hp(hp, m) != (hp >= 1 && hp <= t)) ok = 0;
+        CHECK(ok && cal_low_hp_threshold(m) == t, "low-HP threshold for max HP %d: %d quarter hearts (tool reads %d)", m, t,
+              cal_low_hp_threshold(m));
+    }
+    const RumblePreset *lh = rumble_preset(RUMBLE_CUE_LOW_HP);
+    float master0 = rumble_get_master(), sustain0 = rumble_get_sustain();
+    RumbleHooksSample s = {1, 0, -1, -1.0f, 80};
+    uint32_t p0;
+#define ST_FRESH()                              \
+    do {                                        \
+        rumble_hard_stop(true);                 \
+        cal_mixer_tick(2000.0f);                \
+        rumble_hooks_reset();                   \
+        st_run(&s, RMH_GRACE_MS + 20.0f, 10);   \
+        p0 = st_stats().low_hp_pulses;          \
+        g.cap_n = 0;                            \
+    } while (0)
+#define ST_P() ((int)(st_stats().low_hp_pulses - p0))
+
+    /* off by default: Link at 1 heart, nothing */
+    CHECK(rumble_hooks_get_low_hp() == 0, "heartbeat off at the start of the section");
+    ST_FRESH();
+    s.hp = 4;
+    st_run(&s, 3000.0f, 10);
+    CHECK(ST_P() == 0 && g.cap_n == 0, "heartbeat off: 3 s at 1 heart fire nothing (%d pulse(s), %d cue(s))", ST_P(), g.cap_n);
+
+    /* on: the switch reads back and survives rumble_hooks_reset() */
+    rumble_hooks_set_low_hp(1);
+    CHECK(rumble_hooks_get_low_hp() == 1, "rumble_hooks_set_low_hp(1) reads back");
+    rumble_hooks_set_low_hp(7);
+    CHECK(rumble_hooks_get_low_hp() == 1, "any non-zero value turns it on (reads back 1)");
+    rumble_hooks_reset();
+    CHECK(rumble_hooks_get_low_hp() == 1, "the switch survives rumble_hooks_reset()");
+
+    /* first pulse on the first armed low frame, then every RMH_LOW_HP_INTERVAL_MS */
+    s = (RumbleHooksSample){1, 0, -1, -1.0f, 80};
+    ST_FRESH();
+    CHECK(ST_P() == 0, "HP unknown: silent");
+    s.hp = 4;                                    /* the HP source appearing is not a drop */
+    RumbleHooksStats h0 = st_stats();
+    st_step(&s, 10);
+    CHECK(ST_P() == 1 && g.cap_n == 1 && g.cap[0].cue == RUMBLE_CUE_LOW_HP && g.cap[0].gain == 1.0f &&
+              g.cap[0].outcome == CAL_OUT_NEW && st_hits(&h0) == st_hits((RumbleHooksStats[]){st_stats()}),
+          "first low frame: LOW_HP x 1.00, counted, not a hit (%d pulse(s), %d cue(s))", ST_P(), g.cap_n);
+    {
+        RumbleDebug d;
+        rumble_debug(&d);
+        CHECK(st_near(d.mix_lo, (double)lh->low * (double)rumble_get_sustain() * (double)rumble_get_master(), 1e-5) &&
+                  d.mix_hi == 0.0f && d.kick_lo_ms == 0.0f && d.kick_hi_ms == 0.0f,
+              "the pulse is low-motor only, x Sustain x master, never kick-started (mix %f / %f, kick %.0f / %.0f)",
+              (double)d.mix_lo, (double)d.mix_hi, (double)d.kick_lo_ms, (double)d.kick_hi_ms);
+    }
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS - 30.0f, 10);
+    CHECK(ST_P() == 1, "no second pulse before RMH_LOW_HP_INTERVAL_MS");
+    st_run(&s, 60.0f, 10);
+    CHECK(ST_P() == 2, "second pulse after RMH_LOW_HP_INTERVAL_MS (%d)", ST_P());
+    st_run(&s, 3.0f * RMH_LOW_HP_INTERVAL_MS + 200.0f, 10);
+    CHECK(ST_P() == 5, "it keeps beating: 5 pulses in 4 intervals and a bit (%d)", ST_P());
+
+    /* a hit mutes it for RMH_LOW_HP_POST_HIT_MS */
+    p0 = st_stats().low_hp_pulses;
+    h0 = st_stats();
+    s.hp = 3;
+    st_step(&s, 10);
+    CHECK(st_stats().hits_light == h0.hits_light + 1, "a 1/4-heart drop while low is still a Light hit");
+    st_run(&s, RMH_LOW_HP_POST_HIT_MS - 40.0f, 10);
+    CHECK(ST_P() == 0, "no pulse for RMH_LOW_HP_POST_HIT_MS after a hit (%d)", ST_P());
+    st_run(&s, 80.0f, 10);
+    CHECK(ST_P() == 1, "the heartbeat resumes after the post-hit quiet window (%d)", ST_P());
+
+    /* the threshold follows the max HP */
+    s.hp = 5;
+    s.max_hp = 12;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 100.0f, 10);
+    p0 = st_stats().low_hp_pulses;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 100.0f, 10);
+    CHECK(ST_P() == 0, "HP 5 of max 12 (threshold 4): silent");
+    s.max_hp = 80;
+    st_run(&s, 30.0f, 10);
+    CHECK(ST_P() == 1, "HP 5 of max 80 (threshold 12): beats (%d)", ST_P());
+    s.hp = 13;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 100.0f, 10);
+    CHECK(ST_P() == 1, "HP 13 of max 80: above the threshold, silent");
+    s.max_hp = -1;
+    s.hp = 4;                                    /* 13 -> 4 is a Heavy hit: wait out its quiet window */
+    st_run(&s, RMH_LOW_HP_POST_HIT_MS + 100.0f, 10);
+    CHECK(ST_P() == 2, "max HP unknown: the smallest threshold (4) still applies (%d)", ST_P());
+
+    /* KO mutes it; HP rising from 0 (the HP-only unlatch) brings it back */
+    s.max_hp = 80;
+    s.hp = 0;
+    st_step(&s, 10);
+    p0 = st_stats().low_hp_pulses;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 300.0f, 10);
+    CHECK(ST_P() == 0, "KO'd at HP 0: silent");
+    s.hp = 4;
+    st_run(&s, 30.0f, 10);
+    CHECK(ST_P() == 1, "HP back above 0 at 1 heart: the heartbeat returns without an action change (%d)", ST_P());
+    s.action = 0x98;                             /* death action with HP left, then Resurge: latched */
+    st_step(&s, 10);
+    p0 = st_stats().low_hp_pulses;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 300.0f, 10);
+    s.action = 0x9A;
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 300.0f, 10);
+    CHECK(ST_P() == 0, "death action and Resurge: silent while the KO latch holds (%d)", ST_P());
+    s.action = 0;
+    st_run(&s, 30.0f, 10);
+    CHECK(ST_P() == 1, "back in a normal action: beats again (%d)", ST_P());
+
+    /* a refused pulse is not counted and is retried: ALBW Rumble Strength Off */
+    st_run(&s, RMH_LOW_HP_INTERVAL_MS + 100.0f, 10);
+    rumble_set_master(0.0f);
+    p0 = st_stats().low_hp_pulses;
+    uint64_t ev0 = g.event_seq;
+    st_run(&s, 2.0f * RMH_LOW_HP_INTERVAL_MS, 10);
+    CHECK(ST_P() == 0, "strength Off: rumble_play() refuses the pulse, so none is counted (%d)", ST_P());
+    CHECK(g.event_seq - ev0 <= 4, "a pulse refused on every frame is logged about once a second, not per frame (%u lines)",
+          (unsigned)(g.event_seq - ev0));
+    rumble_set_master(master0);
+    st_run(&s, 30.0f, 10);
+    CHECK(ST_P() == 1, "strength back on: the pulse fires at once (%d)", ST_P());
+
+    /* AMBIENT bus: ducked to RMB_DUCK_LEVEL while a NORMAL-tier transient plays */
+    {
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+        RumblePreset tr = {.low = 0.0f, .high = 0.5f, .dur_lo_ms = 0, .dur_hi_ms = 100, .bus = RUMBLE_BUS_TRANSIENT,
+                           .tier = RUMBLE_TIER_NORMAL};
+        uint32_t hl = rumble_play(lh, 1.0f), ht = rumble_play(&tr, 1.0f);
+        cal_mixer_tick(1.0f);
+        RumbleDebug d;
+        rumble_debug(&d);
+        CHECK(hl && ht && d.duck == RMB_DUCK_LEVEL &&
+                  st_near(d.mix_lo, (double)lh->low * RMB_DUCK_LEVEL * (double)rumble_get_sustain() * (double)rumble_get_master(), 1e-5),
+              "LOW_HP under a NORMAL-tier transient: ducked to RMB_DUCK_LEVEL (mix %f, duck %f)", (double)d.mix_lo,
+              (double)d.duck);
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+    }
+
+    /* every action row, through the image: the heartbeat beats unless the row is a death, damage or
+     * CAL_LOW_HP_MUTES row (the tool's copy of rumble_hooks.c's static rmh_action_mutes_low_hp()), and
+     * cal_low_hp_gate() (the UI's status line) agrees with the observer */
+    int rows_beat = 0, rows_mute = 0;
+    for (int act = 0; act < RMH_ACTION_COUNT; act++) {
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+        cal_sim_reset();
+        g.sample.action = act;
+        g.sample.hp = CAL_LOW_HP_QH;
+        p0 = st_stats().low_hp_pulses;
+        cal_sim_arm();
+        cal_step(10.0f);
+        cal_step(10.0f);
+        int death = rumble_hooks_action_is_death(act), dmg = cal_action_in_damage(act);
+        int want = !death && !dmg && !cal_action_mutes_low_hp(act);
+        CalLowHp gt = cal_low_hp_gate(g.sample.valid, g.sample.hp, g.hp_max, g.sample.action, g.ko_est, 0.0);
+        CHECK(ST_P() == want, "action row 0x%02X at 1 heart: %d pulse(s), want %d (death %d, damage %d, mute row %d)",
+              (unsigned)act, ST_P(), want, death, dmg, cal_action_mutes_low_hp(act) != NULL);
+        CHECK(gt.state == (want ? CAL_LHP_WAIT : CAL_LHP_MUTED) && gt.why[0] && gt.threshold == 12,
+              "action row 0x%02X: the status line says '%s'", (unsigned)act, gt.why);
+        if (want) rows_beat++;
+        else rows_mute++;
+    }
+    CHECK(rows_mute >= 0x29 - 0x0B + 1 + 1 + 9 + 1 + 7 + 3 && rows_beat + rows_mute == RMH_ACTION_COUNT && rows_beat > 100,
+          "%d of %d action rows mute the heartbeat", rows_mute, RMH_ACTION_COUNT);
+
+    /* through the image and the simulator loop: level = preset x Sustain x master, matching cal_chain() */
+    static const struct {
+        float master, sustain;
+    } CFG[] = {{1.0f, -1.0f}, {0.4f, -1.0f}, {0.7f, 0.3f}, {1.0f, 0.0f}};     /* sustain < 0 = the default */
+    st_sim_fresh();
+    cal_fire_low_hp();
+    CHECK(g.cap_n == 1 && g.cap[0].cue == RUMBLE_CUE_LOW_HP && g.observed.hp == CAL_LOW_HP_QH && g.observed.max_hp == g.hp_max,
+          "Low-HP stimulus through the image: Link at 1 heart, LOW_HP fired (%d cue(s))", g.cap_n);
+    for (int i = 0; i < (int)(sizeof CFG / sizeof *CFG); i++) {
+        rumble_set_master(CFG[i].master);
+        rumble_set_sustain(CFG[i].sustain < 0.0f ? sustain0 : CFG[i].sustain);
+        rumble_hard_stop(true);
+        cal_mixer_tick(2000.0f);
+        CalChain ch = cal_chain(lh, 1.0f, rumble_get_master());
+        p0 = st_stats().low_hp_pulses;
+        float plo = 0.0f, phi = 0.0f;
+        uint16_t slo = 0, shi = 0;
+        for (int k = 0; k < 750; k++) {
+            cal_step(2.0f);
+            RumbleDebug d;
+            rumble_debug(&d);
+            if (d.mix_lo > plo) plo = d.mix_lo;
+            if (d.mix_hi > phi) phi = d.mix_hi;
+            if (d.sent_lo > slo) slo = d.sent_lo;
+            if (d.sent_hi > shi) shi = d.sent_hi;
+        }
+        CHECK(ST_P() >= 1 && st_near(plo, ch.mix_lo, 1e-5) && phi == 0.0f && abs((int)slo - (int)ch.curve_lo) <= 2 && shi == 0 &&
+                  st_near(ch.mix_lo, (double)lh->low * (double)rumble_get_sustain() * (double)rumble_get_master(), 1e-6),
+              "heartbeat at master %.2f, Sustain %.2f: %d pulse(s), mix peak %f (chain %f), report %u (chain %u)",
+              (double)rumble_get_master(), (double)rumble_get_sustain(), ST_P(), (double)plo, (double)ch.mix_lo, slo,
+              ch.curve_lo);
+        if (rumble_get_sustain() == 0.0f)
+            CHECK(ST_P() >= 1 && plo == 0.0f && slo == 0, "rumble_sustain = 0: pulses are counted (%d) but silent", ST_P());
+    }
+    rumble_set_master(master0);
+    rumble_set_sustain(sustain0);
+    rumble_hooks_set_low_hp(0);
+    CHECK(rumble_hooks_get_low_hp() == 0, "heartbeat off again");
+    p0 = st_stats().low_hp_pulses;
+    st_calm(RMH_LOW_HP_INTERVAL_MS * 2.0f);
+    CHECK(ST_P() == 0, "switched off while Link is still at 1 heart: it stops");
+    rumble_hard_stop(true);
+    cal_mixer_tick(2000.0f);
+#undef ST_FRESH
+#undef ST_P
 }
 
 static int cal_self_test(void) {
@@ -5417,7 +6554,8 @@ static int cal_self_test(void) {
     f0 = st_section("mixer defaults (build-extracted floor/gamma/sustain/master)", f0);
 
     st_names_and_presets();
-    f0 = st_section("presets: 19 cues, names + categories vs rumble.h / rumble.c", f0);
+    CHECK(rumble_hooks_get_low_hp() == 0, "the Low-HP heartbeat is opt-in: off by default");
+    f0 = st_section("presets: 20 cues, names + categories vs rumble.h / rumble.c", f0);
 
     /* -- motor curve */
     CHECK(rumble_motor_curve(0.0f, 0.18f, 1.15f) == 0, "x=0");
@@ -5448,13 +6586,13 @@ static int cal_self_test(void) {
     f0 = st_section("rumble_motor_curve: off threshold, floor/gamma, NaN/bounds", f0);
 
     st_actions();
-    f0 = st_section("action catalog: 36 damage/death + 24 action-event rows, coverage", f0);
+    f0 = st_section("action catalog: 36 damage/death + 29 action-event rows, coverage", f0);
 
     st_guest_image();
-    f0 = st_section("live probes vs fake guest image: HP, action, camera quake, bounds", f0);
+    f0 = st_section("live probes vs fake guest image: HP, max HP, action, camera quake, bounds", f0);
 
     /* -- observers, with direct samples */
-    RumbleHooksSample s = {1, 0, -1, -1.0f};
+    RumbleHooksSample s = {1, 0, -1, -1.0f, -1};
     RumbleHooksStats a, b;
     rumble_hard_stop(true);
     rumble_hooks_reset();
@@ -5566,16 +6704,51 @@ static int cal_self_test(void) {
     st_step(&s, 16);
     b = st_stats();
     CHECK(b.deaths == a.deaths + 1 && st_hits(&b) == st_hits(&a), "HP -> 0 is a KO, not a hit");
+    /* the KO latch at HP 0: action changes do not clear it, so a death action after an HP KO is the same KO */
+    s.action = 0x98;
+    st_step(&s, 16);
+    s.action = 0;
+    st_step(&s, 16);
+    s.action = 0x99;
+    st_step(&s, 16);
+    s.action = 0;
+    st_step(&s, 16);
+    a = st_stats();
+    CHECK(a.deaths == b.deaths, "KO latch holds at HP 0 across action changes and death actions (%u extra)",
+          a.deaths - b.deaths);
+    /* HP-only unlatch (Wave 4): the HP rising from 0 re-arms the KO without any action change */
     s.hp = 40;
     st_step(&s, 16);
+    b = st_stats();
+    CHECK(b.deaths == a.deaths && st_hits(&b) == st_hits(&a), "an HP rise from 0 fires nothing");
     s.hp = 0;
     st_step(&s, 16);
     a = st_stats();
-    CHECK(a.deaths == b.deaths, "KO latch holds");
-    f0 = st_section("observe: HP drop light (<8) / heavy (>=8) / KO (0)", f0);
+    CHECK(a.deaths == b.deaths + 1 && st_hits(&a) == st_hits(&b),
+          "HP-only KO unlatch: HP 0 -> 40 -> 0 in one action is a second KO (%u)", a.deaths - b.deaths);
+    s.hp = 0;
+    st_run(&s, 300, 16);
+    CHECK(st_stats().deaths == a.deaths, "HP held at 0: one KO, no repeats");
+    f0 = st_section("observe: HP drop light (<8) / heavy (>=8) / KO (0) + HP-only unlatch", f0);
+
+    /* a baseline taken at HP 0 is a KO already: its death action is not a second one, until the HP recovers */
+    rumble_hooks_reset();
+    s = (RumbleHooksSample){1, 0, 0, -1.0f, 80};
+    st_run(&s, 600, 16);
+    a = st_stats();
+    s.action = 0x98;
+    st_step(&s, 16);
+    s.action = 0;
+    st_step(&s, 16);
+    CHECK(st_stats().deaths == a.deaths, "baseline at HP 0 latches the KO: a death action then fires nothing");
+    s.hp = 12;
+    st_step(&s, 16);
+    s.action = 0x98;
+    st_step(&s, 16);
+    CHECK(st_stats().deaths == a.deaths + 1, "after the HP recovers, a death action is a KO again");
 
     rumble_hooks_reset();
-    s = (RumbleHooksSample){1, 0, -1, -1.0f};
+    s = (RumbleHooksSample){1, 0, -1, -1.0f, -1};
     st_run(&s, 600, 16);
     a = st_stats();
     s.action = 0x98;
@@ -5597,7 +6770,7 @@ static int cal_self_test(void) {
     f0 = st_section("observe: death actions + latch", f0);
 
     rumble_hooks_reset();
-    s = (RumbleHooksSample){1, 0, -1, 0.0f};
+    s = (RumbleHooksSample){1, 0, -1, 0.0f, -1};
     st_run(&s, 600, 10);
     a = st_stats();
     s.quake = 0.10f;
@@ -5721,16 +6894,22 @@ static int cal_self_test(void) {
     f0 = st_section("damage feathering: formula, monotonic, 4x7 matrix via the observer", f0);
 
     st_action_events();
-    f0 = st_section("P1 action-edge triggers: 24 rows, edge-only, grace, HP precedence", f0);
+    f0 = st_section("P1 + P2 action-edge triggers: 29 rows, edge-only, grace, HP precedence", f0);
 
     st_sfx();
     f0 = st_section("SFX observer: allow/deny list, prefix coverage, queue, overflow", f0);
 
+    st_wave4_hits();
+    f0 = st_section("Wave 4: Element vs HP drop (same frame + lagged), direct samples", f0);
+
+    st_low_hp();
+    f0 = st_section("Low-HP heartbeat: opt-in, thresholds, interval, mutes, Sustain / master", f0);
+
     st_moments();
-    f0 = st_section("gameplay moments: prediction == observer, all 19 cues reached", f0);
+    f0 = st_section("gameplay moments: prediction == observer, all 20 cues reached", f0);
 
     st_scenarios();
-    f0 = st_section("scripted scenarios: 10 scenarios at 60 Hz", f0);
+    f0 = st_section("scripted scenarios: 14 scenarios at 60 Hz, heartbeat off + on", f0);
 
     /* -- routing edited vs stock */
     rumble_hooks_reset();
@@ -5763,7 +6942,13 @@ static int cal_self_test(void) {
     h = cal_rumble_play_cue(RUMBLE_CUE_SHOT_KICK, 0.9f);
     CHECK(h && g.last_hook_cue == RUMBLE_CUE_SHOT_KICK && g.last_hook_gain == 0.9f &&
               g.last_routed == rumble_preset(RUMBLE_CUE_SHOT_KICK),
-          "the last cue (18) routes like the first");
+          "cue 18 routes like the first");
+    rumble_hard_stop(true);
+    cal_mixer_tick(2000);
+    h = cal_rumble_play_cue(RUMBLE_CUE_LOW_HP, 1.0f);
+    CHECK(h && g.last_hook_cue == RUMBLE_CUE_LOW_HP && g.last_hook_gain == 1.0f &&
+              g.last_routed == rumble_preset(RUMBLE_CUE_LOW_HP) && RUMBLE_CUE_LOW_HP == RUMBLE_CUE_COUNT - 1,
+          "the last cue (19, LOW_HP) routes like the first");
     f0 = st_section("cal_rumble_play_cue: edited vs stock routing", f0);
 
     /* -- play outcome audit */
@@ -5811,7 +6996,7 @@ static int cal_self_test(void) {
     f0 = st_section("play audit: new / merged / preempted / reject reasons", f0);
 
     st_chain();
-    f0 = st_section("signal chain vs mixer: 19 presets x Off/Low/Medium/High x gain", f0);
+    f0 = st_section("signal chain vs mixer: 20 presets x Off/Low/Medium/High x gain x Sustain", f0);
 
     /* -- JSON + HTTP helpers */
     {
