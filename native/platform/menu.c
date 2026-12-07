@@ -2062,7 +2062,9 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     UiCol med_fg = { 1.000f, 0.914f, 0.722f, alpha };
 
     float cap_em = ui_font_cap_height_em();
-    float px = uid_clampf(rh * 0.048f, 16.0f, 38.0f);
+    /* Sized like the game's own title-screen lettering: it scales with the top screen (not a
+     * fixed UI size), so the prompt keeps its proportion from 720p up to 4K. */
+    float px = uid_clampf(rh * 0.068f, 22.0f, 112.0f);
     float pre_w = ui_text_width(pre, px);
     float post_w = ui_text_width(post, px);
     float gap = px * 0.34f;
