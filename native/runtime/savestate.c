@@ -229,6 +229,11 @@ static void slot_path(int slot, char *out, size_t n) {
     state_dir(d, sizeof d);
     snprintf(out, n, "%s/slot%d.state", d, slot + 1);
 }
+/* the bytes are on disk before the rename puts the file in place (a crash then leaves the old state
+ * or the new one, never a torn file). noinline: do_save's stack frame stays as it is. 1 = ok */
+static __attribute__((noinline)) int ss_file_sync(FILE *f) {
+    return fflush(f) == 0 && fsync(fileno(f)) == 0;
+}
 static int mkdirs(const char *p) {
     char t[4096];
     snprintf(t, sizeof t, "%s", p);
@@ -828,7 +833,7 @@ static __attribute__((noinline)) void do_save(int slot) {
     slot_path(slot, path, sizeof path);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "wb");
-    int ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(z, 1, packed, f) == packed;
+    int ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(z, 1, packed, f) == packed && ss_file_sync(f);
     if (f && fclose(f)) ok = 0;
     if (ok) ok = rename(tmp, path) == 0;
     else unlink(tmp);

@@ -59,6 +59,15 @@
  *   rumble_sustain 60         0..100 percent intensity for sustained / ambient rumble loops (default 60)
  *   rumble_low_hp 0           1 / on: opt-in low-HP double-heartbeat rumble pulse (plays on the ambient
  *                             bus, scaled by rumble_sustain so rumble_sustain 0 silences it); 0 / off (default)
+ *   background_pause 0        1 / on: pause the game while none of its windows has focus (Android: in the background)
+ *   background_mute 0         1 / on: silence the sound while none of its windows has focus
+ *   background_input 0        1 / on: controllers keep working while another program has focus
+ *   color_vision off          off | protan | deutan | tritan: colour-vision correction of the screens
+ *                             (Machado et al. 2009 simulation, daltonized; Esc > Display)
+ *   volume 100                master volume, percent 0..100 (Esc > Controls > Audio)
+ *   audio_device NAME         playback device by name, the rest of the line (missing = the system default)
+ *   gamepad_led 0             1 / on: a controller's light bar flashes red on damage and breathes amber at
+ *                             low health (controllers with an RGB light: DualSense, DualShock 4, ...)
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */
@@ -100,6 +109,7 @@ typedef struct { float x, y, w, h; } LayoutRect;
 #define LAYOUT_UI_SCALE_MIN 80
 #define LAYOUT_UI_SCALE_MAX 150
 enum { LAYOUT_FPS_OFF = 0, LAYOUT_FPS_OVERLAY = 1, LAYOUT_FPS_TITLE = 2 };
+enum { LAYOUT_CVD_OFF = 0, LAYOUT_CVD_PROTAN, LAYOUT_CVD_DEUTAN, LAYOUT_CVD_TRITAN, LAYOUT_CVD_COUNT };
 
 /* Remembered geometry of one window (window points): a separate window, or the single-screen window
  * (the top screen's entry; layout_window_geom_tracked). */
@@ -138,6 +148,13 @@ typedef struct {
     int rumble_low_hp;       /* 1 = opt-in low-HP double-heartbeat pulse, 0 = off (default) */
     int ui_scale;            /* 80..150 UI overlay scale percentage (default 100) */
     int fps_mode;            /* LAYOUT_FPS_OFF (default) / _OVERLAY / _TITLE */
+    int bg_pause;            /* 1 = pause while unfocused / in the background (default 0) */
+    int bg_mute;             /* 1 = mute while unfocused / in the background (default 0) */
+    int bg_input;            /* 1 = controller input while another program has focus (default 0) */
+    int cvd;                 /* colour-vision correction: LAYOUT_CVD_OFF (default) / _PROTAN / _DEUTAN / _TRITAN */
+    int volume;              /* master volume percent 0..100 (default 100) */
+    char audio_device[128];  /* playback device name, "" = the system default */
+    int gamepad_led;         /* 1 = health colours on a controller light bar (default 0) */
 } LayoutConfig;
 
 /* A computed layout for one window size. */
@@ -169,6 +186,7 @@ void layout_canvas_size(const LayoutConfig *c, int *w, int *h);
 
 const char *layout_preset_name(int preset);   /* human-readable, e.g. "Side by side" */
 const char *layout_preset_key(int preset);    /* config-file key, e.g. "side_by_side" */
+const char *layout_cvd_key(int cvd);          /* layout.cfg color_vision: "off" / "protan" / "deutan" / "tritan" */
 int layout_preset_from_key(const char *key);  /* -1 if unknown */
 void layout_native_size(int screen, int *w, int *h);
 

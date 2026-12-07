@@ -39,6 +39,13 @@ static uint64_t g_underruns;
 static struct timespec g_next;    /* wall-clock pacing */
 static FILE *g_wav;
 static uint32_t g_wav_frames;
+/* Master volume and background mute (layout.cfg volume / background_mute, set by the platform's
+ * Esc menu): applied in the stream callback to every sample the device pulls. Plain atomics: the
+ * callback never takes a game lock or waits for the sound thread, so neither can deadlock against
+ * albw_ss_host_enter / leave. */
+static int g_gain_milli = 1000;   /* amplitude x 1000 */
+static int g_muted;
+static char g_dev_name[128];      /* playback device by name, "" = the system default (main thread) */
 
 static void cv_init(void) {
     if (g_cv_init) return;
@@ -55,6 +62,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
     (void)total;
     int need = additional / (int)(2 * sizeof(float));
     float tmp[512 * 2];
+    int gm = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_gain_milli, __ATOMIC_RELAXED);
+    float gain = (float)gm / 1000.0f;
     pthread_mutex_lock(&g_mu);
     while (need > 0) {
         int n = need > 512 ? 512 : need;
@@ -69,6 +78,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
             memset(tmp + 2 * have, 0, (size_t)(n - have) * 2 * sizeof(float));
             g_underruns++;
         }
+        if (gm != 1000)
+            for (int i = 0; i < 2 * n; i++) tmp[i] *= gain;
         SDL_PutAudioStreamData(s, tmp, n * (int)(2 * sizeof(float)));
         need -= n;
     }
@@ -97,6 +108,65 @@ static void wav_header(FILE *f, uint32_t frames) {
     fseek(f, 0, SEEK_SET);
     fwrite(h, 1, 44, f);
     fseek(f, 0, SEEK_END);
+}
+
+/* the playback device named name ("" or not found: the system default) */
+static SDL_AudioDeviceID out_find_device(const char *name) {
+    SDL_AudioDeviceID r = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!name[0]) return r;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n; i++) {
+        const char *nm = SDL_GetAudioDeviceName(ids[i]);
+        if (nm && !strcmp(nm, name)) r = ids[i];
+    }
+    SDL_free(ids);
+    if (r == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) fprintf(stderr, "audio: no device '%s', using the default\n", name);
+    return r;
+}
+
+void aud_out_set_volume(float gain) {
+    int g = (int)lrintf((gain < 0 ? 0 : gain > 1 ? 1 : gain) * 1000.0f);
+    __atomic_store_n(&g_gain_milli, g, __ATOMIC_RELAXED);
+}
+
+void aud_out_set_mute(int on) { __atomic_store_n(&g_muted, on ? 1 : 0, __ATOMIC_RELAXED); }
+
+int aud_out_list_devices(char (*names)[128], int max) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;
+    int n = 0, k = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n && k < max; i++) {
+        const char *nm = SDL_GetAudioDeviceName(ids[i]);
+        if (nm && *nm) snprintf(names[k++], 128, "%s", nm);
+    }
+    SDL_free(ids);
+    return k;
+}
+
+int aud_out_set_device(const char *name) {
+    snprintf(g_dev_name, sizeof g_dev_name, "%s", name ? name : "");
+#ifdef ALBW_ANDROID
+    return 0;   /* Android: the system routes the one stream */
+#else
+    if (!g_open || !g_stream) return 0;   /* not open yet: aud_out_open picks it up */
+    /* the callback takes g_mu only around the ring; nothing here holds it, so destroying the old
+     * stream (which waits for a running callback) cannot deadlock */
+    SDL_DestroyAudioStream(g_stream);
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, AUD_RATE};
+    SDL_AudioDeviceID dev = out_find_device(g_dev_name);
+    g_stream = SDL_OpenAudioDeviceStream(dev, &spec, stream_cb, NULL);
+    if (!g_stream && dev != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)
+        g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
+    if (!g_stream) {
+        fprintf(stderr, "audio: cannot reopen the playback device: %s (no sound)\n", SDL_GetError());
+        g_open = false;   /* aud_out_wait paces by the clock from here */
+        return -1;
+    }
+    SDL_ResumeAudioStreamDevice(g_stream);
+    fprintf(stderr, "audio: playback device %s\n", g_dev_name[0] ? g_dev_name : "(system default)");
+    return 0;
+#endif
 }
 
 bool aud_out_open(void) {
@@ -139,7 +209,12 @@ bool aud_out_open(void) {
     }
     if (!g_stream)
 #endif
-    g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
+    {
+        SDL_AudioDeviceID dev = out_find_device(g_dev_name);
+        g_stream = SDL_OpenAudioDeviceStream(dev, &spec, stream_cb, NULL);
+        if (!g_stream && dev != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)   /* the chosen one failed: the default */
+            g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
+    }
     if (!g_stream) {
         fprintf(stderr, "audio: no playback device: %s (no sound)\n", SDL_GetError());
         return false;

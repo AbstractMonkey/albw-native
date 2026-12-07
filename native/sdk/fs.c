@@ -792,6 +792,9 @@ static int vrom_read(uint64_t off, void *buf, uint64_t want, uint64_t *out_done)
     return 0;
 }
 
+/* startup timing: the frontend notes when the ROM is ready (platform/qol_plat.c); nothing here */
+__attribute__((weak, noinline)) void plat_startup_mark_rom(void) {}
+
 /* Locate the RomFS level-3 image and the ExeFS inside the ROM.  Called with fs_lock held. */
 static void rom_open_locked(void) {
     if (rom.ready)
@@ -881,6 +884,7 @@ static void rom_open_locked(void) {
                   (unsigned long long)((rom.romfs_l3_off + l3_size) >> 20));
     rom.fd = fd;
     rom.ready = 1;
+    plat_startup_mark_rom();
     snprintf(rom.path, sizeof rom.path, "%s", path);
     vrom_init_locked();
     if (getenv("ALBW_SELFTEST_PREAD")) selftest_pread(fd, rom.romfs_l3_off);

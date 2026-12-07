@@ -1,6 +1,7 @@
 /* Native input: keyboard + SDL3 game controllers -> 3DS inputs. Format and API: input.h. */
 #include "input.h"
 #include "platform.h"
+#include "qol.h"      /* hold-to-toggle latches, walk scaling (qol.c: platform.c #includes it) */
 #include "rumble.h"
 #include <SDL3/SDL.h>
 #include <ctype.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define CPAD_MAX 156
 #define MAX_PADS 16
@@ -31,7 +33,7 @@ static const char *const in_ACTION_NAMES[IN_ACTION_COUNT] = {
     "DUP", "DDOWN", "DLEFT", "DRIGHT",
     "CPAD_UP", "CPAD_DOWN", "CPAD_LEFT", "CPAD_RIGHT",
     "CSTICK_UP", "CSTICK_DOWN", "CSTICK_LEFT", "CSTICK_RIGHT",
-    "MENU", "QUIT", "SCREEN",
+    "MENU", "QUIT", "SCREEN", "WALK",
 };
 /* 3DS button bit of each action (0: analog / frontend) */
 static const uint32_t in_ACTION_BITS[IN_ACTION_COUNT] = {
@@ -247,12 +249,14 @@ void input_defaults(InputConfig *c) {
     c->multi = IN_MULTI_ACTIVE;
     c->motion = 1;
     c->fallback = 1;
+    c->walk_speed = IN_WALK_DEFAULT;
+    c->toggle = 0;
     static const char *const KEYS[IN_ACTION_COUNT] = {
         [IN_A] = "X", [IN_B] = "Z", [IN_X] = "S", [IN_Y] = "A", [IN_L] = "Q", [IN_R] = "W",
         [IN_START] = "Return", [IN_SELECT] = "Right Shift, Backspace",
         [IN_DUP] = "I", [IN_DDOWN] = "K", [IN_DLEFT] = "J", [IN_DRIGHT] = "L",
         [IN_CPAD_UP] = "Up", [IN_CPAD_DOWN] = "Down", [IN_CPAD_LEFT] = "Left", [IN_CPAD_RIGHT] = "Right",
-        [IN_MENU] = "F1", [IN_QUIT] = "Escape", [IN_SCREEN] = "Tab",
+        [IN_MENU] = "F1", [IN_QUIT] = "Escape", [IN_SCREEN] = "Tab", [IN_WALK] = "Left Shift",
     };
     static const char *const PAD[IN_ACTION_COUNT] = {
         [IN_A] = "auto", [IN_B] = "auto", [IN_X] = "auto", [IN_Y] = "auto",
@@ -291,6 +295,8 @@ static void in_sanitize(InputConfig *c) {
     p->cstick_deadzone = in_clampi(p->cstick_deadzone, 0, 99);
     p->stick_outer = in_clampi(p->stick_outer, 1, 100);
     p->trigger_threshold = in_clampi(p->trigger_threshold, 1, 100);
+    c->walk_speed = in_clampi(c->walk_speed, IN_WALK_MIN, IN_WALK_MAX);
+    c->toggle &= IN_TOGGLE_ACTIONS;
     c->n_overrides = in_clampi(c->n_overrides, 0, IN_MAX_OVERRIDES);
     for (int i = 0; i < c->n_overrides; i++) {
         InputPadProfile *o = &c->overrides[i];
@@ -717,6 +723,67 @@ static void in_pick_larger(int16_t *dx, int16_t *dy, int x, int y) {
     }
 }
 
+/* hold-to-toggle latches (qol.h). WALK has no 3DS button bit: it latches under a bit no button uses. */
+#define IN_WALK_LATCH_BIT (1u << 24)
+static QolToggle in_toggle;
+
+static uint32_t in_toggle_key_mask(uint32_t actions) {
+    uint32_t m = 0;
+    for (int a = 0; a <= IN_DRIGHT; a++)
+        if (actions & (1u << a)) m |= in_ACTION_BITS[a];
+    if (actions & (1u << IN_WALK)) m |= IN_WALK_LATCH_BIT;
+    return m;
+}
+
+void input_toggle_reset(void) {
+    pthread_mutex_lock(&in_mu);
+    qol_toggle_reset(&in_toggle, in_toggle.prev);
+    pthread_mutex_unlock(&in_mu);
+}
+
+int input_walk_speed(void) {
+    pthread_mutex_lock(&in_mu);
+    in_ensure_cfg();
+    int v = g_input_cfg.walk_speed;
+    pthread_mutex_unlock(&in_mu);
+    return v;
+}
+
+void input_set_walk_speed(int pct) {
+    pthread_mutex_lock(&in_mu);
+    in_ensure_cfg();
+    g_input_cfg.walk_speed = in_clampi(pct, IN_WALK_MIN, IN_WALK_MAX);
+    pthread_mutex_unlock(&in_mu);
+}
+
+uint32_t input_toggle_actions(void) {
+    pthread_mutex_lock(&in_mu);
+    in_ensure_cfg();
+    uint32_t v = g_input_cfg.toggle;
+    pthread_mutex_unlock(&in_mu);
+    return v;
+}
+
+void input_set_toggle_actions(uint32_t actions) {
+    pthread_mutex_lock(&in_mu);
+    in_ensure_cfg();
+    g_input_cfg.toggle = actions & IN_TOGGLE_ACTIONS;
+    pthread_mutex_unlock(&in_mu);
+}
+
+int input_set_led(uint8_t r, uint8_t g, uint8_t b) {
+    int n = 0;
+    pthread_mutex_lock(&in_mu);
+    for (int i = 0; i < in_npads; i++) {
+        SDL_Gamepad *gp = in_pads[i].gp;
+        if (!gp || !SDL_GetBooleanProperty(SDL_GetGamepadProperties(gp), SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false))
+            continue;
+        if (SDL_SetGamepadLED(gp, r, g, b)) n++;
+    }
+    pthread_mutex_unlock(&in_mu);
+    return n;
+}
+
 int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp_out) {
     /* config file edited outside (or by the frontend): reload, about once a second */
     if (++in_frame_count % 60 == 0) {
@@ -767,6 +834,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, NULL, &kc);
     for (int a = 0; a <= IN_DRIGHT; a++)
         if (in_bind_held(&in_kb_bind[a], NULL, ks, &kc, NULL)) kb |= in_ACTION_BITS[a];
+    int walk = in_bind_held(&in_kb_bind[IN_WALK], NULL, ks, &kc, NULL);
     int x = 0, y = 0;
     in_digital_stick(in_kb_bind, IN_CPAD_UP, NULL, ks, &kc, &x, &y);
     in->cpad_x = (int16_t)x;
@@ -789,6 +857,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
         if (!g_input_cfg.multi && p->id != in_active_id) continue;
         for (int a = 0; a <= IN_DRIGHT; a++)
             if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
+        walk |= in_bind_held(&p->p.bind[IN_WALK], p, NULL, &pc, NULL);
         in_read_stick(p->gp, p->p.circle_pad, p->p.dz, p->p.outer, &x, &y);
         in_digital_stick(p->p.bind, IN_CPAD_UP, p, NULL, &pc, &x, &y);
         in_pick_larger(&in->cpad_x, &in->cpad_y, x, y);
@@ -827,6 +896,20 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in_menu_prev = menu;
     in_quit_prev = quit;
     in_kb_menu_ev = in_kb_quit_ev = in_kb_screen_ev = 0;
+
+    /* hold-to-toggle: the latch state per button (and WALK) replaces the held state of the actions
+     * in toggle mode; a latched button is reported with the keyboard's */
+    uint32_t tmask = in_toggle_key_mask(g_input_cfg.toggle);
+    if (tmask || in_toggle.latched) {
+        uint32_t t = qol_toggle_apply(&in_toggle, kb | gp | (walk ? IN_WALK_LATCH_BIT : 0), tmask);
+        kb = (kb & ~tmask) | (t & tmask & ~IN_WALK_LATCH_BIT);
+        gp &= ~tmask;
+        walk = (t & IN_WALK_LATCH_BIT) != 0;
+    } else {
+        in_toggle.prev = kb | gp | (walk ? IN_WALK_LATCH_BIT : 0);
+    }
+    /* WALK: the circle pad (keys or stick) at walk_speed percent: a slow walk from digital keys */
+    if (walk) qol_walk_scale(&in->cpad_x, &in->cpad_y, g_input_cfg.walk_speed);
     pthread_mutex_unlock(&in_mu);
 
     *kb_out = kb;
@@ -885,6 +968,33 @@ static int in_valid_guid(const char *g) {
 }
 
 /* parse a file into *c (starting from defaults); 0 ok, 1 missing, 2 bad lines, -1 unreadable */
+/* "toggle = L, R, WALK" (or "none" / empty): the actions in hold-to-toggle mode */
+static int in_parse_toggle(const char *v, uint32_t *out, char *err, size_t n) {
+    uint32_t m = 0;
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", v);
+    for (char *save = NULL, *t = strtok_r(buf, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        t = in_trim(t);
+        if (!*t || !strcasecmp(t, "none")) continue;
+        int a = in_action_index(t);
+        if (a < 0 || !(IN_TOGGLE_ACTIONS & (1u << a))) {
+            snprintf(err, n, "\"%s\" cannot be hold-to-toggle", t);
+            return -1;
+        }
+        m |= 1u << a;
+    }
+    *out = m;
+    return 0;
+}
+
+static void in_write_toggle(FILE *f, uint32_t m) {
+    fprintf(f, "toggle = ");
+    int any = 0;
+    for (int a = 0; a < IN_ACTION_COUNT; a++)
+        if (m & (1u << a)) fprintf(f, "%s%s", any++ ? ", " : "", in_ACTION_NAMES[a]);
+    fprintf(f, "%s\n", any ? "" : "none");
+}
+
 static int in_parse_file(const char *path, InputConfig *c) {
     FILE *f = fopen(path, "r");
     input_defaults(c);
@@ -944,6 +1054,9 @@ static int in_parse_file(const char *path, InputConfig *c) {
             else if (!strcasecmp(k, "motion") && (n = in_parse_bool(v)) >= 0) c->motion = n;
             else if (!strcasecmp(k, "fallback") && (n = in_parse_bool(v)) >= 0) c->fallback = n;
             else if (!strcasecmp(k, "fallback_mapping")) snprintf(c->fallback_mapping, sizeof c->fallback_mapping, "%s", v);
+            else if (!strcasecmp(k, "walk_speed") && !in_parse_int(v, &n)) c->walk_speed = n;
+            else if (!strcasecmp(k, "toggle") && !in_parse_toggle(v, &c->toggle, err, sizeof err)) {}
+            else if (!strcasecmp(k, "toggle")) in_err_add("line %d: toggle: %s", ln, err), bad++;
             else in_err_add("line %d: bad setting \"%s = %s\"", ln, k, v), bad++;
         } else if (a >= 0) {
             in_Bind b;
@@ -1059,6 +1172,8 @@ int input_save(const char *path) {
                "[general]\ncontrollers = %s\nmotion = %s\nfallback = %s\n",
             g_input_cfg.multi ? "any" : "active", g_input_cfg.motion ? "on" : "off", g_input_cfg.fallback ? "on" : "off");
     if (g_input_cfg.fallback_mapping[0]) fprintf(f, "fallback_mapping = %s\n", g_input_cfg.fallback_mapping);
+    fprintf(f, "walk_speed = %d\n", g_input_cfg.walk_speed);
+    in_write_toggle(f, g_input_cfg.toggle);
     fprintf(f, "\n[keyboard]\n");
     for (int a = 0; a < IN_ACTION_COUNT; a++)
         fprintf(f, "%s = %s\n", in_ACTION_NAMES[a], g_input_cfg.key[a][0] ? g_input_cfg.key[a] : "none");
@@ -1070,6 +1185,8 @@ int input_save(const char *path) {
         in_write_profile(f, &g_input_cfg.overrides[i], 0);
     }
     int bad = ferror(f);
+    /* on disk before the rename: a crash right after it leaves the old input.cfg or the new one */
+    bad |= fflush(f) || fsync(fileno(f));
     bad |= fclose(f);
     if (bad || rename(tmp, path)) {
         in_err_add("%s: %s", path, strerror(errno));

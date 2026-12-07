@@ -39,6 +39,9 @@
  *   fallback = on | off                 generic mapping for joysticks SDL does not know
  *   fallback_mapping = <SDL mapping>    e.g. a:b2,b:b1,x:b3,y:b0,leftx:a0,lefty:a1,...
  *                                       (empty = built-in guess from the button/axis count)
+ *   walk_speed = 30..90                 circle pad percent while WALK is held (default 55)
+ *   toggle = <ACTION>, ...              hold-to-toggle: a press holds the action down, the next
+ *                                       press lets go (the buttons and WALK; default none)
  *
  *   [keyboard]
  *   <ACTION> = <binding>                see "actions" and "bindings"
@@ -71,6 +74,8 @@
  *   CSTICK_UP CSTICK_DOWN CSTICK_LEFT CSTICK_RIGHT
  *   MENU                                         frontend menu (PlatInput.menu)
  *   QUIT                                         leave the game (plat_poll() returns 0)
+ *   SCREEN                                       single-screen mode: the other screen
+ *   WALK                                         held: the circle pad at walk_speed
  *
  * Bindings: "none", or a comma-separated list of alternatives (any one triggers the action);
  * an alternative may be a combination of up to 3 elements joined with '&' (all held).
@@ -90,7 +95,8 @@
  *
  * Built-in defaults (what input_defaults() returns):
  *   [keyboard]  A=X B=Z X=S Y=A L=Q R=W START=Return SELECT=Right Shift,Backspace
- *               DUP=I DDOWN=K DLEFT=J DRIGHT=L CPAD_*=arrow keys MENU=F1 QUIT=Escape
+ *               DUP=I DDOWN=K DLEFT=J DRIGHT=L CPAD_*=arrow keys MENU=F1 QUIT=Escape SCREEN=Tab
+ *               WALK=Left Shift
  *   [gamepad]   layout=positional A/B/X/Y=auto L=leftshoulder R=rightshoulder ZL=lefttrigger
  *               ZR=righttrigger START=start SELECT=back D*=dpad circle_pad=left c_stick=right
  *               MENU=guide,leftstick&rightstick (stick clicks: the 3DS has none)
@@ -114,6 +120,7 @@ typedef enum InAction {
     IN_CSTICK_UP, IN_CSTICK_DOWN, IN_CSTICK_LEFT, IN_CSTICK_RIGHT,
     IN_MENU, IN_QUIT,
     IN_SCREEN,          /* single-screen mode: bring the other screen up / back (frontend) */
+    IN_WALK,            /* held: the circle pad at walk_speed percent (frontend, never seen by the game) */
     IN_ACTION_COUNT
 } InAction;
 
@@ -122,6 +129,11 @@ enum { IN_LAYOUT_POSITIONAL = 0, IN_LAYOUT_LABELS = 1 };
 enum { IN_STICK_NONE = 0, IN_STICK_LEFT = 1, IN_STICK_RIGHT = 2 };
 enum { IN_MULTI_ACTIVE = 0, IN_MULTI_ANY = 1 };
 
+#define IN_WALK_MIN 30
+#define IN_WALK_MAX 90
+#define IN_WALK_DEFAULT 55
+/* actions that can be hold-to-toggle: the buttons and WALK (not the sticks or frontend actions) */
+#define IN_TOGGLE_ACTIONS (((1u << (IN_DRIGHT + 1)) - 1) | (1u << IN_WALK))
 #define IN_BIND_LEN 96          /* one binding string, e.g. "guide, leftstick&rightstick" */
 #define IN_MAX_OVERRIDES 16
 
@@ -138,6 +150,8 @@ typedef struct InputConfig {
     int multi;                  /* IN_MULTI_* */
     int motion;                 /* 1 = enable controller sensors */
     int fallback;               /* 1 = generic mapping for unknown joysticks */
+    int walk_speed;             /* circle pad percent while WALK is held (IN_WALK_MIN..IN_WALK_MAX) */
+    uint32_t toggle;            /* bit (1 << InAction) set: that action is hold-to-toggle (IN_TOGGLE_ACTIONS) */
     char fallback_mapping[256]; /* "" = built-in guess */
     char key[IN_ACTION_COUNT][IN_BIND_LEN];
     InputPadProfile pad;        /* [gamepad] */
@@ -206,6 +220,18 @@ void input_suppress_scancode_until_release(int scancode);
 void input_suppress_pad_button_until_release(int button);
 /* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
 int input_key_is_bound(int scancode);
+/* Drop every hold-to-toggle latch (menu opened / closed, window lost focus); buttons still held
+ * must be released before they toggle again. */
+void input_toggle_reset(void);
+/* walk_speed / toggle of the current config without copying it (applied at once; input_save()
+ * writes them) */
+int input_walk_speed(void);
+void input_set_walk_speed(int pct);
+uint32_t input_toggle_actions(void);
+void input_set_toggle_actions(uint32_t actions);
+/* Light bar colour of the controllers that have one (SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN).
+ * Returns how many took it. */
+int input_set_led(uint8_t r, uint8_t g, uint8_t b);
 
 #ifdef __cplusplus
 }

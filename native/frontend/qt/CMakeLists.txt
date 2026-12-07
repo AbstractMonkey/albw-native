@@ -34,7 +34,8 @@ add_library(albw_frontend_qt STATIC
     fe_input.h fe_input.c
     fe_plat.c
     ${NATIVE}/platform/layout.c
-    ${NATIVE}/platform/input.c)
+    ${NATIVE}/platform/input.c
+    ${NATIVE}/platform/qol.c)
 target_include_directories(albw_frontend_qt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${NATIVE}/platform)
 target_compile_options(albw_frontend_qt PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(albw_frontend_qt PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets PkgConfig::SDL3 m pthread)

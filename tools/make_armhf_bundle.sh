@@ -61,6 +61,7 @@ if [ ! -t 2 ]; then
     LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
+        [ -f "$ALBW_LOG_FILE" ] && mv -f "$ALBW_LOG_FILE" "$ALBW_LOG_FILE.1"   # the previous run's log (bug reports)
         echo "== ALBW native armhf $(date) GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-} DISPLAY=${DISPLAY:-} lease ${ALBW_DRM_LEASE:-none}" > "$ALBW_LOG_FILE"
         exec >> "$ALBW_LOG_FILE" 2>&1
     fi

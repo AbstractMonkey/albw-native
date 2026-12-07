@@ -1398,6 +1398,8 @@ static int lx_fcntl(int fd, int cmd, ...) {
     return nfd;
 }
 static int lx_fdatasync(int fd) { return _commit(fd); }
+static int lx_fsync(int fd) { return _commit(fd); }
+static int lx_fileno(FILE *f) { return _fileno(f); }
 static int lx_ftruncate(int fd, long len) { return _chsize(fd, len); }
 static void fill_stat(uint8_t *st, const struct _stat64 *w) {
     memset(st, 0, 88);
@@ -1433,7 +1435,9 @@ static int lx_mkdir(const char *path, int mode) {
     return -1;
 }
 static int lx_rename(const char *a, const char *b) {
-    if (MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return 0;
+    /* WRITE_THROUGH: the move is on disk when it returns (layout / input / save-state writes are
+     * fsync + rename) */
+    if (MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) return 0;
     errno = EACCES;
     return -1;
 }
@@ -2025,6 +2029,7 @@ static const Imp g_imports[] = {
     I("vsscanf", vsscanf), I("vfscanf", vfscanf), I("fmemopen", lx_fmemopen),
     I("open", lx_open), I("close", lx_close), I("read", lx_read), I("write", lx_write), I("pread", lx_pread), I("pwrite", lx_pwrite),
     I("fcntl", lx_fcntl), I("fdatasync", lx_fdatasync), I("ftruncate", lx_ftruncate), I("fstat", lx_fstat),
+    I("fsync", lx_fsync), I("fileno", lx_fileno),
     I("stat", lx_stat), I("lstat", lx_stat), I("access", lx_access), I("mkdir", lx_mkdir), I("rename", lx_rename),
     I("remove", remove), I("unlink", _unlink), I("readlink", lx_readlink), I("nftw", lx_nftw),
     I("clock_gettime", lx_clock_gettime), I("nanosleep", lx_nanosleep), I("clock_nanosleep", lx_clock_nanosleep),
@@ -2402,6 +2407,9 @@ int main(int argc, char **argv) {
         /* the log goes next to ALBW.exe (easy to find and send); the user folder if that is not writable */
         char beside[MAX_PATH * 2];
         snprintf(beside, sizeof beside, "%s/albw.log", g_exe_dir);
+        char old[MAX_PATH * 2 + 4];   /* the previous run's log stays as albw.log.1 (bug reports) */
+        snprintf(old, sizeof old, "%s.1", beside);
+        MoveFileExA(beside, old, MOVEFILE_REPLACE_EXISTING);
         FILE *probe = fopen(beside, "w");   /* a failed freopen would leave stderr closed */
         if (probe) { fclose(probe); freopen(beside, "w", stderr); snprintf(log, sizeof log, "%s", beside); }
         else freopen(log, "w", stderr);

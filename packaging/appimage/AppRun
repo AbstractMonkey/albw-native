@@ -254,6 +254,7 @@ if [[ ! -t 2 ]]; then
     [[ -n ${ALBW_DATA_DIR:-} ]] && LOGDIR="$ALBW_DATA_DIR/state/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
+        [[ -f $ALBW_LOG_FILE ]] && mv -f "$ALBW_LOG_FILE" "$ALBW_LOG_FILE.1"   # the previous run's log (bug reports)
         { echo "== ALBW native ${ALBW_VERSION:-(unknown version)} $(date) game mode=$GAMESCOPE steam container=$PV LD_LIBRARY_PATH=$LD_LIBRARY_PATH SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} borrowed:${BORROWED:- none}"
           echo "   x11 sockets: $(ls /tmp/.X11-unix 2>&1 | tr '\n' ' ') XAUTHORITY=${XAUTHORITY:-} GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}"
           echo "   system 32-bit libX11: $(lib32_has libX11.so.6 && echo yes || echo no)  fallback dir: $(ls "${FBDIR:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"; } > "$ALBW_LOG_FILE"

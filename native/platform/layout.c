@@ -8,6 +8,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define SNAP_PX 10.0f
 #define MIN_PX 32.0f
@@ -63,6 +64,7 @@ void layout_defaults(LayoutConfig *c) {
     c->rumble_sustain = 60;
     c->ui_scale = 100;
     c->fps_mode = LAYOUT_FPS_OFF;
+    c->volume = 100;
     c->large_ratio = 2.5f;
     c->keep_aspect = 1;
     c->snap = 1;
@@ -519,6 +521,17 @@ static int mkdirs_for(const char *path) {
     return 0;
 }
 
+static int layout_onoff(const char *arg, int cur) {
+    if (!strcmp(arg, "off") || !strcmp(arg, "0")) return 0;
+    if (!strcmp(arg, "on") || !strcmp(arg, "1")) return 1;
+    return cur;
+}
+
+const char *layout_cvd_key(int cvd) {
+    static const char *const k[LAYOUT_CVD_COUNT] = {"off", "protan", "deutan", "tritan"};
+    return (unsigned)cvd < LAYOUT_CVD_COUNT ? k[cvd] : k[0];
+}
+
 int layout_load(LayoutConfig *c, const char *path) {
     layout_defaults(c);
     if (!path) path = layout_default_path();
@@ -593,6 +606,23 @@ int layout_load(LayoutConfig *c, const char *path) {
             if (!strcmp(arg, "off") || !strcmp(arg, "0")) c->rumble_low_hp = 0;
             else if (!strcmp(arg, "on") || !strcmp(arg, "1")) c->rumble_low_hp = 1;
         }
+        else if (!strcmp(key, "background_pause")) c->bg_pause = layout_onoff(arg, c->bg_pause);
+        else if (!strcmp(key, "background_mute")) c->bg_mute = layout_onoff(arg, c->bg_mute);
+        else if (!strcmp(key, "background_input")) c->bg_input = layout_onoff(arg, c->bg_input);
+        else if (!strcmp(key, "gamepad_led")) c->gamepad_led = layout_onoff(arg, c->gamepad_led);
+        else if (!strcmp(key, "volume")) c->volume = iv < 0 ? 0 : iv > 100 ? 100 : iv;
+        else if (!strcmp(key, "color_vision")) {
+            for (int i = 0; i < LAYOUT_CVD_COUNT; i++) if (!strcmp(arg, layout_cvd_key(i))) c->cvd = i;
+        }
+        else if (!strcmp(key, "audio_device")) {   /* a name with spaces: the whole rest of the line */
+            const char *v = strstr(line, "audio_device") + 12;
+            while (*v == ' ' || *v == '\t') v++;
+            size_t n = strcspn(v, "\r\n");
+            while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;
+            if (n >= sizeof c->audio_device) n = sizeof c->audio_device - 1;
+            memcpy(c->audio_device, v, n);
+            c->audio_device[n] = 0;
+        }
         else if (!strcmp(key, "zoom")) c->zoom = iv < LAYOUT_ZOOM_MIN ? LAYOUT_ZOOM_MIN : iv > LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MAX : iv;
         else if (!strcmp(key, "brightness")) c->brightness = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
         else if (!strcmp(key, "contrast")) c->contrast = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
@@ -653,6 +683,18 @@ int layout_save(const LayoutConfig *c, const char *path) {
         const LayoutWindowGeom *g = &c->window[s];
         if (g->has_size) fprintf(f, "window_size %s %d %d\n", s ? "bottom" : "top", g->w, g->h);
         if (g->has_pos) fprintf(f, "window_pos %s %d %d\n", s ? "bottom" : "top", g->x, g->y);
+    }
+    fprintf(f, "background_pause %d\nbackground_mute %d\nbackground_input %d\ncolor_vision %s\nvolume %d\ngamepad_led %d\n",
+            c->bg_pause ? 1 : 0, c->bg_mute ? 1 : 0, c->bg_input ? 1 : 0, layout_cvd_key(c->cvd),
+            c->volume < 0 ? 0 : c->volume > 100 ? 100 : c->volume, c->gamepad_led ? 1 : 0);
+    if (c->audio_device[0] && !c->audio_device[strcspn(c->audio_device, "#\r\n")])
+        fprintf(f, "audio_device %s\n", c->audio_device);
+    /* on disk before the rename replaces the old file: a crash or power loss right after it leaves
+     * the old layout.cfg or the new one, never an empty one */
+    if (fflush(f) || fsync(fileno(f))) {
+        fclose(f);
+        remove(tmp);
+        return -1;
     }
     if (fclose(f)) return -1;
     return rename(tmp, path) ? -1 : 0;

@@ -51,9 +51,12 @@ static void *log_thread(void *p) {
     return NULL;
 }
 
+int qol_rotate_log(const char *path);   /* platform/qol.c: albw.log -> albw.log.1 */
+
 static void log_to_logcat(void) {
     char path[1100];
     snprintf(path, sizeof path, "%s/albw.log", g_base);
+    qol_rotate_log(path);   /* the previous run's log stays for a bug report */
     g_logfile = fopen(path, "w");
     if (pipe(g_pipe)) return;
     setvbuf(stdout, NULL, _IOLBF, 0);

@@ -120,6 +120,13 @@ void aud_out_close(void);
 void aud_out_wait(void);
 void aud_out_push(const float *frame, int samples);
 /* env ALBW_AUDIO_WAV=path: every pushed frame is also written to that WAV (32728 Hz) */
+/* master volume (amplitude 0..1) and mute, applied to what the device plays (any thread) */
+void aud_out_set_volume(float gain);
+void aud_out_set_mute(int on);
+/* playback devices by name (desktop; 0 without an audio device); set_device: "" = the system
+ * default, reopens the stream at once when open (main thread). 0 = ok */
+int aud_out_list_devices(char (*names)[128], int max);
+int aud_out_set_device(const char *name);
 
 /* ------------------------------------------------------------------ helpers */
 /* write a 16-bit PCM WAV from interleaved stereo floats */

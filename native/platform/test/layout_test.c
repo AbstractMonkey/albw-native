@@ -118,6 +118,45 @@ static void test_round_trip(const char *dir) {
     CHECK(access(tmp, F_OK) != 0);   /* no temp file left */
 }
 
+/* the quality-of-life keys: background pause / mute / input, colour vision, volume, audio device
+ * (a name with spaces), controller light; defaults when missing */
+static void test_qol_keys(const char *dir) {
+    char path[512];
+    snprintf(path, sizeof path, "%s/qol.cfg", dir);
+    LayoutConfig c, d;
+    layout_defaults(&c);
+    CHECK(c.bg_pause == 0 && c.bg_mute == 0 && c.bg_input == 0 && c.cvd == LAYOUT_CVD_OFF);
+    CHECK(c.volume == 100 && c.audio_device[0] == 0 && c.gamepad_led == 0);
+    c.bg_pause = c.bg_mute = c.bg_input = 1;
+    c.cvd = LAYOUT_CVD_DEUTAN;
+    c.volume = 35;
+    c.gamepad_led = 1;
+    snprintf(c.audio_device, sizeof c.audio_device, "Speakers (Realtek(R) Audio)  ");
+    CHECK(layout_save(&c, path) == 0);
+    CHECK(layout_load(&d, path) == 0);
+    CHECK(d.bg_pause == 1 && d.bg_mute == 1 && d.bg_input == 1 && d.gamepad_led == 1);
+    CHECK(d.cvd == LAYOUT_CVD_DEUTAN && d.volume == 35);
+    CHECK(!strcmp(d.audio_device, "Speakers (Realtek(R) Audio)"));   /* trailing blanks dropped */
+    for (int i = 0; i < LAYOUT_CVD_COUNT; i++) {
+        c.cvd = i;
+        CHECK(layout_save(&c, path) == 0 && layout_load(&d, path) == 0 && d.cvd == i);
+    }
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (!f) return;
+    fputs("volume 250\ncolor_vision bogus\nbackground_pause on\naudio_device\n", f);
+    fclose(f);
+    CHECK(layout_load(&d, path) == 0);
+    CHECK(d.volume == 100 && d.cvd == LAYOUT_CVD_OFF && d.bg_pause == 1);
+    f = fopen(path, "w");
+    if (f) { fputs("volume -3\n", f); fclose(f); }
+    CHECK(layout_load(&d, path) == 0 && d.volume == 0);
+    /* a name that would break the line-based file is not written: the default device instead */
+    layout_defaults(&c);
+    snprintf(c.audio_device, sizeof c.audio_device, "bad#name");
+    CHECK(layout_save(&c, path) == 0 && layout_load(&d, path) == 0 && d.audio_device[0] == 0);
+}
+
 /* a layout.cfg from a build without the vsync key: everything else is read, vsync stays auto */
 static void test_old_file(const char *dir) {
     char path[512];
@@ -145,6 +184,7 @@ int main(void) {
     test_geom_tracked();
     test_round_trip(dir);
     test_old_file(dir);
+    test_qol_keys(dir);
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
