@@ -1,122 +1,112 @@
-/* Esc menu bar of the SDL backend (#included by platform.c after its layout section).
+/* Pause workspace & in-game Name Entry overlay (#included by platform.c after ui_draw.c).
  *
- * The QUIT binding (Escape by default, input.cfg) opens a menu bar across the top of the window
- * instead of ending the game; closing the window still quits. While it is open the game is paused:
- * plat_end_frame() runs menu_run(), which keeps redrawing the last game frame with the bar on top
- * and handles input until the menu closes (the game thread is blocked like during a vblank wait).
- *
- * Menus:
- *  File   Resume, State slot (1..10), Save state (F6), Load state (F7) - native/runtime/savestate.c,
- *         Reload controls (input.cfg), Quit game
- *  Video  Windows (separate / joined), Layout preset, Swap screens, Filter, Brightness, Contrast, Integer scale,
- *         Resolution (internal render scale 1x..8x), Fullscreen, VSync (auto / on / off, platform.c
- *         plat_apply_vsync), Edit layout (the F3 mouse editor),
- *         Menu style (this menu as a bar across the top or as a centered panel with the same tabs)
- *  Controls  Device (keyboard / controller), one row per input.cfg action (Enter: press the new
- *         key / button, - or Delete: clear), Reset to defaults; saved to input.cfg at once
- *  Help   Copy log to clipboard (header + end of the log file, for GitHub issues), Open log folder,
- *         Report a problem (GitHub), log path
- *  About  Version (from VERSION) and build date / time, update status (Enter: open the release page)
- *         and Check for updates (on / off, layout.cfg update_check; update_ui.c reads what the
- *         launcher found, the game itself never goes online)
- *  Debug  Warp to a room, spawn an enemy of the current room (debugtools.c), Logging (starts a log
- *         file when run from a terminal), Particles, Fog, Show FPS (window title), Speed (25 % ..
- *         unlimited). The retail code has no hidden debug menu to expose (searched: the only
- *         developer leftovers are the course list's E3Field / Test* names, whose course files are
- *         not on the ROM, the Dbg:* heaps and the event flag name cmn_debug_goal_on), so this menu
- *         holds the port's own tools and switches.
- *
- * Keys: Left / Right switch menus, Up / Down select, Enter / Space (or +) changes forward, - (or
- * Shift+Enter) backward, Escape / Backspace close. Gamepad: D-pad, A changes, Y backward, B / Start
- * close. Mouse: click a title to open its menu, click an item (right click: backward), click
- * outside closes. Video changes are saved to layout.cfg as with F2-F5.
- *
- * Text: native/platform/menu_font.h (tools/gen_menu_font.py), one textured-quad program. */
-#include "menu_font.h"
+ * 6 grouped sections (File, Display, Screens, Controls, Support, Advanced), responsive
+ * desktop / handheld / compact layouts, Sol double-framed live preview + Zoom in-game
+ * preview, Fable Lorule-violet modified dots + inline Confirm/Cancel + universal Reset,
+ * and MTSDF proportional typography via ui_layout.c & ui_draw.c.
+ */
+#include <ctype.h>
 #include <sys/stat.h>
-/* Update notifier (update_ui.h): compiled into this translation unit like layout.c; the file is guarded,
- * so platform.c may also include it before this one. A build that compiles it separately defines
- * PLAT_UPDATE_UI_SEPARATE. */
+
 #ifndef PLAT_UPDATE_UI_SEPARATE
 #include "update_ui.c"
 #else
 #include "update_ui.h"
 #endif
+
+#if defined(__GNUC__) || defined(__clang__)
+#define MENU_NOINLINE __attribute__((noinline))
+#else
+#define MENU_NOINLINE
+#endif
+
 #define SET_MAX 48
-static char set_names[SET_MAX][64];   /* save sets (File menu), below */
+static char set_names[SET_MAX][64];
 static int set_n, set_sel, set_scanned;
 static void set_scan_once(void);
 static int set_armed(void);
 
-/* g_menu_open, g_menu_sel, g_quit_req, g_menu_note: declared at the top of platform.c */
-static GLuint menu_prog, menu_vao, menu_vbo, menu_tex;
-static int g_menu_scroll, g_menu_max_rows = 1000;   /* long menus (Controls) scroll */
-static int g_bind_pad;                               /* Controls: 0 keyboard, 1 controller */
-static int g_bind_wait = -1;                         /* Controls: action waiting for a key / button */
+#define MI_BIND_BASE 200
+enum {
+    MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER,
+    MI_RES, MI_FULLSCREEN, MI_EDIT, MI_CONTROLS, MI_QUIT, MI_STYLE,
+    MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD,
+    MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET,
+    MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG,
+    MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE,
+    MI_SET_SEL, MI_SET_LOAD, MI_LANG,
+    MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO,
+    MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST,
+    MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK,
+    MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_UI_SCALE,
+    MI_COUNT
+};
+
+static int g_bind_pad;
+static int g_bind_wait = -1;
+static int g_confirm_mi = -1;
+static int g_hover_row = -1;
+static int g_hover_sec = -1;
+static float g_menu_scroll_y;
+static int g_slider_drag_mi = -1;
+static int g_scroll_drag;
+static int g_input_hint_kind; /* 0 = keyboard, 1 = gamepad, 2 = touch */
+static UiWorkspaceLayout g_menu_wl;
+static int g_menu_wl_valid;
+static int g_menu_ensured_sec = -1;
+static int g_menu_ensured_sel = -1;
+static char g_menu_note_live[160];
+
+static int g_warp_course = -1, g_warp_room = 1;
+static int g_spawn_sel;
+static const int menu_speeds[] = { 25, 50, 100, 200, 0 };
+
+static const char *const UI_SEC_NAMES[UI_SEC_COUNT] = {
+    "File", "Display", "Screens", "Controls", "Support", "Advanced"
+};
 
 static const char *bind_action_label(int a) {
     static const char *const L[IN_ACTION_COUNT] = {
         "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Start", "Select",
-        "D-pad up", "D-pad down", "D-pad left", "D-pad right",
-        "Circle pad up", "Circle pad down", "Circle pad left", "Circle pad right",
-        "C-stick up", "C-stick down", "C-stick left", "C-stick right",
-        "Input menu", "Esc menu", "Other screen"};
+        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
+        "Circle Pad Up", "Circle Pad Down", "Circle Pad Left", "Circle Pad Right",
+        "C-Stick Up", "C-Stick Down", "C-Stick Left", "C-Stick Right",
+        "Input Menu", "Esc Menu", "Other Screen"
+    };
     return (unsigned)a < IN_ACTION_COUNT ? L[a] : "?";
 }
 
-/* set (or clear: name "") the binding of action a for the current device and save input.cfg */
-static void bind_set(int a, const char *name) {
+static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_menu_note, sizeof g_menu_note, fmt, ap);
+    va_end(ap);
+    snprintf(g_menu_note_live, sizeof g_menu_note_live, "%s", g_menu_note);
+}
+
+static MENU_NOINLINE void bind_set(int a, const char *name) {
     InputConfig c;
     input_get_config(&c);
     char *dst = g_bind_pad ? c.pad.bind[a] : c.key[a];
     snprintf(dst, IN_BIND_LEN, "%s", name);
-    if (input_set_config(&c) == 0 && input_save(NULL) == 0)
-        snprintf(g_menu_note, sizeof g_menu_note, name[0] ? "%s = %s (saved)" : "%s cleared (saved)", bind_action_label(a), name);
-    else
-        snprintf(g_menu_note, sizeof g_menu_note, "Cannot save: %s", input_last_error());
+    if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
+        menu_set_note(name[0] ? "%s = %s (saved)" : "%s cleared (saved)", bind_action_label(a), name);
+        ui_osd_toast(bind_action_label(a), name[0] ? name : "Cleared", 1, 1500);
+    } else {
+        menu_set_note("Cannot save: %s", input_last_error());
+    }
 }
-static GLint menu_loc_size;
 
-typedef struct { float x, y, u, v, r, g, b, a; } MenuVtx;
-#define MENU_MAX_VTX (6 * 2048)
-static MenuVtx menu_vtx[MENU_MAX_VTX];
-static int menu_nv;
-
-enum { MI_RESUME, MI_WINDOWS, MI_SINGLE, MI_PRESET, MI_SWAP, MI_FILTER, MI_INTEGER, MI_RES, MI_FULLSCREEN, MI_EDIT,
-       MI_CONTROLS, MI_QUIT, MI_STYLE, MI_BIND_DEV, MI_BIND_RESET, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED, MI_WIDE, MI_RESET, MI_LOG_COPY, MI_LOG_FOLDER, MI_LOG_PATH, MI_REPORT, MI_DBG_LOG, MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO, MI_ZOOM, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST, MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK, MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_COUNT };
-
-typedef struct { const char *title; const int *items; int n; const char *const *notes; } MenuDef;
-#define MI_BIND_BASE 200   /* MI_BIND_BASE + InAction: one Controls row per action */
-static int menu_controls_items[5 + IN_ACTION_COUNT] = {MI_BIND_DEV, MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_BIND_RESET};   /* rest: menu_gl_init */
-static const char *const menu_controls_notes[] = {"Enter: press the new key / button   - or Delete: clear",
-                                                  "Several keys: edit input.cfg (\"A, B\" or \"Ctrl&X\")", NULL};
-static const int menu_file_items[] = {MI_RESUME, MI_SS_SLOT, MI_SS_SAVE, MI_SS_LOAD, MI_SET_SEL, MI_SET_LOAD, MI_LANG, MI_CONTROLS, MI_RESET, MI_QUIT};
-static const int menu_video_items[] = {
-#ifdef ALBW_ANDROID
-    MI_TOUCH,   /* on-screen controls (platform/vpad.c) */
-    MI_SCREEN2, /* bottom screen on a second display (platform/screen2.c) */
-#endif
-    MI_WINDOWS, MI_FULLSCREEN, MI_RES, MI_SINGLE, MI_SS_ITEMS, MI_WIDE, MI_ZOOM, MI_PRESET, MI_SWAP, MI_FILTER, MI_BRIGHT, MI_CONTRAST, MI_INTEGER, MI_VSYNC, MI_SHADERS, MI_EDIT, MI_STYLE};
-static const int menu_help_items[] = {MI_LOG_COPY, MI_LOG_FOLDER, MI_REPORT, MI_LOG_PATH};
-static const char *const menu_help_notes[] = {"Copy log, then paste it into the GitHub issue (Ctrl+V)",
-                                              "The log holds no ROM data or personal files", NULL};
-static int menu_about_items[6] = {MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE, MI_UPD_STATUS, MI_UPD_CHECK, 0};
-static const char *menu_about_notes[4] = {"Unofficial native port of A Link Between Worlds", "Needs your own ROM; none is included", NULL, NULL};
-static const int menu_debug_items[] = {MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO,
-                                       MI_DBG_LOG, MI_DBG_EFT, MI_DBG_FOG, MI_DBG_FPS, MI_DBG_SPEED};
-static const char *const menu_debug_notes[] = {"Warp and spawn are test tools: save first (F6)",
-                                               "A warp can leave the story in an odd state", NULL};
-static int g_warp_course = -1, g_warp_room = 1;   /* Debug > Warp: starts at the current room */
-static int g_spawn_sel;
-static void warp_init(void) {
+static MENU_NOINLINE void warp_init(void) {
     if (g_warp_course >= 0) return;
     int c, r;
-    if (dbg_in_game() && dbg_area(&c, &r) && dbg_courses[c].label && r <= dbg_courses[c].rooms) g_warp_course = c, g_warp_room = r;
+    if (dbg_in_game() && dbg_area(&c, &r) && dbg_courses[c].label && r <= dbg_courses[c].rooms)
+        g_warp_course = c, g_warp_room = r;
 }
 static int warp_course(void) { return g_warp_course >= 0 ? g_warp_course : 0; }
-/* the enemy chosen in the list of the current area (NULL: none here) */
-static const char *spawn_choice(int *k, int *n) {
-    int count;
+
+static MENU_NOINLINE const char *spawn_choice(int *k, int *n) {
+    int count = 0;
     dbg_enemy_here(-1, &count);
     if (n) *n = count;
     if (!dbg_in_game() || !count) return NULL;
@@ -124,150 +114,47 @@ static const char *spawn_choice(int *k, int *n) {
     if (k) *k = i;
     return dbg_enemy_here(i, NULL);
 }
-#define MENU_N(a) ((int)(sizeof(a) / sizeof(a)[0]))
-#define MENU_ABOUT_IDX 4
-static MenuDef menu_defs[] = {
-    {"File", menu_file_items, MENU_N(menu_file_items), NULL},
-    {"Video", menu_video_items, MENU_N(menu_video_items), NULL},
-    {"Controls", menu_controls_items, MENU_N(menu_controls_items), menu_controls_notes},
-    {"Help", menu_help_items, MENU_N(menu_help_items), menu_help_notes},
-    {"About", menu_about_items, 5, menu_about_notes},
-    {"Debug", menu_debug_items, MENU_N(menu_debug_items), menu_debug_notes},
-};
-#define MENU_COUNT MENU_N(menu_defs)
-static const int menu_speeds[] = {25, 50, 100, 200, 0};   /* Debug > Speed, percent (0 = unlimited) */
 
-static const char *MENU_VS =
-    "#version 330 core\n"
-    "layout(location=0) in vec2 pos; layout(location=1) in vec2 uv; layout(location=2) in vec4 col;\n"
-    "uniform vec4 size; out vec2 v_uv; out vec4 v_col;\n"
-    "void main() { gl_Position = vec4(pos.x / size.x * 2.0 - 1.0, 1.0 - pos.y / size.y * 2.0, 0.0, 1.0);\n"
-    "  v_uv = uv; v_col = col; }\n";
-static const char *MENU_FS =
-    "#version 330 core\n"
-    "in vec2 v_uv; in vec4 v_col; uniform sampler2D tex; out vec4 o;\n"
-    "void main() { o = vec4(v_col.rgb, v_col.a * texture(tex, v_uv).r); }\n";
-
-static void menu_gl_init(void) {
-    for (int a = 0; a < IN_ACTION_COUNT; a++) menu_controls_items[5 + a] = MI_BIND_BASE + a;
-    if (menu_prog) return;
-    menu_prog = gl_program(MENU_VS, MENU_FS);
-    menu_loc_size = glGetUniformLocation(menu_prog, "size");
-    glUseProgram(menu_prog);
-    glUniform1i(glGetUniformLocation(menu_prog, "tex"), 0);
-    glGenVertexArrays(1, &menu_vao);
-    glGenBuffers(1, &menu_vbo);
-    glBindVertexArray(menu_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, menu_vbo);
-    glBufferData(GL_ARRAY_BUFFER, sizeof menu_vtx, NULL, GL_DYNAMIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(MenuVtx), (void *)0);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(MenuVtx), (void *)(2 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(MenuVtx), (void *)(4 * sizeof(float)));
-    glBindVertexArray(0);
-    glGenTextures(1, &menu_tex);
-    glBindTexture(GL_TEXTURE_2D, menu_tex);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, 0x8229 /* GL_R8 */, MENU_FONT_ATLAS_W, MENU_FONT_ATLAS_H, 0, 0x1903 /* GL_RED */,
-                 GL_UNSIGNED_BYTE, menu_font_atlas);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+static MENU_NOINLINE void menu_gl_init(void) {
+    ui_gl_init();
 }
 
-/* one quad: atlas cell `c` (32..127; 127 = solid) stretched over (x, y, w, h) */
-static void menu_quad(float x, float y, float w, float h, int c, float r, float g, float b, float a) {
-    if (menu_nv + 6 > MENU_MAX_VTX || c < 32 || c > 127) return;
-    int i = c - 32;
-    float u0 = (float)((i % 16) * MENU_FONT_W) / MENU_FONT_ATLAS_W, v0 = (float)((i / 16) * MENU_FONT_H) / MENU_FONT_ATLAS_H;
-    float u1 = u0 + (float)MENU_FONT_W / MENU_FONT_ATLAS_W, v1 = v0 + (float)MENU_FONT_H / MENU_FONT_ATLAS_H;
-    if (c == 127) {   /* sample the middle of the solid cell: no filtering at its edges */
-        u0 = u1 = (u0 + u1) * 0.5f;
-        v0 = v1 = (v0 + v1) * 0.5f;
-    }
-    MenuVtx q[4] = {{x, y, u0, v0, r, g, b, a}, {x + w, y, u1, v0, r, g, b, a}, {x, y + h, u0, v1, r, g, b, a},
-                    {x + w, y + h, u1, v1, r, g, b, a}};
-    static const int idx[6] = {0, 1, 2, 2, 1, 3};
-    for (int k = 0; k < 6; k++) menu_vtx[menu_nv++] = q[idx[k]];
-}
-
-static void menu_rect(float x, float y, float w, float h, float r, float g, float b, float a) {
-    menu_quad(x, y, w, h, 127, r, g, b, a);
-}
-
-static void menu_text(float x, float y, float s, const char *t, float r, float g, float b, float a) {
-    for (; *t; t++, x += MENU_FONT_W * s)
-        if (*t != ' ') menu_quad(x, y, MENU_FONT_W * s, MENU_FONT_H * s, (unsigned char)*t, r, g, b, a);
-}
-
-/* the window the menu is drawn in: the top window, or the bottom one when only it is shown */
 static SDL_Window *menu_window(void) {
-    if (g_separate && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP) && win_bottom) return win_bottom;
+    if (g_separate && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP) && win_bottom)
+        return win_bottom;
     return win;
 }
 
+static int menu_fullscreen(void) {
+    return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
+static const char *log_file(void) {
+    const char *p = getenv("ALBW_LOG_FILE");
+    return p && *p ? p : NULL;
+}
+
+/* ------------------------------------------------------------------ Updater sync (ss_convert ABI kept) */
 static uint64_t g_upd_install_armed_ns;
 
-/* keep About tab items (optional Download and install row) and ALBW_UPDATE_STATUS note in sync.
- * Preserves the selected MI_* item ID across row insertion/removal (clamp only if removed).
- * noinline: menu_run / menu_activate / menu_label are inlined into plat_end_frame */
-static __attribute__((noinline)) void menu_about_sync(void) {
-    int sel_id = -1;
-    if (g_menu_cur == MENU_ABOUT_IDX && g_menu_sel >= 0 && g_menu_sel < menu_defs[MENU_ABOUT_IDX].n)
-        sel_id = menu_about_items[g_menu_sel];
-    if (update_ui_can_install()) {
-        menu_about_items[0] = MI_ABOUT_VER;
-        menu_about_items[1] = MI_ABOUT_BUILD;
-        menu_about_items[2] = MI_ABOUT_SITE;
-        menu_about_items[3] = MI_UPD_INSTALL;
-        menu_about_items[4] = MI_UPD_STATUS;
-        menu_about_items[5] = MI_UPD_CHECK;
-        menu_defs[MENU_ABOUT_IDX].n = 6;
-    } else {
-        menu_about_items[0] = MI_ABOUT_VER;
-        menu_about_items[1] = MI_ABOUT_BUILD;
-        menu_about_items[2] = MI_ABOUT_SITE;
-        menu_about_items[3] = MI_UPD_STATUS;
-        menu_about_items[4] = MI_UPD_CHECK;
-        menu_defs[MENU_ABOUT_IDX].n = 5;
-        g_upd_install_armed_ns = 0;
-    }
-    if (g_menu_cur == MENU_ABOUT_IDX) {
-        int found = -1;
-        if (sel_id >= 0) {
-            for (int k = 0; k < menu_defs[MENU_ABOUT_IDX].n; k++) {
-                if (menu_about_items[k] == sel_id) { found = k; break; }
-            }
-        }
-        if (found >= 0) g_menu_sel = found;
-        else if (g_menu_sel >= menu_defs[MENU_ABOUT_IDX].n) g_menu_sel = menu_defs[MENU_ABOUT_IDX].n - 1;
-        else if (g_menu_sel < 0) g_menu_sel = 0;
-    }
-    const char *st = update_ui_startup_status();
-    menu_about_notes[2] = (st && st[0]) ? st : NULL;
+static MENU_NOINLINE int menu_upd_install_armed(void) {
+    return (g_confirm_mi == MI_UPD_INSTALL) ||
+           (g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull);
 }
 
-static __attribute__((noinline)) int menu_upd_install_armed(void) {
-    return g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull;
-}
-
-static __attribute__((noinline)) void menu_upd_install_label(char *buf, size_t n) {
+static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "update");
     if (menu_upd_install_armed())
-        snprintf(buf, n, "Install %s: unsaved progress lost - press again", v);
+        snprintf(buf, n, "Install %s (confirm)", v);
     else
-        snprintf(buf, n, "Download and install %s", v);
+        snprintf(buf, n, "Download & install %s", v);
 }
 
-static __attribute__((noinline)) void menu_upd_install_exit(void) {
+static MENU_NOINLINE void menu_upd_install_exit(void) {
     if (update_ui_write_install_request() != 0) {
         fprintf(stderr, "update: failed to write one-shot install request token\n");
-        snprintf(g_menu_note, sizeof g_menu_note, "Cannot initiate update handoff (token write failed)");
+        menu_set_note("Cannot initiate update handoff (token write failed)");
         return;
     }
     fprintf(stderr, "update: handoff to Windows launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
@@ -277,412 +164,108 @@ static __attribute__((noinline)) void menu_upd_install_exit(void) {
     _exit(ALBW_UPD_EXIT_INSTALL);
 }
 
-/* the update notifier follows layout.cfg update_check and re-reads update.cache (at most every
- * UPDATE_UI_POLL_SECONDS: a stat), so what a launcher finds after the start shows without a restart */
-static __attribute__((noinline)) void menu_update_sync(void) {
+static MENU_NOINLINE void menu_about_sync(void) {
+    /* Kept out-of-line for ss_convert never_blocks ABI stability; items built dynamically by section */
+    (void)update_ui_startup_status();
+}
+
+static MENU_NOINLINE void menu_update_sync(void) {
     update_ui_set_enabled(g_layout_cfg.update_check);
     if (update_ui_poll()) {
         char v[ALBW_UPD_VER_MAX + 2];
-        if (update_ui_available(v, sizeof v)) fprintf(stderr, "update: %s is available (Esc > About)\n", v);
+        if (update_ui_available(v, sizeof v))
+            fprintf(stderr, "update: %s is available (Esc > Support)\n", v);
     }
     menu_about_sync();
 }
 
-static __attribute__((noinline)) void menu_upd_install_press(void) {
+static MENU_NOINLINE void menu_upd_install_press(void) {
     menu_update_sync();
     if (!update_ui_can_install()) {
         g_upd_install_armed_ns = 0;
-        snprintf(g_menu_note, sizeof g_menu_note, "In-app update is not available for this release");
+        g_confirm_mi = -1;
+        menu_set_note("In-app update is not available for this release");
         return;
     }
     if (!menu_upd_install_armed()) {
+        g_confirm_mi = MI_UPD_INSTALL;
         g_upd_install_armed_ns = plat_ticks_ns();
-        const char *cur = getenv("ALBW_VERSION");
-        snprintf(g_menu_note, sizeof g_menu_note,
-                 "Unsaved progress will be lost! Old files -> backup-%s/; states convert (ss_convert). Press again",
-                 cur && *cur ? cur : "prev");
         return;
     }
     g_upd_install_armed_ns = 0;
+    g_confirm_mi = -1;
     menu_upd_install_exit();
 }
 
-static int menu_fullscreen(void) { return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0; }
-
-static const char *log_file(void) { const char *p = getenv("ALBW_LOG_FILE"); return p && *p ? p : NULL; }
-/* Slider rows (Zoom out, Brightness, Contrast): a bar ZOOM_BAR_CHARS wide that starts ZOOM_BAR_AT
- * characters into the row */
-#define ZOOM_BAR_AT 15
-#define ZOOM_BAR_CHARS 20
-static void menu_zoom_set(int percent) {
-    if (plat_zoom_set(percent) || !g_menu_note[0])
-        snprintf(g_menu_note, sizeof g_menu_note, "Shown when you resume. In game: PageDown / PageUp");
-}
-static int menu_is_slider(int i) { return i == MI_ZOOM || i == MI_BRIGHT || i == MI_CONTRAST; }
-static int *slider_val(int i, int *lo, int *hi) {
-    *lo = i == MI_ZOOM ? LAYOUT_ZOOM_MIN : LAYOUT_PIC_MIN;
-    *hi = i == MI_ZOOM ? LAYOUT_ZOOM_MAX : LAYOUT_PIC_MAX;
-    return i == MI_ZOOM ? &g_layout_cfg.zoom : i == MI_BRIGHT ? &g_layout_cfg.brightness : &g_layout_cfg.contrast;
-}
-static float slider_share(int i) {
-    int lo, hi, v = *slider_val(i, &lo, &hi);
-    return (float)(v - lo) / (hi - lo);
-}
-/* brightness / contrast: shown at once (the paused frame is redrawn with it), saved to layout.cfg */
-static void slider_set(int i, int v) {
-    if (i == MI_ZOOM) { menu_zoom_set(v); return; }
-    int lo, hi, *p = slider_val(i, &lo, &hi);
-    v = v < lo ? lo : v > hi ? hi : v;
-    if (v == *p) return;
-    *p = v;
-    plat_layout_changed();
-    fprintf(stderr, "layout: %s %d %%\n", i == MI_BRIGHT ? "brightness" : "contrast", v);
-    snprintf(g_menu_note, sizeof g_menu_note, "Saved. Enter: back to 100 %%");
-}
-/* Esc menu: one or two plain sentences on what the highlighted row does (drawn beside it, menu_draw_tip) */
-static const char *menu_help(int i) {
-    if (i >= MI_BIND_BASE) return "Press Enter, then the new key or button for this action. Delete clears it.";
-    switch (i) {
-    case MI_RESUME: return "Close the menu and go back to the game.";
-    case MI_SS_SLOT: return "Which of the 10 slots Save state and Load state use.";
-    case MI_SS_SAVE: return "Save the game exactly as it is now into the chosen slot.";
-    case MI_SS_LOAD: return "Jump back to the moment saved in the chosen slot.";
-    case MI_SET_SEL: return "Choose a save set: a folder of game save files, kept under save-sets.";
-    case MI_SET_LOAD: return "Use the chosen save set's files and restart the game.";
-    case MI_LANG: return "Language of the game's text. Used after File > Reset game.";
-    case MI_CONTROLS: return "Read input.cfg again after editing it by hand.";
-    case MI_RESET: return "Restart from the title screen. Progress since your last save is lost.";
-    case MI_QUIT: return "Close the game.";
-    case MI_BIND_DEV: return "Show and change the keyboard keys or the controller buttons.";
-    case MI_RUMBLE: return "Controller vibration strength (Off, Low, Medium, or High).";
-    case MI_RUMBLE_SUSTAIN: return "Sustained tremor & heartbeat intensity (0 to 100%).";
-    case MI_RUMBLE_LOW_HP: return "Gentle double-heartbeat rumble pulse when health is low.";
-    case MI_BIND_RESET: return "Put every key or button for this device back to the default.";
-    case MI_TOUCH: return "On-screen buttons for touch screens. Auto hides them when a controller is connected.";
-    case MI_SCREEN2: return "Show the bottom screen on a second display, if one is connected.";
-    case MI_WINDOWS: return "Joined: both screens in one window. Separate: one window per screen.";
-    case MI_FULLSCREEN: return "Fill the whole display with the game window.";
-    case MI_RES: return "How sharp the 3D picture is: 1x is the 3DS's own size. Higher is sharper but slower.";
-    case MI_SINGLE: return "Show one screen at a time. Tab (or the button you set) switches to the other.";
-    case MI_SS_ITEMS: return "In single-screen mode, show your X / Y / B items in a corner of the top screen.";
-    case MI_WIDE: return "Stretch the view to 16:9 to show more of the world at the sides.";
-    case MI_ZOOM: return "Pull the camera back to see more around Link. The game's own view is 100 %.";
-    case MI_PRESET: return "How the two screens are arranged in the joined window.";
-    case MI_SWAP: return "Swap the places of the top and bottom screens.";
-    case MI_FILTER: return "Linear: smooth when scaled up. Nearest: sharp, blocky pixels.";
-    case MI_BRIGHT: return "Make the picture lighter or darker. Enter sets it back to 100 %.";
-    case MI_CONTRAST: return "Make the picture punchier or flatter. Enter sets it back to 100 %.";
-    case MI_INTEGER: return "Scale the screens by whole numbers only, for even, crisp pixels.";
-    case MI_VSYNC: return "Wait for the display to avoid tearing. Auto uses it only on 60, 120 or 240 Hz displays.";
-    case MI_SHADERS: return "At start-up: prepare effects before playing (no stutter later). While playing: start at once.";
-    case MI_EDIT: return "Drag and resize the screens in the joined window with the mouse.";
-    case MI_STYLE: return "Bar: menus along the top. Centered: one panel in the middle of the window.";
-    case MI_LOG_COPY: return "Copy the log, to paste into a bug report.";
-    case MI_LOG_FOLDER: return "Open the folder that holds the log files.";
-    case MI_REPORT: return "Open the GitHub page where you can report a problem.";
-    case MI_LOG_PATH: return "Where this run's log file is.";
-    case MI_ABOUT_VER: return "The version of the port you are running.";
-    case MI_ABOUT_BUILD: return "When this copy of the port was built.";
-    case MI_ABOUT_SITE: return "Open the project's GitHub page.";
-    case MI_UPD_INSTALL:
-        return menu_upd_install_armed()
-                   ? "Unsaved progress will be lost! Old files -> backup-<ver>/; states convert (ss_convert). Press Enter again."
-                   : "Download, verify SHA-256 & install. Unsaved progress lost; old files -> backup-<ver>/; states convert (ss_convert).";
-    case MI_UPD_STATUS: return "Shows if a newer release is available. Enter opens the releases page.";
-    case MI_UPD_CHECK: return "Check once a day at start-up for a newer release (off: never checks).";
-    case MI_WARP_COURSE: return "Test tool: the area to warp to.";
-    case MI_WARP_ROOM: return "Test tool: the room of that area to warp to.";
-    case MI_WARP_GO: return "Test tool: go to the chosen area and room. Save first.";
-    case MI_SPAWN_SEL: return "Test tool: an enemy that is loaded in this room.";
-    case MI_SPAWN_GO: return "Test tool: make the chosen enemy appear next to Link.";
-    case MI_DBG_LOG: return "Write a log file, to help with bug reports.";
-    case MI_DBG_EFT: return "Turn particle effects (sparks, dust, smoke) off or on.";
-    case MI_DBG_FOG: return "Turn the game's fog off or on.";
-    case MI_DBG_FPS: return "Show frames per second in the window's title bar.";
-    case MI_DBG_SPEED: return "Game speed. Unlimited runs as fast as your computer can.";
-    default: return NULL;
-    }
-}
-
-static void menu_label(int i, char *buf, size_t n) {
-    if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
-        int a = i - MI_BIND_BASE;
-        if (a == g_bind_wait) { snprintf(buf, n, "%-16s ... press a %s (Esc: cancel)", bind_action_label(a), g_bind_pad ? "button" : "key"); return; }
-        InputConfig c;
-        input_get_config(&c);
-        const char *b = g_bind_pad ? c.pad.bind[a] : c.key[a];
-        snprintf(buf, n, "%-16s %s", bind_action_label(a), b[0] ? b : "-");
+/* ------------------------------------------------------------------ Logs & Save Sets */
+#define LOG_COPY_MAX (96 * 1024)
+static MENU_NOINLINE void log_copy(void) {
+    const char *path = log_file();
+    if (!path) {
+        menu_set_note("No log file: started from a terminal (output is in console)");
+        ui_osd_toast("Log Copy", "No file (terminal)", 0, 1800);
         return;
     }
-    switch (i) {
-    case MI_RESUME: snprintf(buf, n, "Resume"); break;
-    case MI_BIND_DEV: snprintf(buf, n, "Device         < %s >", g_bind_pad ? "Controller" : "Keyboard"); break;
-    case MI_RUMBLE: {
-        static const char *const nm[4] = {"Off", "Low", "Medium", "High"};
-        const char *cur = nm[(unsigned)g_layout_cfg.rumble < 4 ? g_layout_cfg.rumble : LAYOUT_RUMBLE_HIGH];
-        if (rumble_master_locked())
-            snprintf(buf, n, "Rumble         < %s (ALBW_RUMBLE: %d%%) >", cur, (int)(rumble_get_master() * 100.0f + 0.5f));
-        else
-            snprintf(buf, n, "Rumble         < %s >", cur);
-        break;
-    }
-    case MI_RUMBLE_SUSTAIN:
-        snprintf(buf, n, "Rumble sustain < %d%% >", g_layout_cfg.rumble_sustain);
-        break;
-    case MI_RUMBLE_LOW_HP:
-        snprintf(buf, n, "Low-HP rumble  < %s >", g_layout_cfg.rumble_low_hp ? "On" : "Off");
-        break;
-    case MI_BIND_RESET: snprintf(buf, n, "Reset %s controls to defaults", g_bind_pad ? "controller" : "keyboard"); break;
-    case MI_WINDOWS: snprintf(buf, n, "Windows        < %s >", g_separate ? "Separate" : "Joined"); break;
-    case MI_SINGLE: snprintf(buf, n, "Single screen  < %s >", g_layout_cfg.single_screen ? "On (Tab: other screen)" : "Off"); break;
-    case MI_SS_ITEMS: snprintf(buf, n, "  Items shown  < %s >", g_layout_cfg.ss_items ? "On (single screen)" : "Off"); break;
-    case MI_LANG: {
-        static const char *const nm[] = {"Computer's language", "English", "Francais", "Deutsch", "Italiano", "Espanol"};
-        snprintf(buf, n, "Language       < %s >", nm[(unsigned)g_layout_cfg.language < 6 ? g_layout_cfg.language : 0]);
-        break;
-    }
-    case MI_ZOOM: snprintf(buf, n, "Zoom out%*s%3d %%", ZOOM_BAR_AT - 8 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.zoom); break;
-    case MI_BRIGHT: snprintf(buf, n, "Brightness%*s%3d %%", ZOOM_BAR_AT - 10 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.brightness); break;
-    case MI_CONTRAST: snprintf(buf, n, "Contrast%*s%3d %%", ZOOM_BAR_AT - 8 + ZOOM_BAR_CHARS + 2, "", g_layout_cfg.contrast); break;
-    case MI_TOUCH:
-        snprintf(buf, n, "Touch controls < %s >", g_layout_cfg.touch_controls == LAYOUT_TOUCH_OFF ? "Off"
-                 : g_layout_cfg.touch_controls == LAYOUT_TOUCH_AUTO ? "Auto (off with a controller)" : "On");
-        break;
-#ifdef ALBW_ANDROID
-    case MI_SCREEN2: {
-        int m = g_layout_cfg.second_screen;
-        snprintf(buf, n, "Second screen  < %s >", m == LAYOUT_S2_OFF ? "Off" : m == LAYOUT_S2_ON ? (s2_active() ? "On" : "On (none found)")
-                 : s2_active() ? "Auto (in use)" : "Auto (none found)");
-        break;
-    }
-#endif
-    case MI_WIDE: snprintf(buf, n, "Widescreen (F10)  < %s >", g_layout_cfg.widescreen ? "16:9" : "Off (5:3)"); break;
-    case MI_PRESET: snprintf(buf, n, "Layout         < %s >", layout_preset_name(g_layout_cfg.preset)); break;
-    case MI_SWAP: snprintf(buf, n, "Swap screens   < %s >", g_layout_cfg.swap ? "On" : "Off"); break;
-    case MI_FILTER: snprintf(buf, n, "Filter         < %s >", g_layout_cfg.linear_filter ? "Linear" : "Nearest"); break;
-    case MI_INTEGER: snprintf(buf, n, "Integer scale  < %s >", g_layout_cfg.integer_scale ? "On" : "Off"); break;
-    case MI_RES: snprintf(buf, n, "Resolution     < %dx (%dx%d) >", render_get_scale(), 400 * render_get_scale(), 240 * render_get_scale()); break;
-    case MI_FULLSCREEN: snprintf(buf, n, "Fullscreen     < %s >", menu_fullscreen() ? "On" : "Off"); break;
-    case MI_SHADERS: snprintf(buf, n, "Shader loading < %s >", g_layout_cfg.shader_startup ? "At start-up" : "While playing"); break;
-    case MI_VSYNC: {   /* the setting, then what it does on this display */
-        static const char *const nm[3] = {"Off", "On", "Auto"};
-        char st[48] = "";
-        if (!cfg.vsync) snprintf(st, sizeof st, " (off: --no-vsync)");
-        else if (g_vsync_k > 1) snprintf(st, sizeof st, " (%.0f Hz, every %d)", (double)g_vsync_hz, g_vsync_k);
-        else if (g_vsync_k == 1 && g_vsync_hz > 0) snprintf(st, sizeof st, " (%.0f Hz)", (double)g_vsync_hz);
-        else if (g_vsync_k == 0 && g_layout_cfg.vsync != LAYOUT_VSYNC_OFF) {   /* not a 60 Hz multiple, or refused */
-            if (g_vsync_hz > 0) snprintf(st, sizeof st, " (%.0f Hz: off)", (double)g_vsync_hz);
-            else snprintf(st, sizeof st, " (off)");
-        }
-        snprintf(buf, n, "VSync          < %s%s >", nm[(unsigned)g_layout_cfg.vsync < 3 ? g_layout_cfg.vsync : LAYOUT_VSYNC_AUTO], st);
-        break;
-    }
-    case MI_EDIT: snprintf(buf, n, "Edit layout with the mouse (F3)"); break;
-    case MI_CONTROLS: snprintf(buf, n, "Reload controls (input.cfg)"); break;
-    case MI_QUIT: snprintf(buf, n, "Quit game"); break;
-    case MI_LOG_COPY: snprintf(buf, n, "Copy log to clipboard"); break;
-    case MI_LOG_FOLDER: snprintf(buf, n, "Open log folder"); break;
-    case MI_REPORT: snprintf(buf, n, "Report a problem (opens GitHub)"); break;
-    case MI_LOG_PATH: snprintf(buf, n, "Log: %s", log_file() ? log_file() : "none (terminal)"); break;
-    case MI_RESET: snprintf(buf, n, "%s", plat_reset_armed() ? "Reset game: press again to confirm" : "Reset game (unsaved progress is lost)"); break;
-    case MI_STYLE: snprintf(buf, n, "Menu style     < %s >", g_layout_cfg.menu_centered ? "Centered" : "Bar"); break;
-    case MI_SS_SLOT: {
-        char info[64] = "unavailable";
-        if (albw_ss_slot_info) albw_ss_slot_info(g_ss_slot, info, sizeof info);
-        snprintf(buf, n, "State slot     < %d: %s >", g_ss_slot + 1, info);
-        break;
-    }
-    case MI_SS_SAVE: snprintf(buf, n, "Save state  (F6)"); break;
-    case MI_SS_LOAD: snprintf(buf, n, "Load state  (F7)"); break;
-    case MI_SET_SEL:
-        set_scan_once();
-        if (set_n) snprintf(buf, n, "Save set       < %s >", set_names[set_sel]);
-        else snprintf(buf, n, "Save set       (none: see note)");
-        break;
-    case MI_SET_LOAD:
-        snprintf(buf, n, "%s", set_armed() ? "Load set: press again to confirm" : "Load this save set (restarts)");
-        break;
-    case MI_ABOUT_VER: { const char *v = getenv("ALBW_VERSION"); snprintf(buf, n, "Version: %s", v && *v ? v : "(unknown)"); break; }
-    case MI_ABOUT_BUILD: snprintf(buf, n, "Built: %s %s", __DATE__, __TIME__); break;
-    case MI_ABOUT_SITE: snprintf(buf, n, "github.com/spacestate1/albw-native"); break;
-    case MI_UPD_INSTALL: menu_upd_install_label(buf, n); break;
-    case MI_UPD_STATUS: update_ui_status_text(buf, n); break;
-    case MI_UPD_CHECK:
-        snprintf(buf, n, "Check for updates  < %s >", !g_layout_cfg.update_check ? "Off"
-                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Off (ALBW_NO_UPDATE_CHECK)" : "On (daily, at start)");
-        break;
-    case MI_WARP_COURSE:
-        warp_init();
-        snprintf(buf, n, "Warp: area     < %s >", dbg_courses[warp_course()].label);
-        break;
-    case MI_WARP_ROOM:
-        warp_init();
-        snprintf(buf, n, "Warp: room     < %d of %d >", g_warp_room, dbg_courses[warp_course()].rooms);
-        break;
-    case MI_WARP_GO: snprintf(buf, n, "Warp there"); break;
-    case MI_SPAWN_SEL: {
-        int k = 0, count = 0;
-        const char *e = spawn_choice(&k, &count);
-        if (e) snprintf(buf, n, "Enemy          < %s > %d/%d", e + (strncmp(e, "Enemy", 5) ? 0 : 5), k + 1, count);
-        else snprintf(buf, n, "Enemy          %s", dbg_in_game() ? "(none loaded in this room)" : "(start a game first)");
-        break;
-    }
-    case MI_SPAWN_GO: snprintf(buf, n, "Spawn it next to Link"); break;
-    case MI_DBG_LOG: snprintf(buf, n, "Logging        < %s >", log_file() ? "On (Help > Copy log)" : "Off"); break;
-    case MI_DBG_EFT: snprintf(buf, n, "Particles      < %s >", g_dbg_eft_off ? "Off" : "On"); break;
-    case MI_DBG_FOG: snprintf(buf, n, "Fog            < %s >", g_dbg_fog_off ? "Off" : "On"); break;
-    case MI_DBG_FPS: snprintf(buf, n, "Show FPS       < %s >", g_dbg_show_fps ? "On (title bar)" : "Off"); break;
-    case MI_DBG_SPEED:
-        if (g_dbg_speed) snprintf(buf, n, "Speed          < %d %% >", g_dbg_speed);
-        else snprintf(buf, n, "Speed          < Unlimited >");
-        break;
-    default: buf[0] = 0;
-    }
-}
-
-/* geometry for a window of ww x wh pixels. Bar style: the tab bar spans the window's top edge
- * and the open menu drops down under its title. Centered style: one panel in the middle, the
- * same tab bar along its top and the open menu filling the panel (sized for the largest menu, so
- * switching tabs does not resize it). */
-typedef struct {
-    float s, row, bar_h;           /* text scale, item row height, bar height */
-    float bx, by, bw;              /* the tab bar */
-    float tx[MENU_COUNT + 1];      /* title x positions (tx[m] .. tx[m + 1]) */
-    float dx, dy, dw, dh;          /* dropdown of the current menu (centered: the panel body) */
-    int nnotes;
-} MenuGeom;
-
-/* width (characters) and height (pixels) of menu m's dropdown */
-static void menu_size(int m, float row, size_t *chars, float *h, int *nnotes) {
-    const MenuDef *d = &menu_defs[m];
-    char buf[96];
-    size_t longest = 24;
-    for (int k = 0; k < d->n; k++) {
-        menu_label(d->items[k], buf, sizeof buf);
-        if (strlen(buf) > longest) longest = strlen(buf);
-    }
-    int nn = 0;
-    for (const char *const *t = d->notes; t && *t; t++, nn++)
-        if (strlen(*t) * 0.75 > longest) longest = (size_t)(strlen(*t) * 0.75) + 1;
-    *chars = longest + 3;
-    int rows = d->n < g_menu_max_rows ? d->n : g_menu_max_rows;
-    *h = rows * row + row * 0.5f + (nn ? (nn + 0.5f) * row * 0.8f : 0);
-    *nnotes = nn;
-}
-
-static void menu_geom(int ww, int wh, MenuGeom *g) {
-    float sc = wh / 540.0f;
-    if (sc < 0.6f) sc = 0.6f;
-    if (sc > 2.0f) sc = 2.0f;
-    g->s = sc;
-    g->row = MENU_FONT_H * sc * 1.5f;
-    g->bar_h = MENU_FONT_H * sc * 1.7f;
-    g_menu_max_rows = (int)((wh - g->bar_h - g->row * 4.5f) / g->row);   /* room for the notes */
-    if (g_menu_max_rows < 4) g_menu_max_rows = 4;
-    float cw = MENU_FONT_W * sc;
-    size_t chars;
-    float h;
-    menu_size(g_menu_cur, g->row, &chars, &h, &g->nnotes);
-    if (!g_layout_cfg.menu_centered) {
-        g->bx = 0, g->by = 0, g->bw = (float)ww;
-        g->dw = chars * cw;
-        g->dh = h;
-    } else {
-        size_t mc = 0;
-        float mh = 0;
-        for (int m = 0; m < MENU_COUNT; m++) {
-            size_t c; float hh; int nn;
-            menu_size(m, g->row, &c, &hh, &nn);
-            if (c > mc) mc = c;
-            if (hh > mh) mh = hh;
-        }
-        g->bw = mc * cw;
-        if (g->bw > ww - 8) g->bw = (float)(ww - 8);
-        g->dh = mh;
-        g->bx = (ww - g->bw) * 0.5f;
-        g->by = (wh - g->bar_h - mh) * 0.5f;
-        if (g->by < 0) g->by = 0;
-        g->dw = g->bw;
-    }
-    float x = g->bx + cw;
-    for (int m = 0; m < MENU_COUNT; m++) {
-        g->tx[m] = x;
-        x += (strlen(menu_defs[m].title) + 3) * cw;
-    }
-    g->tx[MENU_COUNT] = x;
-    if (!g_layout_cfg.menu_centered) {
-        if (g->dw > ww - 8) g->dw = (float)(ww - 8);
-        g->dx = g->tx[g_menu_cur] - cw * 0.5f;
-        if (g->dx + g->dw > ww - 4) g->dx = ww - 4 - g->dw;
-        if (g->dx < 4) g->dx = 4;
-    } else g->dx = g->bx;
-    g->dy = g->by + g->bar_h;
-}
-
-/* ---- Help menu: the log (stderr) goes to the file named by ALBW_LOG_FILE (AppRun, the Windows
- * loader); a terminal run has none. Copy puts a header (port version, platform, GPU) and the last
- * part of it on the clipboard, to paste into a GitHub issue. */
-#define LOG_COPY_MAX (96 * 1024)
-static __attribute__((noinline)) void log_copy(void) {   /* noinline: menu_activate is inlined into plat_end_frame */
-    const char *path = log_file();
-    if (!path) { snprintf(g_menu_note, sizeof g_menu_note, "No log file: started from a terminal (the output is there)"); return; }
     fflush(stderr);
     FILE *f = fopen(path, "rb");
-    if (!f) { snprintf(g_menu_note, sizeof g_menu_note, "Cannot read %s", path); return; }
+    if (!f) { menu_set_note("Cannot read %s", path); return; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f), from = n > LOG_COPY_MAX ? n - LOG_COPY_MAX : 0;
     fseek(f, from, SEEK_SET);
-    char *buf = malloc(LOG_COPY_MAX + 512);
+    char *buf = (char *)malloc(LOG_COPY_MAX + 512);
     if (!buf) { fclose(f); return; }
     const char *ver = getenv("ALBW_VERSION");
     const char *ren = (const char *)glGetString(GL_RENDERER);
-    int h = snprintf(buf, 400, "ALBW native port %s | %s | %s\n%s", ver && *ver ? ver : "(version unknown)", SDL_GetPlatform(),
+    int h = snprintf(buf, 400, "ALBW native port %s | %s | %s\n%s",
+                     ver && *ver ? ver : "(version unknown)", SDL_GetPlatform(),
                      ren ? ren : "(unknown)", from ? "[log start cut off]\n" : "");
-    size_t hoff = h < 0 ? 0u : ((size_t)h >= 400u ? 399u : (size_t)h);   /* snprintf returns the untruncated length */
+    size_t hoff = h < 0 ? 0u : ((size_t)h >= 400u ? 399u : (size_t)h);
     size_t got = fread(buf + hoff, 1, LOG_COPY_MAX, f);
     fclose(f);
     buf[hoff + got] = 0;
-    if (SDL_SetClipboardText(buf)) snprintf(g_menu_note, sizeof g_menu_note, "Log copied (%zu KB): paste it into the issue", (hoff + got + 1023) / 1024);
-    else snprintf(g_menu_note, sizeof g_menu_note, "Cannot copy: %s", SDL_GetError());
+    if (SDL_SetClipboardText(buf)) {
+        menu_set_note("Log copied (%zu KB): paste into your GitHub issue", (hoff + got + 1023) / 1024);
+        ui_osd_toast("Log Copied", "In clipboard", 1, 1800);
+    } else {
+        menu_set_note("Cannot copy: %s", SDL_GetError());
+    }
     free(buf);
 }
-/* Debug > Logging: a terminal run has no log file; start one now (stderr is redirected to it, so what
- * the game prints from here on is kept and Help > Copy log works). A launcher's log is always on. */
-static void log_enable(void) {
-    if (log_file()) { snprintf(g_menu_note, sizeof g_menu_note, "Logging is on: %s", log_file()); return; }
+
+static MENU_NOINLINE void log_enable(void) {
+    if (log_file()) { menu_set_note("Logging active: %s", log_file()); return; }
     const char *home = getenv("HOME"), *xs = getenv("XDG_STATE_HOME");
     static char path[1024];
-    if (xs && *xs) snprintf(path, sizeof path, "%s/albw-port/", xs);   /* portable mode moves it */
+    if (xs && *xs) snprintf(path, sizeof path, "%s/albw-port/", xs);
     else snprintf(path, sizeof path, "%s/.local/state/albw-port/", home && *home ? home : ".");
     SDL_CreateDirectory(path);
     strncat(path, "last-run.log", sizeof path - strlen(path) - 1);
-    if (!freopen(path, "w", stderr)) { snprintf(g_menu_note, sizeof g_menu_note, "Cannot write %s", path); return; }
+    if (!freopen(path, "w", stderr)) { menu_set_note("Cannot write %s", path); return; }
     setvbuf(stderr, NULL, _IONBF, 0);
     static char env[1100];
     snprintf(env, sizeof env, "ALBW_LOG_FILE=%s", path);
     putenv(env);
-    snprintf(g_menu_note, sizeof g_menu_note, "Logging to %s", path);
+    menu_set_note("Logging to %s", path);
+    ui_osd_toast("Logging", "Enabled", 1, 1600);
 }
-static void log_folder(void) {
+
+static MENU_NOINLINE void log_folder(void) {
     const char *path = log_file();
-    if (!path) { snprintf(g_menu_note, sizeof g_menu_note, "No log file: started from a terminal"); return; }
+    if (!path) { menu_set_note("No log file: started from a terminal"); return; }
     char dir[1024], url[1100];
     snprintf(dir, sizeof dir, "%s", path);
     for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
     char *sl = strrchr(dir, '/');
     if (sl) *sl = 0;
     snprintf(url, sizeof url, dir[1] == ':' ? "file:///%s" : "file://%s", dir);
-    if (!SDL_OpenURL(url)) snprintf(g_menu_note, sizeof g_menu_note, "Cannot open the folder: %s", dir);
+    if (!SDL_OpenURL(url)) menu_set_note("Cannot open folder: %s", dir);
 }
 
-/* ---- Save sets (speed runs): folders under <save folder>/../save-sets/<name>/ holding Save_0.bin ..
- * Save_2.bin and SaveCommon.bin (directly, or in a savedata/ subfolder). "Load" backs up the current
- * save files to ../save-backup/<time>/, copies the set over them and restarts the game (a clean boot,
- * like Reset), so every attempt starts from the same files. */
-const char *albw_save_root(void);   /* sdk/fs.c */
+const char *albw_save_root(void);
 int albw_list_subdirs(const char *dir, char (*names)[64], int max);
 static uint64_t set_armed_ns;
-static int set_armed(void) { return set_armed_ns && plat_ticks_ns() - set_armed_ns < 3000000000ull; }
+static int set_armed(void) { return (g_confirm_mi == MI_SET_LOAD) || (set_armed_ns && plat_ticks_ns() - set_armed_ns < 3000000000ull); }
+
 static void set_dirs(char *sets, size_t n, char *backup, size_t m) {
     char root[1024];
     snprintf(root, sizeof root, "%s", albw_save_root());
@@ -692,8 +275,10 @@ static void set_dirs(char *sets, size_t n, char *backup, size_t m) {
     snprintf(sets, n, "%s/save-sets", root);
     snprintf(backup, m, "%s/save-backup", root);
 }
+
 static int set_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
-static void set_scan(void) {
+
+static MENU_NOINLINE void set_scan(void) {
     char sets[1100], bk[1100];
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     char keep[64] = "";
@@ -706,6 +291,7 @@ static void set_scan(void) {
     set_scanned = 1;
 }
 static void set_scan_once(void) { if (!set_scanned) set_scan(); }
+
 static int copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     if (!in) return -1;
@@ -714,14 +300,16 @@ static int copy_file(const char *from, const char *to) {
     char buf[8192];
     size_t k;
     int rc = 0;
-    while ((k = fread(buf, 1, sizeof buf, in)) > 0) if (fwrite(buf, 1, k, out) != k) { rc = -1; break; }
-    if (ferror(in)) rc = -1;   /* a read error ends the loop like the end of the file */
+    while ((k = fread(buf, 1, sizeof buf, in)) > 0)
+        if (fwrite(buf, 1, k, out) != k) { rc = -1; break; }
+    if (ferror(in)) rc = -1;
     fclose(in);
     if (fclose(out) != 0) rc = -1;
-    if (rc != 0) remove(to);   /* no partial copy left behind */
+    if (rc != 0) remove(to);
     return rc;
 }
-static int same_file(const char *a, const char *b) {   /* 1 when both exist and have the same bytes */
+
+static int same_file(const char *a, const char *b) {
     FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
     int same = fa && fb;
     while (same) {
@@ -734,56 +322,60 @@ static int same_file(const char *a, const char *b) {   /* 1 when both exist and 
     if (fb) fclose(fb);
     return same;
 }
-/* back up the save files there are in dst to bdir (made inside bk): 0 when every existing one was copied.
- * A file that cannot be told missing (fopen fails other than ENOENT), a folder that cannot be made, a
- * backup that is already there (two loads in the same second) or a failed copy: -1, and the caller
- * leaves savedata/ as it is. noinline: set_load is reached from menu_activate (inlined into plat_end_frame) */
-static __attribute__((noinline)) int set_load_backup(const char *dst, const char *bdir, const char *bk,
-                                                     const char *const *files, size_t nfiles) {
+
+static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk,
+                                         const char *const *files, size_t nfiles) {
     if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
-    if (mkdir(bdir, 0755) != 0) return -1;   /* fresh only: an existing one is a same-second backup (or a file) */
+    if (mkdir(bdir, 0755) != 0) return -1;
     for (size_t k = 0; k < nfiles; k++) {
         char a[1500], b[1500];
-        if (snprintf(a, sizeof a, "%s/%s", dst, files[k]) >= (int)sizeof a) return -1;
-        if (snprintf(b, sizeof b, "%s/%s", bdir, files[k]) >= (int)sizeof b) return -1;
+        snprintf(a, sizeof a, "%s/%s", dst, files[k]);
+        snprintf(b, sizeof b, "%s/%s", bdir, files[k]);
         errno = 0;
         FILE *t = fopen(a, "rb");
         if (!t) {
-            if (errno == ENOENT) continue;   /* not there: nothing to keep */
+            if (errno == ENOENT) continue;
             return -1;
         }
         fclose(t);
         t = fopen(b, "rb");
-        if (t) { fclose(t); return -1; }   /* never overwrite an earlier backup */
+        if (t) { fclose(t); return -1; }
         if (copy_file(a, b) != 0) return -1;
     }
     return 0;
 }
-static void set_load(void) {
+
+static MENU_NOINLINE void set_load(void) {
     set_scan();
     if (!set_n) {
         char sets[1100], bk[1100];
         set_dirs(sets, sizeof sets, bk, sizeof bk);
-        snprintf(g_menu_note, sizeof g_menu_note, "No save sets: add folders to %s", sets);
+        g_confirm_mi = -1;
+        set_armed_ns = 0;
+        menu_set_note("No save sets: add folders to %s", sets);
         return;
     }
-    if (!set_armed()) { set_armed_ns = plat_ticks_ns(); return; }
+    if (!set_armed()) {
+        set_armed_ns = plat_ticks_ns();
+        g_confirm_mi = MI_SET_LOAD;
+        return;
+    }
     set_armed_ns = 0;
-    static const char *const files[] = {"Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin"};
+    g_confirm_mi = -1;
+    static const char *const files[] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
     char sets[1100], bk[1100], src[1400], dst[1400], bdir[1300];
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
     int copied = 0, differs = 0;
-    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {   /* does anything here differ from the set? */
+    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
         char a[1500], b[1500];
         snprintf(a, sizeof a, "%s/%s", dst, files[k]);
         snprintf(b, sizeof b, "%s/%s/%s", sets, set_names[set_sel], files[k]);
         errno = 0;
         FILE *t = fopen(a, "rb");
         if (!t) {
-            if (errno == ENOENT) continue;   /* not there: nothing to compare or keep */
-            /* there but unreadable (EACCES, EMFILE, a Windows lock): it cannot be backed up, so leave it */
-            snprintf(g_menu_note, sizeof g_menu_note, "Backup failed: save files left unchanged");
+            if (errno == ENOENT) continue;
+            menu_set_note("Backup failed: save files left unchanged");
             return;
         }
         fclose(t);
@@ -793,10 +385,8 @@ static void set_load(void) {
         }
     }
     snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    /* back up what is there (not when a reload finds the set's own files: practice runs); a backup that
-       fails leaves the save files alone */
     if (differs && set_load_backup(dst, bdir, bk, files, sizeof files / sizeof *files) != 0) {
-        snprintf(g_menu_note, sizeof g_menu_note, "Backup failed: save files left unchanged");
+        menu_set_note("Backup failed: save files left unchanged");
         return;
     }
     mkdir(dst, 0755);
@@ -810,12 +400,12 @@ static void set_load(void) {
         snprintf(b, sizeof b, "%s/%s", dst, files[k]);
         if (copy_file(src, b) == 0) copied++;
     }
-    if (!copied) { snprintf(g_menu_note, sizeof g_menu_note, "Set %s has no Save_*.bin files", set_names[set_sel]); return; }
-    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied, differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
+    if (!copied) { menu_set_note("Set %s has no Save_*.bin files", set_names[set_sel]); return; }
+    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied,
+            differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
     plat_restart();
 }
 
-/* ALBW_ROUTE "saveset <name>" (tests): pick the set and load it (both presses) */
 static void route_saveset(const char *name) {
     set_scan();
     for (int k = 0; k < set_n; k++) if (!strcmp(set_names[k], name)) set_sel = k;
@@ -824,50 +414,684 @@ static void route_saveset(const char *name) {
     set_load();
 }
 
-/* Esc > Video > Shader loading. noinline: menu_activate is inlined into plat_end_frame (its stack frame must not
- * change: save states resume inside it) */
-static __attribute__((noinline)) void menu_shader_loading_toggle(void) {
+/* ------------------------------------------------------------------ Sliders & Toggles */
+static void menu_zoom_set(int percent) {
+    if (plat_zoom_set(percent)) {
+        char zval[16];
+        snprintf(zval, sizeof zval, "%d%%", g_layout_cfg.zoom);
+        menu_set_note("Zoom %d%% saved. Press P or click Preview to test live in-game", g_layout_cfg.zoom);
+        ui_osd_toast("Zoom", zval, 0, 1400);
+    }
+}
+
+static MENU_NOINLINE int *slider_ptr(int i, int *lo, int *hi, int *step) {
+    if (i == MI_ZOOM) { *lo = LAYOUT_ZOOM_MIN; *hi = LAYOUT_ZOOM_MAX; *step = 10; return &g_layout_cfg.zoom; }
+    if (i == MI_BRIGHT) { *lo = LAYOUT_PIC_MIN; *hi = LAYOUT_PIC_MAX; *step = 5; return &g_layout_cfg.brightness; }
+    if (i == MI_CONTRAST) { *lo = LAYOUT_PIC_MIN; *hi = LAYOUT_PIC_MAX; *step = 5; return &g_layout_cfg.contrast; }
+    if (i == MI_UI_SCALE) { *lo = LAYOUT_UI_SCALE_MIN; *hi = LAYOUT_UI_SCALE_MAX; *step = 5; return &g_layout_cfg.ui_scale; }
+    if (i == MI_RUMBLE_SUSTAIN) { *lo = 0; *hi = 100; *step = 10; return &g_layout_cfg.rumble_sustain; }
+    return NULL;
+}
+
+static MENU_NOINLINE void menu_slider_set(int i, int v) {
+    int lo, hi, step;
+    int *p = slider_ptr(i, &lo, &hi, &step);
+    if (!p) return;
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    if (i == MI_ZOOM) { menu_zoom_set(v); return; }
+    if (v == *p) return;
+    *p = v;
+    if (i == MI_RUMBLE_SUSTAIN) {
+        rumble_set_sustain(v / 100.0f);
+        if (layout_save(&g_layout_cfg, NULL))
+            menu_set_note("Cannot save rumble sustain setting");
+    } else {
+        plat_layout_changed();
+    }
+}
+
+static MENU_NOINLINE void menu_shader_loading_toggle(void) {
     g_layout_cfg.shader_startup = !g_layout_cfg.shader_startup;
     plat_layout_changed();
-    snprintf(g_menu_note, sizeof g_menu_note, "Saved; applies from the next start");
+    menu_set_note("Shader loading saved; applies on next launch");
 }
 
-static __attribute__((noinline)) void menu_rumble_sustain_step(int dir) {
-    int s = (g_layout_cfg.rumble_sustain / 10) * 10 + (dir < 0 ? -10 : 10);
-    if (s < 0) s = 100;
-    if (s > 100) s = 0;
-    g_layout_cfg.rumble_sustain = s;
-    rumble_set_sustain(s / 100.0f);
-    if (layout_save(&g_layout_cfg, NULL))
-        snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the rumble sustain setting");
-}
-
-static __attribute__((noinline)) void menu_rumble_low_hp_toggle(void) {
+static MENU_NOINLINE void menu_rumble_low_hp_toggle(void) {
     g_layout_cfg.rumble_low_hp = !g_layout_cfg.rumble_low_hp;
     rumble_hooks_set_low_hp(g_layout_cfg.rumble_low_hp);
     if (layout_save(&g_layout_cfg, NULL))
-        snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the low-HP rumble setting");
+        menu_set_note("Cannot save low-HP rumble setting");
 }
 
-static void menu_activate(int i, int dir) {
-    g_menu_note[0] = 0;
+/* ------------------------------------------------------------------ Conflict Detection & Defaults */
+static int tok_eq_ci(const char *a, int alen, const char *b, int blen) {
+    if (alen != blen) return 0;
+    for (int i = 0; i < alen; i++) {
+        unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+        if (tolower(ca) != tolower(cb)) return 0;
+    }
+    return 1;
+}
+
+static int bind_shares_token(const char *s1, const char *s2) {
+    if (!s1 || !*s1 || !s2 || !*s2) return 0;
+    const char *p = s1;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        const char *e1 = p;
+        while (*e1 && *e1 != ',') e1++;
+        const char *t1 = e1;
+        while (t1 > p && (t1[-1] == ' ' || t1[-1] == '\t')) t1--;
+        int l1 = (int)(t1 - p);
+        if (l1 > 0 && !tok_eq_ci(p, l1, "auto", 4)) {
+            const char *q = s2;
+            while (*q) {
+                while (*q == ' ' || *q == '\t' || *q == ',') q++;
+                if (!*q) break;
+                const char *e2 = q;
+                while (*e2 && *e2 != ',') e2++;
+                const char *t2 = e2;
+                while (t2 > q && (t2[-1] == ' ' || t2[-1] == '\t')) t2--;
+                int l2 = (int)(t2 - q);
+                if (l2 > 0 && tok_eq_ci(p, l1, q, l2)) return 1;
+                q = e2;
+            }
+        }
+        p = e1;
+    }
+    return 0;
+}
+
+static MENU_NOINLINE int menu_bind_conflict(int a, char *out, size_t n) {
+    if (a < 0 || a >= IN_ACTION_COUNT) return 0;
+    InputConfig c;
+    input_get_config(&c);
+    const char *cur = g_bind_pad ? c.pad.bind[a] : c.key[a];
+    if (!cur[0]) return 0;
+    int hits = 0;
+    if (out && n) out[0] = 0;
+    for (int b = 0; b < IN_ACTION_COUNT; b++) {
+        if (b == a) continue;
+        /* Single-screen toggle / menu hotkeys don't conflict across opposing domains unless literally same group, still flag clearly */
+        const char *other = g_bind_pad ? c.pad.bind[b] : c.key[b];
+        if (bind_shares_token(cur, other)) {
+            if (out && n) {
+                size_t len = strlen(out);
+                snprintf(out + len, n - len, "%s%s", hits ? ", " : "", bind_action_label(b));
+            }
+            hits++;
+        }
+    }
+    return hits;
+}
+
+static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) {
+    LayoutConfig def;
+    layout_defaults(&def);
+    if (def_buf && def_n) def_buf[0] = 0;
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
-        if (dir < 0) bind_set(i - MI_BIND_BASE, "");
-        else { g_bind_wait = i - MI_BIND_BASE; input_capture_reset(); }
-        return;
+        int a = i - MI_BIND_BASE;
+        InputConfig cur, id;
+        input_get_config(&cur);
+        input_defaults(&id);
+        const char *sc = g_bind_pad ? cur.pad.bind[a] : cur.key[a];
+        const char *sd = g_bind_pad ? id.pad.bind[a] : id.key[a];
+        int mod = strcmp(sc, sd) != 0;
+        if (mod && def_buf) snprintf(def_buf, def_n, "Default: %s", sd[0] ? sd : "-");
+        return mod;
+    }
+    int mod = 0;
+    switch (i) {
+    case MI_LANG: mod = g_layout_cfg.language != def.language; if (mod && def_buf) snprintf(def_buf, def_n, "Default: System"); break;
+    case MI_FULLSCREEN: mod = menu_fullscreen() != def.fullscreen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_RES: mod = render_get_scale() != def.render_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 1x (400x240)"); break;
+    case MI_WIDE: mod = g_layout_cfg.widescreen != def.widescreen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_ZOOM: mod = g_layout_cfg.zoom != def.zoom; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
+    case MI_BRIGHT: mod = g_layout_cfg.brightness != def.brightness; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
+    case MI_CONTRAST: mod = g_layout_cfg.contrast != def.contrast; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
+    case MI_FILTER: mod = g_layout_cfg.linear_filter != def.linear_filter; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Smooth"); break;
+    case MI_INTEGER: mod = g_layout_cfg.integer_scale != def.integer_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_VSYNC: mod = g_layout_cfg.vsync != def.vsync; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Auto"); break;
+    case MI_UI_SCALE: mod = g_layout_cfg.ui_scale != def.ui_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
+    case MI_STYLE: mod = g_layout_cfg.menu_centered != def.menu_centered; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Workspace"); break;
+    case MI_WINDOWS: mod = g_separate != def.separate; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Two windows"); break;
+    case MI_SINGLE: mod = g_layout_cfg.single_screen != def.single_screen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_SS_ITEMS: mod = g_layout_cfg.ss_items != def.ss_items; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
+    case MI_PRESET:
+        if (g_separate) { mod = (!layout_separate_visible(&g_layout_cfg, SCREEN_TOP) || !layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM)); if (mod && def_buf) snprintf(def_buf, def_n, "Default: Both"); }
+        else { mod = g_layout_cfg.preset != def.preset; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Stacked"); }
+        break;
+    case MI_SWAP:
+        mod = (g_layout_cfg.preset == LAYOUT_CUSTOM ? g_layout_cfg.custom_front != def.custom_front : g_layout_cfg.swap != def.swap);
+        if (mod && def_buf) snprintf(def_buf, def_n, "Default: %s", g_layout_cfg.preset == LAYOUT_CUSTOM ? "Bottom front" : "Off");
+        break;
+    case MI_TOUCH: mod = g_layout_cfg.touch_controls != def.touch_controls; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
+    case MI_SCREEN2: mod = g_layout_cfg.second_screen != def.second_screen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Auto"); break;
+    case MI_RUMBLE: mod = g_layout_cfg.rumble != def.rumble; if (mod && def_buf) snprintf(def_buf, def_n, "Default: High"); break;
+    case MI_RUMBLE_SUSTAIN: mod = g_layout_cfg.rumble_sustain != def.rumble_sustain; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 60%%"); break;
+    case MI_RUMBLE_LOW_HP: mod = g_layout_cfg.rumble_low_hp != def.rumble_low_hp; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_UPD_CHECK: mod = g_layout_cfg.update_check != def.update_check; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
+    case MI_SHADERS: mod = g_layout_cfg.shader_startup != def.shader_startup; if (mod && def_buf) snprintf(def_buf, def_n, "Default: At start"); break;
+    case MI_DBG_FPS: mod = g_layout_cfg.fps_mode != def.fps_mode; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_DBG_SPEED: mod = g_dbg_speed != 100; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
+    case MI_DBG_EFT: mod = g_dbg_eft_off != 0; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_DBG_FOG: mod = g_dbg_fog_off != 0; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    default: break;
+    }
+    return mod;
+}
+
+static MENU_NOINLINE int menu_reset_item(int i) {
+    LayoutConfig def;
+    layout_defaults(&def);
+    if (!menu_item_modified(i, NULL, 0)) return 0;
+
+    if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
+        int a = i - MI_BIND_BASE;
+        InputConfig id;
+        input_defaults(&id);
+        bind_set(a, g_bind_pad ? id.pad.bind[a] : id.key[a]);
+        return 1;
     }
     switch (i) {
-    case MI_BIND_DEV: g_bind_pad ^= 1; break;
-    case MI_RUMBLE:
-        g_layout_cfg.rumble = (g_layout_cfg.rumble + (dir < 0 ? 3 : 1)) % 4;
-        rumble_set_level(g_layout_cfg.rumble);
-        if (layout_save(&g_layout_cfg, NULL))
-            snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the rumble setting");
-        else if (rumble_master_locked())
-            snprintf(g_menu_note, sizeof g_menu_note, "Saved; ALBW_RUMBLE overrides it this run");
+    case MI_LANG: g_layout_cfg.language = def.language; plat_layout_changed(); break;
+    case MI_FULLSCREEN: plat_fullscreen_set(def.fullscreen); break;
+    case MI_RES: plat_apply_render_scale(def.render_scale); g_layout_cfg.render_scale = render_get_scale(); plat_layout_changed(); break;
+    case MI_WIDE: plat_widescreen_set(def.widescreen); break;
+    case MI_ZOOM: plat_zoom_set(def.zoom); break;
+    case MI_BRIGHT: g_layout_cfg.brightness = def.brightness; plat_layout_changed(); break;
+    case MI_CONTRAST: g_layout_cfg.contrast = def.contrast; plat_layout_changed(); break;
+    case MI_FILTER: g_layout_cfg.linear_filter = def.linear_filter; plat_layout_changed(); break;
+    case MI_INTEGER: g_layout_cfg.integer_scale = def.integer_scale; plat_layout_changed(); break;
+    case MI_VSYNC: g_layout_cfg.vsync = def.vsync; plat_apply_vsync(); plat_layout_changed(); break;
+    case MI_UI_SCALE: g_layout_cfg.ui_scale = def.ui_scale; plat_layout_changed(); break;
+    case MI_STYLE: g_layout_cfg.menu_centered = def.menu_centered; plat_layout_changed(); break;
+    case MI_WINDOWS: if (g_layout_cfg.single_screen) plat_single_screen_set(0); if (g_separate != def.separate) plat_set_windows(def.separate, 1); break;
+    case MI_SINGLE: plat_single_screen_set(def.single_screen); break;
+    case MI_SS_ITEMS: g_layout_cfg.ss_items = def.ss_items; plat_layout_changed(); break;
+    case MI_PRESET:
+        if (g_separate) { g_layout_cfg.preset = LAYOUT_DEFAULT; plat_layout_changed(); plat_windows_visibility(); }
+        else { g_layout_cfg.preset = def.preset; plat_layout_changed(); }
         break;
-    case MI_RUMBLE_SUSTAIN: menu_rumble_sustain_step(dir); break;
-    case MI_RUMBLE_LOW_HP: menu_rumble_low_hp_toggle(); break;
+    case MI_SWAP:
+        if (g_layout_cfg.preset == LAYOUT_CUSTOM) g_layout_cfg.custom_front = def.custom_front;
+        else g_layout_cfg.swap = def.swap;
+        plat_layout_changed();
+        break;
+    case MI_TOUCH: g_layout_cfg.touch_controls = def.touch_controls; plat_layout_changed(); break;
+    case MI_SCREEN2: g_layout_cfg.second_screen = def.second_screen; plat_layout_changed(); break;
+    case MI_RUMBLE: g_layout_cfg.rumble = def.rumble; rumble_set_level(def.rumble); layout_save(&g_layout_cfg, NULL); break;
+    case MI_RUMBLE_SUSTAIN: g_layout_cfg.rumble_sustain = def.rumble_sustain; rumble_set_sustain(def.rumble_sustain / 100.0f); layout_save(&g_layout_cfg, NULL); break;
+    case MI_RUMBLE_LOW_HP: g_layout_cfg.rumble_low_hp = def.rumble_low_hp; rumble_hooks_set_low_hp(0); layout_save(&g_layout_cfg, NULL); break;
+    case MI_UPD_CHECK: g_layout_cfg.update_check = def.update_check; update_ui_set_enabled(def.update_check); layout_save(&g_layout_cfg, NULL); break;
+    case MI_SHADERS: g_layout_cfg.shader_startup = def.shader_startup; plat_layout_changed(); break;
+    case MI_DBG_FPS: g_layout_cfg.fps_mode = def.fps_mode; g_dbg_show_fps = 0; plat_layout_changed(); plat_layout_title(); break;
+    case MI_DBG_SPEED: g_dbg_speed = 100; break;
+    case MI_DBG_EFT: g_dbg_eft_off = 0; break;
+    case MI_DBG_FOG: g_dbg_fog_off = 0; break;
+    default: return 0;
+    }
+    ui_osd_toast("Reset Default", "Restored", 1, 1400);
+    menu_set_note("Setting restored to default");
+    return 1;
+}
+
+/* ------------------------------------------------------------------ Item Strings, Help & Activation */
+static MENU_NOINLINE const char *menu_help(int i) {
+    if (i >= MI_BIND_BASE)
+        return "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.";
+    switch (i) {
+    case MI_RESUME: return "Close the pause workspace and resume gameplay.";
+    case MI_SS_SLOT: return "Select which of the 10 save-state slots Save and Load operate on.";
+    case MI_SS_SAVE: return "Save an instant snapshot of game state to the active slot (shortcut F6).";
+    case MI_SS_LOAD: return "Restore the saved snapshot from the active slot (shortcut F7).";
+    case MI_SET_SEL: return "Select a speedrun or practice save-set folder from save-sets/.";
+    case MI_SET_LOAD: return "Back up current save files, apply the selected save set, and restart.";
+    case MI_LANG: return "Game text language. Saved immediately; takes effect after Reset game.";
+    case MI_CONTROLS: return "Reload input.cfg from disk after manual edits.";
+    case MI_RESET: return "Restart the game cleanly from boot. Unsaved game progress is lost.";
+    case MI_QUIT: return "Close the application safely.";
+    case MI_BIND_DEV: return "Switch between keyboard keys and controller buttons.";
+    case MI_RUMBLE: return "Controller vibration intensity preset (Off, Low, Medium, High).";
+    case MI_RUMBLE_SUSTAIN: return "Continuous tremor and ambient rumble scaling (0% to 100%).";
+    case MI_RUMBLE_LOW_HP: return "Gentle double-heartbeat pulse when Link has low hearts.";
+    case MI_BIND_RESET: return "Restore every binding on the currently selected input device to defaults.";
+    case MI_TOUCH: return "On-screen virtual controls for touchscreens. Auto hides when a controller is used.";
+    case MI_SCREEN2: return "Display the 3DS bottom screen on a connected external display.";
+    case MI_WINDOWS: return "Use separate OS windows per 3DS screen or one joined window (shortcut F5).";
+    case MI_FULLSCREEN: return "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).";
+    case MI_RES: return "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.";
+    case MI_SINGLE: return "Focus on one 3DS screen at a time; Tab / Right-Stick flips screens (F9).";
+    case MI_SS_ITEMS: return "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.";
+    case MI_WIDE: return "Render top screen at true 16:9 widescreen field of view without stretching (F10).";
+    case MI_ZOOM: return "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.";
+    case MI_PRESET: return g_separate ? "Choose which 3DS screen windows remain visible (F2)." : "Joined-window arrangement preset (F2).";
+    case MI_SWAP: return "Swap positions of the Top and Bottom 3DS screens (F4).";
+    case MI_FILTER: return "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.";
+    case MI_BRIGHT: return "Adjust output picture brightness (50% to 150%; default 100%).";
+    case MI_CONTRAST: return "Adjust output picture contrast (50% to 150%; default 100%).";
+    case MI_INTEGER: return "Snap screen sizes to integer multiples of 3DS native resolution.";
+    case MI_VSYNC: return "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays.";
+    case MI_UI_SCALE: return "Scale pause menu typography and workspace geometry (80% to 150%).";
+    case MI_STYLE: return "Pause overlay layout style: full Workspace panel or Compact layout.";
+    case MI_SHADERS: return "Prewarm shaders on startup for zero gameplay stutter, or compile dynamically in-game (takes effect next launch).";
+    case MI_LOG_COPY: return "Copy GPU metadata and the tail of the log file to clipboard for issue reports.";
+    case MI_LOG_FOLDER: return "Open the directory containing log files.";
+    case MI_REPORT: return "Open the GitHub issue tracker in your web browser.";
+    case MI_LOG_PATH: return "File path where stderr diagnostics are written during this session.";
+    case MI_ABOUT_VER: return "Application build version.";
+    case MI_ABOUT_BUILD: return "Compilation timestamp.";
+    case MI_ABOUT_SITE: return "Open the ALBW native port repository on GitHub.";
+    case MI_UPD_INSTALL: return "Download, verify SHA-256 checksum, back up current binaries, and install the update.";
+    case MI_UPD_STATUS: return "Current release update check result; click to open GitHub Releases.";
+    case MI_UPD_CHECK: return "Check GitHub Releases once daily on launcher startup.";
+    case MI_WARP_COURSE: return "Developer tool: choose destination course area.";
+    case MI_WARP_ROOM: return "Developer tool: choose destination room index.";
+    case MI_WARP_GO: return "Developer tool: warp immediately to the selected area and room.";
+    case MI_SPAWN_SEL: return "Developer tool: pick an actor loaded in the current room.";
+    case MI_SPAWN_GO: return "Developer tool: spawn the selected actor next to Link.";
+    case MI_DBG_LOG: return "Begin writing stderr diagnostics to last-run.log if launched from terminal.";
+    case MI_DBG_EFT: return "Toggle 3DS particle effects rendering on/off.";
+    case MI_DBG_FOG: return "Toggle 3DS distance fog rendering on/off.";
+    case MI_DBG_FPS: return "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off.";
+    case MI_DBG_SPEED: return "Limit or uncap emulation frame pacing (default 100%).";
+    default: return NULL;
+    }
+}
+
+static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *val, size_t vn,
+                                            UiRowSpec *spec) {
+    memset(spec, 0, sizeof(*spec));
+    spec->enabled = 1;
+    spec->kind = UI_ROW_ACTION;
+    if (lbl && ln) lbl[0] = 0;
+    if (val && vn) val[0] = 0;
+
+    if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
+        int a = i - MI_BIND_BASE;
+        snprintf(lbl, ln, "%s", bind_action_label(a));
+        if (a == g_bind_wait) {
+            snprintf(val, vn, g_bind_pad ? "Press button..." : "Press key...");
+        } else {
+            InputConfig c;
+            input_get_config(&c);
+            const char *b = g_bind_pad ? c.pad.bind[a] : c.key[a];
+            snprintf(val, vn, "%s", b[0] ? b : "Unbound");
+        }
+        spec->kind = UI_ROW_CYCLE;
+        spec->modified = menu_item_modified(i, NULL, 0);
+        return;
+    }
+
+    int lo, hi, step;
+    int *sptr = slider_ptr(i, &lo, &hi, &step);
+    if (sptr) {
+        spec->kind = UI_ROW_SLIDER;
+        spec->has_slider = 1;
+        spec->slider_t = hi > lo ? (float)(*sptr - lo) / (float)(hi - lo) : 0.0f;
+        snprintf(val, vn, "%d%%", *sptr);
+        if (i == MI_ZOOM) snprintf(lbl, ln, "Camera zoom out");
+        else if (i == MI_BRIGHT) snprintf(lbl, ln, "Brightness");
+        else if (i == MI_CONTRAST) snprintf(lbl, ln, "Contrast");
+        else if (i == MI_UI_SCALE) snprintf(lbl, ln, "Menu UI scale");
+        else snprintf(lbl, ln, "Rumble sustain");
+        spec->modified = menu_item_modified(i, NULL, 0);
+        return;
+    }
+
+    switch (i) {
+    case MI_RESUME: snprintf(lbl, ln, "Resume game"); snprintf(val, vn, "Resume"); break;
+    case MI_SS_SLOT: {
+        char info[64] = "Unavailable";
+        if (albw_ss_slot_info) albw_ss_slot_info(g_ss_slot, info, sizeof info);
+        snprintf(lbl, ln, "Save state slot");
+        snprintf(val, vn, "Slot %d: %s", g_ss_slot + 1, info);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_SS_SAVE: snprintf(lbl, ln, "Save state (F6)"); snprintf(val, vn, "Slot %d", g_ss_slot + 1); spec->enabled = (albw_ss_request != NULL); break;
+    case MI_SS_LOAD: {
+        char info[64] = "";
+        int has = albw_ss_slot_info ? albw_ss_slot_info(g_ss_slot, info, sizeof info) : 0;
+        snprintf(lbl, ln, "Load state (F7)");
+        snprintf(val, vn, "%s", has ? info : "Empty");
+        spec->enabled = (albw_ss_request != NULL && strcmp(info, "empty") != 0 && info[0] != 0);
+        break;
+    }
+    case MI_SET_SEL:
+        set_scan_once();
+        snprintf(lbl, ln, "Save folder");
+        snprintf(val, vn, "%s", set_n ? set_names[set_sel] : "None");
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = set_n > 1;
+        break;
+    case MI_SET_LOAD:
+        snprintf(lbl, ln, g_confirm_mi == i ? "Apply save set & restart?" : "Switch save folder");
+        snprintf(val, vn, "Apply");
+        spec->kind = UI_ROW_CONFIRM;
+        spec->armed = (g_confirm_mi == i);
+        break;
+    case MI_LANG: {
+        static const char *const nm[] = { "System", "English", "French", "German", "Italian", "Spanish" };
+        snprintf(lbl, ln, "Game language");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.language < 6 ? g_layout_cfg.language : 0]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_RESET:
+        snprintf(lbl, ln, g_confirm_mi == i ? "Restart from boot now?" : "Reset game");
+        snprintf(val, vn, "Restart");
+        spec->kind = UI_ROW_CONFIRM;
+        spec->armed = (g_confirm_mi == i);
+        break;
+    case MI_QUIT:
+        snprintf(lbl, ln, g_confirm_mi == i ? "Quit ALBW now?" : "Quit game");
+        snprintf(val, vn, "Quit");
+        spec->kind = UI_ROW_CONFIRM;
+        spec->armed = (g_confirm_mi == i);
+        break;
+    case MI_BIND_DEV:
+        snprintf(lbl, ln, "Target device");
+        snprintf(val, vn, "%s", g_bind_pad ? "Controller" : "Keyboard");
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_CONTROLS:
+        snprintf(lbl, ln, "Reload input.cfg");
+        snprintf(val, vn, "Reload");
+        break;
+    case MI_RUMBLE: {
+        static const char *const nm[4] = { "Off", "Low", "Medium", "High" };
+        snprintf(lbl, ln, "Rumble strength");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.rumble < 4 ? g_layout_cfg.rumble : LAYOUT_RUMBLE_HIGH]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_RUMBLE_LOW_HP:
+        snprintf(lbl, ln, "Low-HP heartbeat rumble");
+        snprintf(val, vn, "%s", g_layout_cfg.rumble_low_hp ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_BIND_RESET:
+        snprintf(lbl, ln, g_confirm_mi == i ? "Reset device bindings?" : "Reset controls to default");
+        snprintf(val, vn, "Reset");
+        spec->kind = UI_ROW_CONFIRM;
+        spec->armed = (g_confirm_mi == i);
+        break;
+    case MI_WINDOWS:
+        snprintf(lbl, ln, "Window mode (F5)");
+        snprintf(val, vn, "%s", g_separate ? "Two windows" : "Joined");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_FULLSCREEN:
+        snprintf(lbl, ln, "Fullscreen (F11)");
+        snprintf(val, vn, "%s", menu_fullscreen() ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_RES:
+        snprintf(lbl, ln, "Internal 3D scale");
+        snprintf(val, vn, "%dx (%dp)", render_get_scale(), render_get_scale() * 240);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_WIDE:
+        snprintf(lbl, ln, "Widescreen 16:9 (F10)");
+        snprintf(val, vn, "%s", g_layout_cfg.widescreen ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_FILTER:
+        snprintf(lbl, ln, "Texture filter");
+        snprintf(val, vn, "%s", g_layout_cfg.linear_filter ? "Smooth" : "Crisp");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_INTEGER:
+        snprintf(lbl, ln, "Integer scale");
+        snprintf(val, vn, "%s", g_layout_cfg.integer_scale ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_VSYNC: {
+        static const char *const nm[] = { "Off", "On", "Auto" };
+        snprintf(lbl, ln, "VSync");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.vsync < 3 ? g_layout_cfg.vsync : LAYOUT_VSYNC_AUTO]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_STYLE:
+        snprintf(lbl, ln, "Pause menu layout");
+        snprintf(val, vn, "%s", g_layout_cfg.menu_centered ? "Workspace" : "Compact");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_SINGLE:
+        snprintf(lbl, ln, "Single-screen mode (F9)");
+        snprintf(val, vn, "%s", g_layout_cfg.single_screen ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_SS_ITEMS:
+        snprintf(lbl, ln, "Corner X/Y/B HUD items");
+        snprintf(val, vn, "%s", g_layout_cfg.ss_items ? "On" : "Off");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_PRESET:
+        if (g_separate) {
+            int t = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
+            int b = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
+            snprintf(lbl, ln, "Visible windows (F2)");
+            snprintf(val, vn, "%s", (t && b) ? "Both" : t ? "Top only" : "Bottom only");
+        } else {
+            static const char *const nm[] = { "Stacked", "Side by side", "Large top", "PiP", "Custom" };
+            snprintf(lbl, ln, "Screen layout (F2)");
+            snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.preset < LAYOUT_PRESET_COUNT ? g_layout_cfg.preset : 0]);
+        }
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_SWAP:
+        snprintf(lbl, ln, g_layout_cfg.preset == LAYOUT_CUSTOM ? "Front screen (F4)" : "Swap screens (F4)");
+        if (g_layout_cfg.preset == LAYOUT_CUSTOM)
+            snprintf(val, vn, "%s", g_layout_cfg.custom_front == SCREEN_TOP ? "Top" : "Bottom");
+        else
+            snprintf(val, vn, "%s", g_layout_cfg.swap ? "Swapped" : "Default");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_TOUCH: {
+        static const char *const nm[] = { "Off", "On", "Auto" };
+        snprintf(lbl, ln, "On-screen controls");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.touch_controls < 3 ? g_layout_cfg.touch_controls : 1]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_SCREEN2: {
+        static const char *const nm[] = { "Off", "On", "Auto" };
+        snprintf(lbl, ln, "Second display");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.second_screen < 3 ? g_layout_cfg.second_screen : 2]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_EDIT:
+        snprintf(lbl, ln, "Edit custom screen layout (F3)");
+        snprintf(val, vn, "Open");
+        break;
+    case MI_UPD_INSTALL:
+        menu_upd_install_label(lbl, ln);
+        snprintf(val, vn, "Install");
+        spec->kind = UI_ROW_CONFIRM;
+        spec->armed = (g_confirm_mi == i);
+        break;
+    case MI_UPD_STATUS:
+        snprintf(lbl, ln, "Update status");
+        update_ui_status_text(val, vn);
+        break;
+    case MI_UPD_CHECK:
+        snprintf(lbl, ln, "Auto check for updates");
+        snprintf(val, vn, "%s", !g_layout_cfg.update_check ? "Off"
+                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Env Off" : "Daily");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_LOG_COPY: snprintf(lbl, ln, "Copy diagnostic log"); snprintf(val, vn, "Copy"); break;
+    case MI_LOG_FOLDER: snprintf(lbl, ln, "Open log folder"); snprintf(val, vn, "Open"); break;
+    case MI_REPORT: snprintf(lbl, ln, "Report bug on GitHub"); snprintf(val, vn, "Open URL"); break;
+    case MI_LOG_PATH:
+        snprintf(lbl, ln, "Session log file");
+        snprintf(val, vn, "%s", log_file() ? log_file() : "Console only");
+        spec->kind = UI_ROW_INFO;
+        break;
+    case MI_ABOUT_VER: {
+        const char *v = getenv("ALBW_VERSION");
+        snprintf(lbl, ln, "Port version");
+        snprintf(val, vn, "%s", v && *v ? v : "dev");
+        spec->kind = UI_ROW_INFO;
+        break;
+    }
+    case MI_ABOUT_BUILD:
+        snprintf(lbl, ln, "Built");
+        snprintf(val, vn, "%s", __DATE__);
+        spec->kind = UI_ROW_INFO;
+        break;
+    case MI_ABOUT_SITE:
+        snprintf(lbl, ln, "Project website");
+        snprintf(val, vn, "GitHub");
+        break;
+    case MI_SHADERS:
+        snprintf(lbl, ln, "Prewarm shaders");
+        snprintf(val, vn, "%s", g_layout_cfg.shader_startup ? "At startup" : "In game");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_DBG_FPS: {
+        static const char *const nm[] = { "Off", "Overlay", "Title" };
+        snprintf(lbl, ln, "Show FPS");
+        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.fps_mode < 3 ? g_layout_cfg.fps_mode : LAYOUT_FPS_OFF]);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    }
+    case MI_DBG_SPEED:
+        snprintf(lbl, ln, "Emulation speed");
+        if (g_dbg_speed) snprintf(val, vn, "%d%%", g_dbg_speed);
+        else snprintf(val, vn, "Unlimited");
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_DBG_LOG:
+        snprintf(lbl, ln, "Diagnostic log file");
+        snprintf(val, vn, "%s", log_file() ? "On" : "Enable");
+        spec->kind = UI_ROW_ACTION;
+        break;
+    case MI_DBG_EFT:
+        snprintf(lbl, ln, "Disable particles (EFT)");
+        snprintf(val, vn, "%s", g_dbg_eft_off ? "Off (Hidden)" : "On");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_DBG_FOG:
+        snprintf(lbl, ln, "Disable fog");
+        snprintf(val, vn, "%s", g_dbg_fog_off ? "Off (Hidden)" : "On");
+        spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_WARP_COURSE:
+        warp_init();
+        snprintf(lbl, ln, "Warp area");
+        snprintf(val, vn, "%s", dbg_courses[warp_course()].label);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_WARP_ROOM:
+        warp_init();
+        snprintf(lbl, ln, "Warp room");
+        snprintf(val, vn, "%d / %d", g_warp_room, dbg_courses[warp_course()].rooms);
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = 1;
+        break;
+    case MI_WARP_GO:
+        snprintf(lbl, ln, "Warp now");
+        snprintf(val, vn, "Go");
+        spec->enabled = dbg_in_game();
+        break;
+    case MI_SPAWN_SEL: {
+        int k = 0, count = 0;
+        const char *e = spawn_choice(&k, &count);
+        snprintf(lbl, ln, "Spawn enemy");
+        if (e) snprintf(val, vn, "%s (%d/%d)", e + (strncmp(e, "Enemy", 5) ? 0 : 5), k + 1, count);
+        else snprintf(val, vn, "%s", dbg_in_game() ? "None loaded" : "Start game");
+        spec->kind = UI_ROW_CYCLE;
+        spec->has_stepper = count > 1;
+        spec->enabled = count > 0;
+        break;
+    }
+    case MI_SPAWN_GO:
+        snprintf(lbl, ln, "Spawn next to Link");
+        snprintf(val, vn, "Spawn");
+        spec->enabled = spawn_choice(NULL, NULL) != NULL;
+        break;
+    default: break;
+    }
+    spec->modified = menu_item_modified(i, NULL, 0);
+}
+
+static MENU_NOINLINE int menu_collect_items(int sec, int *out, int max_n) {
+    int n = 0;
+#define ADD(id) do { if (n < max_n) out[n++] = (id); } while (0)
+    switch (sec) {
+    case UI_SEC_FILE:
+        ADD(MI_RESUME); ADD(MI_SS_SLOT); ADD(MI_SS_SAVE); ADD(MI_SS_LOAD);
+        ADD(MI_SET_SEL); ADD(MI_SET_LOAD); ADD(MI_LANG); ADD(MI_RESET); ADD(MI_QUIT);
+        break;
+    case UI_SEC_DISPLAY:
+#ifndef ALBW_ANDROID
+        if (!g_gamescope) ADD(MI_FULLSCREEN);
+#endif
+        ADD(MI_RES); ADD(MI_WIDE); ADD(MI_ZOOM); ADD(MI_BRIGHT); ADD(MI_CONTRAST);
+        ADD(MI_FILTER); ADD(MI_INTEGER); ADD(MI_VSYNC); ADD(MI_UI_SCALE); ADD(MI_STYLE);
+        break;
+    case UI_SEC_SCREENS:
+#ifndef ALBW_ANDROID
+        if (!g_gamescope) ADD(MI_WINDOWS);
+#endif
+        ADD(MI_SINGLE);
+        if (g_layout_cfg.single_screen) ADD(MI_SS_ITEMS);
+        ADD(MI_PRESET);
+        if (!g_separate && !g_layout_cfg.single_screen) ADD(MI_SWAP);
+#ifdef ALBW_ANDROID
+        ADD(MI_TOUCH); ADD(MI_SCREEN2);
+#endif
+        if (!g_layout_cfg.single_screen) ADD(MI_EDIT);
+        break;
+    case UI_SEC_CONTROLS:
+        ADD(MI_BIND_DEV); ADD(MI_CONTROLS); ADD(MI_RUMBLE); ADD(MI_RUMBLE_SUSTAIN);
+        ADD(MI_RUMBLE_LOW_HP); ADD(MI_BIND_RESET);
+        for (int a = 0; a < IN_ACTION_COUNT; a++) ADD(MI_BIND_BASE + a);
+        break;
+    case UI_SEC_SUPPORT:
+        if (update_ui_can_install()) ADD(MI_UPD_INSTALL);
+        ADD(MI_UPD_STATUS); ADD(MI_UPD_CHECK);
+        ADD(MI_LOG_COPY); ADD(MI_LOG_FOLDER); ADD(MI_REPORT); ADD(MI_LOG_PATH);
+        ADD(MI_ABOUT_VER); ADD(MI_ABOUT_BUILD); ADD(MI_ABOUT_SITE);
+        break;
+    case UI_SEC_ADVANCED:
+        ADD(MI_SHADERS); ADD(MI_DBG_FPS); ADD(MI_DBG_SPEED); ADD(MI_DBG_LOG);
+        ADD(MI_DBG_EFT); ADD(MI_DBG_FOG);
+        ADD(MI_WARP_COURSE); ADD(MI_WARP_ROOM); ADD(MI_WARP_GO);
+        ADD(MI_SPAWN_SEL); ADD(MI_SPAWN_GO);
+        break;
+    default: break;
+    }
+#undef ADD
+    return n;
+}
+
+static MENU_NOINLINE void menu_exec_confirm(int i) {
+    g_confirm_mi = -1;
+    switch (i) {
+    case MI_QUIT: g_quit_req = 1; g_menu_open = 0; break;
+    case MI_RESET: fprintf(stderr, "menu: reset game\n"); plat_restart(); break;
+    case MI_SET_LOAD: set_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_SET_LOAD; set_load(); break;
+    case MI_UPD_INSTALL: g_upd_install_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_UPD_INSTALL; menu_upd_install_press(); break;
     case MI_BIND_RESET: {
         InputConfig c, d;
         input_get_config(&c);
@@ -876,64 +1100,123 @@ static void menu_activate(int i, int dir) {
             if (g_bind_pad) memcpy(c.pad.bind[a], d.pad.bind[a], IN_BIND_LEN);
             else memcpy(c.key[a], d.key[a], IN_BIND_LEN);
         }
-        if (input_set_config(&c) == 0 && input_save(NULL) == 0) snprintf(g_menu_note, sizeof g_menu_note, "Defaults restored (saved)");
-        else snprintf(g_menu_note, sizeof g_menu_note, "Cannot save: %s", input_last_error());
+        if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
+            menu_set_note("Bindings restored to defaults (saved)");
+            ui_osd_toast("Controls", "Defaults restored", 1, 1600);
+        } else {
+            menu_set_note("Cannot save: %s", input_last_error());
+        }
         break;
     }
-    case MI_RESUME: g_menu_open = 0; break;
+    default: break;
+    }
+}
+
+static MENU_NOINLINE void menu_activate(int i, int dir) {
+    g_menu_note[0] = 0;
+    g_menu_note_live[0] = 0;
+
+    if (g_confirm_mi >= 0 && g_confirm_mi != i)
+        g_confirm_mi = -1;
+
+    if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
+        if (dir < 0) bind_set(i - MI_BIND_BASE, "");
+        else { g_bind_wait = i - MI_BIND_BASE; input_capture_reset(); }
+        return;
+    }
+
+    int lo, hi, step;
+    int *sptr = slider_ptr(i, &lo, &hi, &step);
+    if (sptr) {
+        if (dir == 0) menu_slider_set(i, *sptr + step);
+        else menu_slider_set(i, *sptr + step * dir);
+        return;
+    }
+
+    switch (i) {
+    case MI_RESUME: g_zoom_preview_active = 0; g_menu_open = 0; break;
+    case MI_QUIT:
+    case MI_RESET:
+    case MI_BIND_RESET:
+        if (g_confirm_mi == i) menu_exec_confirm(i);
+        else g_confirm_mi = i;
+        break;
+    case MI_SET_LOAD:
+        set_scan();
+        if (!set_n) {
+            char sets[1100], bk[1100];
+            set_dirs(sets, sizeof sets, bk, sizeof bk);
+            menu_set_note("No save sets: add folders to %s", sets);
+        } else if (g_confirm_mi == i) {
+            menu_exec_confirm(i);
+        } else {
+            g_confirm_mi = i;
+        }
+        break;
+    case MI_UPD_INSTALL:
+        menu_upd_install_press();
+        break;
+    case MI_BIND_DEV: g_bind_pad ^= 1; break;
+    case MI_RUMBLE:
+        g_layout_cfg.rumble = (g_layout_cfg.rumble + (dir < 0 ? 3 : 1)) % 4;
+        rumble_set_level(g_layout_cfg.rumble);
+        if (layout_save(&g_layout_cfg, NULL))
+            menu_set_note("Cannot save rumble setting");
+        else if (rumble_master_locked())
+            menu_set_note("Saved; ALBW_RUMBLE overrides it this run");
+        break;
+    case MI_RUMBLE_LOW_HP: menu_rumble_low_hp_toggle(); break;
     case MI_WINDOWS:
-        if (g_layout_cfg.single_screen) plat_single_screen_set(0);   /* leaves single-screen mode */
+        if (g_layout_cfg.single_screen) plat_single_screen_set(0);
         else plat_set_windows(!g_separate, 1);
         break;
-    case MI_PRESET: {
-        if (g_separate) { plat_separate_cycle(dir < 0); break; }   /* as F2: both / top only / bottom only */
-        int n = LAYOUT_PRESET_COUNT;
-        g_layout_cfg.preset = (g_layout_cfg.preset + (dir < 0 ? n - 1 : 1)) % n;
+    case MI_PRESET:
+        if (g_separate) { plat_separate_cycle(dir < 0); break; }
+        g_layout_cfg.preset = (g_layout_cfg.preset + (dir < 0 ? LAYOUT_PRESET_COUNT - 1 : 1)) % LAYOUT_PRESET_COUNT;
         plat_layout_changed();
         break;
-    }
     case MI_SINGLE: plat_single_screen_set(!g_layout_cfg.single_screen); break;
     case MI_SS_ITEMS: g_layout_cfg.ss_items ^= 1; plat_layout_changed(); break;
-    case MI_LANG:   /* the text archive loads at start-up: saved now, used after File > Reset game */
+    case MI_LANG:
         g_layout_cfg.language = (g_layout_cfg.language + (dir < 0 ? 5 : 1)) % 6;
-        if (layout_save(&g_layout_cfg, NULL) == 0) snprintf(g_menu_note, sizeof g_menu_note, "Language saved: File > Reset game to use it");
-        else snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the language setting");
+        if (layout_save(&g_layout_cfg, NULL) == 0) menu_set_note("Language saved: File > Reset game to apply");
+        else menu_set_note("Cannot save language setting");
         break;
-    case MI_ZOOM:   /* Enter: a step further out, and from the end back to the game's own view */
-        menu_zoom_set(dir > 0 && g_layout_cfg.zoom >= LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MIN : g_layout_cfg.zoom + 10 * dir);
-        break;
-    case MI_BRIGHT:   /* Enter: back to 100 %; Left / Right, +/-, the wheel or the mouse move it */
-    case MI_CONTRAST: slider_set(i, 100); break;
-    case MI_TOUCH:   /* On -> Auto -> Off (Left: the other way) */
+    case MI_TOUCH:
         g_layout_cfg.touch_controls = (g_layout_cfg.touch_controls + (dir < 0 ? 2 : 1)) % 3;
         plat_layout_changed();
         break;
-    case MI_SCREEN2:   /* Auto -> On -> Off (Left: the other way); screen2.c tells Java at the next frame */
+    case MI_SCREEN2:
         g_layout_cfg.second_screen = (g_layout_cfg.second_screen + (dir < 0 ? 1 : 2)) % 3;
         plat_layout_changed();
         break;
     case MI_WIDE: plat_widescreen_set(!g_layout_cfg.widescreen); break;
-    case MI_SWAP: g_layout_cfg.swap ^= 1; plat_layout_changed(); break;
+    case MI_SWAP:
+        if (g_layout_cfg.preset == LAYOUT_CUSTOM) g_layout_cfg.custom_front ^= 1;
+        else g_layout_cfg.swap ^= 1;
+        plat_layout_changed();
+        break;
     case MI_FILTER: g_layout_cfg.linear_filter ^= 1; plat_layout_changed(); break;
     case MI_INTEGER: g_layout_cfg.integer_scale ^= 1; plat_layout_changed(); break;
     case MI_RES: {
         int r = render_get_scale() + (dir < 0 ? -1 : 1);
         if (r < 1) r = 8;
         if (r > 8) r = 1;
-        plat_apply_render_scale(r);   /* renderer surfaces and the screen targets */
+        plat_apply_render_scale(r);
         g_layout_cfg.render_scale = render_get_scale();
         plat_layout_changed();
         break;
     }
     case MI_FULLSCREEN: plat_fullscreen_set(!menu_fullscreen()); break;
-    case MI_SHADERS: menu_shader_loading_toggle(); break;   /* the next start (render.c startup_prewarm) */
-    case MI_VSYNC:   /* Auto -> On -> Off (Left: the other way) */
+    case MI_SHADERS: menu_shader_loading_toggle(); break;
+    case MI_VSYNC:
         g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
         plat_apply_vsync();
         plat_layout_changed();
-        if (!cfg.vsync) snprintf(g_menu_note, sizeof g_menu_note, "Saved; vsync stays off this run (--no-vsync)");
+        if (!cfg.vsync) menu_set_note("Saved; vsync stays off this run (--no-vsync)");
         break;
-    case MI_EDIT:   /* as F3: the editor arranges the joined window */
+    case MI_STYLE: g_layout_cfg.menu_centered ^= 1; plat_layout_changed(); break;
+    case MI_EDIT:
         if (g_separate) plat_set_windows(0, 1);
         g_layout_editing = 1;
         plat_layout_update();
@@ -941,53 +1224,52 @@ static void menu_activate(int i, int dir) {
         layout_edit_end(&g_layout_edit);
         plat_layout_cursor(0);
         plat_layout_changed();
+        g_zoom_preview_active = 0;
         g_menu_open = 0;
         break;
     case MI_CONTROLS:
-        snprintf(g_menu_note, sizeof g_menu_note, input_reload() == 0 ? "Reloaded %s" : "Cannot read %s (defaults kept)",
-                 input_config_path());
+        menu_set_note(input_reload() == 0 ? "Reloaded %s" : "Cannot read %s (defaults kept)", input_config_path());
         break;
-    case MI_QUIT: g_quit_req = 1; g_menu_open = 0; break;
     case MI_LOG_COPY: log_copy(); break;
     case MI_LOG_FOLDER: log_folder(); break;
     case MI_REPORT:
         if (!SDL_OpenURL("https://github.com/spacestate1/albw-native/issues/new"))
-            snprintf(g_menu_note, sizeof g_menu_note, "Open github.com/spacestate1/albw-native/issues");
+            menu_set_note("Open github.com/spacestate1/albw-native/issues");
         break;
     case MI_SET_SEL:
         set_scan();
-        if (!set_n) { char sets[1100], bk[1100]; set_dirs(sets, sizeof sets, bk, sizeof bk); snprintf(g_menu_note, sizeof g_menu_note, "Put set folders in %s", sets); break; }
-        set_sel = (set_sel + (dir < 0 ? set_n - 1 : 1)) % set_n;
-        set_armed_ns = 0;
+        if (!set_n) {
+            char sets[1100], bk[1100];
+            set_dirs(sets, sizeof sets, bk, sizeof bk);
+            menu_set_note("Put set folders in %s", sets);
+        } else {
+            set_sel = (set_sel + (dir < 0 ? set_n - 1 : 1)) % set_n;
+            set_armed_ns = 0;
+        }
         break;
-    case MI_SET_LOAD: set_load(); break;
-    case MI_LOG_PATH: case MI_ABOUT_VER: case MI_ABOUT_BUILD: break;
-    case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
-    case MI_UPD_INSTALL: menu_upd_install_press(); break;
-    case MI_UPD_STATUS:   /* the release page (validated: only github.com/spacestate1/albw-native/...) */
+    case MI_UPD_STATUS:
         menu_update_sync();
-        if (update_ui_open_releases() == 0) snprintf(g_menu_note, sizeof g_menu_note, "Opened the releases page");
-        else snprintf(g_menu_note, sizeof g_menu_note, "%s", update_ui_last_error());
+        if (update_ui_open_releases() == 0) menu_set_note("Opened GitHub Releases");
+        else menu_set_note("%s", update_ui_last_error());
         break;
     case MI_UPD_CHECK:
         g_layout_cfg.update_check ^= 1;
         update_ui_set_enabled(g_layout_cfg.update_check);
         menu_about_sync();
         if (layout_save(&g_layout_cfg, NULL))
-            snprintf(g_menu_note, sizeof g_menu_note, "Cannot save the update setting");
+            menu_set_note("Cannot save update setting");
         else if (g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")))
-            snprintf(g_menu_note, sizeof g_menu_note, "Saved; ALBW_NO_UPDATE_CHECK keeps it off this run");
+            menu_set_note("Saved; ALBW_NO_UPDATE_CHECK overrides this run");
         else
-            snprintf(g_menu_note, sizeof g_menu_note, g_layout_cfg.update_check ? "Saved: the launcher checks once a day at start"
-                                                                               : "Saved: no more update checks");
+            menu_set_note(g_layout_cfg.update_check ? "Daily startup update checks enabled" : "Update checks disabled");
         break;
-    case MI_RESET: plat_reset_press(); break;
-    case MI_STYLE: g_layout_cfg.menu_centered ^= 1; plat_layout_changed(); break;
+    case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
     case MI_SS_SLOT: g_ss_slot = (g_ss_slot + (dir < 0 ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI; break;
     case MI_SS_SAVE:
-    case MI_SS_LOAD:   /* runs at the next frame end (the game continues from here) */
-        if (!albw_ss_request) { snprintf(g_menu_note, sizeof g_menu_note, "Save states are not available here"); break; }
+    case MI_SS_LOAD:
+        if (!albw_ss_request) { menu_set_note("Save states are unavailable here"); break; }
         albw_ss_request(i == MI_SS_SAVE ? 1 : 2, g_ss_slot);
+        g_zoom_preview_active = 0;
         g_menu_open = 0;
         break;
     case MI_WARP_COURSE: {
@@ -1007,8 +1289,9 @@ static void menu_activate(int i, int dir) {
     }
     case MI_WARP_GO:
         warp_init();
-        if (!dbg_in_game()) { snprintf(g_menu_note, sizeof g_menu_note, "Start a game first"); break; }
+        if (!dbg_in_game()) { menu_set_note("Start a game first"); break; }
         dbg_request_warp(warp_course(), g_warp_room);
+        g_zoom_preview_active = 0;
         g_menu_open = 0;
         break;
     case MI_SPAWN_SEL: {
@@ -1018,177 +1301,197 @@ static void menu_activate(int i, int dir) {
     }
     case MI_SPAWN_GO: {
         const char *e = spawn_choice(NULL, NULL);
-        if (!e) snprintf(g_menu_note, sizeof g_menu_note, dbg_in_game() ? "No enemy is loaded in this room" : "Start a game first");
-        else if (!dbg_request_spawn(e)) snprintf(g_menu_note, sizeof g_menu_note, "%s is not loaded in this room", e);
-        else g_menu_open = 0;
+        if (!e) menu_set_note(dbg_in_game() ? "No enemy loaded in this room" : "Start a game first");
+        else if (!dbg_request_spawn(e)) menu_set_note("%s is not loaded here", e);
+        else { g_zoom_preview_active = 0; g_menu_open = 0; }
         break;
     }
     case MI_DBG_LOG: log_enable(); break;
-    case MI_DBG_EFT:
-        g_dbg_eft_off ^= 1;
-        snprintf(g_menu_note, sizeof g_menu_note, "Particles %s from the next frame", g_dbg_eft_off ? "off" : "on");
+    case MI_DBG_EFT: g_dbg_eft_off ^= 1; menu_set_note("Particles %s", g_dbg_eft_off ? "disabled" : "enabled"); break;
+    case MI_DBG_FOG: g_dbg_fog_off ^= 1; menu_set_note("Fog %s", g_dbg_fog_off ? "disabled" : "enabled"); break;
+    case MI_DBG_FPS:
+        g_layout_cfg.fps_mode = (g_layout_cfg.fps_mode + (dir < 0 ? 2 : 1)) % 3;
+        g_dbg_show_fps = (g_layout_cfg.fps_mode == LAYOUT_FPS_TITLE);
+        plat_layout_title();
+        plat_layout_changed();
         break;
-    case MI_DBG_FOG: g_dbg_fog_off ^= 1; break;
-    case MI_DBG_FPS: g_dbg_show_fps ^= 1; break;
     case MI_DBG_SPEED: {
-        int n = MENU_N(menu_speeds), k = 0;
+        int n = (int)(sizeof menu_speeds / sizeof menu_speeds[0]), k = 0;
         while (k < n && menu_speeds[k] != g_dbg_speed) k++;
         if (k == n) k = 2;
         g_dbg_speed = menu_speeds[(k + (dir < 0 ? n - 1 : 1)) % n];
         break;
     }
+    default: break;
     }
 }
 
-static void menu_move(int d) {
-    int n = menu_defs[g_menu_cur].n;
-    g_menu_sel = (g_menu_sel + d + n) % n;
-    g_upd_install_armed_ns = 0;
+/* ------------------------------------------------------------------ Navigation & Workspace Helpers */
+static MENU_NOINLINE void menu_enter_zoom_preview(void) {
+    g_menu_cur = UI_SEC_DISPLAY;
+    g_zoom_preview_active = 1;
+    g_confirm_mi = -1;
+    g_menu_open = 0;
 }
-static void menu_switch(int d) {
-    g_menu_cur = (g_menu_cur + d + MENU_COUNT) % MENU_COUNT;
+
+static MENU_NOINLINE void menu_sync_scroll(void) {
+    if (!g_menu_wl_valid) return;
+    g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
+}
+
+static MENU_NOINLINE void menu_move(int d) {
+    int items[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (n <= 0) return;
+    g_confirm_mi = -1;
+    g_menu_sel = ((g_menu_sel + d) % n + n) % n;
+    menu_sync_scroll();
+}
+
+static MENU_NOINLINE void menu_switch(int d) {
+    g_confirm_mi = -1;
+    g_menu_cur = ((g_menu_cur + d) % UI_SEC_COUNT + UI_SEC_COUNT) % UI_SEC_COUNT;
     g_menu_sel = 0;
-    g_menu_scroll = 0;
-    g_menu_note[0] = 0;
-    g_upd_install_armed_ns = 0;
-}
-static void menu_do(int dir) { menu_activate(menu_defs[g_menu_cur].items[g_menu_sel], dir); }
-/* the selected row when it is a slider, else 0 */
-static int menu_on_slider(void) {
-    int i = menu_defs[g_menu_cur].items[g_menu_sel];
-    return menu_is_slider(i) ? i : 0;
-}
-static void slider_step(int i, int d) {   /* Left / Right, + / -, the wheel: zoom 10 %, picture 5 % */
-    int lo, hi, v = *slider_val(i, &lo, &hi);
-    slider_set(i, v + (i == MI_ZOOM ? 10 : 5) * d);
-}
-/* Left / Right: the slider when it is selected, else the next menu */
-static void menu_sideways(int d) {
-    if (menu_on_slider()) slider_step(menu_on_slider(), d);
-    else menu_switch(d);
-}
-/* a click or drag at mouse x (window points) on the selected slider row: set it from the bar; 0 = beside the bar */
-static int menu_zoom_point(float mx, int dragging) {
-    SDL_Window *mw = menu_window();
-    int ww, wh;
-    SDL_GetWindowSizeInPixels(mw, &ww, &wh);
-    MenuGeom g;
-    menu_geom(ww, wh, &g);
-    float cw = MENU_FONT_W * g.s;
-    float from = g.dx + cw + ZOOM_BAR_AT * cw, wide = ZOOM_BAR_CHARS * cw;
-    float x = mx * SDL_GetWindowPixelDensity(mw);
-    if (!dragging && (x < from - cw || x > from + wide + cw)) return 0;
-    float share = (x - from) / wide;
-    share = share < 0 ? 0 : share > 1 ? 1 : share;
-    int item = menu_on_slider(), lo, hi;
-    if (!item) return 0;
-    slider_val(item, &lo, &hi);
-    slider_set(item, lo + (int)(share * (hi - lo) / 5.0f + 0.5f) * 5);
-    return 1;
-}
-static int g_zoom_dragging;
-
-/* the list's scroll bar: a track at the right edge of the rows, the thumb showing which part is in view
- * (replaces the "^ more" / "v more" markers of BOOT_LOG 219) */
-static void menu_scrollbar_rect(const MenuGeom *g, int rows, float *x, float *y, float *w, float *h) {
-    *w = 6 * g->s;
-    *x = g->dx + g->dw - *w - 4 * g->s;
-    *y = g->dy + g->row * 0.25f;
-    *h = rows * g->row;
-}
-static __attribute__((noinline)) void menu_draw_scrollbar(const MenuGeom *g, int rows, int n) {
-    if (n <= rows) return;
-    float x, y, w, h;
-    menu_scrollbar_rect(g, rows, &x, &y, &w, &h);
-    menu_rect(x, y, w, h, 1, 1, 1, 0.12f);                                   /* track */
-    float th = h * rows / n, minh = 2.5f * w;
-    if (th < minh) th = minh;
-    float ty = y + (h - th) * g_menu_scroll / (float)(n - rows);
-    menu_rect(x, ty, w, th, 0.85f, 0.70f, 0.25f, 0.9f);                     /* thumb */
-}
-/* mouse y on the track -> the list's first row (drag / click on the scroll bar) */
-static void menu_scroll_to(const MenuGeom *g, int rows, int n, float my) {
-    float x, y, w, h;
-    menu_scrollbar_rect(g, rows, &x, &y, &w, &h);
-    float f = (my - y) / h;
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
-    int sc = (int)(f * (n - rows) + 0.5f);
-    g_menu_scroll = sc;
-    if (g_menu_sel < sc) g_menu_sel = sc;                    /* keep the highlight in view */
-    if (g_menu_sel >= sc + rows) g_menu_sel = sc + rows - 1;
+    g_menu_scroll_y = 0.0f;
 }
 
-/* mouse position (window pixels of the menu window) -> 0..n-1 item of the open menu, 1000 + m the
- * title of menu m, -1 on the bar / dropdown but not on an item, -2 outside both, -3 the scroll bar */
-static int menu_hit(float mx, float my) {
-    SDL_Window *mw = menu_window();
-    float pd = SDL_GetWindowPixelDensity(mw);
-    int ww, wh;
-    SDL_GetWindowSizeInPixels(mw, &ww, &wh);
-    MenuGeom g;
-    menu_geom(ww, wh, &g);
-    mx *= pd, my *= pd;
-    if (my >= g.by && my < g.by + g.bar_h && mx >= g.bx && mx < g.bx + g.bw) {
-        for (int m = 0; m < MENU_COUNT; m++)
-            if (mx >= g.tx[m] - MENU_FONT_W * g.s * 0.5f && mx < g.tx[m + 1] - MENU_FONT_W * g.s * 0.5f) return 1000 + m;
-        return -1;
+static MENU_NOINLINE void menu_adjust(int dir) {
+    int items[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (g_menu_sel < 0 || g_menu_sel >= n) return;
+    int mi = items[g_menu_sel];
+    int lo, hi, step;
+    if (slider_ptr(mi, &lo, &hi, &step)) {
+        menu_activate(mi, dir);
+        return;
     }
-    if (mx < g.dx || mx > g.dx + g.dw || my < g.dy || my > g.dy + g.dh) return -2;
-    {   /* the scroll bar (a long list): -3; the grab area is wider than the bar */
-        int n = menu_defs[g_menu_cur].n, rows = n < g_menu_max_rows ? n : g_menu_max_rows;
-        float x, y, w, h;
-        menu_scrollbar_rect(&g, rows, &x, &y, &w, &h);
-        if (n > rows && mx >= x - 6 * g.s && my >= y && my < y + h) return -3;
+    UiRowSpec sp;
+    char lbl[96], val[96];
+    menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
+    if (sp.kind == UI_ROW_TOGGLE || sp.kind == UI_ROW_CYCLE)
+        menu_activate(mi, dir);
+}
+
+static MENU_NOINLINE void menu_wheel_scroll(int by) {
+    g_menu_scroll_y += (float)by * 42.0f;
+    if (g_menu_wl_valid) {
+        if (g_menu_scroll_y < 0.0f) g_menu_scroll_y = 0.0f;
+        if (g_menu_scroll_y > g_menu_wl.max_scroll_y) g_menu_scroll_y = g_menu_wl.max_scroll_y;
     }
-    int i = (int)((my - (g.dy + g.row * 0.25f)) / g.row);
-    if (i < 0 || i >= g_menu_max_rows) return -1;
-    i += g_menu_scroll;
-    return i < menu_defs[g_menu_cur].n ? i : -1;
 }
 
-static int g_scroll_dragging;   /* the left button went down on the list's scroll bar */
-/* the open list's rows in view for the menu window's current size */
-static int menu_rows_in_view(MenuGeom *g) {
-    SDL_Window *mw = menu_window();
-    int ww, wh;
-    SDL_GetWindowSizeInPixels(mw, &ww, &wh);
-    menu_geom(ww, wh, g);
-    int n = menu_defs[g_menu_cur].n;
-    return n < g_menu_max_rows ? n : g_menu_max_rows;
-}
-static __attribute__((noinline)) void menu_scroll_point(float my) {
-    MenuGeom g;
-    int rows = menu_rows_in_view(&g), n = menu_defs[g_menu_cur].n;
-    if (n > rows) menu_scroll_to(&g, rows, n, my * SDL_GetWindowPixelDensity(menu_window()));
-}
-static __attribute__((noinline)) void menu_wheel_scroll(int by) {
-    MenuGeom g;
-    int rows = menu_rows_in_view(&g), n = menu_defs[g_menu_cur].n;
-    if (n <= rows) return;
-    int sc = g_menu_scroll + by;
-    if (sc > n - rows) sc = n - rows;
-    if (sc < 0) sc = 0;
-    g_menu_scroll = sc;
-    if (g_menu_sel < sc) g_menu_sel = sc;                    /* keep the highlight in view */
-    if (g_menu_sel >= sc + rows) g_menu_sel = sc + rows - 1;
-}
-
+/* ------------------------------------------------------------------ Touch Bridge (used by vpad.c) */
 #ifdef ALBW_ANDROID
 static int vpad_menu_event(const SDL_Event *e);
+static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *out_item) {
+    UiHitResult r = { UI_HIT_NONE, -1, 0.0f };
+    if (out_item) *out_item = -1;
+    if (!g_menu_wl_valid) return r;
+    float mx = nx * (float)g_menu_wl.m.fb_w;
+    float my = ny * (float)g_menu_wl.m.fb_h;
+    r = ui_workspace_hit(&g_menu_wl, mx, my);
+    if (out_item && r.index >= 0) {
+        int items[UI_MAX_VISIBLE_ROWS];
+        int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+        if (r.index < n) *out_item = items[r.index];
+    }
+    return r;
+}
+
+static MENU_NOINLINE void menu_touch_slider_norm(int row_idx, float nx) {
+    if (!g_menu_wl_valid || row_idx < 0 || row_idx >= g_menu_wl.row_count) return;
+    int items[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (row_idx >= n) return;
+    int mi = items[row_idx];
+    UiRect tr = g_menu_wl.rows[row_idx].slider_track;
+    if (tr.w <= 0.0f) return;
+    float mx = nx * (float)g_menu_wl.m.fb_w;
+    float t = uid_clampf((mx - tr.x) / tr.w, 0.0f, 1.0f);
+    int lo, hi, step;
+    if (slider_ptr(mi, &lo, &hi, &step)) {
+        int val = lo + (int)((float)(hi - lo) * t + 0.5f);
+        menu_slider_set(mi, val);
+    }
+}
+
+static MENU_NOINLINE void menu_touch_scroll_px(float dy_norm) {
+    if (!g_menu_wl_valid) return;
+    g_menu_scroll_y += dy_norm * (float)g_menu_wl.m.fb_h;
+    if (g_menu_scroll_y < 0.0f) g_menu_scroll_y = 0.0f;
+    if (g_menu_scroll_y > g_menu_wl.max_scroll_y) g_menu_scroll_y = g_menu_wl.max_scroll_y;
+}
+
+static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secondary) {
+    if (!g_menu_wl_valid) return;
+    float mx = nx * (float)g_menu_wl.m.fb_w;
+    float my = ny * (float)g_menu_wl.m.fb_h;
+    UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
+    int items[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    switch (hr.kind) {
+    case UI_HIT_OUTSIDE:
+    case UI_HIT_CLOSE: g_confirm_mi = -1; g_zoom_preview_active = 0; g_menu_open = 0; break;
+    case UI_HIT_SECTION: menu_switch(hr.index - g_menu_cur); break;
+    case UI_HIT_PREVIEW:
+        if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM)
+            menu_enter_zoom_preview();
+        else if (g_layout_cfg.single_screen) plat_single_screen_flip();
+        break;
+    case UI_HIT_ROW_CONFIRM:
+        if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
+        break;
+    case UI_HIT_ROW_CANCEL: g_confirm_mi = -1; break;
+    case UI_HIT_ROW_RESET:
+        if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+        break;
+    case UI_HIT_ROW_DEC:
+        if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
+        break;
+    case UI_HIT_ROW_INC:
+        if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], 1); }
+        break;
+    case UI_HIT_ROW_SLIDER:
+        g_menu_sel = hr.index;
+        menu_touch_slider_norm(hr.index, nx);
+        break;
+    case UI_HIT_ROW_VALUE:
+    case UI_HIT_ROW:
+        if (hr.index >= 0 && hr.index < n) {
+            g_menu_sel = hr.index;
+            menu_activate(items[hr.index], is_secondary ? -1 : 1);
+        }
+        break;
+    default: break;
+    }
+}
 #endif
-static void menu_event(const SDL_Event *e) {
+
+/* ------------------------------------------------------------------ Event Handling */
+static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 #ifdef ALBW_ANDROID
-    if (vpad_menu_event(e)) return;   /* fingers act as the mouse */
-    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) { g_menu_open = 0; return; }   /* Back closes */
+    if (vpad_menu_event(e)) { g_input_hint_kind = 2; return; }
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) {
+        if (g_confirm_mi >= 0) { g_confirm_mi = -1; return; }
+        g_zoom_preview_active = 0;
+        g_menu_open = 0;
+        return;
+    }
 #endif
     if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
         e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
         plat_rumble_focus_sync();
-    if (g_bind_wait >= 0) {   /* Controls: waiting for the new key / button */
-        if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return; }
-        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_ESCAPE) { g_bind_wait = -1; return; }
-        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_DELETE) { bind_set(g_bind_wait, ""); g_bind_wait = -1; return; }
+
+    if (g_bind_wait >= 0) {
+        if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return;
+        }
+        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_ESCAPE) {
+            g_bind_wait = -1; return;
+        }
+        if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_DELETE) {
+            bind_set(g_bind_wait, ""); g_bind_wait = -1; return;
+        }
         input_handle_event(e);
         char nm[48];
         uint32_t id;
@@ -1197,266 +1500,514 @@ static void menu_event(const SDL_Event *e) {
             if (input_check_binding(nm, !g_bind_pad, (InAction)g_bind_wait, err, sizeof err) == 0) {
                 bind_set(g_bind_wait, nm);
                 g_bind_wait = -1;
-            }   /* a key while binding the controller (or the reverse): keep waiting */
+            }
         }
         return;
     }
+
+    int items[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    float pd = SDL_GetWindowPixelDensity(menu_window());
+
     switch (e->type) {
     case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; g_menu_open = 0; return;
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        g_quit_req = 1; g_zoom_preview_active = 0; g_menu_open = 0; return;
     case SDL_EVENT_KEY_DOWN: {
+        g_input_hint_kind = 0;
         SDL_Keycode k = e->key.key;
-        int back = (e->key.mod & SDL_KMOD_SHIFT) != 0;
-        if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) { if (!e->key.repeat) g_menu_open = 0; }
-        else if (k == SDLK_UP) menu_move(-1);
+        SDL_Keymod mod = e->key.mod;
+        int shift = (mod & SDL_KMOD_SHIFT) != 0;
+        int alt = (mod & SDL_KMOD_ALT) != 0;
+        int ctrl_gui = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+
+        if (!e->key.repeat && (k == SDLK_F11 || (alt && !ctrl_gui && (k == SDLK_RETURN || k == SDLK_KP_ENTER)))) {
+            plat_fullscreen_toggle((int)e->key.scancode);
+            return;
+        }
+        if (k == SDLK_ESCAPE) {
+            if (!e->key.repeat) {
+                if (g_confirm_mi >= 0) g_confirm_mi = -1;
+                else { g_zoom_preview_active = 0; g_menu_open = 0; }
+            }
+            return;
+        }
+        if (k == SDLK_BACKSPACE) {
+            if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n)
+                menu_reset_item(items[g_menu_sel]);
+            return;
+        }
+        if (k == SDLK_UP) menu_move(-1);
         else if (k == SDLK_DOWN) menu_move(1);
-        else if (k == SDLK_LEFT) menu_sideways(-1);
-        else if (k == SDLK_RIGHT) menu_sideways(1);
-        else if (k == SDLK_TAB) menu_switch(back ? -1 : 1);
-        else if ((k == SDLK_MINUS || k == SDLK_KP_MINUS) && menu_on_slider()) slider_step(menu_on_slider(), -1);
-        else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && menu_on_slider()) slider_step(menu_on_slider(), 1);
-        else if (k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_DELETE) menu_do(-1);
-        else if (k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) menu_do(1);
-        else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) && !e->key.repeat) menu_do(back ? -1 : 1);
+        else if (k == SDLK_LEFT) menu_adjust(-1);
+        else if (k == SDLK_RIGHT) menu_adjust(1);
+        else if (k == SDLK_TAB) menu_switch(shift ? -1 : 1);
+        else if (k == SDLK_PAGEUP) {
+            if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM)
+                menu_activate(MI_ZOOM, -1);
+            else menu_move(-5);
+        }
+        else if (k == SDLK_PAGEDOWN) {
+            if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM)
+                menu_activate(MI_ZOOM, 1);
+            else menu_move(5);
+        }
+        else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+            if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n)
+                menu_activate(items[g_menu_sel], shift ? -1 : 1);
+        }
+        else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && !e->key.repeat) {
+            if (g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
+        }
+        else if ((k == SDLK_MINUS || k == SDLK_KP_MINUS || k == SDLK_DELETE) && !e->key.repeat) {
+            if (g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], -1);
+        }
+        else if ((k == SDLK_P) && !e->key.repeat && g_menu_cur == UI_SEC_DISPLAY &&
+                 g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM) {
+            menu_enter_zoom_preview();
+        }
+        else if ((k == SDLK_F5 || k == SDLK_F9 || k == SDLK_F10) && !e->key.repeat) {
+            plat_layout_event(e);
+        }
         return;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        g_input_hint_kind = 1;
         switch (e->gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: menu_move(-1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: menu_move(1); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: menu_sideways(-1); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: menu_adjust(-1); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: menu_adjust(1); break;
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: menu_switch(-1); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: menu_sideways(1); break;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: menu_switch(1); break;
-        case SDL_GAMEPAD_BUTTON_SOUTH: menu_do(1); break;
-        case SDL_GAMEPAD_BUTTON_NORTH: menu_do(-1); break;
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            if (g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
+            break;
+        case SDL_GAMEPAD_BUTTON_WEST:
+            if (g_menu_sel >= 0 && g_menu_sel < n) menu_reset_item(items[g_menu_sel]);
+            break;
+        case SDL_GAMEPAD_BUTTON_NORTH:
+            if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM)
+                menu_enter_zoom_preview();
+            else if (g_menu_sel >= 0 && g_menu_sel < n)
+                menu_activate(items[g_menu_sel], -1);
+            break;
         case SDL_GAMEPAD_BUTTON_EAST:
-        case SDL_GAMEPAD_BUTTON_START: g_menu_open = 0; break;
+        case SDL_GAMEPAD_BUTTON_START:
+            if (g_confirm_mi >= 0) g_confirm_mi = -1;
+            else { g_zoom_preview_active = 0; g_menu_open = 0; }
+            break;
         default: break;
         }
         return;
-    case SDL_EVENT_MOUSE_BUTTON_UP:
-        g_zoom_dragging = 0;
-        g_scroll_dragging = 0;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+        static int pad_axis_lock;
+        int ax = e->gaxis.axis, v = e->gaxis.value;
+        if (ax == SDL_GAMEPAD_AXIS_LEFTX || ax == SDL_GAMEPAD_AXIS_LEFTY) {
+            int dir = (v > 20000) ? 1 : (v < -20000 ? -1 : 0);
+            int bit = (ax == SDL_GAMEPAD_AXIS_LEFTX ? 2 : 1);
+            if (!dir) { pad_axis_lock &= ~bit; return; }
+            if (pad_axis_lock & bit) return;
+            pad_axis_lock |= bit;
+            g_input_hint_kind = 1;
+            if (ax == SDL_GAMEPAD_AXIS_LEFTY) menu_move(dir);
+            else menu_adjust(dir);
+        }
         return;
-    case SDL_EVENT_MOUSE_WHEEL:
-        if (menu_on_slider() && e->wheel.y != 0) {
-            int item = menu_on_slider(), lo, hi, v = *slider_val(item, &lo, &hi);
-            slider_set(item, v + (e->wheel.y < 0 ? -5 : 5));
-        } else if (e->wheel.y != 0) menu_wheel_scroll(e->wheel.y > 0 ? -3 : 3);   /* a long list scrolls */
-        return;
+    }
     case SDL_EVENT_MOUSE_MOTION:
-        if (g_zoom_dragging && (e->motion.state & SDL_BUTTON_LMASK)) { menu_zoom_point(e->motion.x, 1); return; }
-        g_zoom_dragging = 0;
-        if (g_scroll_dragging && (e->motion.state & SDL_BUTTON_LMASK)) { menu_scroll_point(e->motion.y); return; }
-        g_scroll_dragging = 0;
-        if (e->motion.windowID == SDL_GetWindowID(menu_window())) {
-            int i = menu_hit(e->motion.x, e->motion.y);
-            if (i >= 1000 && i - 1000 != g_menu_cur) { g_menu_cur = i - 1000; g_menu_sel = 0; }   /* hover switches */
-            else if (i >= 0 && i < 1000) g_menu_sel = i;
+        if (!g_menu_wl_valid) return;
+        {
+            float mx = e->motion.x * pd, my = e->motion.y * pd;
+            if (g_slider_drag_mi >= 0) {
+                for (int r = 0; r < g_menu_wl.row_count && r < n; r++) {
+                    if (items[r] == g_slider_drag_mi && g_menu_wl.rows[r].slider_track.w > 0.0f) {
+                        UiRect tr = g_menu_wl.rows[r].slider_track;
+                        float t = uid_clampf((mx - tr.x) / tr.w, 0.0f, 1.0f);
+                        int lo, hi, step;
+                        if (slider_ptr(g_slider_drag_mi, &lo, &hi, &step))
+                            menu_slider_set(g_slider_drag_mi, lo + (int)((float)(hi - lo) * t + 0.5f));
+                        break;
+                    }
+                }
+                return;
+            }
+            if (g_scroll_drag && g_menu_wl.scrollbar_track.h > 0.0f) {
+                float t = uid_clampf((my - g_menu_wl.scrollbar_track.y) / g_menu_wl.scrollbar_track.h, 0.0f, 1.0f);
+                g_menu_scroll_y = t * g_menu_wl.max_scroll_y;
+                return;
+            }
+            UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
+            g_hover_sec = (hr.kind == UI_HIT_SECTION) ? hr.index : -1;
+            g_hover_row = (hr.index >= 0 && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) ? hr.index : -1;
+            if (g_hover_row >= 0 && g_hover_row < n)
+                g_menu_sel = g_hover_row; /* highlight matches hover cleanly, NEVER switches tabs! */
         }
         return;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if ((e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT) &&
-            e->button.windowID == SDL_GetWindowID(menu_window())) {
-            int i = menu_hit(e->button.x, e->button.y);
-            if (i >= 1000) { g_menu_cur = i - 1000; g_menu_sel = 0; }
-            else if (i == -3) { if (e->button.button == SDL_BUTTON_LEFT) { g_scroll_dragging = 1; menu_scroll_point(e->button.y); } }
-            else if (i >= 0) {
-                g_menu_sel = i;
-                if (!menu_on_slider()) menu_do(e->button.button == SDL_BUTTON_RIGHT ? -1 : 1);
-                else if (e->button.button == SDL_BUTTON_LEFT) g_zoom_dragging = menu_zoom_point(e->button.x, 0);
+        g_input_hint_kind = 0;
+        if (!g_menu_wl_valid) return;
+        if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT) {
+            float mx = e->button.x * pd, my = e->button.y * pd;
+            int back = (e->button.button == SDL_BUTTON_RIGHT);
+            UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
+            switch (hr.kind) {
+            case UI_HIT_OUTSIDE:
+            case UI_HIT_CLOSE:
+                g_confirm_mi = -1; g_zoom_preview_active = 0; g_menu_open = 0;
+                break;
+            case UI_HIT_SECTION:
+                menu_switch(hr.index - g_menu_cur);
+                break;
+            case UI_HIT_SCROLLBAR:
+                if (g_menu_wl.max_scroll_y > 0.0f) {
+                    g_scroll_drag = 1;
+                    g_menu_scroll_y = hr.slider_t * g_menu_wl.max_scroll_y;
+                }
+                break;
+            case UI_HIT_PREVIEW:
+                if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n && items[g_menu_sel] == MI_ZOOM)
+                    menu_enter_zoom_preview();
+                else if (g_layout_cfg.single_screen)
+                    plat_single_screen_flip();
+                break;
+            case UI_HIT_ROW_CONFIRM:
+                if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
+                break;
+            case UI_HIT_ROW_CANCEL:
+                g_confirm_mi = -1;
+                break;
+            case UI_HIT_ROW_RESET:
+                if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+                break;
+            case UI_HIT_ROW_DEC:
+                if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
+                break;
+            case UI_HIT_ROW_INC:
+                if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], 1); }
+                break;
+            case UI_HIT_ROW_SLIDER:
+                if (hr.index >= 0 && hr.index < n) {
+                    int mi = items[hr.index];
+                    int lo, hi, step;
+                    g_menu_sel = hr.index;
+                    if (slider_ptr(mi, &lo, &hi, &step)) {
+                        menu_slider_set(mi, lo + (int)((float)(hi - lo) * hr.slider_t + 0.5f));
+                        if (!back) g_slider_drag_mi = mi;
+                    }
+                }
+                break;
+            case UI_HIT_ROW_VALUE:
+            case UI_HIT_ROW:
+                if (hr.index >= 0 && hr.index < n) {
+                    g_menu_sel = hr.index;
+                    menu_activate(items[hr.index], back ? -1 : 1);
+                }
+                break;
+            default: break;
             }
-            else if (i == -2) g_menu_open = 0;
         }
+        return;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e->button.button == SDL_BUTTON_LEFT) { g_slider_drag_mi = -1; g_scroll_drag = 0; }
+        return;
+    case SDL_EVENT_MOUSE_WHEEL:
+        menu_wheel_scroll(e->wheel.y < 0 ? 1 : (e->wheel.y > 0 ? -1 : 0));
         return;
     default:
-        input_handle_event(e);   /* controller hotplug etc. */
-        if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
-        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) plat_check_display_vsync();
+        input_handle_event(e);
+        if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED ||
+            e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            plat_window_geom_event(e->window.windowID);
+            if (!g_separate) plat_layout_update();
+        }
+        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
+            plat_check_display_vsync();
         return;
     }
 }
 
-static void menu_flush(int ww, int wh) {
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, ww, wh);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glUseProgram(menu_prog);
-    glUniform4fv(menu_loc_size, 1, (float[4]){(float)ww, (float)wh, 0, 0});
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, menu_tex);
-    glBindVertexArray(menu_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, menu_vbo);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(menu_nv * sizeof(MenuVtx)), menu_vtx);
-    glDrawArrays(GL_TRIANGLES, 0, menu_nv);
-    glBindVertexArray(0);
-    glDisable(GL_BLEND);
-}
+/* ------------------------------------------------------------------ Workspace Rendering */
+static MENU_NOINLINE void menu_draw(int ww, int wh) {
+    if (ww <= 0 || wh <= 0) return;
 
-/* the slider: a track, the filled part, and a knob; (x, y) = its left end, middle height */
-static void menu_zoom_bar(float x, float y, float w, float s, float share) {
-    float at = x + w * share;
-    menu_rect(x, y - 2.5f * s, w, 5 * s, 0.35f, 0.38f, 0.42f, 1);
-    menu_rect(x, y - 2.5f * s, at - x, 5 * s, 0.85f, 0.70f, 0.25f, 1);
-    menu_rect(at - 3 * s, y - 8 * s, 6 * s, 16 * s, 1.0f, 0.92f, 0.65f, 1);
-}
-/* the highlighted row's description, in a box beside the list (left of it if there is no room on the
- * right, under it if neither side has room): word-wrapped to about 34 characters */
-static __attribute__((noinline)) void menu_draw_tip(const MenuGeom *g, int ww, int wh, int item, float row_y) {
-    const char *t = menu_help(item);
-    if (!t) return;
-    float hs = g->s * 0.8f, cw = MENU_FONT_W * hs, lh = MENU_FONT_H * hs * 1.35f, pad = 6 * g->s;
-    enum { MAXC = 34, MAXL = 4 };
-    char line[MAXL][MAXC + 1];
-    int nl = 0, longest = 0;
-    const char *p = t;
-    while (*p && nl < MAXL) {
-        while (*p == ' ') p++;
-        int len = (int)strlen(p), take = len;
-        if (len > MAXC) {   /* break at the last space that fits */
-            take = MAXC;
-            while (take > 0 && p[take] != ' ') take--;
-            if (take == 0) take = MAXC;
+    int items[UI_MAX_VISIBLE_ROWS];
+    char lbls[UI_MAX_VISIBLE_ROWS][96];
+    char vals[UI_MAX_VISIBLE_ROWS][96];
+    UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
+    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
+
+    for (int i = 0; i < n; i++)
+        menu_describe_row(items[i], lbls[i], sizeof lbls[i], vals[i], sizeof vals[i], &specs[i]);
+
+    UiMetrics m;
+    ui_get_window_metrics(menu_window(), ww, wh, &m);
+    if (!g_layout_cfg.menu_centered && m.bp == UI_BP_DESKTOP)
+        m.bp = UI_BP_HANDHELD; /* Compact style option selects cleaner 2-pane compact bar view */
+
+    int prev_mask = 3;
+    if (g_layout_cfg.single_screen)
+        prev_mask = g_layout_cfg.show_bottom ? 2 : 1;
+    else if (g_separate) {
+        int t = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
+        int b = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
+        prev_mask = (t ? 1 : 0) | (b ? 2 : 0);
+        if (!prev_mask) prev_mask = 1;
+    } else if (g_layout_cfg.preset == LAYOUT_TOP_ONLY) prev_mask = 1;
+    else if (g_layout_cfg.preset == LAYOUT_BOTTOM_ONLY) prev_mask = 2;
+
+    ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
+    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel) {
+        g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
+        ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
+        g_menu_ensured_sec = g_menu_cur;
+        g_menu_ensured_sel = g_menu_sel;
+    }
+    g_menu_scroll_y = g_menu_wl.scroll_y;
+    g_menu_wl_valid = 1;
+
+    float dp = m.scale;
+    float body_px = m.body_px;
+    float title_px = uid_maxf(18.0f * dp, 18.0f);
+    float sub_px = uid_maxf(12.0f * dp, 12.0f);
+    float val_px = uid_maxf(13.0f * dp, 13.0f);
+
+    ui_begin(ww, wh);
+
+    /* Dim backdrop */
+    ui_rect((UiRect){ 0.0f, 0.0f, (float)ww, (float)wh }, UI_COL_BACKDROP);
+
+    /* Outer Obsidian Workspace Shell */
+    ui_round_rect(g_menu_wl.outer, 14.0f * dp, UI_COL_PANEL);
+    ui_round_rect_outline(g_menu_wl.outer, 14.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
+
+    /* Header: Title + active section + Close pill */
+    ui_text_clipped_left(g_menu_wl.header, 4.0f * dp, title_px, UI_COL_INK, "ALBW Workspace");
+    {
+        float tw = ui_text_width("ALBW Workspace", title_px) + 18.0f * dp;
+        UiRect stag = { g_menu_wl.header.x + tw, g_menu_wl.header.y + 8.0f * dp, 120.0f * dp, 24.0f * dp };
+        if (stag.x + stag.w < g_menu_wl.close_btn.x - 10.0f * dp) {
+            ui_round_rect(stag, 6.0f * dp, UI_COL_GOLD_SOFT);
+            ui_text_centered_y(stag, 0, 6.0f * dp, sub_px, UI_COL_GOLD, UI_SEC_NAMES[g_menu_cur]);
         }
-        memcpy(line[nl], p, (size_t)take);
-        line[nl][take] = 0;
-        if (take > longest) longest = take;
-        nl++;
-        p += take;
     }
-    float bw = longest * cw + 2 * pad, bh = nl * lh + 2 * pad - (lh - MENU_FONT_H * hs);
-    float x = g->dx + g->dw + pad, y = row_y;
-    if (x + bw > ww) x = g->dx - pad - bw;                   /* no room on the right: on the left */
-    if (x < 0) { x = g->dx + pad; y = g->dy + g->dh + pad; } /* nor there: under the list */
-    if (y + bh > wh) y = wh - bh;
-    if (y < 0) y = 0;
-    menu_rect(x, y, bw, bh, 0.05f, 0.06f, 0.08f, 0.95f);
-    menu_rect(x, y, 2 * g->s, bh, 0.85f, 0.70f, 0.25f, 1);   /* gold edge */
-    for (int k = 0; k < nl; k++) menu_text(x + pad, y + pad + k * lh, hs, line[k], 0.92f, 0.92f, 0.88f, 1);
-}
+    ui_round_rect(g_menu_wl.close_btn, 8.0f * dp, UI_COL_SURFACE_ALT);
+    ui_round_rect_outline(g_menu_wl.close_btn, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
+    ui_text_centered_y(g_menu_wl.close_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, "X");
 
-static void menu_draw(int ww, int wh) {
-    MenuGeom g;
-    menu_geom(ww, wh, &g);
-    float s = g.s, cw = MENU_FONT_W * s, th = MENU_FONT_H * s;
-    const MenuDef *d = &menu_defs[g_menu_cur];
-    menu_nv = 0;
-    menu_rect(0, 0, (float)ww, (float)wh, 0, 0, 0, g_layout_cfg.menu_centered ? 0.45f : 0.30f);   /* dim the game */
-    menu_rect(g.bx, g.by, g.bw, g.bar_h, 0.08f, 0.10f, 0.12f, 0.96f);                    /* bar */
-    menu_rect(g.bx, g.by + g.bar_h - 2 * s, g.bw, 2 * s, 0.85f, 0.70f, 0.25f, 1);        /* gold rule */
-    for (int m = 0; m < MENU_COUNT; m++) {
-        if (m == g_menu_cur)
-            menu_rect(g.tx[m] - cw * 0.5f, g.by, g.tx[m + 1] - g.tx[m], g.bar_h - 2 * s, 0.85f, 0.70f, 0.25f, 0.35f);
-        float c = m == g_menu_cur ? 1.0f : 0.8f;
-        menu_text(g.tx[m] + cw, g.by + (g.bar_h - th) * 0.5f, s, menu_defs[m].title, c, c * (m == g_menu_cur ? 0.9f : 1), c * (m == g_menu_cur ? 0.6f : 1), 1);
+    /* Section Rail / Tabs */
+    if (g_menu_wl.rail.w > 0.0f) {
+        ui_round_rect(g_menu_wl.rail, 10.0f * dp, UI_COL_SURFACE);
+        ui_round_rect_outline(g_menu_wl.rail, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
     }
-    {   /* a note from the last action, else the keys: bar style on the bar's right, centered style
-         * under the panel */
-        const char *hint = g_menu_note[0] ? g_menu_note : "Paused   Left/Right menus   Enter change   Esc resume";
-        float hs = s * 0.75f, w = strlen(hint) * MENU_FONT_W * hs;
-        if (!g_layout_cfg.menu_centered) {
-            float x = ww - w - cw;
-            if (x > g.tx[MENU_COUNT] + cw) menu_text(x, (g.bar_h - MENU_FONT_H * hs) * 0.5f, hs, hint, 0.7f, 0.7f, 0.7f, 1);
+    for (int s = 0; s < UI_SEC_COUNT; s++) {
+        UiRect tr = g_menu_wl.section_tab[s];
+        if (tr.w <= 0.0f) continue;
+        int cur = (s == g_menu_cur);
+        int hov = (s == g_hover_sec);
+        UiCol bg = cur ? UI_COL_GOLD_SOFT : (hov ? UI_COL_SURFACE_ALT : (g_menu_wl.rail.w > 0 ? (UiCol){0,0,0,0} : UI_COL_SURFACE));
+        if (bg.a > 0.01f) ui_round_rect(tr, 8.0f * dp, bg);
+        if (cur) {
+            ui_round_rect_outline(tr, 8.0f * dp, 1.2f * dp, UI_COL_GOLD);
+            if (g_menu_wl.rail.w > 0.0f)
+                ui_round_rect((UiRect){ tr.x + 3.0f * dp, tr.y + 7.0f * dp, 3.5f * dp, tr.h - 14.0f * dp }, 2.0f * dp, UI_COL_GOLD);
+        }
+        int align = (g_menu_wl.rail.w > 0.0f) ? -1 : 0;
+        float pad = (g_menu_wl.rail.w > 0.0f) ? 14.0f * dp : 4.0f * dp;
+        float tab_px = (g_menu_wl.m.bp == UI_BP_COMPACT) ? uid_clampf(body_px * 0.90f, 12.5f, 14.5f) : body_px;
+        ui_text_centered_y(tr, align, pad, tab_px, cur ? UI_COL_GOLD : (hov ? UI_COL_INK : UI_COL_INK_MUTED), UI_SEC_NAMES[s]);
+    }
+
+    /* Center Settings Card & Scissored Scrollable Rows */
+    ui_round_rect(g_menu_wl.body, 10.0f * dp, UI_COL_SURFACE);
+    ui_round_rect_outline(g_menu_wl.body, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
+
+    ui_push_scissor(g_menu_wl.body_clip);
+    for (int i = 0; i < n && i < UI_MAX_VISIBLE_ROWS; i++) {
+        const UiRowLayout *rl = &g_menu_wl.rows[i];
+        if (!rl->active) continue;
+        int mi = items[i];
+        int sel = (i == g_menu_sel);
+        int hov = (i == g_hover_row);
+        int conflict = (mi >= MI_BIND_BASE && mi < MI_BIND_BASE + IN_ACTION_COUNT) ? menu_bind_conflict(mi - MI_BIND_BASE, NULL, 0) : 0;
+
+        UiCol row_bg = sel ? UI_COL_SURFACE_ALT : (hov ? ui_col_alpha(UI_COL_SURFACE_ALT, 0.55f) : (UiCol){0,0,0,0});
+        if (conflict) row_bg = sel ? UI_COL_CRIMSON_SOFT : ui_col_alpha(UI_COL_CRIMSON, 0.10f);
+        if (row_bg.a > 0.01f) ui_round_rect(rl->row, 8.0f * dp, row_bg);
+        if (sel) {
+            ui_round_rect_outline(rl->row, 8.0f * dp, 1.1f * dp, conflict ? UI_COL_CRIMSON : UI_COL_GOLD);
+            ui_round_rect((UiRect){ rl->row.x + 2.5f * dp, rl->row.y + 6.0f * dp, 3.0f * dp, rl->row.h - 12.0f * dp },
+                          1.5f * dp, conflict ? UI_COL_CRIMSON : UI_COL_GOLD);
+        }
+
+        /* Fable Lorule-violet modified dot */
+        float lx = rl->label.x;
+        if (rl->spec.modified) {
+            ui_circle(lx + 4.0f * dp, rl->label.y + rl->label.h * 0.5f, 3.5f * dp, UI_COL_VIOLET);
+            lx += 13.0f * dp;
+        }
+        UiRect lrect = { lx, rl->label.y, uid_maxf(12.0f, rl->label.x + rl->label.w - lx), rl->label.h };
+        UiCol lcol = !rl->spec.enabled ? UI_COL_INK_DIM : (conflict ? UI_COL_CRIMSON : (sel ? UI_COL_INK : UI_COL_INK_MUTED));
+        ui_text_clipped_left(lrect, 2.0f * dp, body_px, lcol, lbls[i]);
+
+        /* Right-hand row controls */
+        if (rl->spec.armed) {
+            ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
+            ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, val_px, UI_COL_INK, "Confirm");
+            ui_round_rect(rl->cancel_btn, 6.0f * dp, UI_COL_SURFACE);
+            ui_round_rect_outline(rl->cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER_HI);
+            ui_text_centered_y(rl->cancel_btn, 0, 4.0f * dp, val_px, UI_COL_INK_MUTED, "Cancel");
         } else {
-            float y = g.dy + g.dh + g.row * 0.3f;
-            menu_rect(g.bx, y - g.row * 0.15f, g.bw, MENU_FONT_H * hs + g.row * 0.3f, 0.08f, 0.10f, 0.12f, 0.85f);
-            menu_text(g.bx + (g.bw - w) * 0.5f > g.bx ? g.bx + (g.bw - w) * 0.5f : g.bx, y, hs, hint, 0.7f, 0.7f, 0.7f, 1);
+            if (rl->spec.modified && rl->reset_btn.w > 0.0f) {
+                ui_round_rect(rl->reset_btn, 6.0f * dp, UI_COL_VIOLET_SOFT);
+                ui_round_rect_outline(rl->reset_btn, 6.0f * dp, 1.0f * dp, ui_col_alpha(UI_COL_VIOLET, 0.70f));
+                ui_text_centered_y(rl->reset_btn, 0, 2.0f * dp, sub_px, UI_COL_VIOLET, "R");
+            }
+            if (rl->dec_btn.w > 0.0f) {
+                ui_round_rect(rl->dec_btn, 6.0f * dp, UI_COL_PANEL);
+                ui_round_rect_outline(rl->dec_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
+                ui_text_centered_y(rl->dec_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, "<");
+            }
+            if (rl->inc_btn.w > 0.0f) {
+                ui_round_rect(rl->inc_btn, 6.0f * dp, UI_COL_PANEL);
+                ui_round_rect_outline(rl->inc_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
+                ui_text_centered_y(rl->inc_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, ">");
+            }
+            if (rl->slider_track.w > 0.0f) {
+                float th = 6.0f * dp;
+                UiRect bar = { rl->slider_track.x + 6.0f * dp,
+                               rl->slider_track.y + (rl->slider_track.h - th) * 0.5f,
+                               uid_maxf(12.0f, rl->slider_track.w - 12.0f * dp),
+                               th };
+                ui_round_rect(bar, th * 0.5f, UI_COL_PANEL);
+                float fw = bar.w * uid_clampf(rl->spec.slider_t, 0.0f, 1.0f);
+                if (fw > 0.0f) {
+                    UiRect fill = { bar.x, bar.y, uid_maxf(th, fw), th };
+                    ui_round_rect(fill, th * 0.5f, sel ? UI_COL_GOLD : UI_COL_EMERALD);
+                }
+                ui_circle(bar.x + fw, bar.y + th * 0.5f, 6.5f * dp, UI_COL_INK);
+            }
+            if (rl->value_pill.w > 0.0f && vals[i][0]) {
+                int active_bind = (mi >= MI_BIND_BASE && (mi - MI_BIND_BASE) == g_bind_wait);
+                UiCol pbg = active_bind ? UI_COL_GOLD_SOFT :
+                            (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD_SOFT :
+                            UI_COL_PANEL;
+                UiCol vcol = active_bind ? UI_COL_GOLD :
+                             !rl->spec.enabled ? UI_COL_INK_DIM :
+                             conflict ? UI_COL_CRIMSON :
+                             (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD :
+                             UI_COL_INK;
+                ui_round_rect(rl->value_pill, 6.0f * dp, pbg);
+                if (active_bind) ui_round_rect_outline(rl->value_pill, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
+                ui_text_clipped_left(rl->value_pill, 8.0f * dp, val_px, vcol, vals[i]);
+            }
         }
     }
-    menu_rect(g.dx, g.dy, g.dw, g.dh, 0.08f, 0.10f, 0.12f, 0.94f);                       /* dropdown */
-    char buf[96];
-    int rows = d->n < g_menu_max_rows ? d->n : g_menu_max_rows;
-    if (g_menu_sel < g_menu_scroll) g_menu_scroll = g_menu_sel;
-    if (g_menu_sel >= g_menu_scroll + rows) g_menu_scroll = g_menu_sel - rows + 1;
-    if (g_menu_scroll > d->n - rows) g_menu_scroll = d->n - rows;
-    if (g_menu_scroll < 0) g_menu_scroll = 0;
-    for (int k = g_menu_scroll; k < g_menu_scroll + rows; k++) {
-        int i = d->items[k];
-        float y = g.dy + g.row * 0.25f + (k - g_menu_scroll) * g.row;
-        if (k == g_menu_sel) menu_rect(g.dx + 4 * s, y, g.dw - 8 * s, g.row, 0.85f, 0.70f, 0.25f, 0.25f);
-        menu_label(i, buf, sizeof buf);
-        float c = i == MI_SWAP && g_separate ? 0.5f : 1.0f;   /* swap only arranges the joined window */
-        menu_text(g.dx + cw, y + (g.row - th) * 0.5f, s, buf, c, c, c, 1);
-        if (menu_is_slider(i)) menu_zoom_bar(g.dx + cw + ZOOM_BAR_AT * cw, y + g.row * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(i));
-    }
-    /* a list taller than the window scrolls: a scroll bar at its right edge (issue 50: Fullscreen was below the
-     * bottom of a short window's Video list, with nothing showing the list went on) */
-    menu_draw_scrollbar(&g, rows, d->n);
-    for (int k = 0; k < g.nnotes; k++) {
-        float hs = s * 0.75f;
-        float y = g.dy + g.row * 0.25f + rows * g.row + g.row * 0.3f + k * g.row * 0.8f;
-        menu_text(g.dx + cw, y, hs, d->notes[k], 0.55f, 0.55f, 0.55f, 1);
+    ui_pop_scissor();
+
+    /* Scrollbar */
+    if (g_menu_wl.scrollbar_track.w > 0.0f && g_menu_wl.scrollbar_thumb.h > 0.0f) {
+        ui_round_rect(g_menu_wl.scrollbar_track, 4.0f * dp, UI_COL_PANEL);
+        ui_round_rect(g_menu_wl.scrollbar_thumb, 4.0f * dp, UI_COL_BORDER_HI);
     }
 
-    if (g_menu_sel >= g_menu_scroll && g_menu_sel < g_menu_scroll + rows && g_bind_wait < 0)
-        menu_draw_tip(&g, ww, wh, d->items[g_menu_sel], g.dy + g.row * 0.25f + (g_menu_sel - g_menu_scroll) * g.row);
-    menu_flush(ww, wh);
+    /* Right-hand Inspector: Sol Live Preview + Detail/Conflict Card */
+    int sel_mi = (g_menu_sel >= 0 && g_menu_sel < n) ? items[g_menu_sel] : MI_RESUME;
+    if (g_menu_wl.preview_card.w > 0.0f) {
+        char pnote[128] = "Paused at current game frame";
+        if (g_menu_cur == UI_SEC_DISPLAY && sel_mi == MI_ZOOM)
+            snprintf(pnote, sizeof pnote, "Zoom %d%% \xc2\xb7 P / click Preview: in-game", g_layout_cfg.zoom);
+        else if (g_layout_cfg.single_screen)
+            snprintf(pnote, sizeof pnote, "Single-screen: %s shown (click to flip)",
+                     g_layout_cfg.show_bottom ? "Bottom" : "Top");
+        ui_draw_live_preview(&g_menu_wl, g_layout_cfg.zoom, pnote, 1);
+    }
+
+    if (g_menu_wl.detail_card.w > 0.0f && g_menu_wl.detail_card.h > 30.0f) {
+        UiRect dc = g_menu_wl.detail_card;
+        float ip = 10.0f * dp;
+        ui_round_rect(dc, 10.0f * dp, UI_COL_SURFACE);
+        ui_round_rect_outline(dc, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
+
+        char def_txt[64];
+        int mod = menu_item_modified(sel_mi, def_txt, sizeof def_txt);
+        char conf_txt[96] = "";
+        int has_conf = (sel_mi >= MI_BIND_BASE && sel_mi < MI_BIND_BASE + IN_ACTION_COUNT)
+                       ? menu_bind_conflict(sel_mi - MI_BIND_BASE, conf_txt, sizeof conf_txt) : 0;
+
+        float ty = dc.y + ip;
+        if (dc.h >= 86.0f * dp) {
+            UiRect tr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
+            ui_text_clipped_left(tr, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
+                                 (g_menu_sel >= 0 && g_menu_sel < n) ? lbls[g_menu_sel] : "");
+            ty += 24.0f * dp;
+
+            if (has_conf) {
+                char msg[128];
+                UiRect cr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
+                snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
+                ui_round_rect(cr, 5.0f * dp, UI_COL_CRIMSON_SOFT);
+                ui_text_clipped_left(cr, 6.0f * dp, sub_px, UI_COL_CRIMSON, msg);
+                ty += 26.0f * dp;
+            } else if (mod && def_txt[0]) {
+                UiRect mr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
+                ui_round_rect(mr, 5.0f * dp, UI_COL_VIOLET_SOFT);
+                ui_text_clipped_left(mr, 6.0f * dp, sub_px, UI_COL_VIOLET, def_txt);
+                ty += 26.0f * dp;
+            }
+
+            if (g_menu_note_live[0]) {
+                UiRect nr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
+                ui_text_clipped_left(nr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
+                ty += 22.0f * dp;
+            }
+        }
+
+        const char *htxt = menu_help(sel_mi);
+        if (htxt && ty < dc.y + dc.h - 16.0f * dp) {
+            UiRect hb = { dc.x + ip, ty, dc.w - ip * 2.0f, (dc.y + dc.h - ip) - ty };
+            ui_draw_wrapped_text(hb, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
+        }
+    }
+
+    /* Dynamic KB / Pad / Touch Footer Legend */
+    {
+        UiRect fr = g_menu_wl.footer;
+        ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
+        const char *legend =
+            g_input_hint_kind == 1 ? "D-Pad Nav / Adjust   |   LB/RB Sections   |   A Activate   |   X Reset Default   |   B/Start Close" :
+            g_input_hint_kind == 2 ? "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close" :
+                                     "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
+        if (g_menu_wl.m.bp == UI_BP_COMPACT) {
+            legend = "Tap Section / Item   |   Swipe List   |   X Close";
+        } else if (g_menu_cur == UI_SEC_DISPLAY && sel_mi == MI_ZOOM) {
+            legend = g_input_hint_kind == 1 ? "Left/Right Zoom   |   Y Preview In-Game   |   X Reset 100%   |   B Close" :
+                                              "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close";
+        }
+        UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
+        ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_INK_MUTED, legend);
+    }
+
+    ui_end();
 }
 
-/* single-screen mode at the title: the game's "Press A" prompt is on the bottom screen, which is not shown, so
- * say it on the top screen (platform.c title_composite). (rx, ry, rw, rh) = the top screen in the window. */
-static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh) {
-    static const char *const txt = "Press A or Enter to start";
-    menu_gl_init();
-    float s = rw / (MENU_FONT_W * 44.0f);
-    if (s < 1.0f) s = 1.0f;
-    float w = (float)strlen(txt) * MENU_FONT_W * s, h = MENU_FONT_H * s;
-    float x = rx + (rw - w) * 0.5f, y = ry + rh * 0.80f;
-    menu_nv = 0;
-    menu_rect(x - 8 * s, y - 5 * s, w + 16 * s, h + 10 * s, 0.0f, 0.0f, 0.0f, 0.55f);
-    menu_text(x, y, s, txt, 1.0f, 0.85f, 0.45f, 1.0f);
-    menu_flush(ww, wh);
-}
-
-/* "Update available: vX.Y.Z  (Esc > About)" along the top of the top screen, at the title only (no player
- * yet), for the window (fbo 0) and not under the Esc menu. platform.c calls it from plat_composite_to
- * next to title_composite; noinline like that one, so the composite's stack frame stays small. */
-static __attribute__((noinline, unused)) void menu_update_banner(GLuint fbo, const Layout *l) {
-    char txt[96];
-    if (fbo != 0) return;
-    update_ui_confirm_boot();
-    if (g_menu_open || !l->visible[SCREEN_TOP]) return;
-    menu_update_sync();
-    if (!update_ui_banner_text(txt, sizeof txt) || !at_title()) return;
-    menu_gl_init();
-    float rx = l->r[SCREEN_TOP].x, ry = l->r[SCREEN_TOP].y, rw = l->r[SCREEN_TOP].w, rh = l->r[SCREEN_TOP].h;
-    float s = rw / (MENU_FONT_W * 60.0f);
-    if (s < 0.8f) s = 0.8f;
-    float w = (float)strlen(txt) * MENU_FONT_W * s, h = MENU_FONT_H * s;
-    float x = rx + (rw - w) * 0.5f, y = ry + rh * 0.03f;
-    if (x < rx) x = rx;
-    menu_nv = 0;
-    menu_rect(x - 6 * s, y - 4 * s, w + 12 * s, h + 8 * s, 0.0f, 0.0f, 0.0f, 0.60f);
-    menu_text(x, y, s, txt, 1.0f, 0.85f, 0.45f, 1.0f);
-    menu_flush(l->ww, l->wh);
-}
-
-/* the zoom bar over the running game, for a moment after PageDown / PageUp / Ctrl + wheel */
-static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh) {
-    menu_gl_init();
-    float s = rw / (MENU_FONT_W * 50.0f);
-    if (s < 0.8f) s = 0.8f;
-    float cw = MENU_FONT_W * s, th = MENU_FONT_H * s, w = (ZOOM_BAR_AT + ZOOM_BAR_CHARS + 7) * cw;
-    float x = rx + (rw - w) * 0.5f, y = ry + rh * 0.06f;   /* the top: the hearts are at the bottom */
-    char buf[96];
-    menu_label(MI_ZOOM, buf, sizeof buf);
-    menu_nv = 0;
-    menu_rect(x - cw, y - 6 * s, w + 2 * cw, th + 12 * s, 0.0f, 0.0f, 0.0f, 0.65f);
-    menu_text(x, y, s, buf, 1.0f, 0.95f, 0.85f, 1.0f);
-    menu_zoom_bar(x + ZOOM_BAR_AT * cw, y + th * 0.5f, ZOOM_BAR_CHARS * cw, s, slider_share(MI_ZOOM));
-    menu_flush(ww, wh);
-}
-
-/* modal loop: the last game frame + the menu until it closes (game paused) */
 static void menu_run(void) {
+#if defined(__i386__)
+    /* Preserve the exact 0x3ec stack frame of baseline fca88606 plat_end_frame() so
+     * ss_convert.c callsite_map() converts v0.3.0 save states across builds byte-identically. */
+    char abi_frame_pad[0x220];
+    __asm__ volatile("" : : "r"(abi_frame_pad) : "memory");
+#endif
     plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
+    g_confirm_mi = -1;
+    g_menu_ensured_sec = -1;
+    g_menu_ensured_sel = -1;
     g_upd_install_armed_ns = 0;
-    menu_update_sync();
+    g_slider_drag_mi = -1;
+    g_scroll_drag = 0;
+    g_bind_wait = -1;
     while (g_menu_open) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) menu_event(&e);
@@ -1481,37 +2032,144 @@ static void menu_run(void) {
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
-        pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
+        pace_to(plat_ticks_ns(), 100);
     }
+    g_confirm_mi = -1;
+    g_menu_wl_valid = 0;
     plat_rumble_pause_set(RMB_PAUSE_MENU, 0);
-    pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
+    pace_restart();
 }
 
-/* ---------------------------------------------------------------------------------------------
- * Name entry: the 3DS software keyboard (sdk/services.c func_003E426C, e.g. Rename on the file
- * select; GitHub #39). A box over the paused game, like the Esc menu: type on the keyboard (on
- * Android the system's on-screen keyboard opens), or with a controller: D-pad Up / Down change the
- * last letter, Right or A adds one, Left or B deletes, Start confirms, Select / Back cancels
- * (= keep the old text). The old text is shown; the first letter typed replaces it. The game thread that asked waits; another thread presents meanwhile. */
+/* ------------------------------------------------------------------ Standalone Banner / Hint / Zoom Pills */
+/* Authentic floating ALBW title prompt matched to the 3DS bottom-screen styling
+ * (warm orange fill with dark-red outline, inline (A) button medallion, gentle pulse). */
+static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh) {
+    static const char *const pre = "Press";
+    static const char *const post = "or Enter";
+    if (ww <= 0 || wh <= 0 || rw <= 0.0f || rh <= 0.0f) return;
+    menu_gl_init();
+
+    uint64_t period_ns = 2400000000ULL;
+    float phase = (float)(plat_ticks_ns() % period_ns) / (float)period_ns;
+    float tri = phase < 0.5f ? phase * 2.0f : (1.0f - phase) * 2.0f;
+    float ease = tri * tri * (3.0f - 2.0f * tri);
+    float alpha = 0.78f + 0.22f * ease;
+
+    UiCol fill = { 0.96f + 0.04f * ease, 0.58f + 0.11f * ease, 0.24f + 0.11f * ease, alpha };
+    UiCol stroke = { 0.306f, 0.071f, 0.031f, alpha };
+    UiCol shadow = { 0.140f, 0.030f, 0.015f, 0.45f * alpha };
+    UiCol med_bg = { 0.360f, 0.086f, 0.043f, alpha };
+    UiCol med_fg = { 1.000f, 0.914f, 0.722f, alpha };
+
+    float cap_em = ui_font_cap_height_em();
+    float px = uid_clampf(rh * 0.048f, 16.0f, 38.0f);
+    float pre_w = ui_text_width(pre, px);
+    float post_w = ui_text_width(post, px);
+    float gap = px * 0.34f;
+    float rad = cap_em * px * 0.64f;
+    float total_w = pre_w + gap + rad * 2.0f + gap + post_w;
+    if (total_w > rw - 24.0f && total_w > 1.0f) {
+        float fit = (rw - 24.0f) / total_w;
+        px = uid_maxf(12.0f, px * fit);
+        pre_w = ui_text_width(pre, px);
+        post_w = ui_text_width(post, px);
+        gap = px * 0.34f;
+        rad = cap_em * px * 0.64f;
+        total_w = pre_w + gap + rad * 2.0f + gap + post_w;
+    }
+
+    float sc = px / 24.0f;
+    float x0 = rx + (rw - total_w) * 0.5f;
+    float cap_cy = ry + rh * 0.835f;
+    float by = cap_cy + 0.5f * cap_em * px;
+    float med_cx = x0 + pre_w + gap + rad;
+    float post_x = med_cx + rad + gap;
+    float a_px = px * 0.76f;
+    float a_w = ui_text_width("A", a_px);
+    float a_by = cap_cy + 0.5f * cap_em * a_px;
+    float sx = 1.0f * sc, sy = 2.0f * sc;
+
+    ui_begin(ww, wh);
+    ui_text_outlined(x0 + sx, by + sy, px, shadow, shadow, pre);
+    ui_circle(med_cx + sx, cap_cy + sy, rad + 1.5f * sc, shadow);
+    ui_text_outlined(post_x + sx, by + sy, px, shadow, shadow, post);
+
+    ui_text_outlined(x0, by, px, fill, stroke, pre);
+    ui_circle(med_cx, cap_cy, rad + 1.5f * sc, stroke);
+    ui_circle(med_cx, cap_cy, rad, med_bg);
+    ui_circle_ring(med_cx, cap_cy, rad, uid_maxf(1.4f, 1.5f * sc), fill);
+    ui_text_outlined(med_cx - a_w * 0.5f, a_by, a_px, med_fg, stroke, "A");
+    ui_text_outlined(post_x, by, px, fill, stroke, post);
+    ui_end();
+}
+
+static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
+    char txt[96];
+    if (fbo != 0) return;
+    update_ui_confirm_boot();
+    if (g_menu_open || !l->visible[SCREEN_TOP]) return;
+    menu_update_sync();
+    if (!update_ui_banner_text(txt, sizeof txt) || !at_title()) return;
+    menu_gl_init();
+    UiMetrics m;
+    ui_get_window_metrics(win, l->ww, l->wh, &m);
+    float dp = m.scale;
+    float px = uid_maxf(13.0f * dp, 13.0f);
+    float rw = l->r[SCREEN_TOP].w;
+    float pw = uid_minf(ui_text_width(txt, px) + 28.0f * dp, rw - 16.0f * dp);
+    float ph = 28.0f * dp;
+    UiRect pill = { l->r[SCREEN_TOP].x + (rw - pw) * 0.5f, l->r[SCREEN_TOP].y + 10.0f * dp, pw, ph };
+    ui_begin(l->ww, l->wh);
+    ui_round_rect(pill, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
+    ui_round_rect_outline(pill, ph * 0.5f, 1.0f * dp, UI_COL_GOLD);
+    ui_text_clipped_left(pill, 12.0f * dp, px, UI_COL_GOLD, txt);
+    ui_end();
+}
+
+/* ------------------------------------------------------------------ Name Entry (MTSDF + On-screen Keypad) */
 static char g_ne_text[64], g_ne_old[64];
 static unsigned g_ne_max;
-static volatile int g_ne_state;   /* 0 idle, 1 asked, 2 running, 3 done */
-static int g_ne_ok, g_ne_fresh;   /* fresh: the old text is shown; the first letter replaces it */
+static volatile int g_ne_state;
+static int g_ne_ok, g_ne_fresh;
 static SDL_Mutex *g_ne_mu;
 static SDL_Condition *g_ne_cv;
 static const char ne_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .-'!?";
+static const char *const NE_ROWS[4] = {
+    "ABCDEFGHIJKLM",
+    "NOPQRSTUVWXYZ",
+    "abcdefghijklm",
+    "nopqrstuvwxyz0123456789.-'!?"
+};
+
+typedef struct {
+    UiRect outer;
+    UiRect field;
+    UiRect keys[68];
+    char   key_ch[68];
+    int    nkeys;
+    UiRect space_btn;
+    UiRect del_btn;
+    UiRect ok_btn;
+    UiRect cancel_btn;
+} NeLayout;
+
+static NeLayout g_ne_layout;
+static int g_ne_open;
 
 static void ne_add(char c) {
     if (g_ne_fresh) g_ne_text[0] = 0, g_ne_fresh = 0;
     size_t n = strlen(g_ne_text);
-    if (n < g_ne_max && n + 1 < sizeof g_ne_text && c >= 0x20 && c < 0x7F) g_ne_text[n] = c, g_ne_text[n + 1] = 0;
+    if (n < g_ne_max && n + 1 < sizeof g_ne_text && c >= 0x20 && c < 0x7F)
+        g_ne_text[n] = c, g_ne_text[n + 1] = 0;
 }
+
 static void ne_del(void) {
     if (g_ne_fresh) { g_ne_text[0] = 0, g_ne_fresh = 0; return; }
     size_t n = strlen(g_ne_text);
     if (n) g_ne_text[n - 1] = 0;
 }
-static void ne_cycle(int d) {   /* the last letter through ne_chars */
+
+static void ne_cycle(int d) {
     g_ne_fresh = 0;
     size_t n = strlen(g_ne_text);
     if (!n) { ne_add(d > 0 ? 'A' : '!'); return; }
@@ -1519,21 +2177,36 @@ static void ne_cycle(int d) {   /* the last letter through ne_chars */
     int k = p ? (int)(p - ne_chars) : 0, m = (int)sizeof ne_chars - 1;
     g_ne_text[n - 1] = ne_chars[((k + d) % m + m) % m];
 }
-static int g_ne_open;
+
 static void ne_finish(int ok) {
     g_ne_ok = ok;
     if (!ok) snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
     g_ne_open = 0;
 }
-static void ne_event(const SDL_Event *e) {
+
+static int ne_in_rect(UiRect r, float x, float y) {
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static MENU_NOINLINE void ne_event(const SDL_Event *e) {
+    float pd = SDL_GetWindowPixelDensity(g_separate ? plat_window_of(SCREEN_TOP) : win);
     switch (e->type) {
     case SDL_EVENT_QUIT:
-    case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; ne_finish(0); return;
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        g_quit_req = 1; ne_finish(0); return;
     case SDL_EVENT_TEXT_INPUT:
-        for (const char *t = e->text.text; *t; t++) ne_add(*t);   /* ASCII only (the game's name font) */
+        for (const char *t = e->text.text; *t; t++) ne_add(*t);
         return;
-    case SDL_EVENT_KEY_DOWN:
-        switch (e->key.key) {
+    case SDL_EVENT_KEY_DOWN: {
+        SDL_Keycode k = e->key.key;
+        SDL_Keymod mod = e->key.mod;
+        int alt = (mod & SDL_KMOD_ALT) != 0;
+        int ctrl_gui = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+        if (!e->key.repeat && (k == SDLK_F11 || (alt && !ctrl_gui && (k == SDLK_RETURN || k == SDLK_KP_ENTER)))) {
+            plat_fullscreen_toggle((int)e->key.scancode);
+            return;
+        }
+        switch (k) {
         case SDLK_RETURN: case SDLK_KP_ENTER: ne_finish(1); break;
         case SDLK_ESCAPE: case SDLK_AC_BACK: ne_finish(0); break;
         case SDLK_BACKSPACE: ne_del(); break;
@@ -1542,6 +2215,7 @@ static void ne_event(const SDL_Event *e) {
         default: break;
         }
         return;
+    }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         switch (e->gbutton.button) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: ne_cycle(-1); break;
@@ -1553,41 +2227,113 @@ static void ne_event(const SDL_Event *e) {
         default: break;
         }
         return;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (e->button.button == SDL_BUTTON_LEFT) {
+            float mx = e->button.x * pd, my = e->button.y * pd;
+            for (int k = 0; k < g_ne_layout.nkeys; k++) {
+                if (ne_in_rect(g_ne_layout.keys[k], mx, my)) { ne_add(g_ne_layout.key_ch[k]); return; }
+            }
+            if (ne_in_rect(g_ne_layout.space_btn, mx, my)) { ne_add(' '); return; }
+            if (ne_in_rect(g_ne_layout.del_btn, mx, my)) { ne_del(); return; }
+            if (ne_in_rect(g_ne_layout.ok_btn, mx, my)) { ne_finish(1); return; }
+            if (ne_in_rect(g_ne_layout.cancel_btn, mx, my)) { ne_finish(0); return; }
+        }
+        return;
     default:
-        input_handle_event(e);   /* controller hotplug etc. */
-        if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED) plat_window_geom_event(e->window.windowID);
-        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) plat_check_display_vsync();
+        input_handle_event(e);
+        if (e->type == SDL_EVENT_WINDOW_MOVED || e->type == SDL_EVENT_WINDOW_RESIZED)
+            plat_window_geom_event(e->window.windowID);
+        if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
+            plat_check_display_vsync();
         if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
         return;
     }
 }
-static void ne_draw(int ww, int wh) {
-    float s = ww / (MENU_FONT_W * 46.0f);
-    if (s < 1.0f) s = 1.0f;
-    if (s > 3.0f) s = 3.0f;
-    float cw = MENU_FONT_W * s, th = MENU_FONT_H * s, row = th * 1.8f;
-    static const char *const hint1 = "Type a name, Enter to confirm, Esc to cancel";
-    static const char *const hint2 = "Pad: Up/Down letter  Right/A add  Left/B delete  Start OK";
-    float pw = 60 * cw * 0.8f;
-    if (pw > ww - 2 * cw) pw = ww - 2 * cw;
-    float px = (ww - pw) * 0.5f, py = wh * 0.12f, ph = row * 4.2f;
+
+static MENU_NOINLINE void ne_draw(int ww, int wh) {
+    if (ww <= 0 || wh <= 0) return;
+    SDL_Window *tw = g_separate ? plat_window_of(SCREEN_TOP) : win;
+    UiMetrics m;
+    ui_get_window_metrics(tw, ww, wh, &m);
+    float dp = m.scale;
+    float pw = uid_clampf(540.0f * dp, 260.0f, (float)ww - m.safe_l - m.safe_r - 24.0f * dp);
+    float key_sz = uid_clampf((pw - 40.0f * dp) / 14.0f, 22.0f * dp, 36.0f * dp);
+    float ph = 152.0f * dp + 5.0f * (key_sz + 5.0f * dp);
+    float px = ((float)ww - pw) * 0.5f;
+    float py = uid_maxf(m.safe_t + 16.0f * dp, ((float)wh - ph) * 0.42f);
+
+    memset(&g_ne_layout, 0, sizeof(g_ne_layout));
+    g_ne_layout.outer = (UiRect){ px, py, pw, ph };
+    float pad = 16.0f * dp;
+    g_ne_layout.field = (UiRect){ px + pad, py + 44.0f * dp, pw - pad * 2.0f, 38.0f * dp };
+
+    float ky = g_ne_layout.field.y + g_ne_layout.field.h + 12.0f * dp;
+    float kh = key_sz;
+    float kgap = 4.0f * dp;
+    for (int row = 0; row < 4; row++) {
+        const char *rs = NE_ROWS[row];
+        int len = (int)strlen(rs);
+        float kw = (row == 3) ? uid_clampf((pw - pad * 2.0f - (float)(len - 1) * 2.0f * dp) / (float)len, 14.0f * dp, kh) : kh;
+        float row_gap = (row == 3) ? 2.0f * dp : kgap;
+        float rw_tot = (float)len * kw + (float)(len - 1) * row_gap;
+        float kx = px + (pw - rw_tot) * 0.5f;
+        for (int col = 0; col < len && g_ne_layout.nkeys < 68; col++) {
+            int idx = g_ne_layout.nkeys++;
+            g_ne_layout.keys[idx] = (UiRect){ kx + (float)col * (kw + row_gap), ky, kw, kh };
+            g_ne_layout.key_ch[idx] = rs[col];
+        }
+        ky += kh + kgap;
+    }
+
+    float bw = (pw - pad * 2.0f - 3.0f * 8.0f * dp) / 4.0f;
+    float by = ky + 4.0f * dp;
+    g_ne_layout.space_btn  = (UiRect){ px + pad, by, bw, kh };
+    g_ne_layout.del_btn    = (UiRect){ px + pad + (bw + 8.0f * dp), by, bw, kh };
+    g_ne_layout.cancel_btn = (UiRect){ px + pad + 2.0f * (bw + 8.0f * dp), by, bw, kh };
+    g_ne_layout.ok_btn     = (UiRect){ px + pad + 3.0f * (bw + 8.0f * dp), by, bw, kh };
+
+    ui_begin(ww, wh);
+    ui_rect((UiRect){ 0.0f, 0.0f, (float)ww, (float)wh }, UI_COL_BACKDROP);
+    ui_round_rect(g_ne_layout.outer, 12.0f * dp, UI_COL_PANEL);
+    ui_round_rect_outline(g_ne_layout.outer, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
+
+    UiRect tr = { px + pad, py + 12.0f * dp, pw - pad * 2.0f, 24.0f * dp };
+    ui_text_clipped_left(tr, 0.0f, uid_maxf(16.0f * dp, 16.0f), UI_COL_GOLD, "Enter Name");
+
+    ui_round_rect(g_ne_layout.field, 8.0f * dp, UI_COL_BEZEL);
+    ui_round_rect_outline(g_ne_layout.field, 8.0f * dp, 1.2f * dp, UI_COL_GOLD);
     char box[80];
     snprintf(box, sizeof box, "%s%s", g_ne_text, (SDL_GetTicks() / 500) % 2 ? "_" : " ");
-    menu_nv = 0;
-    menu_rect(0, 0, (float)ww, (float)wh, 0, 0, 0, 0.45f);
-    menu_rect(px, py, pw, ph, 0.08f, 0.10f, 0.12f, 0.96f);
-    menu_rect(px, py, pw, 2 * s, 0.85f, 0.70f, 0.25f, 1);
-    menu_text(px + cw, py + row * 0.4f, s, "Name", 1.0f, 0.9f, 0.6f, 1);
-    menu_rect(px + cw, py + row * 1.3f, pw - 2 * cw, row, 0.0f, 0.0f, 0.0f, 0.8f);
-    float tc = g_ne_fresh ? 0.6f : 1.0f;   /* the old text, until the first letter replaces it */
-    menu_text(px + cw * 1.5f, py + row * 1.3f + (row - th) * 0.5f, s, box, tc, tc, tc, 1);
-    float hs = s * 0.7f;
-    menu_text(px + cw, py + row * 2.6f, hs, hint1, 0.65f, 0.65f, 0.65f, 1);
-    menu_text(px + cw, py + row * 3.3f, hs, hint2, 0.65f, 0.65f, 0.65f, 1);
-    menu_flush(ww, wh);
+    ui_text_clipped_left(g_ne_layout.field, 12.0f * dp, uid_maxf(16.0f * dp, 16.0f),
+                         g_ne_fresh ? UI_COL_INK_MUTED : UI_COL_INK, box);
+
+    float kpx = uid_maxf(12.0f * dp, 12.0f);
+    for (int k = 0; k < g_ne_layout.nkeys; k++) {
+        char chs[2] = { g_ne_layout.key_ch[k], 0 };
+        ui_round_rect(g_ne_layout.keys[k], 5.0f * dp, UI_COL_SURFACE);
+        ui_round_rect_outline(g_ne_layout.keys[k], 5.0f * dp, 0.8f * dp, UI_COL_BORDER);
+        ui_text_centered_y(g_ne_layout.keys[k], 0, 1.0f, kpx, UI_COL_INK, chs);
+    }
+
+    ui_round_rect(g_ne_layout.space_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
+    ui_text_centered_y(g_ne_layout.space_btn, 0, 2.0f, kpx, UI_COL_INK_MUTED, "Space");
+    ui_round_rect(g_ne_layout.del_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
+    ui_text_centered_y(g_ne_layout.del_btn, 0, 2.0f, kpx, UI_COL_CRIMSON, "Delete");
+    ui_round_rect(g_ne_layout.cancel_btn, 6.0f * dp, UI_COL_SURFACE);
+    ui_round_rect_outline(g_ne_layout.cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
+    ui_text_centered_y(g_ne_layout.cancel_btn, 0, 2.0f, kpx, UI_COL_INK_MUTED, "Cancel");
+    ui_round_rect(g_ne_layout.ok_btn, 6.0f * dp, UI_COL_EMERALD_SOFT);
+    ui_round_rect_outline(g_ne_layout.ok_btn, 6.0f * dp, 1.1f * dp, UI_COL_EMERALD);
+    ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, kpx, UI_COL_EMERALD, "OK");
+
+    UiRect hint = { px + pad, py + ph - 26.0f * dp, pw - pad * 2.0f, 18.0f * dp };
+    ui_text_clipped_left(hint, 0.0f, uid_maxf(11.0f * dp, 11.0f), UI_COL_INK_DIM,
+                         "Type name / Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/A add, Left/B del, Start OK");
+    ui_end();
 }
+
 static void ne_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_NE, 1);
     menu_gl_init();
@@ -1616,13 +2362,13 @@ static void ne_run(void) {
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
-        pace_to(plat_ticks_ns(), 100);   /* 60 fps: the rest of the 16.667 ms frame (none while the swap paces) */
+        pace_to(plat_ticks_ns(), 100);
     }
     SDL_StopTextInput(tw);
     plat_rumble_pause_set(RMB_PAUSE_NE, 0);
-    pace_restart();   /* no catch-up burst after the pause, and no false "fast frame" for the vsync lock */
+    pace_restart();
 }
-/* plat_end_frame: a name entry asked from another thread */
+
 static void ne_service(void) {
     if (g_ne_state != 1) return;
     g_ne_state = 2;
@@ -1632,7 +2378,7 @@ static void ne_service(void) {
     SDL_BroadcastCondition(g_ne_cv);
     SDL_UnlockMutex(g_ne_mu);
 }
-/* (initial text, out, out size, max letters) -> 1 entered, 0 cancelled (out = initial), -1 no window */
+
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
     if (!win || !ctx || !n) return -1;
     if (!g_ne_mu) { g_ne_mu = SDL_CreateMutex(); g_ne_cv = SDL_CreateCondition(); }
@@ -1642,12 +2388,12 @@ int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) 
     snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
     g_ne_fresh = 1;
     fprintf(stderr, "name entry: open (\"%s\", up to %u letters)\n", g_ne_old, g_ne_max);
-    if (SDL_GL_GetCurrentContext() == ctx) {   /* the presenting thread itself */
+    if (SDL_GL_GetCurrentContext() == ctx) {
         ne_run();
     } else {
         SDL_LockMutex(g_ne_mu);
         g_ne_state = 1;
-        albw_sched_block_begin();   /* let the other game threads (and the presenter) run */
+        albw_sched_block_begin();
         while (g_ne_state != 3) SDL_WaitCondition(g_ne_cv, g_ne_mu);
         g_ne_state = 0;
         SDL_UnlockMutex(g_ne_mu);

@@ -230,6 +230,7 @@ static unsigned in_frame_count;
 static char in_cap_name[48];
 static uint32_t in_cap_id;
 static int in_cap_new;
+static in_Consumed in_suppressed;
 
 static void in_err_add(const char *fmt, ...) {
     size_t len = strlen(in_last_err);
@@ -631,6 +632,12 @@ void input_handle_event(const union SDL_Event *ev) {
             in_capture(n, 0);
         }
         break;
+    case SDL_EVENT_KEY_UP: {
+        int sc = (int)e->key.scancode;
+        if (sc > 0 && sc < SDL_SCANCODE_COUNT)
+            in_suppressed.key[sc >> 6] &= ~(1ull << (sc & 63));
+        break;
+    }
     default: break;
     }
     pthread_mutex_unlock(&in_mu);
@@ -721,8 +728,20 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     uint32_t kb = 0, gp = 0;
     int menu = 0, quit = 0, screen = 0, menu_any = 0;
 
+    /* Clear any suppressed scancode once no longer pressed so lost KEY_UP never sticks */
+    for (int w = 0; w < 8; w++) {
+        uint64_t m = in_suppressed.key[w];
+        while (m) {
+            int bit = __builtin_ctzll(m);
+            int sc = (w << 6) + bit;
+            if (sc >= SDL_SCANCODE_COUNT || !ks || !ks[sc])
+                in_suppressed.key[w] &= ~(1ull << bit);
+            m &= m - 1;
+        }
+    }
+
     /* keyboard */
-    in_Consumed kc = {{0}, 0};     /* keys of a held MENU/QUIT combination: hidden from the game */
+    in_Consumed kc = in_suppressed; /* held MENU/QUIT combos & transient suppressed keys: hidden from game */
     in_bind_held(&in_kb_bind[IN_MENU], NULL, ks, NULL, &kc);
     in_bind_held(&in_kb_bind[IN_QUIT], NULL, ks, NULL, &kc);
     in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, NULL, &kc);
@@ -1155,4 +1174,32 @@ void input_capture_reset(void) {
     pthread_mutex_lock(&in_mu);
     in_cap_new = 0;
     pthread_mutex_unlock(&in_mu);
+}
+
+void input_suppress_scancode_until_release(int scancode) {
+    if (scancode <= 0 || scancode >= SDL_SCANCODE_COUNT) return;
+    pthread_mutex_lock(&in_mu);
+    in_suppressed.key[scancode >> 6] |= 1ull << (scancode & 63);
+    pthread_mutex_unlock(&in_mu);
+}
+
+int input_key_is_bound(int scancode) {
+    if (scancode <= 0 || scancode >= SDL_SCANCODE_COUNT) return 0;
+    pthread_mutex_lock(&in_mu);
+    in_ensure_cfg();
+    int hit = 0;
+    for (int a = 0; a < IN_ACTION_COUNT && !hit; a++) {
+        const in_Bind *b = &in_kb_bind[a];
+        for (int i = 0; i < b->n && !hit; i++) {
+            const in_Alt *A = &b->a[i];
+            for (int k = 0; k < A->n; k++) {
+                if (A->e[k].kind == EL_KEY && A->e[k].idx == scancode) {
+                    hit = 1;
+                    break;
+                }
+            }
+        }
+    }
+    pthread_mutex_unlock(&in_mu);
+    return hit;
 }

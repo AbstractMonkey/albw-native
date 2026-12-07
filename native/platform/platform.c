@@ -1023,6 +1023,7 @@ sdl_ok:
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     snprintf(g_layout_base_title, sizeof g_layout_base_title, "%s", title);
     int have_layout_cfg = layout_load(&g_layout_cfg, NULL) == 0;  /* defaults if there is no layout.cfg yet */
+    g_dbg_show_fps = (g_layout_cfg.fps_mode == LAYOUT_FPS_TITLE);
     rumble_set_level(g_layout_cfg.rumble);
     rumble_set_sustain(g_layout_cfg.rumble_sustain / 100.0f);
     rumble_hooks_set_low_hp(g_layout_cfg.rumble_low_hp);
@@ -1111,6 +1112,7 @@ sdl_ok:
 }
 
 void texpack_shutdown_bounded(void) __attribute__((weak));
+static __attribute__((noinline)) void ui_gl_reset(void);
 
 void plat_shutdown(void) {
     if (texpack_shutdown_bounded) texpack_shutdown_bounded();
@@ -1122,6 +1124,7 @@ void plat_shutdown(void) {
 #endif
     if (g_geom_dirty_ns && layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
     if (win && ctx) SDL_GL_MakeCurrent(win, ctx);
+    if (win && ctx) ui_gl_reset();
     rb_shutdown_all(win && ctx);   /* the readback PBOs / fences, while the context is current */
     if (win_bottom) SDL_DestroyWindow(win_bottom);
     if (ctx) SDL_GL_DestroyContext(ctx);
@@ -1552,7 +1555,10 @@ static int g_title_prompt;     /* the bottom screen shows "Press A" */
 static long g_title_pending;   /* frame of the press that is waiting for the file list, 0 = none */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
 static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
-static void menu_zoom_overlay(int ww, int wh, float rx, float ry, float rw, float rh);
+static __attribute__((noinline)) void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms);
+static __attribute__((noinline)) void ui_osd_draw(const Layout *l);
+static __attribute__((noinline)) void ui_draw_prewarm_card(SDL_Window *target, int ww, int wh, int done, int total);
+static __attribute__((noinline)) int plat_fullscreen_toggle(int scancode_to_suppress);
 static void plat_single_screen_flip(void);
 static unsigned g_title_rb_frame;
 static __attribute__((noinline)) void title_composite(const Layout *l) {
@@ -1897,17 +1903,30 @@ static void plat_widescreen_set(int on) {
     g_ws_pending = on ? 2 : 1;
     if (!render_ready()) { g_ws_pending = 0; plat_widescreen_apply(on); }
 }
-/* fullscreen (layout.cfg fullscreen, Esc > Video): persisted across boots; noinline for menu_activate */
+/* fullscreen (layout.cfg fullscreen, Esc > Display, F11 / Alt+Enter): persisted across boots; noinline for menu_activate */
 static __attribute__((noinline)) void plat_fullscreen_set(int on) {
     g_layout_cfg.fullscreen = on ? 1 : 0;
     if (win) SDL_SetWindowFullscreen(win, on != 0);
     plat_layout_changed();
 }
-/* zoom out (layout.cfg zoom, Esc menu > Video, PageUp / PageDown, Ctrl + mouse wheel): the game builds its
+static __attribute__((noinline)) int plat_fullscreen_toggle(int scancode_to_suppress) {
+    if (scancode_to_suppress > 0) input_suppress_scancode_until_release(scancode_to_suppress);
+#ifdef ALBW_ANDROID
+    return 0;
+#else
+    if (!win || g_gamescope || g_layout_edit.mode != LAYOUT_EDIT_NONE) return 0;
+    if (g_separate && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return 0;
+    int on = !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
+    plat_fullscreen_set(on);
+    ui_osd_toast("Fullscreen", on ? "On" : "Off", on ? 1 : 0, 1600);
+    return 1;
+#endif
+}
+/* zoom out (layout.cfg zoom, Esc menu > Display, PageUp / PageDown, Ctrl + mouse wheel): the game builds its
  * top-screen projections for a wider view (gameplay/view_projection.c) */
 static float g_view_zoom = 1.0f;   /* the value in use; follows the setting between frames */
 float albw_view_zoom(void) { return g_view_zoom; }
-static uint64_t g_zoom_shown_ns;   /* the on-screen bar is up for a moment after a change while playing */
+static int g_zoom_preview_active;  /* Display > Zoom live in-game preview mode */
 static int plat_zoom_set(int percent) {
     if (percent < LAYOUT_ZOOM_MIN) percent = LAYOUT_ZOOM_MIN;
     if (percent > LAYOUT_ZOOM_MAX) percent = LAYOUT_ZOOM_MAX;
@@ -1919,7 +1938,11 @@ static int plat_zoom_set(int percent) {
 }
 static void plat_zoom_key(int step) {
     plat_zoom_set(g_layout_cfg.zoom + step);
-    g_zoom_shown_ns = plat_ticks_ns();
+    if (!g_zoom_preview_active) {
+        char zbuf[16];
+        snprintf(zbuf, sizeof zbuf, "%d%%", g_layout_cfg.zoom);
+        ui_osd_toast("Zoom", zbuf, 0, 1500);
+    }
 }
 /* render.c render_frame_end: after the present, before the next frame's game update builds its
  * projections (pumping events can happen mid-frame) */
@@ -2070,11 +2093,36 @@ static int plat_layout_event(const SDL_Event *e) {
     float pd = SDL_GetWindowPixelDensity(win);
     SDL_Keymod mod = SDL_GetModState();
     switch (e->type) {
-    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_DOWN: {
+        int alt = (mod & SDL_KMOD_ALT) != 0;
+        int ctrl_gui = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+        if (alt && !ctrl_gui && (e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER)) {
+            if (!e->key.repeat) plat_fullscreen_toggle((int)e->key.scancode);
+            else input_suppress_scancode_until_release((int)e->key.scancode);
+            return 1;
+        }
+        if (e->key.key == SDLK_F11 && !input_key_is_bound((int)e->key.scancode)) {
+            if (!e->key.repeat) plat_fullscreen_toggle(0);
+            return 1;
+        }
+        if (g_zoom_preview_active) {
+            if (e->key.key == SDLK_LEFT || e->key.key == SDLK_RIGHT) {
+                plat_zoom_key(e->key.key == SDLK_RIGHT ? 10 : -10);
+                return 1;
+            }
+            if (!e->key.repeat && (e->key.key == SDLK_ESCAPE || e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER)) {
+                if (e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER)
+                    input_suppress_scancode_until_release((int)e->key.scancode);
+                g_zoom_preview_active = 0;
+                g_menu_open = 1;
+                return 1;
+            }
+        }
         if (e->key.key == SDLK_F5) {
             if (!e->key.repeat) {
                 if (g_layout_cfg.single_screen) plat_single_screen_set(0);   /* F5 leaves single-screen mode */
                 else plat_set_windows(!g_separate, 1);
+                ui_osd_toast("Windows", g_layout_cfg.single_screen ? "Single" : (g_separate ? "Two windows" : "Joined"), 0, 1600);
             }
             return 1;
         }
@@ -2084,17 +2132,26 @@ static int plat_layout_event(const SDL_Event *e) {
         }
         if (e->key.key == SDLK_F8) {   /* next save-state slot (Shift: previous) */
             if (!e->key.repeat) {
+                char sbuf[32];
                 g_ss_slot = (g_ss_slot + ((mod & SDL_KMOD_SHIFT) ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI;
+                snprintf(sbuf, sizeof sbuf, "Slot %d", g_ss_slot + 1);
+                ui_osd_toast("Save Slot", sbuf, 0, 1500);
                 fprintf(stderr, "savestate: slot %d\n", g_ss_slot + 1);
             }
             return 1;
         }
         if (e->key.key == SDLK_F12) {   /* screenshot of both screens */
-            if (!e->key.repeat) plat_screenshot_now();
+            if (!e->key.repeat) {
+                plat_screenshot_now();
+                ui_osd_toast("Screenshot", "Saved top & bottom", 1, 1800);
+            }
             return 1;
         }
         if (e->key.key == SDLK_F10) {   /* widescreen on / off */
-            if (!e->key.repeat) plat_widescreen_set(!g_layout_cfg.widescreen);
+            if (!e->key.repeat) {
+                plat_widescreen_set(!g_layout_cfg.widescreen);
+                ui_osd_toast("Widescreen", g_layout_cfg.widescreen ? "16:9 On" : "4:3 Off", g_layout_cfg.widescreen ? 1 : 0, 1600);
+            }
             return 1;
         }
         if (e->key.key == SDLK_PAGEDOWN || e->key.key == SDLK_PAGEUP) {   /* zoom out / back in (a held key repeats) */
@@ -2102,18 +2159,28 @@ static int plat_layout_event(const SDL_Event *e) {
             return 1;
         }
         if (e->key.key == SDLK_F9) {   /* single-screen mode on / off */
-            if (!e->key.repeat) plat_single_screen_set(!g_layout_cfg.single_screen);
+            if (!e->key.repeat) {
+                plat_single_screen_set(!g_layout_cfg.single_screen);
+                ui_osd_toast("Single-Screen", g_layout_cfg.single_screen ? "On" : "Off", g_layout_cfg.single_screen ? 1 : 0, 1600);
+            }
             return 1;
         }
         if (e->key.key == SDLK_F2 && g_separate) {
-            if (!e->key.repeat) plat_separate_cycle((mod & SDL_KMOD_SHIFT) != 0);
+            if (!e->key.repeat) {
+                plat_separate_cycle((mod & SDL_KMOD_SHIFT) != 0);
+                int t = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
+                int b = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
+                ui_osd_toast("Windows", (t && b) ? "Both" : t ? "Top only" : "Bottom only", 0, 1500);
+            }
             return 1;
         }
         if (e->key.key == SDLK_F2) {
             if (!e->key.repeat) {
+                static const char *const pnames[] = { "Stacked", "Side by side", "Large top", "PiP", "Custom" };
                 int n = LAYOUT_PRESET_COUNT, step = (mod & SDL_KMOD_SHIFT) ? n - 1 : 1;
                 g_layout_cfg.preset = (g_layout_cfg.preset + step) % n;
                 plat_layout_changed();
+                ui_osd_toast("Layout", pnames[(unsigned)g_layout_cfg.preset < LAYOUT_PRESET_COUNT ? g_layout_cfg.preset : 0], 0, 1500);
             }
             return 1;
         }
@@ -2126,11 +2193,15 @@ static int plat_layout_event(const SDL_Event *e) {
                 layout_edit_end(&g_layout_edit);
                 plat_layout_cursor(0);
                 plat_layout_changed();
+                ui_osd_toast("Layout Editor", g_layout_editing ? "On (drag screens)" : "Saved", g_layout_editing ? 0 : 1, 1800);
             }
             return 1;
         }
         if (e->key.key == SDLK_F4 && g_separate) {
-            if (!e->key.repeat) fprintf(stderr, "layout: F4 (swap) applies to the joined window (F5 joins)\n");
+            if (!e->key.repeat) {
+                fprintf(stderr, "layout: F4 (swap) applies to the joined window (F5 joins)\n");
+                ui_osd_toast("Swap Screens", "Join windows first (F5)", 0, 1600);
+            }
             return 1;
         }
         if (e->key.key == SDLK_F4) {
@@ -2138,6 +2209,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 if (g_layout_cfg.preset == LAYOUT_CUSTOM) g_layout_cfg.custom_front ^= 1;
                 else g_layout_cfg.swap ^= 1;
                 plat_layout_changed();
+                ui_osd_toast("Swap Screens", (g_layout_cfg.preset == LAYOUT_CUSTOM ? (g_layout_cfg.custom_front ? "Bottom front" : "Top front") : (g_layout_cfg.swap ? "Swapped" : "Default")), 0, 1500);
             }
             return 1;
         }
@@ -2146,9 +2218,11 @@ static int plat_layout_event(const SDL_Event *e) {
             layout_edit_end(&g_layout_edit);
             plat_layout_cursor(0);
             plat_layout_changed();
+            ui_osd_toast("Layout Editor", "Saved", 1, 1500);
             return 1;
         }
         return 0;
+    }
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_RESIZED:
         plat_window_geom_event(e->window.windowID);
@@ -2570,9 +2644,13 @@ int plat_poll(void) {
         static int esc_quits = -1;
         if (esc_quits < 0) esc_quits = getenv("ALBW_ESC_QUITS") != NULL;
         if (esc_quits && quit_ev) return 0;
+        if (g_zoom_preview_active) {
+            g_zoom_preview_active = 0;
+        } else {
+            g_menu_cur = 0;
+            g_menu_sel = 0;
+        }
         g_menu_open = 1;
-        g_menu_cur = 0;
-        g_menu_sel = 0;
         g_menu_note[0] = 0;
     }
     int ss_active = plat_single_screen_active();
@@ -2825,10 +2903,8 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     menu_update_banner(fbo, l);
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
     skip_composite(fbo, l);    /* single-screen: the opening's Skip button, without the black around it */
-    if (fbo == 0 && !g_menu_open && g_zoom_shown_ns && l->visible[SCREEN_TOP]) {
-        if (plat_ticks_ns() - g_zoom_shown_ns > 1500000000ull) g_zoom_shown_ns = 0;
-        else menu_zoom_overlay(l->ww, l->wh, l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h);
-    }
+    if (fbo == 0 && !g_menu_open)
+        ui_osd_draw(l);
     {   /* debug: ALBW_WIN_SHOT=<frame>[,<frame>...] writes the composed window (both screens, selector, overlays) as
            win_<frame>.ppm in ALBW_SHOT_DIR (default .): ALBW_SHOT only saves the two screen targets */
         extern long g_plat_frames;
@@ -3118,7 +3194,9 @@ static __attribute__((noinline)) void frame_pace(uint64_t now) {
     pace_frame_after();
 }
 
-#include "menu.c"   /* Esc menu overlay (pauses the game inside plat_end_frame) */
+#include "ui_layout.c" /* Pure-C layout metrics & MTSDF unpacking */
+#include "ui_draw.c"   /* OpenGL 6-mode SDF/MTSDF widget kit, live preview & OSD */
+#include "menu.c"      /* Pause workspace & Name Entry overlay (pauses inside plat_end_frame) */
 #ifdef ALBW_ANDROID
 #include "vpad.c"   /* on-screen controls */
 #include "screen2.c"   /* the bottom screen on a second display */
@@ -3335,44 +3413,7 @@ int plat_prewarm_progress(int done, int total) {
     int ww = 0, wh = 0;
     SDL_GetWindowSizeInPixels(target, &ww, &wh);
     if (ww > 0 && wh > 0) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, ww, wh);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_BLEND);
-        glDisable(GL_SCISSOR_TEST);
-        glClearColor(0.06f, 0.07f, 0.10f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        int bar_w = (ww * 6) / 10;
-        if (bar_w < 80) bar_w = ww > 16 ? ww - 16 : ww;
-        if (bar_w > 640) bar_w = 640;
-        if (bar_w > ww) bar_w = ww;
-        int bar_h = wh / 36;
-        if (bar_h < 10) bar_h = 10;
-        if (bar_h > 22) bar_h = 22;
-        if (bar_h > wh) bar_h = wh;
-        int bx = (ww - bar_w) / 2;
-        int by = (wh - bar_h) / 2;
-        int pad = 2;
-
-        glEnable(GL_SCISSOR_TEST);
-        if (bx >= pad && by >= pad && bar_w + 2 * pad <= ww && bar_h + 2 * pad <= wh) {
-            glScissor(bx - pad, by - pad, bar_w + 2 * pad, bar_h + 2 * pad);
-            glClearColor(0.24f, 0.27f, 0.34f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-        }
-        glScissor(bx, by, bar_w, bar_h);
-        glClearColor(0.14f, 0.16f, 0.21f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        int fill_w = (int)((double)bar_w * (double)clamped_done / (double)clamped_total);
-        if (fill_w > bar_w) fill_w = bar_w;
-        if (fill_w > 0) {
-            glScissor(bx, by, fill_w, bar_h);
-            glClearColor(0.86f, 0.69f, 0.22f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-        }
-        glDisable(GL_SCISSOR_TEST);
+        ui_draw_prewarm_card(target, ww, wh, clamped_done, clamped_total);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         SDL_GL_SwapWindow(target);
     }
