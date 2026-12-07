@@ -118,6 +118,9 @@ static struct {
     size_t attr_off[16];
     GLsizei attr_stride[16];
     GLint last_basevertex;
+    GLint last_fog[2];
+    float last_fog_color[3];
+    unsigned fog_u2i_calls, fog_u3f_calls;
 } g_gl = { .next_id = 10 };
 
 #define ARRAY_BUFFER_TARGET 0x8892
@@ -252,10 +255,15 @@ static GLint m_GetUniformLocation(GLuint p, const GLchar *name) {
     if (!strcmp(name, "fl_cfg")) return 10;
     if (!strcmp(name, "fl_in")) return 11;
     if (!strcmp(name, "fl_lut")) return 12;
+    if (!strcmp(name, "fog")) return 13;
+    if (!strcmp(name, "fog_color")) return 14;
+    if (!strcmp(name, "fog_lut")) return 15;
     return -1;
 }
 static void m_Uniform2f(GLint l, GLfloat a, GLfloat b) { (void)l; (void)a; (void)b; }
-static void m_Uniform3f(GLint l, GLfloat a, GLfloat b, GLfloat c) { (void)l; (void)a; (void)b; (void)c; }
+static void m_Uniform3f(GLint l, GLfloat a, GLfloat b, GLfloat c) {
+    if (l == 14) { g_gl.last_fog_color[0] = a; g_gl.last_fog_color[1] = b; g_gl.last_fog_color[2] = c; g_gl.fog_u3f_calls++; }
+}
 static void m_Uniform1i(GLint l, GLint a) { (void)l; (void)a; }
 static void m_Uniform1f(GLint l, GLfloat a) { (void)l; (void)a; }
 static void m_Uniform4fv(GLint l, GLsizei c, const GLfloat *v) { (void)l; (void)c; (void)v; }
@@ -301,7 +309,9 @@ static void m_ClearBufferfv(GLenum b, GLint i, const GLfloat *v) { (void)b; (voi
 static void m_ClearBufferfi(GLenum b, GLint i, GLfloat d, GLint s) { (void)b; (void)i; (void)d; (void)s; }
 static void m_Uniform1iv(GLint l, GLsizei c, const GLint *v) { (void)l; (void)c; (void)v; }
 static void m_Uniform4iv(GLint l, GLsizei c, const GLint *v) { (void)l; (void)c; (void)v; }
-static void m_Uniform2i(GLint l, GLint a, GLint b) { (void)l; (void)a; (void)b; }
+static void m_Uniform2i(GLint l, GLint a, GLint b) {
+    if (l == 13) { g_gl.last_fog[0] = a; g_gl.last_fog[1] = b; g_gl.fog_u2i_calls++; }
+}
 static void m_Uniform4f(GLint l, GLfloat a, GLfloat b, GLfloat c, GLfloat d) { (void)l; (void)a; (void)b; (void)c; (void)d; }
 static void m_VertexAttrib4f(GLuint i, GLfloat a, GLfloat b, GLfloat c, GLfloat d) {
     g_cnt.attrib4f++;
@@ -1501,6 +1511,146 @@ static void test_no_w2opt_kill_switches(void) {
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+static int near_f(float a, float b) {
+    float d = a - b;
+    return d < 1e-4f && d > -1e-4f;
+}
+
+static void test_fog_partial_and_ss_reset(void) {
+    w2_target();
+    render_set_texconfig(0, 0);
+    render_set_program(RPROG_GR_DEFAULT);
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+
+    float lut1[128][2], lut2[128][2], lut3[128][2];
+    for (int i = 0; i < 128; i++) {
+        lut1[i][0] = 0.5f; lut1[i][1] = 0.0f;
+        lut2[i][0] = 0.25f; lut2[i][1] = 0.01f;
+        lut3[i][0] = 0.75f; lut3[i][1] = -0.01f;
+    }
+    render_fog_lut_set(0x11111111u, lut1);
+    render_fog_lut_set(0x22222222u, lut2);
+
+    /* Legacy full write (flags == 0): sets mode, flip, rgb, and LUT key */
+    ROp full = {0};
+    full.type = ROP_FOG;
+    full.u.fog.mode = 5;
+    full.u.fog.flip = 1;
+    full.u.fog.rgb[0] = 220; full.u.fog.rgb[1] = 43; full.u.fog.rgb[2] = 0;
+    full.u.fog.key = 0x11111111u;
+    render_exec_op(&full);
+    counts_reset();
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 5 && g_gl.last_fog[1] == 1);
+    CHECK(near_f(g_gl.last_fog_color[0], 220.f / 255.f) &&
+          near_f(g_gl.last_fog_color[1], 43.f / 255.f) &&
+          near_f(g_gl.last_fog_color[2], 0.f));
+    CHECK(g_cnt.tex_image == 1 && g_gl.last_teximg_w == 128 && g_gl.last_teximg_h == 1);
+
+    /* Partial mode-only off: preserves flip, rgb, and LUT key */
+    ROp op = {0};
+    op.type = ROP_FOG;
+    op.flags = RFOG_MODE;
+    op.u.fog.mode = 0;
+    render_exec_op(&op);
+    counts_reset();
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 0 && g_gl.last_fog[1] == 1);
+    CHECK(g_cnt.tex_image == 0);
+
+    /* Partial B-only while off, then mode-only back on: preserves R, G, flip, LUT */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_B;
+    op.u.fog.rgb[2] = 55;
+    render_exec_op(&op);
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_MODE;
+    op.u.fog.mode = 5;
+    render_exec_op(&op);
+    counts_reset();
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 5 && g_gl.last_fog[1] == 1);
+    CHECK(near_f(g_gl.last_fog_color[0], 220.f / 255.f) &&
+          near_f(g_gl.last_fog_color[1], 43.f / 255.f) &&
+          near_f(g_gl.last_fog_color[2], 55.f / 255.f));
+    CHECK(g_cnt.tex_image == 0);
+
+    /* Partial flip-only: preserves mode, rgb, LUT */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_FLIP;
+    op.u.fog.flip = 0;
+    render_exec_op(&op);
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 5 && g_gl.last_fog[1] == 0);
+    CHECK(near_f(g_gl.last_fog_color[0], 220.f / 255.f) &&
+          near_f(g_gl.last_fog_color[1], 43.f / 255.f) &&
+          near_f(g_gl.last_fog_color[2], 55.f / 255.f));
+
+    /* Partial G-only: preserves mode, flip, R, B, LUT */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_G;
+    op.u.fog.rgb[1] = 102;
+    render_exec_op(&op);
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(near_f(g_gl.last_fog_color[0], 220.f / 255.f) &&
+          near_f(g_gl.last_fog_color[1], 102.f / 255.f) &&
+          near_f(g_gl.last_fog_color[2], 55.f / 255.f));
+
+    /* Partial LUT-only: uploads new LUT, preserves mode, flip, rgb */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_LUT;
+    op.u.fog.key = 0x22222222u;
+    render_exec_op(&op);
+    counts_reset();
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_cnt.tex_image == 1 && g_gl.last_teximg_w == 128 && g_gl.last_teximg_h == 1);
+    CHECK(g_gl.last_fog[0] == 5 && g_gl.last_fog[1] == 0);
+    CHECK(near_f(g_gl.last_fog_color[0], 220.f / 255.f) &&
+          near_f(g_gl.last_fog_color[1], 102.f / 255.f) &&
+          near_f(g_gl.last_fog_color[2], 55.f / 255.f));
+
+    /* Save-state load: clears active fog state & tex_key and arms one-shot reseed */
+    render_ss_loaded();
+    CHECK(render_fog_take_reseed() == 1);
+    CHECK(render_fog_take_reseed() == 0);
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 0 && g_gl.last_fog[1] == 0);
+
+    /* Mode-only enable with no LUT after load stays off (never leaks previous room's LUT) */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_MODE;
+    op.u.fog.mode = 5;
+    render_exec_op(&op);
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_gl.last_fog[0] == 0);
+
+    /* Re-registering any LUT clears reseed; setting an existing key re-uploads the GL LUT texture */
+    render_ss_loaded();
+    render_fog_lut_set(0x33333333u, lut3);
+    CHECK(render_fog_take_reseed() == 0);
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    op.flags = RFOG_MODE | RFOG_LUT;
+    op.u.fog.mode = 5;
+    op.u.fog.key = 0x11111111u;
+    render_exec_op(&op);
+    counts_reset();
+    render_draw(RPRIM_TRIANGLES, 0, 3);
+    CHECK(g_cnt.tex_image == 1 && g_gl.last_teximg_w == 128 && g_gl.last_teximg_h == 1);
+    CHECK(g_gl.last_fog[0] == 5);
+
+    /* Clean up fog off */
+    memset(&op, 0, sizeof op);
+    op.type = ROP_FOG;
+    render_exec_op(&op);
+}
+
 int main(void) {
     /* Run ALBW_NO_GLSHADOW=1 kill-switch suite in an isolated forked child BEFORE init */
     test_no_glshadow_kill_switch();
@@ -1527,6 +1677,7 @@ int main(void) {
     test_texhash_backoff();
     check_vtx_and_idx(1);
     test_texpack_async_renderer();
+    test_fog_partial_and_ss_reset();
 
     if (g_failures) {
         fprintf(stderr, "render_shadow_test (%zu-bit): %d FAILED\n", sizeof(void *) * 8, g_failures);

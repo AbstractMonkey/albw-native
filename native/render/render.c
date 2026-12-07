@@ -3881,6 +3881,7 @@ void render_disable_attribs(void) {
 typedef struct { uint32_t key; float lut[128][2]; } FogLut;
 static FogLut *g_fog_luts; static size_t g_nfog, g_capfog;
 static pthread_mutex_t g_fog_mx = PTHREAD_MUTEX_INITIALIZER;
+static int g_fog_reseed;
 
 void render_fog_lut_set(uint32_t key, const float lut[128][2]) {
     if (!key) return;
@@ -3893,7 +3894,16 @@ void render_fog_lut_set(uint32_t key, const float lut[128][2]) {
         memcpy(g_fog_luts[g_nfog].lut, lut, sizeof g_fog_luts[0].lut);
         g_nfog++;
     }
+    g_fog_reseed = 0;
     pthread_mutex_unlock(&g_fog_mx);
+}
+
+int render_fog_take_reseed(void) {
+    pthread_mutex_lock(&g_fog_mx);
+    int r = g_fog_reseed;
+    g_fog_reseed = 0;
+    pthread_mutex_unlock(&g_fog_mx);
+    return r;
 }
 
 /* the current fog LUT on FOG_LUT_UNIT; 0 when there is none */
@@ -4859,12 +4869,17 @@ void render_exec_op(const ROp *op) {
         {   /* debug: ALBW_FOG_TRACE=1: every fog state change (frame, mode, colour, LUT key) */
             static int ft = -1;
             if (ft < 0) ft = getenv("ALBW_FOG_TRACE") != NULL;
-            if (ft) fprintf(stderr, "fog-op: frame %ld mode %d flip %d rgb %d %d %d key %#x (was mode %d key %#x)\n", (long)R.frame, op->u.fog.mode,
+            if (ft) fprintf(stderr, "fog-op: frame %ld flags %#x mode %d flip %d rgb %d %d %d key %#x (was mode %d key %#x)\n", (long)R.frame, op->flags, op->u.fog.mode,
                             op->u.fog.flip, op->u.fog.rgb[0], op->u.fog.rgb[1], op->u.fog.rgb[2], (unsigned)op->u.fog.key, R.fog.mode, (unsigned)R.fog.key);
         }
-        R.fog.mode = op->u.fog.mode;
-        R.fog.flip = op->u.fog.flip;
-        for (int c = 0; c < 3; c++) R.fog.rgb[c] = op->u.fog.rgb[c] / 255.f;
+        {
+            uint8_t fm = op->flags ? op->flags : (RFOG_MODE | RFOG_FLIP | RFOG_R | RFOG_G | RFOG_B | RFOG_LUT);
+            if (fm & RFOG_MODE) R.fog.mode = op->u.fog.mode;
+            if (fm & RFOG_FLIP) R.fog.flip = op->u.fog.flip;
+            if (fm & RFOG_R) R.fog.rgb[0] = op->u.fog.rgb[0] / 255.f;
+            if (fm & RFOG_G) R.fog.rgb[1] = op->u.fog.rgb[1] / 255.f;
+            if (fm & RFOG_B) R.fog.rgb[2] = op->u.fog.rgb[2] / 255.f;
+        }
         if (op->u.fog.key) R.fog.key = op->u.fog.key;
         R.frag_dirty = R.tev_dirty = true;
         break;
@@ -5055,6 +5070,14 @@ void render_ss_loaded(void) {
     g_rng_stale = true;
     g_tex_ht_ntex = (size_t)-1;
     g_nrt_samp = 0;
+    R.fog.mode = 0;
+    R.fog.flip = 0;
+    R.fog.rgb[0] = R.fog.rgb[1] = R.fog.rgb[2] = 0.0f;
+    R.fog.key = 0;
+    R.fog.tex_key = 0;
+    pthread_mutex_lock(&g_fog_mx);
+    g_fog_reseed = 1;
+    pthread_mutex_unlock(&g_fog_mx);
     gl_shadow_invalidate_all();
     g_gl_rvao_enabled_valid = false;
     g_spec_state_gen++;

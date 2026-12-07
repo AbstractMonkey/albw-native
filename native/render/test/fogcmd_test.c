@@ -1,6 +1,7 @@
 /* Host test of native/render/fogcmd.c (the fog command walker behind h3d_translate_fog).
  * The command shapes are the game's own: 001708A0 (fog off, 0x000100E0), 00565130 (mode + colour,
  * then 0xE6 + the 0x210-byte LUT burst), between native markers and CALL slots. */
+#include <limits.h>
 #include <stdio.h>
 
 #include "../fogcmd.h"
@@ -61,12 +62,15 @@ static void test_fog_on_with_lut(void) {
 }
 
 static void test_not_fog(void) {
-    /* 0xE0 with byte 1 (combiner buffer bits) in the mask, a gas register in a consecutive write,
-       a header whose parameters run past the range */
+    /* 0xE0 with byte 1 (combiner buffer bits) in the mask, reserved header bits 28..30,
+       a gas register in a consecutive write, a header whose parameters run past the range */
     CHECK(!fogcmd_is_fog(0x000300E0));
     CHECK(!fogcmd_is_fog(0x000F00E0));
     CHECK(!fogcmd_is_fog(0x000800E0));
     CHECK(!fogcmd_is_fog(0x000000E0));      /* no byte enabled: padding */
+    CHECK(!fogcmd_is_fog(0x100500E0));      /* reserved header bits 28..30 */
+    CHECK(!fogcmd_is_fog(0x400100E0));
+    CHECK(!fogcmd_is_fog(0x900100E0));
     CHECK(!fogcmd_is_fog(0x801F00E1));      /* E1, E2 */
     CHECK(!fogcmd_is_fog(0x000F00E7));
     CHECK(!fogcmd_is_fog(0x000F0041));
@@ -78,6 +82,60 @@ static void test_not_fog(void) {
     CHECK(runs(w, 4, r, 2) == 0);
     uint32_t w2[] = {0x32FF, 0x001F00E1, 0xDEAD};   /* one extra word, cut off at 2 words */
     CHECK(runs(w2, 2, r, 2) == 0);
+    uint32_t w3[] = {0, 0x400100E0};
+    CHECK(runs(w3, 2, r, 2) == 0);
+    /* a non-command word with reserved bits 28..30 must not skip over a real fog command */
+    uint32_t w4[] = {0, 0x402F0041, 0, 0x000100E0};
+    CHECK(runs(w4, 4, r, 2) == 1 && r[0].first == 2 && r[0].end == 4);
+}
+
+static void test_zero_mask_and_truncated(void) {
+    FogRun r[2];
+    /* zero-mask burst with fog-shaped payload words must be skipped whole, not parsed as fog */
+    uint32_t zm1[] = {0, 0x00200041, 0, 0x000100E0};
+    CHECK(runs(zm1, 4, r, 2) == 0);
+    /* odd extra count zero-mask burst whose alignment padding holds a fog-shaped word */
+    uint32_t zm2[] = {0, 0x00100041, 0xDEAD, 0x000100E0};
+    CHECK(runs(zm2, 4, r, 2) == 0);
+    /* zero-mask burst skipped whole followed by a real fog command */
+    uint32_t zm3[] = {0, 0x00200041, 0, 0x000100E0, 5, 0x000500E0};
+    CHECK(runs(zm3, 6, r, 2) == 1 && r[0].first == 4 && r[0].end == 6 && r[0].ncmd == 1);
+    /* truncated non-fog bursts (both normal and zero-mask) stop before reading payload words */
+    uint32_t tr1[] = {7, 0x004F0041, 0, 0x000100E0};
+    CHECK(runs(tr1, 4, r, 2) == 0);
+    uint32_t tr2[] = {0, 0x00400041, 0, 0x000100E0};
+    CHECK(runs(tr2, 4, r, 2) == 0);
+    /* valid run immediately before a truncated burst still returns the valid run, then stops */
+    uint32_t tr3[] = {0, 0x000100E0, 7, 0x004F0041, 0, 0x000100E0};
+    uint32_t pos = 0;
+    CHECK(fogcmd_next_run(tr3, 6, &pos, MARK, &r[0]) == 1 && r[0].first == 0 && r[0].end == 2 && pos == 2);
+    CHECK(fogcmd_next_run(tr3, 6, &pos, MARK, &r[1]) == 0 && pos == 6);
+}
+
+static void test_overflow_and_split_lut_shape(void) {
+    FogRun r;
+    uint32_t pos = UINT32_MAX - 1u;
+    CHECK(fogcmd_next_run(NULL, UINT32_MAX, &pos, MARK, &r) == 0 && pos == UINT32_MAX);
+    pos = UINT32_MAX;
+    CHECK(fogcmd_next_run(NULL, UINT32_MAX, &pos, MARK, &r) == 0 && pos == UINT32_MAX);
+    pos = 0;
+    CHECK(fogcmd_next_run(NULL, 0, &pos, MARK, &r) == 0 && pos == 0);
+    pos = 0;
+    CHECK(fogcmd_next_run(NULL, 1, &pos, MARK, &r) == 0 && pos == 1);
+
+    /* split LUT upload shape: 0xE6 = 64 in one buffer, 0xE8 entry in the next */
+    uint32_t b1[] = {64, 0x000F00E6};
+    uint32_t b2[] = {0x2000u, 0x000F00E8};
+    pos = 0;
+    CHECK(fogcmd_next_run(b1, 2, &pos, MARK, &r) == 1 && r.first == 0 && r.end == 2);
+    Writes wr = {0};
+    fogcmd_writes(b1, &r, MARK, collect, &wr);
+    CHECK(wr.n == 1 && wr.reg[0] == 0xE6 && wr.val[0] == 64 && wr.mask[0] == 0xF);
+    pos = 0;
+    CHECK(fogcmd_next_run(b2, 2, &pos, MARK, &r) == 1 && r.first == 0 && r.end == 2);
+    wr.n = 0;
+    fogcmd_writes(b2, &r, MARK, collect, &wr);
+    CHECK(wr.n == 1 && wr.reg[0] == 0xE8 && wr.val[0] == 0x2000u && wr.mask[0] == 0xF);
 }
 
 static void test_runs_split_and_padding(void) {
@@ -118,6 +176,8 @@ int main(void) {
     test_fog_off_between_markers();
     test_fog_on_with_lut();
     test_not_fog();
+    test_zero_mask_and_truncated();
+    test_overflow_and_split_lut_shape();
     test_runs_split_and_padding();
     test_alignment_and_end();
     if (fails) { fprintf(stderr, "fogcmd_test: %d failure(s)\n", fails); return 1; }

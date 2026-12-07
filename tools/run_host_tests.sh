@@ -376,7 +376,8 @@ suite_render_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/prog_cache.c native/render/test/prog_cache_test.c -lm -o "$TMP/prog_cache_test$m" || return 1
         "$TMP/prog_cache_test$m" || return 1
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing             native/render/fogcmd.c native/render/test/fogcmd_test.c -o "$TMP/fogcmd_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/fogcmd.c native/render/test/fogcmd_test.c -o "$TMP/fogcmd_test$m" || return 1
         "$TMP/fogcmd_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \

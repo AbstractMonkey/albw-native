@@ -289,7 +289,8 @@ typedef struct {
     int nlut;
     float lut[256][2];
     /* fog (0xE0 bits 0-2 mode / bit 16 z flip, 0xE1 colour, 0xE6 index + 0xE8.. LUT data) */
-    int fog_written, fog_lut_n;
+    uint8_t fog_mask, fog_lut_touched, fog_lut_valid;
+    int fog_lut_n;
     uint32_t fog_idx;
     float fog_lut[128][2];
     /* live translation of a per-frame command range (h3d_translate_live, nw::eft draws) */
@@ -352,21 +353,29 @@ static void dec_write(Dec *d, uint32_t reg, uint32_t v, uint32_t mask) {
         }
     }
     if (reg >= 0x300) return;
-    if (reg == 0xE0 && (mask & 5)) d->fog_written = 1;   /* fog mode (byte 0) / z flip (byte 2) */
-    if (reg == 0xE1) d->fog_written = 1;
-    if (reg == 0xE6) { d->fog_idx = v & 0x7F; d->fog_written = 1; }
-    if (reg >= 0xE8 && reg <= 0xEF) {
+    uint32_t m = (mask & 1 ? 0xFFu : 0) | (mask & 2 ? 0xFF00u : 0) | (mask & 4 ? 0xFF0000u : 0) | (mask & 8 ? 0xFF000000u : 0);
+    d->reg[reg] = (d->reg[reg] & ~m) | (v & m);
+    if (reg != 0xE0 || (mask & 2)) d->written[reg] = 1;   /* 0xE0 byte 1: the combiner buffer bits */
+    v = d->reg[reg];
+    if (reg == 0xE0) {
+        if (mask & 1) d->fog_mask |= RFOG_MODE;   /* fog mode (byte 0) */
+        if (mask & 4) d->fog_mask |= RFOG_FLIP;   /* z flip (byte 2) */
+    } else if (reg == 0xE1) {
+        if (mask & 1) d->fog_mask |= RFOG_R;
+        if (mask & 2) d->fog_mask |= RFOG_G;
+        if (mask & 4) d->fog_mask |= RFOG_B;
+    } else if (reg == 0xE6) {
+        if (mask & 1) { d->fog_idx = v & 0x7F; d->fog_lut_touched = 1; }
+    } else if (reg >= 0xE8 && reg <= 0xEF) {
         /* fog LUT entry: value 0.11 unsigned (bits 13-23), difference signed 1.11 (bits 0-12) */
         uint32_t i = d->fog_idx++ & 0x7F;
         d->fog_lut[i][0] = (float)((v >> 13) & 0x7FF) / 2047.0f;
         d->fog_lut[i][1] = (float)((int32_t)(v << 19) >> 19) / 2047.0f;
         d->fog_lut_n++;
-        d->fog_written = 1;
+        d->fog_lut_touched = 1;
+        d->fog_lut_valid = 1;
+        d->fog_mask |= RFOG_LUT;
     }
-    uint32_t m = (mask & 1 ? 0xFFu : 0) | (mask & 2 ? 0xFF00u : 0) | (mask & 4 ? 0xFF0000u : 0) | (mask & 8 ? 0xFF000000u : 0);
-    d->reg[reg] = (d->reg[reg] & ~m) | (v & m);
-    if (reg != 0xE0 || (mask & 2)) d->written[reg] = 1;   /* 0xE0 byte 1: the combiner buffer bits */
-    v = d->reg[reg];
     if (d->live) {
         if (reg == 0x2CB) { d->ncode = 0; d->code_new = 1; }
         else if (reg >= 0x2CC && reg <= 0x2D3) { if (d->ncode < 512) d->code[d->ncode++] = v; }
@@ -467,6 +476,9 @@ typedef struct { uint32_t key[48]; H3dVtx *v; } LiveVtx;
 static LiveVtx g_live_vtx[256];
 static int g_nlive_vtx;
 static pthread_mutex_t g_live_mx = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t s_fog_idx;
+static float s_fog_lut[128][2];
+static uint8_t s_fog_lut_valid;
 
 static H3dVtx *emit_vertex_layout_new(Dec *d);
 static H3dVtx *emit_vertex_layout(Dec *d) {
@@ -567,21 +579,27 @@ static H3dVtx *emit_vertex_layout_new(Dec *d) {
 /* end of blob: the non-streamed state it set */
 static void dec_finish(Dec *d) {
     flush_uniforms(d);
-    if (d->fog_written) {
+    if (d->fog_mask) {
         ROp op = op_new(ROP_FOG);
-        op.u.fog.mode = (uint8_t)(d->reg[0xE0] & 7);
-        op.u.fog.flip = (uint8_t)((d->reg[0xE0] >> 16) & 1);
-        for (int c = 0; c < 3; c++) op.u.fog.rgb[c] = (uint8_t)(d->reg[0xE1] >> (8 * c));
-        if (d->fog_lut_n) {
+        op.flags = d->fog_mask;
+        if (d->fog_mask & RFOG_MODE) op.u.fog.mode = (uint8_t)(d->reg[0xE0] & 7);
+        if (d->fog_mask & RFOG_FLIP) op.u.fog.flip = (uint8_t)((d->reg[0xE0] >> 16) & 1);
+        if (d->fog_mask & RFOG_R) op.u.fog.rgb[0] = (uint8_t)(d->reg[0xE1]);
+        if (d->fog_mask & RFOG_G) op.u.fog.rgb[1] = (uint8_t)(d->reg[0xE1] >> 8);
+        if (d->fog_mask & RFOG_B) op.u.fog.rgb[2] = (uint8_t)(d->reg[0xE1] >> 16);
+        int send_lut = d->fog_lut_n != 0;
+        if (!send_lut && d->live && d->fog_lut_valid && render_fog_take_reseed()) send_lut = 1;
+        if (send_lut) {
             const uint8_t *b = (const uint8_t *)d->fog_lut;
             uint32_t h = 2166136261u;
             for (size_t i = 0; i < sizeof d->fog_lut; i++) h = (h ^ b[i]) * 16777619u;
             if (!h) h = 1;
             render_fog_lut_set(h, (const float(*)[2])d->fog_lut);
             op.u.fog.key = h;
+            op.flags |= RFOG_LUT;
         }
         ol_push(&d->ops, &op);
-        d->fog_written = 0;
+        d->fog_mask = 0;
         d->fog_lut_n = 0;
     }
     if (!d->vtx_done && (d->written[0x201] || d->written[0x202])) emit_vertex_layout(d);
@@ -800,6 +818,9 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
     memcpy(d->fx_val, s_fx_val, sizeof s_fx_val);
     d->fx_set = s_fx_set;
     d->eft_variant = s_variant;
+    d->fog_idx = s_fog_idx;
+    memcpy(d->fog_lut, s_fog_lut, sizeof s_fog_lut);
+    d->fog_lut_valid = s_fog_lut_valid;
     pthread_mutex_unlock(&g_live_mx);
     LiveEnt *out = NULL;
     int n = 0, cap = 0, raw = 0;
@@ -925,6 +946,11 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
     memcpy(s_fx_val, d->fx_val, sizeof s_fx_val);
     s_fx_set = d->fx_set;
     s_variant = d->eft_variant;
+    if (d->fog_lut_touched) {
+        s_fog_idx = d->fog_idx;
+        memcpy(s_fog_lut, d->fog_lut, sizeof s_fog_lut);
+        s_fog_lut_valid = d->fog_lut_valid;
+    }
     pthread_mutex_unlock(&g_live_mx);
     live_take(d, &out, &n, &cap);
     int written = 0;
@@ -964,17 +990,19 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
  * words the renderer skips. Only the fog commands of [start, end) are rewritten in place: each run
  * of them becomes one ROP_FOG marker (the rest of the run is zeroed); markers, CALL slots and any
  * other raw command stay as they are (render/fogcmd.h). `start` must be a command boundary (a
- * command cursor). The fog registers persist across calls like the GPU's: a mode-only write keeps
- * the colour, z flip and LUT. Returns the number of ROP_FOG markers written. */
+ * command cursor). Partial fog writes carry their field mask in ROP_FOG.flags and merge at
+ * execution time; LUT index/entries persist across live and fog translations under g_live_mx.
+ * Returns the number of ROP_FOG markers written. */
 static void fog_dec_write(void *ctx, uint32_t reg, uint32_t v, uint32_t mask) { dec_write((Dec *)ctx, reg, v, mask); }
 
 int h3d_translate_fog(uint32_t start, uint32_t end) {
-    if (!start || (start & 3) || end < start + 8 || end - start > (8u << 20)) return 0;
-    static uint32_t s_fog[2];   /* 0xE0, 0xE1 */
+    if (!start || (start & 3) || end <= start || end - start < 8 || end - start > (8u << 20)) return 0;
     uint32_t *w = (uint32_t *)GA(start), n = (end - start) / 4, pos = 0;
     Dec *d = NULL;
     FogRun run;
     int k = 0;
+    uint8_t last_fm = 0;
+    uint32_t last_e0 = 0;
     while (fogcmd_next_run(w, n, &pos, RENDER_MARK, &run)) {
         if (!d) {
             d = calloc(1, sizeof *d);
@@ -982,12 +1010,14 @@ int h3d_translate_fog(uint32_t start, uint32_t end) {
             d->live = 1;
             d->vtx_done = 1;
             pthread_mutex_lock(&g_live_mx);
-            d->reg[0xE0] = s_fog[0];
-            d->reg[0xE1] = s_fog[1];
+            d->fog_idx = s_fog_idx;
+            memcpy(d->fog_lut, s_fog_lut, sizeof s_fog_lut);
+            d->fog_lut_valid = s_fog_lut_valid;
             pthread_mutex_unlock(&g_live_mx);
         }
         fogcmd_writes(w, &run, RENDER_MARK, fog_dec_write, d);
-        dec_finish(d);   /* fog registers only: one ROP_FOG */
+        if (d->fog_mask) { last_fm = d->fog_mask; last_e0 = d->reg[0xE0]; }
+        dec_finish(d);   /* fog registers only: at most one ROP_FOG */
         uint32_t *p = w + run.first, *e = w + run.end;
         for (int j = 0; j < d->ops.n; j++)
             if (d->ops.v[j].type == ROP_FOG && p + RENDER_MARK_WORDS <= e) { p = render_rec(p, &d->ops.v[j]); k++; }
@@ -996,18 +1026,23 @@ int h3d_translate_fog(uint32_t start, uint32_t end) {
         memset(d->written, 0, sizeof d->written);
     }
     if (d) {
-        pthread_mutex_lock(&g_live_mx);
-        s_fog[0] = d->reg[0xE0];
-        s_fog[1] = d->reg[0xE1];
-        pthread_mutex_unlock(&g_live_mx);
+        if (d->fog_lut_touched) {
+            pthread_mutex_lock(&g_live_mx);
+            s_fog_idx = d->fog_idx;
+            memcpy(s_fog_lut, d->fog_lut, sizeof s_fog_lut);
+            s_fog_lut_valid = d->fog_lut_valid;
+            pthread_mutex_unlock(&g_live_mx);
+        }
         free(d->ops.v);
         free(d);
     }
-    {   /* debug: ALBW_FOG_TRACE=1: the first fog runs found in draw callbacks */
-        static int ft = -1;
+    if (k && getenv("ALBW_FOG_TRACE") != NULL) {   /* debug: ALBW_FOG_TRACE=1: the first fog runs found in draw callbacks */
         static unsigned told;
-        if (ft < 0) ft = getenv("ALBW_FOG_TRACE") != NULL;
-        if (ft && k && told < 64) { told++; fprintf(stderr, "fog-words: frame %ld range %#x..%#x -> %d op(s), 0xE0 %#x\n", g_plat_frames, start, end, k, s_fog[0]); }
+        if (told < 64) {
+            told++;
+            fprintf(stderr, "fog-words: frame %ld range %#x..%#x -> %d op(s), mask %#x 0xE0 %#x\n",
+                    g_plat_frames, start, end, k, (unsigned)last_fm, last_e0);
+        }
     }
     return k;
 }
