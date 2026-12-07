@@ -167,6 +167,54 @@ int qol_fsync_file(FILE *f);
  * files for each of paths[0..n); never unlinks a live writer's temp file. Returns count removed. */
 int qol_remove_stale_tmp(const char *const *paths, int n);
 
+/* ------------------------------------------------------------------ save-state thumbnails */
+/* slotN.state.png beside slotN.state (qol_plat.c writes it when a save commits, the Esc menu shows
+ * it): both screens at half the 3DS resolution, the top over the centred bottom, an RGB8 PNG whose
+ * tEXt "albw-thumb" names the state it shows by the FNV-1a 64 digest of the state file's bytes. */
+#define QOL_THUMB_ROWS 120                /* rows per screen: half the 3DS height */
+#define QOL_THUMB_MAX_W 256               /* widest screen (a 16:9 top is 214) */
+#define QOL_PNG_MAX_BYTES (1u << 20)      /* largest PNG the reader accepts */
+#define QOL_PNG_MAX_DIM 512               /* largest width / height the reader accepts */
+#define QOL_PNG_TEXT_MAX 256              /* largest tEXt chunk the reader accepts */
+#define QOL_THUMB_KEY "albw-thumb"
+#define QOL_FNV64_INIT 0xcbf29ce484222325ull
+
+/* zlib compress / uncompress, chosen by the caller (qol.c has no zlib); a NULL member = stored
+ * deflate blocks. deflate: *dn = capacity in, size out. inflate: *dn = exact size expected; must
+ * fill it exactly. 0 = ok. */
+typedef struct {
+    int (*deflate)(uint8_t *dst, size_t *dn, const uint8_t *src, size_t sn);
+    int (*inflate)(uint8_t *dst, size_t *dn, const uint8_t *src, size_t sn);
+} QolCodec;
+
+typedef struct { int x, y, w, h; } QolRect;
+typedef struct {
+    uint64_t digest;        /* FNV-1a 64 of the state file */
+    QolRect top, bottom;    /* where each screen is in the image (w = 0: absent) */
+} QolThumbMeta;
+
+uint64_t qol_fnv1a64(uint64_t h, const void *p, size_t n);
+/* thumbnail width of a w x h screen: round(120 * w / h), 1..QOL_THUMB_MAX_W (0 when w or h <= 0) */
+int qol_thumb_width(int w, int h);
+/* rgba: sw x sh, rows top first -> rgb: dw x dh (RGB8, rows top first). Area average with exact
+ * fractional overlap, in linear light (sRGB transfer), rounded to nearest. 0 = ok. */
+int qol_downscale_rgba(const uint8_t *rgba, int sw, int sh, uint8_t *rgb, int dw, int dh);
+/* "v1 fnv1a64=<16 hex> top=x,y,w,h bottom=x,y,w,h"; 0 = ok */
+int qol_thumb_meta_format(char *out, size_t cap, const QolThumbMeta *m);
+/* parses that text; every non-empty rectangle must lie within img_w x img_h and one must exist. 0 = ok */
+int qol_thumb_meta_parse(const char *s, int img_w, int img_h, QolThumbMeta *m);
+/* RGB8 PNG with one tEXt (key, text), malloc'd into *out (*on bytes). 0 = ok */
+int qol_png_encode(const uint8_t *rgb, int w, int h, const char *key, const char *text, const QolCodec *c,
+                   uint8_t **out, size_t *on);
+enum {
+    QOL_PNG_OK = 0, QOL_PNG_ESIZE = -1, QOL_PNG_ESIG = -2, QOL_PNG_ECHUNK = -3, QOL_PNG_ECRC = -4,
+    QOL_PNG_EHDR = -5, QOL_PNG_ETEXT = -6, QOL_PNG_EDATA = -7, QOL_PNG_EFILTER = -8, QOL_PNG_EMEM = -9
+};
+/* decodes what qol_png_encode writes (RGB8, not interlaced, within the limits above): *rgb malloc'd
+ * (w * h * 3), text = the tEXt value for key ("" when absent). QOL_PNG_OK or a QOL_PNG_E* code. */
+int qol_png_decode(const uint8_t *png, size_t n, const QolCodec *c, const char *key, uint8_t **rgb, int *w,
+                   int *h, char *text, size_t tcap);
+
 /* ------------------------------------------------------------------ startup timing */
 /* "startup: rom 12 ms, prewarm 340 ms, first_frame 410 ms" (from t0; a mark of 0 = "-") */
 void qol_format_startup(char *out, size_t cap, uint64_t t0, uint64_t rom, uint64_t prewarm, uint64_t first_frame);

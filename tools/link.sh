@@ -140,6 +140,9 @@ for f in $PLATFORM_SRC native/runtime/*.c native/audio/mixer.c native/audio/fx.c
     fi
     # the leased panel (drmlease.c): Wayland's client headers and the drm-lease protocol, vendored
     [[ "$f" == native/platform/drmlease.c || "$f" == third_party/wayland/* ]] && EXTRA=(-Ithird_party/wayland)
+    # the platform layer's PNG codec (save-state pictures, qol_plat.c): this link has zlib (-lz; the Windows
+    # loader provides compress2 / uncompress); other builds of platform.c write stored deflate blocks
+    [[ "$f" == native/platform/platform.c ]] && EXTRA+=(-DALBW_PLAT_ZLIB)
     # -MMD -MF tracks all local #includes (including platform.c's included .c/.h and shared render/platform headers)
     if need "$f" "$o" "${#EXTRA[@]}"; then
         if (( JOBS <= 1 )); then

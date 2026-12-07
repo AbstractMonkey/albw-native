@@ -13,6 +13,8 @@ void albw_ss_request(int op, int slot);
 void albw_ss_frame_point(void);
 /* "empty" / "hh:mm:ss, frame N"; returns 1 if the slot holds a state */
 int albw_ss_slot_info(int slot, char *buf, size_t n);
+/* the file of slot 0..SS_SLOTS-1 (ALBW_STATE_DIR or the data dir); 0 = ok, -1 = bad slot / too long */
+int albw_ss_slot_path(int slot, char *buf, size_t n);
 /* the outcome of the last request ("Saved state 1 (95 MB)", "Cannot load ...") */
 const char *albw_ss_note(void);
 /* monotonically incremented each time albw_ss_note() is updated */
