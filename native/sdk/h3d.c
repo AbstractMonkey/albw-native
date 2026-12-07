@@ -50,8 +50,11 @@
  *
  * Fragment lighting (light environment, LUTs) is produced by native/sdk/light.c.
  * 00171510 (wall painting strip, PAINTING.md) records its matrix through h3d_rec_matrix34.
- * Not handled yet: fog, shadows, other uniform writers (00387E58,
- * 00518694, 002C3870), runtime patches of blob words (material animations that edit
+ * Fog: material fog-command blobs are decoded with the rest of the material; the raw fog words the
+ * draw callbacks write per element (001708A0 / 00565130, 00518694) go through h3d_translate_fog
+ * (sdk/h3d_fog.c); the scene fog writer 0026EB74 and the effect pass through h3d_translate_live.
+ * Not handled yet: gas, shadows, other uniform writers (00387E58,
+ * 002C3870), runtime patches of blob words (material animations that edit
  * blobs in place would not be seen: the blobs are decoded once). */
 #include <execinfo.h>
 #include <math.h>
@@ -74,6 +77,7 @@ extern void pmem_free(void *p) __attribute__((weak));
 static void *ss_calloc(size_t a, size_t b) { return pmem_calloc ? pmem_calloc(a, b) : calloc(a, b); }
 static void *ss_realloc(void *p, size_t n) { return pmem_realloc ? pmem_realloc(p, n) : realloc(p, n); }
 static void ss_free(void *p) { if (pmem_free) pmem_free(p); else free(p); }
+#include "../render/fogcmd.h"
 #include "../render/fraglight.h"
 #include "../render/h3d.h"
 #include "../render/render.h"
@@ -952,6 +956,60 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
     free(d);
     free(w);
     return written;
+}
+
+/* Raw fog words among native markers: 001708A0 writes each element's fog state into the frame's
+ * list before its material and mesh (fog off: 0xE0 = 0 mask 1; fog on: 00565130 writes 0xE0 mode
+ * 5 + z flip, 0xE1 colour and, when the fog index changes, 0xE6 + the 128 LUT words), as raw command
+ * words the renderer skips. Only the fog commands of [start, end) are rewritten in place: each run
+ * of them becomes one ROP_FOG marker (the rest of the run is zeroed); markers, CALL slots and any
+ * other raw command stay as they are (render/fogcmd.h). `start` must be a command boundary (a
+ * command cursor). The fog registers persist across calls like the GPU's: a mode-only write keeps
+ * the colour, z flip and LUT. Returns the number of ROP_FOG markers written. */
+static void fog_dec_write(void *ctx, uint32_t reg, uint32_t v, uint32_t mask) { dec_write((Dec *)ctx, reg, v, mask); }
+
+int h3d_translate_fog(uint32_t start, uint32_t end) {
+    if (!start || (start & 3) || end < start + 8 || end - start > (8u << 20)) return 0;
+    static uint32_t s_fog[2];   /* 0xE0, 0xE1 */
+    uint32_t *w = (uint32_t *)GA(start), n = (end - start) / 4, pos = 0;
+    Dec *d = NULL;
+    FogRun run;
+    int k = 0;
+    while (fogcmd_next_run(w, n, &pos, RENDER_MARK, &run)) {
+        if (!d) {
+            d = calloc(1, sizeof *d);
+            if (!d) abort();
+            d->live = 1;
+            d->vtx_done = 1;
+            pthread_mutex_lock(&g_live_mx);
+            d->reg[0xE0] = s_fog[0];
+            d->reg[0xE1] = s_fog[1];
+            pthread_mutex_unlock(&g_live_mx);
+        }
+        fogcmd_writes(w, &run, RENDER_MARK, fog_dec_write, d);
+        dec_finish(d);   /* fog registers only: one ROP_FOG */
+        uint32_t *p = w + run.first, *e = w + run.end;
+        for (int j = 0; j < d->ops.n; j++)
+            if (d->ops.v[j].type == ROP_FOG && p + RENDER_MARK_WORDS <= e) { p = render_rec(p, &d->ops.v[j]); k++; }
+        while (p < e) *p++ = 0;
+        d->ops.n = 0;
+        memset(d->written, 0, sizeof d->written);
+    }
+    if (d) {
+        pthread_mutex_lock(&g_live_mx);
+        s_fog[0] = d->reg[0xE0];
+        s_fog[1] = d->reg[0xE1];
+        pthread_mutex_unlock(&g_live_mx);
+        free(d->ops.v);
+        free(d);
+    }
+    {   /* debug: ALBW_FOG_TRACE=1: the first fog runs found in draw callbacks */
+        static int ft = -1;
+        static unsigned told;
+        if (ft < 0) ft = getenv("ALBW_FOG_TRACE") != NULL;
+        if (ft && k && told < 64) { told++; fprintf(stderr, "fog-words: frame %ld range %#x..%#x -> %d op(s), 0xE0 %#x\n", g_plat_frames, start, end, k, s_fog[0]); }
+    }
+    return k;
 }
 
 static int dec_walk(Dec *d, uint32_t addr, uint32_t words);

@@ -675,13 +675,15 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         /* (also the wall walker's geometry queries - pure maths, no locks or waits: user slot 1 was
          * refused for func_00650A24 after the on-edge fix, 160bi; render_scanout, render_frame_end,
          * render_ready and shader build / prewarm / binary-cache helpers never block or park a game
-         * thread either and can appear only as stale stack return words; check before !n so
+         * thread either and can appear only as stale stack return words (so do the model element draw
+         * 001708A0, a native wrapper since BOOT_LOG 225, and 00518694); check before !n so
          * renamed/removed non-blocking helpers are preserved. Names checked collision-free across native/.) */
         static const char *const never_blocks[] = { "func_00106314", "albw_fp_set_3ds_mode", "func_003CC230",
                                                     "func_00650A24", "func_0064CB28", "func_0064E9F4",
                                                     "func_001EA738", "func_00649E18", "func_0064B4A0",
                                                     "render_scanout", "render_frame_end", "render_ready",
                                                     "h3d_translate_live", "dec_finish",
+                                                    "func_001708A0", "func_00518694", "h3d_translate_fog",
                                                     "fraglight_upload", "ext_op",
                                                     "gl_program", "shader", "fs_source", "spec_cache_open",
                                                     "spec_get", "spec_program", "spec_prewarm", "spec_record",
