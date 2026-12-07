@@ -375,6 +375,7 @@ static void plat_qol_bg_sync(void);
 static void plat_qol_report(void);
 static void plat_qol_prewarm_done(void);
 static void plat_qol_ss_loaded(void);
+static void plat_qol_gl_reset(void);
 /* native/audio/output.c (audio.h); qol_plat.c has silent weak defaults for builds without it */
 void aud_out_set_volume(float gain);
 void aud_out_set_mute(int on);
@@ -416,7 +417,7 @@ void plat_ss_loaded(void) {
     g_rumble_last_ns = 0;
     rumble_hard_stop(true);
     rumble_hooks_reset();
-    plat_qol_ss_loaded();   /* controller light: the loaded health is no damage flash */
+    plat_qol_ss_loaded();   /* controller light & slot picture: loaded health is no damage, no frame presented yet */
     plat_ss_reset_ui();
     pace_restart();   /* the loaded state's frame measures no frame time and no work */
 }
@@ -429,6 +430,7 @@ static int g_dbg_show_fps, g_dbg_speed = 100;
 __attribute__((weak)) void albw_ss_request(int op, int slot);
 __attribute__((weak)) void albw_ss_frame_point(void);
 __attribute__((weak)) int albw_ss_slot_info(int slot, char *buf, size_t n);
+__attribute__((weak)) int albw_ss_slot_path(int slot, char *buf, size_t n);
 __attribute__((weak)) const char *albw_ss_note(void);
 __attribute__((weak)) uint32_t albw_ss_note_seq(void) { return 0; }
 #define SS_SLOTS_UI 10

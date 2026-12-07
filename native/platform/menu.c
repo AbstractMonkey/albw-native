@@ -52,6 +52,10 @@ static UiRect g_search_pill;   /* header pill, set by menu_draw (0 size: not dra
 static int g_menu_walk_pct;    /* slider mirror of input.cfg walk_speed */
 static int menu_find_item(int mi, int *sec, int *row);
 static MENU_NOINLINE void menu_search_open(int on);
+/* the save-state slot card (qol_plat.c): shown in place of the live preview while a slot row is selected */
+static int g_slot_preview_shown;
+static void plat_qol_slot_preview(const UiWorkspaceLayout *wl, int slot, int row);
+static void plat_qol_menu_drawn(int fb_w, int fb_h);
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);   /* below (Name Entry) */
 
 static int g_bind_pad;
@@ -1722,6 +1726,7 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
     case UI_HIT_CLOSE: menu_disarm_confirm(); g_zoom_preview_active = 0; g_menu_open = 0; break;
     case UI_HIT_SECTION: menu_switch(hr.index - g_menu_cur); break;
     case UI_HIT_PREVIEW:
+        if (g_slot_preview_shown) break;   /* the slot card: no flip, no zoom preview */
         if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n &&
             (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW))
             menu_enter_zoom_preview();
@@ -2131,6 +2136,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
                 }
                 break;
             case UI_HIT_PREVIEW:
+                if (g_slot_preview_shown) break;   /* the slot card: no flip, no zoom preview */
                 if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n &&
                     (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW))
                     menu_enter_zoom_preview();
@@ -2400,7 +2406,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
     /* Right-hand Inspector: Sol Live Preview + Detail/Conflict Card */
     int sel_mi = (g_menu_sel >= 0 && g_menu_sel < n) ? items[g_menu_sel] : MI_RESUME;
-    if (g_menu_wl.preview_card.w > 0.0f) {
+    int slot_row = sel_mi == MI_SS_SLOT ? 0 : sel_mi == MI_SS_SAVE ? 1 : sel_mi == MI_SS_LOAD ? 2 : -1;
+    g_slot_preview_shown = slot_row >= 0 && (g_menu_cur == UI_SEC_FILE || g_search_on) && g_menu_wl.preview_card.w > 0.0f;
+    if (g_slot_preview_shown) {
+        plat_qol_slot_preview(&g_menu_wl, g_ss_slot, slot_row);
+    } else if (g_menu_wl.preview_card.w > 0.0f) {
         char pnote[128] = "Paused at current game frame";
         if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW))
             snprintf(pnote, sizeof pnote, "Zoom %d%% \xc2\xb7 P / click Preview: in-game", g_layout_cfg.zoom);
@@ -2494,6 +2504,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
 
     ui_end();
+    plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
 static void menu_run(void) {

@@ -577,13 +577,13 @@ int qol_remove_stale_tmp(const char *const *paths, int n) {
         if (!paths[i] || !paths[i][0]) continue;
         /* Legacy fixed "<path>.tmp": remove only if aged, so a concurrently running older build's
          * active write is never unlinked. */
-        char tmp[1100];
+        char tmp[4400];   /* state paths run to 4200 (savestate.c), + ".png.tmp" */
         if (snprintf(tmp, sizeof tmp, "%s.tmp", paths[i]) < (int)sizeof tmp && qol_tmp_is_aged(tmp, now)) {
             if (remove(tmp) == 0) removed++;
         }
 #ifndef ALBW_WINDOWS
         /* Per-writer exclusive "<path>.tmp.<pid>.<seq>": remove only when owner PID is provably dead. */
-        char dir[1024];
+        char dir[4300];
         const char *base = paths[i];
         const char *sl = strrchr(paths[i], '/');
         if (sl) {
@@ -608,7 +608,7 @@ int qol_remove_stale_tmp(const char *const *paths, int n) {
             if (!qol_parse_tmp_pid(de->d_name + pl, &pid)) continue;
             if ((pid_t)pid == me) continue;
             if (kill((pid_t)pid, 0) == -1 && errno == ESRCH) {
-                char full[1200];
+                char full[4600];
                 if (snprintf(full, sizeof full, "%s/%s", dir, de->d_name) < (int)sizeof full && remove(full) == 0)
                     removed++;
             }
@@ -617,6 +617,397 @@ int qol_remove_stale_tmp(const char *const *paths, int n) {
 #endif
     }
     return removed;
+}
+
+/* ------------------------------------------------------------------ save-state thumbnails */
+uint64_t qol_fnv1a64(uint64_t h, const void *p, size_t n) {
+    const uint8_t *b = p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
+
+int qol_thumb_width(int w, int h) {
+    if (w <= 0 || h <= 0) return 0;
+    long long v = ((long long)QOL_THUMB_ROWS * w * 2 + h) / (2LL * h);   /* round half up */
+    return v < 1 ? 1 : v > QOL_THUMB_MAX_W ? QOL_THUMB_MAX_W : (int)v;
+}
+
+static float qol_srgb_lut[256];
+static int qol_srgb_lut_ready;
+
+static float qol_srgb_decode(int v) {
+    float s = (float)v / 255.0f;
+    return s <= 0.04045f ? s / 12.92f : powf((s + 0.055f) / 1.055f, 2.4f);
+}
+
+static uint8_t qol_srgb_encode(float l) {
+    if (!(l > 0.0f)) return 0;
+    if (l >= 1.0f) return 255;
+    float s = l <= 0.0031308f ? l * 12.92f : 1.055f * powf(l, 1.0f / 2.4f) - 0.055f;
+    int v = (int)(s * 255.0f + 0.5f);
+    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+/* the source pixels a destination cell covers, with integer overlap weights: in units where a source
+ * pixel is d long and a destination cell s long, cell j spans [j*s, (j+1)*s) and pixel i [i*d, (i+1)*d) */
+static void qol_span(int j, int s, int d, int *i0, int *i1) {
+    long long a = (long long)j * s, b = a + s;
+    *i0 = (int)(a / d);
+    *i1 = (int)((b + d - 1) / d);   /* exclusive */
+}
+static float qol_overlap(int i, int j, int s, int d) {
+    long long a = (long long)j * s, b = a + s, pa = (long long)i * d, pb = pa + d;
+    long long lo = a > pa ? a : pa, hi = b < pb ? b : pb;
+    return hi > lo ? (float)(hi - lo) : 0.0f;
+}
+
+int qol_downscale_rgba(const uint8_t *rgba, int sw, int sh, uint8_t *rgb, int dw, int dh) {
+    if (!rgba || !rgb || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || dw > sw || dh > sh) return -1;
+    if (!qol_srgb_lut_ready) {
+        for (int v = 0; v < 256; v++) qol_srgb_lut[v] = qol_srgb_decode(v);
+        qol_srgb_lut_ready = 1;
+    }
+    float *mid = malloc((size_t)dw * (size_t)sh * 3 * sizeof *mid);   /* columns done, rows not */
+    if (!mid) return -1;
+    for (int y = 0; y < sh; y++) {
+        const uint8_t *row = rgba + (size_t)y * (size_t)sw * 4;
+        for (int j = 0; j < dw; j++) {
+            int i0, i1;
+            qol_span(j, sw, dw, &i0, &i1);
+            float acc[3] = {0, 0, 0};
+            for (int i = i0; i < i1; i++) {
+                float wgt = qol_overlap(i, j, sw, dw);
+                for (int k = 0; k < 3; k++) acc[k] += wgt * qol_srgb_lut[row[(size_t)i * 4 + k]];
+            }
+            for (int k = 0; k < 3; k++) mid[((size_t)y * dw + j) * 3 + k] = acc[k] / (float)sw;
+        }
+    }
+    for (int j = 0; j < dh; j++) {
+        int y0, y1;
+        qol_span(j, sh, dh, &y0, &y1);
+        for (int x = 0; x < dw; x++) {
+            float acc[3] = {0, 0, 0};
+            for (int y = y0; y < y1; y++) {
+                float wgt = qol_overlap(y, j, sh, dh);
+                for (int k = 0; k < 3; k++) acc[k] += wgt * mid[((size_t)y * dw + x) * 3 + k];
+            }
+            for (int k = 0; k < 3; k++) rgb[((size_t)j * dw + x) * 3 + k] = qol_srgb_encode(acc[k] / (float)sh);
+        }
+    }
+    free(mid);
+    return 0;
+}
+
+int qol_thumb_meta_format(char *out, size_t cap, const QolThumbMeta *m) {
+    if (!out || !cap || !m) return -1;
+    int n = snprintf(out, cap, "v1 fnv1a64=%08x%08x top=%d,%d,%d,%d bottom=%d,%d,%d,%d",
+                     (unsigned)(m->digest >> 32), (unsigned)m->digest, m->top.x, m->top.y, m->top.w, m->top.h,
+                     m->bottom.x, m->bottom.y, m->bottom.w, m->bottom.h);
+    return n > 0 && (size_t)n < cap ? 0 : -1;
+}
+
+static const char *qol_meta_lit(const char *s, const char *lit) {
+    size_t n = strlen(lit);
+    return s && !strncmp(s, lit, n) ? s + n : NULL;
+}
+static const char *qol_meta_int(const char *s, int *v) {   /* 1..5 decimal digits, no sign */
+    int n = 0, d = 0;
+    if (!s) return NULL;
+    while (s[d] >= '0' && s[d] <= '9' && d < 6) n = n * 10 + (s[d++] - '0');
+    if (d < 1 || d > 5) return NULL;
+    *v = n;
+    return s + d;
+}
+static const char *qol_meta_rect(const char *s, QolRect *r) {
+    int *f[4] = {&r->x, &r->y, &r->w, &r->h};
+    for (int i = 0; i < 4 && s; i++) {
+        if (i) s = qol_meta_lit(s, ",");
+        s = qol_meta_int(s, f[i]);
+    }
+    return s;
+}
+static int qol_rect_state(const QolRect *r, int iw, int ih) {   /* 1 = present, 0 = absent, -1 = bad */
+    if (!r->x && !r->y && !r->w && !r->h) return 0;
+    if (r->w <= 0 || r->h <= 0 || r->x + r->w > iw || r->y + r->h > ih) return -1;
+    return 1;
+}
+
+int qol_thumb_meta_parse(const char *s, int img_w, int img_h, QolThumbMeta *m) {
+    if (!m) return -1;
+    QolThumbMeta t = {0};
+    s = qol_meta_lit(s, "v1 fnv1a64=");
+    for (int i = 0; i < 16 && s; i++, s++) {
+        char c = *s;
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (v < 0) return -1;
+        t.digest = t.digest << 4 | (uint64_t)v;
+    }
+    s = qol_meta_rect(qol_meta_lit(s, " top="), &t.top);
+    s = qol_meta_rect(qol_meta_lit(s, " bottom="), &t.bottom);
+    if (!s || *s) return -1;
+    int a = qol_rect_state(&t.top, img_w, img_h), b = qol_rect_state(&t.bottom, img_w, img_h);
+    if (a < 0 || b < 0 || a + b == 0) return -1;
+    *m = t;
+    return 0;
+}
+
+static uint32_t qol_crc_table[256];
+static int qol_crc_ready;
+static uint32_t qol_crc32(uint32_t crc, const uint8_t *p, size_t n) {
+    if (!qol_crc_ready) {
+        for (uint32_t i = 0; i < 256; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+            qol_crc_table[i] = c;
+        }
+        qol_crc_ready = 1;
+    }
+    crc = ~crc;
+    for (size_t i = 0; i < n; i++) crc = qol_crc_table[(crc ^ p[i]) & 0xff] ^ (crc >> 8);
+    return ~crc;
+}
+static uint32_t qol_adler32(const uint8_t *p, size_t n) {
+    uint32_t a = 1, b = 0;
+    for (size_t i = 0; i < n; i++) {
+        a = (a + p[i]) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return b << 16 | a;
+}
+static uint32_t qol_rd32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+static void qol_wr32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
+}
+static uint8_t qol_paeth(int a, int b, int c) {
+    int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+    return (uint8_t)(pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+}
+/* filter type f applied to one row (n bytes, 3 per pixel); prev = NULL for the first row */
+static void qol_filter_row(int f, const uint8_t *cur, const uint8_t *prev, uint8_t *out, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        int a = i >= 3 ? cur[i - 3] : 0, b = prev ? prev[i] : 0, c = prev && i >= 3 ? prev[i - 3] : 0;
+        int p = f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) / 2 : f == 4 ? qol_paeth(a, b, c) : 0;
+        out[i] = (uint8_t)(cur[i] - p);
+    }
+}
+/* a chunk at *o: length, type, data, CRC */
+static void qol_put_chunk(uint8_t *buf, size_t *o, const char *type, const uint8_t *d, size_t n) {
+    qol_wr32(buf + *o, (uint32_t)n);
+    memcpy(buf + *o + 4, type, 4);
+    if (n) memcpy(buf + *o + 8, d, n);
+    qol_wr32(buf + *o + 8 + n, qol_crc32(0, buf + *o + 4, n + 4));
+    *o += 12 + n;
+}
+
+int qol_png_encode(const uint8_t *rgb, int w, int h, const char *key, const char *text, const QolCodec *c,
+                   uint8_t **out, size_t *on) {
+    if (!rgb || !out || !on || w < 1 || h < 1 || w > QOL_PNG_MAX_DIM || h > QOL_PNG_MAX_DIM) return -1;
+    size_t klen = key && text ? strlen(key) : 0, tlen = klen ? strlen(text) : 0;
+    if (key && text && (klen < 1 || klen > 79)) return -1;
+    size_t stride = (size_t)w * 3, raw_n = (size_t)h * (1 + stride);
+    uint8_t *raw = malloc(raw_n), *cand = malloc(stride);
+    /* stored deflate: zlib header, 5 bytes per 65535-byte block, Adler-32 */
+    size_t cap = 2 + raw_n + 5 * (raw_n / 65535 + 1) + 4;
+    uint8_t *z = malloc(cap);
+    if (!raw || !cand || !z) {
+        free(raw); free(cand); free(z);
+        return -1;
+    }
+    for (int y = 0; y < h; y++) {   /* per row, the filter with the smallest sum of |signed byte| */
+        const uint8_t *cur = rgb + (size_t)y * stride, *prev = y ? rgb + (size_t)(y - 1) * stride : NULL;
+        uint8_t *dst = raw + (size_t)y * (1 + stride);
+        unsigned long best = ~0ul;
+        for (int f = 0; f < 5; f++) {
+            qol_filter_row(f, cur, prev, cand, stride);
+            unsigned long sum = 0;
+            for (size_t i = 0; i < stride; i++) sum += (unsigned long)abs((int)(int8_t)cand[i]);
+            if (sum < best) {
+                best = sum;
+                dst[0] = (uint8_t)f;
+                memcpy(dst + 1, cand, stride);
+            }
+        }
+    }
+    free(cand);
+    size_t zn = cap;
+    if (!c || !c->deflate || c->deflate(z, &zn, raw, raw_n) != 0 || zn > cap) {
+        zn = 0;
+        z[zn++] = 0x78;
+        z[zn++] = 0x01;
+        for (size_t o = 0; o < raw_n || o == 0;) {
+            size_t len = raw_n - o > 65535 ? 65535 : raw_n - o;
+            z[zn++] = (uint8_t)(o + len == raw_n);
+            z[zn++] = (uint8_t)len; z[zn++] = (uint8_t)(len >> 8);
+            z[zn++] = (uint8_t)~len; z[zn++] = (uint8_t)(~len >> 8);
+            memcpy(z + zn, raw + o, len);
+            zn += len;
+            o += len;
+            if (o == raw_n) break;
+        }
+        qol_wr32(z + zn, qol_adler32(raw, raw_n));
+        zn += 4;
+    }
+    free(raw);
+    size_t tn = klen ? klen + 1 + tlen : 0, total = 8 + 25 + (tn ? 12 + tn : 0) + 12 + zn + 12;
+    uint8_t *png = malloc(total), ihdr[13];
+    if (!png) {
+        free(z);
+        return -1;
+    }
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    size_t o = 8;
+    memcpy(png, sig, 8);
+    qol_wr32(ihdr, (uint32_t)w);
+    qol_wr32(ihdr + 4, (uint32_t)h);
+    ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    qol_put_chunk(png, &o, "IHDR", ihdr, 13);
+    if (tn) {   /* key, NUL, text: assembled in place */
+        memcpy(png + o + 8, key, klen);
+        png[o + 8 + klen] = 0;
+        memcpy(png + o + 8 + klen + 1, text, tlen);
+        qol_put_chunk(png, &o, "tEXt", png + o + 8, tn);
+    }
+    qol_put_chunk(png, &o, "IDAT", z, zn);
+    qol_put_chunk(png, &o, "IEND", NULL, 0);
+    free(z);
+    *out = png;
+    *on = o;
+    return 0;
+}
+
+/* stored deflate blocks only (what qol_png_encode writes without a codec): exactly n bytes out */
+static int qol_inflate_stored(uint8_t *dst, size_t n, const uint8_t *s, size_t sn) {
+    if (sn < 2 + 4) return -1;
+    if ((s[0] & 0x0f) != 8 || (s[0] >> 4) > 7 || (s[1] & 0x20) || ((unsigned)s[0] << 8 | s[1]) % 31) return -1;
+    size_t i = 2, o = 0;
+    for (;;) {
+        if (sn - i < 5) return -1;
+        uint8_t hdr = s[i];
+        if ((hdr >> 1 & 3) != 0) return -1;
+        size_t len = (size_t)s[i + 1] | (size_t)s[i + 2] << 8, nlen = (size_t)s[i + 3] | (size_t)s[i + 4] << 8;
+        if ((len ^ nlen) != 0xffff) return -1;
+        i += 5;
+        if (len > sn - i || len > n - o) return -1;
+        memcpy(dst + o, s + i, len);
+        i += len;
+        o += len;
+        if (hdr & 1) break;
+    }
+    if (o != n || sn - i != 4 || qol_rd32(s + i) != qol_adler32(dst, n)) return -1;
+    return 0;
+}
+
+int qol_png_decode(const uint8_t *png, size_t n, const QolCodec *c, const char *key, uint8_t **rgb, int *w,
+                   int *h, char *text, size_t tcap) {
+    static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
+    if (rgb) *rgb = NULL;
+    if (text && tcap) text[0] = 0;
+    if (!png || !rgb || !w || !h) return QOL_PNG_ESIG;
+    if (n > QOL_PNG_MAX_BYTES) return QOL_PNG_ESIZE;
+    if (n < 8 || memcmp(png, sig, 8)) return QOL_PNG_ESIG;
+    uint32_t iw = 0, ih = 0;
+    int have_text = 0, seen_idat = 0, idat_done = 0, rc = QOL_PNG_ECHUNK;
+    size_t o = 8, zn = 0;
+    uint8_t *z = malloc(n);
+    if (!z) return QOL_PNG_EMEM;
+    for (;;) {
+        if (n - o < 12) goto out;   /* no IEND */
+        uint32_t len = qol_rd32(png + o);
+        if (len > n - o - 12) goto out;
+        const uint8_t *type = png + o + 4, *d = png + o + 8;
+        if (qol_rd32(d + len) != qol_crc32(0, type, (size_t)len + 4)) {
+            rc = QOL_PNG_ECRC;
+            goto out;
+        }
+        int first = o == 8;
+        if (first != !memcmp(type, "IHDR", 4)) {
+            rc = QOL_PNG_EHDR;
+            goto out;
+        }
+        if (first) {
+            if (len != 13) { rc = QOL_PNG_EHDR; goto out; }
+            iw = qol_rd32(d);
+            ih = qol_rd32(d + 4);
+            if (iw < 1 || ih < 1 || iw > QOL_PNG_MAX_DIM || ih > QOL_PNG_MAX_DIM || d[8] != 8 || d[9] != 2 ||
+                d[10] || d[11] || d[12]) {
+                rc = QOL_PNG_EHDR;
+                goto out;
+            }
+        } else if (!memcmp(type, "IDAT", 4)) {
+            if (idat_done) goto out;   /* IDAT chunks must be consecutive */
+            seen_idat = 1;
+            memcpy(z + zn, d, len);
+            zn += len;
+        } else if (!memcmp(type, "IEND", 4)) {
+            if (len || o + 12 != n) goto out;   /* IEND is empty and last */
+            break;
+        } else {
+            if (seen_idat) idat_done = 1;
+            if (!memcmp(type, "tEXt", 4)) {
+                const uint8_t *nul = len ? memchr(d, 0, len) : NULL;
+                if (len > QOL_PNG_TEXT_MAX || !nul) {
+                    rc = QOL_PNG_ETEXT;
+                    goto out;
+                }
+                size_t klen = (size_t)(nul - d), vlen = len - klen - 1;
+                if (key && klen == strlen(key) && !memcmp(d, key, klen)) {
+                    if (have_text || memchr(nul + 1, 0, vlen) || (text && vlen >= tcap)) {
+                        rc = QOL_PNG_ETEXT;
+                        goto out;
+                    }
+                    have_text = 1;
+                    if (text && tcap) {
+                        memcpy(text, nul + 1, vlen);
+                        text[vlen] = 0;
+                    }
+                }
+            } else if (!(type[0] & 0x20)) {
+                goto out;   /* an unknown critical chunk */
+            }
+        }
+        o += 12 + (size_t)len;
+    }
+    rc = QOL_PNG_EDATA;
+    if (!seen_idat) goto out;
+    size_t stride = (size_t)iw * 3, raw_n = (size_t)ih * (1 + stride);
+    uint8_t *raw = malloc(raw_n), *img = malloc((size_t)iw * ih * 3);
+    if (!raw || !img) {
+        free(raw); free(img);
+        rc = QOL_PNG_EMEM;
+        goto out;
+    }
+    size_t got = raw_n;
+    int ok = c && c->inflate ? c->inflate(raw, &got, z, zn) == 0 && got == raw_n
+                             : qol_inflate_stored(raw, raw_n, z, zn) == 0;
+    if (!ok) {
+        free(raw); free(img);
+        goto out;
+    }
+    for (uint32_t y = 0; y < ih; y++) {
+        const uint8_t *src = raw + (size_t)y * (1 + stride) + 1;
+        uint8_t f = src[-1], *cur = img + (size_t)y * stride, *prev = y ? cur - stride : NULL;
+        if (f > 4) {
+            free(raw); free(img);
+            rc = QOL_PNG_EFILTER;
+            goto out;
+        }
+        for (size_t i = 0; i < stride; i++) {
+            int a = i >= 3 ? cur[i - 3] : 0, b = prev ? prev[i] : 0, cc = prev && i >= 3 ? prev[i - 3] : 0;
+            int p = f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) / 2 : f == 4 ? qol_paeth(a, b, cc) : 0;
+            cur[i] = (uint8_t)(src[i] + p);
+        }
+    }
+    free(raw);
+    *rgb = img;
+    *w = (int)iw;
+    *h = (int)ih;
+    rc = QOL_PNG_OK;
+out:
+    free(z);
+    if (rc != QOL_PNG_OK && text && tcap) text[0] = 0;
+    return rc;
 }
 
 /* ------------------------------------------------------------------ startup timing */

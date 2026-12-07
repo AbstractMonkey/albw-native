@@ -65,6 +65,8 @@ for f in "${PLATFORM[@]}" native/runtime/*.c native/audio/mixer.c native/audio/f
         [[ "${ALBW_REAL_SND:-1}" != 0 ]] && EXTRA+=(-DALBW_REAL_SND)
         rm -f "$o"
     fi
+    # the platform layer's PNG codec (save-state pictures, qol_plat.c): this link has zlib (-lz)
+    [[ "$f" == native/platform/platform.c ]] && EXTRA+=(-DALBW_PLAT_ZLIB)
     src=$f
     if is_game "$f"; then
         # pointer words of game memory stay 4 bytes (tools/ptr32.py --native)

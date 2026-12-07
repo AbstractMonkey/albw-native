@@ -107,12 +107,6 @@ static __attribute__((noinline)) void qol_led_frame(void) {
     }
 }
 
-/* a save state loaded: its health is no damage (rumble_hooks_reset does the same for rumble) */
-static __attribute__((noinline)) void plat_qol_ss_loaded(void) {
-    g_qol.led_retry_wait = g_qol.led_retries = 0;
-    qol_led_reset(&g_qol.led);
-}
-
 /* ------------------------------------------------------------------ background */
 static __attribute__((noinline)) void plat_qol_bg_sync(void) {
     int focused = qol_app_focused();
@@ -649,6 +643,636 @@ static __attribute__((noinline)) void plat_qol_report(void) {
 #endif
 }
 
+/* ------------------------------------------------------------------ save-state pictures */
+/* slotN.state.png beside each state (qol.h "save-state thumbnails"): written when a save commits
+ * (savestate.c calls albw_ss_committed after its rename), shown by the Esc menu's preview card while
+ * the Slot / Save state / Load state row is selected. A picture is shown only when its tEXt digest
+ * equals the FNV-1a 64 of the state file now in the slot. */
+#include <fcntl.h>
+#include <sys/stat.h>
+#ifdef ALBW_PLAT_ZLIB
+#include <zlib.h>
+static int qol_zdeflate(uint8_t *d, size_t *dn, const uint8_t *s, size_t sn) {
+    uLongf n = (uLongf)*dn;
+    if (compress2(d, &n, s, (uLong)sn, 9) != Z_OK) return -1;
+    *dn = (size_t)n;
+    return 0;
+}
+static int qol_zinflate(uint8_t *d, size_t *dn, const uint8_t *s, size_t sn) {
+    uLongf n = (uLongf)*dn;
+    return uncompress(d, &n, s, (uLong)sn) == Z_OK && (size_t)n == *dn ? 0 : -1;
+}
+static const QolCodec g_qol_codec = {qol_zdeflate, qol_zinflate};
+#else
+static const QolCodec g_qol_codec = {NULL, NULL};   /* stored deflate blocks (no zlib in this build) */
+#endif
+
+#define QOL_SS_HDR 56   /* savestate.c FileHdr */
+typedef struct {        /* a file, as cheaply as it can be told apart from another */
+    int exists;
+    long long size, mtime;
+    uint8_t hdr[QOL_SS_HDR];
+    int hdr_n;
+} QolFileId;
+
+enum { QSP_NONE, QSP_EMPTY, QSP_BAD, QSP_HASHING, QSP_NOPNG, QSP_STALE, QSP_OK };
+static struct {
+    int after_load;     /* a state was loaded and no frame has been presented since */
+    struct { QolFileId id; uint64_t digest; int valid; } dig[SS_SLOTS_UI];   /* per-slot digest cache */
+    int slot;           /* the slot the card shows (-1: none yet) */
+    int state;          /* QSP_* */
+    QolFileId sid, pid; /* the state and its picture as last validated */
+    char info[96];      /* albw_ss_slot_info */
+    GLuint tex[2];
+    int tw[2], th[2];
+    uint64_t next_check;
+    FILE *hf;           /* a digest in progress (a few MB per menu frame) */
+    uint64_t hacc;
+} g_ssp = {.slot = -1};
+
+static __attribute__((noinline)) int qol_ss_paths(int slot, char *state, size_t sn, char *png, size_t pn) {
+    if (!albw_ss_slot_path || albw_ss_slot_path(slot, state, sn) != 0) return -1;
+    int k = snprintf(png, pn, "%s.png", state);
+    return k > 0 && (size_t)k < pn ? 0 : -1;
+}
+
+static __attribute__((noinline)) void qol_file_id(const char *path, QolFileId *id, int header) {
+    struct stat st;
+    memset(id, 0, sizeof *id);
+    if (stat(path, &st) != 0) return;
+    id->exists = 1;
+    id->size = (long long)st.st_size;
+    id->mtime = (long long)st.st_mtime;
+    if (header) {
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            id->hdr_n = (int)fread(id->hdr, 1, sizeof id->hdr, f);
+            fclose(f);
+        }
+    }
+}
+
+static int qol_file_id_eq(const QolFileId *a, const QolFileId *b) {
+    return a->exists == b->exists && a->size == b->size && a->mtime == b->mtime && a->hdr_n == b->hdr_n &&
+           !memcmp(a->hdr, b->hdr, (size_t)a->hdr_n);
+}
+
+static __attribute__((noinline)) void qol_ssp_textures_free(void) {
+    for (int i = 0; i < 2; i++) {
+        if (g_ssp.tex[i]) glDeleteTextures(1, &g_ssp.tex[i]);
+        g_ssp.tex[i] = 0;
+        g_ssp.tw[i] = g_ssp.th[i] = 0;
+    }
+}
+
+/* the card shows nothing until it is validated again (a commit, a slot change, a GL reset) */
+static __attribute__((noinline)) void qol_ssp_invalidate(void) {
+    if (g_ssp.hf) fclose(g_ssp.hf);
+    g_ssp.hf = NULL;
+    qol_ssp_textures_free();
+    g_ssp.state = QSP_NONE;
+    g_ssp.next_check = 0;
+}
+
+/* a state was loaded (plat_ss_loaded): reset controller light flash and hold off slot picture until present */
+static __attribute__((noinline)) void plat_qol_ss_loaded(void) {
+    g_qol.led_retry_wait = g_qol.led_retries = 0;
+    qol_led_reset(&g_qol.led);
+    g_ssp.after_load = 1;
+}
+
+/* ui_gl_reset (plat_shutdown, the context still current): the textures go with the UI's */
+static __attribute__((noinline)) void plat_qol_gl_reset(void) { qol_ssp_invalidate(); }
+
+/* one screen target, read back and shrunk to its thumbnail (rgb, rows top first); 0 = ok */
+static __attribute__((noinline)) int qol_ss_read_screen(const Target *t, uint8_t **rgb, int *w, int *h) {
+    *rgb = NULL;
+    if (!t->fbo || t->w <= 0 || t->h <= 0) return -1;
+    int th = t->h < QOL_THUMB_ROWS ? t->h : QOL_THUMB_ROWS, tw = qol_thumb_width(t->w, t->h);
+    if (tw > t->w) tw = t->w;
+    uint8_t *px = (uint8_t *)malloc((size_t)t->w * (size_t)t->h * 4), *out = (uint8_t *)malloc((size_t)tw * th * 3);
+    if (!px || !out) { free(px); free(out); return -1; }
+    GLint rfb = 0, pbo = 0, al = 4, rl = 0, sr = 0, sp = 0;
+    for (int i = 0; i < 16 && glGetError() != 0; i++) {}   /* earlier errors are not this read's */
+    glGetIntegerv(0x8CAA /* READ_FRAMEBUFFER_BINDING */, &rfb);
+    glGetIntegerv(0x88ED /* PIXEL_PACK_BUFFER_BINDING */, &pbo);
+    glGetIntegerv(0x0D05 /* PACK_ALIGNMENT */, &al);
+    glGetIntegerv(0x0D02 /* PACK_ROW_LENGTH */, &rl);
+    glGetIntegerv(0x0D03 /* PACK_SKIP_ROWS */, &sr);
+    glGetIntegerv(0x0D04 /* PACK_SKIP_PIXELS */, &sp);
+    glBindFramebuffer(0x8CA8 /* READ_FRAMEBUFFER */, t->fbo);
+    glBindBuffer(0x88EB /* PIXEL_PACK_BUFFER */, 0);
+    glPixelStorei(0x0D05, 1);
+    glPixelStorei(0x0D02, 0);
+    glPixelStorei(0x0D03, 0);
+    glPixelStorei(0x0D04, 0);
+    glReadPixels(0, 0, t->w, t->h, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, px);
+    int bad = glGetError() != 0;
+    glBindFramebuffer(0x8CA8, (GLuint)rfb);
+    glBindBuffer(0x88EB, (GLuint)pbo);
+    glPixelStorei(0x0D05, al);
+    glPixelStorei(0x0D02, rl);
+    glPixelStorei(0x0D03, sr);
+    glPixelStorei(0x0D04, sp);
+    /* GL rows are bottom first: shrinking commutes with the flip, so the small image is flipped */
+    if (bad || qol_downscale_rgba(px, t->w, t->h, out, tw, th) != 0) { free(px); free(out); return -1; }
+    free(px);
+    size_t row = (size_t)tw * 3;
+    uint8_t tmp[QOL_THUMB_MAX_W * 3];
+    for (int y = 0; y < th / 2; y++) {
+        memcpy(tmp, out + (size_t)y * row, row);
+        memcpy(out + (size_t)y * row, out + (size_t)(th - 1 - y) * row, row);
+        memcpy(out + (size_t)(th - 1 - y) * row, tmp, row);
+    }
+    *rgb = out;
+    *w = tw;
+    *h = th;
+    return 0;
+}
+
+/* both screens as one PNG naming the state by digest; 0 = ok (*png malloc'd) */
+static __attribute__((noinline)) int qol_ss_picture(uint64_t digest, uint8_t **png, size_t *pn) {
+    uint8_t *s[2] = {NULL, NULL};
+    int w[2] = {0, 0}, h[2] = {0, 0};
+    for (int i = 0; i < 2; i++) qol_ss_read_screen(&screens[i], &s[i], &w[i], &h[i]);
+    int cw = w[0] > w[1] ? w[0] : w[1], ch = h[0] + h[1], rc = -1;
+    uint8_t *canvas = cw > 0 && ch > 0 ? (uint8_t *)calloc((size_t)cw * ch * 3, 1) : NULL;
+    if (canvas) {
+        QolThumbMeta m = {digest, {0, 0, 0, 0}, {0, 0, 0, 0}};
+        int y = 0;
+        for (int i = 0; i < 2; i++) {
+            if (!s[i]) continue;
+            QolRect r = {(cw - w[i]) / 2, y, w[i], h[i]};   /* the top over the bottom, each centred */
+            for (int row = 0; row < h[i]; row++)
+                memcpy(canvas + ((size_t)(y + row) * cw + r.x) * 3, s[i] + (size_t)row * w[i] * 3, (size_t)w[i] * 3);
+            if (i == 0) m.top = r;
+            else m.bottom = r;
+            y += h[i];
+        }
+        char text[QOL_PNG_TEXT_MAX];
+        if (qol_thumb_meta_format(text, sizeof text, &m) == 0)
+            rc = qol_png_encode(canvas, cw, ch, QOL_THUMB_KEY, text, &g_qol_codec, png, pn);
+    }
+    free(canvas);
+    free(s[0]);
+    free(s[1]);
+    return rc;
+}
+
+/* path written in place: exclusive <path>.tmp.<pid>.<seq>, synced, renamed over it (and folder synced); 0 = ok */
+static __attribute__((noinline)) int qol_write_durable(const char *path, const uint8_t *d, size_t n) {
+    static unsigned seq;
+    unsigned pid = (unsigned)getpid();
+    char tmp[4400];
+    FILE *f = NULL;
+    for (int tries = 0; tries < 64; tries++) {
+        if (snprintf(tmp, sizeof tmp, "%s.tmp.%u.%u", path, pid, ++seq) >= (int)sizeof tmp) return -1;
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            f = fdopen(fd, "wb");
+            if (!f) { close(fd); remove(tmp); return -1; }
+            break;
+        }
+        if (errno != EEXIST) return -1;
+    }
+    if (!f) return -1;
+    int ok = fwrite(d, 1, n, f) == n && qol_fsync_file(f) == 0;
+    if (fclose(f)) ok = 0;
+    if (ok) ok = rename(tmp, path) == 0;
+    if (!ok) {
+        remove(tmp);
+        return -1;
+    }
+#ifndef ALBW_WINDOWS
+    {   /* the rename itself on disk (Windows lx_rename uses MOVEFILE_WRITE_THROUGH) */
+        char dir[4400];
+        snprintf(dir, sizeof dir, "%s", path);
+        char *sl = strrchr(dir, '/');
+        if (sl) {
+            *sl = 0;
+            int fd = open(sl == dir ? "/" : dir, O_RDONLY);
+            if (fd >= 0) {
+                int r = fsync(fd), err = errno;
+                close(fd);
+                if (r != 0 && err != EINVAL && err != ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+                    && err != EOPNOTSUPP
+#endif
+                    && err != EBADF && err != EROFS)
+                    return -1;
+            }
+        }
+    }
+#endif
+    return 0;
+}
+
+/* savestate.c: slot's state is on disk (do_save, after its rename): its picture beside it. Called on the
+ * main thread inside albw_ss_frame_point, which runs after this frame's scanout into screens[] and
+ * before anything changes them (composite, swap, resolution changes, the menu). */
+__attribute__((noinline)) void albw_ss_committed(const char *path, const void *hdr, const void *payload) {
+    uint64_t t0 = SDL_GetTicksNS(), pn = 0;
+    memcpy(&pn, (const uint8_t *)hdr + 48, 8);   /* FileHdr.packed (little-endian, as written) */
+    uint64_t digest = qol_fnv1a64(qol_fnv1a64(QOL_FNV64_INIT, hdr, QOL_SS_HDR), payload, (size_t)pn);
+    char png_path[4400], sp[4300], pp[4400];
+    if (snprintf(png_path, sizeof png_path, "%s.png", path) >= (int)sizeof png_path) return;
+    int slot = -1;   /* which slot that is (savestate.c passes no slot: see albw_ss_committed there) */
+    for (int i = 0; i < SS_SLOTS_UI && slot < 0; i++)
+        if (qol_ss_paths(i, sp, sizeof sp, pp, sizeof pp) == 0 && !strcmp(sp, path)) slot = i;
+    if (slot < 0 || g_ssp.slot == slot) qol_ssp_invalidate();
+    if (slot >= 0 && slot < SS_SLOTS_UI) {   /* this run knows the new state's digest: no re-read */
+        qol_file_id(path, &g_ssp.dig[slot].id, 1);
+        g_ssp.dig[slot].digest = digest;
+        g_ssp.dig[slot].valid = g_ssp.dig[slot].id.exists;
+    }
+    const char *why = NULL;
+    uint8_t *png = NULL;
+    size_t n = 0;
+    if (g_ssp.after_load) why = "the screens still show the frame before the last load";
+    else if (!ctx || SDL_GL_GetCurrentContext() != ctx) why = "no GL context on this thread";
+    else if (qol_ss_picture(digest, &png, &n) != 0) why = "cannot read the screens";
+    else if (qol_write_durable(png_path, png, n) != 0) why = "cannot write the file";
+    free(png);
+    if (why) {
+        remove(png_path);   /* the old picture shows the old state: never shown with the new one */
+        fprintf(stderr, "savestate: no picture for %s: %s\n", path, why);
+        return;
+    }
+    fprintf(stderr, "savestate: picture %s (%zu KB, %.1f ms)\n", png_path, (n + 1023) / 1024,
+            (double)(SDL_GetTicksNS() - t0) / 1e6);
+}
+
+/* the shown slot's picture, decoded and checked against digest, into two textures; 0 = ok */
+static __attribute__((noinline)) int qol_ssp_load_picture(const char *png_path, uint64_t digest) {
+    FILE *f = fopen(png_path, "rb");
+    if (!f) return -1;
+    uint8_t *buf = (uint8_t *)malloc(QOL_PNG_MAX_BYTES + 1);
+    size_t n = buf ? fread(buf, 1, QOL_PNG_MAX_BYTES + 1, f) : 0;
+    fclose(f);
+    uint8_t *rgb = NULL;
+    int w = 0, h = 0, rc;
+    char text[QOL_PNG_TEXT_MAX + 1];
+    QolThumbMeta m;
+    rc = buf ? qol_png_decode(buf, n, &g_qol_codec, QOL_THUMB_KEY, &rgb, &w, &h, text, sizeof text) : QOL_PNG_EMEM;
+    free(buf);
+    if (rc != QOL_PNG_OK || qol_thumb_meta_parse(text, w, h, &m) != 0 || m.digest != digest) {
+        if (rc != QOL_PNG_OK) fprintf(stderr, "savestate: %s unreadable (code %d)\n", png_path, rc);
+        free(rgb);
+        return -1;
+    }
+    qol_ssp_textures_free();
+    GLint tex0 = 0, ub = 0, al = 4, rl = 0, sr = 0, sp = 0;
+    glGetIntegerv(0x8069 /* TEXTURE_BINDING_2D */, &tex0);
+    glGetIntegerv(0x88EF /* PIXEL_UNPACK_BUFFER_BINDING */, &ub);
+    glGetIntegerv(0x0CF5 /* UNPACK_ALIGNMENT */, &al);
+    glGetIntegerv(0x0CF2 /* UNPACK_ROW_LENGTH */, &rl);
+    glGetIntegerv(0x0CF3 /* UNPACK_SKIP_ROWS */, &sr);
+    glGetIntegerv(0x0CF4 /* UNPACK_SKIP_PIXELS */, &sp);
+    glBindBuffer(0x88EC /* PIXEL_UNPACK_BUFFER */, 0);
+    glPixelStorei(0x0CF5, 1);
+    glPixelStorei(0x0CF2, 0);
+    glPixelStorei(0x0CF3, 0);
+    glPixelStorei(0x0CF4, 0);
+    const QolRect *r[2] = {&m.top, &m.bottom};
+    for (int i = 0; i < 2; i++) {
+        if (r[i]->w <= 0) continue;
+        uint8_t *px = (uint8_t *)malloc((size_t)r[i]->w * r[i]->h * 4);
+        if (!px) continue;
+        for (int y = 0; y < r[i]->h; y++) {   /* rows bottom first, as the screen targets hold them */
+            const uint8_t *s = rgb + ((size_t)(r[i]->y + r[i]->h - 1 - y) * w + r[i]->x) * 3;
+            uint8_t *d = px + (size_t)y * r[i]->w * 4;
+            for (int x = 0; x < r[i]->w; x++, s += 3, d += 4) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255; }
+        }
+        glGenTextures(1, &g_ssp.tex[i]);
+        glBindTexture(GL_TEXTURE_2D, g_ssp.tex[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, 0x813D /* TEXTURE_MAX_LEVEL */, 0);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, r[i]->w, r[i]->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        free(px);
+        g_ssp.tw[i] = r[i]->w;
+        g_ssp.th[i] = r[i]->h;
+    }
+    glBindTexture(GL_TEXTURE_2D, (GLuint)tex0);
+    glBindBuffer(0x88EC, (GLuint)ub);
+    glPixelStorei(0x0CF5, al);
+    glPixelStorei(0x0CF2, rl);
+    glPixelStorei(0x0CF3, sr);
+    glPixelStorei(0x0CF4, sp);
+    free(rgb);
+    return g_ssp.tex[0] || g_ssp.tex[1] ? 0 : -1;
+}
+
+/* the digest is known: the picture decides the card */
+static __attribute__((noinline)) void qol_ssp_finish(const char *png_path, uint64_t digest) {
+    qol_file_id(png_path, &g_ssp.pid, 0);
+    if (!g_ssp.pid.exists) g_ssp.state = QSP_NOPNG;
+    else g_ssp.state = qol_ssp_load_picture(png_path, digest) == 0 ? QSP_OK : QSP_STALE;
+}
+
+#define QOL_SSP_HASH_STEP (24u << 20)   /* bytes of a state hashed per menu frame */
+#define QOL_SSP_RECHECK_NS 500000000ull
+
+/* keeps the card's slot current: cheap checks every 500 ms, a full validation when anything changed */
+static __attribute__((noinline)) void qol_ssp_refresh(int slot) {
+    char state[4300], png[4400];
+    uint64_t now = SDL_GetTicksNS();
+    if (slot != g_ssp.slot) {
+        qol_ssp_invalidate();
+        g_ssp.slot = slot;
+    }
+    if (qol_ss_paths(slot, state, sizeof state, png, sizeof png) != 0) {
+        g_ssp.state = QSP_EMPTY;
+        return;
+    }
+    if (g_ssp.state == QSP_HASHING) {
+        static uint8_t chunk[1u << 20];
+        size_t done = 0, got = 0;
+        while (done < QOL_SSP_HASH_STEP && (got = fread(chunk, 1, sizeof chunk, g_ssp.hf)) > 0) {
+            g_ssp.hacc = qol_fnv1a64(g_ssp.hacc, chunk, got);
+            done += got;
+        }
+        if (got > 0) return;   /* more next frame */
+        int err = ferror(g_ssp.hf);
+        fclose(g_ssp.hf);
+        g_ssp.hf = NULL;
+        QolFileId now_id;
+        qol_file_id(state, &now_id, 1);
+        if (err || !qol_file_id_eq(&now_id, &g_ssp.sid)) {   /* changed while it was read: again */
+            g_ssp.state = QSP_NONE;
+            return;
+        }
+        g_ssp.dig[slot].id = g_ssp.sid;
+        g_ssp.dig[slot].digest = g_ssp.hacc;
+        g_ssp.dig[slot].valid = 1;
+        qol_ssp_finish(png, g_ssp.hacc);
+        g_ssp.next_check = now + QOL_SSP_RECHECK_NS;
+        return;
+    }
+    if (g_ssp.state != QSP_NONE && now < g_ssp.next_check) return;
+    g_ssp.next_check = now + QOL_SSP_RECHECK_NS;
+    QolFileId sid, pid;
+    qol_file_id(state, &sid, 1);
+    qol_file_id(png, &pid, 0);
+    if (g_ssp.state != QSP_NONE && qol_file_id_eq(&sid, &g_ssp.sid) && qol_file_id_eq(&pid, &g_ssp.pid)) return;
+    qol_ssp_invalidate();
+    g_ssp.next_check = now + QOL_SSP_RECHECK_NS;
+    g_ssp.sid = sid;
+    g_ssp.pid = pid;
+    g_ssp.info[0] = 0;
+    if (!sid.exists) { g_ssp.state = QSP_EMPTY; return; }
+    if (!albw_ss_slot_info || !albw_ss_slot_info(slot, g_ssp.info, sizeof g_ssp.info)) {
+        g_ssp.state = QSP_BAD;
+        return;
+    }
+    if (g_ssp.dig[slot].valid && qol_file_id_eq(&g_ssp.dig[slot].id, &sid)) {
+        qol_ssp_finish(png, g_ssp.dig[slot].digest);
+        return;
+    }
+    if (!(g_ssp.hf = fopen(state, "rb"))) { g_ssp.state = QSP_BAD; return; }
+    g_ssp.hacc = QOL_FNV64_INIT;
+    g_ssp.state = QSP_HASHING;
+}
+
+/* the textured screen inside a framed rectangle, through the composite program (brightness,
+ * contrast and colour vision as the game shows them) */
+static __attribute__((noinline)) void qol_ssp_blit(GLuint tex, UiRect frame, int ww, int wh, float dp) {
+    float bezel = 4.0f * dp;
+    UiRect inner = {frame.x + bezel, frame.y + bezel, frame.w - bezel * 2.0f, frame.h - bezel * 2.0f};
+    if (inner.w <= 2.0f || inner.h <= 2.0f) return;
+    ui_round_rect(frame, 8.0f * dp, UI_COL_BEZEL);
+    ui_round_rect_outline(frame, 8.0f * dp, 1.5f * dp, UI_COL_BORDER_HI);
+    ui_flush();
+    glUseProgram(blit_prog);
+    pic_uniform(blit_pic_loc);
+    glBindVertexArray(blit_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    float rect[4] = {inner.x / (float)ww * 2.0f - 1.0f, 1.0f - (inner.y + inner.h) / (float)wh * 2.0f,
+                     inner.w / (float)ww * 2.0f, inner.h / (float)wh * 2.0f};
+    glUniform4fv(blit_rect_loc, 1, rect);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glUseProgram(g_ui_prog);
+    glBindVertexArray(g_ui_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
+    ui_round_rect_outline(inner, 3.0f * dp, 1.0f * dp, UI_COL_BORDER);
+}
+
+/* menu_draw: the preview card shows slot (0-based) instead of the live frame; row: 0 Slot, 1 Save, 2 Load */
+static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLayout *wl, int slot, int row) {
+    if (wl->preview_card.w <= 0.0f || wl->preview_card.h <= 0.0f) return;
+    qol_ssp_refresh(slot);
+    float dp = wl->m.scale, ip = 10.0f * dp, head_h = 20.0f * dp;
+    UiRect card = wl->preview_card;
+    ui_round_rect(card, 10.0f * dp, UI_COL_SURFACE);
+    ui_round_rect_outline(card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
+
+    /* badge: SLOT n · date (older build), measured and clipped to the card */
+    char badge_txt[128];
+    int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
+    if (has && g_ssp.info[0]) snprintf(badge_txt, sizeof badge_txt, "SLOT %d \xc2\xb7 %s", slot + 1, g_ssp.info);
+    else snprintf(badge_txt, sizeof badge_txt, "SLOT %d", slot + 1);
+    float bpx = 10.5f * dp, maxw = card.w - ip * 2.0f;
+    float bw = ui_text_width(badge_txt, bpx) + 16.0f * dp;
+    if (bw > maxw) bw = maxw;
+    UiRect badge = {card.x + ip, card.y + ip, bw, 18.0f * dp};
+    ui_round_rect(badge, 5.0f * dp, UI_COL_GOLD_SOFT);
+    ui_text_clipped_left(badge, 8.0f * dp, bpx, UI_COL_GOLD, badge_txt);
+
+    UiRect note = wl->preview_note;
+    UiRect area = {card.x + ip, card.y + ip + head_h, card.w - ip * 2.0f,
+                   uid_maxf(note.y - (card.y + ip + head_h) - 6.0f * dp, 30.0f * dp)};
+    if (g_ssp.state == QSP_OK) {
+        /* the picture's own screens, stacked and centred, scaled together */
+        float bezel = 4.0f * dp, sgap = 6.0f * dp;
+        int n = (g_ssp.tex[0] != 0) + (g_ssp.tex[1] != 0);
+        float mw = (float)(g_ssp.tw[0] > g_ssp.tw[1] ? g_ssp.tw[0] : g_ssp.tw[1]);
+        float sh = (float)(g_ssp.th[0] + g_ssp.th[1]);
+        float avail_h = area.h - bezel * 2.0f * (float)n - (n == 2 ? sgap : 0.0f), avail_w = area.w - bezel * 2.0f;
+        float s = mw > 0 && sh > 0 ? uid_minf(avail_w / mw, avail_h / sh) : 0.0f;
+        if (s > 0.0f) {
+            float tot = sh * s + bezel * 2.0f * (float)n + (n == 2 ? sgap : 0.0f);
+            float y = area.y + (area.h - tot) * 0.5f;
+            for (int i = 0; i < 2; i++) {
+                if (!g_ssp.tex[i]) continue;
+                float fw = (float)g_ssp.tw[i] * s + bezel * 2.0f, fh = (float)g_ssp.th[i] * s + bezel * 2.0f;
+                UiRect fr = {area.x + (area.w - fw) * 0.5f, y, fw, fh};
+                qol_ssp_blit(g_ssp.tex[i], fr, wl->m.fb_w, wl->m.fb_h, dp);
+                y += fh + sgap;
+            }
+        }
+    } else {
+        const char *t1 = "", *t2 = NULL;
+        switch (g_ssp.state) {
+        case QSP_EMPTY: t1 = "Empty slot"; break;
+        case QSP_BAD: t1 = "Unreadable save state"; break;
+        case QSP_HASHING: case QSP_NONE: t1 = "Checking\xe2\x80\xa6"; break;
+        case QSP_NOPNG: t1 = "No picture"; t2 = "saved before previews"; break;
+        default: t1 = "No picture"; break;
+        }
+        UiRect inner = ui_fit_aspect(area, 400.0f / 240.0f);
+        ui_round_rect(inner, 8.0f * dp, UI_COL_BEZEL);
+        ui_round_rect_outline(inner, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
+        UiRect l1 = {inner.x, inner.y + inner.h * 0.5f - (t2 ? 16.0f : 9.0f) * dp, inner.w, 18.0f * dp};
+        ui_text_centered_y(l1, 0, 0.0f, 13.0f * dp, UI_COL_INK_MUTED, t1);
+        if (t2) {
+            UiRect l2 = {inner.x, l1.y + 18.0f * dp, inner.w, 16.0f * dp};
+            ui_text_centered_y(l2, 0, 0.0f, 11.0f * dp, UI_COL_INK_DIM, t2);
+        }
+    }
+
+    /* what the selected row does to this slot, for the input in use */
+    int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
+    int full = g_ssp.state != QSP_EMPTY && g_ssp.state != QSP_BAD;
+    const char *ok_key = pad ? "A" : touch ? "Tap" : "Enter";
+    char hint[128];
+    if (row == 0)
+        snprintf(hint, sizeof hint, "%s: change slot", pad ? "D-pad Left / Right" : touch ? "Tap" : "Left / Right");
+    else if (row == 1)
+        snprintf(hint, sizeof hint, "%s: save here%s", ok_key, full || g_ssp.state == QSP_BAD ? " (replaces this slot)" : "");
+    else if (full)
+        snprintf(hint, sizeof hint, "%s: load this state", ok_key);
+    else
+        snprintf(hint, sizeof hint, "Nothing to load");
+    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, 11.5f * dp, UI_COL_INK_MUTED, hint);
+}
+
+/* ------------------------------------------------------------------ ALBW_QOL_SCRIPT (debug) */
+/* ALBW_QOL_SCRIPT="step;step;..." drives the Esc menu for tests (save-state previews), one step at a
+ * time on game frames (plat_qol_frame) and menu frames (after menu_draw):
+ *   wait N        N frames          menu          open the Esc menu
+ *   row NAME      select slot / save / load / resume (its section, or the search result)
+ *   slot N        save-state slot 1..10            search TEXT   settings search for TEXT
+ *   cvd off|protan|deutan|tritan   bright N   contrast N   (picture settings, not saved)
+ *   input kb|pad|touch  hint style  activate      Enter on the row   close   close the menu
+ *   key F6|F7|F8  press a key       shot NAME     the menu window as ALBW_SHOT_DIR/NAME.png (menu only)
+ *   rescale N     Resolution N x at the next frame end (with "key F6" in the same step run: the save
+ *                 and the change fall in one plat_end_frame, the save first)
+ *   quit          end the run */
+static struct {
+    char *text, *at;
+    long wait;
+    int done;
+} g_qs;
+
+static __attribute__((noinline)) void qol_script_shot(const char *name, int fb_w, int fb_h) {
+    const char *dir = getenv("ALBW_SHOT_DIR");
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s.png", dir && *dir ? dir : ".", name);
+    uint8_t *px = fb_w > 0 && fb_h > 0 ? (uint8_t *)malloc((size_t)fb_w * fb_h * 4) : NULL;
+    if (!px) return;
+    ui_flush();
+    GLint rfb = 0, al = 4;
+    glGetIntegerv(0x8CAA /* READ_FRAMEBUFFER_BINDING */, &rfb);
+    glGetIntegerv(0x0D05 /* PACK_ALIGNMENT */, &al);
+    glBindFramebuffer(0x8CA8 /* READ_FRAMEBUFFER */, 0);   /* the window's back buffer, before the swap */
+    glPixelStorei(0x0D05, 1);
+    glReadPixels(0, 0, fb_w, fb_h, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, px);
+    glPixelStorei(0x0D05, al);
+    glBindFramebuffer(0x8CA8, (GLuint)rfb);
+    int rc = qol_write_png(path, px, fb_w, fb_h);   /* GL rows, as the bug report's screens */
+    fprintf(stderr, "qol script: shot %s%s\n", path, rc ? " FAILED" : "");
+    free(px);
+}
+
+static __attribute__((noinline)) int qol_script_row(int mi) {
+    int items[UI_MAX_VISIBLE_ROWS], n, s, r;
+    if (g_search_on) {
+        n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+        for (int i = 0; i < n; i++)
+            if (items[i] == mi) { g_menu_sel = i; return 0; }
+        return -1;
+    }
+    if (!menu_find_item(mi, &s, &r)) return -1;
+    g_menu_cur = s;
+    g_menu_sel = r;
+    g_menu_ensured_sec = -1;
+    return 0;
+}
+
+/* runs steps until one waits; in_menu: called after menu_draw (fb_w x fb_h is the menu window) */
+static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int fb_h) {
+    if (g_qs.done) return;
+    if (!g_qs.text) {
+        const char *e = getenv("ALBW_QOL_SCRIPT");
+        size_t len = e ? strlen(e) : 0;   /* (no strdup: the Windows loader does not provide it) */
+        if (!len || !(g_qs.text = (char *)malloc(len + 1))) { g_qs.done = 1; return; }
+        memcpy(g_qs.text, e, len + 1);
+        g_qs.at = g_qs.text;
+    }
+    if (g_qs.wait > 0) { g_qs.wait--; return; }
+    while (*g_qs.at) {
+        char step[200];
+        size_t k = strcspn(g_qs.at, ";");
+        snprintf(step, sizeof step, "%.*s", (int)(k < sizeof step - 1 ? k : sizeof step - 1), g_qs.at);
+        char *arg = strchr(step, ' ');
+        if (arg) *arg++ = 0;
+        if (!arg) arg = step + strlen(step);
+        if (!strcmp(step, "shot") && !in_menu) return;   /* waits for the menu */
+        g_qs.at += k + (g_qs.at[k] == ';');
+        fprintf(stderr, "qol script: %s %s\n", step, arg);
+        if (!strcmp(step, "wait")) { g_qs.wait = atol(arg); return; }
+        else if (!strcmp(step, "menu")) {
+            if (!g_menu_open) {
+                g_menu_cur = 0; g_menu_sel = 0; g_menu_open = 1; g_menu_note[0] = 0;
+                plat_qol_menu_opened();
+            }
+            return;   /* the menu opens at this frame's end */
+        } else if (!strcmp(step, "row")) {
+            int mi = !strcmp(arg, "slot") ? MI_SS_SLOT : !strcmp(arg, "save") ? MI_SS_SAVE :
+                     !strcmp(arg, "load") ? MI_SS_LOAD : MI_RESUME;
+            if (qol_script_row(mi)) fprintf(stderr, "qol script: row %s not shown\n", arg);
+        } else if (!strcmp(step, "slot")) {
+            int s = atoi(arg) - 1;
+            if (s >= 0 && s < SS_SLOTS_UI) g_ss_slot = s;
+        } else if (!strcmp(step, "search")) {
+            menu_search_open(1);
+            snprintf(g_search_q, sizeof g_search_q, "%s", arg);
+            SDL_StopTextInput(menu_window());
+        } else if (!strcmp(step, "cvd")) {
+            for (int c = 0; c < LAYOUT_CVD_COUNT; c++)
+                if (!strcmp(arg, layout_cvd_key(c))) g_layout_cfg.cvd = c;
+        } else if (!strcmp(step, "bright")) g_layout_cfg.brightness = atoi(arg);
+        else if (!strcmp(step, "contrast")) g_layout_cfg.contrast = atoi(arg);
+        else if (!strcmp(step, "input")) g_input_hint_kind = !strcmp(arg, "pad") ? 1 : !strcmp(arg, "touch") ? 2 : 0;
+        else if (!strcmp(step, "rescale")) g_want_render_scale = atoi(arg);   /* applied at the next frame end */
+        else if (!strcmp(step, "activate")) {
+            int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+            if (g_menu_open && g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
+            return;
+        } else if (!strcmp(step, "close")) { g_menu_open = 0; return; }
+        else if (!strcmp(step, "key")) {
+            SDL_Keycode key = !strcmp(arg, "F6") ? SDLK_F6 : !strcmp(arg, "F7") ? SDLK_F7 : SDLK_F8;
+            SDL_Event ev;
+            memset(&ev, 0, sizeof ev);
+            ev.type = SDL_EVENT_KEY_DOWN;
+            ev.key.key = key;
+            ev.key.down = true;
+            ev.key.windowID = win ? SDL_GetWindowID(win) : 0;
+            SDL_PushEvent(&ev);
+            ev.type = SDL_EVENT_KEY_UP;
+            ev.key.down = false;
+            SDL_PushEvent(&ev);
+            return;
+        } else if (!strcmp(step, "shot")) {
+            qol_script_shot(arg, fb_w, fb_h);
+            return;
+        } else if (!strcmp(step, "quit")) {
+            g_quit_req = 1;
+            g_menu_open = 0;
+            g_qs.done = 1;
+            return;
+        } else fprintf(stderr, "qol script: unknown step %s\n", step);
+    }
+    g_qs.done = 1;
+}
+
+/* menu_draw's last step (the menu window, before its swap) */
+static __attribute__((noinline)) void plat_qol_menu_drawn(int fb_w, int fb_h) { plat_qol_script(1, fb_w, fb_h); }
+
 /* ------------------------------------------------------------------ lifecycle */
 #ifdef ALBW_WINDOWS
 typedef struct {
@@ -671,7 +1295,7 @@ static SDL_EnumerationResult SDLCALL qol_win_tmp_cb(void *ud, const char *dirnam
     if (!(*end >= '0' && *end <= '9')) return SDL_ENUM_CONTINUE;
     while (*end >= '0' && *end <= '9') end++;
     if (*end) return SDL_ENUM_CONTINUE;
-    char full[1200];
+    char full[4600];
     if (snprintf(full, sizeof full, "%s%s", dirname, fname) < (int)sizeof full && qol_tmp_is_aged(full, sw->now) &&
         remove(full) == 0)
         sw->removed++;
@@ -680,19 +1304,16 @@ static SDL_EnumerationResult SDLCALL qol_win_tmp_cb(void *ud, const char *dirnam
 #endif
 
 static __attribute__((noinline)) void qol_clean_tmp(void) {
-    static char slots[10][1100];
-    const char *paths[12];
+    static char files[2 * SS_SLOTS_UI][4300];
+    const char *paths[2 + 2 * SS_SLOTS_UI];
     int n = 0;
     paths[n++] = layout_default_path();
     paths[n++] = input_config_path();
-    const char *e = getenv("ALBW_STATE_DIR"), *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
-    char sd[1000];
-    if (e && *e) snprintf(sd, sizeof sd, "%s", e);   /* the save-state folder (runtime/savestate.c) */
-    else if (x && *x) snprintf(sd, sizeof sd, "%s/albw-port/states", x);
-    else snprintf(sd, sizeof sd, "%s/.local/share/albw-port/states", h ? h : ".");
-    for (int i = 0; i < 10; i++) {
-        snprintf(slots[i], sizeof slots[i], "%s/slot%d.state", sd, i + 1);
-        paths[n++] = slots[i];
+    for (int i = 0; i < SS_SLOTS_UI; i++) {   /* slotN.state.tmp and slotN.state.png.tmp */
+        char *st = files[2 * i], *png = files[2 * i + 1];
+        if (qol_ss_paths(i, st, sizeof files[0], png, sizeof files[0]) != 0) continue;
+        paths[n++] = st;
+        paths[n++] = png;
     }
     int removed = qol_remove_stale_tmp(paths, n);
 #ifdef ALBW_WINDOWS
@@ -700,7 +1321,7 @@ static __attribute__((noinline)) void qol_clean_tmp(void) {
     unsigned me = (unsigned)getpid();
     for (int i = 0; i < n; i++) {
         if (!paths[i] || !paths[i][0]) continue;
-        char dir[1024];
+        char dir[4300];
         snprintf(dir, sizeof dir, "%s", paths[i]);
         for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
         char *sl = strrchr(dir, '/');
@@ -730,6 +1351,7 @@ static __attribute__((noinline)) void plat_qol_init(void) {
 }
 
 static __attribute__((noinline)) void plat_qol_menu_opened(void) {
+    g_slot_preview_shown = 0;   /* set again by the first menu_draw */
     if (g_search_on) menu_search_open(0);
     input_toggle_reset();   /* a latched button does not stay down under the menu */
 }
@@ -754,10 +1376,13 @@ static __attribute__((noinline)) void plat_qol_frame(void) {
     plat_qol_bg_sync();
     if (g_search_on && !g_menu_open) menu_search_open(0);
     if (g_layout_cfg.bg_pause && !g_qol.focused && !g_qol.rp_on && !g_quit_req) {
-        const char *route = getenv("ALBW_ROUTE");   /* scripted runs are not held up */
-        if (!(route && *route)) qol_bg_pause_wait();
+        const char *route = getenv("ALBW_ROUTE"), *qs = getenv("ALBW_QOL_SCRIPT");   /* scripted runs are not held up */
+        if (!(route && *route) && !(qs && *qs)) qol_bg_pause_wait();
     }
     qol_led_frame();
+    g_ssp.after_load = 0;   /* the next frame end follows a present of the loaded game */
+    if (g_ssp.hf && !g_menu_open) qol_ssp_invalidate();   /* a digest left half done: start over next time */
+    plat_qol_script(0, 0, 0);
 }
 
 static __attribute__((noinline)) void plat_qol_shutdown(void) {
@@ -772,4 +1397,9 @@ static __attribute__((noinline)) void plat_qol_shutdown(void) {
     free(g_qol.rp_text);
     g_qol.rp_text = NULL;
     g_qol.rp_on = 0;
+    if (g_ssp.hf) fclose(g_ssp.hf);   /* the textures go in ui_gl_reset, with the context current */
+    g_ssp.hf = NULL;
+    free(g_qs.text);
+    g_qs.text = NULL;
+    g_qs.done = 1;
 }
