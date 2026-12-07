@@ -152,8 +152,29 @@ typedef struct {
     float slider_t;  /* normalized [0..1] when kind == UI_HIT_ROW_SLIDER */
 } UiHitResult;
 
+#define UI_PREVIEW_TOP        1
+#define UI_PREVIEW_BOT        2
+#define UI_PREVIEW_WIDESCREEN 4
+
+typedef struct {
+    int fb_w, fb_h;
+    UiRect outer;
+    UiRect title;
+    UiRect field;
+    UiRect keys[68];
+    char   key_ch[68];
+    int    nkeys;
+    UiRect space_btn;
+    UiRect del_btn;
+    UiRect cancel_btn;
+    UiRect ok_btn;
+    UiRect hint;
+} UiNeLayout;
+
 /* Font atlas decompression & UTF-8 text measurement */
+int ui_lz4_decode_block(const uint8_t *src, int slen, uint8_t *dst, int dst_len);
 int ui_font_decompress_rgba(uint8_t *dst_rgba, int dst_bytes);
+uint32_t ui_utf8_next_n(const char **p, const char *end);
 uint32_t ui_utf8_next(const char **p);
 const UiGlyph *ui_font_glyph(uint32_t cp);
 float ui_font_kern(uint32_t prev_cp, uint32_t cp);
@@ -173,6 +194,8 @@ void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
 void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           const UiRowSpec *specs, int row_count,
                           float scroll_y, int preview_mask);
+
+void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m);
 
 UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my);
 

@@ -65,6 +65,7 @@ static int g_gl_program_binary;
 
 static void (GLPCS *p_glDetachShader)(GLuint, GLuint);
 static void (GLPCS *p_glDeleteProgram)(GLuint);
+static void (GLPCS *p_glBlendEquationSeparate)(GLenum, GLenum);
 static void (GLPCS *p_glProgramParameteri)(GLuint, GLenum, GLint);
 static void (GLPCS *p_glGetProgramBinary)(GLuint, GLsizei, GLsizei *, GLenum *, void *);
 static void (GLPCS *p_glProgramBinary)(GLuint, GLenum, const void *, GLsizei);
@@ -78,6 +79,7 @@ int gl_load(void *(*get_proc)(const char *)) {
     g_gl_program_binary = 0;
     p_glDetachShader = NULL;
     p_glDeleteProgram = NULL;
+    p_glBlendEquationSeparate = NULL;
     p_glProgramParameteri = NULL;
     p_glGetProgramBinary = NULL;
     p_glProgramBinary = NULL;
@@ -111,6 +113,7 @@ static void gl_ext_init(void) {
     g_gl_ext_inited = 1;
     p_glDetachShader = (void (GLPCS *)(GLuint, GLuint))gl_resolve_opt("glDetachShader");
     p_glDeleteProgram = (void (GLPCS *)(GLuint))gl_resolve_opt("glDeleteProgram");
+    p_glBlendEquationSeparate = (void (GLPCS *)(GLenum, GLenum))gl_resolve_opt("glBlendEquationSeparate");
     p_glProgramParameteri = (void (GLPCS *)(GLuint, GLenum, GLint))gl_resolve_opt("glProgramParameteri");
     p_glGetProgramBinary = (void (GLPCS *)(GLuint, GLsizei, GLsizei *, GLenum *, void *))gl_resolve_opt("glGetProgramBinary");
     p_glProgramBinary = (void (GLPCS *)(GLuint, GLenum, const void *, GLsizei))gl_resolve_opt("glProgramBinary");
@@ -397,6 +400,7 @@ __attribute__((weak)) void albw_ss_request(int op, int slot);
 __attribute__((weak)) void albw_ss_frame_point(void);
 __attribute__((weak)) int albw_ss_slot_info(int slot, char *buf, size_t n);
 __attribute__((weak)) const char *albw_ss_note(void);
+__attribute__((weak)) uint32_t albw_ss_note_seq(void) { return 0; }
 #define SS_SLOTS_UI 10
 static int g_ss_slot;
 static char g_title_fps[160];
@@ -1898,6 +1902,7 @@ static void plat_single_screen_set(int on) {
  * draws the top screen LAYOUT_WIDE_TOP_W wide and the game widens its projections to match
  * (render.c albw_ws_factor): more of the world at the sides, nothing stretched. */
 static int g_ws_pending;   /* 1 off, 2 on: applied between frames (plat_frame_end_hook) */
+static int plat_widescreen_effective(void) { return g_ws_pending ? (g_ws_pending == 2) : g_layout_cfg.widescreen; }
 static void plat_widescreen_apply(int on);
 static void plat_widescreen_set(int on) {
     g_ws_pending = on ? 2 : 1;
@@ -2054,26 +2059,30 @@ static void plat_layout_cursor(int which) {
 }
 
 /* F12: save both screens (the last finished frame) to ~/.local/share/albw-port/screenshots/
- * shot_<time>_top.ppm / _bottom.ppm. Kept out of plat_end_frame (save states record its code). */
-static void __attribute__((noinline)) plat_screenshot_now(void) {
+ * shot_<time>_top.ppm / _bottom.ppm. Kept out of plat_end_frame (save states record its code).
+ * Returns bitmask of saved screens: bit 0 = top, bit 1 = bottom. */
+static int __attribute__((noinline)) plat_screenshot_now(void) {
     const char *home = getenv("HOME"), *xdg = getenv("XDG_DATA_HOME");
     char dir[600];
     if (xdg && *xdg) snprintf(dir, sizeof dir, "%s/albw-port/screenshots", xdg);
     else snprintf(dir, sizeof dir, "%s/.local/share/albw-port/screenshots", home ? home : ".");
     char cmd[700];
     snprintf(cmd, sizeof cmd, "mkdir -p '%s'", dir);
-    if (system(cmd) != 0) return;
+    if (system(cmd) != 0) return 0;
     time_t now = time(NULL);
     struct tm tmv;
     localtime_r(&now, &tmv);
     char stamp[32];
     strftime(stamp, sizeof stamp, "%Y%m%d_%H%M%S", &tmv);
+    int saved = 0;
     for (int i = 0; i < 2; i++) {
         Target *t = &screens[i];
+        if (t->w <= 0 || t->h <= 0 || !t->fbo) continue;
         unsigned char *px = malloc((size_t)t->w * t->h * 4);
-        if (!px) return;
+        if (!px) continue;
         glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
         glReadPixels(0, 0, t->w, t->h, 0x1908 /*GL_RGBA*/, 0x1401 /*GL_UNSIGNED_BYTE*/, px);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
         char path[760];
         snprintf(path, sizeof path, "%s/shot_%s_%s.ppm", dir, stamp, i ? "bottom" : "top");
         FILE *f = fopen(path, "wb");
@@ -2081,11 +2090,16 @@ static void __attribute__((noinline)) plat_screenshot_now(void) {
             fprintf(f, "P6\n%d %d\n255\n", t->w, t->h);
             for (int y = t->h - 1; y >= 0; y--)
                 for (int x = 0; x < t->w; x++) fwrite(px + ((size_t)y * t->w + x) * 4, 1, 3, f);
-            fclose(f);
-            fprintf(stderr, "screenshot: %s\n", path);
+            int ok = !ferror(f);
+            if (fclose(f) != 0) ok = 0;
+            if (ok) {
+                saved |= (1 << i);
+                fprintf(stderr, "screenshot: %s\n", path);
+            }
         }
         free(px);
     }
+    return saved;
 }
 
 /* Layout keys and mouse editing. Returns 1 if the event was consumed (not passed to the game). */
@@ -2107,14 +2121,16 @@ static int plat_layout_event(const SDL_Event *e) {
         }
         if (g_zoom_preview_active) {
             if (e->key.key == SDLK_LEFT || e->key.key == SDLK_RIGHT) {
+                input_suppress_scancode_until_release((int)e->key.scancode);
                 plat_zoom_key(e->key.key == SDLK_RIGHT ? 10 : -10);
                 return 1;
             }
-            if (!e->key.repeat && (e->key.key == SDLK_ESCAPE || e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER)) {
-                if (e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER)
-                    input_suppress_scancode_until_release((int)e->key.scancode);
-                g_zoom_preview_active = 0;
-                g_menu_open = 1;
+            if (e->key.key == SDLK_ESCAPE || e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER) {
+                input_suppress_scancode_until_release((int)e->key.scancode);
+                if (!e->key.repeat) {
+                    g_zoom_preview_active = 0;
+                    g_menu_open = 1;
+                }
                 return 1;
             }
         }
@@ -2142,15 +2158,19 @@ static int plat_layout_event(const SDL_Event *e) {
         }
         if (e->key.key == SDLK_F12) {   /* screenshot of both screens */
             if (!e->key.repeat) {
-                plat_screenshot_now();
-                ui_osd_toast("Screenshot", "Saved top & bottom", 1, 1800);
+                int res = plat_screenshot_now();
+                if (res == 3) ui_osd_toast("Screenshot", "Saved top & bottom", 1, 1800);
+                else if (res == 1) ui_osd_toast("Screenshot", "Saved top only", 0, 1800);
+                else if (res == 2) ui_osd_toast("Screenshot", "Saved bottom only", 0, 1800);
+                else ui_osd_toast("Screenshot", "Save failed", 2, 1800);
             }
             return 1;
         }
         if (e->key.key == SDLK_F10) {   /* widescreen on / off */
             if (!e->key.repeat) {
-                plat_widescreen_set(!g_layout_cfg.widescreen);
-                ui_osd_toast("Widescreen", g_layout_cfg.widescreen ? "16:9 On" : "4:3 Off", g_layout_cfg.widescreen ? 1 : 0, 1600);
+                int on = !plat_widescreen_effective();
+                plat_widescreen_set(on);
+                ui_osd_toast("Widescreen", on ? "16:9 On" : "4:3 Off", on ? 1 : 0, 1600);
             }
             return 1;
         }
@@ -2176,11 +2196,10 @@ static int plat_layout_event(const SDL_Event *e) {
         }
         if (e->key.key == SDLK_F2) {
             if (!e->key.repeat) {
-                static const char *const pnames[] = { "Stacked", "Side by side", "Large top", "PiP", "Custom" };
                 int n = LAYOUT_PRESET_COUNT, step = (mod & SDL_KMOD_SHIFT) ? n - 1 : 1;
                 g_layout_cfg.preset = (g_layout_cfg.preset + step) % n;
                 plat_layout_changed();
-                ui_osd_toast("Layout", pnames[(unsigned)g_layout_cfg.preset < LAYOUT_PRESET_COUNT ? g_layout_cfg.preset : 0], 0, 1500);
+                ui_osd_toast("Layout", layout_preset_name(g_layout_cfg.preset), 0, 1500);
             }
             return 1;
         }
@@ -2237,6 +2256,22 @@ static int plat_layout_event(const SDL_Event *e) {
             return 1;
         }
         break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        if (g_zoom_preview_active) {
+            int btn = (int)e->gbutton.button;
+            if (btn == SDL_GAMEPAD_BUTTON_DPAD_LEFT || btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
+                input_suppress_pad_button_until_release(btn);
+                plat_zoom_key(btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? 10 : -10);
+                return 1;
+            }
+            if (btn == SDL_GAMEPAD_BUTTON_EAST || btn == SDL_GAMEPAD_BUTTON_START) {
+                input_suppress_pad_button_until_release(btn);
+                g_zoom_preview_active = 0;
+                g_menu_open = 1;
+                return 1;
+            }
+        }
+        return 0;
     default:
         break;
     }

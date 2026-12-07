@@ -814,7 +814,20 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "ui_workspace_compute", "ui_workspace_ensure_visible",
                                                     "ui_workspace_hit", "warp_init",
                                                     "input_suppress_scancode_until_release",
+                                                    "input_suppress_pad_button_until_release",
                                                     "input_key_is_bound",
+                                                    "input_update", "plat_zoom_key", "plat_screenshot_now",
+                                                    "albw_ss_note_seq", "menu_disarm_confirm",
+                                                    "ui_lz4_decode_block", "ui_utf8_next_n",
+                                                    "ui_ne_layout_compute", "ne_hit_tap",
+                                                    "bind_parse_alts", "ui_strcasestr",
+                                                    "set_armed", "menu_touch_click_norm",
+                                                    "menu_touch_hit_norm", "menu_touch_scroll_px",
+                                                    "menu_touch_slider_norm", "vpad_menu_reset",
+                                                    /* Legacy v0.3.0 / fca88606 non-blocking helpers removed in PR #71 */
+                                                    "menu_do", "menu_flush", "menu_geom", "menu_hit",
+                                                    "menu_quad", "menu_size", "menu_zoom_point",
+                                                    "menu_zoom_set", "slider_set",
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;

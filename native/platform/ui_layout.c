@@ -24,6 +24,62 @@ static int ui_in_rect(UiRect r, float x, float y) {
            y >= r.y && y < r.y + r.h;
 }
 
+UI_NOINLINE int ui_lz4_decode_block(const uint8_t *src, int slen, uint8_t *dst, int dst_len) {
+    if (!src || !dst || slen < 0 || dst_len < 0) return 0;
+    if (dst_len == 0) return slen == 0;
+    if (slen == 0) return 0;
+
+    int sp = 0;
+    int dp = 0;
+
+    while (sp < slen) {
+        unsigned tok = src[sp++];
+        int lit_len = (int)(tok >> 4);
+        if (lit_len == 15) {
+            while (1) {
+                if (sp >= slen) return 0;
+                unsigned b = src[sp++];
+                if ((int)b > dst_len - dp - lit_len) return 0;
+                lit_len += (int)b;
+                if (b != 255u) break;
+            }
+        }
+        if (lit_len > slen - sp || lit_len > dst_len - dp) return 0;
+        if (lit_len > 0) {
+            memcpy(dst + dp, src + sp, (size_t)lit_len);
+            sp += lit_len;
+            dp += lit_len;
+        }
+        if (sp == slen)
+            return (dp == dst_len && (tok & 0x0Fu) == 0u) ? 1 : 0;
+        if (dp == dst_len) return 0;
+
+        if (slen - sp < 2) return 0;
+        int off = (int)src[sp] | ((int)src[sp + 1] << 8);
+        sp += 2;
+        if (off <= 0 || off > dp) return 0;
+
+        int ml = (int)(tok & 0x0Fu) + 4;
+        if ((tok & 0x0Fu) == 15u) {
+            while (1) {
+                if (sp >= slen) return 0;
+                unsigned b = src[sp++];
+                if ((int)b > dst_len - dp - ml) return 0;
+                ml += (int)b;
+                if (b != 255u) break;
+            }
+        }
+        if (ml > dst_len - dp) return 0;
+        for (int k = 0; k < ml; k++) {
+            dst[dp] = dst[dp - off];
+            dp++;
+        }
+        if (dp == dst_len && sp < slen) return 0;
+    }
+
+    return 0;
+}
+
 UI_NOINLINE int ui_font_decompress_rgba(uint8_t *dst_rgba, int dst_bytes) {
     const int expected = MENU_FONT_RAW_BYTES;
     if (!dst_rgba || dst_bytes < expected) return 0;
@@ -31,61 +87,7 @@ UI_NOINLINE int ui_font_decompress_rgba(uint8_t *dst_rgba, int dst_bytes) {
     uint8_t *planar = (uint8_t *)malloc((size_t)expected);
     if (!planar) return 0;
 
-    const unsigned char *src = ui_font_atlas_lz4;
-    int sp = 0;
-    int dp = 0;
-    const int slen = MENU_FONT_LZ4_BYTES;
-
-    while (sp < slen) {
-        unsigned tok = src[sp++];
-        int lit_len = (int)(tok >> 4);
-        if (lit_len == 15) {
-            while (sp < slen) {
-                unsigned b = src[sp++];
-                lit_len += (int)b;
-                if (b != 255u) break;
-            }
-        }
-        if (sp + lit_len > slen || dp + lit_len > expected) {
-            free(planar);
-            return 0;
-        }
-        if (lit_len > 0) {
-            memcpy(planar + dp, src + sp, (size_t)lit_len);
-            sp += lit_len;
-            dp += lit_len;
-        }
-        if (dp >= expected) break;
-
-        if (sp + 2 > slen) {
-            free(planar);
-            return 0;
-        }
-        int off = (int)src[sp] | ((int)src[sp + 1] << 8);
-        sp += 2;
-        if (off <= 0 || off > dp) {
-            free(planar);
-            return 0;
-        }
-        int ml = (int)(tok & 0x0Fu) + 4;
-        if ((tok & 0x0Fu) == 15u) {
-            while (sp < slen) {
-                unsigned b = src[sp++];
-                ml += (int)b;
-                if (b != 255u) break;
-            }
-        }
-        if (dp + ml > expected) {
-            free(planar);
-            return 0;
-        }
-        for (int k = 0; k < ml; k++) {
-            planar[dp] = planar[dp - off];
-            dp++;
-        }
-    }
-
-    if (dp != expected) {
+    if (!ui_lz4_decode_block(ui_font_atlas_lz4, MENU_FONT_LZ4_BYTES, planar, expected)) {
         free(planar);
         return 0;
     }
@@ -105,37 +107,42 @@ UI_NOINLINE int ui_font_decompress_rgba(uint8_t *dst_rgba, int dst_bytes) {
     return 1;
 }
 
-uint32_t ui_utf8_next(const char **p) {
-    const unsigned char *s = (const unsigned char *)*p;
-    if (!s || !*s) return 0u;
+UI_NOINLINE uint32_t ui_utf8_next_n(const char **p, const char *end) {
+    const unsigned char *s = p ? (const unsigned char *)*p : NULL;
+    if (!s || (end && (const char *)s >= end) || !*s) return 0u;
+    size_t rem = end ? (size_t)(end - (const char *)s) : 4u;
     unsigned char b0 = s[0];
     if (b0 < 0x80u) {
         *p = (const char *)(s + 1);
         return (uint32_t)b0;
     }
-    if ((b0 & 0xE0u) == 0xC0u && (s[1] & 0xC0u) == 0x80u) {
+    if ((b0 & 0xE0u) == 0xC0u && rem >= 2u && (s[1] & 0xC0u) == 0x80u) {
         uint32_t cp = ((uint32_t)(b0 & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
         *p = (const char *)(s + 2);
         return cp >= 0x80u ? cp : 0x3Fu;
     }
-    if ((b0 & 0xF0u) == 0xE0u && (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
+    if ((b0 & 0xF0u) == 0xE0u && rem >= 3u && (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
         uint32_t cp = ((uint32_t)(b0 & 0x0Fu) << 12) |
                       ((uint32_t)(s[1] & 0x3Fu) << 6) |
                       (uint32_t)(s[2] & 0x3Fu);
         *p = (const char *)(s + 3);
-        return cp >= 0x800u ? cp : 0x3Fu;
+        return (cp >= 0x800u && !(cp >= 0xD800u && cp <= 0xDFFFu)) ? cp : 0x3Fu;
     }
-    if ((b0 & 0xF8u) == 0xF0u && (s[1] & 0xC0u) == 0x80u &&
+    if ((b0 & 0xF8u) == 0xF0u && rem >= 4u && (s[1] & 0xC0u) == 0x80u &&
         (s[2] & 0xC0u) == 0x80u && (s[3] & 0xC0u) == 0x80u) {
         uint32_t cp = ((uint32_t)(b0 & 0x07u) << 18) |
                       ((uint32_t)(s[1] & 0x3Fu) << 12) |
                       ((uint32_t)(s[2] & 0x3Fu) << 6) |
                       (uint32_t)(s[3] & 0x3Fu);
         *p = (const char *)(s + 4);
-        return cp >= 0x10000u ? cp : 0x3Fu;
+        return (cp >= 0x10000u && cp <= 0x10FFFFu) ? cp : 0x3Fu;
     }
     *p = (const char *)(s + 1);
     return 0x3Fu;
+}
+
+uint32_t ui_utf8_next(const char **p) {
+    return ui_utf8_next_n(p, NULL);
 }
 
 const UiGlyph *ui_font_glyph(uint32_t cp) {
@@ -183,9 +190,7 @@ float ui_text_width_n(const char *s, int max_bytes, float px) {
     float x = 0.0f;
     uint32_t prev = 0u;
     while ((!end || p < end) && *p) {
-        const char *before = p;
-        uint32_t cp = ui_utf8_next(&p);
-        if (end && p > end) { p = before; break; }
+        uint32_t cp = ui_utf8_next_n(&p, end);
         if (cp == '\n' || cp == '\r') break;
         x += ui_font_kern(prev, cp) * px;
         x += ui_font_glyph(cp)->adv * px;
@@ -325,13 +330,14 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     wl->bot_shown = (preview_mask & 2) ? 1 : 0;
 
     float dp = m->scale;
-    float edge = (m->bp == UI_BP_COMPACT ? 8.0f : 16.0f) * dp;
+    int short_vp = (m->dp_h < 320.0f) ? 1 : 0;
+    float edge = (short_vp ? 4.0f : (m->bp == UI_BP_COMPACT ? 8.0f : 16.0f)) * dp;
     float ux0 = m->safe_l + edge;
     float uy0 = m->safe_t + edge;
     float ux1 = (float)m->fb_w - m->safe_r - edge;
     float uy1 = (float)m->fb_h - m->safe_b - edge;
-    float avail_w = ui_maxf(ux1 - ux0, 200.0f);
-    float avail_h = ui_maxf(uy1 - uy0, 220.0f);
+    float avail_w = ui_maxf(ux1 - ux0, 160.0f);
+    float avail_h = ui_maxf(uy1 - uy0, 100.0f);
 
     float max_w = m->bp == UI_BP_DESKTOP ? 1080.0f * dp : (m->bp == UI_BP_HANDHELD ? 940.0f * dp : 560.0f * dp);
     float max_h = m->bp == UI_BP_DESKTOP ? 670.0f * dp : (m->bp == UI_BP_HANDHELD ? 620.0f * dp : avail_h);
@@ -339,13 +345,13 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     float oh = ui_minf(avail_h, max_h);
     wl->outer = (UiRect){ ux0 + (avail_w - ow) * 0.5f, uy0 + (avail_h - oh) * 0.5f, ow, oh };
 
-    float opad = (m->bp == UI_BP_COMPACT ? 10.0f : 16.0f) * dp;
-    float header_h = (m->bp == UI_BP_COMPACT ? 42.0f : 44.0f) * dp;
-    float footer_h = (m->bp == UI_BP_COMPACT ? 34.0f : 36.0f) * dp;
-    float gap = (m->bp == UI_BP_COMPACT ? 8.0f : 12.0f) * dp;
+    float opad = (short_vp ? 6.0f : (m->bp == UI_BP_COMPACT ? 10.0f : 16.0f)) * dp;
+    float header_h = (short_vp ? 26.0f : (m->bp == UI_BP_COMPACT ? 42.0f : 44.0f)) * dp;
+    float footer_h = (short_vp ? 22.0f : (m->bp == UI_BP_COMPACT ? 34.0f : 36.0f)) * dp;
+    float gap = (short_vp ? 4.0f : (m->bp == UI_BP_COMPACT ? 8.0f : 12.0f)) * dp;
 
     wl->header = (UiRect){ wl->outer.x + opad, wl->outer.y + opad * 0.75f, ow - opad * 2.0f, header_h };
-    float close_sz = (m->has_touch || m->bp == UI_BP_COMPACT ? 36.0f : 30.0f) * dp;
+    float close_sz = (short_vp ? 22.0f : ((m->has_touch || m->bp == UI_BP_COMPACT) ? 36.0f : 30.0f)) * dp;
     wl->close_btn = (UiRect){
         wl->header.x + wl->header.w - close_sz,
         wl->header.y + (header_h - close_sz) * 0.5f,
@@ -359,7 +365,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     };
 
     float mid_y = wl->header.y + wl->header.h + gap * 0.75f;
-    float mid_h = ui_maxf(wl->footer.y - gap * 0.75f - mid_y, 80.0f);
+    float mid_h = ui_maxf(wl->footer.y - gap * 0.75f - mid_y, 20.0f);
     UiRect mid = { wl->outer.x + opad, mid_y, ow - opad * 2.0f, mid_h };
 
     if (m->bp == UI_BP_DESKTOP) {
@@ -388,7 +394,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
             mid.h
         };
     } else if (m->bp == UI_BP_HANDHELD) {
-        float bar_h = 36.0f * dp;
+        float bar_h = (short_vp ? 24.0f : 36.0f) * dp;
         wl->tabs_bar = (UiRect){ mid.x, mid.y, mid.w, bar_h };
         float tgap = 6.0f * dp;
         float tw = (mid.w - tgap * (float)(UI_SEC_COUNT - 1)) / (float)UI_SEC_COUNT;
@@ -401,8 +407,8 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
             };
         }
         float sub_y = wl->tabs_bar.y + bar_h + gap * 0.75f;
-        float sub_h = ui_maxf(mid.y + mid.h - sub_y, 60.0f);
-        if (mid.w >= 620.0f * dp) {
+        float sub_h = ui_maxf(mid.y + mid.h - sub_y, 20.0f);
+        if (mid.w >= 620.0f * dp && !short_vp) {
             float insp_w = ui_clampf(mid.w * 0.34f, 210.0f * dp, 280.0f * dp);
             wl->inspector = (UiRect){ mid.x + mid.w - insp_w, sub_y, insp_w, sub_h };
             wl->body = (UiRect){ mid.x, sub_y, mid.w - insp_w - gap, sub_h };
@@ -411,8 +417,8 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         }
     } else {
         /* UI_BP_COMPACT */
-        int two_rows = (mid.w < 420.0f * dp) ? 1 : 0;
-        float bar_h = (two_rows ? 74.0f : 38.0f) * dp;
+        int two_rows = (!short_vp && mid.w < 420.0f * dp) ? 1 : 0;
+        float bar_h = (short_vp ? 24.0f : (two_rows ? 74.0f : 38.0f)) * dp;
         wl->tabs_bar = (UiRect){ mid.x, mid.y, mid.w, bar_h };
         float tgap = 5.0f * dp;
         if (two_rows) {
@@ -437,7 +443,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
             }
         }
         float sub_y = wl->tabs_bar.y + bar_h + gap * 0.75f;
-        float sub_h = ui_maxf(mid.y + mid.h - sub_y, 60.0f);
+        float sub_h = ui_maxf(mid.y + mid.h - sub_y, 20.0f);
         if (sub_h >= 240.0f * dp) {
             float d_h = 72.0f * dp;
             wl->detail_card = (UiRect){ mid.x, sub_y + sub_h - d_h, mid.w, d_h };
@@ -479,16 +485,20 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         };
 
         float bezel = 4.0f * dp;
+        float top_w_nat = (preview_mask & UI_PREVIEW_WIDESCREEN) ? 427.0f : 400.0f;
+        float top_ar = top_w_nat / 240.0f;
+        float bot_ar = 320.0f / 240.0f;
+        float bot_rel = 320.0f / top_w_nat;
         if (wl->top_shown && wl->bot_shown) {
             float sgap = 6.0f * dp;
-            /* Fit Top (400:240) stacked above Bottom (320:240) preserving relative width 0.80 */
+            /* Fit Top (400/427:240) stacked above Bottom (320:240) preserving relative width */
             float top_w_by_w = scr_area.w - bezel * 2.0f;
-            float unit_h_per_top_w = (240.0f / 400.0f) + (0.80f * 240.0f / 320.0f); /* 0.6 + 0.6 = 1.2 */
+            float unit_h_per_top_w = (240.0f / top_w_nat) + (bot_rel * 240.0f / 320.0f);
             float top_w_by_h = (scr_area.h - bezel * 4.0f - sgap) / unit_h_per_top_w;
             float top_w = ui_maxf(ui_minf(top_w_by_w, top_w_by_h), 12.0f);
-            float top_h = top_w * (240.0f / 400.0f);
-            float bot_w = top_w * 0.80f;
-            float bot_h = bot_w * (240.0f / 320.0f);
+            float top_h = top_w / top_ar;
+            float bot_w = top_w * bot_rel;
+            float bot_h = bot_w / bot_ar;
             float tot_h = top_h + bot_h + bezel * 4.0f + sgap;
             float y0 = scr_area.y + (scr_area.h - tot_h) * 0.5f;
             wl->preview_top_frame = (UiRect){
@@ -503,23 +513,37 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                 bot_w + bezel * 2.0f,
                 bot_h + bezel * 2.0f
             };
-        } else if (wl->top_shown) {
-            wl->preview_top_frame = ui_fit_aspect(scr_area, 400.0f / 240.0f);
-        } else if (wl->bot_shown) {
-            wl->preview_bot_frame = ui_fit_aspect(scr_area, 320.0f / 240.0f);
+        } else if (wl->top_shown || wl->bot_shown) {
+            UiRect inner_area = {
+                scr_area.x + bezel,
+                scr_area.y + bezel,
+                ui_maxf(scr_area.w - bezel * 2.0f, 4.0f),
+                ui_maxf(scr_area.h - bezel * 2.0f, 4.0f)
+            };
+            UiRect fitted = ui_fit_aspect(inner_area, wl->top_shown ? top_ar : bot_ar);
+            UiRect frame = {
+                fitted.x - bezel,
+                fitted.y - bezel,
+                fitted.w + bezel * 2.0f,
+                fitted.h + bezel * 2.0f
+            };
+            if (wl->top_shown) wl->preview_top_frame = frame;
+            else wl->preview_bot_frame = frame;
         }
     }
 
     /* Scrollable rows inside wl->body */
-    int compact_rows = (m->bp == UI_BP_COMPACT) ? 1 : 0;
-    float bpad = 8.0f * dp;
-    wl->row_h = (compact_rows ? 66.0f : (m->has_touch ? 46.0f : 38.0f)) * dp;
+    int compact_rows = (m->bp == UI_BP_COMPACT && !short_vp) ? 1 : 0;
+    float bpad = (short_vp ? 4.0f : 8.0f) * dp;
+    float clip_h = ui_maxf(wl->body.h - 4.0f * dp, 20.0f);
+    wl->row_h = short_vp
+        ? ui_minf(46.0f * dp, ui_maxf(22.0f * dp, clip_h - bpad * 2.0f))
+        : (compact_rows ? 66.0f : (m->has_touch ? 46.0f : 38.0f)) * dp;
     wl->row_gap = 4.0f * dp;
     wl->total_content_h = wl->row_count > 0
         ? (float)wl->row_count * wl->row_h + (float)(wl->row_count - 1) * wl->row_gap + bpad * 2.0f
         : bpad * 2.0f;
 
-    float clip_h = ui_maxf(wl->body.h - 4.0f * dp, 20.0f);
     wl->max_scroll_y = ui_maxf(0.0f, wl->total_content_h - clip_h);
     wl->scroll_y = ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
 
@@ -552,6 +576,11 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     float step_sz = (m->bp == UI_BP_COMPACT || m->has_touch ? 30.0f : 26.0f) * dp;
     float btn_h = (m->bp == UI_BP_COMPACT ? 28.0f : (m->has_touch ? 32.0f : 26.0f)) * dp;
     float reset_w = (m->bp == UI_BP_COMPACT || m->has_touch ? 28.0f : 24.0f) * dp;
+    if (short_vp) {
+        btn_h = ui_minf(btn_h, ui_maxf(16.0f * dp, wl->row_h - 4.0f * dp));
+        step_sz = ui_minf(step_sz, btn_h);
+        reset_w = ui_minf(reset_w, btn_h);
+    }
 
     for (int i = 0; i < wl->row_count; i++) {
         UiRowLayout *rl = &wl->rows[i];
@@ -712,7 +741,7 @@ UI_NOINLINE UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, 
 UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int row_idx, float scroll_y) {
     if (row_idx < 0 || row_idx >= wl->row_count || wl->max_scroll_y <= 0.0f)
         return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
-    float bpad = 8.0f * wl->m.scale;
+    float bpad = (wl->m.dp_h < 320.0f ? 4.0f : 8.0f) * wl->m.scale;
     float row_top = bpad + (float)row_idx * (wl->row_h + wl->row_gap);
     float row_bot = row_top + wl->row_h + bpad;
     if (row_top - bpad < scroll_y)
@@ -720,4 +749,86 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
     else if (row_bot > scroll_y + wl->body_clip.h)
         scroll_y = row_bot - wl->body_clip.h;
     return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
+}
+
+UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
+    static const char *const NE_ROWS[5] = {
+        "ABCDEFGHIJKLM",
+        "NOPQRSTUVWXYZ",
+        "abcdefghijklm",
+        "nopqrstuvwxyz",
+        "0123456789.-'!?"
+    };
+    memset(out, 0, sizeof(*out));
+    out->fb_w = m->fb_w;
+    out->fb_h = m->fb_h;
+
+    float dp = m->scale;
+    float avail_w = ui_maxf((float)m->fb_w - m->safe_l - m->safe_r, 80.0f);
+    float avail_h = ui_maxf((float)m->fb_h - m->safe_t - m->safe_b, 80.0f);
+
+    float margin_x = ui_minf(24.0f * dp, avail_w * 0.08f);
+    float pw = ui_minf(540.0f * dp, avail_w - margin_x);
+    if (pw < 120.0f && avail_w >= 120.0f) pw = avail_w;
+
+    int short_h = (avail_h < 340.0f * dp) ? 1 : 0;
+    int show_hint = (avail_h >= 250.0f * dp) ? 1 : 0;
+    float pad = (pw < 420.0f * dp ? 10.0f : 16.0f) * dp;
+    if (pad * 2.0f > pw * 0.2f) pad = pw * 0.06f;
+
+    float top_pad   = (short_h ? 6.0f  : 12.0f) * dp;
+    float title_h   = (short_h ? 18.0f : 24.0f) * dp;
+    float gap1      = (short_h ? 4.0f  : 6.0f)  * dp;
+    float field_h   = (short_h ? 24.0f : 36.0f) * dp;
+    float gap2      = (short_h ? 5.0f  : 10.0f) * dp;
+    float kgap      = (pw < 420.0f * dp || short_h) ? 2.5f * dp : 4.0f * dp;
+    float act_gap   = (short_h ? 2.0f  : 4.0f)  * dp;
+    float hint_gap  = show_hint ? (short_h ? 4.0f : 8.0f) * dp : 0.0f;
+    float hint_h    = show_hint ? (short_h ? 16.0f : 18.0f) * dp : 0.0f;
+    float bot_pad   = (short_h ? 6.0f  : 8.0f)  * dp;
+
+    float fixed_v = top_pad + title_h + gap1 + field_h + gap2 +
+                    4.0f * kgap + act_gap + hint_gap + hint_h + bot_pad;
+    float max_ph = ui_maxf(avail_h - (short_h ? 4.0f : 16.0f) * dp, avail_h * 0.96f);
+    float kh = ui_clampf((max_ph - fixed_v) / 6.0f, 12.0f, 36.0f * dp);
+    if (fixed_v + 6.0f * kh > avail_h && avail_h > fixed_v + 24.0f)
+        kh = (avail_h - fixed_v) / 6.0f;
+    float ph = fixed_v + 6.0f * kh;
+
+    float px = m->safe_l + (avail_w - pw) * 0.5f;
+    float py = m->safe_t + ui_maxf(0.0f, (avail_h - ph) * 0.42f);
+    if (py + ph > m->safe_t + avail_h)
+        py = ui_maxf(m->safe_t, m->safe_t + avail_h - ph);
+
+    out->outer = (UiRect){ px, py, pw, ph };
+    out->title = (UiRect){ px + pad, py + top_pad, pw - pad * 2.0f, title_h };
+    out->field = (UiRect){ px + pad, out->title.y + title_h + gap1, pw - pad * 2.0f, field_h };
+
+    float ky = out->field.y + field_h + gap2;
+    float inner_w = ui_maxf(pw - pad * 2.0f, 20.0f);
+    for (int row = 0; row < 5; row++) {
+        const char *rs = NE_ROWS[row];
+        int len = (int)strlen(rs);
+        float max_kw = (inner_w - (float)(len - 1) * kgap) / (float)len;
+        if (max_kw < 2.0f) max_kw = inner_w / (float)len;
+        float kw = ui_minf(kh, max_kw);
+        float rw_tot = (float)len * kw + (float)(len - 1) * kgap;
+        float kx = px + (pw - rw_tot) * 0.5f;
+        for (int col = 0; col < len && out->nkeys < 68; col++) {
+            int idx = out->nkeys++;
+            out->keys[idx] = (UiRect){ kx + (float)col * (kw + kgap), ky, kw, kh };
+            out->key_ch[idx] = rs[col];
+        }
+        ky += kh + (row < 4 ? kgap : act_gap);
+    }
+
+    float bgap = (pw < 340.0f * dp) ? 4.0f * dp : 8.0f * dp;
+    float bw = (inner_w - 3.0f * bgap) / 4.0f;
+    out->space_btn  = (UiRect){ px + pad, ky, bw, kh };
+    out->del_btn    = (UiRect){ px + pad + (bw + bgap), ky, bw, kh };
+    out->cancel_btn = (UiRect){ px + pad + 2.0f * (bw + bgap), ky, bw, kh };
+    out->ok_btn     = (UiRect){ px + pad + 3.0f * (bw + bgap), ky, bw, kh };
+
+    if (show_hint)
+        out->hint = (UiRect){ px + pad, ky + kh + hint_gap, inner_w, hint_h };
 }

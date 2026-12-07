@@ -638,6 +638,12 @@ void input_handle_event(const union SDL_Event *ev) {
             in_suppressed.key[sc >> 6] &= ~(1ull << (sc & 63));
         break;
     }
+    case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+        int b = (int)e->gbutton.button;
+        if (b >= 0 && b < 64)
+            in_suppressed.btn &= ~(1ull << b);
+        break;
+    }
     default: break;
     }
     pthread_mutex_unlock(&in_mu);
@@ -739,6 +745,20 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
             m &= m - 1;
         }
     }
+    /* Clear any suppressed gamepad button once no longer held on any controller */
+    if (in_suppressed.btn) {
+        uint64_t m = in_suppressed.btn;
+        while (m) {
+            int bit = __builtin_ctzll(m);
+            int held_any = 0;
+            if (bit < SDL_GAMEPAD_BUTTON_COUNT) {
+                for (int i = 0; i < in_npads && !held_any; i++)
+                    if (SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)bit)) held_any = 1;
+            }
+            if (!held_any) in_suppressed.btn &= ~(1ull << bit);
+            m &= m - 1;
+        }
+    }
 
     /* keyboard */
     in_Consumed kc = in_suppressed; /* held MENU/QUIT combos & transient suppressed keys: hidden from game */
@@ -760,7 +780,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     const in_Pad *motion_pad = NULL;
     for (int i = 0; i < in_npads; i++) {
         const in_Pad *p = &in_pads[i];
-        in_Consumed pc = {{0}, 0};
+        in_Consumed pc = {{0}, in_suppressed.btn};
         menu |= in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, &pc);
         quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, NULL, &pc);
         int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, NULL);
@@ -1180,6 +1200,13 @@ void input_suppress_scancode_until_release(int scancode) {
     if (scancode <= 0 || scancode >= SDL_SCANCODE_COUNT) return;
     pthread_mutex_lock(&in_mu);
     in_suppressed.key[scancode >> 6] |= 1ull << (scancode & 63);
+    pthread_mutex_unlock(&in_mu);
+}
+
+void input_suppress_pad_button_until_release(int button) {
+    if (button < 0 || button >= 64 || button >= SDL_GAMEPAD_BUTTON_COUNT) return;
+    pthread_mutex_lock(&in_mu);
+    in_suppressed.btn |= 1ull << button;
     pthread_mutex_unlock(&in_mu);
 }
 

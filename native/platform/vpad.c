@@ -171,11 +171,19 @@ static SDL_FingerID vp_m_fid;
 static int vp_m_active, vp_m_slider_row = -1, vp_m_scrolling;
 static float vp_m_start_x, vp_m_start_y, vp_m_last_y;
 
+static void vpad_menu_reset(void) {
+    vp_m_active = 0;
+    vp_m_slider_row = -1;
+    vp_m_scrolling = 0;
+}
+
 static int vpad_menu_event(const SDL_Event *e) {
-    if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION && e->type != SDL_EVENT_FINGER_UP)
+    if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION &&
+        e->type != SDL_EVENT_FINGER_UP && e->type != SDL_EVENT_FINGER_CANCELED)
         return 0;
     float x = e->tfinger.x, y = e->tfinger.y;
     if (e->type == SDL_EVENT_FINGER_DOWN) {
+        g_ui_touch_seen = 1;
         if (!vp_m_active) {
             vp_m_active = 1;
             vp_m_fid = e->tfinger.fingerID;
@@ -208,12 +216,14 @@ static int vpad_menu_event(const SDL_Event *e) {
         }
         return 1;
     }
+    if (e->type == SDL_EVENT_FINGER_CANCELED) {
+        vpad_menu_reset();
+        return 1;
+    }
     /* SDL_EVENT_FINGER_UP */
     if (vp_m_slider_row < 0 && !vp_m_scrolling)
         menu_touch_click_norm(x, y, 0);
-    vp_m_active = 0;
-    vp_m_slider_row = -1;
-    vp_m_scrolling = 0;
+    vpad_menu_reset();
     return 1;
 }
 
@@ -267,7 +277,7 @@ static void vp_label(float cx, float cy, float px, const char *t, float a) {
 
 static void vpad_draw(void) {
     if (!vp_shown || vp_nbtn == 0 || vp_ww <= 0 || vp_wh <= 0) return;
-    ui_begin(vp_ww, vp_wh);
+    if (!ui_begin(vp_ww, vp_wh)) return;
     uint32_t held = vpad_keys();
     float a = vp_portrait ? 0.30f : 0.22f;
     UiCol pad_base = { 1.0f, 1.0f, 1.0f, a * 0.55f };

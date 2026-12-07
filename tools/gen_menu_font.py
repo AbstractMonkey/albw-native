@@ -320,8 +320,10 @@ def run_fallback_sdf(font_path: str, cps: list[int]):
         dr.text((pad_hr - bbox[0], pad_hr - bbox[1]), ch, font=pil_font, fill=255, anchor="ls")
         alpha = np.array(tmp) >= 128
         sd_hi = dist2d(~alpha) - dist2d(alpha)
-        # Convert signed distance (pixels at 4x resolution) to [0..255]
-        sd_atlas = (0.5 - sd_hi / (PX_RANGE * 4.0)).clip(0.0, 1.0)
+        # Convert signed distance (pixels at 4x resolution) to [0..255]: interior > 0.5, exterior < 0.5
+        sd_atlas = (0.5 + sd_hi / (PX_RANGE * 4.0)).clip(0.0, 1.0)
+        if alpha.any() and (~alpha).any():
+            assert sd_atlas[alpha].mean() > 0.5 > sd_atlas[~alpha].mean()
         sd_img = Image.fromarray((sd_atlas * 255.0 + 0.5).astype(np.uint8))
         aw = max(1, (bw + 3) // 4)
         ah = max(1, (bh + 3) // 4)

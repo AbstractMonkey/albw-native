@@ -45,7 +45,9 @@ typedef struct {
 static UiVtx  g_ui_vtx[UI_MAX_VTX];
 static int    g_ui_nv;
 static GLuint g_ui_prog, g_ui_vao, g_ui_vbo, g_ui_font_tex;
-static GLint  g_ui_res_loc = -1, g_ui_font_loc = -1;
+static GLint  g_ui_res_loc = -1, g_ui_font_loc = -1, g_ui_unit_loc = -1;
+static int    g_ui_gl_ready, g_ui_in_pass;
+static GLint  g_ui_saved_eq_rgb = 0x8006, g_ui_saved_eq_a = 0x8006;
 static int    g_ui_fb_w = 1280, g_ui_fb_h = 720;
 static int    g_ui_touch_seen;
 static UiRect g_ui_scissor[UI_SCISSOR_STACK_MAX];
@@ -79,6 +81,7 @@ static const char *UI_FS =
     "in vec4 v_prm;\n"
     "out vec4 o;\n"
     "uniform sampler2D u_font;\n"
+    "uniform vec2 u_unit_range;\n"
     "float median3(vec3 v){ return max(min(v.r, v.g), min(max(v.r, v.g), v.b)); }\n"
     "void main(){\n"
     "  vec2 uv_fw = max(fwidth(v_uv), vec2(1e-5));\n"
@@ -102,7 +105,7 @@ static const char *UI_FS =
     "  } else if (m < 4.5) {\n"
     "    vec4 s = texture(u_font, v_uv);\n"
     "    float sd = median3(s.rgb);\n"
-    "    vec2 unitRange = vec2(4.0 / 512.0, 4.0 / 256.0);\n"
+    "    vec2 unitRange = u_unit_range;\n"
     "    float pxRange = max(0.5 * dot(unitRange, 1.0 / uv_fw), 1.0);\n"
     "    float bias = clamp(0.05 - pxRange * 0.008, 0.0, 0.035);\n"
     "    float cf = clamp((sd - 0.5 + bias) * pxRange + 0.5, 0.0, 1.0);\n"
@@ -127,11 +130,22 @@ static const char *UI_FS =
     "}\n";
 
 static UI_DRAW_NOINLINE int ui_gl_init(void) {
-    if (g_ui_prog) return 1;
+    if (g_ui_gl_ready) return 1;
+
+    uint8_t *rgba = (uint8_t *)malloc((size_t)MENU_FONT_RAW_BYTES);
+    if (!rgba || !ui_font_decompress_rgba(rgba, MENU_FONT_RAW_BYTES)) {
+        free(rgba);
+        return 0;
+    }
+
     g_ui_prog = gl_program(UI_VS, UI_FS);
-    if (!g_ui_prog) return 0;
+    if (!g_ui_prog) {
+        free(rgba);
+        return 0;
+    }
     g_ui_res_loc = glGetUniformLocation(g_ui_prog, "u_res");
     g_ui_font_loc = glGetUniformLocation(g_ui_prog, "u_font");
+    g_ui_unit_loc = glGetUniformLocation(g_ui_prog, "u_unit_range");
 
     glGenVertexArrays(1, &g_ui_vao);
     glBindVertexArray(g_ui_vao);
@@ -147,22 +161,19 @@ static UI_DRAW_NOINLINE int ui_gl_init(void) {
     glEnableVertexAttribArray(3);
     glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(UiVtx), (void *)(8 * sizeof(float)));
 
-    uint8_t *rgba = (uint8_t *)malloc((size_t)MENU_FONT_RAW_BYTES);
-    if (!rgba) return 0;
-    int ok = ui_font_decompress_rgba(rgba, MENU_FONT_RAW_BYTES);
+    glActiveTexture(GL_TEXTURE0);
     glGenTextures(1, &g_ui_font_tex);
     glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (ok) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MENU_FONT_ATLAS_W, MENU_FONT_ATLAS_H,
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    }
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MENU_FONT_ATLAS_W, MENU_FONT_ATLAS_H,
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     free(rgba);
     glBindVertexArray(blit_vao);
-    return ok;
+    g_ui_gl_ready = 1;
+    return 1;
 }
 
 static UI_DRAW_NOINLINE void ui_gl_reset(void) {
@@ -170,17 +181,24 @@ static UI_DRAW_NOINLINE void ui_gl_reset(void) {
     if (g_ui_vbo) { glDeleteBuffers(1, &g_ui_vbo); g_ui_vbo = 0; }
     g_ui_vao = 0; /* VAO owned by context destroyed in plat_shutdown */
     if (g_ui_prog) { gl_delete_program(g_ui_prog); g_ui_prog = 0; }
-    g_ui_res_loc = g_ui_font_loc = -1;
+    g_ui_res_loc = g_ui_font_loc = g_ui_unit_loc = -1;
+    g_ui_gl_ready = 0;
+    g_ui_in_pass = 0;
     g_ui_nv = 0;
     g_ui_scissor_sp = 0;
     g_zoom_preview_active = 0;
 }
 
 static UI_DRAW_NOINLINE void ui_flush(void) {
-    if (g_ui_nv <= 0 || !g_ui_prog) { g_ui_nv = 0; return; }
+    if (g_ui_nv <= 0 || !g_ui_gl_ready || !g_ui_prog) { g_ui_nv = 0; return; }
     glUseProgram(g_ui_prog);
     glUniform2f(g_ui_res_loc, (float)g_ui_fb_w, (float)g_ui_fb_h);
     glUniform1i(g_ui_font_loc, 0);
+    if (g_ui_unit_loc >= 0) {
+        glUniform2f(g_ui_unit_loc,
+                    (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_W,
+                    (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_H);
+    }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
     glBindVertexArray(g_ui_vao);
@@ -205,25 +223,37 @@ static void ui_push_quad(float x0, float y0, float x1, float y1,
     g_ui_nv += 6;
 }
 
-static UI_DRAW_NOINLINE void ui_begin(int fb_w, int fb_h) {
-    if (!ui_gl_init()) return;
+static UI_DRAW_NOINLINE int ui_begin(int fb_w, int fb_h) {
+    if (!ui_gl_init()) return 0;
+    g_ui_in_pass = 1;
     g_ui_fb_w = fb_w > 0 ? fb_w : 1;
     g_ui_fb_h = fb_h > 0 ? fb_h : 1;
     g_ui_nv = 0;
     g_ui_scissor_sp = 0;
+    g_ui_saved_eq_rgb = 0x8006;
+    g_ui_saved_eq_a = 0x8006;
+    glGetIntegerv(0x8009 /* GL_BLEND_EQUATION_RGB */, &g_ui_saved_eq_rgb);
+    glGetIntegerv(0x883D /* GL_BLEND_EQUATION_ALPHA */, &g_ui_saved_eq_a);
+    if (p_glBlendEquationSeparate)
+        p_glBlendEquationSeparate(0x8006 /* GL_FUNC_ADD */, 0x8006);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_SCISSOR_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    return 1;
 }
 
 static UI_DRAW_NOINLINE void ui_end(void) {
+    if (!g_ui_in_pass) return;
     ui_flush();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_BLEND);
+    if (p_glBlendEquationSeparate)
+        p_glBlendEquationSeparate((GLenum)g_ui_saved_eq_rgb, (GLenum)g_ui_saved_eq_a);
     glBindVertexArray(blit_vao);
     glUseProgram(blit_prog);
+    g_ui_in_pass = 0;
 }
 
 static UI_DRAW_NOINLINE void ui_apply_top_scissor(void) {
@@ -329,9 +359,7 @@ static UI_DRAW_NOINLINE void ui_text_mode_n(float x, float baseline_y, float px,
     float pen_x = x;
     uint32_t prev = 0u;
     while ((!end || p < end) && *p) {
-        const char *before = p;
-        uint32_t cp = ui_utf8_next(&p);
-        if (end && p > end) { p = before; break; }
+        uint32_t cp = ui_utf8_next_n(&p, end);
         if (cp == '\n' || cp == '\r') break;
         pen_x += ui_font_kern(prev, cp) * px;
         const UiGlyph *g = ui_font_glyph(cp);
@@ -464,6 +492,7 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
 
     Target *t = &screens[screen_idx];
     if (t->color && ww > 0 && wh > 0) {
+        glDisable(GL_BLEND);
         glUseProgram(blit_prog);
         pic_uniform(blit_pic_loc);
         glBindVertexArray(blit_vao);
@@ -480,6 +509,7 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
         /* Restore UI batch GL state cleanly */
+        glEnable(GL_BLEND);
         glUseProgram(g_ui_prog);
         glBindVertexArray(g_ui_vao);
         glActiveTexture(GL_TEXTURE0);
@@ -580,6 +610,23 @@ static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, 
     }
 }
 
+static int ui_strcasestr(const char *hay, const char *needle) {
+    if (!hay || !needle || !*needle) return 0;
+    size_t nl = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i]) {
+            unsigned char ca = (unsigned char)p[i], cb = (unsigned char)needle[i];
+            if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
+            if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
+            if (ca != cb) break;
+            i++;
+        }
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
 static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     if (!l || l->ww <= 0 || l->wh <= 0) return;
 
@@ -599,13 +646,18 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     }
 
     /* Check save-state notification from savestate.c */
-    static const char *last_ss_note;
+    static uint32_t last_ss_seq;
+    static char last_ss_note[240];
     if (albw_ss_note) {
+        uint32_t seq = albw_ss_note_seq();
         const char *note = albw_ss_note();
-        if (note != last_ss_note) {
-            last_ss_note = note;
-            if (note && *note) {
-                int is_err = strstr(note, "fail") || strstr(note, "error") || strstr(note, "no ");
+        if (note && ((seq != 0 && seq != last_ss_seq) || (seq == 0 && strcmp(note, last_ss_note) != 0))) {
+            last_ss_seq = seq;
+            snprintf(last_ss_note, sizeof last_ss_note, "%s", note);
+            if (note[0]) {
+                int is_err = ui_strcasestr(note, "cannot") || ui_strcasestr(note, "fail") ||
+                             ui_strcasestr(note, "error") || ui_strcasestr(note, "unavailable") ||
+                             ui_strcasestr(note, "no ");
                 ui_osd_toast("Save State", note, is_err ? 2 : 1, 2200);
             }
         }
@@ -631,7 +683,7 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     float dp = m.scale;
     float px = uid_maxf(13.0f * dp, 13.0f);
 
-    ui_begin(l->ww, l->wh);
+    if (!ui_begin(l->ww, l->wh)) return;
 
     /* Corner FPS pill (top-right, tabular digits, color-coded) */
     if (show_fps) {
@@ -699,7 +751,7 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
     glClearColor(UI_COL_BEZEL.r, UI_COL_BEZEL.g, UI_COL_BEZEL.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    ui_begin(ww, wh);
+    if (!ui_begin(ww, wh)) return;
     float cw = uid_clampf(420.0f * dp, 240.0f, (float)ww - 32.0f * dp);
     float ch = 128.0f * dp;
     UiRect card = { ((float)ww - cw) * 0.5f, ((float)wh - ch) * 0.5f, cw, ch };
