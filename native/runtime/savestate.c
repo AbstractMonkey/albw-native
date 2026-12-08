@@ -664,6 +664,46 @@ static __attribute__((noinline)) void kcl_prism_repair(const size_t lens[2]) {
     free(meshes);
 }
 
+/* ------------------------------------------------------------------ old states: RomFS tables
+ * Older ss_convert runs took file data offsets in the game's cached RomFS metadata tables for
+ * addresses in the binary and rewrote them (ss_convert.h). The game then reads the wrong bytes for
+ * that file: a state with FieldDark12.szs moved by +0x231C0 fails the stage archive load on the
+ * next area change and USA 002761A0 dereferences the NULL stage BYAML. The tables are byte copies
+ * of the level-3 tables the game read when it mounted the RomFS, so compare them with the RomFS
+ * (as fs.c serves it, overrides included) and restore what differs: about 100 KB of reads per load.
+ * ALBW_SS_NO_ROMFS_REPAIR=1 turns it off. Kept noinline so albw_ss_frame_point's frame is unchanged. */
+int albw_fs_romfs_read(uint64_t off, void *buf, size_t n);
+
+static __attribute__((noinline)) void romfs_table_repair(const size_t lens[2]) {
+    static int skip = -1;
+    if (skip < 0) skip = ss_env_on("ALBW_SS_NO_ROMFS_REPAIR");
+    if (skip) return;
+    const uint8_t *arch = (const uint8_t *)albw_data + SS_ROMFS_ARCH_OFF;
+    SsSpan t[SS_ROMFS_NTABLES];
+    if (!ss_romfs_tables(arch, (uint32_t)(uintptr_t)arch, t)) return;   /* RomFS not mounted yet */
+    uint32_t hdr[10];   /* level-3 header: size, then {offset, size} x 4 tables, file data offset */
+    if (albw_fs_romfs_read(0, hdr, sizeof hdr) || !ss_romfs_hdr_ok(hdr, ss_rd32(arch + 0xB0), t)) {
+        fprintf(stderr, "savestate: the cached RomFS tables were not checked (RomFS header unreadable or different)\n");
+        return;
+    }
+    uint8_t *bases[2] = {NULL, NULL};
+    for (int r = 0; r < 2; r++) {
+        uint32_t c = 0;
+        albw_mem_ss_region(r, &bases[r], &c);
+    }
+    size_t fixed = 0;
+    for (int i = 0; i < SS_ROMFS_NTABLES; i++) {
+        uint8_t *live = ss_region_ptr(bases, lens, t[i].va, t[i].size);
+        uint8_t *want = live ? malloc(t[i].size) : NULL;
+        if (want && albw_fs_romfs_read(hdr[1 + 2 * i], want, t[i].size) == 0)
+            fixed += ss_restore_bytes(live, want, t[i].size);
+        else
+            fprintf(stderr, "savestate: cached RomFS table %d at 0x%08x not checked\n", i, t[i].va);
+        free(want);
+    }
+    if (fixed) fprintf(stderr, "savestate: %zu byte(s) of the cached RomFS tables repaired (older conversion)\n", fixed);
+}
+
 /* ------------------------------------------------------------------ old states: EnemyBlackShueyes PMFs
  * Older builds emitted raw 3DS EU ARM code addresses into five .bss PMF slots of EnemyBlackShueyes
  * (states 3 and 6 in data_00737FB0, from tools/decomp_initializer.py mis-tagging vldmia {s*} copies
@@ -1041,6 +1081,7 @@ static void do_load(int slot) {
         runtime_fatal("savestate: renderer state of slot %d is damaged (the game state is already replaced)", slot + 1);
     b->rd = fs_at;
     albw_fs_ss_load(b);
+    romfs_table_repair(memn);
     albw_gfx_ss_load(b);
     b->rd = os_at;
     albw_os_ss_load(b);   /* the other threads are back in their saved waits (still parked) */

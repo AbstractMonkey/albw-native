@@ -519,6 +519,8 @@ suite_runtime_ss_compile() {
                   -msse2 -mfpmath=sse -ffp-contract=off -Inative/include)
         clang "${cf[@]}" -Werror -c native/runtime/ss_convert.c -o "$TMP/ss_convert_$m.o" || return 1
         clang "${cf[@]}" -c native/runtime/savestate.c -o "$TMP/savestate_$m.o" || return 1
+        clang "${cf[@]}" -Werror native/runtime/test/ss_romfs_test.c -o "$TMP/ss_romfs_test_$m" || return 1
+        "$TMP/ss_romfs_test_$m" || return 1
     done
 }
 
@@ -647,7 +649,7 @@ run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, texpa
 run_suite "platform_standalone (pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
-run_suite "runtime_ss_compile (savestate, ss_convert)" suite_runtime_ss_compile
+run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test)" suite_runtime_ss_compile
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework
 run_suite "native/gameplay" suite_gameplay

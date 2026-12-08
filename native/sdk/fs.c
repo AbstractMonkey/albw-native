@@ -1223,6 +1223,34 @@ static struct {
     uint64_t base, size; /* H_ROM: absolute region in the ROM */
 } handles[MAX_HANDLES];
 
+/* Read n bytes at off of the RomFS level-3 image matching the currently open RomFS handle
+ * (raw ROM for an H_ROM handle, or the virtual override image for an H_VROM handle):
+ * runtime/savestate.c repairs the game's cached metadata tables after albw_fs_ss_load() so a
+ * stock save loaded while overrides are enabled is never rewritten with virtual offsets. 0 = ok. */
+int albw_fs_romfs_read(uint64_t off, void *buf, size_t n) {
+    pthread_mutex_lock(&fs_lock);
+    rom_open_locked();
+    int has_vrom = 0, has_raw = 0;
+    for (int i = 0; i < MAX_HANDLES; i++) {
+        if (handles[i].closed) continue;
+        if (handles[i].kind == H_VROM) has_vrom = 1;
+        else if (handles[i].kind == H_ROM && handles[i].base == rom.romfs_l3_off &&
+                 handles[i].size == rom.romfs_l3_size) has_raw = 1;
+    }
+    int vactive = vrom.active;
+    uint64_t vtotal = vrom.total_size;
+    uint64_t rsize = rom.romfs_l3_size;
+    uint64_t roff = rom.romfs_l3_off;
+    pthread_mutex_unlock(&fs_lock);
+    if (has_vrom == has_raw || (has_vrom && !vactive)) return -1;
+    int use_vrom = has_vrom;
+    uint64_t lim = use_vrom ? vtotal : rsize;
+    if (off > lim || n > lim - off) return -1;
+    if (!use_vrom) return read_exact(rom.fd, buf, n, roff + off);
+    uint64_t done = 0;
+    return vrom_read(off, buf, n, &done) != 0 || done != n ? -1 : 0;
+}
+
 /* fs_lock held; returns the handle value or 0 */
 static uint32_t handle_alloc_locked(int kind) {
     for (int i = 0; i < MAX_HANDLES; i++) {
