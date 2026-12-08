@@ -377,6 +377,9 @@ suite_render_standalone() {
             native/render/prog_cache.c native/render/test/prog_cache_test.c -lm -o "$TMP/prog_cache_test$m" || return 1
         "$TMP/prog_cache_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/fogcmd.c native/render/test/fogcmd_test.c -o "$TMP/fogcmd_test$m" || return 1
+        "$TMP/fogcmd_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
             -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
         "$TMP/texpack_async_test$m" || return 1
@@ -591,7 +594,7 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache, render_shadow, texpack_async)" suite_render_standalone
+run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, texpack_async)" suite_render_standalone
 run_suite "platform_standalone (pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile

@@ -196,9 +196,19 @@ typedef enum {
                         buffer-update bits, bit 1: also the buffer colour (u.tev) */
     ROP_EXT,         /* executed by the registered extension (render_set_ext; nw::h3d: render/h3d.c) */
     ROP_FL,          /* 3DS fragment lighting state (render/fraglight.h: u.fl.kind FL_*) */
-    ROP_FOG,         /* PICA fog (u.fog): mode (0 off, 5 fog), z flip, colour, LUT key (0 = keep) */
+    ROP_FOG,         /* PICA fog (u.fog): mode (0 off, 5 fog), z flip, colour, LUT key (0 = keep), flags: RFOG_* (0 = all) */
     ROP_COUNT
 } ROpType;
+
+/* ROP_FOG op.flags: bitmask of fields written (0 = legacy full write of all fields) */
+enum {
+    RFOG_MODE = 1 << 0,
+    RFOG_FLIP = 1 << 1,
+    RFOG_R    = 1 << 2,
+    RFOG_G    = 1 << 3,
+    RFOG_B    = 1 << 4,
+    RFOG_LUT  = 1 << 5,
+};
 
 typedef struct {
     uint16_t type;
@@ -249,6 +259,7 @@ void render_frame_end(void);
  * depth index i + fraction f is value + difference * f), registered under a content key by the
  * producer (thread-safe); ROP_FOG selects it by key. */
 void render_fog_lut_set(uint32_t key, const float lut[128][2]);
+int render_fog_take_reseed(void);   /* 1 once after render_ss_loaded() until a fog LUT is re-registered */
 void render_ss_loaded(void);   /* save states: game memory was replaced (re-read every texture) */
 size_t render_pool_export(void **out);          /* save states: the op pool (malloc'd blob) */
 int render_pool_import(const void *in, size_t n);

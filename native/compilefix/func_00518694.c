@@ -8,7 +8,8 @@
  * those elements were lit with whichever normal matrix the previous draw left (lighting changes
  * with draw order / camera position: the title flyover's tint jumps, BOOT_LOG 98). The uniform
  * block is now recorded as renderer ops (albw_h3d_norm_hemi, the same block as native 00170378).
- * The 0x0E0 word pair is kept (the renderer has no fog / gas yet, value 0 = off).
+ * The 0x0E0 word pair (fog / gas off, mask 1) is translated into a ROP_FOG marker in place
+ * (h3d_translate_fog, as for 001708A0's: sdk/h3d_fog.c), so these elements are drawn without fog.
  * CLASS raw GPU words written by game code outside the replaced producers. From the EU machine
  * code (literal pool: 0x000F02C0 index, 0x00BF02C1 matrix burst, 0x804F02C0 vec4, 0x000100E0). */
 #include "ghidra_types.h"
@@ -18,6 +19,7 @@ char *getenv(const char *);   /* debug trace only (no libc headers: ghidra_types
 #include "../include/ghidra_concat44.h"
 
 void albw_h3d_norm_hemi(uint32_t *ctx, uint32_t loc, const float *mtx);
+int h3d_translate_fog(uint32_t start, uint32_t end);
 
 extern int func_001150CC(undefined4 *param_1,undefined4 *param_2,undefined4 param_3);
 extern int func_002C35A4(int param_1);
@@ -136,6 +138,8 @@ LAB_00518880:
   *puVar12 = 0;
   puVar12[1] = uVar3;
   *param_3 = (int)(puVar12 + 2);
+  /* native: the fog-off words as a renderer op (the renderer runs only native markers) */
+  h3d_translate_fog((uint32_t)*param_3 - 8, (uint32_t)*param_3);
   if ((*puVar20 & 0x100) == 0) {
     func_00564C14(piVar19,param_3,puVar20,piVar7);
   }
