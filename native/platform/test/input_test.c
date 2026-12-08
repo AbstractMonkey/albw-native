@@ -225,6 +225,59 @@ static void test_defaults_and_migration(void) {
     CHECK(!strcmp(c.overrides[0].bind[IN_MENU], "guide, leftstick"));
     CHECK(!strcmp(c.overrides[1].bind[IN_MENU], "guide, leftstick&rightstick"));
 
+    /* 9. A GUID section that inherits the legacy MENU but binds leftstick itself keeps the old chord
+     *    (written explicitly) while the [gamepad] profile moves to L3: L3-to-walk never pauses */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "[gamepad 03000000000000000000000000000000]\n"
+              "WALK = leftstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+    CHECK(c.n_overrides == 1);
+    CHECK(!strcmp(c.overrides[0].bind[IN_MENU], "guide, leftstick&rightstick"));
+    CHECK(!strcmp(c.overrides[0].bind[IN_WALK], "leftstick"));
+
+    /* 10. A [gamepad] section without a MENU line had the old default: same rule */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "WALK = leftstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick&rightstick"));
+
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "A = south\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+
+    /* 11. [gamepad] keeps the old chord (leftstick taken); a GUID section that rebinds WALK away
+     *     from leftstick and inherits MENU keeps inheriting (no new explicit MENU is invented) */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "WALK = leftstick\n"
+              "[gamepad 04000000000000000000000000000000]\n"
+              "WALK = back\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick&rightstick"));
+    CHECK(c.n_overrides == 1);
+    CHECK(c.overrides[0].bind[IN_MENU][0] == 0);
+
+    /* 12. An explicit new-style [gamepad] MENU is the player's: a GUID section is not rewritten */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick\n"
+              "[gamepad 05000000000000000000000000000000]\n"
+              "WALK = leftstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+    CHECK(c.overrides[0].bind[IN_MENU][0] == 0);
+
     remove(cfg_path);
     rmdir(dir);
 }
@@ -315,12 +368,133 @@ static void test_l3_r3_and_suppression(void) {
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
     step_frame(&pi);
 
+    /* A second controller releasing L3 does not lift the suppression while this one still holds it
+     * (the bit is shared: the held controller would re-open the menu on the next poll) */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    ev.gbutton.which = (SDL_JoystickID)2;
+    ev.gbutton.button = SDL_GAMEPAD_BUTTON_LEFT_STICK;
+    input_handle_event(&ev);
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    /* ... and this controller's own release does */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    ev.gbutton.which = MOCK_PAD_ID;
+    input_handle_event(&ev);
+    CHECK((in_suppressed.btn & (1ull << SDL_GAMEPAD_BUTTON_LEFT_STICK)) == 0);
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+
+    /* A modal closed (Name Entry OK, Esc out of the pause menu) with L3 still held: no re-open
+     * until L3 is released and pressed again */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    input_require_fresh_press();
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+
+    /* R3 held across a modal close does not flip the screen on its release */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = true;
+    input_require_fresh_press();
+    step_frame(&pi);
+    CHECK(pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.screen == 0);
+    /* ... the next clean R3 click does */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = true;
+    step_frame(&pi);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.screen == 1);
+
+    input_shutdown();
+}
+
+static int step_frame_ret(PlatInput *pi) {
+    uint32_t kb = 0, gp = 0, cp = 0;
+    memset(pi, 0, sizeof *pi);
+    return input_update(pi, &kb, &gp, &cp);
+}
+
+/* SCREEN sharing a button with a QUIT chord: neither the chord press nor its release flips */
+static void test_screen_in_quit_chord(void) {
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    input_shutdown();
+    InputConfig cfg;
+    input_defaults(&cfg);
+    snprintf(cfg.pad.bind[IN_SCREEN], IN_BIND_LEN, "back");
+    snprintf(cfg.pad.bind[IN_QUIT], IN_BIND_LEN, "back&start");
+    snprintf(cfg.pad.bind[IN_SELECT], IN_BIND_LEN, "none");
+    CHECK(input_set_config(&cfg) == 0);
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_GAMEPAD_ADDED;
+    ev.gdevice.which = MOCK_PAD_ID;
+    input_handle_event(&ev);
+    PlatInput pi;
+    CHECK(step_frame_ret(&pi) == 1);
+
+    g_pad_btn[SDL_GAMEPAD_BUTTON_BACK] = true;
+    CHECK(step_frame_ret(&pi) == 1);
+    CHECK(pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_START] = true;
+    CHECK(step_frame_ret(&pi) == 0);   /* QUIT fires on the chord press */
+    CHECK(pi.screen == 0);             /* ... and SCREEN does not read as released */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_START] = false;
+    step_frame_ret(&pi);
+    CHECK(pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_BACK] = false;
+    step_frame_ret(&pi);
+    CHECK(pi.screen == 0);             /* spoiled by the chord */
+
+    g_pad_btn[SDL_GAMEPAD_BUTTON_BACK] = true;   /* a clean Back click still flips */
+    step_frame_ret(&pi);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_BACK] = false;
+    CHECK(step_frame_ret(&pi) == 1);
+    CHECK(pi.screen == 1);
+    input_shutdown();
+}
+
+/* L3 already held at boot is not a fresh MENU press */
+static void test_boot_held_l3(void) {
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    InputConfig def;
+    input_defaults(&def);
+    CHECK(input_set_config(&def) == 0);
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_GAMEPAD_ADDED;
+    ev.gdevice.which = MOCK_PAD_ID;
+    input_handle_event(&ev);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    PlatInput pi;
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
     input_shutdown();
 }
 
 int main(void) {
+    test_boot_held_l3();   /* first: needs the process-start edge state */
     test_defaults_and_migration();
     test_l3_r3_and_suppression();
+    test_screen_in_quit_chord();
     printf("input: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
     return g_fail != 0;
 }

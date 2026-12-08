@@ -53,7 +53,7 @@ if [[ $OS_ID == steamos && -z ${ALBW_IN_BOX:-} ]]; then
         _ "$ROOT" "${flags[@]+"${flags[@]}"}" "$ROM"
     say "done. Start the game with ./build/ALBW-native-x86_64.AppImage
    Game Mode: Steam (desktop mode) > Games > Add a Non-Steam Game > Browse > choose the AppImage.
-   Controls: Steam Input's gamepad layout; menu = both sticks clicked (L3+R3); the touchscreen is the
+   Controls: Steam Input's gamepad layout; menu = left stick click (L3) or Guide; the touchscreen is the
    3DS bottom screen."
     exit 0
 fi

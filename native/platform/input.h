@@ -219,6 +219,9 @@ void input_capture_reset(void);
 void input_suppress_scancode_until_release(int scancode);
 /* Hide a physical gamepad button from input_update() until its release (e.g. zoom preview B/D-Pad). */
 void input_suppress_pad_button_until_release(int button);
+/* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
+ * release before it fires again, and a SCREEN button held across it does not flip on release. */
+void input_require_fresh_press(void);
 /* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
 int input_key_is_bound(int scancode);
 /* Drop every hold-to-toggle latch (menu opened / closed, window lost focus); buttons still held

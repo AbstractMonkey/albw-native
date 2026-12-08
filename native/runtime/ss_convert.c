@@ -868,6 +868,9 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "qol_cursor_on_mouse_motion", "qol_cursor_on_mouse_button",
                                                     "qol_cursor_apply", "plat_qol_cursor_show",
                                                     "qol_cursor_event",
+                                                    /* L3 pause menu: input.cfg MENU migration, modal re-arm (input.c, menu.c) */
+                                                    "in_migrate_pad_menu", "in_profile_uses_l3",
+                                                    "input_require_fresh_press", "menu_run_begin", "menu_run_end",
                                                     /* save-state pictures (qol.c, qol_plat.c, savestate.c) */
                                                     "plat_qol_gl_reset", "plat_qol_slot_preview",
                                                     "plat_qol_script", "plat_qol_menu_drawn", "albw_ss_committed",
