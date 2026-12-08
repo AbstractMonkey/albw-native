@@ -166,27 +166,64 @@ static int vpad_menu_tap(void) {
     return t;
 }
 
-/* the open menu: a finger is the mouse (tap = click, drag = the zoom slider) */
+/* the open menu: tap-on-release, vertical swipe scrolling, and immediate horizontal slider drag */
+static SDL_FingerID vp_m_fid;
+static int vp_m_active, vp_m_slider_row = -1, vp_m_scrolling;
+static float vp_m_start_x, vp_m_start_y, vp_m_last_y;
+
+static void vpad_menu_reset(void) {
+    vp_m_active = 0;
+    vp_m_slider_row = -1;
+    vp_m_scrolling = 0;
+}
+
 static int vpad_menu_event(const SDL_Event *e) {
-    if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION && e->type != SDL_EVENT_FINGER_UP) return 0;
-    int pw, ph;
-    SDL_GetWindowSize(win, &pw, &ph);
-    SDL_Event m;
-    SDL_zero(m);
-    float x = e->tfinger.x * pw, y = e->tfinger.y * ph;
-    if (e->type == SDL_EVENT_FINGER_MOTION) {
-        m.type = SDL_EVENT_MOUSE_MOTION;
-        m.motion.windowID = SDL_GetWindowID(win);
-        m.motion.x = x, m.motion.y = y;
-        m.motion.state = SDL_BUTTON_LMASK;
-    } else {
-        m.type = e->type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-        m.button.windowID = SDL_GetWindowID(win);
-        m.button.button = SDL_BUTTON_LEFT;
-        m.button.down = e->type == SDL_EVENT_FINGER_DOWN;
-        m.button.x = x, m.button.y = y;
+    if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION &&
+        e->type != SDL_EVENT_FINGER_UP && e->type != SDL_EVENT_FINGER_CANCELED)
+        return 0;
+    float x = e->tfinger.x, y = e->tfinger.y;
+    if (e->type == SDL_EVENT_FINGER_DOWN) {
+        g_ui_touch_seen = 1;
+        if (!vp_m_active) {
+            vp_m_active = 1;
+            vp_m_fid = e->tfinger.fingerID;
+            vp_m_start_x = x;
+            vp_m_start_y = y;
+            vp_m_last_y = y;
+            vp_m_slider_row = -1;
+            vp_m_scrolling = 0;
+            int item = -1;
+            UiHitResult hr = menu_touch_hit_norm(x, y, &item);
+            if (hr.kind == UI_HIT_ROW_SLIDER && hr.index >= 0) {
+                vp_m_slider_row = hr.index;
+                menu_touch_slider_norm(hr.index, x);
+            }
+        }
+        return 1;
     }
-    menu_event(&m);
+    if (!vp_m_active || e->tfinger.fingerID != vp_m_fid) return 1;
+    if (e->type == SDL_EVENT_FINGER_MOTION) {
+        if (vp_m_slider_row >= 0) {
+            menu_touch_slider_norm(vp_m_slider_row, x);
+        } else {
+            float dy = y - vp_m_start_y;
+            float ady = dy < 0.0f ? -dy : dy;
+            if (!vp_m_scrolling && ady > 0.018f) vp_m_scrolling = 1;
+            if (vp_m_scrolling) {
+                menu_touch_scroll_px(-(y - vp_m_last_y));
+                vp_m_last_y = y;
+            }
+        }
+        return 1;
+    }
+    if (e->type == SDL_EVENT_FINGER_CANCELED) {
+        vpad_menu_reset();
+        return 1;
+    }
+    /* SDL_EVENT_FINGER_UP */
+    if (vp_m_slider_row < 0 && !vp_m_scrolling)
+        menu_touch_click_norm(x, y, 0);
+    vpad_menu_reset();
     return 1;
 }
 
@@ -228,46 +265,48 @@ static int vpad_touch(int *tx, int *ty) {
     return 0;
 }
 
-/* filled circle as a triangle fan in the menu batch (the font's solid cell) */
-static void vp_circle(float cx, float cy, float r, float cr, float cg, float cb, float ca) {
-    enum { SEG = 40 };
-    if (menu_nv + SEG * 3 > MENU_MAX_VTX) return;
-    int i = 127 - 32;
-    float u = ((float)((i % 16) * MENU_FONT_W) + MENU_FONT_W * 0.5f) / MENU_FONT_ATLAS_W;
-    float v = ((float)((i / 16) * MENU_FONT_H) + MENU_FONT_H * 0.5f) / MENU_FONT_ATLAS_H;
-    for (int k = 0; k < SEG; k++) {
-        float a0 = k * 6.2831853f / SEG, a1 = (k + 1) * 6.2831853f / SEG;
-        menu_vtx[menu_nv++] = (MenuVtx){cx, cy, u, v, cr, cg, cb, ca};
-        menu_vtx[menu_nv++] = (MenuVtx){cx + r * cosf(a0), cy + r * sinf(a0), u, v, cr, cg, cb, ca};
-        menu_vtx[menu_nv++] = (MenuVtx){cx + r * cosf(a1), cy + r * sinf(a1), u, v, cr, cg, cb, ca};
-    }
-}
+static inline float vp_minf(float a, float b) { return a < b ? a : b; }
 
-static void vp_label(float cx, float cy, float size, const char *t, float a) {
-    float s = size / MENU_FONT_H;
-    float w = (float)strlen(t) * MENU_FONT_W * s;
-    menu_text(cx - w / 2, cy - size / 2, s, t, 1, 1, 1, a);
+static void vp_label(float cx, float cy, float px, const char *t, float a) {
+    if (!t || !*t) return;
+    float w = ui_text_width(t, px);
+    float baseline = cy + ui_font_cap_height_em() * 0.5f * px;
+    UiCol col = { 1.0f, 1.0f, 1.0f, a };
+    ui_text_halo(cx - w * 0.5f, baseline, px, col, t);
 }
 
 static void vpad_draw(void) {
-    if (!vp_shown || vp_nbtn == 0) return;
-    menu_gl_init();
-    menu_nv = 0;
+    if (!vp_shown || vp_nbtn == 0 || vp_ww <= 0 || vp_wh <= 0) return;
+    if (!ui_begin(vp_ww, vp_wh)) return;
     uint32_t held = vpad_keys();
     float a = vp_portrait ? 0.30f : 0.22f;
-    /* circle pad: the base, and the knob where the finger holds it */
-    vp_circle(vp_px, vp_py, vp_pr, 1, 1, 1, a * 0.6f);
+    UiCol pad_base = { 1.0f, 1.0f, 1.0f, a * 0.55f };
+    UiCol pad_ring = { 1.0f, 1.0f, 1.0f, a * 1.15f };
+    ui_circle(vp_px, vp_py, vp_pr, pad_base);
+    ui_circle_ring(vp_px, vp_py, vp_pr, 1.5f, pad_ring);
     int16_t sx = 0, sy = 0;
     int held_pad = vpad_stick(&sx, &sy);
-    vp_circle(vp_px + sx / 156.0f * vp_pr * 0.6f, vp_py - sy / 156.0f * vp_pr * 0.6f, vp_pr * 0.45f, 1, 1, 1,
-              held_pad ? a * 2.2f : a * 1.5f);
+    UiCol pad_knob = { 1.0f, 1.0f, 1.0f, held_pad ? a * 2.2f : a * 1.5f };
+    ui_circle(vp_px + sx / 156.0f * vp_pr * 0.6f, vp_py - sy / 156.0f * vp_pr * 0.6f, vp_pr * 0.45f, pad_knob);
+
     for (int i = 0; i < vp_nbtn; i++) {
         const VBtn *b = &vp_btn[i];
         float ba = (held & b->key) ? a * 2.4f : a;
-        if (b->round) vp_circle(b->x, b->y, b->w / 2, 1, 1, 1, ba);
-        else menu_rect(b->x - b->w / 2, b->y - b->h / 2, b->w, b->h, 1, 1, 1, ba);
-        vp_label(b->x, b->y, fminf(b->h * (b->round ? 0.55f : 0.5f), b->w / (strlen(b->label) * 0.55f)), b->label, 0.85f);
+        UiCol bg = { 1.0f, 1.0f, 1.0f, ba };
+        UiCol bd = { 1.0f, 1.0f, 1.0f, (held & b->key) ? 0.65f : a * 1.3f };
+        if (b->round) {
+            ui_circle(b->x, b->y, b->w * 0.5f, bg);
+            ui_circle_ring(b->x, b->y, b->w * 0.5f, 1.5f, bd);
+        } else {
+            UiRect box = { b->x - b->w * 0.5f, b->y - b->h * 0.5f, b->w, b->h };
+            float rad = b->h * 0.25f;
+            ui_round_rect(box, rad, bg);
+            ui_round_rect_outline(box, rad, 1.5f, bd);
+        }
+        float nch = (float)strlen(b->label);
+        float px = vp_minf(b->h * (b->round ? 0.50f : 0.48f), b->w / ((nch > 0.0f ? nch : 1.0f) * 0.65f));
+        if (px < 11.0f) px = 11.0f;
+        vp_label(b->x, b->y, px, b->label, 0.92f);
     }
-    menu_flush(vp_ww, vp_wh);
-    menu_nv = 0;
+    ui_end();
 }

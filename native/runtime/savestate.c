@@ -240,6 +240,7 @@ static int mkdirs(const char *p) {
 /* ------------------------------------------------------------------ state */
 static int g_req, g_req_slot;
 static char g_note[240];
+static uint32_t g_note_seq;
 static uintptr_t g_main_base;
 static uint8_t *g_main_alt;
 #define MAIN_ALT (512u << 10)
@@ -254,6 +255,7 @@ static void note(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(g_note, sizeof g_note, fmt, ap);
     va_end(ap);
+    g_note_seq++;
     fprintf(stderr, "savestate: %s\n", g_note);
 }
 
@@ -1058,3 +1060,4 @@ int albw_ss_slot_info(int slot, char *buf, size_t n) {
 }
 
 const char *albw_ss_note(void) { return g_note; }
+uint32_t albw_ss_note_seq(void) { return g_note_seq; }

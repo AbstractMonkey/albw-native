@@ -97,6 +97,9 @@ typedef struct { float x, y, w, h; } LayoutRect;
 #define LAYOUT_ZOOM_MAX 200
 #define LAYOUT_PIC_MIN 50    /* brightness / contrast, percent */
 #define LAYOUT_PIC_MAX 150
+#define LAYOUT_UI_SCALE_MIN 80
+#define LAYOUT_UI_SCALE_MAX 150
+enum { LAYOUT_FPS_OFF = 0, LAYOUT_FPS_OVERLAY = 1, LAYOUT_FPS_TITLE = 2 };
 
 /* Remembered geometry of one window (window points): a separate window, or the single-screen window
  * (the top screen's entry; layout_window_geom_tracked). */
@@ -133,6 +136,8 @@ typedef struct {
     int rumble;              /* LAYOUT_RUMBLE_OFF / _LOW / _MEDIUM / _HIGH (default _HIGH) */
     int rumble_sustain;      /* 0..100 percent for SUSTAIN/AMBIENT buses (default 60) */
     int rumble_low_hp;       /* 1 = opt-in low-HP double-heartbeat pulse, 0 = off (default) */
+    int ui_scale;            /* 80..150 UI overlay scale percentage (default 100) */
+    int fps_mode;            /* LAYOUT_FPS_OFF (default) / _OVERLAY / _TITLE */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

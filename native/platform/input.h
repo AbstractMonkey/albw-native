@@ -200,6 +200,12 @@ int input_effective_binding(uint32_t id, InAction a, char *out, size_t n);
  * with *id = 0 for the keyboard or the controller's id; 0 if nothing new. */
 int input_capture(char *out, size_t n, uint32_t *id);
 void input_capture_reset(void);
+/* Hide a physical key scancode from input_update() until its release (e.g. Alt+Enter vs Return). */
+void input_suppress_scancode_until_release(int scancode);
+/* Hide a physical gamepad button from input_update() until its release (e.g. zoom preview B/D-Pad). */
+void input_suppress_pad_button_until_release(int button);
+/* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
+int input_key_is_bound(int scancode);
 
 #ifdef __cplusplus
 }

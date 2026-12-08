@@ -2,6 +2,7 @@
 #ifndef ALBW_SAVESTATE_H
 #define ALBW_SAVESTATE_H
 #include <stddef.h>
+#include <stdint.h>
 
 #define SS_SLOTS 10
 enum { SS_SAVE = 1, SS_LOAD = 2 };
@@ -14,4 +15,6 @@ void albw_ss_frame_point(void);
 int albw_ss_slot_info(int slot, char *buf, size_t n);
 /* the outcome of the last request ("Saved state 1 (95 MB)", "Cannot load ...") */
 const char *albw_ss_note(void);
+/* monotonically incremented each time albw_ss_note() is updated */
+uint32_t albw_ss_note_seq(void);
 #endif

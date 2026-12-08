@@ -422,13 +422,17 @@ suite_platform_standalone() {
     done
 }
 
-# --- 4b. Screen layout / layout.cfg (native/platform/layout.c) ---
+# --- 4b. Screen layout / layout.cfg (native/platform/layout.c & ui_layout.c) ---
 suite_layout() {
     local m
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
         "$TMP/layout_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_layout_test.c \
+            -lm -o "$TMP/ui_layout_test$m" || return 1
+        "$TMP/ui_layout_test$m" || return 1
     done
 }
 

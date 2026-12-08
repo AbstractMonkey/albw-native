@@ -50,6 +50,7 @@ void layout_defaults(LayoutConfig *c) {
     c->preset = LAYOUT_DEFAULT;
     c->linear_filter = 1;
     c->render_scale = 1;
+    c->menu_centered = 1;
     c->zoom = LAYOUT_ZOOM_MIN;
     c->brightness = c->contrast = 100;
     c->ss_items = 1;
@@ -60,6 +61,8 @@ void layout_defaults(LayoutConfig *c) {
     c->update_check = 1;
     c->rumble = LAYOUT_RUMBLE_HIGH;
     c->rumble_sustain = 60;
+    c->ui_scale = 100;
+    c->fps_mode = LAYOUT_FPS_OFF;
     c->large_ratio = 2.5f;
     c->keep_aspect = 1;
     c->snap = 1;
@@ -548,7 +551,15 @@ int layout_load(LayoutConfig *c, const char *path) {
         else if (!strcmp(key, "keep_aspect")) c->keep_aspect = iv != 0;
         else if (!strcmp(key, "snap")) c->snap = iv != 0;
         else if (!strcmp(key, "render_scale")) { if (iv >= 1 && iv <= 8) c->render_scale = iv; }
-        else if (!strcmp(key, "menu_style")) c->menu_centered = !strcmp(arg, "centered");
+        else if (!strcmp(key, "menu_style"))
+            c->menu_centered = !strcmp(arg, "bar") ? 0 : (!strcmp(arg, "centered") || !strcmp(arg, "workspace")) ? 1 : c->menu_centered;
+        else if (!strcmp(key, "ui_scale"))
+            c->ui_scale = iv < LAYOUT_UI_SCALE_MIN ? LAYOUT_UI_SCALE_MIN : iv > LAYOUT_UI_SCALE_MAX ? LAYOUT_UI_SCALE_MAX : iv;
+        else if (!strcmp(key, "show_fps")) {
+            if (!strcmp(arg, "off") || !strcmp(arg, "0")) c->fps_mode = LAYOUT_FPS_OFF;
+            else if (!strcmp(arg, "overlay") || !strcmp(arg, "1")) c->fps_mode = LAYOUT_FPS_OVERLAY;
+            else if (!strcmp(arg, "title") || !strcmp(arg, "2")) c->fps_mode = LAYOUT_FPS_TITLE;
+        }
         else if (!strcmp(key, "custom_front")) c->custom_front = !strcmp(arg, "top") ? 0 : 1;
         else if (!strcmp(key, "single_screen")) c->single_screen = iv != 0;
         else if (!strcmp(key, "widescreen")) c->widescreen = iv != 0;
@@ -615,7 +626,7 @@ int layout_save(const LayoutConfig *c, const char *path) {
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
     fprintf(f, "# ALBW native port: screen layout (shared by the SDL and Qt frontends; see native/platform/layout.h)\n"
                "windows %s\npreset %s\nswap %d\ninteger_scale %d\nlinear_filter %d\nlarge_ratio %s\nkeep_aspect %d\nsnap %d\n"
-               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nshader_loading %s\nupdate_check %d\nrumble %s\nrumble_sustain %d\nrumble_low_hp %d\n",
+               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nshader_loading %s\nupdate_check %d\nrumble %s\nrumble_sustain %d\nrumble_low_hp %d\nui_scale %d\nshow_fps %s\n",
             c->separate ? "separate" : "joined", layout_preset_key(c->preset), c->swap, c->integer_scale, c->linear_filter, r, c->keep_aspect, c->snap,
             c->render_scale < 1 ? 1 : c->render_scale, c->menu_centered ? "centered" : "bar", c->custom_front ? "bottom" : "top", c->single_screen, c->ss_items, c->widescreen, c->zoom, c->brightness, c->contrast,
             (const char *const[]){"system", "en", "fr", "de", "it", "es"}[(unsigned)c->language < 6 ? c->language : 0],
@@ -627,7 +638,9 @@ int layout_save(const LayoutConfig *c, const char *path) {
             c->update_check ? 1 : 0,
             (const char *const[]){"off", "low", "medium", "high"}[(unsigned)c->rumble < 4 ? c->rumble : LAYOUT_RUMBLE_HIGH],
             c->rumble_sustain < 0 ? 0 : c->rumble_sustain > 100 ? 100 : c->rumble_sustain,
-            c->rumble_low_hp ? 1 : 0);
+            c->rumble_low_hp ? 1 : 0,
+            c->ui_scale < LAYOUT_UI_SCALE_MIN ? 100 : (c->ui_scale > LAYOUT_UI_SCALE_MAX ? LAYOUT_UI_SCALE_MAX : c->ui_scale),
+            (const char *const[]){"off", "overlay", "title"}[(unsigned)c->fps_mode < 3 ? c->fps_mode : LAYOUT_FPS_OFF]);
     for (int s = 0; s < 2; s++) {
         char v[4][32];
         layout_fmt_float(v[0], 32, c->custom[s].x);
