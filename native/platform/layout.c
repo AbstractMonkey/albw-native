@@ -3,11 +3,13 @@
  * change) and as its own translation unit by the Qt frontend. */
 #include "layout.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define SNAP_PX 10.0f
 #define MIN_PX 32.0f
@@ -63,6 +65,7 @@ void layout_defaults(LayoutConfig *c) {
     c->rumble_sustain = 60;
     c->ui_scale = 100;
     c->fps_mode = LAYOUT_FPS_OFF;
+    c->volume = 100;
     c->large_ratio = 2.5f;
     c->keep_aspect = 1;
     c->snap = 1;
@@ -519,6 +522,17 @@ static int mkdirs_for(const char *path) {
     return 0;
 }
 
+static int layout_onoff(const char *arg, int cur) {
+    if (!strcmp(arg, "off") || !strcmp(arg, "0")) return 0;
+    if (!strcmp(arg, "on") || !strcmp(arg, "1")) return 1;
+    return cur;
+}
+
+const char *layout_cvd_key(int cvd) {
+    static const char *const k[LAYOUT_CVD_COUNT] = {"off", "protan", "deutan", "tritan"};
+    return (unsigned)cvd < LAYOUT_CVD_COUNT ? k[cvd] : k[0];
+}
+
 int layout_load(LayoutConfig *c, const char *path) {
     layout_defaults(c);
     if (!path) path = layout_default_path();
@@ -593,6 +607,23 @@ int layout_load(LayoutConfig *c, const char *path) {
             if (!strcmp(arg, "off") || !strcmp(arg, "0")) c->rumble_low_hp = 0;
             else if (!strcmp(arg, "on") || !strcmp(arg, "1")) c->rumble_low_hp = 1;
         }
+        else if (!strcmp(key, "background_pause")) c->bg_pause = layout_onoff(arg, c->bg_pause);
+        else if (!strcmp(key, "background_mute")) c->bg_mute = layout_onoff(arg, c->bg_mute);
+        else if (!strcmp(key, "background_input")) c->bg_input = layout_onoff(arg, c->bg_input);
+        else if (!strcmp(key, "gamepad_led")) c->gamepad_led = layout_onoff(arg, c->gamepad_led);
+        else if (!strcmp(key, "volume")) c->volume = iv < 0 ? 0 : iv > 100 ? 100 : iv;
+        else if (!strcmp(key, "color_vision")) {
+            for (int i = 0; i < LAYOUT_CVD_COUNT; i++) if (!strcmp(arg, layout_cvd_key(i))) c->cvd = i;
+        }
+        else if (!strcmp(key, "audio_device")) {   /* a name with spaces: the whole rest of the line */
+            const char *v = strstr(line, "audio_device") + 12;
+            while (*v == ' ' || *v == '\t') v++;
+            size_t n = strcspn(v, "\r\n");
+            while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;
+            if (n >= sizeof c->audio_device) n = sizeof c->audio_device - 1;
+            memcpy(c->audio_device, v, n);
+            c->audio_device[n] = 0;
+        }
         else if (!strcmp(key, "zoom")) c->zoom = iv < LAYOUT_ZOOM_MIN ? LAYOUT_ZOOM_MIN : iv > LAYOUT_ZOOM_MAX ? LAYOUT_ZOOM_MAX : iv;
         else if (!strcmp(key, "brightness")) c->brightness = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
         else if (!strcmp(key, "contrast")) c->contrast = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
@@ -615,12 +646,53 @@ int layout_load(LayoutConfig *c, const char *path) {
     return 0;
 }
 
+static FILE *layout_open_tmp(const char *path, char *tmp, size_t cap) {
+    static unsigned seq;
+    unsigned pid = (unsigned)getpid();
+    for (int tries = 0; tries < 64; tries++) {
+        if (snprintf(tmp, cap, "%s.tmp.%u.%u", path, pid, ++seq) >= (int)cap) { errno = ENAMETOOLONG; return NULL; }
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "w");
+            if (!f) { int e = errno; close(fd); remove(tmp); errno = e; }
+            return f;
+        }
+        if (errno != EEXIST) return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+static int layout_sync_parent_dir(const char *path) {
+#ifdef ALBW_WINDOWS
+    (void)path;
+    return 0;   /* lx_rename uses MOVEFILE_WRITE_THROUGH */
+#else
+    char dir[1100];
+    if (snprintf(dir, sizeof dir, "%s", path) >= (int)sizeof dir) return 0;
+    char *sl = strrchr(dir, '/');
+    if (sl) { if (sl == dir) sl[1] = 0; else *sl = 0; }
+    else snprintf(dir, sizeof dir, ".");
+    int dfd = open(dir, O_RDONLY);
+    if (dfd < 0) return 0;
+    int r = fsync(dfd), err = errno;
+    close(dfd);
+    if (r == 0 || err == EINVAL || err == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+        || err == EOPNOTSUPP
+#endif
+        || err == EBADF || err == EROFS)
+        return 0;
+    errno = err;
+    return -1;
+#endif
+}
+
 int layout_save(const LayoutConfig *c, const char *path) {
     if (!path) path = layout_default_path();
     if (mkdirs_for(path)) return -1;
-    char tmp[1100];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
+    char tmp[1140];
+    FILE *f = layout_open_tmp(path, tmp, sizeof tmp);
     if (!f) return -1;
     char r[32];
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
@@ -654,6 +726,28 @@ int layout_save(const LayoutConfig *c, const char *path) {
         if (g->has_size) fprintf(f, "window_size %s %d %d\n", s ? "bottom" : "top", g->w, g->h);
         if (g->has_pos) fprintf(f, "window_pos %s %d %d\n", s ? "bottom" : "top", g->x, g->y);
     }
-    if (fclose(f)) return -1;
-    return rename(tmp, path) ? -1 : 0;
+    fprintf(f, "background_pause %d\nbackground_mute %d\nbackground_input %d\ncolor_vision %s\nvolume %d\ngamepad_led %d\n",
+            c->bg_pause ? 1 : 0, c->bg_mute ? 1 : 0, c->bg_input ? 1 : 0, layout_cvd_key(c->cvd),
+            c->volume < 0 ? 0 : c->volume > 100 ? 100 : c->volume, c->gamepad_led ? 1 : 0);
+    if (c->audio_device[0] && !c->audio_device[strcspn(c->audio_device, "#\r\n")])
+        fprintf(f, "audio_device %s\n", c->audio_device);
+    /* on disk before the rename replaces the old file: a crash or power loss right after it leaves
+     * the old layout.cfg or the new one, never an empty one */
+    int bad = ferror(f);   /* a failed fprintf whose bytes left the buffer already */
+    if (fflush(f)) bad = 1;
+    else {
+        int fd = fileno(f);
+        if (fd < 0 || (fsync(fd) && errno != EINVAL && errno != ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+                       && errno != EOPNOTSUPP
+#endif
+                       ))
+            bad = 1;
+    }
+    bad |= fclose(f);
+    if (bad || rename(tmp, path)) {
+        remove(tmp);
+        return -1;
+    }
+    return layout_sync_parent_dir(path);
 }

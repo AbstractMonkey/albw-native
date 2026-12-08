@@ -43,6 +43,17 @@ __attribute__((weak)) void prof_frame(void) {}
 #include "input.h"
 #endif
 
+/* Quality-of-life helpers without SDL / GL (qol.h: input record / replay, colour vision, search,
+ * hold-to-toggle, controller light, bug-report helpers, durable writes), compiled in the same way;
+ * the SDL side of those features is qol_plat.c, #included after menu.c. */
+#ifndef PLAT_QOL_SEPARATE
+#include "qol.c"
+#else
+#include "qol.h"
+#endif
+_Static_assert(KEY_A == 1u << 0 && KEY_L == 1u << 9 && KEY_ZL == 1u << 14 && KEY_CPAD_DOWN == 1u << 31,
+               "qol.c names the 3DS button bits of platform.h");
+
 /* Dual-motor controller rumble mixer & host observers (rumble.c / rumble_hooks.c), compiled in
  * the same way as layout.c and input.c. */
 #ifndef PLAT_RUMBLE_SEPARATE
@@ -351,6 +362,24 @@ static void plat_layout_changed(void);
 static void plat_layout_cursor(int which);
 static int g_menu_open, g_menu_sel, g_menu_cur, g_quit_req;   /* Esc menu bar (menu.c): open, item, menu */
 static char g_menu_note[160];
+/* quality-of-life features (qol_plat.c, #included after menu.c); noinline, so plat_end_frame's
+ * stack frame stays as it is (save states record it) */
+static void plat_qol_init(void);
+static void plat_qol_event(const SDL_Event *e);
+static int plat_qol_replaying(void);
+static void plat_qol_input(PlatInput *pi);
+static void plat_qol_menu_opened(void);
+static void plat_qol_frame(void);
+static void plat_qol_shutdown(void);
+static void plat_qol_bg_sync(void);
+static void plat_qol_report(void);
+static void plat_qol_prewarm_done(void);
+static void plat_qol_ss_loaded(void);
+/* native/audio/output.c (audio.h); qol_plat.c has silent weak defaults for builds without it */
+void aud_out_set_volume(float gain);
+void aud_out_set_mute(int on);
+int aud_out_list_devices(char (*names)[128], int max);
+int aud_out_set_device(const char *name);
 
 /* Rumble lifecycle helpers (noinline: keep plat_end_frame's stack frame unchanged). */
 static unsigned g_rumble_pause_mask;
@@ -387,6 +416,7 @@ void plat_ss_loaded(void) {
     g_rumble_last_ns = 0;
     rumble_hard_stop(true);
     rumble_hooks_reset();
+    plat_qol_ss_loaded();   /* controller light: the loaded health is no damage flash */
     plat_ss_reset_ui();
     pace_restart();   /* the loaded state's frame measures no frame time and no work */
 }
@@ -418,16 +448,19 @@ static const char *BLIT_VS =
     "uniform vec4 rect; out vec2 uv;\n"
     "void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); uv = p;\n"
     "  gl_Position = vec4(rect.xy + p * rect.zw, 0, 1); }\n";
-/* Picture adjustment (layout.cfg brightness / contrast, Esc > Video): pic = (brightness - 1, contrast - 1),
- * so an unset uniform (0, 0) changes nothing (selector.c and the DRM lease share BLIT_FS without it). */
-#define PIC_GLSL "uniform vec2 pic;\n" \
-    "vec3 pic_adjust(vec3 c){ return clamp((c * (1.0 + pic.x) - 0.5) * (1.0 + pic.y) + 0.5, 0.0, 1.0); }\n"
+/* Picture adjustment (layout.cfg brightness / contrast, Esc > Video): pic = (brightness - 1, contrast - 1,
+ * colour-vision mode), so an unset uniform (0, 0, 0) changes nothing (selector.c and the DRM lease share
+ * BLIT_FS without it). The colour-vision correction (layout.cfg color_vision, qol.h) runs after it. */
+#define PIC_GLSL "uniform vec3 pic;\n" QOL_CVD_GLSL \
+    "vec3 pic_adjust(vec3 c){\n" \
+    "  return cvd_adjust(clamp((c * (1.0 + pic.x) - 0.5) * (1.0 + pic.y) + 0.5, 0.0, 1.0), pic.z); }\n"
 static const char *BLIT_FS =
     "#version 330 core\n"
     "in vec2 uv; out vec4 o; uniform sampler2D tex;\n" PIC_GLSL
     "void main(){ o = texture(tex, uv); o.rgb = pic_adjust(o.rgb); }\n";
 static void pic_uniform(GLint loc) {   /* loc: the program's "pic", cached when it was built */
-    glUniform2f(loc, g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f);
+    glUniform3f(loc, g_layout_cfg.brightness / 100.0f - 1.0f, g_layout_cfg.contrast / 100.0f - 1.0f,
+                (float)((unsigned)g_layout_cfg.cvd < LAYOUT_CVD_COUNT ? g_layout_cfg.cvd : 0));
 }
 
 /* ALBW_RB_BLOCK_BEGIN: the readback ring up to ALBW_RB_BLOCK_END builds on its own against gl.h (needs only
@@ -1111,6 +1144,7 @@ sdl_ok:
     } else if (g_layout_cfg.fullscreen) {
         SDL_SetWindowFullscreen(win, true);
     }
+    plat_qol_init();
     pace_restart();   /* the frame grid starts here */
     return 0;
 }
@@ -1120,6 +1154,7 @@ static __attribute__((noinline)) void ui_gl_reset(void);
 
 void plat_shutdown(void) {
     if (texpack_shutdown_bounded) texpack_shutdown_bounded();
+    plat_qol_shutdown();   /* recording flushed, controller light back to rest */
     rumble_hard_stop(true);
     rumble_set_gamepad(NULL);
     input_shutdown();
@@ -1416,7 +1451,9 @@ static void plat_set_windows(int separate, int save) {
 }
 
 /* the layout inside the window of one separate screen */
-static void plat_window_layout(int s, Layout *l) {
+/* noinline: layout_compute_single() copies the whole LayoutConfig; out of line, that copy stays out
+ * of plat_end_frame's stack frame (save states record its size) whatever LayoutConfig grows to */
+static __attribute__((noinline)) void plat_window_layout(int s, Layout *l) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(plat_window_of(s), &ww, &wh);
     layout_compute_single(&g_layout_cfg, s, ww, wh, l);
@@ -2650,6 +2687,7 @@ int plat_poll(void) {
         if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
+        plat_qol_event(&e);   /* focus / background: pause, mute, toggles; controller light on hotplug */
 #ifdef ALBW_ANDROID
         if (vpad_event(&e)) continue;   /* fingers: on-screen controls and the stylus */
 #endif
@@ -2687,6 +2725,7 @@ int plat_poll(void) {
         }
         g_menu_open = 1;
         g_menu_note[0] = 0;
+        plat_qol_menu_opened();
     }
     int ss_active = plat_single_screen_active();
     int paused = ss_active && game_pause_open();
@@ -2698,7 +2737,8 @@ int plat_poll(void) {
     if (ss_active && !g_ss_front && g_layout_cfg.show_bottom && paused) {
         plat_single_screen_flip();   /* e.g. save state loaded into Pause while overlay was up */
     }
-    if (in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
+    int replaying = plat_qol_replaying();
+    if (!replaying && in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
         plat_single_screen_flip();
     if (g_geom_dirty_ns && plat_ticks_ns() - g_geom_dirty_ns > 500000000ull) {  /* moves settled */
         g_geom_dirty_ns = 0;
@@ -2774,7 +2814,7 @@ int plat_poll(void) {
         in.touch_y = g_route_ty;
     }
     in.held = kb | gp | cp | (in.touch ? KEY_TOUCH : 0) | sk;
-    skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
+    if (!replaying) skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
     if (in.touch) in.held |= KEY_TOUCH;
     /* single-screen remaps only in the field (Link exists): at the title and the file select
      * Start goes to the game (straight to picking a save) and its own cursor works with the D-pad */
@@ -2789,7 +2829,7 @@ int plat_poll(void) {
      * the highlighted file. In single-screen mode, Start or A at the title (no player yet)
      * brings the bottom screen up; the top comes back once the player update runs (a save was
      * loaded). The game keeps its buttons meanwhile (g_ss_front). */
-    if (ss_active) {
+    if (ss_active && !replaying) {
         uint32_t pressed = in.held & ~prev;
         /* at_title(), not "!in_field": during a long
          * cutscene (Yuga's speech) the player update pauses for over 10 s, and every A press to
@@ -2813,35 +2853,40 @@ int plat_poll(void) {
      * leaving no way to reach the bottom screen without Tab (user) */
     static int start_prev;
     static int sel_suppressed;
-    int st = (in.held & KEY_START) != 0;
-    int sel = (in.held & KEY_SELECT) != 0;
-    if (!sel) sel_suppressed = 0;
-    if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
-        /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
-         * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
-         * does not use Select on the field.
-         * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
-         * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
-         * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
-         * emit a new game Start trigger). */
-        if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
-            plat_single_screen_flip();
-        in.held &= ~KEY_START;
-        if (was_bottom || g_layout_cfg.show_bottom) {
-            if (sel) sel_suppressed = 1;
-            in.held &= ~KEY_SELECT;
-        } else if (sel && !sel_suppressed) {
-            in.held = (in.held & ~KEY_SELECT) | KEY_START;
-        } else {
-            in.held &= ~KEY_SELECT;
+    if (!replaying) {
+        int st = (in.held & KEY_START) != 0;
+        int sel = (in.held & KEY_SELECT) != 0;
+        if (!sel) sel_suppressed = 0;
+        if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
+            /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
+             * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
+             * does not use Select on the field.
+             * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
+             * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
+             * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
+             * emit a new game Start trigger). */
+            if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
+                plat_single_screen_flip();
+            in.held &= ~KEY_START;
+            if (was_bottom || g_layout_cfg.show_bottom) {
+                if (sel) sel_suppressed = 1;
+                in.held &= ~KEY_SELECT;
+            } else if (sel && !sel_suppressed) {
+                in.held = (in.held & ~KEY_SELECT) | KEY_START;
+            } else {
+                in.held &= ~KEY_SELECT;
+            }
+        } else if (sel) {
+            /* keep a Select held from outside the remap (title, file select, two-screen, portrait
+             * override) suppressed until release */
+            sel_suppressed = 1;
         }
-    } else if (sel) {
-        /* keep a Select held from outside the remap (title, file select, two-screen, portrait
-         * override) suppressed until release */
-        sel_suppressed = 1;
+        start_prev = st;
+        sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
     }
-    start_prev = st;
-    sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
+    /* ALBW_RECORD snapshots the finalized game input (including mouse Skip & single-screen taps),
+     * and ALBW_REPLAY injects recorded game input at the same boundary (once per game frame). */
+    plat_qol_input(&in);
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;
     return 1;
@@ -3232,6 +3277,7 @@ static __attribute__((noinline)) void frame_pace(uint64_t now) {
 #include "ui_layout.c" /* Pure-C layout metrics & MTSDF unpacking */
 #include "ui_draw.c"   /* OpenGL 6-mode SDF/MTSDF widget kit, live preview & OSD */
 #include "menu.c"      /* Pause workspace & Name Entry overlay (pauses inside plat_end_frame) */
+#include "qol_plat.c"  /* quality-of-life features: background, record / replay, report, light */
 #ifdef ALBW_ANDROID
 #include "vpad.c"   /* on-screen controls */
 #include "screen2.c"   /* the bottom screen on a second display */
@@ -3352,6 +3398,7 @@ void plat_end_frame(void) {
     }
     if (g_menu_open) menu_run();   /* Esc menu: the game is paused here until it closes */
     ne_service();                  /* name entry asked by a game thread (menu.c, sdk/services.c) */
+    plat_qol_frame();              /* background pause, controller light, startup timing */
 
     /* 60 Hz pacing (on top of vsync, which may run at a different refresh rate, or by the swap itself:
      * pace_to); Debug > Speed scales the period, unlimited skips the wait */
@@ -3458,6 +3505,9 @@ int plat_prewarm_progress(int done, int total) {
     update_ui_confirm_boot();
 
     if (target != win) SDL_GL_MakeCurrent(win, ctx);
-    if (finished) pace_restart();   /* the grid starts after the prewarm, which measures no frame */
+    if (finished) {
+        plat_qol_prewarm_done();   /* startup timing */
+        pace_restart();   /* the grid starts after the prewarm, which measures no frame */
+    }
     return 0;
 }

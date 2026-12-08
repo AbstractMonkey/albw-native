@@ -1299,6 +1299,11 @@ static FILE *lx_fopen(const char *path, const char *mode) {
     snprintf(m, sizeof m, "%s%s", mode, strchr(mode, 'b') ? "" : "b");
     return fopen(path, m);
 }
+static FILE *lx_fdopen(int fd, const char *mode) {
+    char m[16];
+    snprintf(m, sizeof m, "%s%s", mode, strchr(mode, 'b') ? "" : "b");
+    return _fdopen(fd, m);
+}
 static int lx_setenv(const char *name, const char *value, int overwrite) {
     if (!overwrite && getenv(name)) return 0;
     return _putenv_s(name, value);
@@ -1398,6 +1403,8 @@ static int lx_fcntl(int fd, int cmd, ...) {
     return nfd;
 }
 static int lx_fdatasync(int fd) { return _commit(fd); }
+static int lx_fsync(int fd) { return _commit(fd); }
+static int lx_fileno(FILE *f) { return _fileno(f); }
 static int lx_ftruncate(int fd, long len) { return _chsize(fd, len); }
 static void fill_stat(uint8_t *st, const struct _stat64 *w) {
     memset(st, 0, 88);
@@ -1433,7 +1440,9 @@ static int lx_mkdir(const char *path, int mode) {
     return -1;
 }
 static int lx_rename(const char *a, const char *b) {
-    if (MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return 0;
+    /* WRITE_THROUGH: the move is on disk when it returns (layout / input / save-state writes are
+     * fsync + rename) */
+    if (MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) return 0;
     errno = EACCES;
     return -1;
 }
@@ -2019,12 +2028,13 @@ static const Imp g_imports[] = {
     I("__ctype_tolower_loc", lx_ctype_tolower_loc), I("__errno_location", lx_errno_location),
     I("cos", cos), I("pow", pow), I("powf", powf), I("expf", expf), I("sqrt", sqrt), I("sqrtf", sqrtf), I("fmodf", fmodf), I("lrintf", lrintf),
     I("sinf", sinf), I("cosf", cosf), I("floorf", floorf), I("ceilf", ceilf),   /* assets/bch.c, runtime/neighbour_terrain.c */
-    I("fopen", lx_fopen), I("freopen", freopen), I("setvbuf", setvbuf), I("putenv", _putenv), I("setenv", lx_setenv), I("strncat", strncat), I("fclose", fclose), I("fread", fread), I("fwrite", fwrite), I("fseek", fseek), I("ftell", ftell),
+    I("fopen", lx_fopen), I("fdopen", lx_fdopen), I("freopen", freopen), I("setvbuf", setvbuf), I("putenv", _putenv), I("setenv", lx_setenv), I("strncat", strncat), I("fclose", fclose), I("fread", fread), I("fwrite", fwrite), I("fseek", fseek), I("ftell", ftell),
     I("fflush", fflush), I("fgets", fgets), I("fputc", fputc), I("ferror", ferror), I("fprintf", fprintf),
     I("vfprintf", vfprintf), I("snprintf", snprintf), I("vsnprintf", vsnprintf), I("__isoc99_sscanf", sscanf),
     I("vsscanf", vsscanf), I("vfscanf", vfscanf), I("fmemopen", lx_fmemopen),
     I("open", lx_open), I("close", lx_close), I("read", lx_read), I("write", lx_write), I("pread", lx_pread), I("pwrite", lx_pwrite),
     I("fcntl", lx_fcntl), I("fdatasync", lx_fdatasync), I("ftruncate", lx_ftruncate), I("fstat", lx_fstat),
+    I("fsync", lx_fsync), I("fileno", lx_fileno),
     I("stat", lx_stat), I("lstat", lx_stat), I("access", lx_access), I("mkdir", lx_mkdir), I("rename", lx_rename),
     I("remove", remove), I("unlink", _unlink), I("readlink", lx_readlink), I("nftw", lx_nftw),
     I("clock_gettime", lx_clock_gettime), I("nanosleep", lx_nanosleep), I("clock_nanosleep", lx_clock_nanosleep),
@@ -2402,9 +2412,22 @@ int main(int argc, char **argv) {
         /* the log goes next to ALBW.exe (easy to find and send); the user folder if that is not writable */
         char beside[MAX_PATH * 2];
         snprintf(beside, sizeof beside, "%s/albw.log", g_exe_dir);
-        FILE *probe = fopen(beside, "w");   /* a failed freopen would leave stderr closed */
-        if (probe) { fclose(probe); freopen(beside, "w", stderr); snprintf(log, sizeof log, "%s", beside); }
-        else freopen(log, "w", stderr);
+        char old[MAX_PATH * 2 + 4];   /* the previous run's log stays as albw.log.1 (bug reports) */
+        snprintf(old, sizeof old, "%s.1", beside);
+        const char *bmode = "w";
+        if (GetFileAttributesA(beside) != INVALID_FILE_ATTRIBUTES &&
+            !MoveFileExA(beside, old, MOVEFILE_REPLACE_EXISTING))
+            bmode = "a";   /* rotation failed: preserve the existing log instead of truncating it */
+        FILE *probe = fopen(beside, bmode);   /* a failed freopen would leave stderr closed */
+        if (probe) { fclose(probe); freopen(beside, bmode, stderr); snprintf(log, sizeof log, "%s", beside); }
+        else {   /* the user folder's log keeps its previous run as well */
+            snprintf(old, sizeof old, "%s.1", log);
+            const char *lmode = "w";
+            if (GetFileAttributesA(log) != INVALID_FILE_ATTRIBUTES &&
+                !MoveFileExA(log, old, MOVEFILE_REPLACE_EXISTING))
+                lmode = "a";
+            freopen(log, lmode, stderr);
+        }
         snprintf(g_log_path, sizeof g_log_path, "%s", log);
         static char env_log[MAX_PATH * 2 + 20];
         snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);

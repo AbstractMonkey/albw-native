@@ -39,6 +39,25 @@ static uint64_t g_underruns;
 static struct timespec g_next;    /* wall-clock pacing */
 static FILE *g_wav;
 static uint32_t g_wav_frames;
+/* Master volume and background mute (layout.cfg volume / background_mute, set by the platform's
+ * Esc menu): applied in the stream callback to every sample the device pulls. Plain atomics: the
+ * callback never takes a game lock or waits for the sound thread, so neither can deadlock against
+ * albw_ss_host_enter / leave. */
+static int g_gain_milli = 1000;   /* amplitude x 1000 */
+static int g_muted;
+static char g_dev_name[128];      /* playback device by name, "" = the system default (g_dev_mu) */
+/* The stream's life (aud_out_open on the game thread that starts the sound, aud_out_set_device from
+ * the Esc menu, aud_out_close): g_dev_mu, never taken by the callback, so destroying a stream (which
+ * waits for a running callback) cannot deadlock; order g_dev_mu then g_mu. g_open is read by the
+ * sound thread (aud_out_wait / _push) without a lock: atomic. g_started: aud_out_open reached the
+ * device (SDL audio up, ALBW_AUDIO not 0), so a device switch may open a stream even after a failed one. */
+static pthread_mutex_t g_dev_mu = PTHREAD_MUTEX_INITIALIZER;
+#ifndef ALBW_ANDROID
+static bool g_started;   /* Android: the system routes the one stream, no device switch */
+#define OUT_STARTED(v) (g_started = (v))
+#else
+#define OUT_STARTED(v) ((void)0)
+#endif
 
 static void cv_init(void) {
     if (g_cv_init) return;
@@ -55,6 +74,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
     (void)total;
     int need = additional / (int)(2 * sizeof(float));
     float tmp[512 * 2];
+    int gm = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_gain_milli, __ATOMIC_RELAXED);
+    float gain = (float)gm / 1000.0f;
     pthread_mutex_lock(&g_mu);
     while (need > 0) {
         int n = need > 512 ? 512 : need;
@@ -69,6 +90,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
             memset(tmp + 2 * have, 0, (size_t)(n - have) * 2 * sizeof(float));
             g_underruns++;
         }
+        if (gm != 1000)
+            for (int i = 0; i < 2 * n; i++) tmp[i] *= gain;
         SDL_PutAudioStreamData(s, tmp, n * (int)(2 * sizeof(float)));
         need -= n;
     }
@@ -99,6 +122,145 @@ static void wav_header(FILE *f, uint32_t frames) {
     fseek(f, 0, SEEK_END);
 }
 
+/* Unique, stable key (<= 127 bytes) for playback device ids[idx]: unique short names stay verbatim,
+ * overlong names truncate identically across list and lookup, and duplicate names get " (2)", ...
+ * (avoid '#' so layout.cfg comment filtering accepts the saved name). */
+static void out_format_device_key(const SDL_AudioDeviceID *ids, int idx, char *out, size_t cap) {
+    const char *nm = SDL_GetAudioDeviceName(ids[idx]);
+    if (!nm || !*nm) {
+        if (cap) out[0] = 0;
+        return;
+    }
+    char base[128];
+    snprintf(base, sizeof base, "%s", nm);
+    int occ = 1;
+    for (int j = 0; j < idx; j++) {
+        const char *prev = SDL_GetAudioDeviceName(ids[j]);
+        if (!prev || !*prev) continue;
+        char pbase[128];
+        snprintf(pbase, sizeof pbase, "%s", prev);
+        if (!strcmp(pbase, base)) occ++;
+    }
+    if (occ == 1) {
+        snprintf(out, cap, "%s", base);
+        return;
+    }
+    char suf[24];
+    int sl = snprintf(suf, sizeof suf, " (%d)", occ);
+    size_t keep = cap > (size_t)sl + 1 ? cap - 1 - (size_t)sl : 0;
+    size_t bl = strlen(base);
+    if (bl > keep) bl = keep;
+    memcpy(out, base, bl);
+    snprintf(out + bl, cap - bl, "%s", suf);
+}
+
+/* If name ends with " (<digits>)", copy the base prefix into out and return 1. */
+static int out_strip_dup_suffix(const char *name, char *out, size_t cap) {
+    size_t len = strlen(name);
+    if (len < 5 || name[len - 1] != ')') return 0;
+    size_t i = len - 2;
+    while (i > 0 && name[i] >= '0' && name[i] <= '9') i--;
+    if (i == len - 2 || i < 2 || name[i] != '(' || name[i - 1] != ' ') return 0;
+    size_t bl = i - 1;
+    if (!bl || bl >= cap) return 0;
+    memcpy(out, name, bl);
+    out[bl] = 0;
+    return 1;
+}
+
+/* the playback device named name ("" or not found: the system default) */
+static SDL_AudioDeviceID out_find_device(const char *name) {
+    SDL_AudioDeviceID r = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+    if (!name[0]) return r;
+    int n = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n; i++) {
+        char key[128];
+        out_format_device_key(ids, i, key, sizeof key);
+        if (key[0] && !strcmp(key, name)) {
+            r = ids[i];
+            break;
+        }
+    }
+    /* Graceful fallback when one of multiple identical endpoints was unplugged */
+    if (r == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK && ids) {
+        char prefix[128];
+        if (out_strip_dup_suffix(name, prefix, sizeof prefix)) {
+            size_t pl = strlen(prefix);
+            for (int i = 0; i < n; i++) {
+                const char *nm = SDL_GetAudioDeviceName(ids[i]);
+                if (nm && !strncmp(nm, prefix, pl)) {
+                    r = ids[i];
+                    break;
+                }
+            }
+        }
+    }
+    SDL_free(ids);
+    if (r == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) fprintf(stderr, "audio: no device '%s', using the default\n", name);
+    return r;
+}
+
+void aud_out_set_volume(float gain) {
+    int g = (int)lrintf((gain < 0 ? 0 : gain > 1 ? 1 : gain) * 1000.0f);
+    __atomic_store_n(&g_gain_milli, g, __ATOMIC_RELAXED);
+}
+
+void aud_out_set_mute(int on) { __atomic_store_n(&g_muted, on ? 1 : 0, __ATOMIC_RELAXED); }
+
+int aud_out_list_devices(char (*names)[128], int max) {
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;
+    int n = 0, k = 0;
+    SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
+    for (int i = 0; ids && i < n && k < max; i++) {
+        char key[128];
+        out_format_device_key(ids, i, key, sizeof key);
+        if (key[0]) snprintf(names[k++], 128, "%s", key);
+    }
+    SDL_free(ids);
+    return k;
+}
+
+int aud_out_set_device(const char *name) {
+    pthread_mutex_lock(&g_dev_mu);
+    snprintf(g_dev_name, sizeof g_dev_name, "%s", name ? name : "");
+#ifdef ALBW_ANDROID
+    pthread_mutex_unlock(&g_dev_mu);
+    return 0;   /* Android: the system routes the one stream */
+#else
+    if (!g_started) {   /* not open yet (or no sound at all): aud_out_open picks the name up */
+        pthread_mutex_unlock(&g_dev_mu);
+        return 0;
+    }
+    /* the callback takes g_mu only around the ring and never g_dev_mu: destroying the old stream
+     * (which waits for a running callback) cannot deadlock. A stream lost by an earlier failed switch
+     * (or a failed open) is simply opened again. */
+    if (g_stream) SDL_DestroyAudioStream(g_stream);
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, AUD_RATE};
+    SDL_AudioDeviceID dev = out_find_device(g_dev_name);
+    g_stream = SDL_OpenAudioDeviceStream(dev, &spec, stream_cb, NULL);
+    if (!g_stream && dev != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) {
+        dev = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;   /* the chosen one failed: the default */
+        g_stream = SDL_OpenAudioDeviceStream(dev, &spec, stream_cb, NULL);
+    }
+    if (!g_stream) {
+        fprintf(stderr, "audio: cannot reopen the playback device: %s (no sound)\n", SDL_GetError());
+        __atomic_store_n(&g_open, false, __ATOMIC_RELEASE);   /* aud_out_wait paces by the clock from here */
+        pthread_mutex_lock(&g_mu);
+        pthread_cond_broadcast(&g_cv);   /* a sound thread waiting for room: wake it to see that */
+        pthread_mutex_unlock(&g_mu);
+        pthread_mutex_unlock(&g_dev_mu);
+        return -1;
+    }
+    SDL_ResumeAudioStreamDevice(g_stream);
+    __atomic_store_n(&g_open, true, __ATOMIC_RELEASE);
+    fprintf(stderr, "audio: playback device %s\n",
+            dev != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK ? g_dev_name : "(system default)");
+    pthread_mutex_unlock(&g_dev_mu);
+    return 0;
+#endif
+}
+
 bool aud_out_open(void) {
     pthread_mutex_lock(&g_mu);
     cv_init();
@@ -120,6 +282,8 @@ bool aud_out_open(void) {
         return false;
     }
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, AUD_RATE};
+    pthread_mutex_lock(&g_dev_mu);
+    OUT_STARTED(true);
 #ifdef ALBW_ANDROID
     /* Android: the device at its own rate (48 kHz), so SDL's stream is the one resampler; asked for
      * 32728 Hz, AAudio resampled a second time behind SDL (a tenth of a core on a Pixel 6) */
@@ -139,26 +303,39 @@ bool aud_out_open(void) {
     }
     if (!g_stream)
 #endif
-    g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
+    {
+        SDL_AudioDeviceID dev = out_find_device(g_dev_name);
+        g_stream = SDL_OpenAudioDeviceStream(dev, &spec, stream_cb, NULL);
+        if (!g_stream && dev != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)   /* the chosen one failed: the default */
+            g_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, stream_cb, NULL);
+    }
     if (!g_stream) {
         fprintf(stderr, "audio: no playback device: %s (no sound)\n", SDL_GetError());
+        pthread_mutex_unlock(&g_dev_mu);
         return false;
     }
     SDL_ResumeAudioStreamDevice(g_stream);
-    g_open = true;
+    __atomic_store_n(&g_open, true, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&g_dev_mu);
     fprintf(stderr, "audio: SDL3 '%s', %d Hz stereo source, target latency %zu samples\n",
             SDL_GetCurrentAudioDriver(), AUD_RATE, g_target);
     return true;
 }
 
 void aud_out_close(void) {
+    pthread_mutex_lock(&g_dev_mu);
     if (g_stream) {
         SDL_DestroyAudioStream(g_stream);
         g_stream = NULL;
     }
     if (g_open && g_underruns)
         fprintf(stderr, "audio: %llu device underruns\n", (unsigned long long)g_underruns);
-    g_open = false;
+    __atomic_store_n(&g_open, false, __ATOMIC_RELEASE);
+    OUT_STARTED(false);
+    pthread_mutex_lock(&g_mu);
+    if (g_cv_init) pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
+    pthread_mutex_unlock(&g_dev_mu);
     if (g_wav) {
         wav_header(g_wav, g_wav_frames);
         fclose(g_wav);
@@ -175,28 +352,38 @@ static void timespec_add_ns(struct timespec *t, long ns) {
 }
 
 void aud_out_wait(void) {
-    if (!g_open) {
-        /* wall clock: one frame period = 160 / 32728.498 s */
-        static double acc;
-        acc += (double)AUD_FRAME * 1.0e9 / (double)AUD_RATE_EXACT;
-        long ns = (long)acc;
-        acc -= (double)ns;
-        timespec_add_ns(&g_next, ns);
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - g_next.tv_sec > 1) g_next = now;   /* stalled: do not catch up */
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &g_next, NULL) == EINTR) {
+    static double acc;
+    static bool was_open;
+    bool open = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
+    if (open) {
+        was_open = true;
+        pthread_mutex_lock(&g_mu);
+        while (__atomic_load_n(&g_open, __ATOMIC_ACQUIRE) && g_count + AUD_FRAME > g_target) {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            timespec_add_ns(&t, 50 * 1000 * 1000);   /* device stalled: still progress at 20 Hz */
+            if (pthread_cond_timedwait(&g_cv, &g_mu, &t) == ETIMEDOUT) break;
         }
-        return;
+        open = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
+        pthread_mutex_unlock(&g_mu);
+        if (open) return;
     }
-    pthread_mutex_lock(&g_mu);
-    while (g_count + AUD_FRAME > g_target) {
-        struct timespec t;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        timespec_add_ns(&t, 50 * 1000 * 1000);   /* device stalled: still progress at 20 Hz */
-        if (pthread_cond_timedwait(&g_cv, &g_mu, &t) == ETIMEDOUT) break;
+    if (was_open) {
+        /* transitioned from audio device to wall-clock pacing: rebase deadline to avoid catch-up bursts */
+        clock_gettime(CLOCK_MONOTONIC, &g_next);
+        acc = 0.0;
+        was_open = false;
     }
-    pthread_mutex_unlock(&g_mu);
+    /* wall clock: one frame period = 160 / 32728.498 s */
+    acc += (double)AUD_FRAME * 1.0e9 / (double)AUD_RATE_EXACT;
+    long ns = (long)acc;
+    acc -= (double)ns;
+    timespec_add_ns(&g_next, ns);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec - g_next.tv_sec > 1) g_next = now;   /* stalled: do not catch up */
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &g_next, NULL) == EINTR) {
+    }
 }
 
 void aud_out_push(const float *frame, int samples) {
@@ -207,7 +394,7 @@ void aud_out_push(const float *frame, int samples) {
         fwrite(pcm, 4, (size_t)n, g_wav);
         g_wav_frames += (uint32_t)n;
     }
-    if (!g_open) return;
+    if (!__atomic_load_n(&g_open, __ATOMIC_ACQUIRE)) return;
     pthread_mutex_lock(&g_mu);
     for (int i = 0; i < samples; i++) {
         if (g_count >= RING_FRAMES) {   /* overflow: drop the oldest */

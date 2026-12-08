@@ -394,7 +394,7 @@ suite_render_standalone() {
     done
 }
 
-# --- 4. Standalone platform tests (pacing, update_ui, update_install, rumble, readback) ---
+# --- 4. Standalone platform tests (pacing, update_ui, update_install, qol, rumble, readback) ---
 suite_platform_standalone() {
     local m
     local -a SDL_CFLAGS=()
@@ -409,6 +409,9 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror \
             native/platform/test/update_install_test.c -lz -o "$TMP/update_install_test$m" || return 1
         "$TMP/update_install_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/qol.c native/platform/test/qol_test.c -lm -o "$TMP/qol_test$m" || return 1
+        "$TMP/qol_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
             native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
         "$TMP/readback_test$m" || return 1

@@ -70,7 +70,7 @@ typedef struct {
 } UiKern;
 #endif
 
-#define UI_MAX_VISIBLE_ROWS 32
+#define UI_MAX_VISIBLE_ROWS 128   /* all sections combined (~90 rows) for full settings search */
 
 typedef struct {
     UiRowKind kind;
