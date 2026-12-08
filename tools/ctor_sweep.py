@@ -36,13 +36,15 @@ import gen_data as gd
 
 IMG_END = gd.DATA + gd.DATA_SIZE
 BSS_END = gd.BSS + gd.BSS_SIZE
-# the EU code image and the USA<->EU function map, loaded by _load() (main), so that importing this
-# module (tools/tests/test_ctor_sweep.py) needs neither capstone nor the ROM
+# the EU code image and the USA<->EU function map, loaded on first use by _load() (main, rd, sweep),
+# so that importing this module (tools/tests/test_ctor_sweep.py) needs neither capstone nor the ROM
 code = emap = fn_of = eu_of = starts = None
 
 
 def _load():
     global code, emap, fn_of, eu_of, starts
+    if code is not None:
+        return
     code = open(os.path.join(DEC, "rom", "eu_code.bin"), "rb").read()
     emap = json.load(open(os.path.join(DEC, "shared", "eu_usa_map.json")))
     fn_of = {int(v["eu"], 16): "func_" + k for k, v in emap.items()}
@@ -51,6 +53,7 @@ def _load():
 
 
 def rd(a):
+    _load()
     return struct.unpack_from("<I", code, a - gd.TEXT)[0]
 
 
@@ -78,6 +81,7 @@ def section(a):
 
 
 def sweep(eu):
+    _load()
     end = starts[bisect.bisect_right(starts, eu)] if bisect.bisect_right(starts, eu) < len(starts) else eu + 0x400
     import capstone
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)

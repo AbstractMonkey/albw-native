@@ -13,8 +13,10 @@
 #pragma diag_warning 188
 
 extern char bss_00747824[];
-extern unsigned func_001151EC(unsigned, unsigned, unsigned);
-extern void func_004CEAF0(unsigned);
+/* as defined in native/core/math_mtx.c (Matrix34 copy; the ARM's third register r2 is a leftover
+ * the callee never reads) and native/gameplay/func_004CEAF0.c */
+extern unsigned func_001151EC(void *dst, const void *src);
+extern int func_004CEAF0(int obj);
 /* the compiled definition (ghidra_fallback/.../func_0018EDF8.c): (undefined4, float *, uint, int, int) */
 extern int func_0018EDF8(unsigned, float *, unsigned, int, int);
 void func_003AB344(unsigned a0)
@@ -28,8 +30,8 @@ void func_003AB344(unsigned a0)
   obj = *(unsigned *)((char *)a0 + 4);
   idx = *(unsigned *)((char *)obj + 0x8F4);
   tbl = *(unsigned *)((char *)*(unsigned *)((char *)*(unsigned *)((char *)obj + 0x8D4) + 0x24) + 0x14);
-  func_001151EC(model + 0x80, tbl + ((idx + (idx << 1)) << 4), model + 0x80);
-  func_004CEAF0(*(unsigned *)((char *)a0 + 0x34));
+  func_001151EC((char *)model + 0x80, (char *)tbl + ((idx + (idx << 1)) << 4));
+  func_004CEAF0((int)*(unsigned *)((char *)a0 + 0x34));
   if (*(unsigned char *)((char *)a0 + 0x38) == 0)
     return;
   *(unsigned char *)((char *)a0 + 0x38) = 0;
