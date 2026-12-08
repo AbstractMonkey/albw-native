@@ -306,6 +306,20 @@ fi
 # Android: hard-float fixes patched into the linked library in place (an integer argument Ghidra typed
 # float; tools/armpatch.py): nothing moves, so save states of the previous build keep loading
 if [[ $ARCH == android ]]; then python3 tools/armpatch.py $OUT || exit 1; fi
+# GL function pointers (native/platform/gl.h, named like the GL functions) must stay out of .dynsym: there
+# they interpose libGL for every library that calls GL by name, and Steam's overlay crashed calling
+# &glGetString as code (GitHub #82). gl.h declares them hidden; this catches a definition that is not.
+READELF=$(command -v llvm-readelf || command -v readelf || true)
+if [[ -z $READELF ]]; then
+    echo "link: WARNING: exported-GL-symbol check skipped (llvm-readelf not found)" >&2
+else
+    gl_leak=$("$READELF" -W --dyn-syms $OUT | awk '$7 != "UND" && $8 ~ /^(gl|egl|glX)[A-Z]/ {sub(/@.*/, "", $8); print $8}' | sort -u)
+    if [[ -n $gl_leak ]]; then
+        echo "link: ERROR: $OUT exports GL-named symbols (they interpose libGL, GitHub #82; declare them hidden):" >&2
+        echo "$gl_leak" | head -20 | sed 's/^/    /' >&2
+        exit 1
+    fi
+fi
 # functions that run on into the next one (uninitialised Ghidra register stand-ins, BOOT_LOG 137)
 # Warning-only by default; set ALBW_STRICT_FALLTHROUGH=1 to make failures fatal.
 if ! python3 tools/fallthrough_bin.py "$OUT"; then

@@ -6,7 +6,7 @@
 # It is the standard AppImage "type2 runtime" with one change (packaging/appimage/runtime-fallback.patch):
 # where the AppImage cannot be mounted it unpacks itself and runs, instead of giving up. Steam starts
 # games inside a container that has no fusermount, so the standard stub fails there with "Cannot mount
-# AppImage" (Steam Deck). Needs git and podman or docker. Releases carry the built file as
+# AppImage" (Steam Deck). Needs git and podman or docker (ALBW_CONTAINER=<path>: that one). Releases carry the built file as
 # albw-appimage-runtime-x86_64, which tools/make_appimage.sh downloads where it cannot be built.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +15,7 @@ PATCH=$PWD/packaging/appimage/runtime-fallback.patch
 OUT=build/appimage-tools/runtime-x86_64
 KEY=$(printf '%s %s' "$COMMIT" "$(sha256sum < "$PATCH")")
 if [[ -f $OUT && -f $OUT.key && $(cat $OUT.key) == "$KEY" ]]; then echo "== AppImage runtime: $OUT (up to date)"; exit 0; fi
-CT=$(command -v podman || command -v docker || true)
+CT=${ALBW_CONTAINER:-$(command -v podman || command -v docker || true)}   # as tools/make_release_appimage.sh
 [[ -n $CT ]] || { echo "needs podman or docker"; exit 1; }
 mkdir -p build/appimage-tools
 WORK=$(mktemp -d -p build/appimage-tools runtime.XXXX)

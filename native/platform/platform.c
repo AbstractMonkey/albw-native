@@ -23,6 +23,9 @@ __attribute__((weak)) void prof_frame(void) {}
 #include <unistd.h>
 #include <errno.h>
 #include <signal.h>
+#ifndef ALBW_WINDOWS
+#include "video_driver.h"   /* plat_init's second SDL_Init: SDL's own environment copy (GitHub #81) */
+#endif
 
 /* Screen layout engine (presets, custom layout, touch mapping), shared with the Qt frontend.
  * Compiled into this translation unit so the build scripts that compile platform.c alone
@@ -64,7 +67,8 @@ _Static_assert(KEY_A == 1u << 0 && KEY_L == 1u << 9 && KEY_ZL == 1u << 14 && KEY
 #include "rumble_hooks.h"
 #endif
 
-#define GL_DEFINE(ret, name, args) ret (GLPCS *name) args;
+/* hidden (gl.h GL_HIDDEN): never exported from the executable, where they would interpose libGL (#82) */
+#define GL_DEFINE(ret, name, args) GL_HIDDEN ret (GLPCS *name) args;
 GL_FUNCS(GL_DEFINE)
 #undef GL_DEFINE
 
@@ -1007,6 +1011,10 @@ int plat_init(const char *title, const PlatConfig *c) {
                 fprintf(stderr, "platform: no 32-bit libEGL (%s): using X11 (GLX) instead of Wayland\n", SDL_GetError());
             }
         }
+        /* gamescope's Wayland socket is the only display: SDL needs it as WAYLAND_DISPLAY (no driver is named
+         * here, so the retry below, which offers it too, would not run) */
+        if (plat_gamescope_wayland(true))
+            fprintf(stderr, "platform: WAYLAND_DISPLAY=%s (gamescope's socket, no other display)\n", getenv("WAYLAND_DISPLAY"));
     }
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -1027,13 +1035,13 @@ int plat_init(const char *title, const PlatConfig *c) {
                 }
             }
         }
-        /* second try: let SDL choose among all its drivers (Wayland on gamescope's own socket if that is all there is) */
+        /* second try: let SDL choose among all its drivers (Wayland on gamescope's own socket if that is all there is).
+         * SDL keeps its own copy of the environment and an environment variable outranks a normal hint, so
+         * unsetenv + SDL_SetHint asked for the same driver again (#81): video_driver.h changes both copies. */
         if (getenv("SDL_VIDEO_DRIVER") || SDL_GetHint(SDL_HINT_VIDEO_DRIVER)) {
             fprintf(stderr, "platform: retrying with SDL's automatic video driver choice\n");
-            unsetenv("SDL_VIDEO_DRIVER");
-            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "");
-            const char *gw = getenv("GAMESCOPE_WAYLAND_DISPLAY");
-            if (gw && *gw && !(getenv("WAYLAND_DISPLAY") && *getenv("WAYLAND_DISPLAY"))) setenv("WAYLAND_DISPLAY", gw, 1);
+            if (!plat_video_driver_force("")) fprintf(stderr, "platform: video driver hint: %s\n", SDL_GetError());
+            plat_gamescope_wayland(false);
             if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) goto sdl_ok;
             fprintf(stderr, "SDL_Init (retry): %s\n", SDL_GetError());
         }
