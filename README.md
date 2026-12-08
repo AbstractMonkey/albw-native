@@ -85,7 +85,7 @@ non-Steam game to play in Game Mode or Desktop Mode (use v0.4.1 or newer: v0.4.1
 Steam Desktop Mode overlay crash, issue #82, and Wayland/X11 startup fallback, issue #81; earlier
 AppImages before v0.2.19 also needed `APPIMAGE_EXTRACT_AND_RUN=1 %command%` or no Steam Linux
 Runtime compatibility tool).
-L3+R3 opens the game's menu.
+L3 (or Guide) opens the game's menu; the mouse cursor hides while the controller is in use.
 
 ### ARM Linux (32-bit ARM build, AYN Thor)
 
@@ -134,7 +134,7 @@ are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-H
 
 | Key | Action |
 |---|---|
-| Esc / F1 (controller: L3+R3 or Guide) | pause menu (`File`, `Display`, `Screens`, `Controls`, `Support`, `Advanced`), with live preview, save-state thumbnails, search (`/` or `Ctrl+F`), and quick reset (`Backspace`, Pad-`X`, or clicking the row's `R` badge) |
+| Esc / F1 (controller: L3 or Guide) | pause menu (`File`, `Display`, `Screens`, `Controls`, `Support`, `Advanced`), with live preview, save-state thumbnails, search (`/` or `Ctrl+F`), and quick reset (`Backspace`, Pad-`X`, or clicking the row's `R` badge) |
 | F2 / F3 | cycle screen layout preset / open interactive layout editor (joined window) |
 | F4 | swap top and bottom screens (joined window) |
 | F5 | one window or two windows |
