@@ -1754,3 +1754,12 @@ void albw_gfx_ss_load(SsBuf *b) {
     }
     unlock();
 }
+
+/* both screens show the game's own image, not present_now's fill colour: after a load, not until
+ * the loaded game transfers a frame (platform/qol_plat.c: no save-state picture before that) */
+int albw_gfx_screens_shown(void) {
+    lock();
+    const void *m0 = G.shown_mem[0], *m1 = G.shown_mem[1];
+    unlock();
+    return render_display_shown(m0) && render_display_shown(m1);
+}

@@ -187,6 +187,7 @@ static UI_DRAW_NOINLINE void ui_gl_reset(void) {
     g_ui_nv = 0;
     g_ui_scissor_sp = 0;
     g_zoom_preview_active = 0;
+    plat_qol_gl_reset();   /* the save-state preview's textures (qol_plat.c) */
 }
 
 static UI_DRAW_NOINLINE void ui_flush(void) {

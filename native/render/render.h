@@ -161,6 +161,8 @@ void render_block_copy(const void *src, void *dst, uint32_t size);
  * `screen` (0 top, 1 bottom; call after plat_begin_screen), applying the LCD rotation. Returns 1
  * when the display buffer has a GL image (else the caller falls back). */
 int render_scanout(int screen, const void *mem);
+/* 1 when render_scanout would draw display buffer `mem` (it has a GL image): save-state pictures */
+int render_display_shown(const void *mem);
 
 /* ------------------------------------------------------------------ recording (any thread) */
 

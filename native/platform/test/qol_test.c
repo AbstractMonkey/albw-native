@@ -375,6 +375,35 @@ static void test_files(void) {
     CHECK(file_text(badlog, buf, sizeof buf) == 0 && !strcmp(buf, "keep"));
     remove(badlog);
     rmdir(badlog1);
+    /* a long state path (the save-state folder allows ~4 KB): its .tmp is still found */
+    char longp[4300], longtmp[4400], longdead[4500];
+    int k = snprintf(longp, sizeof longp, "%s", dir), ends[8], nd = 0;
+    while (k < 1300 && nd < 8) {   /* nested 200-char folders (NAME_MAX is 255) */
+        longp[k++] = '/';
+        for (int j = 0; j < 200; j++) longp[k++] = 'd';
+        longp[k] = 0;
+        CHECK(mkdir(longp, 0755) == 0);
+        ends[nd++] = k;
+    }
+    snprintf(longp + k, sizeof longp - (size_t)k, "/slot1.state.png");
+    snprintf(longtmp, sizeof longtmp, "%s.tmp", longp);
+    snprintf(longdead, sizeof longdead, "%s.tmp.%u.1", longp, (unsigned)dead_pid);
+    f = fopen(longtmp, "w");
+    CHECK(f != NULL);
+    FILE *fdp = fopen(longdead, "w");
+    CHECK(fdp != NULL);
+    if (fdp) fclose(fdp);
+    if (f) {
+        fclose(f);
+        CHECK(utime(longtmp, &old_t) == 0);
+        const char *lp[] = {longp};
+        CHECK(qol_remove_stale_tmp(lp, 1) == 2);
+        CHECK(access(longtmp, F_OK) != 0);
+        CHECK(access(longdead, F_OK) != 0);
+        remove(longtmp);
+    }
+    remove(longdead);
+    while (nd > 0) { longp[ends[--nd]] = 0; rmdir(longp); }
     remove(log1);
     rmdir(dir);
 }
@@ -465,6 +494,235 @@ static void test_review_fixes(void) {
     CHECK(!strcmp(out, "Link albw /mnt/<user>/log (<user>) x86 user=<user>"));
 }
 
+/* ------------------------------------------------------------------ save-state thumbnails */
+#include <zlib.h>
+static int z_deflate(uint8_t *d, size_t *dn, const uint8_t *s, size_t sn) {
+    uLongf n = *dn;
+    if (compress2(d, &n, s, sn, 9) != Z_OK) return -1;
+    *dn = n;
+    return 0;
+}
+static int z_inflate(uint8_t *d, size_t *dn, const uint8_t *s, size_t sn) {
+    uLongf n = *dn;
+    if (uncompress(d, &n, s, sn) != Z_OK || n != *dn) return -1;
+    return 0;
+}
+static const QolCodec ZC = {z_deflate, z_inflate}, SC = {NULL, NULL};
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void put_be32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+/* offset of the length field of the first chunk of that type, -1 = none */
+static long find_chunk(const uint8_t *p, size_t n, const char *type) {
+    size_t o = 8;
+    while (o + 12 <= n) {
+        uint32_t len = be32(p + o);
+        if (!memcmp(p + o + 4, type, 4)) return (long)o;
+        o += 12 + (size_t)len;
+    }
+    return -1;
+}
+static void fix_crc(uint8_t *p, long o) {
+    uint32_t len = be32(p + o);
+    put_be32(p + o + 8 + len, (uint32_t)crc32(0, p + o + 4, len + 4));
+}
+static uint8_t *dup_png(const uint8_t *p, size_t n) { uint8_t *d = malloc(n + 64); memcpy(d, p, n); return d; }
+
+static int decode_rc(const uint8_t *p, size_t n, const QolCodec *c) {
+    uint8_t *rgb = NULL;
+    int w, h;
+    char t[QOL_PNG_TEXT_MAX + 1];
+    int rc = qol_png_decode(p, n, c, QOL_THUMB_KEY, &rgb, &w, &h, t, sizeof t);
+    free(rgb);
+    return rc;
+}
+
+static uint8_t srgb8_of_linear(double l) {
+    double s = l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1.0 / 2.4) - 0.055;
+    return (uint8_t)lround(s * 255.0);
+}
+
+static void test_thumbs(void) {
+    /* FNV-1a 64 reference values */
+    CHECK(qol_fnv1a64(QOL_FNV64_INIT, "", 0) == 0xcbf29ce484222325ull);
+    CHECK(qol_fnv1a64(QOL_FNV64_INIT, "a", 1) == 0xaf63dc4c8601ec8cull);
+    CHECK(qol_fnv1a64(QOL_FNV64_INIT, "foobar", 6) == 0x85944171f73967e8ull);
+    CHECK(qol_fnv1a64(qol_fnv1a64(QOL_FNV64_INIT, "foo", 3), "bar", 3) == 0x85944171f73967e8ull);
+
+    CHECK(qol_thumb_width(400, 240) == 200);
+    CHECK(qol_thumb_width(427, 240) == 214);
+    CHECK(qol_thumb_width(320, 240) == 160);
+    CHECK(qol_thumb_width(3200, 1920) == 200);
+    CHECK(qol_thumb_width(10000, 10) == QOL_THUMB_MAX_W);
+    CHECK(qol_thumb_width(1, 1000) == 1);
+    CHECK(qol_thumb_width(0, 240) == 0 && qol_thumb_width(400, 0) == 0);
+
+    /* a flat colour stays exactly that colour at any ratio */
+    int sw = 800, sh = 480;
+    uint8_t *src = malloc((size_t)sw * sh * 4), *dst = malloc(256 * 120 * 3);
+    for (int i = 0; i < sw * sh; i++) { src[i * 4] = 77; src[i * 4 + 1] = 140; src[i * 4 + 2] = 200; src[i * 4 + 3] = 9; }
+    CHECK(qol_downscale_rgba(src, sw, sh, dst, 200, 120) == 0);
+    int flat = 1;
+    for (int i = 0; i < 200 * 120; i++) flat &= dst[i * 3] == 77 && dst[i * 3 + 1] == 140 && dst[i * 3 + 2] == 200;
+    CHECK(flat);
+    CHECK(qol_downscale_rgba(src, 427, 240, dst, 214, 120) == 0);   /* 427 -> 214: fractional */
+    flat = 1;
+    for (int i = 0; i < 214 * 120; i++) flat &= dst[i * 3] == 77 && dst[i * 3 + 1] == 140 && dst[i * 3 + 2] == 200;
+    CHECK(flat);
+    /* black + white averaged in linear light: sRGB 188, not 128 */
+    uint8_t cb[16] = {0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255};
+    CHECK(qol_downscale_rgba(cb, 2, 2, dst, 1, 1) == 0);
+    CHECK(dst[0] == srgb8_of_linear(0.5) && dst[0] == 188 && dst[1] == 188 && dst[2] == 188);
+    /* 3 -> 2 columns: dest 0 = src 0 + half of src 1, dest 1 = half of src 1 + src 2 */
+    uint8_t c3[12] = {255, 255, 255, 255, 0, 0, 0, 255, 0, 0, 0, 255};
+    CHECK(qol_downscale_rgba(c3, 3, 1, dst, 2, 1) == 0);
+    CHECK(dst[0] == srgb8_of_linear(2.0 / 3.0) && dst[3] == 0);
+    /* rows stay top first: 1 x 2 (white over black) -> 1 x 2 */
+    uint8_t c2[8] = {255, 255, 255, 255, 0, 0, 0, 255};
+    CHECK(qol_downscale_rgba(c2, 1, 2, dst, 1, 2) == 0 && dst[0] == 255 && dst[3] == 0);
+    CHECK(qol_downscale_rgba(c2, 1, 2, dst, 0, 2) != 0 && qol_downscale_rgba(NULL, 1, 2, dst, 1, 1) != 0);
+    CHECK(qol_downscale_rgba(c2, 1, 2, dst, 2, 2) != 0);   /* never upscales */
+    free(src);
+
+    /* metadata */
+    QolThumbMeta m = {0x0123456789abcdefull, {0, 0, 200, 120}, {20, 120, 160, 120}}, m2;
+    char t[QOL_PNG_TEXT_MAX];
+    CHECK(qol_thumb_meta_format(t, sizeof t, &m) == 0);
+    CHECK(!strcmp(t, "v1 fnv1a64=0123456789abcdef top=0,0,200,120 bottom=20,120,160,120"));
+    CHECK(qol_thumb_meta_parse(t, 200, 240, &m2) == 0 && m2.digest == m.digest && m2.bottom.x == 20 &&
+          m2.bottom.w == 160 && m2.top.h == 120);
+    CHECK(qol_thumb_meta_parse(t, 200, 239, &m2) != 0);                 /* bottom out of the image */
+    CHECK(qol_thumb_meta_parse("v2 fnv1a64=0123456789abcdef top=0,0,1,1 bottom=0,0,0,0", 10, 10, &m2) != 0);
+    CHECK(qol_thumb_meta_parse("v1 fnv1a64=0123456789abcdeg top=0,0,1,1 bottom=0,0,0,0", 10, 10, &m2) != 0);
+    CHECK(qol_thumb_meta_parse("v1 fnv1a64=0123456789abcdef top=0,0,0,0 bottom=0,0,0,0", 10, 10, &m2) != 0);
+    CHECK(qol_thumb_meta_parse("v1 fnv1a64=0123456789abcdef top=0,0,4,4 bottom=0,0,0,0", 10, 10, &m2) == 0 &&
+          m2.bottom.w == 0);
+    CHECK(qol_thumb_meta_parse("v1 fnv1a64=0123456789abcdef top=-1,0,4,4 bottom=0,0,0,0", 10, 10, &m2) != 0);
+
+    /* PNG round trip, zlib and stored, odd size */
+    int w = 37, h = 23;
+    uint8_t *img = malloc((size_t)w * h * 3);
+    for (int i = 0; i < w * h * 3; i++) img[i] = (uint8_t)(i * 7 + (i / 3) % 5);
+    uint8_t *pz = NULL, *ps = NULL, *back = NULL;
+    size_t nz = 0, ns = 0;
+    CHECK(qol_png_encode(img, w, h, QOL_THUMB_KEY, t, &ZC, &pz, &nz) == 0);
+    CHECK(qol_png_encode(img, w, h, QOL_THUMB_KEY, t, &SC, &ps, &ns) == 0);
+    CHECK(nz > 0 && ns > 0 && nz < ns);
+    const QolCodec *codecs[2] = {&ZC, &SC};
+    const uint8_t *pngs[2] = {pz, ps};
+    size_t ns2[2] = {nz, ns};
+    for (int c = 0; c < 2; c++) {
+        int bw = 0, bh = 0;
+        char bt[QOL_PNG_TEXT_MAX + 1];
+        CHECK(qol_png_decode(pngs[c], ns2[c], codecs[c], QOL_THUMB_KEY, &back, &bw, &bh, bt, sizeof bt) == QOL_PNG_OK);
+        CHECK(bw == w && bh == h && back && !memcmp(back, img, (size_t)w * h * 3) && !strcmp(bt, t));
+        free(back);
+        back = NULL;
+    }
+    /* a stored PNG decodes with the zlib reader too (any zlib reads stored blocks) */
+    CHECK(decode_rc(ps, ns, &ZC) == QOL_PNG_OK);
+    /* zlib-compressed data cannot be read without zlib */
+    CHECK(decode_rc(pz, nz, &SC) == QOL_PNG_EDATA);
+
+    /* decoder guards */
+    uint8_t *b;
+    long o;
+    CHECK(decode_rc(pz, QOL_PNG_MAX_BYTES + 1, &ZC) == QOL_PNG_ESIZE);
+    CHECK(decode_rc(pz, 10, &ZC) == QOL_PNG_ESIG || decode_rc(pz, 10, &ZC) == QOL_PNG_ECHUNK);
+    b = dup_png(pz, nz); b[1] = 'Q'; CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_ESIG); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); b[o + 8 + 4] ^= 1; CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_ECRC); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); b[o + 8 + 9] = 6; fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); b[o + 8 + 8] = 16; fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); b[o + 8 + 12] = 1; fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); put_be32(b + o + 8, 513); fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); put_be32(b + o + 8, 0); fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); put_be32(b + o, 14); CHECK(decode_rc(b, nz, &ZC) != QOL_PNG_OK); free(b);
+    /* IHDR not first: rename it (CRC fixed) */
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); memcpy(b + o + 4, "IHDX", 4); fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EHDR); free(b);
+    /* a chunk running past the file */
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IDAT"); put_be32(b + o, 0x7fffff00u); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_ECHUNK); free(b);
+    /* bytes after IEND */
+    b = dup_png(pz, nz); b[nz] = 0; CHECK(decode_rc(b, nz + 1, &ZC) == QOL_PNG_ECHUNK); free(b);
+    /* no IEND */
+    CHECK(decode_rc(pz, nz - 12, &ZC) == QOL_PNG_ECHUNK);
+    /* height + 1: the image data is one row short */
+    b = dup_png(pz, nz); o = find_chunk(b, nz, "IHDR"); put_be32(b + o + 12, (uint32_t)h + 1); fix_crc(b, o); CHECK(decode_rc(b, nz, &ZC) == QOL_PNG_EDATA); free(b);
+    /* stored: filter byte 5 in row 0, Adler-32, LEN/NLEN, BTYPE, zlib header */
+    o = find_chunk(ps, ns, "IDAT");
+    long d0 = o + 8;   /* zlib header (2), then the first stored block header (5), then row 0's filter byte */
+    {   /* filter byte 5 with the Adler-32 recomputed, so only the filter check can catch it */
+        uint32_t raw = (uint32_t)h * (1u + 3u * (uint32_t)w);
+        b = dup_png(ps, ns);
+        b[d0 + 7] = 5;
+        put_be32(b + d0 + 7 + raw, (uint32_t)adler32(1, b + d0 + 7, raw));
+        fix_crc(b, o);
+        CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EFILTER);
+        CHECK(decode_rc(b, ns, &ZC) == QOL_PNG_EFILTER);
+        free(b);
+    }
+    b = dup_png(ps, ns); b[d0 + 7] = 5; fix_crc(b, o); CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EDATA); free(b);   /* Adler stale */
+    b = dup_png(ps, ns); b[d0 + be32(ps + o) - 1] ^= 0x5a; fix_crc(b, o); CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EDATA); free(b);
+    b = dup_png(ps, ns); b[d0 + 5] ^= 0xff; fix_crc(b, o); CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EDATA); free(b);
+    b = dup_png(ps, ns); b[d0 + 2] = (uint8_t)((b[d0 + 2] & 1) | 2); fix_crc(b, o); CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EDATA); free(b);
+    b = dup_png(ps, ns); b[d0 + 1] ^= 0x01; fix_crc(b, o); CHECK(decode_rc(b, ns, &SC) == QOL_PNG_EDATA); free(b);
+    /* text: a second albw-thumb tEXt, and one longer than the limit */
+    {
+        long to = find_chunk(pz, nz, "tEXt");
+        uint32_t tl = be32(pz + to);
+        size_t chunk = 12 + tl;
+        b = malloc(nz + chunk);
+        memcpy(b, pz, (size_t)to + chunk);
+        memcpy(b + to + chunk, pz + to, chunk);
+        memcpy(b + to + 2 * chunk, pz + to + chunk, nz - (size_t)to - chunk);
+        CHECK(decode_rc(b, nz + chunk, &ZC) == QOL_PNG_ETEXT);
+        free(b);
+        /* the writer takes a tEXt up to the reader's limit, key + NUL + value = 256 bytes, and no more */
+        char edge[QOL_PNG_TEXT_MAX - sizeof QOL_THUMB_KEY + 1];   /* 245 characters + NUL */
+        memset(edge, 'y', sizeof edge - 1);
+        edge[sizeof edge - 1] = 0;
+        uint8_t *pb = NULL;
+        size_t nb = 0;
+        CHECK(qol_png_encode(img, w, h, QOL_THUMB_KEY, edge, &ZC, &pb, &nb) == 0);
+        CHECK(pb && be32(pb + find_chunk(pb, nb, "tEXt")) == QOL_PNG_TEXT_MAX);
+        CHECK(decode_rc(pb, nb, &ZC) == QOL_PNG_OK);
+        free(pb);
+        pb = NULL;
+        char big[sizeof edge + 1];   /* one byte more */
+        memset(big, 'x', sizeof big - 1);
+        big[sizeof big - 1] = 0;
+        CHECK(qol_png_encode(img, w, h, QOL_THUMB_KEY, big, &ZC, &pb, &nb) != 0 && !pb);
+        /* the reader refuses such a chunk (written by hand): pz's tEXt replaced by a 257-byte one */
+        size_t over = QOL_PNG_TEXT_MAX + 1, nn = nz - chunk + 12 + over;
+        b = malloc(nn);
+        memcpy(b, pz, (size_t)to);
+        put_be32(b + to, (uint32_t)over);
+        memcpy(b + to + 4, "tEXt", 4);
+        memcpy(b + to + 8, QOL_THUMB_KEY, sizeof QOL_THUMB_KEY);   /* key and its NUL */
+        memset(b + to + 8 + sizeof QOL_THUMB_KEY, 'x', over - sizeof QOL_THUMB_KEY);
+        fix_crc(b, to);
+        memcpy(b + to + 12 + over, pz + to + chunk, nz - (size_t)to - chunk);
+        CHECK(decode_rc(b, nn, &ZC) == QOL_PNG_ETEXT);
+        free(b);
+    }
+    /* a filtered row (every filter type the writer picks) decodes back: a gradient + noise image */
+    {
+        int gw = 200, gh = 240;
+        uint8_t *g = malloc((size_t)gw * gh * 3);
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                for (int k2 = 0; k2 < 3; k2++)
+                    g[((size_t)y * gw + x) * 3 + k2] = (uint8_t)(y < 120 ? x + y * k2 : (x * 37 + y * 11 + k2 * 5) & 0xff);
+        uint8_t *pg = NULL, *gb = NULL;
+        size_t ng = 0;
+        int bw, bh;
+        char bt[8];
+        CHECK(qol_png_encode(g, gw, gh, NULL, NULL, &ZC, &pg, &ng) == 0);
+        CHECK(qol_png_decode(pg, ng, &ZC, QOL_THUMB_KEY, &gb, &bw, &bh, bt, sizeof bt) == QOL_PNG_OK && !bt[0]);
+        CHECK(gb && bw == gw && bh == gh && !memcmp(gb, g, (size_t)gw * gh * 3));
+        free(pg); free(gb); free(g);
+    }
+    free(img); free(pz); free(ps); free(dst);
+}
+
 int main(void) {
     test_buttons();
     test_review_fixes();
@@ -478,6 +736,7 @@ int main(void) {
     test_led();
     test_report();
     test_files();
+    test_thumbs();
     printf("qol: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
     return g_fail != 0;
 }

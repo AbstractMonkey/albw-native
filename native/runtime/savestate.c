@@ -71,6 +71,11 @@ int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
 void render_ss_loaded(void);
 extern void plat_ss_loaded(void) __attribute__((weak));
+/* a save is on disk under its final name (path): the file is hdr (the 56-byte FileHdr) then payload
+ * (hdr->packed bytes). The platform layer writes the slot's picture from it (qol_plat.c); absent
+ * without that layer. No slot argument: do_save receives slot in a register, and keeping it live past
+ * the calls before this one would spill it and grow do_save's frame (the callback matches path). */
+extern void albw_ss_committed(const char *path, const void *hdr, const void *payload) __attribute__((weak));
 const char *albw_rom_path(void);
 extern char data_00709DF8[] __attribute__((weak));   /* scene manager: +0x18 s8 course, +0x1C s32 scene */
 
@@ -897,8 +902,10 @@ static __attribute__((noinline)) void do_save(int slot) {
     if (f && fclose(f)) ok = 0;
     if (ok) ok = ss_commit_tmp(tmp, path);
     else unlink(tmp);
-    if (ok) note("Saved state %d (%.0f MB)%s", slot + 1, packed / 1048576.0, h.session ? " - this run only" : "");
-    else note("Save state %d failed: cannot write %s (%s)", slot + 1, path, strerror(errno));
+    if (ok) {   /* (ok is not live after this branch: do_save's frame stays as it was) */
+        note("Saved state %d (%.0f MB)%s", slot + 1, packed / 1048576.0, h.session ? " - this run only" : "");
+        if (albw_ss_committed) albw_ss_committed(path, &h, z);
+    } else note("Save state %d failed: cannot write %s (%s)", slot + 1, path, strerror(errno));
     free(z);
     free(b.p);
 }
@@ -1118,10 +1125,19 @@ int albw_ss_slot_info(int slot, char *buf, size_t n) {
     fclose(f);
     struct tm tm;
     time_t w = (time_t)h.when;
-    localtime_r(&w, &tm);
-    snprintf(buf, n, "%04d-%02d-%02d %02d:%02d%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
-             g_exe[0] && h.build != build_hash() ? " (older build)" : "");
+    const char *older = g_exe[0] && h.build != build_hash() ? " (older build)" : "";
+    if (!localtime_r(&w, &tm)) snprintf(buf, n, "unknown date%s", older);   /* a time the C library cannot map */
+    else snprintf(buf, n, "%04d-%02d-%02d %02d:%02d%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
+                  tm.tm_min, older);
     return 1;
+}
+
+int albw_ss_slot_path(int slot, char *buf, size_t n) {
+    if (slot < 0 || slot >= SS_SLOTS || !buf || !n) return -1;
+    char d[3800];
+    state_dir(d, sizeof d);
+    int k = snprintf(buf, n, "%s/slot%d.state", d, slot + 1);
+    return k > 0 && (size_t)k < n ? 0 : -1;
 }
 
 const char *albw_ss_note(void) { return g_note; }

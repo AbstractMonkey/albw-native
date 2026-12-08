@@ -9,6 +9,17 @@ compressed (~17 MB), loadable by any later run of the same binary AND by later b
 another build is converted on load (section "Other builds" below). The slot list shows
 "(older build)" for those.
 
+Each save also writes slot<N>.state.png beside the state (platform/qol_plat.c, `albw_ss_committed`,
+called by do_save after its rename). It holds both screens at 120 rows each, area-averaged in
+linear light: an RGB PNG of about 75 KB, written in about 75 ms. Its tEXt `albw-thumb` names the state by the FNV-1a 64 of the
+state file's bytes. While Esc > File > State slot / Save state / Load state is selected, the
+menu's preview card shows that picture instead of the live game. It is shown only if the digest
+matches the state now in the slot; otherwise the card reads "No picture". No picture is written
+for a save made after a load before the loaded game has drawn both screens (the screens would
+still hold a fill colour: sdk/gfx.c `albw_gfx_screens_shown`, at most 120 frames), and the old
+picture is removed. Nor when another instance replaced the state meanwhile (its picture stays).
+Debug: `ALBW_QOL_SCRIPT` drives the menu (grammar above `plat_qol_script`).
+
 Why that works across runs (runtime/pmem.c): everything a state points into is at a fixed address
 in every run - the non-PIE binary, VRAM at its 3DS address, and areas reserved first thing in main:
 game heap 0x40000000, device memory 0x44000000, an arena 0x48000000 for the native objects the game

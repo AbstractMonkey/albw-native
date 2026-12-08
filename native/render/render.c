@@ -2525,6 +2525,17 @@ int render_scanout(int screen, const void *mem) {
     return ok;
 }
 
+/* render_scanout's test alone (no GL): until a loaded state's game transfers its next frame,
+ * render_display_register leaves every display invalid and present_now clears the screens instead */
+int render_display_shown(const void *mem) {
+    if (!mem || !render_ready()) return 0;
+    lock();
+    Display *d = display_at((uintptr_t)mem);
+    int ok = d && d->valid && d->img;
+    unlock();
+    return ok;
+}
+
 int render_read_surface(uintptr_t color_addr, uint8_t *rgba, int *w, int *h) {
     if (!render_ready()) return 0;
     lock();
