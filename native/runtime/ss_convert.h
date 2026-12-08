@@ -75,6 +75,64 @@ static inline int ss_kcl_parse_hdr(const uint8_t *hdr, size_t avail, uint32_t ba
     return 1;
 }
 
+/* The game's RomFS archive object (EU 0x00704940 = albw_data + 0x5940: game data, at the same address
+ * in every build) caches the four RomFS level-3 metadata tables in the game heap. Descriptors
+ * {u32 ptr, u32 size, u32 0, u32 owner = the archive} at +0x70 dir hash, +0x80 dir meta, +0x90 file
+ * hash, +0xA0 file meta; +0xB0 is the u32 file-data offset. The tables hold offsets, sizes and
+ * indices, never pointers: a file's data offset is a plain integer that can fall in the binary's
+ * range (FieldDark12.szs 0x09399A30), so ss_convert.c must not relocate them, and savestate.c
+ * restores copies that older conversions rewrote (USA 002761A0 crash: a wrong FieldDark12 offset
+ * made the stage archive load fail, and the stage BYAML came back NULL). */
+#define SS_ROMFS_ARCH_OFF   (0x00704940u - 0x006FF000u)   /* from albw_data (EU .data base) */
+#define SS_ROMFS_ARCH_BYTES 0xB8u
+#define SS_ROMFS_NTABLES    4
+typedef struct { uint32_t va, size; } SsSpan;
+
+/* arch: SS_ROMFS_ARCH_BYTES of the archive object, which lives at arch_va. Fills the tables
+ * in level-3 header order (dir hash, dir meta, file hash, file meta); 1 = all four are valid. */
+static inline int ss_romfs_tables(const uint8_t *arch, uint32_t arch_va, SsSpan out[SS_ROMFS_NTABLES]) {
+    for (int i = 0; i < SS_ROMFS_NTABLES; i++) {
+        const uint8_t *d = arch + 0x70u + (size_t)i * 0x10u;
+        uint32_t p = ss_kcl_rd32(d), n = ss_kcl_rd32(d + 4);
+        if (!p || !n || (p & 3u) || p > 0xFFFFFFFFu - n || ss_kcl_rd32(d + 8) || ss_kcl_rd32(d + 12) != arch_va)
+            return 0;
+        for (int j = 0; j < i; j++)
+            if (p < out[j].va + out[j].size && out[j].va < p + n) return 0;
+        out[i] = (SsSpan){p, n};
+    }
+    return 1;
+}
+
+/* Validate the RomFS level-3 header against the mounted archive object (+0xB0 data offset and
+ * table sizes): func_0010F240 reads the four tables sequentially from 0x28..data_off, so every
+ * declared offset must sit at that sequential boundary inside [0x28, data_off]. */
+static inline int ss_romfs_hdr_ok(const uint32_t hdr[10], uint32_t data_off,
+                                  const SsSpan t[SS_ROMFS_NTABLES]) {
+    if (hdr[0] != 0x28u || hdr[9] != data_off || data_off < 0x28u) return 0;
+    uint32_t pos = 0x28u;
+    for (int i = 0; i < SS_ROMFS_NTABLES; i++) {
+        uint32_t off = hdr[1 + 2 * i], sz = hdr[2 + 2 * i];
+        if (off != pos || sz != t[i].size || sz > data_off - off) return 0;
+        pos += sz;
+    }
+    return 1;
+}
+
+/* bytes from va to the end of the span holding it, 0 when no span holds it */
+static inline uint32_t ss_span_skip(const SsSpan *s, int n, uint32_t va) {
+    for (int i = 0; i < n; i++)
+        if (va >= s[i].va && va - s[i].va < s[i].size) return s[i].size - (va - s[i].va);
+    return 0;
+}
+
+/* copy want over have where they differ; the number of differing bytes */
+static inline size_t ss_restore_bytes(uint8_t *have, const uint8_t *want, size_t n) {
+    size_t d = 0;
+    for (size_t i = 0; i < n; i++)
+        if (have[i] != want[i]) { have[i] = want[i]; d++; }
+    return d;
+}
+
 /* where the variable-length records of a state keep their lengths / stack addresses */
 typedef struct { uint32_t mh_size, mh_len_off, mh_sp_off, th_size, th_len_off, th_sp_off; } SsLayout;
 /* a saved range: "static" (tools/gen_ssmap.py) or a module's named range (albw_ss_add_range) */

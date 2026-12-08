@@ -41,6 +41,7 @@
 #if UINTPTR_MAX == 0xFFFFFFFFu
 #define SS_MAX_SECS  96
 #define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
+extern char albw_data[] __attribute__((weak));   /* the game's .data (tools/gen_data.py, .albw_rw) */
 /* ------------------------------------------------------------------ images */
 typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
 typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, dup, local; } Sym;   /* dup: key not unique */
@@ -455,6 +456,8 @@ typedef struct {
     int err;
     const uint8_t *rnga;  /* the state's ranges (u32 addr, u32 size, char name[24]) */
     int nrng;
+    SsSpan romfs[SS_ROMFS_NTABLES];   /* the game's cached RomFS tables (never pointers) */
+    int nromfs;
     FILE *log;            /* ALBW_SS_CONVERT_LOG=<file>: every rewritten word */
     uint32_t log_tag;
     const uint8_t *log_base;
@@ -1072,6 +1075,14 @@ static void reloc(Conv *c, uint8_t *p, size_t len, uint32_t addr, int pol) {
     /* Note: scans at 4-byte alignment (matching heap/SARC alignment and word relocation);
      * a raw KCL at a non-4-aligned offset inside an archive buffer would not be matched. */
     for (size_t o = s0; o + 4 <= len; o += 4) {
+        if (pol == P_HEAP && addr && c->nromfs) {
+            uint32_t skip = ss_span_skip(c->romfs, c->nromfs, addr + (uint32_t)o);
+            if (skip) {
+                size_t max_step = (len - o) & ~(size_t)3u, step = ((size_t)skip + 3u) & ~(size_t)3u;
+                o += (step < max_step ? step : max_step) - 4u;
+                continue;
+            }
+        }
         if (!loose && pol == P_HEAP) {
             size_t skip = kcl_skip_span(p + o, len - o, addr ? addr + (uint32_t)o : 0u);
             if (skip >= 0x3Cu) {
@@ -1220,6 +1231,33 @@ int ss_convert(SsBuf *st, const SsLayout *lay, const SsRangeInfo *cur, int ncur,
             for (int j = 0; j < ps->n; j++)
                 if (ps->b[j].tag == tag && !ps->b[j].addr) ps->b[j].addr = (uint32_t)(uintptr_t)base;
         }
+    }
+
+    /* the game's RomFS tables, from the state's copy of the archive object (albw_data + 0x5940):
+     * look up albw_data / .albw_rw in the saving image first so relocatable builds (Android /
+     * ASan) still match the old archive's address and owner pointer. */
+    uint32_t old_data = 0;
+    const Sym key = {.name = "albw_data"};
+    const Sym *ods = find_key(&c->old, &key);
+    if (ods) old_data = ods->addr;
+    else for (int i = 0; i < c->old.nsec; i++)
+        if (!strcmp(c->old.sec[i].name, ".albw_rw")) { old_data = c->old.sec[i].addr; break; }
+    if (!old_data && albw_data) old_data = (uint32_t)(uintptr_t)albw_data;
+    if (old_data && old_data <= 0xFFFFFFFFu - SS_ROMFS_ARCH_OFF) {
+        uint32_t arch_va = old_data + SS_ROMFS_ARCH_OFF;
+        for (int i = 0, r = 0; i < ps->n && !c->nromfs; i++) {
+            if (ps->b[i].pol != P_RANGE) continue;
+            if (r < nold) {
+                uint32_t oa = rd32(ps->rnga + (size_t)r * 32), on = rd32(ps->rnga + (size_t)r * 32 + 4);
+                if (arch_va >= oa && arch_va - oa <= on && on - (arch_va - oa) >= SS_ROMFS_ARCH_BYTES &&
+                    ps->b[i].len >= on && ss_romfs_tables(st->p + ps->b[i].off + (arch_va - oa), arch_va, c->romfs))
+                    c->nromfs = SS_ROMFS_NTABLES;
+            }
+            r++;
+        }
+        if (c->log && c->nromfs)
+            for (int t = 0; t < c->nromfs; t++)
+                fprintf(c->log, "romfs table %d %08x+%#x: not relocated\n", t, c->romfs[t].va, c->romfs[t].size);
     }
 
     /* 1. words in the memory parts */
