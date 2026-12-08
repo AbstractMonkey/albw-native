@@ -268,7 +268,7 @@ void input_defaults(InputConfig *c) {
         [IN_L] = "leftshoulder", [IN_R] = "rightshoulder", [IN_ZL] = "lefttrigger", [IN_ZR] = "righttrigger",
         [IN_START] = "start", [IN_SELECT] = "back",
         [IN_DUP] = "dpup", [IN_DDOWN] = "dpdown", [IN_DLEFT] = "dpleft", [IN_DRIGHT] = "dpright",
-        [IN_MENU] = "guide, leftstick&rightstick", [IN_SCREEN] = "rightstick",
+        [IN_MENU] = "guide, leftstick", [IN_SCREEN] = "rightstick",
     };
     for (int a = 0; a < IN_ACTION_COUNT; a++) {
         snprintf(c->key[a], IN_BIND_LEN, "%s", KEYS[a] ? KEYS[a] : "");
@@ -882,11 +882,11 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
         for (int i = 0; i < in_npads; i++) {
             const in_Pad *p = &in_pads[i];
             in_Consumed pc = {{0}, in_suppressed.btn};
-            menu |= in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, &pc);
-            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, NULL, &pc);
-            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, NULL);
+            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, &in_suppressed, &pc);
+            menu |= m;
+            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, &in_suppressed, &pc);
             menu_any |= m;
-            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, NULL, &pc);   /* not inside the menu combo */
+            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, &pc, &pc);   /* not inside the menu combo */
             if (!g_input_cfg.multi && p->id != in_active_id) continue;
             for (int a = 0; a <= IN_DRIGHT; a++)
                 if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
@@ -919,9 +919,9 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in->controllers = in_npads;
     in->menu = (menu && !in_menu_prev) || in_kb_menu_ev;
     int quit_now = (quit && !in_quit_prev) || in_kb_quit_ev;
-    /* controller SCREEN (right-stick click) fires on release, and only if the menu combo (both
-     * sticks) was not held meanwhile: R3 landing a frame before L3 flipped the screen and then
-     * opened the menu */
+    /* controller SCREEN (right-stick click) fires on release, and only if MENU was not held
+     * meanwhile: prevents staggered L3+R3 (legacy combo or muscle memory) from flipping the screen
+     * before opening the menu */
     if (menu_any) in_screen_spoiled = 1;
     in->screen = (!screen && in_screen_prev && !in_screen_spoiled) || in_kb_screen_ev;
     if (!screen && !menu_any) in_screen_spoiled = 0;
@@ -1026,6 +1026,37 @@ static void in_write_toggle(FILE *f, uint32_t m) {
     for (int a = 0; a < IN_ACTION_COUNT; a++)
         if (m & (1u << a)) fprintf(f, "%s%s", any++ ? ", " : "", in_ACTION_NAMES[a]);
     fprintf(f, "%s\n", any ? "" : "none");
+}
+
+static int in_bind_uses_btn(const char *text, InAction a, SDL_GamepadButton btn) {
+    if (!text || !text[0]) return 0;
+    in_Bind b;
+    char ebuf[16];
+    if (in_parse_bind(text, 0, a, &b, ebuf, sizeof ebuf) != 0) return 0;
+    for (int i = 0; i < b.n; i++)
+        for (int j = 0; j < b.a[i].n; j++)
+            if (b.a[i].e[j].kind == EL_BTN && b.a[i].e[j].idx == (int16_t)btn)
+                return 1;
+    return 0;
+}
+
+static int in_is_legacy_menu_bind(const char *text) {
+    if (!text || !text[0]) return 0;
+    in_Bind b;
+    char ebuf[16], canon[IN_BIND_LEN];
+    if (in_parse_bind(text, 0, IN_MENU, &b, ebuf, sizeof ebuf) != 0) return 0;
+    in_bind_text(&b, canon, sizeof canon);
+    return !strcasecmp(canon, "guide, leftstick&rightstick");
+}
+
+static void in_migrate_pad_menu(InputPadProfile *prof, const InputPadProfile *fallback) {
+    if (!in_is_legacy_menu_bind(prof->bind[IN_MENU])) return;
+    for (int a = 0; a < IN_ACTION_COUNT; a++) {
+        if (a == IN_MENU) continue;
+        const char *t = prof->bind[a][0] ? prof->bind[a] : (fallback ? fallback->bind[a] : "");
+        if (in_bind_uses_btn(t, (InAction)a, SDL_GAMEPAD_BUTTON_LEFT_STICK)) return;
+    }
+    snprintf(prof->bind[IN_MENU], IN_BIND_LEN, "guide, leftstick");
 }
 
 static int in_parse_file(const char *path, InputConfig *c) {
@@ -1138,6 +1169,11 @@ static int in_parse_file(const char *path, InputConfig *c) {
         }
         if (lshift_used) c->key[IN_WALK][0] = 0;
     }
+    /* Upgrade legacy default MENU = "guide, leftstick&rightstick" to "guide, leftstick" unless
+     * leftstick is already bound to another action in that profile. */
+    in_migrate_pad_menu(&c->pad, NULL);
+    for (int i = 0; i < c->n_overrides; i++)
+        in_migrate_pad_menu(&c->overrides[i], &c->pad);
     in_sanitize(c);
     return bad ? 2 : 0;
 }

@@ -1,0 +1,326 @@
+/* Host unit tests for native/platform/input.c: default L3 pause menu binding, legacy input.cfg
+ * migration, conflict preservation, and live L3/R3 menu/screen/suppression edge behavior (SDL mocked).
+ *
+ *   clang -m32|-m64 -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/include -Inative/platform \
+ *         -I<SDL3 include> native/platform/qol.c native/platform/test/input_test.c -lm -lpthread \
+ *         -o input_test && ./input_test
+ * (tools/run_host_tests.sh runs it on both 32-bit and 64-bit.) */
+#define _GNU_SOURCE
+#include "../input.c"
+#include <math.h>
+#include <stdio.h>
+#include <unistd.h>
+
+/* ------------------------------------------------------------------ SDL3 mocks */
+static bool g_keys[SDL_SCANCODE_COUNT];
+static bool g_pad_btn[SDL_GAMEPAD_BUTTON_COUNT];
+static int16_t g_pad_axis[SDL_GAMEPAD_AXIS_COUNT];
+static int g_pad_open_ok = 1;
+static char g_pad_obj;
+#define MOCK_PAD ((SDL_Gamepad *)(void *)&g_pad_obj)
+#define MOCK_PAD_ID ((SDL_JoystickID)1)
+
+static const struct { const char *name; SDL_Scancode sc; } g_key_map[] = {
+    {"A", SDL_SCANCODE_A}, {"B", SDL_SCANCODE_B}, {"I", SDL_SCANCODE_I}, {"J", SDL_SCANCODE_J},
+    {"K", SDL_SCANCODE_K}, {"L", SDL_SCANCODE_L}, {"Q", SDL_SCANCODE_Q}, {"S", SDL_SCANCODE_S},
+    {"W", SDL_SCANCODE_W}, {"X", SDL_SCANCODE_X}, {"Z", SDL_SCANCODE_Z},
+    {"Return", SDL_SCANCODE_RETURN}, {"Escape", SDL_SCANCODE_ESCAPE}, {"Tab", SDL_SCANCODE_TAB},
+    {"Backspace", SDL_SCANCODE_BACKSPACE}, {"Right Shift", SDL_SCANCODE_RSHIFT},
+    {"Left Shift", SDL_SCANCODE_LSHIFT}, {"Up", SDL_SCANCODE_UP}, {"Down", SDL_SCANCODE_DOWN},
+    {"Left", SDL_SCANCODE_LEFT}, {"Right", SDL_SCANCODE_RIGHT}, {"F1", SDL_SCANCODE_F1},
+    {"Space", SDL_SCANCODE_SPACE},
+};
+
+SDL_Scancode SDL_GetScancodeFromName(const char *name) {
+    if (!name) return SDL_SCANCODE_UNKNOWN;
+    for (size_t i = 0; i < sizeof g_key_map / sizeof g_key_map[0]; i++)
+        if (!strcasecmp(name, g_key_map[i].name)) return g_key_map[i].sc;
+    return SDL_SCANCODE_UNKNOWN;
+}
+const char *SDL_GetScancodeName(SDL_Scancode sc) {
+    for (size_t i = 0; i < sizeof g_key_map / sizeof g_key_map[0]; i++)
+        if (g_key_map[i].sc == sc) return g_key_map[i].name;
+    return "";
+}
+const bool *SDL_GetKeyboardState(int *numkeys) {
+    if (numkeys) *numkeys = SDL_SCANCODE_COUNT;
+    return g_keys;
+}
+int SDL_isxdigit(int x) {
+    return (x >= '0' && x <= '9') || (x >= 'a' && x <= 'f') || (x >= 'A' && x <= 'F');
+}
+float SDL_sqrtf(float x) { return sqrtf(x); }
+long SDL_lroundf(float x) { return lroundf(x); }
+const char *SDL_GetError(void) { return "mock error"; }
+void SDL_free(void *mem) { free(mem); }
+bool SDL_IsGamepad(SDL_JoystickID id) { return id == MOCK_PAD_ID; }
+SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID id) { return (id == MOCK_PAD_ID && g_pad_open_ok) ? MOCK_PAD : NULL; }
+void SDL_CloseGamepad(SDL_Gamepad *g) { (void)g; }
+const char *SDL_GetGamepadName(SDL_Gamepad *g) { (void)g; return "Mock Pad"; }
+SDL_GUID SDL_GetGamepadGUIDForID(SDL_JoystickID id) {
+    SDL_GUID g;
+    memset(&g, 0, sizeof g);
+    g.data[0] = (Uint8)id;
+    return g;
+}
+void SDL_GUIDToString(SDL_GUID guid, char *pszGUID, int cbGUID) {
+    static const char hx[] = "0123456789abcdef";
+    int o = 0;
+    for (int i = 0; i < 16 && o + 2 < cbGUID; i++) {
+        pszGUID[o++] = hx[(guid.data[i] >> 4) & 0xf];
+        pszGUID[o++] = hx[guid.data[i] & 0xf];
+    }
+    if (cbGUID > 0) pszGUID[o] = 0;
+}
+bool SDL_GamepadHasSensor(SDL_Gamepad *g, SDL_SensorType t) { (void)g; (void)t; return false; }
+bool SDL_SetGamepadSensorEnabled(SDL_Gamepad *g, SDL_SensorType t, bool en) { (void)g; (void)t; (void)en; return true; }
+bool SDL_GetGamepadSensorData(SDL_Gamepad *g, SDL_SensorType t, float *d, int n) { (void)g; (void)t; (void)d; (void)n; return false; }
+SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *g) { (void)g; return SDL_GAMEPAD_TYPE_XBOXONE; }
+const char *SDL_GetGamepadStringForType(SDL_GamepadType t) { (void)t; return "xboxone"; }
+Uint16 SDL_GetGamepadVendor(SDL_Gamepad *g) { (void)g; return 0x045e; }
+Uint16 SDL_GetGamepadProduct(SDL_Gamepad *g) { (void)g; return 0x02ea; }
+SDL_GamepadButtonLabel SDL_GetGamepadButtonLabel(SDL_Gamepad *g, SDL_GamepadButton b) {
+    (void)g;
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return SDL_GAMEPAD_BUTTON_LABEL_A;
+    case SDL_GAMEPAD_BUTTON_EAST: return SDL_GAMEPAD_BUTTON_LABEL_B;
+    case SDL_GAMEPAD_BUTTON_WEST: return SDL_GAMEPAD_BUTTON_LABEL_X;
+    case SDL_GAMEPAD_BUTTON_NORTH: return SDL_GAMEPAD_BUTTON_LABEL_Y;
+    default: return SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN;
+    }
+}
+bool SDL_GetGamepadButton(SDL_Gamepad *g, SDL_GamepadButton b) {
+    return g == MOCK_PAD && (unsigned)b < SDL_GAMEPAD_BUTTON_COUNT ? g_pad_btn[b] : false;
+}
+Sint16 SDL_GetGamepadAxis(SDL_Gamepad *g, SDL_GamepadAxis a) {
+    return g == MOCK_PAD && (unsigned)a < SDL_GAMEPAD_AXIS_COUNT ? g_pad_axis[a] : 0;
+}
+SDL_PropertiesID SDL_GetGamepadProperties(SDL_Gamepad *g) { (void)g; return 0; }
+bool SDL_GetBooleanProperty(SDL_PropertiesID p, const char *n, bool d) { (void)p; (void)n; return d; }
+bool SDL_SetGamepadLED(SDL_Gamepad *g, Uint8 r, Uint8 gr, Uint8 b) { (void)g; (void)r; (void)gr; (void)b; return false; }
+SDL_JoystickID *SDL_GetJoysticks(int *count) {
+    if (count) *count = 0;
+    return NULL;
+}
+SDL_JoystickType SDL_GetJoystickTypeForID(SDL_JoystickID id) { (void)id; return SDL_JOYSTICK_TYPE_GAMEPAD; }
+SDL_Joystick *SDL_OpenJoystick(SDL_JoystickID id) { (void)id; return NULL; }
+void SDL_CloseJoystick(SDL_Joystick *j) { (void)j; }
+int SDL_GetNumJoystickButtons(SDL_Joystick *j) { (void)j; return 0; }
+int SDL_GetNumJoystickAxes(SDL_Joystick *j) { (void)j; return 0; }
+int SDL_GetNumJoystickHats(SDL_Joystick *j) { (void)j; return 0; }
+SDL_GUID SDL_GetJoystickGUID(SDL_Joystick *j) { (void)j; SDL_GUID g; memset(&g, 0, sizeof g); return g; }
+const char *SDL_GetJoystickName(SDL_Joystick *j) { (void)j; return ""; }
+int SDL_AddGamepadMapping(const char *m) { (void)m; return -1; }
+int SDL_AddGamepadMappingsFromFile(const char *f) { (void)f; return 0; }
+
+/* ------------------------------------------------------------------ harness */
+static int g_fail, g_checks;
+#define CHECK(c) do { g_checks++; if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
+
+static void write_cfg(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    CHECK(f != NULL);
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+static void test_defaults_and_migration(void) {
+    char dir[] = "/tmp/input_testXXXXXX";
+    CHECK(mkdtemp(dir) != NULL);
+    char cfg_path[300];
+    snprintf(cfg_path, sizeof cfg_path, "%s/input.cfg", dir);
+
+    /* 1. Fresh defaults use "guide, leftstick" for IN_MENU and "rightstick" for IN_SCREEN */
+    InputConfig c;
+    input_defaults(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+    CHECK(!strcmp(c.pad.bind[IN_SCREEN], "rightstick"));
+
+    /* 2. Missing file loads defaults */
+    CHECK(input_load(cfg_path) == 1);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+
+    /* 3. Legacy MENU = guide, leftstick&rightstick upgrades when leftstick is unused elsewhere */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "SCREEN = rightstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+    CHECK(!strcmp(c.pad.bind[IN_SCREEN], "rightstick"));
+
+    /* 4. Case/whitespace variant of legacy default also upgrades cleanly */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "menu = GUIDE, leftstick & rightstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+
+    /* 5. Custom MENU bindings are preserved untouched */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide"));
+
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = back&start\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "back&start"));
+
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = leftstick&rightstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "leftstick&rightstick"));
+
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = none\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "none"));
+
+    /* 6. Legacy MENU + leftstick bound to another action keeps legacy MENU untouched */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "WALK = leftstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick&rightstick"));
+    CHECK(!strcmp(c.pad.bind[IN_WALK], "leftstick"));
+
+    /* 7. Legacy MENU + leftstick used inside a combo on another action keeps legacy MENU untouched */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "SELECT = back, leftstick&back\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick&rightstick"));
+
+    /* 8. Per-controller override migration: upgrades when free, preserves when leftstick is bound */
+    write_cfg(cfg_path,
+              "[gamepad]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "[gamepad 01000000000000000000000000000000]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "[gamepad 02000000000000000000000000000000]\n"
+              "MENU = guide, leftstick&rightstick\n"
+              "WALK = leftstick\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
+    CHECK(c.n_overrides == 2);
+    CHECK(!strcmp(c.overrides[0].bind[IN_MENU], "guide, leftstick"));
+    CHECK(!strcmp(c.overrides[1].bind[IN_MENU], "guide, leftstick&rightstick"));
+
+    remove(cfg_path);
+    rmdir(dir);
+}
+
+static void step_frame(PlatInput *pi) {
+    uint32_t kb = 0, gp = 0, cp = 0;
+    memset(pi, 0, sizeof *pi);
+    CHECK(input_update(pi, &kb, &gp, &cp) == 1);
+}
+
+static void test_l3_r3_and_suppression(void) {
+    memset(g_keys, 0, sizeof g_keys);
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    memset(g_pad_axis, 0, sizeof g_pad_axis);
+    input_shutdown();
+
+    InputConfig def;
+    input_defaults(&def);
+    CHECK(input_set_config(&def) == 0);
+
+    /* Attach mock gamepad */
+    SDL_Event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_GAMEPAD_ADDED;
+    ev.gdevice.which = MOCK_PAD_ID;
+    input_handle_event(&ev);
+    CHECK(input_pad_count() == 1);
+
+    PlatInput pi;
+    step_frame(&pi);
+    CHECK(!pi.menu && !pi.screen);
+
+    /* L3 alone opens pause menu on press edge without triggering R3 screen flip */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1 && pi.screen == 0);
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);   /* holding does not re-trigger */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);
+
+    /* R3 alone flips screen on release without opening menu */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 1);
+
+    /* Simultaneous L3+R3 opens menu and spoils R3 so release does NOT flip screen */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1 && pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);
+
+    /* Staggered R3 then L3 opens menu and spoils R3 release */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1 && pi.screen == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    g_pad_btn[SDL_GAMEPAD_BUTTON_RIGHT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0 && pi.screen == 0);
+
+    /* Closing pause menu with L3 suppresses L3 until release so holding L3 across close cannot
+     * immediately re-open the menu (even when in_menu_prev == 0, e.g. opened via keyboard Esc). */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    /* Releasing L3 clears suppression; the next press opens the menu cleanly */
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+    CHECK(pi.menu == 0);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
+    step_frame(&pi);
+    CHECK(pi.menu == 1);
+    g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
+    step_frame(&pi);
+
+    input_shutdown();
+}
+
+int main(void) {
+    test_defaults_and_migration();
+    test_l3_r3_and_suppression();
+    printf("input: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
+    return g_fail != 0;
+}

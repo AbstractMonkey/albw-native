@@ -1481,6 +1481,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         g_layout_editing = 1;
         plat_layout_update();
         layout_make_custom(&g_layout_cfg, &g_layout);
+        plat_qol_cursor_show();
         layout_edit_end(&g_layout_edit);
         plat_layout_cursor(0);
         plat_layout_changed();
@@ -2055,6 +2056,14 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             if (g_confirm_mi >= 0) menu_disarm_confirm();
             else { g_zoom_preview_active = 0; g_menu_open = 0; }
             break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+            if (g_confirm_mi >= 0) menu_disarm_confirm();
+            else {
+                input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+                g_zoom_preview_active = 0;
+                g_menu_open = 0;
+            }
+            break;
         case SDL_GAMEPAD_BUTTON_BACK: menu_search_pad(); break;
         case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
             if (g_menu_sel >= 0 && g_menu_sel < n) menu_toggle_hold(items[g_menu_sel]);
@@ -2487,11 +2496,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
         } else {
             const char *legend =
-                g_input_hint_kind == 1 ? "D-Pad Nav / Adjust   |   LB/RB Sections   |   A Activate   |   X Reset Default   |   B/Start Close" :
+                g_input_hint_kind == 1 ? "D-Pad Nav / Adjust   |   LB/RB Sections   |   A Activate   |   X Reset Default   |   B/Start/L3 Close" :
                 g_input_hint_kind == 2 ? "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close" :
                                          "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
             if (g_menu_wl.m.bp == UI_BP_COMPACT) {
-                legend = g_input_hint_kind == 1 ? "D-Pad Nav   |   LB/RB Tab   |   A Act   |   B/Start Close" :
+                legend = g_input_hint_kind == 1 ? "D-Pad Nav   |   LB/RB Tab   |   A Act   |   B/Start/L3 Close" :
                          g_input_hint_kind == 2 ? "Tap Section / Item   |   Swipe List   |   X Close" :
                                                   "Up/Down   |   Tab   |   Enter Act   |   Esc Close";
             } else if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW)) {
@@ -2706,6 +2715,7 @@ static MENU_NOINLINE void ne_hit_tap(float mx, float my) {
 static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     SDL_Window *tw = menu_window();
     float pd = SDL_GetWindowPixelDensity(tw);
+    plat_qol_event(e);   /* background mute and cursor auto-hide while Name Entry is up, as in menu_event */
     switch (e->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -2767,7 +2777,6 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
-        plat_qol_event(e);   /* background mute while Name Entry is up, as in menu_event */
         return;
     }
 }

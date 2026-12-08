@@ -1020,3 +1020,55 @@ void qol_format_startup(char *out, size_t cap, uint64_t t0, uint64_t rom, uint64
     }
     snprintf(out, cap, "startup: rom %s ms, prewarm %s ms, first_frame %s ms", v[0], v[1], v[2]);
 }
+
+/* ------------------------------------------------------------------ cursor auto-hide */
+void qol_cursor_init(QolCursor *c) {
+    memset(c, 0, sizeof *c);
+}
+
+int qol_cursor_force_show(QolCursor *c) {
+    c->acc_x = 0.0f;
+    c->acc_y = 0.0f;
+    if (!c->hidden) return 0;
+    c->hidden = 0;
+    return 1;
+}
+
+int qol_cursor_on_pad_button(QolCursor *c, int suppressed) {
+    if (suppressed) return qol_cursor_force_show(c);
+    c->acc_x = 0.0f;
+    c->acc_y = 0.0f;
+    if (c->hidden) return 0;
+    c->hidden = 1;
+    return 1;
+}
+
+int qol_cursor_on_pad_axis(QolCursor *c, int value, int suppressed) {
+    if (suppressed) return qol_cursor_force_show(c);
+    if (value > -QOL_CURSOR_AXIS_DEADZONE && value < QOL_CURSOR_AXIS_DEADZONE) return 0;
+    c->acc_x = 0.0f;
+    c->acc_y = 0.0f;
+    if (c->hidden) return 0;
+    c->hidden = 1;
+    return 1;
+}
+
+int qol_cursor_on_mouse_motion(QolCursor *c, float dx, float dy, int is_touch) {
+    if (is_touch || !c->hidden) return 0;
+    if (!isfinite(dx) || !isfinite(dy) || (dx == 0.0f && dy == 0.0f)) return 0;
+    c->acc_x += dx;
+    c->acc_y += dy;
+    if (c->acc_x * c->acc_x + c->acc_y * c->acc_y < QOL_CURSOR_MOUSE_DIST_SQ) return 0;
+    c->hidden = 0;
+    c->acc_x = 0.0f;
+    c->acc_y = 0.0f;
+    return 1;
+}
+
+int qol_cursor_on_mouse_button(QolCursor *c, int is_touch) {
+    if (is_touch || !c->hidden) return 0;
+    c->hidden = 0;
+    c->acc_x = 0.0f;
+    c->acc_y = 0.0f;
+    return 1;
+}

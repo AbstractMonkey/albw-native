@@ -862,6 +862,12 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "qol_report_name", "qol_rotate_log", "qol_search_match",
                                                     "qol_toggle_apply", "qol_toggle_reset",
                                                     "qol_volume_gain", "qol_walk_scale",
+                                                    /* cursor auto-hide (qol.c, qol_plat.c; GitHub #84) */
+                                                    "qol_cursor_init", "qol_cursor_force_show",
+                                                    "qol_cursor_on_pad_button", "qol_cursor_on_pad_axis",
+                                                    "qol_cursor_on_mouse_motion", "qol_cursor_on_mouse_button",
+                                                    "qol_cursor_apply", "plat_qol_cursor_show",
+                                                    "qol_cursor_event",
                                                     /* save-state pictures (qol.c, qol_plat.c, savestate.c) */
                                                     "plat_qol_gl_reset", "plat_qol_slot_preview",
                                                     "plat_qol_script", "plat_qol_menu_drawn", "albw_ss_committed",

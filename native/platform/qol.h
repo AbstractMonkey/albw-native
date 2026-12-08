@@ -219,4 +219,29 @@ int qol_png_decode(const uint8_t *png, size_t n, const QolCodec *c, const char *
 /* "startup: rom 12 ms, prewarm 340 ms, first_frame 410 ms" (from t0; a mark of 0 = "-") */
 void qol_format_startup(char *out, size_t cap, uint64_t t0, uint64_t rom, uint64_t prewarm, uint64_t first_frame);
 
+/* ------------------------------------------------------------------ cursor auto-hide */
+/* Hide the mouse cursor while a controller is used (GitHub #84), unhide on genuine mouse input,
+ * ignore touch-synthesized mouse events, and stay visible in forced-visible states (layout editor,
+ * active slider/scrollbar drag, unfocused/background, shutdown). */
+#define QOL_CURSOR_AXIS_DEADZONE 8000     /* ~25% stick/trigger travel: ignores mild drift */
+#define QOL_CURSOR_MOUSE_DIST_SQ 16.0f    /* 4 logical px displacement to unhide */
+
+typedef struct {
+    int hidden;        /* 1 = cursor hidden, 0 = visible */
+    float acc_x;       /* accumulated logical mouse dx while hidden */
+    float acc_y;       /* accumulated logical mouse dy while hidden */
+} QolCursor;
+
+void qol_cursor_init(QolCursor *c);
+/* Controller button down or non-centered hat -> hide unless suppressed. Returns 1 if hidden changed. */
+int qol_cursor_on_pad_button(QolCursor *c, int suppressed);
+/* Controller axis motion -> hide if |value| >= QOL_CURSOR_AXIS_DEADZONE and not suppressed. Returns 1 if changed. */
+int qol_cursor_on_pad_axis(QolCursor *c, int value, int suppressed);
+/* Mouse motion (logical relative dx, dy): ignores touch & zero-delta; unhides at QOL_CURSOR_MOUSE_DIST_SQ. */
+int qol_cursor_on_mouse_motion(QolCursor *c, float dx, float dy, int is_touch);
+/* Mouse button press or wheel: ignores touch; unhides immediately. Returns 1 if hidden changed. */
+int qol_cursor_on_mouse_button(QolCursor *c, int is_touch);
+/* Force cursor visible (layout editor, focus loss, minimize, background, shutdown). Returns 1 if changed. */
+int qol_cursor_force_show(QolCursor *c);
+
 #endif

@@ -723,6 +723,60 @@ static void test_thumbs(void) {
     free(img); free(pz); free(ps); free(dst);
 }
 
+static void test_cursor(void) {
+    QolCursor c;
+    qol_cursor_init(&c);
+    CHECK(c.hidden == 0);
+    /* already visible: force_show and mouse events are no-ops (no redundant SDL calls) */
+    CHECK(qol_cursor_force_show(&c) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_mouse_motion(&c, 20.0f, 0.0f, 0) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_mouse_button(&c, 0) == 0 && c.hidden == 0);
+
+    /* mild stick drift below deadzone must not hide the cursor */
+    CHECK(qol_cursor_on_pad_axis(&c, 0, 0) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_axis(&c, QOL_CURSOR_AXIS_DEADZONE - 1, 0) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_axis(&c, -(QOL_CURSOR_AXIS_DEADZONE - 1), 0) == 0 && c.hidden == 0);
+
+    /* gamepad button hides once; repeated presses do not re-trigger */
+    CHECK(qol_cursor_on_pad_button(&c, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_on_pad_button(&c, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_pad_axis(&c, 20000, 0) == 0 && c.hidden == 1);
+
+    /* synthetic zero-delta, NaN/Inf, and sub-threshold jitter do not unhide */
+    CHECK(qol_cursor_on_mouse_motion(&c, 0.0f, 0.0f, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, NAN, 10.0f, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, INFINITY, 0.0f, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, 1.0f, 0.0f, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, -1.0f, 0.0f, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, 2.0f, 1.0f, 0) == 0 && c.hidden == 1);
+
+    /* touch-synthesized mouse events never unhide the cursor */
+    CHECK(qol_cursor_on_mouse_motion(&c, 100.0f, 100.0f, 1) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_button(&c, 1) == 0 && c.hidden == 1);
+
+    /* controller input resets sub-threshold mouse displacement accumulator */
+    CHECK(qol_cursor_on_pad_button(&c, 0) == 0 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, 2.0f, 0.0f, 0) == 0 && c.hidden == 1);   /* 4 < 16 */
+    CHECK(qol_cursor_on_mouse_motion(&c, 2.0f, 0.0f, 0) == 1 && c.hidden == 0);   /* 16 >= 16 -> show */
+    CHECK(qol_cursor_on_mouse_motion(&c, 10.0f, 0.0f, 0) == 0 && c.hidden == 0);  /* already visible */
+
+    /* axis beyond deadzone hides (positive and negative, including INT16_MIN) */
+    CHECK(qol_cursor_on_pad_axis(&c, QOL_CURSOR_AXIS_DEADZONE, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_button(&c, 0) == 1 && c.hidden == 0);               /* click/wheel unhides immediately */
+    CHECK(qol_cursor_on_pad_axis(&c, -32768, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_on_mouse_motion(&c, -3.0f, -3.0f, 0) == 1 && c.hidden == 0); /* 18 >= 16 -> show */
+
+    /* suppressed state (layout editor, active drag, unfocused) prevents hiding and forces visible */
+    CHECK(qol_cursor_on_pad_button(&c, 1) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_axis(&c, 32767, 1) == 0 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_button(&c, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_force_show(&c) == 1 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_button(&c, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_on_pad_button(&c, 1) == 1 && c.hidden == 0);
+    CHECK(qol_cursor_on_pad_axis(&c, -QOL_CURSOR_AXIS_DEADZONE, 0) == 1 && c.hidden == 1);
+    CHECK(qol_cursor_on_pad_axis(&c, 1000, 1) == 1 && c.hidden == 0);
+}
+
 int main(void) {
     test_buttons();
     test_review_fixes();
@@ -737,6 +791,7 @@ int main(void) {
     test_report();
     test_files();
     test_thumbs();
+    test_cursor();
     printf("qol: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
     return g_fail != 0;
 }

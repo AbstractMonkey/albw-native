@@ -35,6 +35,7 @@ static struct {
     int focused, app_bg;          /* a window has input focus; Android: the app is in the background */
     int muted;                    /* background mute applied */
     int hint_bg_input;            /* SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS as last set (-1 = never) */
+    QolCursor cursor;             /* auto-hide mouse cursor while a controller is used (#84) */
     QolLed led;
     int led_live;                 /* this run changed a controller light (so it is put back to rest) */
     int led_retry_wait, led_retries;
@@ -107,6 +108,67 @@ static __attribute__((noinline)) void qol_led_frame(void) {
     }
 }
 
+/* ------------------------------------------------------------------ cursor auto-hide */
+static __attribute__((noinline)) void qol_cursor_apply(int hidden) {
+#ifndef ALBW_ANDROID
+    if (hidden) SDL_HideCursor();
+    else SDL_ShowCursor();
+#else
+    (void)hidden;
+#endif
+}
+
+static __attribute__((noinline)) void plat_qol_cursor_show(void) {
+    if (qol_cursor_force_show(&g_qol.cursor)) qol_cursor_apply(0);
+}
+
+static int qol_cursor_suppressed(void) {
+    return !g_qol.focused || g_layout_editing || g_layout_edit.mode != LAYOUT_EDIT_NONE ||
+           g_slider_drag_mi >= 0 || g_scroll_drag;
+}
+
+static __attribute__((noinline)) void qol_cursor_event(const SDL_Event *e) {
+#ifndef ALBW_ANDROID
+    int changed = 0;
+    switch (e->type) {
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        changed = qol_cursor_on_pad_button(&g_qol.cursor, qol_cursor_suppressed());
+        break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        changed = qol_cursor_on_pad_axis(&g_qol.cursor, e->gaxis.value, qol_cursor_suppressed());
+        break;
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+        if (!SDL_IsGamepad(e->jbutton.which))
+            changed = qol_cursor_on_pad_button(&g_qol.cursor, qol_cursor_suppressed());
+        break;
+    case SDL_EVENT_JOYSTICK_HAT_MOTION:
+        if (!SDL_IsGamepad(e->jhat.which) && e->jhat.value != SDL_HAT_CENTERED)
+            changed = qol_cursor_on_pad_button(&g_qol.cursor, qol_cursor_suppressed());
+        break;
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION:
+        if (!SDL_IsGamepad(e->jaxis.which))
+            changed = qol_cursor_on_pad_axis(&g_qol.cursor, e->jaxis.value, qol_cursor_suppressed());
+        break;
+    case SDL_EVENT_MOUSE_MOTION:
+        changed = qol_cursor_on_mouse_motion(&g_qol.cursor, e->motion.xrel, e->motion.yrel,
+                                             e->motion.which == SDL_TOUCH_MOUSEID);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        changed = qol_cursor_on_mouse_button(&g_qol.cursor, e->button.which == SDL_TOUCH_MOUSEID);
+        break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        if (e->wheel.x != 0.0f || e->wheel.y != 0.0f)
+            changed = qol_cursor_on_mouse_button(&g_qol.cursor, e->wheel.which == SDL_TOUCH_MOUSEID);
+        break;
+    default:
+        break;
+    }
+    if (changed) qol_cursor_apply(g_qol.cursor.hidden);
+#else
+    (void)e;
+#endif
+}
+
 /* ------------------------------------------------------------------ background */
 static __attribute__((noinline)) void plat_qol_bg_sync(void) {
     int focused = qol_app_focused();
@@ -121,6 +183,7 @@ static __attribute__((noinline)) void plat_qol_bg_sync(void) {
         aud_out_set_mute(mute);
         g_qol.muted = mute;
     }
+    if (!focused) plat_qol_cursor_show();
     if (!focused && g_qol.focused) {   /* focus lost: no latch keeps a button down, light to rest */
         input_toggle_reset();
         qol_led_to_rest();
@@ -148,6 +211,7 @@ static __attribute__((noinline)) void plat_qol_event(const SDL_Event *e) {
         qol_led_reset(&g_qol.led);   /* a new controller gets the colour on the next frame */
         break;
     default:
+        qol_cursor_event(e);
         break;
     }
 }
@@ -1366,6 +1430,7 @@ static __attribute__((noinline)) void qol_clean_tmp(void) {
 
 static __attribute__((noinline)) void plat_qol_init(void) {
     qol_clean_tmp();
+    qol_cursor_init(&g_qol.cursor);
     aud_out_set_volume(qol_volume_gain(g_layout_cfg.volume));
     if (g_layout_cfg.audio_device[0]) aud_out_set_device(g_layout_cfg.audio_device);
     qol_led_reset(&g_qol.led);
@@ -1398,6 +1463,7 @@ static __attribute__((noinline)) void plat_qol_frame(void) {
     /* focus from the windows' flags each frame: loops that drain events without plat_qol_event (the
      * shader prewarm, Name Entry) cannot leave a focus change unseen */
     plat_qol_bg_sync();
+    if (qol_cursor_suppressed()) plat_qol_cursor_show();
     if (g_search_on && !g_menu_open) menu_search_open(0);
     if (g_layout_cfg.bg_pause && !g_qol.focused && !g_qol.rp_on && !g_quit_req) {
         const char *route = getenv("ALBW_ROUTE"), *qs = getenv("ALBW_QOL_SCRIPT");   /* scripted runs are not held up */
@@ -1420,6 +1486,7 @@ static __attribute__((noinline)) void plat_qol_shutdown(void) {
         g_qol.rec = NULL;
         fprintf(stderr, "record: %ld frames written\n", g_qol.rec_frames);
     }
+    plat_qol_cursor_show();
     qol_led_to_rest();
     free(g_qol.rp_text);
     g_qol.rp_text = NULL;

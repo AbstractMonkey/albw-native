@@ -380,6 +380,7 @@ static void plat_qol_report(void);
 static void plat_qol_prewarm_done(void);
 static void plat_qol_ss_loaded(void);
 static void plat_qol_gl_reset(void);
+static void plat_qol_cursor_show(void);
 /* native/audio/output.c (audio.h); qol_plat.c has silent weak defaults for builds without it */
 void aud_out_set_volume(float gain);
 void aud_out_set_mute(int on);
@@ -1150,7 +1151,7 @@ sdl_ok:
     if (g_gamescope) {
         SDL_SetWindowFullscreen(win, true);
         fprintf(stderr, "platform: gamescope / Steam Deck Game Mode: one full-screen window; "
-                "menu: both sticks clicked (L3+R3)\n");
+                "menu: left stick click (L3) or Guide\n");
     } else if (g_layout_cfg.fullscreen) {
         SDL_SetWindowFullscreen(win, true);
     }
@@ -2255,7 +2256,10 @@ static int plat_layout_event(const SDL_Event *e) {
                 if (g_separate) plat_set_windows(0, 1);  /* the editor arranges the joined window */
                 g_layout_editing = !g_layout_editing;
                 plat_layout_update();
-                if (g_layout_editing) layout_make_custom(&g_layout_cfg, &g_layout);
+                if (g_layout_editing) {
+                    layout_make_custom(&g_layout_cfg, &g_layout);
+                    plat_qol_cursor_show();
+                }
                 layout_edit_end(&g_layout_edit);
                 plat_layout_cursor(0);
                 plat_layout_changed();
@@ -2311,7 +2315,8 @@ static int plat_layout_event(const SDL_Event *e) {
                 plat_zoom_key(btn == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? 10 : -10);
                 return 1;
             }
-            if (btn == SDL_GAMEPAD_BUTTON_EAST || btn == SDL_GAMEPAD_BUTTON_START) {
+            if (btn == SDL_GAMEPAD_BUTTON_EAST || btn == SDL_GAMEPAD_BUTTON_START ||
+                btn == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
                 input_suppress_pad_button_until_release(btn);
                 g_zoom_preview_active = 0;
                 g_menu_open = 1;
@@ -2717,8 +2722,8 @@ int plat_poll(void) {
                     ((kb | gp) & KEY_START) ? " START" : "", ((kb | gp) & KEY_SELECT) ? " SELECT" : "");
         pkb = kb; pgp = gp;
     }
-    /* QUIT binding (Escape): the Esc menu, not an exit. The MENU binding (controller: Guide, or both
-     * sticks clicked; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
+    /* QUIT binding (Escape): the Esc menu, not an exit. The MENU binding (controller: Guide, or left
+     * stick click; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
 #ifdef ALBW_ANDROID
     vpad_poll();   /* touch_controls auto: a controller came or went */
     if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
