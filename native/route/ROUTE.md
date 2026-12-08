@@ -5,13 +5,13 @@ loading TaskRender resources) to Link walking in the first playable area. One st
 `func_<USA>.c` per fix in this folder (header: USA/EU, role on the route, bug, verification,
 confidence); shared helpers `route.h` (typed field access, ARM PMF call, inlined
 StateMgr::exec, saturating vcvt) and `route_sm.h` (changeState template T6).
-**Not linked yet**: add `native/route/*.c` to `tools/link.sh` like native/robust
-(`-Inative/include`, force-include `native/albw_native.h`); every file compiles warning-free with
+**Status: linked.** Both `tools/link.sh` and `tools/link64.sh` compile `native/route/*.c` (83 files
+as of v0.4.1; `-Inative/include`, force-include `native/albw_native.h`; the notes below preserve
+the original boot-scout analysis). Every file compiles warning-free with
 `clang -std=gnu11 -Wall -Wno-unused-parameter` for `-m32` and `-m64 -fms-extensions`.
-`func_00341D28.c` includes `../gameplay/gp_collision.h` (needs native/gameplay in the link).
-No address in this folder's top level is defined in native/{game,robust,sdk,gameplay,compilefix,
-runtime} (checked after the last file was written; re-check before linking, other agents add
-files).
+`func_00341D28.c` includes `../gameplay/gp_collision.h` (`native/gameplay` is also linked).
+No address in this folder's top level is defined in `native/{game,robust,sdk,gameplay,compilefix,
+runtime}` (re-check when adding new files).
 
 **`alt/` (not to be linked as is):** 24 asm-verified rewrites of functions that native/compilefix
 defined while this work ran (compilefix fixes the compile error on the Ghidra text; these are

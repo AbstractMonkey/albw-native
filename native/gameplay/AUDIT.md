@@ -11,13 +11,11 @@ programs run by `test/run_tests.sh` (all pass -m32 and -m64), float-mode patch `
 (the build now uses its flags). Section 6 is the round-2 re-audit (what changed, signature check
 of every rewrite, link blockers).
 
-**Status: not linked yet** (link blockers: section 6.4). `tools/link.sh` builds `native/game`, `native/sdk`, `native/runtime`,
-`native/robust` only. To use these files, add `native/gameplay/*.c` to its `NATIVE` list with
-the same `EXTRA` flags as `native/robust` (and drop any duplicate definition: none of the
-addresses here is defined in `native/game`, `native/robust` or `native/sdk` today; re-check with
-`tools/audit.py`'s `native` column before linking). Every file compiles clean for `-m32` and
-`-m64` with `-std=gnu11 -Wall -Wextra -Wno-unused-parameter -Inative/include
--I../albw-decomp-ai/shared/include`.
+**Status: linked.** Both `tools/link.sh` and `tools/link64.sh` compile `native/gameplay/*.c`
+(107 `.c` files as of v0.4.1; section 6.4 below is kept as historical record of the original
+bring-up link blockers, and `tools/run_host_tests.sh` runs the `native/gameplay` test suite). Every
+file compiles clean for `-m32` and `-m64` with `-std=gnu11 -Wall -Wextra -Wno-unused-parameter
+-Inative/include -I../albw-decomp-ai/shared/include`.
 
 ## Tools (native/gameplay/tools)
 

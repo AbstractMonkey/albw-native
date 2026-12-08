@@ -5,15 +5,14 @@ compile in the systemic round-2 rebuild #3 (`build/decomp/report.json`, 283 fail
 `build/systemic2_run3.log`). In the link each of them was a tripwire stub. The header comment of
 every file gives the USA/EU address, the compile error, what was changed, and the confidence.
 
-**Not linked yet:** `tools/link.sh` does not compile this folder. To use it, add
-`native/compilefix/*.c` to the source loop with the same flags as `native/game` (decompiled code:
-`-include native/albw_native.h -I../albw-decomp-ai/shared/include`). The files include
-`compilefix.h` from this folder; the 24 route rewrites include `../route/route.h`. Every file
-compiles with no errors under
+**Status: linked.** Both `tools/link.sh` and `tools/link64.sh` compile `native/compilefix/*.c`
+(now 773 `func_*.c` files as of v0.4.1; the summary table below is the original run-3 bring-up
+snapshot). The files include `compilefix.h` from this folder; the 24 route rewrites include
+`../route/route.h`. Every file compiles with no errors under
 `clang -std=gnu11 -Wall -Wno-unused-parameter -Inative/include -I../albw-decomp-ai/shared/include -include native/albw_native.h`
-for both `-m32` and `-m64 -fms-extensions`. Before linking, check that no file defines an address
-that native/{game,robust,sdk,gameplay,route,hot,...} also defines (checked when this was written:
-none; the two overlaps with native/route, 00601914 and 0060191C, were removed from here).
+for both `-m32` and `-m64 -fms-extensions`. Before adding a new file here, check that no file
+defines an address that `native/{game,robust,sdk,gameplay,route,hot,...}` also defines (the two
+original overlaps with `native/route`, 00601914 and 0060191C, were removed from here).
 
 ## Result
 

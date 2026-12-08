@@ -10,7 +10,7 @@ cut into areas on a 32-unit grid: 32 x 32 or 64 x 64 world units each, 40 per wo
 **one** area loaded, two while the screen scrolls from one to the next. On the 3DS the camera never
 shows more than that area.
 
-With the port's zoom-out (Esc > Video > Zoom, PageDown / PageUp, up to 200 %; BOOT_LOG 188) the
+With the port's zoom-out (Esc > Display > Zoom, PageDown / PageUp, up to 200 %; BOOT_LOG 188) the
 camera sees past the area's edge, where nothing is loaded, so the clear colour (blue) shows. Example:
 save slot 1 at 200 %, Link in FieldLight24 near (-75, 55): the right fifth of the screen is blue
 (FieldLight25 starts at x = -64). Culling is not the cause: `ALBW_CULL_MARGIN=100` and
@@ -141,7 +141,7 @@ neighbour_terrain.c came back as 1 in a new process after a state load, and ever
 | `ALBW_NEIGHBOUR_ONLY=FieldLight25,FieldLight32` | debug: those areas only |
 | `ALBW_NEIGHBOUR_CUT=0` | debug: draw the models uncut (their strips overlap the neighbours) |
 | `ALBW_NEIGHBOUR_DEPTH=N` | polygon offset units of the depth push (default 20000); `0` = off: skip / hide areas the game has a model for |
-| route step `zoom P` | `ALBW_ROUTE='...;zoom 150;...'`: Esc > Video > Zoom at P % (saves it to the layout file like the menu) |
+| route step `zoom P` | `ALBW_ROUTE='...;zoom 150;...'`: Esc > Display > Zoom at P % (saves it to the layout file like the menu) |
 
 Every load and unload prints one line (`neighbours: f=150 load FieldLight25 (fld_o_2A, ...)`).
 

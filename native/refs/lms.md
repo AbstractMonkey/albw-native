@@ -81,7 +81,10 @@ The boot agent's stop-40 overrides were checked against the ARM: 0011F064, 00490
 00494104 are correct. 00490988's "first section value" is the TXT2 text count, and 00494104's
 is the FLW3 node count (u16), not a section accessor.
 
-## Written (not linked): `native/refs/lms/`
+## Written (`native/refs/lms/`, linked by `tools/link64.sh` only)
+
+Linked by `tools/link64.sh` as 64-bit overrides (not in the 32-bit `tools/link.sh`), and exercised
+by `tools/run_host_tests.sh`.
 
 `lms.h` holds the layouts and the shared hash-label lookup. There are 22 `func_<USA>.c` files:
 0011F054, 0011F1D8, 0011F188, 0011F064, 0011F2BC, 0011F1E8, 0011F278, 0011F198, 0011EE2C,

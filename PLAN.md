@@ -1,5 +1,23 @@
 # Work plan: boot to gameplay, then 64-bit
 
+> **Current status (v0.4.1, 2026-12-08):** This document preserves the original November 2026
+> bring-up plan, agent hand-off queue, and overnight handover logs. Most items in the tables below
+> are now **done and shipped** through **v0.4.1**:
+> - The 32-bit native port (`tools/link.sh`) is playable through the final boss on **Linux** (Wayland +
+>   X11 auto-fallback, Steam Deck Game Mode & Desktop Mode) and **Windows** (`ALBW.exe` loader,
+>   essentially fully playable with one remaining post-boss cutscene crash issue, #69; the credits
+>   and post-credits scene still play).
+> - All native override folders (`native/game`, `native/robust`, `native/gameplay`,
+>   `native/compilefix`, `native/framework`, `native/core`, `native/route`, `native/hot`) are linked
+>   by both `tools/link.sh` and `tools/link64.sh`.
+> - Graphics (h3d, lyt/font, prim, eft particles, fragment lighting, per-element PICA fog,
+>   specialized shaders + binary cache, async HD texture packs), audio (`native/sdk/snd.c` +
+>   `native/audio/`), cross-build save states with thumbnails & RomFS repair, rebuilt MTSDF pause
+>   menu, dual-motor rumble, single-clock 60 Hz pacing, and the QoL pack are all live.
+> - **For current status, open issues, and next steps**, see [STATUS.md](STATUS.md),
+>   [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md), and [MISSING.md](MISSING.md). The historical bring-up
+>   records below are kept for architectural reference.
+
 Rules (non-negotiable, see README): decompilation only, no emulation; the finished game is
 64-bit; the decomp repo is a reference and gets only portability fixes on its local branch;
 game data comes from the user's ROM and is never committed.

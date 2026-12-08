@@ -30,6 +30,7 @@ Last updated 2026-12-08 (release **v0.4.1**). Details of every fix:
 | [v0.2.15](https://github.com/spacestate1/albw-native/releases/tag/v0.2.15) | 2026-11-25 | Windows zip (experimental) | **Fixes the Windows freeze after the file select** (issues 7, 10, 12, 13): the loader ignored thread-end destructors, so a finished game thread kept the scheduler's core for ever (verified in the VM with a self-test); the watchdog now lists who holds the core. Swamp Palace fog from room entry; 13 more literal-pool write crashes removed; **game language** (Esc > File > Language, layout.cfg, follows the computer's language; issue 14). See ISSUES_TRIAGE.md |
 | [v0.2.14](https://github.com/spacestate1/albw-native/releases/tag/v0.2.14) | 2026-11-24 | Windows zip (experimental) | Fire / Tornado Rod cones and rings are drawn (they were skipped or came out as huge shards); no more green HUD / pause screen in the Swamp Palace (fog was applied to the layout panes); a crash (write to a read-only table in `func_0046019C`) is fixed. Not fixed: the Swamp Palace fog only appears after the first sword swing |
 | [v0.2.13](https://github.com/spacestate1/albw-native/releases/tag/v0.2.13) | 2026-11-24 | Windows zip (experimental) | **Texture packs** (Citra / Azahar format, issues 1 and 4): the pack is found by the game's own texture hash; `ALBW.exe` finds the `texture-pack` folder next to it. Windows: `ALBW.exe` waits for the game it starts and passes its exit code on. Esc > File > Save set lists the sets on Windows. Single-screen mode: "Press A or Enter to start" on the title (the prompt is on the hidden bottom screen), and the file list shows once it is up |
+| [v0.2.12](https://github.com/spacestate1/albw-native/releases/tag/v0.2.12) | 2026-11-24 | Windows zip (experimental) | **Windows only:** fixes `apphelp.dll` first-start memory clash via suspended-child reservation (`launch_reserved`, issue #10); `--software-gl` uses GPU-backed Mesa when a real adapter exists (softpipe only on no-GPU machines); NVIDIA / AMD hybrid-GPU exports; shorter watchdog logs and writable fallback for `albw.log` |
 | [v0.2.11](https://github.com/spacestate1/albw-native/releases/tag/v0.2.11) | 2026-11-23 | Windows zip (experimental) | **Windows: the freeze after `audio: SDL3 'wasapi'` (issue 7) found and fixed in a Windows 10 VM.** The game unlocked a C++ static-init lock from a thread that did not hold it; on real Windows that corrupts the loader's SRW lock and every thread waits for ever (Wine tolerates it). Mutexes / condition variables rewritten; boot watchdog in `albw.log`; log next to `ALBW.exe`; a `.3ds` in `roms\` is found by itself. No Linux change (use the v0.2.10 AppImage). Not yet confirmed on a real GPU |
 | [v0.2.10](https://github.com/spacestate1/albw-native/releases/tag/v0.2.10) | 2026-11-22 | Linux AppImage, Windows zip (experimental) | **Steam Deck Game Mode now starts (issue 8, reported fixed).** The SDL3 inside the AppImage had been built without its X11 backend (the release container lacked the 32-bit X11 `-dev` packages), so it said `SDL_Init: x11 not available` everywhere except pure Wayland; `tools/make_release_appimage.sh` now installs them and fails if SDL has no X11. Windows zip unchanged |
 | [v0.2.9](https://github.com/spacestate1/albw-native/releases/tag/v0.2.9) | 2026-11-22 | Linux AppImage, Windows zip (experimental) | **Windows: v0.2.7 / v0.2.8 did not start** ("needs 5 functions this loader does not provide", issue 10): the loader now provides `setenv putenv freopen setvbuf strncat`; the memory-clash error names the blocker; portable mode keeps saves in `albw-data` too |
@@ -50,161 +51,160 @@ Needs the decrypted European ROM:
 (the code is tied to EU addresses; supporting USA would take weeks: a data-address map, the
 differing functions and every address in `native/`).
 
+## Platform summary
+
+- **Linux (x86-64 AppImage & source build):** Fully playable through the game. Since v0.4.1 the
+  AppImage ships SDL3 with both Wayland and X11 backends, falls back automatically from Wayland to
+  X11 (issue #81), and keeps GL function pointers hidden from `.dynsym` so Steam's overlay works in
+  Steam Deck Game Mode and Desktop Mode (issue #82).
+- **Windows (`ALBW-windows-v<version>-experimental.zip`):** Essentially fully playable on Windows
+  10 / 11 hardware (NVIDIA and AMD GPUs verified), with one known crash issue remaining in the final
+  post-boss cutscenes (issue #69; the credits and post-credits scene still play). Still distributed
+  under the `-experimental.zip` package name. Earlier Windows boot/thread/save-state/pread/memory-reservation
+  issues are all resolved; includes opt-in one-click updates (`Esc > Support`), dual-motor rumble,
+  HD texture packs, RecompLauncher support, and a Mesa software fallback for systems without OpenGL
+  3.3. Save states do not transfer between Linux and Windows builds; in-game saves do.
+- **ARM Linux (32-bit `armhf`, AYN Thor):** Source build and bundle (`tools/make_armhf_bundle.sh`),
+  including gamescope DRM-lease bottom-panel support on the Thor.
+- **Android (32-bit `armeabi-v7a`, experimental):** Source build (`packaging/android/build_apk.sh`);
+  no prebuilt APK was included in v0.3.0–v0.4.1 (last prebuilt APK: v0.2.32).
+
 ## What works
 
-- Boot, title, file select, in-game saving and loading; save states (F6 / F7) that survive updates.
-- The early story, the overworld, houses, items, enemies, combat, game over.
-- **Eastern Palace and its boss (Yuga)**: he flies into the walls, travels along them as a
-  painting when Link moves around, comes out, raises the frames and barrier, summons soldiers.
-- **Wall merging** (Link): the 2D painting is drawn, walks left and right, wraps corners, stops at
-  wall ends, steps out with A. How it works: [native/PAINTING.md](native/PAINTING.md).
-- Pits: enemies knocked into them fall and die.
-- Particle glows are soft again (they were solid squares in states from older builds).
-- Single-screen mode (F9): the file select shows the save list; long cutscenes no longer flip to
-  the map; Tab / right-stick click flips screens; D-pad + A on the bottom screen.
-- Late-game saves load (Death Mountain, Lorule).
-- Language: `ALBW_LANGUAGE=1..5` (1 English, 2 French, 3 German, 4 Italian, 5 Spanish; default 1).
-- Zoom out on the overworld shows the neighbouring areas' terrain instead of blue past the area's
-  edge (v0.2.27; BOOT_LOG 211). How it works and its limits:
-  [native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md).
+- Boot, title (authentic two-tone floating ALBW prompt), file select (including Rename), in-game
+  saving and loading, atomic writes, and cross-build save states (`F6` / `F7`) with dual-screen
+  preview thumbnails and automatic RomFS metadata repair on load.
+- Full story playthrough: Hyrule and Lorule overworlds, houses, items (all 12 Y/X items, rods,
+  bottles, Pegasus Boots, bell, hint glasses), enemies, combat, wall merging ([native/PAINTING.md](native/PAINTING.md)),
+  and dungeons through the final boss (with the remaining post-boss cutscene crash tracked in #69).
+- **Rebuilt MTSDF pause menu (v0.4.0):** 6 sections (`File`, `Display`, `Screens`, `Controls`,
+  `Support`, `Advanced`), responsive Desktop / Handheld / Compact layouts, live preview & zoom
+  guide, settings search (`/` / `Ctrl+F`), modified/reset indicators, binding conflict highlights,
+  unified OSD toasts, `Show FPS` pill, and Startup Shader Prewarm card.
+- **Controls, audio & QoL:** Dual-motor controller rumble (20 cues, strength / sustain / low-HP
+  heartbeat), RGB controller LED cues, Left Shift walk & per-action hold-to-toggle, master volume &
+  live audio device switcher, background pause/mute/input, colour-vision filters (protanopia /
+  deuteranopia / tritanopia), input record/replay (`ALBW_RECORD` / `ALBW_REPLAY`), and local
+  redacted bug-report bundles (`Esc > Support > Create bug report`).
+- **Graphics & pacing:** Specialized fragment programs + binary program cache + startup prewarm,
+  single-clock 60 Hz frame pacing with high-refresh/VRR support, widescreen 16:9 (`F10`), zoom-out
+  (100–200 %) with neighbouring overworld terrain ([native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md)),
+  Brightness & Contrast sliders, per-element PICA fog (Swamp Palace, Lorule caves, Lorule Castle 5F),
+  and RomFS loose-file overrides.
+- **Single-screen mode (`F9`):** Equipped item icons on top screen
+  (`Esc > Screens > Corner X/Y/B HUD items`), file select / cutscene handling, `Tab` / right-stick
+  click flip, D-pad + A bottom-screen cursor (including Irene's bell with HD texture packs), and
+  Start/Select non-overlap.
+- **Language:** `Esc > File > Language` (or `language` in `layout.cfg`, or `ALBW_LANGUAGE`),
+  defaulting to the system locale (EN / FR / DE / IT / ES).
 
-## Recent work (2026-11-19 / 20)
+## Windows loader notes
 
-| Entry | What |
-|---|---|
-| 160am | Ubuntu first-frame crash; warp-hole crash (ARM member-function pointers) |
-| 160an | Armos stuck mid-fall (a "grounded" test returned its argument) |
-| 160ao / 160at | single-screen: save list at the file select; no map flips in cutscenes |
-| 160ap / 160aq | save states keep loading after a relink |
-| 160ar / 160as | Yuga's fight starts (wall path, walker reads, wall slice, double sqrt cast) |
-| 160av | model bounding spheres stored as values (radius 1.3 became 1) |
-| 160aw | wall painting drawn: segment-length test, strip reset flag, runtime GPU command blocks, multi-buffer vertex layouts, painting draw item (matrix as uniform op, texture bound after load), left / right direction |
-| 160ax | square particle lights: stale effect texture blocks in old states repaired on load |
-| 160ay | painting visibility test got its draw-layer argument (stayed hidden in some sessions) |
-| 160az | Windows build (below) |
-| 160ba | single-screen: the bell (map page) is selectable; x87 stack guard no longer misses a full stack (NaN floats after a leak) |
-| 160bb | crash after a bell warp (bone name "Head" passed as an address); same bug fixed for "Melt" |
+`windows/build_windows.sh` (run on Linux) → `build/windows-release/` and `build/ALBW-windows.zip`.
+`ALBW.exe` (`windows/loader.c`) spawns a suspended child to reserve fixed 3DS/ELF address ranges
+before system DLLs load (`launch_reserved`, fallback `ALBW_NO_LAUNCHER=1`), maps the Linux i386
+ELF, patches stack-canary `%gs` reads, binds `SDL3.dll`, static zlib, and `lx_*` POSIX/pthread
+shims (including FLS thread-exit destructors, atomic `pread`, WaitOnAddress mutexes/condvars, and
+pinned TLS for save states), and runs the game. Details: [windows/README.md](windows/README.md).
 
-## Windows build (experimental)
+- Exports `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` for hybrid-GPU laptops.
+- Linked with `--image-base,0x02000000 --dynamicbase --nxcompat --large-address-aware` so ASLR
+  stays clear of the `0x00100000..0x007FFFFF` 3DS code range, and `--stack=0x200000,0x20000` (128 KB
+  initial commit) so large Linux stack frames do not skip Windows stack-guard pages.
+- Bundled Mesa fallback (`mesa/`) selects `GALLIUM_DRIVER=softpipe` when no D3D12 hardware adapter
+  is present (no-GPU VMs / Remote Desktop) and keeps Mesa's D3D12 path when a hardware adapter
+  exists.
+- CLI flags handled by `ALBW.exe`: `--software-gl`, `--system-gl`, `--console`, and `--rom <file>`.
+- Built-in opt-in one-click updater with SHA-256 verification and rollback (v0.3.0).
 
-`windows/build_windows.sh` (run on Linux) → `build/ALBW-windows.zip`. `ALBW.exe` loads the Linux
-i386 program like Linux's own loader would and gives it Windows versions of the C library, pthread
-and POSIX calls; SDL3.dll; a bundled Mesa OpenGL fallback. Details: [windows/README.md](windows/README.md).
+## Texture packs (issues #1 and #4)
 
-- Tested under Wine 11: title, file select, saves, audio (WASAPI), controllers, GPU and Mesa paths.
-- **Not tested on real Windows hardware.** Under Wine it gets slow once many objects are drawn
-  (1–2 fps at the file select's 3D preview; probably Wine's 32-bit OpenGL bridge). Needs a report
-  from a real Windows PC.
-- Save states do not move between the Linux and Windows builds; in-game saves do.
-- **Tested in a Windows 10 VM (no GPU, KVM)**, which reproduced issue 7 (two "Not Responding" windows).
-  Found and fixed in `windows/loader.c` (not yet released):
-  - `__cxa_guard_release` unlocks the static-init lock from a thread that does not hold it. On real
-    Windows that corrupts an SRWLOCK (a locked lock with no owner, threads wait for ever: the freeze after
-    `audio: SDL3 'wasapi'`); Wine tolerates it. Mutexes and condition variables are now a
-    WaitOnAddress lock that survives a stray unlock; the first one is logged.
-  - A boot watchdog logs every thread's position (game function or DLL+offset) at 4 / 8 / 16 / 32 / 62 / 122 s.
-  - The log is `albw.log` next to `ALBW.exe`, unbuffered; a `.3ds` / `.cci` next to `ALBW.exe` or in
-    `roms\` is used when no ROM path is saved.
-  - Without a GPU driver Mesa picks Direct3D 12 / WARP, whose C++ exceptions end the process; when DXGI
-    lists no real adapter (only Microsoft's WARP / Basic Render Driver, vendor 0x1414) the software
-    fallback uses softpipe (slow; llvmpipe gave "No matching GL pixel format" there). With a real adapter
-    Mesa keeps Direct3D 12 on the GPU (fast; the `--software-gl` workaround for broken OpenGL drivers).
-  - Released as v0.2.11. Not confirmed on a real GPU yet. In the VM (softpipe) the game also died once after
-    about 9 minutes: 0xc000041d (fatal user callback exception) on a thread running in unmapped memory;
-    cause unknown (dump kept in the VM only). Open: the WARP crash itself (`_com_error` while the game runs on
-    its own stacks, FAST_FAIL_INVALID_EXCEPTION_CHAIN); a faster software renderer for no-GPU PCs.
-  - After v0.2.11 (not released yet): issue 10 reported "cannot reserve memory ... apphelp.dll" on the first start
-    and success on the second (Windows loads apphelp.dll, the compatibility shim, into a program it has not seen;
-    a system DLL keeps its address until reboot, so the 12 relaunches did not help). Now `ALBW.exe` starts a copy of
-    itself suspended, reserves the fixed ranges in it with `VirtualAllocEx` (only ntdll is mapped then), and
-    resumes it (`launch_reserved`; log line "memory ranges: reserved by the launcher"); the old in-process path,
-    plus unloading `apphelp.dll`, stays as the fallback (`ALBW_NO_LAUNCHER=1` forces it). `NvOptimusEnablement` and
-    `AmdPowerXpressRequestHighPerformance` are exported so hybrid-GPU laptops run system OpenGL on the discrete GPU.
-    Checked in the VM only. Also reported on #10: black screen after confirming the name, then a crash (RTX 5070 Ti,
-    system OpenGL): no log yet.
-
-## Texture packs (issues 1 and 4)
-
-Citra / Azahar-format replacement textures work (`native/render/texpack.c`, `cityhash.c`; hook in `tex_upload`,
-`render.c`). A texture is found by `tex1_<w>x<h>_<CityHash64 of its raw bytes>_<PICA format>_mip0.png` (the new hash,
-`"use_new_hash": true`; old-hash packs are refused with a log line). Checked against Henriko Magnifico's ALBW 4K pack
-(1080p and 4K versions): the hash code matches Azahar's CityHash on random data for every length up to 70000, the
-title screen logo and intro paintings are replaced and upright (rows flipped for `flip_png_files`), 54 of the
-title/intro textures are found on Linux, the same hashes come out on 32-bit Windows (VM), where the loader finds
-the pack folder under `texture-pack\` by itself (`find_pack_dir`). Mip levels are generated; a replacement larger
-than `GL_MAX_TEXTURE_SIZE` is skipped. Not done: textures the game draws at run time (as in Citra), old-hash packs,
-stereoscopic 3D (issue 1), a memory budget for the 4K pack (about 1.9 GB of RGBA if every texture were loaded),
-and PNG decoding is on the render thread (a large texture can hitch the first time it appears). Gameplay beyond the
-title and intro not looked at yet.
+Citra / Azahar-format replacement textures work (`native/render/texpack.c`, `cityhash.c`; hook in
+`tex_upload`, `render.c`). A texture is found by
+`tex1_<w>x<h>_<CityHash64 of its raw bytes>_<PICA format>_mip0.png` (the new hash,
+`"use_new_hash": true`; old-hash packs are refused with a log line). Verified in gameplay with
+Henriko Magnifico's ALBW 4K / 1080p packs on Linux and Windows (auto-discovered under
+`texture-pack\` next to `ALBW.exe`). Since v0.3.0 PNG decoding runs asynchronously on a background
+worker thread (`texpack_request` / `texpack_poll`) so loading high-res textures does not stall the
+render thread; mip levels are generated, textures larger than `GL_MAX_TEXTURE_SIZE` are skipped,
+and `ALBW_TEXPACK_MAX` caps upload dimensions for lower-VRAM GPUs. Not done: textures drawn by the
+game at run time (as in Citra), old-hash packs, stereoscopic 3D (issue #1), and an explicit VRAM
+memory budget for the full 4K pack.
 
 ## Open issues
 
-| # | Issue | Needs |
-|---|---|---|
-| 1 | Dust effect when Link first leaves his house | a save state at the house door |
-| 2 | Graveyard: enemies / meshes visible through gravestones | a save state in the graveyard |
-| 4 | Rods (fire, ice, tornado, sand) on bushes | a save state near bushes with the rods |
-| 10 | Winning the Yuga fight and the scenes after it (video ref. from 9:00) | a state late in the fight |
-| 12 | Slot 4 event close-up shows a magnified quarter view | a state right before the close-up |
-| – | The sage's large pink aura (boss cutscene) is faint | – |
-| – | (fixed in master, BOOT_LOG 165) Swamp Palace: fog (mint green) was missing until the first sword swing | – |
-| – | Fire Rod ball still dark olive instead of orange (Tornado Rod fixed in v0.2.24, BOOT_LOG 202) | a Fire Rod save state |
-| – | **Paused:** merged (painting) camera looks from behind when Link is merged into a Tower of Hera floating block's +x face (user slot 2, 6F; ref. video KEMsMi69IFA ~3:56). Camera yaw ~0xC0000000 where ~0x40000000 is expected. Ruled out: side picker 0034E4B0, 0034DF14's variant arg, f2lz, 0066FA50's unaff regs. Suspects: 0034D780 (merge-enter yaw from the wall normal, `-0x80000000` branch), 0066FA50 ~355-415, 0034F96C. gdb breakpoints change timing after a state load: use an env-gated trace | – |
-| – | Windows: speed on real hardware unknown | a Windows tester |
-| – | Most dungeons after the Eastern Palace untested | play-testing |
-| 14 | Slot 2 Zora's River crash (Shady Guy scene): not reproduced after the x87 fix | a report if it comes back |
-| 18 | Merge camera: wall ends (160be) and corners (160bg) fixed; the slot 6 doorway wrap still to re-check | – |
-| 19 | Terrain drawn as dark mud with blue tiles (screenshots/world-error.png) | a save state there |
-| – | Sanitizer build: runs the castle route clean (160bd); cannot load save states from the normal build | routes from boot to more areas |
+See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active bugs as of v0.4.1:
 
-Not bugs, but old save states: states saved by older builds can carry stale data (e.g. the
-"Nāy" A-button label after merging in slot 6); playing from an in-game save fixes it.
+| Ref | Issue | Notes |
+|---|---|---|
+| #69 | Crashes in the final post-boss cutscenes (two spots) | The credits and post-credits scene still play; known remaining endgame crash |
+| #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
+| #67 | Can't scroll dungeon map floors with controller | Highlight skips up/down scroll arrows beyond adjacent floors |
+| #72 | Unable to switch between Hyrule and Lorule maps with controller in single-screen mode | Toggle button not reachable by controller cursor |
+| #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
+| #63 | Water entry / exit splash sound effects cut off short | Audio / SFX |
+| #70 | Misc graphical bugs | Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear button rupee-digit glitch; corner merge split; Lorule fissure invert effect; cracks not shown on the map |
+| #74 | PICA fog follow-ups from PR #73 | `003CBF44` init-time default `gr` block raw fog-off pair & multi-LUT save-state registry |
+| #79 | Unsized `--defsym` aliases from `native/names.txt` can block cross-build save-state loads | Padding shifts change alias size (`sead_Framework_Run` etc.) |
+| – | **Paused:** merged (painting) camera looks from behind on Tower of Hera floating block `+x` face (6F) | Camera yaw ~`0xC0000000` vs expected ~`0x40000000`; suspects `0034D780`, `0066FA50`, `0034F96C` |
+| – | Fire Rod ball still dark olive instead of orange (Tornado Rod fixed in v0.2.24, BOOT_LOG 202) | Needs a Fire Rod save state |
+| – | Misc older visual/scene items | Dust effect leaving Link's house, graveyard gravestone occlusion, rods on bushes, sage pink aura, slot 4 close-up, dream nebula / stripe PTCL programs (see [MISSING.md](MISSING.md)) |
+
+Open feature requests: stereoscopic 3D (#1), ARM64 Linux / iOS (#2, #64), 120+ FPS (#3), launcher
+window (#6), ultrawide 21:9 / 32:9 (#22), cheats (#28), compressed ROMs (#32), saturation slider
+(#40), hide HUD hearts/energy for OLED (#65), auto-hide mouse cursor on controller use (#84).
+
+Not bugs, but old save states: states saved by much older builds can carry stale data; playing from
+an in-game save fixes it.
 
 ## Working notes
 
-- **Check a release before publishing it.** Two shipped bugs came from never running the real package:
-  v0.2.7's Windows loader lacked 5 libc functions the game imports (compare the game's undefined
-  symbols with the loader table: `readelf --dyn-syms -W build/win/albw`), and every AppImage up to
-  v0.2.9 carried an SDL3 without X11. For the second one, run the extracted AppImage on an X11
-  display: `DISPLAY=:1 SDL_VIDEO_DRIVER=x11 LD_LIBRARY_PATH=<extract>/usr/lib <extract>/usr/bin/albw`.
+- **Host test suite (no ROM required):** `bash tools/run_host_tests.sh` (or
+  `ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh` on hosts without multilib). Runs 13
+  standalone / compile / regression suites (including raw ARM pointer tripwire, `.gitattributes` LF
+  check, `gen_ssmap` / `gen_stubs` checks, GL `.dynsym` export + `LD_PRELOAD` interposition test
+  for #82, SDL3 video-driver retry test for #81, render/platform/layout/savestate tests, and
+  `native/{core,framework,gameplay,hot,refs/lms}` tests) plus 2 optional differential tests when
+  `build/decomp/shared/include` and commit `fed0c5f3` are present.
+- **Check a release before publishing it:**
+  - `windows/build_windows.sh` enforces that every undefined non-weak dynamic symbol in
+    `build/win/albw` is provided by `windows/loader.c` or `SDL3.dll` (`imports, all provided`).
+  - `tools/link.sh` enforces zero `ALBW_*`/`albw_*` tripwire stubs, zero exported `gl*`/`egl*`/`glX*`
+    symbols in `.dynsym` (#82), strict `.ssmap` generation, and duplicate/collision-free
+    `never_blocks[]` entries.
+  - `tools/make_release_appimage.sh` runs in an Ubuntu 22.04 container (`podman`/`docker`, override
+    `ALBW_CONTAINER=<path>`), verifies SDL3 has both `wayland` and `x11` drivers plus PulseAudio
+    (#81), checks zero GL `.dynsym` exports (#82), and enforces glibc ceilings (`<= 2.34` game,
+    `<= 2.35` SDL3).
 - **Reproducing Steam Deck Game Mode without a Deck:** an Arch Linux container (`podman`, SteamOS is
   Arch) with `[multilib]` enabled, `xorg-xwayland` and `lib32-mesa lib32-libx11 ...`, running the
-  extracted AppImage with `GAMESCOPE_WAYLAND_DISPLAY` set against a plain Xwayland. gamescope itself
-  crashes in a container without a real GPU, but the SDL failure shows without it.
-
+  extracted AppImage with `GAMESCOPE_WAYLAND_DISPLAY` set against a plain Xwayland.
 - **Build:** `./build.sh` (first time with the ROM path). Relink only:
   `ALBW_FCONV_INTERIM=0 ALBW_JOBS=2 tools/link.sh`.
-- **Experiments go to a separate binary:** `ALBW_LINK_OUT=build/albw-dbg tools/link.sh`. The player
-  runs `build/albw`; relinking it mid-session makes states saved meanwhile depend on a build that
-  disappears (slot 5 was lost that way: states taken inside a function whose code changed cannot
-  load).
-- **Save-state compatibility:** avoid changing functions that threads park in (the thread start `0067628C`, `sdk/h3d.c`
-  `dec_finish` / `dec_write`, `platform.c` `plat_end_frame`) unless needed.
-- **Machine limits:** 13 GB RAM (about 10 GB free while idle), 8 cores; builds with `ALBW_JOBS=2`; one game or gdb run at a time.
+- **Experiments go to a separate binary:** `ALBW_LINK_OUT=build/albw-dbg tools/link.sh` so an active
+  play session's `build/albw` is not overwritten mid-session.
+- **Save-state compatibility:** avoid changing functions that threads park in (thread start
+  `0067628C`, `sdk/h3d.c` `dec_finish` / `dec_write`, `sdk/gfx.c` `wait_vblank` / `present_maybe`,
+  `platform.c` `plat_end_frame`, `savestate.c` `albw_ss_frame_point` / `do_save`). See [AGENTS.md](AGENTS.md).
 - **Test harness:** `ALBW_ROUTE="at 60;load N;..."` (`load` is 0-based: user slot N = `load N-1`),
-  `SDL_VIDEO_DRIVER=offscreen`, `ALBW_SHOT=<frames>` + `ALBW_SHOT_DIR`, `ALBW_KEEP_AFTER_SCANOUT=1`.
-  Castle route to a wall merge: `ALBW_PRESS='1800:START,2200:A,2700:A'` and
-  `ALBW_ROUTE="at 3300;scene DungeonEast 1 0;wait 300;goto -6 -4.0 0.3;hold CUP 60;wait 10;press A 6"`.
-- **Debug switches added recently:** `ALBW_WALK_TRACE`, `ALBW_CALLX_TRACE`, `ALBW_TEXWORD_TRACE`,
-  `ALBW_PASS_TRACE`, `ALBW_SKIP_TEX=<hex>`, `ALBW_SKIP_EFT`, `ALBW_SKIP_DRAW`, `ALBW_H3D_CALL_TRACE`.
-- **Releases:** bump `VERSION`, commit, then one at a time (RAM): `tools/make_release_appimage.sh`
-  (podman, Ubuntu 22.04 container), `ALBW_JOBS=2 windows/build_windows.sh` (-> build/ALBW-windows.zip),
-  `ALBW_JOBS=2 packaging/android/build_apk.sh` (-> build/ALBW-native-armeabi-v7a.apk); copy the zip and
-  APK into `build/release/` with the version in the name; push, tag, `gh release create` with the three files.
-- **`./run.sh` does not relink**: it notes when sources are newer; `./run.sh --link` relinks. Check
-  `pgrep -a albw` before relinking `build/albw` (the user may be playing).
-- **Finding a slowdown:** `ALBW_GFX_TRACE=1` prints every 60 presents (stamp it with wall time);
-  gdb cannot attach here and perf is missing: launch under gdb and SIGINT every few seconds.
-- **Most recent bugs were lost stack stores** (Ghidra dropped a copy to the stack before a call;
-  "Variable defined which should be unmapped"): springs, hammer, ghosts, Master Sword. Compare the
-  function's stores with the EU ARM (capstone) around the call that reads the stack.
-- **Speedrun save sets** (Hyrule, IceThiefDesert, SkullSwampDark, TurtleLCastle) are in
-  `~/.local/share/albw-port/save-sets/` (copied from `fixtures/il_saves`): Esc > File > Save set.
+  `SDL_VIDEO_DRIVER=offscreen`, `ALBW_SHOT=<frames>` + `ALBW_SHOT_DIR`, `ALBW_KEEP_AFTER_SCANOUT=1`,
+  `ALBW_RECORD` / `ALBW_REPLAY`.
+- **Releases:** bump `VERSION`, commit, then build `tools/make_release_appimage.sh` (podman/docker,
+  Ubuntu 22.04 container) and `ALBW_JOBS=2 bash windows/build_windows.sh` (→ `build/ALBW-windows.zip`);
+  optional Android APK via `ALBW_JOBS=2 packaging/android/build_apk.sh`; copy artifacts into
+  `build/release/` with the version in the name; push, tag, `gh release create`.
+- **`./run.sh` does not relink:** it notes when sources are newer; `./run.sh --link` relinks. Check
+  `pgrep -a albw` before relinking `build/albw`.
+- **Speedrun save sets** (`Hyrule`, `IceThiefDesert`, `SkullSwampDark`, `TurtleLCastle`) are in
+  `~/.local/share/albw-port/save-sets/` (copied from `fixtures/il_saves`): `Esc > File > Save folder`.
 
 ## Next steps
 
-0. Resume the paused floating-block merge camera (open issues). Proposed: a tool that checks the
-   204 functions Ghidra flagged for lost stack stores against the ARM, instead of waiting for reports.
-1. Get the Windows build run on a real Windows PC; fix what shows up (speed first).
-2. The open issues above, as save states for them arrive.
-3. Finish and verify the Yuga fight's ending and the scenes after it; then the next dungeons.
+1. Fix the final post-boss cutscene crashes (issue #69).
+2. Fix open gameplay, controller-UI, audio, and render bugs (#75 blank floor labels, #67 / #72
+   controller dungeon/overworld map navigation, #68 fairy-revive blackout, #63 splash SFX, #70 misc
+   graphical bugs, #74 PICA fog follow-ups, #79 unsized `--defsym` save-state aliases).
+3. Resume the paused Tower of Hera floating-block merge camera and remaining lost-stack-store /
+   visual polish items.
+4. Evaluate top open feature requests (#84 auto-hide mouse cursor, #65 HUD hide, #40 saturation,
+   #22 ultrawide, #3 120+ FPS, #2 / #64 ARM64).

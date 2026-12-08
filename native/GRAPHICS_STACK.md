@@ -1,5 +1,10 @@
 # ALBW graphics stack (USA addresses)
 
+> **Historical note:** This is the original pre-implementation static analysis and replacement-boundary
+> design document. The recommended Tier A / Tier B native renderer is now implemented in `native/sdk/`
+> (`gfx.c`, `gr.c`, `h3d.c`, `h3d_fog.c`, `lyt.c`, `prim.c`, `eft.c`, `light.c`) and `native/render/`
+> (see [native/render/SHADERS.md](render/SHADERS.md)).
+
 Static analysis of the Ghidra pseudocode (`build/ghidra_analyzed`), the EU binary
 (literal pools read with capstone) and the decompiled call graph. Machine-readable
 per-function table: `native/graphics_functions.json` (171 entries, each with a

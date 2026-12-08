@@ -1,7 +1,13 @@
 # Windows build
 
-`windows/build_windows.sh` (run on Linux) makes `build/windows-release/` and `build/ALBW-windows.zip`:
-a folder that runs on 64-bit and 32-bit Windows 10 / 11 by double-clicking `ALBW.exe`.
+`bash windows/build_windows.sh` (run on Linux after `./build.sh`) makes `build/windows-release/`
+and `build/ALBW-windows.zip`: a self-contained folder that runs on 64-bit and 32-bit Windows 10 / 11
+by double-clicking `ALBW.exe`.
+
+**Status (v0.4.1):** Essentially fully playable on real Windows 10 / 11 hardware (NVIDIA and AMD
+GPUs verified), with one known crash issue remaining in the final post-boss cutscenes (issue #69;
+the credits and post-credits scene still play). Release zips still carry the
+`ALBW-windows-v<version>-experimental.zip` filename.
 
 ## How it works
 
@@ -10,27 +16,31 @@ The Windows version runs the same game program as Linux: `albw` in the package i
 program loader would. Nothing in the game is compiled twice, so Windows gets every fix as soon
 as Linux does.
 
-Why not compile the game for Windows directly: the 26 000 decompiled game objects are built as
+Why not compile the game for Windows directly: the ~26 000 decompiled game objects are built as
 Linux position-independent code (GOT / PLT relocations that Windows object files cannot express),
 and the build tools (`tools/link.sh`: symbol renames, wraps, the x87 and fall-through checks, the
-save-state map) all work on ELF files. Porting that pipeline would take weeks; the loader is about
-a thousand lines.
+save-state map) all work on ELF files. Porting that pipeline would take weeks; the loader bridges
+ELF to Win32 directly.
 
 What `ALBW.exe` does at start-up:
 
-1. **Reserves the fixed addresses** before any DLL loads: the program image (0x08048000), VRAM
-   (0x1F000000), the game data (0x30000000) and the game memory (0x40000000 - 0x5C000000). The game
-   relies on these addresses (save states store pointers).
+1. **Reserves the fixed addresses via a suspended child (`launch_reserved`)** before system DLLs
+   (such as `apphelp.dll`) map into them: the program image (`0x08048000`), VRAM (`0x1F000000`),
+   the game data (`0x30000000`), and game memory (`0x40000000`–`0x5C000000`). The game relies on
+   these addresses (save states store pointers). `ALBW_NO_LAUNCHER=1` forces the in-process
+   fallback.
 2. **Copies the program's segments** to their addresses.
 3. **Patches the stack-protector reads.** Linux code reads its stack canary from the thread pointer
    (`mov %gs:0x14, reg`); Windows has no usable `%gs`. The ~12 000 reads are rewritten to read a
-   constant from Windows' shared user page (0x7FFE026C); the one write becomes no-ops.
-4. **Fills the program's imports** (its PLT / GOT slots) with Windows implementations:
-   - `SDL_*` from `SDL3.dll` (the official 32-bit MinGW build);
-   - zlib, linked into `ALBW.exe`;
-   - the C library, pthread and POSIX functions: the `lx_*` functions in `loader.c`, which keep
-     the Linux structure layouts and constants (glibc's `struct stat`, `O_CREAT = 0x40`, a 24-byte
-     `pthread_mutex_t`, 32-bit `time_t`, ...).
+   constant from Windows' shared user page (`0x7FFE026C`); the one write becomes no-ops.
+4. **Fills the program's imports** (its PLT / GOT slots) with Windows implementations (`build_windows.sh`
+   verifies every non-weak `UND` import is covered):
+   - `SDL_*` from `SDL3.dll` (official 32-bit MinGW build);
+   - zlib, statically linked into `ALBW.exe`;
+   - the C library, pthread and POSIX functions: the `lx_*` functions in `loader.c`, keeping Linux
+     structure layouts and constants (glibc's `struct stat`, `O_CREAT = 0x40`, a 24-byte
+     `pthread_mutex_t`, 32-bit `time_t`, WaitOnAddress mutexes/condvars tolerant of stray unlocks,
+     FLS thread-exit destructors, atomic `pread`, ...).
 5. **Runs the program's constructors and `main`.**
 
 Differences between Linux and Windows code that the loader bridges:
@@ -41,11 +51,17 @@ Differences between Linux and Windows code that the loader bridges:
 - **Struct returns**: Linux code expects a function returning a struct to pop the hidden result
   pointer; MinGW code does not. `SDL_GetGamepadGUIDForID` / `SDL_GetJoystickGUID` go through
   adapters (`SRET1`).
-- **Stack alignment**: Linux code may assume a 16-byte aligned stack; every call from Windows code
-  into the game (thread starts, the audio callback, `qsort`, constructors, `main`) goes through
-  `call_elf`, which aligns it.
+- **Stack alignment & commit**: Linux code may assume a 16-byte aligned stack; every call from
+  Windows code into the game (thread starts, the audio callback, `qsort`, constructors, `main`)
+  goes through `call_elf`, which aligns it. `ALBW.exe` is linked with `--stack=0x200000,0x20000`
+  (128 KB initial commit) so large Linux stack frames never skip a guard page.
+- **Image base & ASLR**: `ALBW.exe` is linked with `--image-base,0x02000000 --dynamicbase --nxcompat
+  --large-address-aware` so ASLR stays clear of the `0x00100000..0x007FFFFF` 3DS code address range.
+- **Hybrid GPUs**: `ALBW.exe` exports `NvOptimusEnablement` and
+  `AmdPowerXpressRequestHighPerformance` so hybrid-GPU laptops prefer the discrete GPU.
 - **Thread-local variables**: the native layer of the Windows variant is built with
-  `-femulated-tls` (`native/runtime/emutls.c`), so it never touches `%gs`.
+  `-femulated-tls` (`native/runtime/emutls.c`), and game threads pin their TLS slots at fixed
+  addresses (`slot_pin_tls`) so save states reload cleanly after a restart.
 - **Own stacks**: game threads run on fixed stacks (`pmem.c`); when a thread switches to one, the
   loader updates the thread's stack limits in its TEB so stack probes and exception dispatch in
   Windows DLLs accept it (`run_on_stack`).
@@ -55,30 +71,49 @@ The game program for Windows is linked by `tools/link.sh` with
 (objects in `build/nobj-win`). `-DALBW_WINDOWS` switches off Linux-only code in the native layer
 (the NVIDIA / Wayland driver choice in `platform.c`).
 
-## OpenGL
+## OpenGL & command-line flags
 
 At start-up the loader asks Windows' OpenGL for its version on a hidden window. Microsoft's built-in
 "GDI Generic" renderer (OpenGL 1.1: no GPU driver, virtual machines, Remote Desktop) cannot run the
-game; then SDL is pointed at the bundled software renderer (`mesa/opengl32.dll`, Mesa llvmpipe from
-mesa-dist-win; slow, but it runs). `ALBW_SOFTWARE_GL=1` forces the software renderer, `=0` the
-system driver.
+game; SDL is then pointed at the bundled Mesa fallback (`mesa/opengl32.dll`, from `mesa-dist-win`).
+On Windows systems with no Direct3D 12 hardware adapter (e.g. a no-GPU VM), the loader sets
+`GALLIUM_DRIVER=softpipe` (slow, but works where `llvmpipe` fails pixel-format selection); with a
+real D3D12 hardware adapter Mesa keeps its default D3D12 path (under Wine, Mesa keeps `llvmpipe`).
 
-## Files and folders on Windows
+Command-line flags handled by `ALBW.exe` (and matching environment variables):
 
-- ROM choice: `%USERPROFILE%\.config\albw-port\rom_path` (a file dialog asks on the first start;
-  `ALBW_ROM=<path>` overrides).
-- Saves, save states, settings, screenshots: `%USERPROFILE%\.local\share\albw-port\` and
-  `%USERPROFILE%\.config\albw-port\` (the same layout as on Linux).
-- Log: `albw.log` next to `ALBW.exe` (or `%USERPROFILE%\.local\share\albw-port\albw.log` when that folder is not writable), not written when started from a console
-  (`ALBW_CONSOLE=1` keeps the console).
-- Crashes: the loader logs the faulting address and the game functions on the stack.
+- `--rom <file>` / `--rom=<file>` (`ALBW_ROM=<path>`): use that `.3ds` file for this launch (used by RecompLauncher).
+- `--software-gl` (`ALBW_SOFTWARE_GL=1`): force the bundled Mesa fallback.
+- `--system-gl` (`ALBW_SOFTWARE_GL=0`): force the system OpenGL driver.
+- `--console` (`ALBW_CONSOLE=1`): attach/keep a console window instead of writing `albw.log`.
+
+## Files, updates & folders on Windows
+
+- **ROM discovery:** `roms\*.3ds` / `*.cci` or a `.3ds` next to `ALBW.exe` is picked up
+  automatically; otherwise a file dialog asks on the first start and remembers the choice in
+  `%USERPROFILE%\.config\albw-port\rom_path`.
+- **Saves, save states, settings, screenshots:** `%USERPROFILE%\.local\share\albw-port\` and
+  `%USERPROFILE%\.config\albw-port\` (same layout as on Linux). Create an `albw-data\` folder next
+  to `ALBW.exe` (or set `ALBW_DATA_DIR`) for portable mode.
+- **Texture packs:** place a Citra/Azahar new-hash pack in `texture-pack\` next to `ALBW.exe` (or
+  set `ALBW_TEXTURE_PACK`).
+- **RecompLauncher:** `recomplauncher.json` is shipped at the root of the zip.
+- **Updates:** `ALBW.exe` checks for new releases (opt-out in `Esc > Support`) and supports opt-in
+  one-click download and installation with SHA-256 verification and automatic rollback (`VERSION`
+  next to `ALBW.exe`).
+- **Log & crashes:** `albw.log` next to `ALBW.exe` (or `%USERPROFILE%\.local\share\albw-port\albw.log`
+  if that folder is not writable), not written when started from a console (`--console`). On a crash
+  or fatal error, the loader logs the faulting address and game stack frames and copies the log to
+  the clipboard; in-game bug-report bundles are created via `Esc > Support > Create bug report`.
 
 ## Limits
 
 - Save states made by the Linux build do not load in the Windows build and the other way round
   (the native layer is compiled differently). In-game saves (the game's own save files) are
-  shared: copy `saves` between the two.
+  shared: copy `save` between the two.
 - 32-bit program: up to 4 GB of address space on 64-bit Windows (`--large-address-aware`).
+- Known remaining gameplay crash: final post-boss cutscenes (issue #69; the credits and post-credits
+  scene still play).
 
 ## Testing on Linux
 

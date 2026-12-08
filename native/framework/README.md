@@ -5,8 +5,8 @@ takes from Ghidra C: state machines, the sead task framework on the boot path, a
 base classes. One strong `func_<USA>` per file; shared helpers in `framework.h` (reuses
 `native/gameplay/gameplay.h` FLD/GPTR/gp_ptr and `native/include/gptr.h`).
 
-**Status: not linked.** Nothing here is in `tools/link.sh` / `tools/link64.sh` (not edited, as
-instructed). Every file compiles clean with
+**Status: linked.** Both `tools/link.sh` and `tools/link64.sh` compile `native/framework/*.c`
+(19 functions, also exercised by `tools/run_host_tests.sh`). Every file compiles clean with
 `clang -m32|-m64 -std=gnu11 -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing -Wall -Wextra`
 (`-fms-extensions` on -m64) and `-Inative/include -Inative/framework`; `tools/ptr32.py --native`
 leaves them unchanged (no pointer-typed game fields: every game pointer is a 32-bit word).

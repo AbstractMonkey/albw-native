@@ -14,7 +14,8 @@ How they were written:
 - A parameter that callers declare `int` but use as an address is taken as `uint32_t` and
   converted with `gp_ptr`.
 
-**Status: not linked.** 98 functions. They are not yet in `tools/link.sh` or `link64.sh`.
+**Status: linked.** 98 functions across 11 `.c` files, compiled and linked by both `tools/link.sh`
+and `tools/link64.sh` (and exercised by `tools/run_host_tests.sh`).
 
 Tests: `bash native/core/test/run_tests.sh`. It compiles every `native/core/*.c` with `-Werror`
 for -m32 and -m64, then builds and runs 7 test programs on both targets. All pass:
