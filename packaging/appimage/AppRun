@@ -85,10 +85,16 @@ fi
 # the game and AppImages are known to fail to start with it in Game Mode. The game has its own menu
 # (L3+R3), so run without it.
 if [[ $GAMESCOPE == 1 ]]; then unset LD_PRELOAD; fi
-if [[ $GAMESCOPE == 1 && -n "${DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}" ]]; then
+# Wayland GL goes through EGL: without the 32-bit libEGL the window cannot be made (GitHub #33), and with
+# SDL_VIDEO_DRIVER set the game skips its own libEGL check, so check it here. With an X display as well,
+# name x11 after wayland: SDL then falls back by itself when its Wayland backend cannot start (a missing
+# 32-bit Wayland library, an SDL without Wayland: GitHub #81) instead of failing on "wayland not available".
+# (SDL_VIDEODRIVER is SDL 2's name, which SDL 3 still reads: a user's choice either way.)
+if [[ $GAMESCOPE == 1 && -n "${DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}${SDL_VIDEODRIVER:-}" ]]; then
     export SDL_VIDEO_DRIVER=x11
-elif [[ -n "${WAYLAND_DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}" && $WAYLAND_GL_OK == 1 ]] && lib32_has "libxkbcommon.so.0"; then
-    export SDL_VIDEO_DRIVER=wayland
+elif [[ -n "${WAYLAND_DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}${SDL_VIDEODRIVER:-}" && $WAYLAND_GL_OK == 1 ]] &&
+     lib32_has "libxkbcommon.so.0" && lib32_has "libEGL.so.1"; then
+    export SDL_VIDEO_DRIVER=wayland${DISPLAY:+,x11}
 fi
 
 # fallback libraries: only those the system has no 32-bit copy of (linked into a private folder)

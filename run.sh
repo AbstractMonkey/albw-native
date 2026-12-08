@@ -52,8 +52,11 @@ WAYLAND_GL_OK=1
 if [[ -e /proc/driver/nvidia/version ]] && ! lib32_has "libnvidia-egl-wayland.so*"; then
     WAYLAND_GL_OK=0
 fi
-if [[ -n "${WAYLAND_DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}" && $WAYLAND_GL_OK == 1 ]] && lib32_has "libxkbcommon.so.0"; then
-    export SDL_VIDEO_DRIVER=wayland
+# Wayland GL needs the 32-bit libEGL (GitHub #33); with an X display too, x11 follows wayland in the list so
+# SDL falls back by itself when its Wayland backend cannot start (GitHub #81). Same choice as the AppImage's AppRun.
+if [[ -n "${WAYLAND_DISPLAY:-}" && -z "${SDL_VIDEO_DRIVER:-}${SDL_VIDEODRIVER:-}" && $WAYLAND_GL_OK == 1 ]] &&
+   lib32_has "libxkbcommon.so.0" && lib32_has "libEGL.so.1"; then
+    export SDL_VIDEO_DRIVER=wayland${DISPLAY:+,x11}
 fi
 
 LINK=0 GDB=0 ARGS=()

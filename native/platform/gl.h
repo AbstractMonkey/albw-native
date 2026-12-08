@@ -135,7 +135,21 @@ typedef void GLvoid;
 #else
 #define GLPCS
 #endif
-#define GL_DECLARE(ret, name, args) extern ret (GLPCS *name) args;
+/* Hidden: the pointers are named like the GL functions themselves (glGetString...). tools/link.sh links
+ * with -rdynamic, so a default-visibility pointer lands in the executable's .dynsym and interposes the real
+ * GL function for every library that calls GL by name: Steam's overlay (gameoverlayrenderer.so, preloaded
+ * into a game started from Steam's desktop mode) then calls the pointer variable itself and crashes
+ * (GitHub #82, "bad pc" = &glGetString). Hidden, they stay private to the binary while all of its code
+ * uses them through this header (native/platform/platform.c defines them with GL_HIDDEN, the Qt frontend's
+ * fe_gl.c the same way). tools/link.sh fails the link if a gl* symbol is exported again. */
+#ifndef GL_HIDDEN
+#if defined(__GNUC__) || defined(__clang__)
+#define GL_HIDDEN __attribute__((visibility("hidden")))
+#else
+#define GL_HIDDEN
+#endif
+#endif
+#define GL_DECLARE(ret, name, args) extern GL_HIDDEN ret (GLPCS *name) args;
 GL_FUNCS(GL_DECLARE)
 #undef GL_DECLARE
 

@@ -467,6 +467,93 @@ suite_platform_standalone() {
     done
 }
 
+# --- 4a. Linux launch regressions: GitHub #82 (exported GL pointers interposing libGL for Steam's
+# overlay) and #81 (plat_init's video driver retry against SDL's own environment copy) ---
+# A real libSDL3 of width $1: ALBW_HOST_TESTS_SDL3_PREFIX_32 / _64 (a prefix with include/ and lib/),
+# else build/deps/sdl3-i686 (32) / build/deps/sdl3-x86_64 (64), else pkg-config of that width.
+resolve_sdl3_runtime() {
+    local m=$1 var="ALBW_HOST_TESTS_SDL3_PREFIX_$1" pre pc
+    SDL_RT_CFLAGS=() SDL_RT_LIBDIR=""
+    pre=${!var:-}
+    [[ -z $pre ]] && { [[ $m == 32 ]] && pre=build/deps/sdl3-i686 || pre=build/deps/sdl3-x86_64; }
+    if [[ -f $pre/include/SDL3/SDL.h && -e $pre/lib/libSDL3.so ]]; then
+        SDL_RT_CFLAGS=(-I"$pre/include") SDL_RT_LIBDIR=$(cd "$pre/lib" && pwd)
+        return 0
+    fi
+    command -v pkg-config >/dev/null 2>&1 || return 1
+    if [[ $m == 32 ]]; then pc=/usr/lib32/pkgconfig:/usr/lib/i386-linux-gnu/pkgconfig
+    else pc=$(pkg-config --variable pc_path pkg-config 2>/dev/null); fi
+    PKG_CONFIG_LIBDIR=$pc pkg-config --exists sdl3 2>/dev/null || return 1
+    SDL_RT_CFLAGS=($(PKG_CONFIG_LIBDIR=$pc pkg-config --cflags sdl3))
+    SDL_RT_LIBDIR=$(PKG_CONFIG_LIBDIR=$pc pkg-config --variable=libdir sdl3)
+}
+
+suite_linux_launch() {
+    local m n rc re out
+    local -a SDL_RT_CFLAGS=()
+    local SDL_RT_LIBDIR=""
+    re=$(command -v llvm-readelf || command -v readelf) || { echo "no readelf" >&2; return 1; }
+    # platform.c's own GL_DEFINE line, so the test executable defines the pointers exactly as the game does
+    sed -n '/^#define GL_DEFINE/,/^#undef GL_DEFINE/p' native/platform/platform.c > "$TMP/gl_define.inc" || return 1
+    grep -q '^GL_FUNCS(GL_DEFINE)' "$TMP/gl_define.inc" || { echo "GL_DEFINE block not found in platform.c" >&2; return 1; }
+    gl_exports() { "$re" -W --dyn-syms "$1" | awk '$7 != "UND" && $8 ~ /^gl[A-Z]/' | wc -l; }
+    # AppRun's video driver / overlay choice (GitHub #8, #33, #81, #82): its own block, run with a stubbed
+    # lib32_has (LIBS32 = the 32-bit libraries "installed"), FAKE_NV for /proc/driver/nvidia/version, FAKE_PRELOAD
+    # for LD_PRELOAD (Steam's overlay: kept in desktop mode, dropped in Game Mode)
+    sed -n '/^# native Wayland only when/,/^# fallback libraries/p' packaging/appimage/AppRun | sed '$d' \
+        | sed 's#/proc/driver/nvidia/version#$FAKE_NV#g; s#LD_PRELOAD#FAKE_PRELOAD#g' > "$TMP/apprun_driver.sh"
+    grep -q 'SDL_VIDEO_DRIVER=wayland' "$TMP/apprun_driver.sh" || { echo "AppRun driver block not found" >&2; return 1; }
+    apprun_case() {   # <expected "driver|LD_PRELOAD"> <env assignments...>
+        local want=$1 got
+        shift
+        got=$(env -i PATH="$PATH" FAKE_NV=/nonexistent-nvidia FAKE_PRELOAD=overlay.so "$@" bash -c '
+            lib32_has() { local l; for l in $LIBS32; do [[ $l == $1 ]] && return 0; done; return 1; }
+            source "$0"; printf "%s|%s" "${SDL_VIDEO_DRIVER-unset}" "${FAKE_PRELOAD-unset}"' "$TMP/apprun_driver.sh")
+        [[ $got == "$want" ]] || { echo "AppRun with $*: got '$got', expected '$want'" >&2; return 1; }
+    }
+    local wl="libxkbcommon.so.0 libEGL.so.1"
+    apprun_case "wayland,x11|overlay.so" WAYLAND_DISPLAY=wayland-1 DISPLAY=:0 LIBS32="$wl" || return 1   # #81's desktop
+    apprun_case "wayland|overlay.so" WAYLAND_DISPLAY=wayland-0 LIBS32="$wl" || return 1                 # Wayland only
+    apprun_case "unset|overlay.so" WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 LIBS32="libxkbcommon.so.0" || return 1   # #33
+    apprun_case "unset|overlay.so" WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 LIBS32="$wl" FAKE_NV=/ || return 1        # NVIDIA
+    apprun_case "wayland,x11|overlay.so" WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 FAKE_NV=/ \
+        LIBS32="$wl libnvidia-egl-wayland.so.1" || return 1
+    apprun_case "x11|unset" GAMESCOPE_WAYLAND_DISPLAY=gamescope-0 DISPLAY=:1 LIBS32="$wl" || return 1      # Game Mode
+    apprun_case "x11|unset" SteamDeck=1 SteamGamepadUI=1 DISPLAY=:0 WAYLAND_DISPLAY=w LIBS32="$wl" || return 1
+    apprun_case "unset|overlay.so" DISPLAY=:0 LIBS32="$wl" || return 1             # Steam Deck desktop mode (#82)
+    apprun_case "x11|overlay.so" SDL_VIDEO_DRIVER=x11 WAYLAND_DISPLAY=w DISPLAY=:0 LIBS32="$wl" || return 1  # user's
+    apprun_case "unset|overlay.so" SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=w DISPLAY=:0 LIBS32="$wl" || return 1
+    echo "  AppRun driver choice: 10 cases ok"
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fPIC -shared \
+            native/platform/test/gl_interpose_probe.c -ldl -o "$TMP/gl_probe$m.so" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -no-pie -rdynamic -Inative/platform -I"$TMP" \
+            native/platform/test/gl_export_test.c -o "$TMP/gl_export$m" || return 1
+        # the control: v0.4.0's default-visibility pointers (GL_HIDDEN empty) must be caught
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -no-pie -rdynamic -Inative/platform -I"$TMP" -DGL_HIDDEN= \
+            native/platform/test/gl_export_test.c -o "$TMP/gl_export_v040_$m" || return 1
+        n=$(gl_exports "$TMP/gl_export$m")
+        [[ $n == 0 ]] || { echo "gl_export$m: $n gl* symbols in .dynsym (expected 0)" >&2; return 1; }
+        n=$(gl_exports "$TMP/gl_export_v040_$m")
+        [[ $n -gt 0 ]] || { echo "control gl_export_v040_$m exports no gl* symbol: the check cannot fail" >&2; return 1; }
+        echo "  $m-bit: .dynsym gl* exports: fixed 0, v0.4.0-style control $n"
+        out=$(LD_PRELOAD="$TMP/gl_probe$m.so" ALBW_PROBE_LOADGL=1 ALBW_PROBE_CALL=1 "$TMP/gl_export$m" 2>&1); rc=$?
+        grep -q 'verdict: clean' <<<"$out" && grep -q 'main reached' <<<"$out" && [[ $rc == 0 ]] \
+            || { echo "preloaded probe, fixed build (exit $rc):" >&2; echo "$out" >&2; return 1; }
+        out=$(LD_PRELOAD="$TMP/gl_probe$m.so" ALBW_PROBE_CALL=1 ALBW_PROBE_EXIT=1 "$TMP/gl_export_v040_$m" 2>&1); rc=$?
+        grep -q 'verdict: INTERPOSED' <<<"$out" && grep -q 'calling it: SIGSEGV' <<<"$out" && [[ $rc == 1 ]] \
+            || { echo "preloaded probe, v0.4.0-style control not caught (exit $rc):" >&2; echo "$out" >&2; return 1; }
+        echo "  $m-bit: LD_PRELOAD probe: fixed build clean, control interposed + SIGSEGV (GitHub #82)"
+        if resolve_sdl3_runtime "$m"; then
+            clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_RT_CFLAGS[@]}" native/platform/test/video_driver_test.c \
+                -L"$SDL_RT_LIBDIR" -Wl,-rpath,"$SDL_RT_LIBDIR" -lSDL3 -o "$TMP/video_driver_test$m" || return 1
+            "$TMP/video_driver_test$m" || return 1
+        else
+            echo "  [skip] video_driver_test$m: no $m-bit libSDL3 (ALBW_HOST_TESTS_SDL3_PREFIX_$m=<prefix>)"
+        fi
+    done
+}
+
 # --- 4b. Screen layout / layout.cfg (native/platform/layout.c & ui_layout.c) ---
 suite_layout() {
     local m
@@ -647,6 +734,7 @@ run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
 run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, texpack_async)" suite_render_standalone
 run_suite "platform_standalone (pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
+run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test)" suite_runtime_ss_compile
