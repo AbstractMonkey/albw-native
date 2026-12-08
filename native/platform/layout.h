@@ -67,7 +67,8 @@
  *   volume 100                master volume, percent 0..100 (Esc > Controls > Audio)
  *   audio_device NAME         playback device by name, the rest of the line (missing = the system default)
  *   gamepad_led 0             1 / on: a controller's light bar flashes red on damage and breathes amber at
- *                             low health (controllers with an RGB light: DualSense, DualShock 4, ...)
+ *                             low health, resting on dim blue (RGB-LED controllers: DualSense, DualShock 4, ...);
+ *                             0 / off (default)
  *   custom top 0.00000 0.00000 1.00000 0.50000 1      x y w h (normalized to the window) visible
  *   custom bottom 0.10000 0.50000 0.80000 0.50000 1
  * Unknown keys are ignored, missing keys keep their defaults. */

@@ -4,6 +4,7 @@
  *         native/platform/test/qol_test.c -lm -o qol_test && ./qol_test
  * (tools/run_host_tests.sh runs it.) */
 #include "../qol.h"
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -328,6 +329,14 @@ static void test_files(void) {
     fputs("half", f);
     CHECK(qol_fsync_file(f) == 0);
     fclose(f);
+    FILE *nf = fopen("/dev/null", "w");
+    if (nf) {
+        fputs("x", nf);
+        CHECK(fflush(nf) == 0);
+        CHECK(fsync(fileno(nf)) != 0 && errno == EINVAL);
+        CHECK(qol_fsync_file(nf) == 0);
+        fclose(nf);
+    }
     const char *paths[] = {cfg, other};
     CHECK(qol_remove_stale_tmp(paths, 2) == 1);
     CHECK(access(tmp, F_OK) != 0);

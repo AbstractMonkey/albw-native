@@ -816,7 +816,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_VOLUME: return "Master volume of the game's sound (0% to 100%).";
     case MI_AUDIO_DEV: return "Playback device. System default follows the operating system's choice; switches at once.";
     case MI_WALK_SPEED: return "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%).";
-    case MI_LED: return "Controller light bar: red flash when Link is hit, amber breathing at low health (DualSense, DualShock 4 and others).";
+    case MI_LED: return "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others).";
     case MI_BG_PAUSE: return "Pause the game while another program has focus or the window is minimized.";
     case MI_BG_MUTE: return "Silence the game while another program has focus or the window is minimized.";
     case MI_BG_INPUT: return "Keep reading controllers while another program has focus.";

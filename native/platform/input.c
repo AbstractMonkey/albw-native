@@ -1004,7 +1004,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
     enum { S_GENERAL, S_KEYBOARD, S_PAD, S_NONE } sec = S_GENERAL;
     InputPadProfile *prof = &c->pad;
     char line[1024];
-    int ln = 0, bad = 0;
+    int ln = 0, bad = 0, walk_set = 0;
     while (fgets(line, sizeof line, f)) {
         ln++;
         char *s = in_trim(line);
@@ -1067,6 +1067,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
                 continue;
             }
             snprintf(sec == S_KEYBOARD ? c->key[a] : prof->bind[a], IN_BIND_LEN, "%s", v);
+            if (sec == S_KEYBOARD && a == IN_WALK) walk_set = 1;
         } else if (sec == S_KEYBOARD) {
             in_err_add("line %d: unknown action \"%s\"", ln, k), bad++;
         } else if (!strcasecmp(k, "name") && prof != &c->pad) {
@@ -1090,6 +1091,22 @@ static int in_parse_file(const char *path, InputConfig *c) {
         }
     }
     fclose(f);
+    if (!walk_set) {
+        /* built-in default WALK = Left Shift: drop it if an existing input.cfg already binds Left Shift */
+        int lshift_used = 0;
+        for (int a = 0; a < IN_ACTION_COUNT && !lshift_used; a++) {
+            if (a == IN_WALK || !c->key[a][0]) continue;
+            in_Bind b;
+            char ebuf[16];
+            if (in_parse_bind(c->key[a], 1, (InAction)a, &b, ebuf, sizeof ebuf) == 0) {
+                for (int i = 0; i < b.n && !lshift_used; i++)
+                    for (int j = 0; j < b.a[i].n; j++)
+                        if (b.a[i].e[j].kind == EL_KEY && b.a[i].e[j].idx == SDL_SCANCODE_LSHIFT)
+                            lshift_used = 1;
+            }
+        }
+        if (lshift_used) c->key[IN_WALK][0] = 0;
+    }
     in_sanitize(c);
     return bad ? 2 : 0;
 }
@@ -1188,7 +1205,16 @@ int input_save(const char *path) {
     }
     int bad = ferror(f);
     /* on disk before the rename: a crash right after it leaves the old input.cfg or the new one */
-    bad |= fflush(f) || fsync(fileno(f));
+    if (fflush(f)) bad = 1;
+    else {
+        int fd = fileno(f);
+        if (fd < 0 || (fsync(fd) && errno != EINVAL && errno != ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+                       && errno != EOPNOTSUPP
+#endif
+                       ))
+            bad = 1;
+    }
     bad |= fclose(f);
     if (bad || rename(tmp, path)) {
         in_err_add("%s: %s", path, strerror(errno));

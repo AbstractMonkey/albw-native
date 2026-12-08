@@ -232,7 +232,15 @@ static void slot_path(int slot, char *out, size_t n) {
 /* the bytes are on disk before the rename puts the file in place (a crash then leaves the old state
  * or the new one, never a torn file). noinline: do_save's stack frame stays as it is. 1 = ok */
 static __attribute__((noinline)) int ss_file_sync(FILE *f) {
-    return fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fflush(f) != 0) return 0;
+    int fd = fileno(f);
+    if (fd < 0) return 0;
+    if (fsync(fd) == 0) return 1;
+    return errno == EINVAL || errno == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+        || errno == EOPNOTSUPP
+#endif
+        ;
 }
 static int mkdirs(const char *p) {
     char t[4096];

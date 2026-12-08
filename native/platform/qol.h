@@ -160,8 +160,8 @@ void qol_report_name(char *out, size_t cap, int year, int mon, int mday, int hou
 int qol_rotate_log(const char *path);
 
 /* ------------------------------------------------------------------ durable writes */
-/* fflush + fsync: the bytes are on disk before the caller renames the temporary over the real file.
- * 0 = ok. Does not close f. */
+/* fflush + fsync: the bytes are on disk before the caller renames the temporary over the real file
+ * (EINVAL/ENOTSUP from fsync is treated as non-fatal). 0 = ok. Does not close f. */
 int qol_fsync_file(FILE *f);
 /* removes "<path>.tmp" for each of paths[0..n) when present (a crash between write and rename);
  * returns how many were removed */

@@ -2,6 +2,7 @@
  * and native/platform/test/qol_test.c builds it on its own. */
 #include "qol.h"
 
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -444,7 +445,14 @@ int qol_rotate_log(const char *path) {
 /* ------------------------------------------------------------------ durable writes */
 int qol_fsync_file(FILE *f) {
     if (fflush(f)) return -1;
-    return fsync(fileno(f)) ? -1 : 0;
+    int fd = fileno(f);
+    if (fd < 0) return -1;
+    if (fsync(fd) == 0) return 0;
+    return (errno == EINVAL || errno == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+            || errno == EOPNOTSUPP
+#endif
+            ) ? 0 : -1;
 }
 
 int qol_remove_stale_tmp(const char *const *paths, int n) {

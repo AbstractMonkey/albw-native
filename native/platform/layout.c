@@ -692,7 +692,16 @@ int layout_save(const LayoutConfig *c, const char *path) {
     /* on disk before the rename replaces the old file: a crash or power loss right after it leaves
      * the old layout.cfg or the new one, never an empty one */
     int bad = ferror(f);   /* a failed fprintf whose bytes left the buffer already */
-    bad |= fflush(f) || fsync(fileno(f));
+    if (fflush(f)) bad = 1;
+    else {
+        int fd = fileno(f);
+        if (fd < 0 || (fsync(fd) && errno != EINVAL && errno != ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+                       && errno != EOPNOTSUPP
+#endif
+                       ))
+            bad = 1;
+    }
     bad |= fclose(f);
     if (bad || rename(tmp, path)) {
         remove(tmp);
