@@ -20,6 +20,17 @@ static inline void plat_env_set(const char *name, const char *value) {
     if (env) SDL_SetEnvironmentVariable(env, name, value, true);
 }
 
+/* gamescope's own Wayland socket (GAMESCOPE_WAYLAND_DISPLAY) as WAYLAND_DISPLAY, when that is empty: SDL's
+ * Wayland driver finds a compositor only through WAYLAND_DISPLAY. Before the first SDL_Init only when there
+ * is no X display either (the socket is then the only display; with one, X11 is the choice under gamescope:
+ * AppRun), on plat_init's retry always. Returns true when it set WAYLAND_DISPLAY. */
+static inline bool plat_gamescope_wayland(bool before_first_init) {
+    const char *gw = getenv("GAMESCOPE_WAYLAND_DISPLAY"), *wd = getenv("WAYLAND_DISPLAY"), *x = getenv("DISPLAY");
+    if (!gw || !*gw || (wd && *wd) || (before_first_init && x && *x)) return false;
+    plat_env_set("WAYLAND_DISPLAY", gw);
+    return true;
+}
+
 /* Drop any video driver named in the environment (SDL_VIDEO_DRIVER and SDL 2's SDL_VIDEODRIVER, which
  * SDL 3 still honours) and choose `drivers` instead: a comma-separated list, "" = SDL's automatic choice.
  * Returns false when SDL refused the hint. */

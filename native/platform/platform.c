@@ -1011,6 +1011,10 @@ int plat_init(const char *title, const PlatConfig *c) {
                 fprintf(stderr, "platform: no 32-bit libEGL (%s): using X11 (GLX) instead of Wayland\n", SDL_GetError());
             }
         }
+        /* gamescope's Wayland socket is the only display: SDL needs it as WAYLAND_DISPLAY (no driver is named
+         * here, so the retry below, which offers it too, would not run) */
+        if (plat_gamescope_wayland(true))
+            fprintf(stderr, "platform: WAYLAND_DISPLAY=%s (gamescope's socket, no other display)\n", getenv("WAYLAND_DISPLAY"));
     }
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -1037,8 +1041,7 @@ int plat_init(const char *title, const PlatConfig *c) {
         if (getenv("SDL_VIDEO_DRIVER") || SDL_GetHint(SDL_HINT_VIDEO_DRIVER)) {
             fprintf(stderr, "platform: retrying with SDL's automatic video driver choice\n");
             if (!plat_video_driver_force("")) fprintf(stderr, "platform: video driver hint: %s\n", SDL_GetError());
-            const char *gw = getenv("GAMESCOPE_WAYLAND_DISPLAY");
-            if (gw && *gw && !(getenv("WAYLAND_DISPLAY") && *getenv("WAYLAND_DISPLAY"))) plat_env_set("WAYLAND_DISPLAY", gw);
+            plat_gamescope_wayland(false);
             if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) goto sdl_ok;
             fprintf(stderr, "SDL_Init (retry): %s\n", SDL_GetError());
         }

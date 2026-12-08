@@ -102,6 +102,27 @@ static void case_env_set_reaches_sdl(void) {
     CHECK(has(SDL_getenv("WAYLAND_DISPLAY"), "gamescope-0"), "SDL environment: %s", SDL_getenv("WAYLAND_DISPLAY"));
 }
 
+/* gamescope with an X display (Steam Game Mode): the first SDL_Init leaves WAYLAND_DISPLAY alone (AppRun
+ * chose X11 there); only the retry offers gamescope's own socket */
+static void case_gamescope_with_x(void) {
+    setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0", 1);
+    setenv("DISPLAY", ":1", 1);
+    CHECK(!plat_gamescope_wayland(true), "set WAYLAND_DISPLAY before the first SDL_Init with an X display");
+    CHECK(SDL_getenv("WAYLAND_DISPLAY") == NULL, "SDL environment: WAYLAND_DISPLAY=%s", SDL_getenv("WAYLAND_DISPLAY"));
+    CHECK(plat_gamescope_wayland(false), "the retry did not offer gamescope's socket");
+    CHECK(has(SDL_getenv("WAYLAND_DISPLAY"), "gamescope-0"), "SDL environment: %s", SDL_getenv("WAYLAND_DISPLAY"));
+}
+
+/* gamescope's socket and nothing else (no X display, no WAYLAND_DISPLAY): SDL finds a compositor only
+ * through WAYLAND_DISPLAY, and with no driver named the retry never runs, so the first SDL_Init needs it */
+static void case_gamescope_socket_only(void) {
+    setenv("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0", 1);
+    CHECK(plat_gamescope_wayland(true), "first SDL_Init: gamescope's socket not offered (no X display)");
+    CHECK(has(getenv("WAYLAND_DISPLAY"), "gamescope-0"), "process environment: %s", getenv("WAYLAND_DISPLAY"));
+    CHECK(has(SDL_getenv("WAYLAND_DISPLAY"), "gamescope-0"), "SDL environment: %s", SDL_getenv("WAYLAND_DISPLAY"));
+    CHECK(!plat_gamescope_wayland(false), "replaced a WAYLAND_DISPLAY that was already set");
+}
+
 static void run(const char *name, void (*fn)(void)) {
     fflush(NULL);
     pid_t pid = fork();
@@ -136,6 +157,8 @@ int main(void) {
     run("automatic choice no longer forced to wayland", case_auto_choice_drops_wayland);
     run("wayland,<next> list falls back inside SDL", case_list_falls_back);
     run("plat_env_set reaches SDL_getenv", case_env_set_reaches_sdl);
+    run("gamescope + X display: socket offered on the retry only", case_gamescope_with_x);
+    run("gamescope socket only: offered before the first SDL_Init", case_gamescope_socket_only);
     rmdir(g_rundir);
     printf("video_driver_test: %s\n", fails ? "FAILED" : "all passed");
     return fails ? 1 : 0;
