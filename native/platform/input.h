@@ -99,7 +99,7 @@
  *               WALK=Left Shift (dropped on load if an existing input.cfg already binds Left Shift)
  *   [gamepad]   layout=positional A/B/X/Y=auto L=leftshoulder R=rightshoulder ZL=lefttrigger
  *               ZR=righttrigger START=start SELECT=back D*=dpad circle_pad=left c_stick=right
- *               MENU=guide,leftstick&rightstick (stick clicks: the 3DS has none)
+ *               MENU=guide,leftstick (left stick click: the 3DS has none; rightstick=SCREEN)
  *               stick_deadzone=15 cstick_deadzone=15 stick_outer=95 trigger_threshold=50
  *
  * Threading: every function may be called from any thread (one internal lock). Functions that
@@ -135,7 +135,7 @@ enum { IN_MULTI_ACTIVE = 0, IN_MULTI_ANY = 1 };
 #define IN_WALK_DEFAULT 55
 /* actions that can be hold-to-toggle: the buttons and WALK (not the sticks or frontend actions) */
 #define IN_TOGGLE_ACTIONS (((1u << (IN_DRIGHT + 1)) - 1) | (1u << IN_WALK))
-#define IN_BIND_LEN 96          /* one binding string, e.g. "guide, leftstick&rightstick" */
+#define IN_BIND_LEN 96          /* one binding string, e.g. "guide, leftstick" */
 #define IN_MAX_OVERRIDES 16
 
 typedef struct InputPadProfile {
@@ -219,6 +219,9 @@ void input_capture_reset(void);
 void input_suppress_scancode_until_release(int scancode);
 /* Hide a physical gamepad button from input_update() until its release (e.g. zoom preview B/D-Pad). */
 void input_suppress_pad_button_until_release(int button);
+/* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
+ * release before it fires again, and a SCREEN button held across it does not flip on release. */
+void input_require_fresh_press(void);
 /* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
 int input_key_is_bound(int scancode);
 /* Drop every hold-to-toggle latch (menu opened / closed, window lost focus); buttons still held

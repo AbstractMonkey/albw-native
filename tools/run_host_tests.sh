@@ -464,6 +464,11 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DRUMBLE_TEST_NO_GAME "${SDL_CFLAGS[@]}" \
             native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test_nogame$m" || return 1
         "$TMP/rumble_test_nogame$m" || return 1
+        if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+            clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
+                native/platform/qol.c native/platform/test/input_test.c -lm -lpthread -o "$TMP/input_test$m" || return 1
+            "$TMP/input_test$m" || return 1
+        fi
     done
 }
 

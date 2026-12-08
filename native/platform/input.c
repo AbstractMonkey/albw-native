@@ -226,8 +226,10 @@ static int in_nfallback;
 static char in_path_default[512], in_path_loaded[512];
 static struct timespec in_mtime_loaded;
 static char in_last_err[1024], in_err_ret[1024];
-static int in_menu_prev, in_quit_prev;   /* controllers: edge detection on held state */
-static int in_kb_menu_ev, in_kb_quit_ev, in_kb_screen_ev, in_screen_prev, in_screen_spoiled;
+/* controllers: edge detection on held state. Start "held" (and SCREEN spoiled) so a MENU / QUIT /
+ * SCREEN button already down at boot needs a release first; input_require_fresh_press() re-arms. */
+static int in_menu_prev = 1, in_quit_prev = 1;
+static int in_kb_menu_ev, in_kb_quit_ev, in_kb_screen_ev, in_screen_prev, in_screen_spoiled = 1;
 static unsigned in_frame_count;
 static char in_cap_name[48];
 static uint32_t in_cap_id;
@@ -268,7 +270,7 @@ void input_defaults(InputConfig *c) {
         [IN_L] = "leftshoulder", [IN_R] = "rightshoulder", [IN_ZL] = "lefttrigger", [IN_ZR] = "righttrigger",
         [IN_START] = "start", [IN_SELECT] = "back",
         [IN_DUP] = "dpup", [IN_DDOWN] = "dpdown", [IN_DLEFT] = "dpleft", [IN_DRIGHT] = "dpright",
-        [IN_MENU] = "guide, leftstick&rightstick", [IN_SCREEN] = "rightstick",
+        [IN_MENU] = "guide, leftstick", [IN_SCREEN] = "rightstick",
     };
     for (int a = 0; a < IN_ACTION_COUNT; a++) {
         snprintf(c->key[a], IN_BIND_LEN, "%s", KEYS[a] ? KEYS[a] : "");
@@ -653,8 +655,14 @@ void input_handle_event(const union SDL_Event *ev) {
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-        int b = (int)e->gbutton.button;
-        if (b >= 0 && b < 64)
+        /* the suppression bit is shared by every controller: another one still holding the
+         * button keeps it (input_update() drops it once no controller holds it) */
+        int b = (int)e->gbutton.button, held_any = 0;
+        if (b >= 0 && b < 64 && b < SDL_GAMEPAD_BUTTON_COUNT)
+            for (int i = 0; i < in_npads && !held_any; i++)
+                if (in_pads[i].id != e->gbutton.which && SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)b))
+                    held_any = 1;
+        if (b >= 0 && b < 64 && !held_any)
             in_suppressed.btn &= ~(1ull << b);
         break;
     }
@@ -882,11 +890,13 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
         for (int i = 0; i < in_npads; i++) {
             const in_Pad *p = &in_pads[i];
             in_Consumed pc = {{0}, in_suppressed.btn};
-            menu |= in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, &pc);
-            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, NULL, &pc);
-            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, NULL);
+            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, &in_suppressed, &pc);
+            menu |= m;
+            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, &in_suppressed, &pc);
             menu_any |= m;
-            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, NULL, &pc);   /* not inside the menu combo */
+            /* not inside the menu combo; suppressed buttons are not held, but a button merely
+             * shared with a held MENU / QUIT chord still is (it is spoiled below instead) */
+            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, &in_suppressed, &pc);
             if (!g_input_cfg.multi && p->id != in_active_id) continue;
             for (int a = 0; a <= IN_DRIGHT; a++)
                 if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
@@ -919,12 +929,12 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in->controllers = in_npads;
     in->menu = (menu && !in_menu_prev) || in_kb_menu_ev;
     int quit_now = (quit && !in_quit_prev) || in_kb_quit_ev;
-    /* controller SCREEN (right-stick click) fires on release, and only if the menu combo (both
-     * sticks) was not held meanwhile: R3 landing a frame before L3 flipped the screen and then
-     * opened the menu */
-    if (menu_any) in_screen_spoiled = 1;
+    /* controller SCREEN (right-stick click) fires on release, and only if MENU / QUIT was not held
+     * meanwhile: prevents staggered L3+R3 (legacy combo or muscle memory), or a SCREEN button that
+     * is part of a QUIT chord, from flipping the screen around opening the menu */
+    if (menu_any || quit) in_screen_spoiled = 1;
     in->screen = (!screen && in_screen_prev && !in_screen_spoiled) || in_kb_screen_ev;
-    if (!screen && !menu_any) in_screen_spoiled = 0;
+    if (!screen && !menu_any && !quit) in_screen_spoiled = 0;
     in_screen_prev = screen;
     in_menu_prev = menu;
     in_quit_prev = quit;
@@ -1028,6 +1038,62 @@ static void in_write_toggle(FILE *f, uint32_t m) {
     fprintf(f, "%s\n", any ? "" : "none");
 }
 
+static int in_bind_uses_btn(const char *text, InAction a, SDL_GamepadButton btn) {
+    if (!text || !text[0]) return 0;
+    in_Bind b;
+    char ebuf[16];
+    if (in_parse_bind(text, 0, a, &b, ebuf, sizeof ebuf) != 0) return 0;
+    for (int i = 0; i < b.n; i++)
+        for (int j = 0; j < b.a[i].n; j++)
+            if (b.a[i].e[j].kind == EL_BTN && b.a[i].e[j].idx == (int16_t)btn)
+                return 1;
+    return 0;
+}
+
+static int in_is_legacy_menu_bind(const char *text) {
+    if (!text || !text[0]) return 0;
+    in_Bind b;
+    char ebuf[16], canon[IN_BIND_LEN];
+    if (in_parse_bind(text, 0, IN_MENU, &b, ebuf, sizeof ebuf) != 0) return 0;
+    in_bind_text(&b, canon, sizeof canon);
+    return !strcasecmp(canon, "guide, leftstick&rightstick");
+}
+
+#define IN_LEGACY_PAD_MENU "guide, leftstick&rightstick"   /* the MENU default up to v0.4.1 */
+
+/* leftstick in an action other than MENU of prof (an empty binding: the [gamepad] one it inherits) */
+static int in_profile_uses_l3(const InputPadProfile *prof, const InputPadProfile *fallback) {
+    for (int a = 0; a < IN_ACTION_COUNT; a++) {
+        if (a == IN_MENU) continue;
+        const char *t = prof->bind[a][0] ? prof->bind[a] : (fallback ? fallback->bind[a] : "");
+        if (in_bind_uses_btn(t, (InAction)a, SDL_GAMEPAD_BUTTON_LEFT_STICK)) return 1;
+    }
+    return 0;
+}
+
+/* Default MENU went from "guide, leftstick&rightstick" to "guide, leftstick". A profile whose MENU is
+ * still that default (written out, or for [gamepad] left out of the file, which the old default
+ * filled) takes the new one, unless leftstick is already another action there: then it keeps the
+ * old chord, also written into a GUID section that inherited it, so L3 never turns into a pause
+ * shortcut over a binding the player made. Custom MENU bindings are never touched. */
+static void in_migrate_pad_menu(InputConfig *c, int pad_menu_in_file) {
+    int pad_old = !pad_menu_in_file || in_is_legacy_menu_bind(c->pad.bind[IN_MENU]);
+    if (pad_old)
+        snprintf(c->pad.bind[IN_MENU], IN_BIND_LEN, "%s",
+                 in_profile_uses_l3(&c->pad, NULL) ? IN_LEGACY_PAD_MENU : "guide, leftstick");
+    for (int i = 0; i < c->n_overrides; i++) {
+        InputPadProfile *o = &c->overrides[i];
+        int inherits = !o->bind[IN_MENU][0];
+        if (inherits ? !pad_old : !in_is_legacy_menu_bind(o->bind[IN_MENU])) continue;
+        if (in_profile_uses_l3(o, &c->pad)) {
+            if (inherits && !in_is_legacy_menu_bind(c->pad.bind[IN_MENU]))
+                snprintf(o->bind[IN_MENU], IN_BIND_LEN, "%s", IN_LEGACY_PAD_MENU);
+        } else if (!inherits) {
+            snprintf(o->bind[IN_MENU], IN_BIND_LEN, "guide, leftstick");
+        }
+    }
+}
+
 static int in_parse_file(const char *path, InputConfig *c) {
     FILE *f = fopen(path, "r");
     input_defaults(c);
@@ -1035,7 +1101,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
     enum { S_GENERAL, S_KEYBOARD, S_PAD, S_NONE } sec = S_GENERAL;
     InputPadProfile *prof = &c->pad;
     char line[1024];
-    int ln = 0, bad = 0, walk_set = 0;
+    int ln = 0, bad = 0, walk_set = 0, pad_menu_set = 0;
     while (fgets(line, sizeof line, f)) {
         ln++;
         char *s = in_trim(line);
@@ -1099,6 +1165,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
             }
             snprintf(sec == S_KEYBOARD ? c->key[a] : prof->bind[a], IN_BIND_LEN, "%s", v);
             if (sec == S_KEYBOARD && a == IN_WALK) walk_set = 1;
+            if (sec == S_PAD && prof == &c->pad && a == IN_MENU) pad_menu_set = 1;
         } else if (sec == S_KEYBOARD) {
             in_err_add("line %d: unknown action \"%s\"", ln, k), bad++;
         } else if (!strcasecmp(k, "name") && prof != &c->pad) {
@@ -1138,6 +1205,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
         }
         if (lshift_used) c->key[IN_WALK][0] = 0;
     }
+    in_migrate_pad_menu(c, pad_menu_set);   /* old default MENU (L3+R3) -> L3, unless L3 is taken */
     in_sanitize(c);
     return bad ? 2 : 0;
 }
@@ -1422,6 +1490,13 @@ void input_suppress_scancode_until_release(int scancode) {
     if (scancode <= 0 || scancode >= SDL_SCANCODE_COUNT) return;
     pthread_mutex_lock(&in_mu);
     in_suppressed.key[scancode >> 6] |= 1ull << (scancode & 63);
+    pthread_mutex_unlock(&in_mu);
+}
+
+void input_require_fresh_press(void) {
+    pthread_mutex_lock(&in_mu);
+    in_menu_prev = in_quit_prev = 1;
+    in_screen_spoiled = 1;
     pthread_mutex_unlock(&in_mu);
 }
 

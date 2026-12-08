@@ -67,6 +67,8 @@ static int g_hover_sec = -1;
 static float g_menu_scroll_y;
 static int g_slider_drag_mi = -1;
 static int g_scroll_drag;
+static uint64_t g_menu_opened_ns;               /* menu_run_begin(): when the menu opened */
+#define MENU_R3_GRACE_NS 250000000ull           /* R3 this soon after opening is ignored (see menu_event) */
 #ifdef ALBW_ANDROID
 static int g_input_hint_kind = 2; /* 0 = keyboard, 1 = gamepad, 2 = touch */
 #else
@@ -1481,6 +1483,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         g_layout_editing = 1;
         plat_layout_update();
         layout_make_custom(&g_layout_cfg, &g_layout);
+        plat_qol_cursor_show();
         layout_edit_end(&g_layout_edit);
         plat_layout_cursor(0);
         plat_layout_changed();
@@ -1867,6 +1870,7 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
         case SDL_GAMEPAD_BUTTON_START:
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
             return 0;   /* navigate results, switch section (closes search), or close menu */
         default:
             return 1;   /* do not adjust, reset, or toggle settings directly from search results */
@@ -2055,8 +2059,19 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             if (g_confirm_mi >= 0) menu_disarm_confirm();
             else { g_zoom_preview_active = 0; g_menu_open = 0; }
             break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+            if (g_confirm_mi >= 0) menu_disarm_confirm();
+            else {
+                input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+                g_zoom_preview_active = 0;
+                g_menu_open = 0;
+            }
+            break;
         case SDL_GAMEPAD_BUTTON_BACK: menu_search_pad(); break;
         case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+            /* R3 just after opening is the tail of an L3+R3 habit (the old MENU chord), not a
+             * hold-to-toggle change that would be saved to input.cfg */
+            if (plat_ticks_ns() - g_menu_opened_ns < MENU_R3_GRACE_NS) break;
             if (g_menu_sel >= 0 && g_menu_sel < n) menu_toggle_hold(items[g_menu_sel]);
             break;
         default: break;
@@ -2487,11 +2502,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
         } else {
             const char *legend =
-                g_input_hint_kind == 1 ? "D-Pad Nav / Adjust   |   LB/RB Sections   |   A Activate   |   X Reset Default   |   B/Start Close" :
+                g_input_hint_kind == 1 ? "D-Pad Nav / Adjust   |   LB/RB Sections   |   A Activate   |   X Reset Default   |   B/Start/L3 Close" :
                 g_input_hint_kind == 2 ? "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close" :
                                          "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
             if (g_menu_wl.m.bp == UI_BP_COMPACT) {
-                legend = g_input_hint_kind == 1 ? "D-Pad Nav   |   LB/RB Tab   |   A Act   |   B/Start Close" :
+                legend = g_input_hint_kind == 1 ? "D-Pad Nav   |   LB/RB Tab   |   A Act   |   B/Start/L3 Close" :
                          g_input_hint_kind == 2 ? "Tap Section / Item   |   Swipe List   |   X Close" :
                                                   "Up/Down   |   Tab   |   Enter Act   |   Esc Close";
             } else if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW)) {
@@ -2504,6 +2519,17 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
     ui_end();
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
+}
+
+/* menu_run is inlined into plat_end_frame (a fixed stack frame): its entry / exit work stays out of line */
+static MENU_NOINLINE void menu_run_begin(void) {
+    g_menu_opened_ns = plat_ticks_ns();
+}
+
+static MENU_NOINLINE void menu_run_end(void) {
+    g_slider_drag_mi = -1;   /* a drag the close cut short (L3 / B mid-drag) must not keep the cursor shown */
+    g_scroll_drag = 0;
+    input_require_fresh_press();   /* MENU still held from closing / bind capture: no instant re-open */
 }
 
 static void menu_run(void) {
@@ -2526,6 +2552,7 @@ static void menu_run(void) {
     g_slider_drag_mi = -1;
     g_scroll_drag = 0;
     g_bind_wait = -1;
+    menu_run_begin();
     while (g_menu_open) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) menu_event(&e);
@@ -2557,6 +2584,7 @@ static void menu_run(void) {
     vpad_menu_reset();
 #endif
     g_menu_wl_valid = 0;
+    menu_run_end();
     plat_rumble_pause_set(RMB_PAUSE_MENU, 0);
     pace_restart();
 }
@@ -2706,6 +2734,7 @@ static MENU_NOINLINE void ne_hit_tap(float mx, float my) {
 static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     SDL_Window *tw = menu_window();
     float pd = SDL_GetWindowPixelDensity(tw);
+    plat_qol_event(e);   /* background mute and cursor auto-hide while Name Entry is up, as in menu_event */
     switch (e->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -2767,7 +2796,6 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
-        plat_qol_event(e);   /* background mute while Name Entry is up, as in menu_event */
         return;
     }
 }
@@ -2851,6 +2879,7 @@ static void ne_run(void) {
         pace_to(plat_ticks_ns(), 100);
     }
     SDL_StopTextInput(tw);
+    input_require_fresh_press();   /* L3 held through Name Entry (it ignores L3): no pause menu after OK */
     plat_rumble_pause_set(RMB_PAUSE_NE, 0);
     pace_restart();
 }
