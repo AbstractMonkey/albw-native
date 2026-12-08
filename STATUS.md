@@ -1,12 +1,13 @@
 # Where the port stands
 
-Last updated 2026-12-08 (release **v0.4.0**). Details of every fix:
+Last updated 2026-12-08 (release **v0.4.1**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.4.1](https://github.com/spacestate1/albw-native/releases/tag/v0.4.1) | 2026-12-08 | Linux AppImage, Windows zip (experimental) | Linux launch hotfix (PR #83): **Wayland desktops start again**, with the AppImage's SDL3 carrying its Wayland backend and an automatic fallback to X11 that works (issue #81); **Steam Deck / Steam Desktop Mode crash at start** (Steam overlay vs exported GL pointers, issue #82) (227) |
 | [v0.4.0](https://github.com/spacestate1/albw-native/releases/tag/v0.4.0) | 2026-12-08 | Linux AppImage, Windows zip (experimental) | **Rebuilt MTSDF pause workspace** (responsive desktop/handheld/compact layouts, live preview & zoom guide, Lorule-violet modified/reset indicators, crimson conflict highlights, OSD toasts, Show FPS pill, Startup Shader Prewarm card, floating two-tone ALBW title prompt; PR #71); **dual-screen save-state preview thumbnails** verified by payload fingerprint in Esc > File & search (PR #77); **10-feature QoL pack** (settings search, master volume & audio device switcher, background pause/mute/input, colour-vision filters, Left Shift walk & hold-to-toggle, RGB controller LED cues, input record/replay, redacted local bug-report bundles, durable atomic writes; PR #76); **Lorule Castle 5F** per-element PICA fog fix removing the flat-red abyss rectangle (PR #73, BOOT_LOG 225); **lifted boulder Maiamai** primary-symbol binding fix (`func_00513400`; PR #78); **cross-build save-state RomFS metadata protection & automatic repair** fixing area-transition crashes (PR #80); zero-binary-change readability pass 2 (PR #66) (BOOT_LOG 225–226) |
 | [v0.3.0](https://github.com/spacestate1/albw-native/releases/tag/v0.3.0) | 2026-12-06 | Linux AppImage, Windows zip (experimental) | **Dual-motor controller rumble** (20 cues, gameplay & SFX observers, Esc > Controls settings); single-clock 60 Hz frame pacing, high-refresh/VRR wake & adaptive late start; update notifications (Windows, AppImage) and opt-in Windows one-click updater with SHA-256 verification & rollback; async HD texture-pack loading, PBO readbacks & renderer optimizations; Windows 1 kHz profiler; Ice Rod lava platform collider fix & legacy state repair; opaque-model fade black-frame fix (PR 49, 224) |
 | [v0.2.32](https://github.com/spacestate1/albw-native/releases/tag/v0.2.32) | 2026-12-05 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | Mother Maiamai weapon-upgrade crash (issue 56, PR 59); single-screen: Start and Select no longer open the bottom screen and the Pause over each other (PR 58); RomFS overrides: loose files replace the ROM's copies (PR 57); camera look-around crash, render speed-up (PR 60) (223) |
