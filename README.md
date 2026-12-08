@@ -1,13 +1,16 @@
 # A Link Between Worlds – native PC port
 
-A native build of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS) for Linux, made from
-decompiled game code (based on [albw-decomp-ai](https://github.com/7akeem0/albw-decomp-ai): see
-[Credits](#credits)). The game logic runs as real C on your PC; graphics, sound, input and files
-are rewritten with SDL3 + OpenGL. No emulator.
+A native build of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS) for Linux and Windows
+(plus experimental 32-bit ARM Linux and Android builds), made from decompiled game code (based on
+[albw-decomp-ai](https://github.com/7akeem0/albw-decomp-ai): see [Credits](#credits)). The game
+logic runs as real C on your PC; graphics, sound, input and files are rewritten with SDL3 + OpenGL.
+No emulator.
 
 <p align="center"><img src="docs/screenshots/title.png" alt="Title screen running in the port (top and bottom screen)" width="400"></p>
 
-**Work in progress.** Playable through large parts of the story; expect bugs. See [Status](#status).
+**Work in progress.** Playable from start to finish on Linux and Windows, with a few remaining bugs
+(including a known crash in the final post-boss cutscenes). See [Status](#status) and
+[STATUS.md](STATUS.md).
 
 ## You need your own game
 
@@ -36,8 +39,9 @@ Japanese releases do not work: the decompiled code is tied to the European relea
 3. `./ALBW-native-*.AppImage --rom /path/to/your/game.3ds` (the path is remembered; started
    from a file manager, it asks with a file dialog).
 
-Runs on Ubuntu 22.04 / 24.04, Debian 12+, Fedora, Arch, SteamOS and similar (x86-64). It needs the
-system's 32-bit C library and OpenGL driver; if they are missing, it tells you what to install.
+Runs on Ubuntu 22.04 / 24.04, Debian 12+, Fedora, Arch, SteamOS and similar (x86-64), on both
+Wayland and X11 (with automatic Wayland -> X11 fallback since v0.4.1). It needs the system's 32-bit
+C library and OpenGL driver; if they are missing, it tells you what to install.
 No FUSE? Add `--appimage-extract-and-run`.
 
 ### Linux: build from source
@@ -55,14 +59,31 @@ cd albw-native
 has it; Ubuntu 22.04 / Mint 21: get one from [apt.llvm.org](https://apt.llvm.org)). Rebuild later
 with `./build.sh`.
 
+### Windows
+
+1. Download `ALBW-windows-v<version>-experimental.zip` from the [latest release](https://github.com/spacestate1/albw-native/releases/latest)
+   and unzip it (keep all files in the folder together).
+2. Put your decrypted European `.3ds` in the `roms\` folder (or next to `ALBW.exe`, or pick it in
+   the file dialog on first start).
+3. Double-click `ALBW.exe` (or start with `ALBW.exe --rom path\to\game.3ds`).
+
+The Windows build is essentially fully playable on Windows 10 / 11 hardware, with one known crash
+remaining in the final post-boss cutscenes (issue #69; it still ships under the `-experimental.zip`
+package name). It includes dual-motor controller rumble, HD texture-pack support, RecompLauncher
+metadata (`recomplauncher.json`), an opt-in one-click updater in `Esc > Support`, and a bundled Mesa
+software OpenGL fallback for systems without an OpenGL 3.3 driver.
+
+To cross-build it from Linux after `./build.sh`: `bash windows/build_windows.sh` produces
+`build/ALBW-windows.zip`. How the loader works: [windows/README.md](windows/README.md).
+
 ### Steam Deck
 
 In desktop mode, `./build.sh /path/to/game.3ds` builds inside distrobox and makes
 `build/ALBW-native-x86_64.AppImage` (or copy the release AppImage over). Add it to Steam as a
-non-Steam game to play in Game Mode (needs release v0.2.19 or newer: older AppImages could not start under
-X11/XWayland, or inside the container of a "Steam Linux Runtime" compatibility setting, where they said
-"Cannot mount AppImage"; if a v0.2.19 download says that, download it again). With an older one, set the
-shortcut's Launch Options to `APPIMAGE_EXTRACT_AND_RUN=1 %command%` or turn the compatibility tool off.
+non-Steam game to play in Game Mode or Desktop Mode (use v0.4.1 or newer: v0.4.1 fixes both the
+Steam Desktop Mode overlay crash, issue #82, and Wayland/X11 startup fallback, issue #81; earlier
+AppImages before v0.2.19 also needed `APPIMAGE_EXTRACT_AND_RUN=1 %command%` or no Steam Linux
+Runtime compatibility tool).
 L3+R3 opens the game's menu.
 
 ### ARM Linux (32-bit ARM build, AYN Thor)
@@ -82,47 +103,71 @@ profile.
 
 ### Android (experimental)
 
-Download `ALBW-native-v<version>-armeabi-v7a.apk` from the [latest release](https://github.com/spacestate1/albw-native/releases/latest)
-and install it (allow installs from your browser or file manager). On first start, choose your
-decrypted `.3ds`; it is copied into the app once (about a minute). It is a 32-bit app: the phone must
-still run 32-bit apps (Pixel 6 and older, many other phones; GrapheneOS shows a warning, tap OK).
-On-screen buttons sit below the screens; MENU opens the same menu as Esc on PC. In-game saves carry
-over between versions; save states do not. Build it yourself with `packaging/android/build_apk.sh`
-after `python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
+Prebuilt Android APKs are not included in v0.3.0–v0.4.1 releases (the last prebuilt
+`ALBW-native-v0.2.32-armeabi-v7a.apk` is on the
+[v0.2.32 release](https://github.com/spacestate1/albw-native/releases/tag/v0.2.32)). To build a
+current APK from source, run `packaging/android/build_apk.sh` after
+`python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
 
-### Windows (experimental)
+On first start, choose your decrypted `.3ds`; it is copied into the app once (about a minute). It is
+a 32-bit app: the phone must still run 32-bit apps (Pixel 6 and older, many other phones;
+GrapheneOS shows a warning, tap OK). On-screen buttons sit below the screens (configurable under
+`Esc > Screens > Touch controls`: On / Auto / Off, plus `Second screen` for dual-display handhelds
+such as the AYN Thor); MENU opens the same menu as Esc on PC. In-game saves carry over between
+versions; save states do not.
 
-`windows/build_windows.sh`, run on Linux after a normal build, makes `build/ALBW-windows.zip`:
-unzip it on Windows, start `ALBW.exe` and choose your `.3ds`. It reaches the title and file select
-under Wine but is not tested on real Windows hardware yet. How it works: [windows/README.md](windows/README.md).
+## Controls & pause menu
 
-## Controls
-
-Keyboard (rebind anything in Esc > Controls); controllers work too, with the buttons where they
-are on a 3DS.
+Keyboard (rebind anything in `Esc > Controls`); controllers work too, with the buttons where they
+are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-HP heartbeat in
+`Esc > Controls`) and RGB controller light cues on supported pads.
 
 | 3DS | Key | | 3DS | Key |
 |---|---|---|---|---|
 | Circle pad | arrow keys | | L / R | Q / W |
 | A | X | | Start | Enter |
-| B | Z | | Select | Backspace |
+| B | Z | | Select | Right Shift / Backspace |
 | X | S | | D-pad | I J K L |
-| Y | A | | Touch screen | mouse on the bottom screen |
+| Y | A | | Walk (hold) | Left Shift (30–90 % speed in `Esc > Controls`) |
+| Touch screen | mouse on the bottom screen | | Hold-to-toggle | `T` (or right-stick click) on a binding row |
 
 | Key | Action |
 |---|---|
-| Esc (controller: L3+R3 or Guide) | menu: window, layout, controls, save states, reset game, quit |
+| Esc (controller: L3+R3 or Guide) | pause menu (`File`, `Display`, `Screens`, `Controls`, `Support`, `Advanced`), with live preview, save-state thumbnails, search (`/` or `Ctrl+F`), and quick reset (`R` / `Backspace` / Pad-`X`) |
+| F4 | swap top and bottom screens (joined window) |
 | F5 | one window or two windows |
-| F6 / F7 | save state / load state |
+| F6 / F7 / F8 (`Shift+F8`) | save state / load state / next (previous) slot (10 slots, with dual-screen previews in `Esc > File`) |
 | F9 | single-screen mode on / off |
-| F10 | widescreen top screen (a wider view, not stretched) |
-| PageDown / PageUp | zoom out / back in: the top screen shows more of the world (also Ctrl + mouse wheel, and the slider in Esc > Video); on the overworld the neighbouring areas' landscape is drawn past the area's edge ([how](native/NEIGHBOUR_TERRAIN.md)) |
+| F10 | widescreen top screen (16:9 wider view, not stretched) |
+| F11 / Alt+Enter | toggle fullscreen |
+| PageDown / PageUp | zoom out / back in (100–200 %): the top screen shows more of the world (also `Ctrl` + mouse wheel, and `Esc > Display > Zoom` with live preview via `P`); on the overworld the neighbouring areas' landscape is drawn past the area's edge ([how](native/NEIGHBOUR_TERRAIN.md)) |
 | F12 | screenshot |
+
+### Pause menu sections
+
+Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six sections:
+
+- **File**: Resume, Save-state slot / Save / Load (with dual-screen preview thumbnails), Save sets,
+  Language, Reset game, Quit.
+- **Display**: Fullscreen, Resolution (1x–8x), Widescreen, Zoom & Live Zoom Preview (`P`),
+  Brightness, Contrast, Colour vision (Protanopia / Deuteranopia / Tritanopia), Filter, Integer
+  scale, VSync (`Auto | On | Off`, single-clock 60 Hz pacing for high-refresh/VRR displays), Menu UI
+  Scale, Menu style.
+- **Screens**: Windows (one / two), Single-screen mode, Items shown, Layout preset, Swap screens,
+  Edit layout (plus Touch controls and Second screen on Android).
+- **Controls**: Master volume, Audio playback device switcher (live), Input device (Keyboard /
+  Gamepad), Reload `input.cfg`, Rumble strength / sustain / low-HP heartbeat, Controller light, Walk
+  speed, Reset bindings, and per-action rebinding with crimson conflict highlights and hold-to-toggle.
+- **Support**: Update status / check (and opt-in one-click install on Windows), Copy log, Open log
+  folder, Create bug report (local redacted bundle), Version / build info.
+- **Advanced**: Background pause / mute / controller input, Startup shader loading (`Start | Play`),
+  Show FPS (`Off | Overlay | Title`), Game speed, Logging, Particles, Fog, and Warp / Spawn enemy
+  debug tools.
 
 ### Single-screen mode
 
 One window shows one screen at a time – handy on a laptop, TV or the Steam Deck. Turn it on with
-**F9** (or Esc > Video).
+**F9** (or `Esc > Screens`).
 
 - The top screen (the game) is shown; **Tab** (controller: right-stick click) flips to the bottom
   screen and back.
@@ -132,20 +177,25 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 - At the file select the save list (bottom screen) is shown by itself; the game switches back to
   the top screen when you start playing.
 - Your equipped items (X, Y and B) are shown as small round icons in the bottom-right corner of
-  the top screen, next to the A-button prompt. Turn this off with Esc > Video > **Items shown**.
+  the top screen, next to the A-button prompt. Turn this off with `Esc > Screens > Items shown`.
 
-Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.config/albw-port/`.
+Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.config/albw-port/`
+(on Windows: `%USERPROFILE%\.local\share\albw-port\` and `%USERPROFILE%\.config\albw-port\`).
 
 ### Language
 
-The European game has English, French, German, Italian and Spanish text, all in your ROM. By default the game follows
-your computer's language (English for any other). To choose: Esc > **File** > **Language**, then File > **Reset game**
-(the text loads at start-up). The same setting is the `language` line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`,
-`es`); `ALBW_LANGUAGE=<fr|de|it|es|en or a 3DS code 0-11>` overrides it.
+The European game has English, French, German, Italian and Spanish text, all in your ROM. By default
+the game follows your computer's language (English for any other). To choose: `Esc > File >
+Language`, then `File > Reset game` (the text loads at start-up). The same setting is the `language`
+line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`, `es`); `ALBW_LANGUAGE=<fr|de|it|es|en or a
+3DS code 0-11>` overrides it.
 
-**Portable mode:** create a folder named `albw-data` next to the AppImage (or the program) and
+**Portable mode:** create a folder named `albw-data` next to the AppImage (or `ALBW.exe`) and
 everything – saves, save states, settings, screenshots, logs – is kept in it. Or start with
 `ALBW_DATA_DIR=/any/folder`.
+
+**Input recording and replay:** `ALBW_RECORD=<file>` records frame-by-frame input (with periodic
+position checkpoints); `ALBW_REPLAY=<file>` plays it back to reproduce runs or bugs.
 
 **Laptops with NVIDIA + Intel / AMD graphics:** the game picks the NVIDIA GPU by itself (it needs the
 32-bit NVIDIA OpenGL library: Arch `lib32-nvidia-utils`, Ubuntu / Debian `libnvidia-gl-<version>:i386`).
@@ -154,62 +204,71 @@ everything – saves, save states, settings, screenshots, logs – is kept in it
 ## Texture packs
 
 Replacement textures in the Citra / Azahar format work, for example
-[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k). Put the pack in
-`~/.local/share/albw-port/texture-pack/` (Windows: a `texture-pack` folder next to `ALBW.exe`), or point
-`ALBW_TEXTURE_PACK=<folder>` at it. The folder is the one with the `tex1_..._mip0.png` files, or any folder above it
-(the pack zip's `user/load/textures/00040000000EC300`). The pack must use the new hash (`"use_new_hash": true` in its
-`pack.json`; the 4K pack does). `ALBW_TEXPACK_LOG=1` prints every lookup. A 4K pack needs a lot of video memory; the
-1080p version is much lighter. `ALBW_TEXPACK_MAX=2048` (or 1024) shrinks the replacement textures to that size for
-GPUs with little memory. Textures drawn by the game at run time are not replaced (as in Citra). Stereoscopic 3D
-(issue 1) is not part of this.
+[Henriko Magnifico's 4K pack](https://www.henrikomagnifico.com/zelda-a-link-between-worlds-4k). Put
+the pack in `~/.local/share/albw-port/texture-pack/` (Windows: a `texture-pack` folder next to
+`ALBW.exe`), or point `ALBW_TEXTURE_PACK=<folder>` at it. The folder is the one with the
+`tex1_..._mip0.png` files, or any folder above it (the pack zip's
+`user/load/textures/00040000000EC300`). The pack must use the new hash (`"use_new_hash": true` in
+its `pack.json`; the 4K pack does). Replacement textures decode asynchronously off the render thread
+(since v0.3.0). `ALBW_TEXPACK_LOG=1` prints every lookup. A 4K pack needs a lot of video memory; the
+1080p version is much lighter. `ALBW_TEXPACK_MAX=2048` (or 1024) shrinks the replacement textures to
+that size for GPUs with little memory. Textures drawn by the game at run time are not replaced (as
+in Citra). Stereoscopic 3D (issue #1) is not part of this.
 
 ## RomFS overrides
 
-Loose files matching paths inside the European ROM's RomFS (for example translation patches or layout edits)
-override the ROM's copies at start-up. Put them in `~/.local/share/albw-port/romfs/` (portable / launcher mode:
-`<data>/share/albw-port/romfs/`), or point `ALBW_ROMFS_DIR=<folder>` at the directory (for example
-`EU_English/FieldLight.szs` inside it). Only files that already exist in the ROM's RomFS are replaced;
-`ALBW_FS_LOG=1` logs each matched override.
+Loose files matching paths inside the European ROM's RomFS (for example translation patches or layout
+edits) override the ROM's copies at start-up. Put them in `~/.local/share/albw-port/romfs/`
+(portable / launcher mode: `<data>/share/albw-port/romfs/`), or point `ALBW_ROMFS_DIR=<folder>` at
+the directory (for example `EU_English/FieldLight.szs` inside it). Only files that already exist in
+the ROM's RomFS are replaced; `ALBW_FS_LOG=1` logs each matched override.
 
 ## Save sets (speed runs)
 
 Keep several sets of save files and switch between them in the game. Make a folder `save-sets` next
 to the game's `save` folder (`~/.local/share/albw-port/save-sets`) and put one folder per set in it
 (for example `Hyrule`, `TurtleLCastle`), each holding `Save_0.bin` to `Save_2.bin` and
-`SaveCommon.bin`. In the game press Esc > **File** > **Save set** to pick one, then **Load this save
-set** (press it twice). The current save files are backed up to `save-backup/<time>/` (only when they
-differ from the set), the set is copied in and the game restarts, so every attempt starts from the
-same files.
+`SaveCommon.bin`. In the game press `Esc > File > Save set` to pick one, then **Load this save
+set** (confirm the prompt). The current save files are backed up to `save-backup/<time>/` (only when
+they differ from the set), the set is copied in and the game restarts, so every attempt starts from
+the same files.
 
 ## Debug tools
 
-Esc > **Debug** has the port's own test tools (the retail game has no debug menu):
+`Esc > Advanced` has the port's own test tools (the retail game has no debug menu):
 
 - **Warp**: pick an area and a room, then **Warp there**. Link appears at the room's first entry point.
 - **Enemy**: pick one of the enemies the current room has the data for, then **Spawn it next to Link**.
-- Logging, particles, fog, frame rate in the title bar and game speed.
+- Logging, particles, fog, `Show FPS` (`Off | Overlay | Title`), and game speed.
 
 Warping and spawning can leave the story in an odd state: make a save state (F6) first, and do not
 save the game afterwards on a file you care about.
 
 ## Reporting a problem
 
-Press Esc in the game, then **Help > Copy log to clipboard** and paste it (Ctrl+V) into a new
-[issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an error
-before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
+Press `Esc` in the game, then **`Support > Create bug report`** to create a local bundle (logs,
+changed settings, GPU info and screenshots of both screens, with your username and home path
+redacted — nothing is uploaded), or **`Support > Copy log to clipboard`** and paste it (`Ctrl+V`)
+into a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an
+error before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
 `wl-copy` / `xclip` exist); on Windows the log is copied to the clipboard by itself. The log file:
-`~/.local/state/albw-port/last-run.log` (AppImage, when not started from a terminal) or
-`albw.log` (Windows). In Steam Game Mode, read the file from Desktop Mode. The log has no ROM data.
+`~/.local/state/albw-port/last-run.log` (AppImage, when not started from a terminal) or `albw.log`
+(Windows). In Steam Game Mode, read the file from Desktop Mode. The log has no ROM data.
 
 ## Status
 
-Working: boot, title, file select, saving and loading; the story's first areas, the overworld,
-houses, items, enemies, combat; the Eastern Palace and its boss (Yuga, wall merging as a
-painting); late-game saves load (Death Mountain, Lorule).
+Working (as of **v0.4.1**): boot, title, file select, saving and loading, cross-build save states
+with dual-screen thumbnails; the overworld (Hyrule and Lorule), houses, items, combat, wall merging,
+and dungeons through the final boss on both Linux and Windows; HD texture packs, RomFS overrides,
+dual-motor controller rumble, single-clock 60 Hz pacing, rebuilt pause menu and QoL features,
+Wayland + X11 automatic fallback, and Steam Deck / Steam Desktop Mode overlay support.
 
-Known problems: the Fire / Tornado Rod effects were drawn wrongly or skipped until v0.2.14 (Fire Rod checked, Tornado Rod not yet); some effects and cutscenes
-are still wrong; most dungeons after the Eastern Palace are untested. Full list:
-[MISSING.md](MISSING.md). Please report what you find.
+Known problems: crashes in the final post-boss cutscenes (issue #69; credits and post-credits play);
+blank dungeon-map floor number labels (#75); controller map-floor scrolling and Hyrule/Lorule map
+switching in single-screen mode (#67, #72); fairy-revive blackout circle (#68); short splash sound
+effects (#63); miscellaneous minor visual bugs (#70); and PICA fog / save-state alias follow-ups
+(#74, #79). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md). Please report what
+you find.
 
 ## How it works (short)
 

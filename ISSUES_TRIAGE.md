@@ -1,261 +1,107 @@
 # Issue triage
 
-What each GitHub issue is, what the evidence says, and what was done. Newest work at the top of each entry.
-Updated as issues are worked through. (Status: **fixed in master** = in the repository, not yet in a release.)
+What each GitHub issue is, what the evidence says, and where it stands as of **v0.4.1**
+(2026-12-08). Issue numbers are those of `github.com/spacestate1/albw-native`.
 
-Last updated: 2026-12-01 (v0.2.26 released; replies posted to 2, 10, 19-27; 20, 21, 24-27 closed). Pull requests: #15 merged; #16 first commit (ARM build) merged, Thor panel commits held (GPL-derived code in an MIT part); #17 (specialised fragment programs) merged; #16 closed by its author and resent without GPL code as #18 (AYN Thor bottom panel), merged (excluded from the Windows build). Issue numbers are those of github.com/spacestate1/albw-native.
+## Open issues
 
-## Summary
-
-| # | Title | Kind | Status |
+| # | Title | Kind | Status / notes |
 |---|---|---|---|
-| 27 | Crash after 12 s (Windows, RecompLauncher) | user error | USA release (log: CTR-P-BZLE). Same as 21: the popup in master explains it |
-| 26 | Crash after 2 s (Windows, RecompLauncher) | user error | USA release in `roms\` (log: CTR-P-BZLE). Same as 21 |
-| 25 | Option to remove the touch controls | Android request | **done in v0.2.26**: Esc > Video > Touch controls: On / Auto / Off |
-| 24 | Android: app crashes after importing the game, never opens again | Android bug | **fixed in v0.2.26**: a bad file is now explained in a popup and deleted, so the app asks again |
-| 23 | AYN Thor: two-screen layout, auto-hide touch controls | Android request | **done in v0.2.26**: Esc > Video > Second screen (Auto / On / Off) and Touch controls: Auto. Tested on a Pixel 6 with a simulated second display; not on a real Thor |
-| 22 | 21:9 / 32:9 support | request | open: widescreen is 16:9 only (`widescreen` 0/1) |
-| 21 | Crash 3 s after start (Windows, RecompLauncher) | user error | USA release. v0.2.26 says so in a popup instead of a crash box |
-| 20 | RecompLauncher support (`recomplauncher.json`) | request | **done in v0.2.26**: `packaging/recomplauncher.json`, shipped in the zip and AppImage |
-| 19 | Low FPS in cutscenes / NPC dialogue at 3x+ scale | performance | open: v0.2.19 faster overall; not looked into |
-| 14 | No way to choose the game language | feature | closed 2026-11-26 (in v0.2.15 and later: Esc > File > Language, `language` line in layout.cfg, follows the computer's language) |
-| 13 | Game won't start (two reports: crash, freeze) | Windows hang / crash | closed by the reporter 2026-11-26 (their copy of the game); the freeze fix is in v0.2.15 |
-| 12 | Crash after file selection screen | Windows hang | closed 2026-11-26: the reporter confirms the fix works (same cause as 13 / 10 / 7, in v0.2.15) |
-| 11 | Steam Deck AppImage will not open after failed .3ds import | Linux | **fixed in master**: a file the game cannot use is forgotten, with a clear message |
-| 10 | Black screen after naming the file, Windows | Windows hang | same cause; fixed in master (waiting for a confirming log) |
-| 9 | Version number in the AppImage | request | closed |
-| 8 | Cannot start from Game Mode (SteamOS) | closed | closed |
-| 7 | Cannot start the game (Windows, freeze at boot) | Windows | closed 2026-11-26: the reporter can play (boot freeze fixed in v0.2.11, the later freeze in v0.2.15) |
-| 6 | Launcher and portable installation | request | portable mode done (v0.2.7); two Windows faults reported with it fixed in v0.2.17 (below); launcher window not built |
-| 5 | Port does not use the dGPU on Linux | closed | closed |
-| 4 | Texture pack support | request | closed 2026-11-26: done in v0.2.13 (needs a pack with the new hash) |
-| 3 | 120+ FPS | request | not started |
-| 2 | ARM64 Linux build | request | 32-bit ARM (armhf) build merged from pull request #16 and the AYN Thor panel from #18 (not tested on ARM by us) |
-| 1 | Stereoscopic 3D with texture packs | request | not started |
+| 84 | [Feature request] Hide mouse cursor when controller is used | request | open: auto-hide cursor on gamepad input (especially useful for streaming setups) |
+| 79 | savestate: unsized `--defsym` aliases (e.g. `sead_Framework_Run`) block cross-build loads on padding shifts | bug | open: `tools/gen_names.py` exports unsized `--defsym` aliases from `native/names.txt`; padding shifts change effective symbol size and cause false refusal on cross-build state load |
+| 75 | render/lyt: dungeon map floor selector labels (`5F`, `4F`, `3F`, …) are blank on bottom screen | bug | open: button frames and Link's head icon render, floor number labels missing (verified vs Azahar 2127.1 in Lorule Castle 5F) |
+| 74 | render: PICA fog follow-ups from #73 (`003CBF44` default `gr` block & multi-LUT save-state registry) | bug | open: deferred follow-ups from PR #73 (`BOOT_LOG` 225) |
+| 72 | Unable to switch between Hyrule and Lorule maps | bug / UI | open: in single-screen mode with a controller on the map screen, the Hyrule/Lorule map toggle cannot be selected |
+| 70 | Misc graphical bugs | bug | open: Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear buttons replaced by rupee digits; corner merge split; Lorule fissure colour-invert effect |
+| 69 | Crashes in the final cutscenes | crash | open: two crashes in the cutscenes after beating the final boss (credits and post-credits play); known remaining endgame crash |
+| 68 | Fairy revive black screen | bug | open: death / fairy-revive blackout circle closes too far and blanks out the entire screen instead of leaving Link visible |
+| 67 | Can't scroll map floors with controller | bug / UI | open: on dungeon maps, controller highlight skips the up/down scroll arrows beyond immediately adjacent floors |
+| 65 | Request: Option to hide hearts and energy meter | request | open: OLED burn-in mitigation request |
+| 64 | Request: Ghidra versions of the 64-bit layout-critical matched functions in the snapshot (for an arm64 / iOS build) | request | open: community arm64/XNU guest-base port request |
+| 63 | Splash sound effects | bug / audio | open: sound effects for entering and leaving water are cut off short |
+| 61 | Wrong collision detection ? (Turtle Rock Ice Rod lava platforms) | bug | **fixed in v0.3.0** (PR #49: Ice Rod lava platform collider fix & legacy state repair; reporter confirmed resolved in comments; issue still open on tracker) |
+| 40 | Washed out color - Saturation option? | request / visual | open: Brightness and Contrast sliders added in v0.2.29 (`Esc > Display`); saturation option still requested |
+| 38 | [request] auto update | request | **partially done in v0.3.0** (PR #49: launch update notifications on Windows & AppImage, plus opt-in Windows one-click updater with SHA-256 verification & rollback in `Esc > Support`; issue still open on tracker) |
+| 32 | Support for compressed roms | request | open: not started |
+| 28 | Can cheats be added? | request | open: not started (debug warp / spawn tools exist under `Esc > Advanced`) |
+| 22 | 21:9 32:9 support? | request | open: widescreen (`F10`) is 16:9 only; wider aspect ratios need culling / edge checks |
+| 19 | Suggestions & Feedback: FPS Issues in Cutscenes and Dialogues | perf / UI | **FPS confirmed resolved** by reporter (stable 60 FPS with VSync/perf updates); pause UI overhaul & fullscreen hotkey (`F11` / `Alt+Enter`) shipped in v0.4.0 (PR #71); issue still open on tracker |
+| 11 | Linux AppImage Will Not Open After Failure to Import `.3ds` | Linux | **fixed in v0.2.16 / v0.2.26**: invalid / wrong-region / encrypted `.3ds` is reported clearly and forgotten (`rom_forget`) so the next launch asks again; awaiting reporter / still open on tracker |
+| 6 | Launcher and portable installation | request | portable mode done (v0.2.7, `albw-data` / `ALBW_DATA_DIR`; Windows fixes in v0.2.17) and RecompLauncher supported (v0.2.26, #20); standalone launcher window not planned |
+| 3 | Support for 120+ FPS (even if through Interpolation) | request | open: not started (60 Hz single-clock pacing with high-refresh/VRR support shipped in v0.3.0) |
+| 2 | Would you make an ARM64 build for Linux plz | request | open: 32-bit ARM (`armhf`) source build and AYN Thor panel merged (#16 / #18); native 64-bit ARM not done |
+| 1 | [Request] Stereoscopic 3D and compatibility with texture packs | request | open: Citra/Azahar new-hash texture packs done (v0.2.13, async decode in v0.3.0); stereoscopic 3D not started |
 
-## Replies to post (drafts, 2026-12-01)
+## Closed issues
 
-Short replies to issues waiting on an answer. "Next release" = the changes in master that are not pushed yet: post
-those only after the release is out.
+| # | Title | Resolution |
+|---|---|---|
+| 82 | 0.4.0 won't launch on steam deck | **fixed in v0.4.1** (PR #83, BOOT_LOG 227): `GL_HIDDEN` keeps `gl.h` pointers out of `.dynsym` so Steam's `gameoverlayrenderer.so` no longer crashes; enforced by `tools/link.sh` and `tools/make_release_appimage.sh` |
+| 81 | `SDL_Init (retry): wayland not available` | **fixed in v0.4.1** (PR #83, BOOT_LOG 227): release AppImage SDL3 rebuilt with verified Wayland + X11 drivers and working automatic Wayland -> X11 retry fallback |
+| 62 | Boulder Maimais | **fixed in v0.4.0** (PR #78): primary-symbol binding fix for `func_00513400` |
+| 56 | Crash when upgrading weapons with Mother Maiamai's | **fixed in v0.2.32** (PR #59, BOOT_LOG 223) |
+| 55 | Unable to select Bell with controller, on overworld as well, using 0.2.29 | **fixed in v0.2.31** (BOOT_LOG 220): bell selectable with HD texture packs |
+| 54 | Crash: access violation after 4883 s (Windows) | closed |
+| 53 | Crash at Desert Palace boss | **fixed in v0.2.31** (BOOT_LOG 221): boss hit crash & boss death sounds |
+| 52 | Crash when using the Sand Rod on buried chests | **fixed in v0.2.30** (PR #48) |
+| 50 | Fullscreen option missing | **fixed in v0.2.30** (BOOT_LOG 219) and rebuilt menu (`Esc > Display > Fullscreen`, `F11` / `Alt+Enter`) |
+| 44 | Add USA rom | closed (not planned: decompiled code & addresses are tied to the European release) |
+| 43 | Can't select bell on map screen with controller | **fixed in v0.2.29 / v0.2.31** (BOOT_LOG 216, 220) |
+| 39 | Cannot rename Link at profile selection | **fixed in v0.2.28** (native Name Entry overlay, upgraded in v0.4.0) |
+| 37 | Crash when exiting the Swamp Palace | **fixed in v0.2.28** (PR #41: crash leaving a sage's room after rescue) |
+| 34 | Crash on Visiting Hyrule Castle | **fixed in v0.2.27** (Hyrule Castle sound crash) |
+| 33 | Could not load EGL library | **fixed in v0.2.29** (X11 fallback when 32-bit `libEGL` is missing) |
+| 31 | Game is crashing after File Select (Ayn Thor) | **fixed in v0.2.27 / v0.2.28** (BOOT_LOG 214, 215: VRAM address no longer hard-coded) |
+| 29 | Hyrule Castle 4F softlock after Yuga turns Zelda into a painting | closed |
+| 27 | Crash after 12 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); clear popup + exit code 3 since v0.2.26 |
+| 26 | Crash after 2 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); same as #21 |
+| 25 | Option to remove touch controller | **done in v0.2.26** (`Esc > Screens > Touch controls`: On / Auto / Off) |
+| 24 | App crashed right after importing the game (Android) | **fixed in v0.2.26**: bad file explained in popup and copied `rom.3ds` deleted |
+| 23 | AYN Thor (two-screen layout, auto-hide touch controls) | **done in v0.2.26** (`Second screen` Auto/On/Off & `Touch controls` Auto; PR #18 for Linux ARM) |
+| 21 | Crash after 3 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); clear popup since v0.2.26 |
+| 20 | RecompLauncher support | **done in v0.2.26** (`packaging/recomplauncher.json`, `ALBW.exe --rom`) |
+| 14 | No user-visible way to choose game language | **done in v0.2.15** (`Esc > File > Language`, `layout.cfg`, system locale default) |
+| 13 | Game won't start (Windows hang / crash) | closed: thread-exit freeze fixed in v0.2.15, atomic `pread` fix in v0.2.16 |
+| 12 | Crash after file selection screen (Windows hang) | **fixed in v0.2.15** (FLS thread-exit destructor fix; confirmed by reporter) |
+| 10 | Black screen after file select (Windows) | **fixed in v0.2.15** (and `launch_reserved` for `apphelp.dll` clash); closed |
+| 9 | Add version number to the `.appimage` | **done in v0.2.7** |
+| 8 | Can't start from Game Mode (SteamOS) | **fixed in v0.2.10 / v0.2.19** (AppImage SDL3 X11 backend + no-FUSE runtime fallback) |
+| 7 | Can't start the game (Windows boot freeze) | **fixed in v0.2.11 / v0.2.15** (WaitOnAddress locks + FLS destructors; confirmed by reporter) |
+| 5 | Port doesn't use dGPU on Linux | closed (NVIDIA hybrid GPU selection + `ALBW_GPU=integrated`) |
+| 4 | Support for Texture Pack | **done in v0.2.13** (Citra/Azahar new-hash format; async decode in v0.3.0) |
 
-- **#25** (touch controls): "Added for the next release: Menu > Video > Touch controls: On, Off, or Auto (hidden
-  while a controller is connected). Until then: a file named `env.txt` in
-  `Android/data/io.github.spacestate1.albwnative/files/` with the line `ALBW_VPAD=0` hides them." -> close after the release
-- **#24** (Android crash after import): "This happens when the game file isn't the decrypted European (EUR) release:
-  the app keeps the bad copy and stops on every start. To fix it now: clear the app's storage (or reinstall) and
-  pick a decrypted EUR .3ds. In the next release the app says what's wrong with the file and deletes it, so it just
-  asks again. The log is `albw.log` in `Android/data/io.github.spacestate1.albwnative/files/`."
-- **#23** (AYN Thor): "Added for the next release: on the Thor the bottom screen goes to the bottom panel
-  (Menu > Video > Second screen: Auto, On or Off; Auto uses a built-in second screen), and the touch controls
-  can hide themselves while a controller is connected (Touch controls > Auto). Tested with a simulated second
-  display, not on a Thor: please tell me how it works on yours. The Thor two-screen layout came in from pull request #18; which layout did you try, and on which
-  version?"
-- **#22** (21:9 / 32:9): "Only 16:9 so far (Esc > Video > Widescreen, or F10). Wider ratios need more work (things
-  at the edges of the screen). Noted as a request."
-- **#26, #27** (crash after 2 s / 12 s): same reply as #21 (both logs say CTR-P-BZLE, the USA release). -> close
-- **#21** (crash after 3 s): "Your log says the file is the American (USA) release. Only the decrypted European
-  (EUR) one works. In the next release this shows as a clear message instead of a crash. Closing; reopen if a EUR
-  file fails too." -> close
-- **#20** (RecompLauncher): "Added: the next release ships `recomplauncher.json` in the Windows zip and the
-  AppImage." -> close after the release
-- **#19** (FPS in cutscenes): "Thanks for the comparison videos. Confirmed as something to look at: the slowdown
-  only at high resolution scales points at one effect used in cutscenes. Not fixed yet."
-- **#11** (Steam Deck AppImage): no reply needed; waiting for the reporter since v0.2.16. Close if they don't
-  answer.
-- **#10** (Windows black screen): "Is this still happening on the latest release (v0.2.25)? If yes, please
-  attach `albw.log` from the game folder." Close if they don't answer.
-- **#6** (launcher / portable): "Portable mode works (v0.2.17 fixes). A launcher window isn't planned for now;
-  RecompLauncher support is coming (#20)." Your call whether to close it.
-- **#3** (120 FPS): "Noted. Not started yet." (first reply on the issue)
-- **#2** (ARM64): "A 32-bit ARM build (armhf) and the AYN Thor panel came in from #16 / #18. 64-bit ARM isn't
-  done." Also answer @cerroverb's question about the Ghidra output (yes / no is your call).
-- **#1** (3D / texture packs): "Texture packs work since v0.2.13. Stereoscopic 3D isn't started." (first reply)
+## Historical technical notes (resolved Windows & packaging milestones)
 
-## Checks before v0.2.26 (2026-12-01)
-
-- Linux: links; fake USA file -> exit 3 with the FATAL line; 40 s boot with the EUR ROM, 1440 frames, no errors.
-- Android: the APK has every change (tests on the Pixel 6 above).
-- Windows: zip builds (VERSION, recomplauncher.json inside). Not run: Wine here cannot make an OpenGL window
-  ("No matching GL pixel format", software GL too), so the popup / exit 3 / `--rom` are checked by reading the
-  loader only (`_exit` -> `lx__exit`; ALBW.exe passes the child's exit code on).
-
-## RecompLauncher support (issue 20, master, not pushed)
-
-- `packaging/recomplauncher.json` (checked against the launcher's schema): asks for the decrypted EUR .3ds / .cci,
-  starts `ALBW.exe` or the AppImage with `--rom <file>` and `ALBW_DATA_DIR={data}`, backs up the save folder and
-  layout.cfg / input.cfg, opens the save and log folders, explains exit code 3.
-- Shipped at the top of the Windows zip (`windows/build_windows.sh`) and at the AppImage root
-  (`tools/make_appimage.sh`).
-- `ALBW.exe --rom <file>` added (windows/loader.c), as the AppImage already had.
-- AppRun keeps its remembered-ROM file and log under `ALBW_DATA_DIR` when that is set.
-- Not done: settings in the launcher (layout.cfg is `key value`, not INI/TOML/JSON); not tried in the launcher
-  itself (its Developer tab can check a build folder). The release AppImage's file name has the version in it;
-  the launcher is said to match any `.AppImage` entry to the installed file, to check.
-
-## Second screen (issue 23; master, not pushed)
-
-Android: `layout.cfg` `second_screen auto|on|off` (default auto), Esc > Video > Second screen. Java
-(packaging/android/java/.../SecondScreen.java) shows a Presentation with a SurfaceView on a presentation display
-(auto: built in, i.e. maker AYN / model Thor or Display type internal; on: any), the game draws the bottom screen
-into it through an EGL window surface on its own context (native/platform/screen2.c); the window shows the top
-screen alone, the panel's touches are the stylus. Started on the bottom panel: moved to the main display once
-(RestartActivity). The approach follows doctor-utsugi/smz3-universe (no code taken: that repo has no license).
-Tested on the Pixel 6 with Android's simulated display (overlay 1240x1080): bottom screen there, top screen alone
-on the phone; display removed and added while running; Auto ignores the simulated display. Not tested: touch on
-the panel (the simulated display has none), a real Thor. Needed tools/gen_stubs.py to know libandroid / libEGL
-(the first APK stubbed ANativeWindow_fromSurface and stopped).
-
-Issue 24 checked on the phone: a fake USA file gives the plain popup, the app's copy is deleted, the app closes.
-
-## Touch controls setting (issues 25, 23; master, not pushed)
-
-`layout.cfg` `touch_controls on|off|auto` (default on, as before), Esc > Video > Touch controls (Android builds
-only). Auto hides them while a controller is connected (`input_pad_count`) and brings them back when it goes.
-Hidden, the bottom screen still works as the touch screen and Back opens the menu. `ALBW_VPAD=0` still hides them
-always. Tested on the phone: On -> Auto -> Off in the menu, the controls disappear, saved in layout.cfg. Auto with a controller not tried.
-
-## Wrong game file popup (master, not pushed)
-
-`native/sdk/fs.c` `rom_reject`: a game file the port cannot use (USA, Japanese, another game, encrypted, cut off,
-not a 3DS file) now gives a plain popup ("This is the American (USA) version of the game. It won't work. Use the
-European (EUR) version ..."), forgets the file and quits with code 3. No crash box after it (Windows: `_exit`;
-AppRun skips code 3). On Android the app's copied `rom.3ds` is deleted (issue 24). `ALBW_NO_POPUP=1` skips the
-popup (tests). Tested on Linux with fake USA and encrypted files (exit 3, popup waits); Windows loader only
-compiled, not run.
-
-## New issues (pulled in 2026-12-01, v0.2.25)
-
-- **#24 Android crash after import.** `native/platform/android.c` `choose_rom` copies the chosen file to
-  `<data folder>/rom.3ds` once and, on later starts, only checks that this file exists and is over 16 KiB (`file_ok`). If
-  the file is the wrong release, encrypted or not a 3DS image, `fs.c` `ROM_FATAL` stops the game, but `rom_forget` only
-  removes `.config/albw-port/rom_path` (the desktop setting), not the copy. So every start loads the same bad `rom.3ds`
-  and crashes, which fits "the app takes 1.14 GB and does not open anymore". Possible fix: on Android, have `ROM_FATAL`
-  delete the copied `rom.3ds` too (or check the title ID before copying). The data folder is the app's external files
-  folder (`Android/data/io.github.spacestate1.albwnative/files`), where `albw.log` is written, and it is in logcat (tag
-  `albw`). Reporter's ROM not yet known; the commenter's question (European/decrypted?) is the likely cause.
-- **#25 / #23 touch controls.** `native/platform/vpad.c` `vp_enabled` reads only `ALBW_VPAD`. Asked for: a menu toggle,
-  and hiding the pad on its own when a controller is connected (#23, AYN Thor). #23 also asks for a two-screen layout on
-  the Thor (its second panel: PR #18).
-- **#22 ultrawide.** `layout.c` / `platform.c`: `widescreen` is on/off, with a 16:9 top screen (`LAYOUT_WIDE_TOP_W`,
-  `albw_ws_factor`). 21:9 / 32:9 would need a choice of widths and checks for objects culled or drawn off the old edges.
-- **#21** is the USA release: the log ends with the clear "only the European one (CTR-P-BZLP) works" message. Nothing to fix.
-- **#19** cutscene / dialogue slowdown that grows with the resolution scale: probably a full-resolution pass (depth of
-  field, blur or the text-box effects) used only in those scenes. Needs a profile at 5x in a cutscene.
-- **#20** RecompLauncher: a JSON manifest in releases; reviewing what the linked agent file asks for comes before any change.
-
-## Old save states after an update
-
-A save state (F6) holds the program's own stacks, so an update that changes those functions cannot load it ("... was
-running and changed in this build"). This happened with v0.2.15. Game saves (the in-game save) are not affected. To
-recover: start the version that made the state (the previous release; locally `build/albw-oldstates`), load it (F7), save
-in the game, then continue from that save in the new version.
-
-v0.2.18 refuses v0.2.17 states in the same way: it builds the hand-fixed decompiled code with other compiler flags
-(BOOT_LOG 182), so those functions all changed. Tried on Linux with two states: refused with the message above, and the
-game carried on.
-
-## Steam Deck: starts in desktop mode, not from Steam (user report, 2026-11-26, v0.2.10 and a source build)
-
-"Error: No suitable fusermount binary found on the $PATH ... Cannot mount AppImage". Steam started the game in its
-runtime container (pressure-vessel), which cannot mount an AppImage, so nothing of the port ran. Reproduced with Valve's
-SteamLinuxRuntime_sniper on an Arch container. Fixed (2026-11-27, v0.2.19 AppImage replaced): the AppImage's start-up
-stub now unpacks and runs when it cannot mount, and AppRun finds the container's 32-bit libraries and keeps its library
-path (it stopped with "This game needs the 32-bit C library and 32-bit OpenGL" once past mounting). Verified under the
-same container tool, desktop and Game Mode variables. Not confirmed on a real Steam Deck.
-
-## The Windows freeze family (issues 7, 10, 12, 13)
-
-**Reports.** Windows 10/11, NVIDIA RTX 3050/4060/5070 Ti, AMD RX 550/6600/9070 XT: the game starts, shows the title and the
-file select, and after a file is chosen (some reports: after about a minute of play) the window goes black / "not
-responding". albw.log from #10 (v0.2.13), #12 (v0.2.14) and #13 (v0.2.14) show the same picture at the watchdog sample:
-
-- the window thread is fine until the game stops answering; "NOT RESPONDING" first at 62 s (#10, #13) or 122 s (#12);
-- the game's main thread waits in `sched_acquire` (called from `plat_end_frame`): it wants the application core back
-  after presenting a frame;
-- every other game thread is in `arb_wait` (a CriticalSection / light event), or asleep in `sleep_ns`; none is running.
-
-**Cause (found 2026-11-25).** The game threads are scheduled one at a time per core (native/sdk/os.c, app-core
-scheduling): a running thread owns a token, handed on when it blocks or ends. A thread's end runs a pthread key destructor
-(`thread_finished`) that gives the token back. The Windows loader's `pthread_key_create` ignored the destructor
-(`FlsAlloc(NULL)`), so on Windows a game thread that finished kept the token for ever and all the others waited. This
-matches the freeze arriving when the game loads the save (loader threads end), and it is why Linux (glibc runs key
-destructors) and Wine under light use looked fine.
-
-**Fix.** `windows/loader.c`: `lx_key_create` now passes an FLS callback per key that calls the game's destructor on thread
-exit (24 keys). Also added: `albw_sched_dump` (native/sdk/os.c), printed by the watchdog when a window stops responding:
-which game thread holds each core, the ready lists, and every thread's state, so a remaining freeze can be told apart.
-
-**Verified in the Windows 10 VM (2026-11-25).** Self-test `ALBW_SELFTEST_THREAD=1` (native/sdk/os.c: start a game thread that
-ends at once, then sleep): with the fixed loader the main thread gets its core back ("OK"); with the old loader (same game
-program, `FlsAlloc(NULL)`) the dump shows the ended thread still RUNNING on core 0 and the main thread "ready" for ever,
-which is the user logs' picture. (The first fixed build also had a bug of its own, caught in the VM: the new dump needed
-`pthread_mutex_trylock`, which the loader lacked; and running the C runtime's own key destructors killed the game at
-boot, so only the game's `thread_finished` destructor is run.)
-
-**To confirm.** A user log from the next Windows build. If a freeze remains, the new "albw: sched:" lines show who holds the
-core.
-
-## #13 second report: crash in `func_001E06D0` (user vi7ual, v0.2.14, RTX 4060)
-
-`CRASH 0xc0000005 at func_001E06D0+0x317`, eax 0x54, edi 0, right after the audio start-up line (before the renderer is
-ready). The code: `edi = func_001E1228(param_1, &local, 0)` returned NULL, then `[edi+0x58]` is read. `func_001E1228` is the
-resource-slot allocator used while loading an `Archive/<name>` entry (it fills a record from a pool / heap); NULL means the
-pool or heap could not give one. Not reproduced. Possibly the same family (a thread-ordering problem on Windows, where the
-scheduler token was never returned) or a memory-range problem on that PC. Open; check again after the thread-exit fix.
-
-## Reports after v0.2.15
-
-- #7 (toxicground, RX 9070 XT): "now finally i can play the game". The thread-exit fix is confirmed on a real PC.
-- #13 (NEONZARIN, RX 550): v0.2.15 works with `--system-gl`; saving and loading work. Reports low frame rates and input lag
-  at 3x resolution, and unexplained crashes. PR #17 lowers GPU load (below); a log is needed for the crashes.
-- #13 (vi7ual, RTX 4060): the same start-up crash in `func_001E06D0` on v0.2.15. Likely cause found: the loader's `pread`
-  was lseek + read on the one ROM descriptor, so game threads loading at once could get each other's data (BOOT_LOG 168).
-  Now one operation; the failed load also names the archive, and a cut-off dump is reported. **Verified in the Windows VM**
-  (`ALBW_SELFTEST_PREAD=1`, four threads reading the ROM at once): old loader 7272 of 16000 reads wrong, new loader 0.
-  Not yet confirmed by the user.
-
-## #6: portable mode and save states on Windows (NEONZARIN, 2026-11-26, v0.2.16)
-
-- **Crash loading a save state after a restart** (`ss_park`). Cause: the Windows build emulates thread-local
-  variables, whose addresses differ in every run, and a state holds such addresses on the saved stacks. The game
-  threads' variables now sit at fixed addresses (native/sdk/os.c `slot_pin_tls`). Verified in the Windows 10 VM:
-  v0.2.16 crashes on the load, the fixed build loads the state of the earlier run and saves and loads again. States
-  saved with earlier Windows builds still cannot be loaded after a restart.
-- **"cannot create the save directory (Permission denied)"** when started from a command prompt (their screenshot).
-  Cause: `mkdir` of a drive or a drive root answers "access denied", not "exists" (windows/loader.c `lx_mkdir`).
-  Reproduced in the VM from a prompt at `C:\`, and fixed.
-- **Lower frame rate after loading a state**: not looked into.
-- Seen in the VM, in v0.2.16 and later alike: a crash line is logged after the window closes (a thread of an unloaded
-  library at exit). Harmless to saves; not fixed.
-
-## PR #17: specialised fragment programs
-
-Merged. On this PC (AMD Vega 10, scripted new game, 2x) screenshots at five points are identical with and without it
-(`ALBW_NO_SPEC=1`), and GPU busy time fell from 68 % to 38 %.
-
-## #12 / #13 (NEONZARIN) details
-
-- #12: `exception 0x406d1388` in the log is the debugger "set thread name" exception: harmless. The freeze is the family above.
-- #13 comment (RX 550, v0.2.14): the same freeze; the AMD GPU is not the cause.
-
-## #14 language
-
-The port always reported English (`cfg_block` 0x000A0002). Now (native/sdk/services.c, `cfg_language`): `ALBW_LANGUAGE`
-(unchanged, any code 0-11), else a `language <fr|de|it|es|en|0-11>` line in layout.cfg, else the computer's language
-(`LC_ALL` / `LC_MESSAGES` / `LANG`; the Windows loader sets `LANG` from the user's locale), else English. The EU game has
-English, French, German, Italian and Spanish; anything else becomes English. The setting is read at start-up (restart to
-change). Menu entry: Esc > File > Language (saved as the `language` line of layout.cfg, used after File > Reset game); README "Language".
-
-## #11 Steam Deck: AppImage will not open after a failed import
-
-The reporter gave a .3ds and the program crashed; both v0.2.9 and v0.2.10 then fail to open. A commenter asked which ROM
-(it has to be the decrypted European dump). The AppImage remembers the chosen path; a bad choice (wrong region, encrypted)
-leaves a stored path that fails every time. Needs the log (`~/.local/state/albw-port/last-run.log`) and the file's SHA-1.
-**Fixed in master:** the game now names the problem (another game, American / Japanese release, encrypted, not a 3DS image) and forgets the remembered file, so the next start asks again (native/sdk/fs.c `rom_forget`). The reporter's own cause is still unknown.
-
-## Older / request issues
-
-- #7 (Windows, freeze at boot): the boot freeze was the SRW lock bug (v0.2.11); later logs show the thread-exit freeze above.
-- #6: portable mode exists (folder `albw-data`); a launcher window is still open.
-- #4 / #1: texture packs work since v0.2.13 (Citra/Azahar new-hash format); stereoscopic 3D not started.
-- #3: 120 fps interpolation not started. #2: ARM64 not started.
+- **Windows freeze family (#7, #10, #12, #13 — fixed v0.2.11 / v0.2.15 / v0.2.16):**
+  1. `__cxa_guard_release` unlocked a static-init lock from a non-owning thread, corrupting Windows
+     SRWLOCKs; replaced with WaitOnAddress mutexes/condvars (`windows/loader.c`, v0.2.11).
+  2. `pthread_key_create` (`FlsAlloc(NULL)`) ignored the `thread_finished` key destructor, so ended
+     game threads never returned their app-core scheduler token; fixed via FLS destructor callbacks
+     (`lx_key_create`, v0.2.15, verified with `ALBW_SELFTEST_THREAD=1` and on real hardware).
+  3. Non-atomic `lseek` + `read` in `pread` corrupted concurrent multi-thread ROM reads; fixed in
+     v0.2.16 (`ALBW_SELFTEST_PREAD=1`: 0/16000 errors).
+  4. `apphelp.dll` memory clash resolved via suspended-child `VirtualAllocEx` reservation
+     (`launch_reserved`).
+- **Windows save states & portable mode (#6 — fixed v0.2.17):**
+  - Pinned emulated TLS slots (`slot_pin_tls` in `native/sdk/os.c`) so save states reload cleanly
+    across restarts on Windows.
+  - `lx_mkdir` in `windows/loader.c` handles drive-root permission errors when launched from a root
+    working directory.
+- **Steam Deck / Linux AppImage launch (#8, #81, #82 — fixed v0.2.10 / v0.2.19 / v0.4.1):**
+  - v0.2.10 bundled X11 in AppImage SDL3; v0.2.19 added the no-FUSE extract-and-run runtime stub for
+    Steam's `pressure-vessel` container; v0.4.1 restored verified Wayland + X11 drivers with working
+    fallback (#81) and hid `gl.h` function pointers from `.dynsym` to stop crashing Steam's overlay
+    (#82).
+- **RecompLauncher, wrong-ROM popup, Android second screen & touch controls (#20, #21, #23–#27 —
+  shipped v0.2.26):**
+  - `packaging/recomplauncher.json` shipped at the root of both the Windows zip and Linux AppImage;
+    `ALBW.exe --rom <file>` supported.
+  - Invalid / wrong-region / encrypted ROMs show a clear popup, forget the path (and delete Android's
+    copied `rom.3ds`), and exit with code 3.
+  - Android supports `second_screen auto|on|off` (Presentation SurfaceView + EGL context in
+    `native/platform/screen2.c`) and `touch_controls on|off|auto`.
+- **Save-state compatibility across builds (v0.2.30–v0.4.0, PR #80):**
+  - Cross-build conversion (`native/runtime/ss_convert.c`) relocates code/static pointers, routes
+    `do_save`/`do_load` through `albw_ss_fp_tail`, skips non-blocking helpers in `never_blocks[]`,
+    and protects/repairs cached RomFS metadata tables (`SS_ROMFS_NTABLES`, PR #80). Remaining alias
+    size-mismatch edge case is tracked in #79.

@@ -8,7 +8,9 @@ signed/unsigned compares and widths as on ARM). One strong `func_<USA>` per file
 weak decomp export. Shared helpers: `hot.h` (reuses `../gameplay/gameplay.h`), `skelanim.h`
 (request code shared by 0016898C and 00169A80).
 
-Status: **not linked** (link.sh / link64.sh are not edited here). Every file compiles clean with
+Status: **linked** (both `tools/link.sh` and `tools/link64.sh` compile tracked top-level
+`native/hot/*.c` files — 62 files as of v0.4.1 — and `tools/run_host_tests.sh` runs the `native/hot`
+tests). Every file compiles clean with
 `clang -std=gnu11 -O2 -msse2 -mfpmath=sse -ffp-contract=off -fno-strict-aliasing -Wall -Wextra`
 for `-m32` and `-m64 -fms-extensions`.
 

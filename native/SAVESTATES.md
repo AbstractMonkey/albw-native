@@ -1,7 +1,7 @@
 # Save states
 
 Keys: F6 save, F7 load, F8 / Shift+F8 next / previous slot (10 slots). Esc menu: File > State slot,
-Save state, Load state. The outcome shows in the window title for ~3 s and on stderr.
+Save state, Load state. The outcome shows as an on-screen OSD toast and on stderr.
 Headless test: `ALBW_SS_AT=<frame>:save|load:<slot>[,...]`.
 
 States are files: ~/.local/share/albw-port/states/slot<N>.state (ALBW_STATE_DIR overrides), zlib
@@ -77,9 +77,21 @@ A relink moves code and native statics. Loading a state of another build rewrite
   matched by their bytes.
 - Static data moves symbol by symbol into this build's ranges; the fixed game data and the named
   ranges (sound voices) move whole.
-Refused (with the reason in the title bar / stderr): states without a trailer, a changed function on a
-saved stack ("<name> was running and changed in this build"), a changed record layout. Debug:
-ALBW_SS_CONVERT_LOG=<file> lists every rewritten word (part, offset, old -> new, kind, symbol).
+- `frame_point_tail()` (`albw_ss_fp_tail`, logged as `ret-fp-tail`) runs before `same_code()` so
+  `do_save` / `do_load` returns into `albw_ss_frame_point` survive cross-build register-allocation
+  changes.
+- `never_blocks[]` lists non-blocking native helpers whose stale return words on saved stacks are
+  ignored rather than blocking a cross-build load (`tools/link.sh` verifies zero duplicates and
+  zero multi-definition collisions in the linked ELF).
+- **RomFS metadata protection & automatic repair (v0.4.0, PR #80):** `ss_convert.c` excludes the
+  game's cached RomFS tables (`SS_ROMFS_NTABLES` at `albw_data + 0x5940`) from heap pointer
+  relocation and automatically repairs states previously corrupted by older builds, preventing
+  post-load area-transition crashes.
+Refused (with the reason in the OSD toast / stderr): states without a trailer, a changed function on a
+saved stack ("<name> was running and changed in this build"), a changed record layout. (Known open
+edge case: unsized `--defsym` aliases from `native/names.txt` can trigger false size-mismatch
+refusals across padding shifts; see issue #79.) Debug:
+`ALBW_SS_CONVERT_LOG=<file>` lists every rewritten word (part, offset, old -> new, kind, symbol).
 Checked: a state at the vane save prompt from build A loaded in build B (new code in platform.c, new
 statics in sdk/eft.c) and build C (both reverted): 6,579 pointers, 120 return addresses, 6,179 strings
 remapped, 831 KB statics moved; Save -> "Saving complete." in both.

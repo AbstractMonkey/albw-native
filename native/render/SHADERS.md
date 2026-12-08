@@ -129,7 +129,7 @@ reaches it through `sdk/gr.c`.
   - texture-coordinate generation from `TexMtx*` and `TexcMap`.
 - **Use:** every 3D model. Names and registers: high.
 
-### 5. nw::eft particles (`%s.ptcl`, 002E32DC / 002E3494) -> `RPROG_EFT` (GLSL done, producers not yet)
+### 5. nw::eft particles (`%s.ptcl`, 002E32DC / 002E3494) -> `RPROG_EFT` (20 of 23 programs + producers done)
 
 - **The programs are not DVLB files:** JackAll.ptcl (EU/RegionBoot.szs, SPBD v3) stores 23
   vertex programs as baked command streams (code 0x2CB/0x2CC, opdescs 0x2D5/0x2D6, entry 0x2BA,
@@ -169,8 +169,8 @@ reaches it through `sdk/gr.c`.
 | RPROG_GR_DEFAULT | generic placeholder (`VS_MVP`) | binds yes (00562B24/00562F64); uniforms and draws no |
 | RPROG_PRIMITIVE | final (prim.c) | yes (sdk/prim.c): 004979CC, 004968B4, 00496A28, 00496ABC, 00496F50. Test: render/test/prim_test.c |
 | RPROG_FONT_RECT | final (font.c) | yes: loader 004205A4, uniforms 0041F3C0, draws 0041F54C/0041F43C, text 0041E948/0041F970, lyt materials 00401160.. (sdk/lyt.c) |
-| RPROG_H3D_DEFAULT | final, 15 DVLB variants x 4 programs as #defines (render/h3d.c `RENDER_VS_H3D`) | yes (sdk/h3d.c): model command blobs decoded once at ResFile setup (003FCCF8) and run on ROP_CALL; camera 00130C1C/00131244, element 00170558, meshes 005683D0/00568224/00568798, material uniforms 00565204, NormMtx 00170378; DVLE binds aliased. Fragment lighting: render/fraglight.c (hand-written GLSL, LUTs decoded at load) + sdk/light.c producers. Not yet: fog, 00387E58/00518694/00171510/002C3870. Test: render/test/h3d_test.c |
-| RPROG_EFT | final for 20 of 23 programs (effects.c; stripe family missing) | no: 003F0080 bind (program stream copy), per-particle writers 003EF31C / 003EF924 / 003F06D8.. and draw-kick table not replaced yet. Test: render/test/eft_test.c |
+| RPROG_H3D_DEFAULT | final, 15 DVLB variants x 4 programs as #defines (render/h3d.c `RENDER_VS_H3D`); specialized fragment programs & binary program cache (`render/spec_key.c`, `render/prog_cache.c`) | yes (`sdk/h3d.c`, `sdk/h3d_fog.c`, `render/fogcmd.c`, `game/func_00171510.c`, `compilefix/func_00518694.c`): model command blobs decoded once at ResFile setup (`003FCCF8`) and run on `ROP_CALL`; camera `00130C1C`/`00131244`, element `00170558`, meshes `005683D0`/`00568224`/`00568798`, material uniforms `00565204`, NormMtx `00170378`, `00387E58`/`002C3870`/`00171510`/`00518694`, per-element PICA fog via `001708A0` wrapper (`PR #73`, follow-ups in `#74`); DVLE binds aliased. Fragment lighting: `render/fraglight.c` (hand-written GLSL, LUTs decoded at load) + `sdk/light.c` producers. Tests: `render/test/h3d_test.c`, `render/test/fogcmd_test.c` |
+| RPROG_EFT | final for 20 of 23 programs (`render/effects.c`; stripe family, 3 programs entry `0x79`, still unwritten) | yes (`sdk/eft.c`): per-PTCL program registration (`register_programs`), `003F8250` draw-range translation into `ROP_EFT` / `ROP_DRAW` (BOOT_LOG 120, 121, 130, 202). Test: `render/test/eft_test.c` |
 
 ## Fragment lighting (render/fraglight.c, sdk/light.c)
 
