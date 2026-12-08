@@ -748,13 +748,29 @@ def call_roots(obj, funcs):
 def pick_primary(addr, defs, kinds, obj=None):
     funcs = [d for d in defs if kinds.get(d, "").upper() in ("T", "W")]
     hexa = addr.upper()
-    exact = [d for d in funcs if d == "func_" + hexa]
+    want = "func_" + hexa
+    exact = [d for d in funcs if d == want]
     if exact:
         return exact[0]
     named = [d for d in funcs if hexa in d.upper()]
     if len(named) == 1:
         return named[0]
     if len(named) > 1:
+        # several symbols carry the address: prefer the free function whose plain name is the
+        # address's (f_00513400(Owner_00513400*) over the shorter Owner_00513400::count(), the
+        # missing Boulder Maiamai). This comes before call_roots: at -O1 clang inlines the method
+        # into the function, so neither calls the other and the call graph cannot separate them.
+        direct = [d for d in named if canon_ref(d) == want]
+        if len(direct) == 1:
+            return direct[0]
+        if direct:
+            named = direct
+        if obj:
+            roots = call_roots(obj, named)
+            if len(roots) == 1:
+                return roots[0]
+            if roots:
+                named = roots
         return min(named, key=len)
     if len(funcs) == 1:
         return funcs[0]
@@ -972,6 +988,42 @@ def load_decomp_tool(decomp, name):
     return mod
 
 
+PICK_PRIMARY_STAMP = ".pick_primary_v2"
+
+
+def _invalidate_stale_pick_primary(jobs):
+    """One-time: drop cached C++ objects whose func_<ADDR> may have been bound by the old
+    pick_primary (shortest name won, so a class method named after the address could beat the
+    function). Only sources declaring a struct/class named after one of their addresses can be
+    affected; the stamp (written after a clean build) keeps this to the first build after the fix."""
+    stamp = os.path.join(OUT, PICK_PRIMARY_STAMP)
+    if os.path.exists(stamp):
+        return 0
+    n = 0
+    for path, addrs, _ in jobs:
+        if not path.endswith((".cpp", ".cc")):
+            continue
+        fin = os.path.join(OUT, "obj", path + ".final.o")
+        src = os.path.join(OUT, path)
+        if not (os.path.exists(fin) and os.path.exists(src)):
+            continue
+        with open(src, encoding="utf-8", errors="replace") as fh:
+            txt = fh.read()
+        if any(re.search(r"\b(?:struct|class)\s+\w*" + re.escape(a), txt, re.I) for a in addrs):
+            os.remove(fin)
+            if os.path.exists(fin + ".layout64"):
+                os.remove(fin + ".layout64")
+            n += 1
+    print("pick_primary v2: invalidated %d cached objects" % n)
+    return n
+
+
+def _stamp_pick_primary():
+    os.makedirs(OUT, exist_ok=True)
+    with open(os.path.join(OUT, PICK_PRIMARY_STAMP), "w", encoding="utf-8") as fh:
+        fh.write("v2\n")
+
+
 def snapshot_main(a):
     """Compile the source snapshot (decomp/src, decomp/jobs.json) exactly as the converted build did:
     same flags (round-3 V4 stage 2), no conversion step, the snapshot's texts are final."""
@@ -1023,6 +1075,7 @@ def snapshot_main(a):
         if done[0] % 2000 == 0:
             print("  %d / %d" % (done[0], len(jobs)), flush=True)
         return r
+    _invalidate_stale_pick_primary(jobs)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         res = list(ex.map(one, jobs))
     ok = [r for r in res if r["ok"]]
@@ -1035,6 +1088,8 @@ def snapshot_main(a):
            "sources": len(jobs), "compiled": len(ok), "failed": bad, "unresolved": dict(und.most_common())}
     json.dump(rep, open(os.path.join(OUT, "report.json"), "w"), indent=1)
     print("compiled %d / %d sources%s" % (len(ok), len(jobs), "" if not bad else ", FAILED: %d (first: %s)" % (len(bad), bad[0])))
+    if not bad:
+        _stamp_pick_primary()
     return 0 if not bad else 1
 
 
@@ -1238,6 +1293,7 @@ def main():
             source_of[addr] = "ghidra"
     only = set(x.upper() for x in a.only.split(",") if x)
     jobs = [(p, sorted(ad), None) for p, ad in sorted(by_path.items()) if not only or only & set(ad)]
+    _invalidate_stale_pick_primary(jobs)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         res = list(ex.map(build_one, jobs))
 
@@ -1330,6 +1386,8 @@ def main():
            "functions_exported": len(have_fn), "functions_total": len(source_of),
            "no_primary": no_primary, "unresolved": dict(und.most_common())}
     json.dump(rep, open(os.path.join(OUT, "report.json"), "w"), indent=1)
+    if not failed and not a.only and os.environ.get("ALBW_OWN_ONLY") != "1" and not abi_flagged:
+        _stamp_pick_primary()
     print("sources %d | compiled %d | failed %d" % (len(res), len(ok), len(failed)))
     print("functions exported under func_<ADDR>: %d of %d with source (no clear primary symbol: %d)"
           % (len(have_fn), len(source_of), len(no_primary)))

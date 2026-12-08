@@ -186,11 +186,53 @@ if checked == 0:
     sys.exit(f"LF tripwire: 0 {source} text files checked (wrong directory or empty checkout?)")
 print(f"LF tripwire ok ({checked} {source} text files, 0 with CR)")
 PY
-    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py <<'PY' || return 1
+    python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py \
+        tools/build_decomp.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
     py_compile.compile(src, cfile=os.path.join(tmp, f"chk_{i}.pyc"), doraise=True)
+PY
+    # pick_primary: which symbol of an object becomes func_<ADDR>. The free function named after
+    # the address must beat a shorter class method on an address-named struct (the missing
+    # Boulder Maiamai: Owner_00513400::count() bound func_00513400 instead of f_00513400).
+    python3 - <<'PY' || return 1
+import sys
+sys.path.insert(0, "tools")
+sys.dont_write_bytecode = True
+from build_decomp import pick_primary
+import build_decomp
+
+def pp(addr, defs, kind="T"):
+    return pick_primary(addr, defs, {d: kind for d in defs})
+
+cases = [
+    (pp("00513400", ["_ZNK14Owner_005134005countEv", "_Z10f_00513400P14Owner_00513400"]),
+     "_Z10f_00513400P14Owner_00513400"),
+    (pp("00513400", ["_ZNK14Owner_005134005countEv", "_Z10f_00513400f"]), "_Z10f_00513400f"),
+    (pp("00288224", ["_Z13func_00288224Pcjt", "_Z13impl_00288224Pc15impl_00288224B1t"]), "_Z13func_00288224Pcjt"),
+    (pp("00288224", ["_Z13impl_00288224v", "_Z13func_00288224Pcjt"]), "_Z13func_00288224Pcjt"),
+    (pp("00270B6C", ["_ZN18Container_00270B6C6createEv"]), "_ZN18Container_00270B6C6createEv"),
+    (pp("00513400", ["_ZNK14Owner_005134005countEv", "_Z10f_00513400f", "func_00513400"]), "func_00513400"),
+]
+bad = [(got, want) for got, want in cases if got != want]
+ctor = pp("00377354", ["_ZN13func_00377354C1Ej", "_ZN13func_00377354C2Ej"], "W")
+if ctor not in ("_ZN13func_00377354C1Ej", "_ZN13func_00377354C2Ej"):
+    bad.append((ctor, "a func_00377354 constructor"))
+orig_call_roots = build_decomp.call_roots
+try:
+    build_decomp.call_roots = lambda obj, syms: ["_Z10f_00513400P14Owner_00513400"]
+    over = pick_primary("00513400",
+                        ["_Z10f_00513400i", "_Z10f_00513400P14Owner_00513400"],
+                        {"_Z10f_00513400i": "T", "_Z10f_00513400P14Owner_00513400": "T"},
+                        obj="dummy.o")
+    if over != "_Z10f_00513400P14Owner_00513400":
+        bad.append((over, "_Z10f_00513400P14Owner_00513400"))
+finally:
+    build_decomp.call_roots = orig_call_roots
+if bad:
+    sys.exit("pick_primary: %r" % bad)
+print("pick_primary ok (%d cases)" % (len(cases) + 2))
 PY
     python3 - "$TMP" <<'PY' || return 1
 import os, re, subprocess, sys, xml.etree.ElementTree as ET
