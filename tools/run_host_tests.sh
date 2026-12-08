@@ -470,22 +470,40 @@ suite_platform_standalone() {
 # --- 4a. Linux launch regressions: GitHub #82 (exported GL pointers interposing libGL for Steam's
 # overlay) and #81 (plat_init's video driver retry against SDL's own environment copy) ---
 # A real libSDL3 of width $1: ALBW_HOST_TESTS_SDL3_PREFIX_32 / _64 (a prefix with include/ and lib/),
-# else build/deps/sdl3-i686 (32) / build/deps/sdl3-x86_64 (64), else pkg-config of that width.
+# else build/deps/sdl3-i686 (32) / build/deps/sdl3-x86_64 (64), else pkg-config of that width. A candidate
+# whose libSDL3.so is not an ELF of width $1 is passed over (a 64-bit SDL3 in the caller's PKG_CONFIG_PATH
+# would otherwise end the 32-bit test with "skipping incompatible ... cannot find -lSDL3").
 resolve_sdl3_runtime() {
-    local m=$1 var="ALBW_HOST_TESTS_SDL3_PREFIX_$1" pre pc
+    local m=$1 var="ALBW_HOST_TESTS_SDL3_PREFIX_$1" pre pc pcpath
     SDL_RT_CFLAGS=() SDL_RT_LIBDIR=""
     pre=${!var:-}
     [[ -z $pre ]] && { [[ $m == 32 ]] && pre=build/deps/sdl3-i686 || pre=build/deps/sdl3-x86_64; }
-    if [[ -f $pre/include/SDL3/SDL.h && -e $pre/lib/libSDL3.so ]]; then
+    if [[ -f $pre/include/SDL3/SDL.h && -e $pre/lib/libSDL3.so ]] && elf_class_is "$pre/lib/libSDL3.so" "$m"; then
         SDL_RT_CFLAGS=(-I"$pre/include") SDL_RT_LIBDIR=$(cd "$pre/lib" && pwd)
         return 0
     fi
     command -v pkg-config >/dev/null 2>&1 || return 1
     if [[ $m == 32 ]]; then pc=/usr/lib32/pkgconfig:/usr/lib/i386-linux-gnu/pkgconfig
     else pc=$(pkg-config --variable pc_path pkg-config 2>/dev/null); fi
-    PKG_CONFIG_LIBDIR=$pc pkg-config --exists sdl3 2>/dev/null || return 1
-    SDL_RT_CFLAGS=($(PKG_CONFIG_LIBDIR=$pc pkg-config --cflags sdl3))
-    SDL_RT_LIBDIR=$(PKG_CONFIG_LIBDIR=$pc pkg-config --variable=libdir sdl3)
+    # the caller's PKG_CONFIG_PATH first (it comes before PKG_CONFIG_LIBDIR), then the width's own directories
+    for pcpath in "${PKG_CONFIG_PATH-}" ""; do
+        PKG_CONFIG_PATH=$pcpath PKG_CONFIG_LIBDIR=$pc pkg-config --exists sdl3 2>/dev/null || continue
+        SDL_RT_LIBDIR=$(PKG_CONFIG_PATH=$pcpath PKG_CONFIG_LIBDIR=$pc pkg-config --variable=libdir sdl3)
+        if elf_class_is "$SDL_RT_LIBDIR/libSDL3.so" "$m"; then
+            SDL_RT_CFLAGS=($(PKG_CONFIG_PATH=$pcpath PKG_CONFIG_LIBDIR=$pc pkg-config --cflags sdl3))
+            return 0
+        fi
+        SDL_RT_LIBDIR=""
+        [[ -n $pcpath ]] || break
+    done
+    return 1
+}
+
+# is $1 an ELF file of width $2 (32 / 64)? e_ident[EI_CLASS]: 1 = ELFCLASS32, 2 = ELFCLASS64
+elf_class_is() {
+    local c
+    c=$(od -An -tu1 -j4 -N1 "$1" 2>/dev/null | tr -d ' ')
+    [[ -n $c && $c == $(($2 / 32)) ]]
 }
 
 suite_linux_launch() {
@@ -537,13 +555,22 @@ suite_linux_launch() {
         n=$(gl_exports "$TMP/gl_export_v040_$m")
         [[ $n -gt 0 ]] || { echo "control gl_export_v040_$m exports no gl* symbol: the check cannot fail" >&2; return 1; }
         echo "  $m-bit: .dynsym gl* exports: fixed 0, v0.4.0-style control $n"
+        # the fixed build: clean only when glGetString resolved (to libGL) and the call returned; with no
+        # libGL.so.1 of this width the probe says "unresolved" and this part is skipped (the .dynsym count stands)
+        local probe_fixed
         out=$(LD_PRELOAD="$TMP/gl_probe$m.so" ALBW_PROBE_LOADGL=1 ALBW_PROBE_CALL=1 "$TMP/gl_export$m" 2>&1); rc=$?
-        grep -q 'verdict: clean' <<<"$out" && grep -q 'main reached' <<<"$out" && [[ $rc == 0 ]] \
-            || { echo "preloaded probe, fixed build (exit $rc):" >&2; echo "$out" >&2; return 1; }
+        if grep -q 'verdict: clean' <<<"$out" && grep -q 'calling it: returned normally' <<<"$out" \
+            && grep -q 'main reached' <<<"$out" && [[ $rc == 0 ]]; then
+            probe_fixed="fixed build clean (glGetString -> libGL, call returned)"
+        elif grep -q 'verdict: unresolved' <<<"$out" && grep -q 'main reached' <<<"$out" && [[ $rc == 0 ]]; then
+            probe_fixed="fixed build [skip: no $m-bit libGL.so.1 with glGetString]"
+        else
+            echo "preloaded probe, fixed build (exit $rc):" >&2; echo "$out" >&2; return 1
+        fi
         out=$(LD_PRELOAD="$TMP/gl_probe$m.so" ALBW_PROBE_CALL=1 ALBW_PROBE_EXIT=1 "$TMP/gl_export_v040_$m" 2>&1); rc=$?
         grep -q 'verdict: INTERPOSED' <<<"$out" && grep -q 'calling it: SIGSEGV' <<<"$out" && [[ $rc == 1 ]] \
             || { echo "preloaded probe, v0.4.0-style control not caught (exit $rc):" >&2; echo "$out" >&2; return 1; }
-        echo "  $m-bit: LD_PRELOAD probe: fixed build clean, control interposed + SIGSEGV (GitHub #82)"
+        echo "  $m-bit: LD_PRELOAD probe: $probe_fixed, control interposed + SIGSEGV (GitHub #82)"
         if resolve_sdl3_runtime "$m"; then
             clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_RT_CFLAGS[@]}" native/platform/test/video_driver_test.c \
                 -L"$SDL_RT_LIBDIR" -Wl,-rpath,"$SDL_RT_LIBDIR" -lSDL3 -o "$TMP/video_driver_test$m" || return 1

@@ -10,7 +10,8 @@
  * lies inside the main program. Environment:
  *   ALBW_PROBE_LOADGL=1  dlopen libGL.so.1 globally first (a real overlay links GL)
  *   ALBW_PROBE_CALL=1    call the resolved glGetString(GL_VENDOR) in a child process and report how it ends
- *   ALBW_PROBE_EXIT=1    exit from the constructor: 0 = clean, 1 = interposed, 2 = probe error
+ *   ALBW_PROBE_EXIT=1    exit from the constructor: 0 = clean, 1 = interposed, 2 = probe error,
+ *                        3 = unresolved (no object defines glGetString, e.g. no libGL of this width)
  *                        (the program itself never runs: no game file, display or GPU needed) */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -95,6 +96,8 @@ __attribute__((constructor)) static void probe(void) {
     const void *weak = (const void *)glGetString;
     const void *dflt = dlsym(RTLD_DEFAULT, "glGetString");
     int bad = is_main_program(weak) || is_main_program(dflt);
+    /* nothing to judge when no object defines glGetString (no libGL of this width): not "clean" */
+    int unresolved = !weak && !dflt;
     fprintf(stderr, "probe: glGetString weak reference -> %p [%s]\n", weak, owner(weak));
     fprintf(stderr, "probe: glGetString dlsym(RTLD_DEFAULT) -> %p [%s]\n", dflt, owner(dflt));
     if ((e = getenv("ALBW_PROBE_CALL")) && *e == '1' && dflt) {
@@ -104,9 +107,11 @@ __attribute__((constructor)) static void probe(void) {
         if (!bad && r != 0) bad = 2;
     }
     fprintf(stderr, "probe: verdict: %s\n", bad == 1 ? "INTERPOSED (the executable exports glGetString)" :
-                                            bad ? "probe error" : "clean (no GL symbol from the executable)");
+                                            bad ? "probe error" :
+                                            unresolved ? "unresolved (no object defines glGetString: nothing to check)" :
+                                            "clean (no GL symbol from the executable)");
     if ((e = getenv("ALBW_PROBE_EXIT")) && *e == '1') {
         fflush(NULL);
-        _exit(bad);
+        _exit(bad ? bad : unresolved ? 3 : 0);
     }
 }
