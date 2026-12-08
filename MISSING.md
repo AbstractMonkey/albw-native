@@ -42,7 +42,7 @@ how, and the BOOT_LOG / PR / issue ref). Current release & issue summary:
 - [x] Function names & globals catalog: `native/names.txt` expanded to 737 `func_` entries + `native/GLOBALS.md` (PR #42, PR #66)
 - [x] Unified host test runner (`tools/run_host_tests.sh`, 13 suites + 2 optional differential tests) & `.gitattributes` LF tripwire
 - [x] Windows cross-build & loader playable on real Windows 10/11 hardware (v0.2.15–v0.4.1; one endgame cutscene crash #69 remaining)
-- [x] 32-bit ARM Linux (`armhf`, AYN Thor) and Android (`armeabi-v7a`) source builds (PR #16, #18, v0.2.20–v0.2.28)
+- [x] 32-bit ARM Linux (`armhf`, AYN Thor) and Android (`armeabi-v7a`) source builds (the #16 ARM-build commit, #18, v0.2.20–v0.2.28)
 - [x] 64-bit build: `tools/link64.sh` has `wraps.txt` / `names.txt` / zlib / fixed game data and compiles all native override folders (BOOT_LOG 134+)
 - [ ] Save states: unsized `--defsym` aliases from `native/names.txt` can block cross-build loads on padding shifts (issue #79)
 - [ ] 64-bit boot / native x86-64 parity: finish 64-bit reconversion (`ALBW_V4_STAGE=1 tools/build_decomp64_v4.sh`) and advance past `BOOT_LOG64` stops
@@ -56,7 +56,7 @@ how, and the BOOT_LOG / PR / issue ref). Current release & issue summary:
 - [x] Wall merging (`FlatLink` painting drawn, corner/seam walking, merged camera fixes; BOOT_LOG 160aw–160bg, v0.2.0–v0.2.30)
 - [x] Dungeons & bosses through the endgame: Eastern Palace (Yuga), Tower of Hera, Swamp Palace (Arrghus), Thieves' Hideout, Dark Palace, Desert Palace, Ice Ruins, Turtle Rock (Ice Rod lava platforms, v0.3.0), Lorule Castle (5F fog, v0.4.0), Mother Maiamai upgrades (v0.2.32), boulder Maiamais (v0.4.0)
 - [x] Sound effects & music in gameplay (`native/sdk/snd.c` + `native/audio/`, master volume & live device switcher in v0.4.0)
-- [ ] Crashes in the two final post-boss cutscenes (issue #69; credits and post-credits play)
+- [ ] Crashes in the two final post-boss cutscenes (issue #69; the credits and post-credits scene still play)
 - [ ] Controller navigation gaps on bottom-screen maps: scrolling beyond adjacent dungeon floors (#67) and switching Hyrule/Lorule maps in single-screen mode (#72)
 - [ ] Water entry / exit splash sound effects cut off short (issue #63)
 - [ ] Paused: Tower of Hera 6F floating-block `+x` face merged camera yaw (see `STATUS.md`)

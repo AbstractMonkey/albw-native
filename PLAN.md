@@ -3,9 +3,10 @@
 > **Current status (v0.4.1, 2026-12-08):** This document preserves the original November 2026
 > bring-up plan, agent hand-off queue, and overnight handover logs. Most items in the tables below
 > are now **done and shipped** through **v0.4.1**:
-> - The 32-bit native port (`tools/link.sh`) is playable start-to-finish on **Linux** (Wayland +
+> - The 32-bit native port (`tools/link.sh`) is playable through the final boss on **Linux** (Wayland +
 >   X11 auto-fallback, Steam Deck Game Mode & Desktop Mode) and **Windows** (`ALBW.exe` loader,
->   essentially fully playable with one remaining post-boss cutscene crash, issue #69).
+>   essentially fully playable with one remaining post-boss cutscene crash issue, #69; the credits
+>   and post-credits scene still play).
 > - All native override folders (`native/game`, `native/robust`, `native/gameplay`,
 >   `native/compilefix`, `native/framework`, `native/core`, `native/route`, `native/hot`) are linked
 >   by both `tools/link.sh` and `tools/link64.sh`.

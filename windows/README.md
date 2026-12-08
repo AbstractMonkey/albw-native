@@ -5,9 +5,9 @@ and `build/ALBW-windows.zip`: a self-contained folder that runs on 64-bit and 32
 by double-clicking `ALBW.exe`.
 
 **Status (v0.4.1):** Essentially fully playable on real Windows 10 / 11 hardware (NVIDIA and AMD
-GPUs verified), with one known crash remaining in the final post-boss cutscenes (issue #69; credits
-and post-credits play). Release zips still carry the `ALBW-windows-v<version>-experimental.zip`
-filename.
+GPUs verified), with one known crash issue remaining in the final post-boss cutscenes (issue #69;
+the credits and post-credits scene still play). Release zips still carry the
+`ALBW-windows-v<version>-experimental.zip` filename.
 
 ## How it works
 
@@ -112,8 +112,8 @@ Command-line flags handled by `ALBW.exe` (and matching environment variables):
   (the native layer is compiled differently). In-game saves (the game's own save files) are
   shared: copy `save` between the two.
 - 32-bit program: up to 4 GB of address space on 64-bit Windows (`--large-address-aware`).
-- Known remaining gameplay crash: final post-boss cutscenes (issue #69; credits and post-credits
-  play).
+- Known remaining gameplay crash: final post-boss cutscenes (issue #69; the credits and post-credits
+  scene still play).
 
 ## Testing on Linux
 

@@ -150,6 +150,9 @@ fields: Voice is a native object, and AllocVoice returns a pointer into a static
 
 ## Integration
 
+*(Done in both `tools/link.sh` and `tools/link64.sh`: `native/audio/{mixer,fx,output}.c` and
+`-DALBW_REAL_SND` are wired in by default; kept below as historical bring-up notes.)*
+
 - **Link.** `tools/link.sh` must compile `native/audio/mixer.c native/audio/fx.c
   native/audio/output.c` next to `native/sdk/*.c`. Otherwise the `aud_*` symbols become tripwire
   stubs. `bcstm.c` and `audio_test.c` are tools only.

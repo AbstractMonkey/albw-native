@@ -8,9 +8,9 @@ No emulator.
 
 <p align="center"><img src="docs/screenshots/title.png" alt="Title screen running in the port (top and bottom screen)" width="400"></p>
 
-**Work in progress.** Playable from start to finish on Linux and Windows, with a few remaining bugs
-(including a known crash in the final post-boss cutscenes). See [Status](#status) and
-[STATUS.md](STATUS.md).
+**Work in progress.** Playable through the final boss on Linux and Windows, with a few remaining
+bugs (including two known crashes in the final post-boss cutscenes; the credits and post-credits
+scene still play). See [Status](#status) and [STATUS.md](STATUS.md).
 
 ## You need your own game
 
@@ -68,10 +68,11 @@ with `./build.sh`.
 3. Double-click `ALBW.exe` (or start with `ALBW.exe --rom path\to\game.3ds`).
 
 The Windows build is essentially fully playable on Windows 10 / 11 hardware, with one known crash
-remaining in the final post-boss cutscenes (issue #69; it still ships under the `-experimental.zip`
-package name). It includes dual-motor controller rumble, HD texture-pack support, RecompLauncher
-metadata (`recomplauncher.json`), an opt-in one-click updater in `Esc > Support`, and a bundled Mesa
-software OpenGL fallback for systems without an OpenGL 3.3 driver.
+issue remaining in the final post-boss cutscenes (issue #69; the credits and post-credits scene
+still play; it still ships under the `-experimental.zip` package name). It includes dual-motor
+controller rumble, HD texture-pack support, RecompLauncher metadata (`recomplauncher.json`), an
+opt-in one-click updater in `Esc > Support`, and a bundled Mesa software OpenGL fallback for systems
+without an OpenGL 3.3 driver.
 
 To cross-build it from Linux after `./build.sh`: `bash windows/build_windows.sh` produces
 `build/ALBW-windows.zip`. How the loader works: [windows/README.md](windows/README.md).
@@ -112,9 +113,9 @@ current APK from source, run `packaging/android/build_apk.sh` after
 On first start, choose your decrypted `.3ds`; it is copied into the app once (about a minute). It is
 a 32-bit app: the phone must still run 32-bit apps (Pixel 6 and older, many other phones;
 GrapheneOS shows a warning, tap OK). On-screen buttons sit below the screens (configurable under
-`Esc > Screens > Touch controls`: On / Auto / Off, plus `Second screen` for dual-display handhelds
-such as the AYN Thor); MENU opens the same menu as Esc on PC. In-game saves carry over between
-versions; save states do not.
+`Esc > Screens > On-screen controls`: On / Auto / Off, plus `Second display` for dual-display
+handhelds such as the AYN Thor); MENU opens the same menu as Esc on PC. In-game saves carry over
+between versions; save states do not.
 
 ## Controls & pause menu
 
@@ -133,7 +134,8 @@ are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-H
 
 | Key | Action |
 |---|---|
-| Esc (controller: L3+R3 or Guide) | pause menu (`File`, `Display`, `Screens`, `Controls`, `Support`, `Advanced`), with live preview, save-state thumbnails, search (`/` or `Ctrl+F`), and quick reset (`R` / `Backspace` / Pad-`X`) |
+| Esc / F1 (controller: L3+R3 or Guide) | pause menu (`File`, `Display`, `Screens`, `Controls`, `Support`, `Advanced`), with live preview, save-state thumbnails, search (`/` or `Ctrl+F`), and quick reset (`Backspace`, Pad-`X`, or clicking the row's `R` badge) |
+| F2 / F3 | cycle screen layout preset / open interactive layout editor (joined window) |
 | F4 | swap top and bottom screens (joined window) |
 | F5 | one window or two windows |
 | F6 / F7 / F8 (`Shift+F8`) | save state / load state / next (previous) slot (10 slots, with dual-screen previews in `Esc > File`) |
@@ -147,22 +149,24 @@ are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-H
 
 Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six sections:
 
-- **File**: Resume, Save-state slot / Save / Load (with dual-screen preview thumbnails), Save sets,
-  Language, Reset game, Quit.
+- **File**: Resume, Save-state slot / Save / Load (with dual-screen preview thumbnails), Save
+  folder (save sets), Language, Reset game, Quit.
 - **Display**: Fullscreen, Resolution (1x–8x), Widescreen, Zoom & Live Zoom Preview (`P`),
   Brightness, Contrast, Colour vision (Protanopia / Deuteranopia / Tritanopia), Filter, Integer
   scale, VSync (`Auto | On | Off`, single-clock 60 Hz pacing for high-refresh/VRR displays), Menu UI
-  Scale, Menu style.
-- **Screens**: Windows (one / two), Single-screen mode, Items shown, Layout preset, Swap screens,
-  Edit layout (plus Touch controls and Second screen on Android).
-- **Controls**: Master volume, Audio playback device switcher (live), Input device (Keyboard /
-  Gamepad), Reload `input.cfg`, Rumble strength / sustain / low-HP heartbeat, Controller light, Walk
-  speed, Reset bindings, and per-action rebinding with crimson conflict highlights and hold-to-toggle.
-- **Support**: Update status / check (and opt-in one-click install on Windows), Copy log, Open log
-  folder, Create bug report (local redacted bundle), Version / build info.
-- **Advanced**: Background pause / mute / controller input, Startup shader loading (`Start | Play`),
-  Show FPS (`Off | Overlay | Title`), Game speed, Logging, Particles, Fog, and Warp / Spawn enemy
-  debug tools.
+  Scale, Pause menu layout.
+- **Screens**: Windows (one / two), Single-screen mode, Corner X/Y/B HUD items (when single-screen
+  mode is on), Layout preset, Swap screens, Edit layout (plus On-screen controls and Second display
+  on Android).
+- **Controls**: Master volume, Audio playback device switcher (live), Target device (Keyboard /
+  Controller), Reload `input.cfg`, Rumble strength / sustain / low-HP heartbeat, Controller light,
+  Walk speed, Reset bindings, and per-action rebinding with crimson conflict highlights and
+  hold-to-toggle.
+- **Support**: Update status / check (and opt-in one-click install on Windows), Copy diagnostic log,
+  Open log folder, Create bug report (local redacted bundle), Version / build info.
+- **Advanced**: Background pause / mute / controller input, Prewarm shaders (`At startup | In game`),
+  Show FPS (`Off | Overlay | Title`), Emulation speed, Logging, Particles, Fog, and Warp / Spawn
+  enemy debug tools.
 
 ### Single-screen mode
 
@@ -177,7 +181,8 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 - At the file select the save list (bottom screen) is shown by itself; the game switches back to
   the top screen when you start playing.
 - Your equipped items (X, Y and B) are shown as small round icons in the bottom-right corner of
-  the top screen, next to the A-button prompt. Turn this off with `Esc > Screens > Items shown`.
+  the top screen, next to the A-button prompt. Turn this off with
+  `Esc > Screens > Corner X/Y/B HUD items`.
 
 Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.config/albw-port/`
 (on Windows: `%USERPROFILE%\.local\share\albw-port\` and `%USERPROFILE%\.config\albw-port\`).
@@ -228,8 +233,8 @@ the ROM's RomFS are replaced; `ALBW_FS_LOG=1` logs each matched override.
 Keep several sets of save files and switch between them in the game. Make a folder `save-sets` next
 to the game's `save` folder (`~/.local/share/albw-port/save-sets`) and put one folder per set in it
 (for example `Hyrule`, `TurtleLCastle`), each holding `Save_0.bin` to `Save_2.bin` and
-`SaveCommon.bin`. In the game press `Esc > File > Save set` to pick one, then **Load this save
-set** (confirm the prompt). The current save files are backed up to `save-backup/<time>/` (only when
+`SaveCommon.bin`. In the game press `Esc > File > Save folder` to pick one, then **Switch save
+folder** and confirm **Apply save set & restart?**. The current save files are backed up to `save-backup/<time>/` (only when
 they differ from the set), the set is copied in and the game restarts, so every attempt starts from
 the same files.
 
@@ -237,9 +242,9 @@ the same files.
 
 `Esc > Advanced` has the port's own test tools (the retail game has no debug menu):
 
-- **Warp**: pick an area and a room, then **Warp there**. Link appears at the room's first entry point.
-- **Enemy**: pick one of the enemies the current room has the data for, then **Spawn it next to Link**.
-- Logging, particles, fog, `Show FPS` (`Off | Overlay | Title`), and game speed.
+- **Warp**: pick an area and a room, then **Warp now**. Link appears at the room's first entry point.
+- **Enemy**: pick one of the enemies the current room has the data for, then **Spawn next to Link**.
+- Logging, particles, fog, `Show FPS` (`Off | Overlay | Title`), and **Emulation speed**.
 
 Warping and spawning can leave the story in an odd state: make a save state (F6) first, and do not
 save the game afterwards on a file you care about.
@@ -248,7 +253,7 @@ save the game afterwards on a file you care about.
 
 Press `Esc` in the game, then **`Support > Create bug report`** to create a local bundle (logs,
 changed settings, GPU info and screenshots of both screens, with your username and home path
-redacted — nothing is uploaded), or **`Support > Copy log to clipboard`** and paste it (`Ctrl+V`)
+redacted — nothing is uploaded), or **`Support > Copy diagnostic log`** and paste it (`Ctrl+V`)
 into a new [issue](https://github.com/spacestate1/albw-native/issues/new). If the game stops with an
 error before a window opens, the AppImage shows the end of the log in a dialog (and copies it where
 `wl-copy` / `xclip` exist); on Windows the log is copied to the clipboard by itself. The log file:
@@ -263,12 +268,12 @@ and dungeons through the final boss on both Linux and Windows; HD texture packs,
 dual-motor controller rumble, single-clock 60 Hz pacing, rebuilt pause menu and QoL features,
 Wayland + X11 automatic fallback, and Steam Deck / Steam Desktop Mode overlay support.
 
-Known problems: crashes in the final post-boss cutscenes (issue #69; credits and post-credits play);
-blank dungeon-map floor number labels (#75); controller map-floor scrolling and Hyrule/Lorule map
-switching in single-screen mode (#67, #72); fairy-revive blackout circle (#68); short splash sound
-effects (#63); miscellaneous minor visual bugs (#70); and PICA fog / save-state alias follow-ups
-(#74, #79). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md). Please report what
-you find.
+Known problems: crashes in the final post-boss cutscenes (issue #69; the credits and post-credits
+scene still play); blank dungeon-map floor number labels (#75); controller map-floor scrolling and
+Hyrule/Lorule map switching in single-screen mode (#67, #72); fairy-revive blackout circle (#68);
+short splash sound effects (#63); miscellaneous minor visual bugs (#70); and PICA fog / save-state
+alias follow-ups (#74, #79). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md).
+Please report what you find.
 
 ## How it works (short)
 

@@ -12,8 +12,8 @@ What each GitHub issue is, what the evidence says, and where it stands as of **v
 | 75 | render/lyt: dungeon map floor selector labels (`5F`, `4F`, `3F`, …) are blank on bottom screen | bug | open: button frames and Link's head icon render, floor number labels missing (verified vs Azahar 2127.1 in Lorule Castle 5F) |
 | 74 | render: PICA fog follow-ups from #73 (`003CBF44` default `gr` block & multi-LUT save-state registry) | bug | open: deferred follow-ups from PR #73 (`BOOT_LOG` 225) |
 | 72 | Unable to switch between Hyrule and Lorule maps | bug / UI | open: in single-screen mode with a controller on the map screen, the Hyrule/Lorule map toggle cannot be selected |
-| 70 | Misc graphical bugs | bug | open: Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear buttons replaced by rupee digits; corner merge split; Lorule fissure colour-invert effect |
-| 69 | Crashes in the final cutscenes | crash | open: two crashes in the cutscenes after beating the final boss (credits and post-credits play); known remaining endgame crash |
+| 70 | Misc graphical bugs | bug | open: Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear buttons replaced by rupee digits; corner merge split; Lorule fissure colour-invert effect; cracks not shown on the map |
+| 69 | Crashes in the final cutscenes | crash | open: two crashes in the cutscenes after beating the final boss (the credits and post-credits scene still play); known remaining endgame crash |
 | 68 | Fairy revive black screen | bug | open: death / fairy-revive blackout circle closes too far and blanks out the entire screen instead of leaving Link visible |
 | 67 | Can't scroll map floors with controller | bug / UI | open: on dungeon maps, controller highlight skips the up/down scroll arrows beyond immediately adjacent floors |
 | 65 | Request: Option to hide hearts and energy meter | request | open: OLED burn-in mitigation request |
@@ -29,7 +29,7 @@ What each GitHub issue is, what the evidence says, and where it stands as of **v
 | 11 | Linux AppImage Will Not Open After Failure to Import `.3ds` | Linux | **fixed in v0.2.16 / v0.2.26**: invalid / wrong-region / encrypted `.3ds` is reported clearly and forgotten (`rom_forget`) so the next launch asks again; awaiting reporter / still open on tracker |
 | 6 | Launcher and portable installation | request | portable mode done (v0.2.7, `albw-data` / `ALBW_DATA_DIR`; Windows fixes in v0.2.17) and RecompLauncher supported (v0.2.26, #20); standalone launcher window not planned |
 | 3 | Support for 120+ FPS (even if through Interpolation) | request | open: not started (60 Hz single-clock pacing with high-refresh/VRR support shipped in v0.3.0) |
-| 2 | Would you make an ARM64 build for Linux plz | request | open: 32-bit ARM (`armhf`) source build and AYN Thor panel merged (#16 / #18); native 64-bit ARM not done |
+| 2 | Would you make an ARM64 build for Linux plz | request | open: 32-bit ARM (`armhf`) source build (first commit of #16) and AYN Thor panel (#18) merged; native 64-bit ARM not done |
 | 1 | [Request] Stereoscopic 3D and compatibility with texture packs | request | open: Citra/Azahar new-hash texture packs done (v0.2.13, async decode in v0.3.0); stereoscopic 3D not started |
 
 ## Closed issues
@@ -55,9 +55,9 @@ What each GitHub issue is, what the evidence says, and where it stands as of **v
 | 29 | Hyrule Castle 4F softlock after Yuga turns Zelda into a painting | closed |
 | 27 | Crash after 12 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); clear popup + exit code 3 since v0.2.26 |
 | 26 | Crash after 2 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); same as #21 |
-| 25 | Option to remove touch controller | **done in v0.2.26** (`Esc > Screens > Touch controls`: On / Auto / Off) |
+| 25 | Option to remove touch controller | **done in v0.2.26** (`Esc > Screens > On-screen controls`: On / Auto / Off) |
 | 24 | App crashed right after importing the game (Android) | **fixed in v0.2.26**: bad file explained in popup and copied `rom.3ds` deleted |
-| 23 | AYN Thor (two-screen layout, auto-hide touch controls) | **done in v0.2.26** (`Second screen` Auto/On/Off & `Touch controls` Auto; PR #18 for Linux ARM) |
+| 23 | AYN Thor (two-screen layout, auto-hide touch controls) | **done in v0.2.26** (`Second display` Auto/On/Off & `On-screen controls` Auto; PR #18 for Linux ARM) |
 | 21 | Crash after 3 s (Windows, RecompLauncher) | user error (USA ROM `CTR-P-BZLE`); clear popup since v0.2.26 |
 | 20 | RecompLauncher support | **done in v0.2.26** (`packaging/recomplauncher.json`, `ALBW.exe --rom`) |
 | 14 | No user-visible way to choose game language | **done in v0.2.15** (`Esc > File > Language`, `layout.cfg`, system locale default) |

@@ -30,6 +30,7 @@ Last updated 2026-12-08 (release **v0.4.1**). Details of every fix:
 | [v0.2.15](https://github.com/spacestate1/albw-native/releases/tag/v0.2.15) | 2026-11-25 | Windows zip (experimental) | **Fixes the Windows freeze after the file select** (issues 7, 10, 12, 13): the loader ignored thread-end destructors, so a finished game thread kept the scheduler's core for ever (verified in the VM with a self-test); the watchdog now lists who holds the core. Swamp Palace fog from room entry; 13 more literal-pool write crashes removed; **game language** (Esc > File > Language, layout.cfg, follows the computer's language; issue 14). See ISSUES_TRIAGE.md |
 | [v0.2.14](https://github.com/spacestate1/albw-native/releases/tag/v0.2.14) | 2026-11-24 | Windows zip (experimental) | Fire / Tornado Rod cones and rings are drawn (they were skipped or came out as huge shards); no more green HUD / pause screen in the Swamp Palace (fog was applied to the layout panes); a crash (write to a read-only table in `func_0046019C`) is fixed. Not fixed: the Swamp Palace fog only appears after the first sword swing |
 | [v0.2.13](https://github.com/spacestate1/albw-native/releases/tag/v0.2.13) | 2026-11-24 | Windows zip (experimental) | **Texture packs** (Citra / Azahar format, issues 1 and 4): the pack is found by the game's own texture hash; `ALBW.exe` finds the `texture-pack` folder next to it. Windows: `ALBW.exe` waits for the game it starts and passes its exit code on. Esc > File > Save set lists the sets on Windows. Single-screen mode: "Press A or Enter to start" on the title (the prompt is on the hidden bottom screen), and the file list shows once it is up |
+| [v0.2.12](https://github.com/spacestate1/albw-native/releases/tag/v0.2.12) | 2026-11-24 | Windows zip (experimental) | **Windows only:** fixes `apphelp.dll` first-start memory clash via suspended-child reservation (`launch_reserved`, issue #10); `--software-gl` uses GPU-backed Mesa when a real adapter exists (softpipe only on no-GPU machines); NVIDIA / AMD hybrid-GPU exports; shorter watchdog logs and writable fallback for `albw.log` |
 | [v0.2.11](https://github.com/spacestate1/albw-native/releases/tag/v0.2.11) | 2026-11-23 | Windows zip (experimental) | **Windows: the freeze after `audio: SDL3 'wasapi'` (issue 7) found and fixed in a Windows 10 VM.** The game unlocked a C++ static-init lock from a thread that did not hold it; on real Windows that corrupts the loader's SRW lock and every thread waits for ever (Wine tolerates it). Mutexes / condition variables rewritten; boot watchdog in `albw.log`; log next to `ALBW.exe`; a `.3ds` in `roms\` is found by itself. No Linux change (use the v0.2.10 AppImage). Not yet confirmed on a real GPU |
 | [v0.2.10](https://github.com/spacestate1/albw-native/releases/tag/v0.2.10) | 2026-11-22 | Linux AppImage, Windows zip (experimental) | **Steam Deck Game Mode now starts (issue 8, reported fixed).** The SDL3 inside the AppImage had been built without its X11 backend (the release container lacked the 32-bit X11 `-dev` packages), so it said `SDL_Init: x11 not available` everywhere except pure Wayland; `tools/make_release_appimage.sh` now installs them and fails if SDL has no X11. Windows zip unchanged |
 | [v0.2.9](https://github.com/spacestate1/albw-native/releases/tag/v0.2.9) | 2026-11-22 | Linux AppImage, Windows zip (experimental) | **Windows: v0.2.7 / v0.2.8 did not start** ("needs 5 functions this loader does not provide", issue 10): the loader now provides `setenv putenv freopen setvbuf strncat`; the memory-clash error names the blocker; portable mode keeps saves in `albw-data` too |
@@ -57,9 +58,9 @@ differing functions and every address in `native/`).
   X11 (issue #81), and keeps GL function pointers hidden from `.dynsym` so Steam's overlay works in
   Steam Deck Game Mode and Desktop Mode (issue #82).
 - **Windows (`ALBW-windows-v<version>-experimental.zip`):** Essentially fully playable on Windows
-  10 / 11 hardware (NVIDIA and AMD GPUs verified), with one known remaining crash in the final
-  post-boss cutscenes (issue #69; credits and post-credits play). Still distributed under the
-  `-experimental.zip` package name. Earlier Windows boot/thread/save-state/pread/memory-reservation
+  10 / 11 hardware (NVIDIA and AMD GPUs verified), with one known crash issue remaining in the final
+  post-boss cutscenes (issue #69; the credits and post-credits scene still play). Still distributed
+  under the `-experimental.zip` package name. Earlier Windows boot/thread/save-state/pread/memory-reservation
   issues are all resolved; includes opt-in one-click updates (`Esc > Support`), dual-motor rumble,
   HD texture packs, RecompLauncher support, and a Mesa software fallback for systems without OpenGL
   3.3. Save states do not transfer between Linux and Windows builds; in-game saves do.
@@ -90,9 +91,10 @@ differing functions and every address in `native/`).
   (100–200 %) with neighbouring overworld terrain ([native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md)),
   Brightness & Contrast sliders, per-element PICA fog (Swamp Palace, Lorule caves, Lorule Castle 5F),
   and RomFS loose-file overrides.
-- **Single-screen mode (`F9`):** Equipped item icons on top screen (`Esc > Screens > Items shown`),
-  file select / cutscene handling, `Tab` / right-stick click flip, D-pad + A bottom-screen cursor
-  (including Irene's bell with HD texture packs), and Start/Select non-overlap.
+- **Single-screen mode (`F9`):** Equipped item icons on top screen
+  (`Esc > Screens > Corner X/Y/B HUD items`), file select / cutscene handling, `Tab` / right-stick
+  click flip, D-pad + A bottom-screen cursor (including Irene's bell with HD texture packs), and
+  Start/Select non-overlap.
 - **Language:** `Esc > File > Language` (or `language` in `layout.cfg`, or `ALBW_LANGUAGE`),
   defaulting to the system locale (EN / FR / DE / IT / ES).
 
@@ -106,11 +108,13 @@ shims (including FLS thread-exit destructors, atomic `pread`, WaitOnAddress mute
 pinned TLS for save states), and runs the game. Details: [windows/README.md](windows/README.md).
 
 - Exports `NvOptimusEnablement` and `AmdPowerXpressRequestHighPerformance` for hybrid-GPU laptops.
-- Linked with `--image-base,0x02000000 --dynamicbase --nxcompat --large-address-aware` and
-  `--stack=0x200000,0x20000` so ASLR stays clear of the `0x00100000..0x007FFFFF` 3DS range.
+- Linked with `--image-base,0x02000000 --dynamicbase --nxcompat --large-address-aware` so ASLR
+  stays clear of the `0x00100000..0x007FFFFF` 3DS code range, and `--stack=0x200000,0x20000` (128 KB
+  initial commit) so large Linux stack frames do not skip Windows stack-guard pages.
 - Bundled Mesa fallback (`mesa/`) selects `GALLIUM_DRIVER=softpipe` when no D3D12 hardware adapter
   is present (no-GPU VMs / Remote Desktop) and keeps Mesa's D3D12 path when a hardware adapter
-  exists (`--software-gl` / `--system-gl` / `--console` / `--rom`).
+  exists.
+- CLI flags handled by `ALBW.exe`: `--software-gl`, `--system-gl`, `--console`, and `--rom <file>`.
 - Built-in opt-in one-click updater with SHA-256 verification and rollback (v0.3.0).
 
 ## Texture packs (issues #1 and #4)
@@ -133,13 +137,13 @@ See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active
 
 | Ref | Issue | Notes |
 |---|---|---|
-| #69 | Crashes in the final post-boss cutscenes (two spots) | Credits and post-credits play; known remaining endgame crash on Windows / Linux |
+| #69 | Crashes in the final post-boss cutscenes (two spots) | The credits and post-credits scene still play; known remaining endgame crash |
 | #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
 | #67 | Can't scroll dungeon map floors with controller | Highlight skips up/down scroll arrows beyond adjacent floors |
 | #72 | Unable to switch between Hyrule and Lorule maps with controller in single-screen mode | Toggle button not reachable by controller cursor |
 | #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
 | #63 | Water entry / exit splash sound effects cut off short | Audio / SFX |
-| #70 | Misc graphical bugs | Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear button rupee-digit glitch; corner merge split; Lorule fissure invert effect |
+| #70 | Misc graphical bugs | Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear button rupee-digit glitch; corner merge split; Lorule fissure invert effect; cracks not shown on the map |
 | #74 | PICA fog follow-ups from PR #73 | `003CBF44` init-time default `gr` block raw fog-off pair & multi-LUT save-state registry |
 | #79 | Unsized `--defsym` aliases from `native/names.txt` can block cross-build save-state loads | Padding shifts change alias size (`sead_Framework_Run` etc.) |
 | – | **Paused:** merged (painting) camera looks from behind on Tower of Hera floating block `+x` face (6F) | Camera yaw ~`0xC0000000` vs expected ~`0x40000000`; suspects `0034D780`, `0066FA50`, `0034F96C` |
@@ -192,7 +196,7 @@ an in-game save fixes it.
 - **`./run.sh` does not relink:** it notes when sources are newer; `./run.sh --link` relinks. Check
   `pgrep -a albw` before relinking `build/albw`.
 - **Speedrun save sets** (`Hyrule`, `IceThiefDesert`, `SkullSwampDark`, `TurtleLCastle`) are in
-  `~/.local/share/albw-port/save-sets/` (copied from `fixtures/il_saves`): `Esc > File > Save set`.
+  `~/.local/share/albw-port/save-sets/` (copied from `fixtures/il_saves`): `Esc > File > Save folder`.
 
 ## Next steps
 

@@ -85,8 +85,9 @@ Differences from the reference:
 - AnalyzeMessageBinary ignores its magic-check result.
 - ALBW adds error codes -2, -4, -5, -10 and -11.
 
-`lms/` holds 22 drop-ins (not linked). They take 32-bit words and return r0 where the matched
-sources are `void`. `lms/test/run_tests.sh` runs 43 checks and passes on -m32 and -m64. They
+`lms/` holds 22 drop-ins (linked by `tools/link64.sh` only as 64-bit overrides; not in the 32-bit
+`tools/link.sh`; exercised by `tools/run_host_tests.sh`). They take 32-bit words and return r0 where
+the matched sources are `void`. `lms/test/run_tests.sh` runs 43 checks and passes on -m32 and -m64. They
 are needed for the 64-bit build, where the matched 0011F054 SetMemFuncs drops the free hook and
 the first LMS free jumps to 0. On i386 the only fragile spot is 0011EB7C (text index by
 SafeString label, `void` in the matched source).
