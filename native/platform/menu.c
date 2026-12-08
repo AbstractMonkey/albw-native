@@ -51,6 +51,7 @@ static char g_search_q[64];
 static UiRect g_search_pill;   /* header pill, set by menu_draw (0 size: not drawn) */
 static int g_menu_walk_pct;    /* slider mirror of input.cfg walk_speed */
 static int menu_find_item(int mi, int *sec, int *row);
+static MENU_NOINLINE void menu_search_open(int on);
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);   /* below (Name Entry) */
 
 static int g_bind_pad;
@@ -1613,6 +1614,7 @@ static MENU_NOINLINE void menu_move(int d) {
 }
 
 static MENU_NOINLINE void menu_switch(int d) {
+    if (g_search_on) menu_search_open(0);   /* a section tab / LB / RB leaves the search for that section */
     menu_disarm_confirm();
     g_menu_wl_valid = 0;
     g_menu_cur = ((g_menu_cur + d) % UI_SEC_COUNT + UI_SEC_COUNT) % UI_SEC_COUNT;
@@ -1763,7 +1765,15 @@ static MENU_NOINLINE void menu_search_jump(int mi) {
 /* a controller has no keyboard: type the query in the Name Entry overlay */
 static MENU_NOINLINE void menu_search_pad(void) {
     char q[64];
-    if (plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) != 1) return;
+    int ok = plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
+    if (g_quit_req) {   /* a window closed during Name Entry (ne_event ate the event): leave the menu too */
+        g_menu_open = 0;
+        return;
+    }
+    if (!ok) {   /* cancelled: ne_run stopped text input; a search in progress keeps typing */
+        if (g_search_on) SDL_StartTextInput(menu_window());
+        return;
+    }
     menu_search_open(q[0] != 0);
     snprintf(g_search_q, sizeof g_search_q, "%s", q);
     if (g_search_on) SDL_StopTextInput(menu_window());   /* typed already: no keyboard pops up */
@@ -1812,7 +1822,7 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
             g_menu_sel = 0;
             return 1;
         }
-        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+        if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && !(e->key.mod & SDL_KMOD_ALT)) {   /* Alt+Enter: fullscreen */
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n) menu_search_jump(items[g_menu_sel]);
             return 1;
         }
@@ -2720,6 +2730,7 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_WINDOW_FOCUS_LOST || e->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
             e->type == SDL_EVENT_WINDOW_MINIMIZED || e->type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
+        plat_qol_event(e);   /* background mute while Name Entry is up, as in menu_event */
         return;
     }
 }

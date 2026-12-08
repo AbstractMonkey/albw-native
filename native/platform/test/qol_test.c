@@ -336,8 +336,64 @@ static void test_files(void) {
     rmdir(dir);
 }
 
+/* review fixes (PR #76): strict replay steps, long button masks, mark line numbers, redaction
+ * case, toggle reset against whatever is held */
+static void test_review_fixes(void) {
+    QolReplay rp;
+    QolFrame f;
+    float mk[3];
+    /* trailing garbage is an error, not a silent "hold A 6" */
+    qol_replay_init(&rp, "hold A garbage\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "touch 10 20 5 extra\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "touch 10 20 bogus\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    /* options without a frame count: the default 6 frames, the stick kept */
+    qol_replay_init(&rp, "press A stick 50 0\n");
+    for (int i = 0; i < 6; i++) {
+        CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_FRAME);
+        CHECK(f.held == K_A && f.cx == 50 && f.cy == 0);
+    }
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_FRAME && f.held == 0);   /* press: release frame */
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_END);
+    /* every named button plus unnamed bits: the recorder's line replays */
+    uint32_t all = 0;
+    for (int b = 0; b < 32; b++)
+        if (b != 20) all |= 1u << b;   /* KEY_TOUCH is the touch flag, not a button */
+    char line[256];
+    QolRecorder r;
+    qol_rec_init(&r);
+    QolFrame big = fr(all, 0, 0, 0, 0, 0);
+    qol_rec_push(&r, &big, line, sizeof line);
+    qol_rec_push(&r, &big, line, sizeof line);
+    CHECK(qol_rec_flush(&r, line, sizeof line) == 1);
+    qol_replay_init(&rp, line);
+    for (int i = 0; i < 2; i++) CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_FRAME && f.held == all);
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_END);
+    /* a mark reports its own line, not the next one */
+    qol_replay_init(&rp, "wait 1\nmark 1 2 3\nwait 1\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_FRAME);
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_MARK);
+    CHECK(rp.step_line == 2);
+    /* Windows paths and names are case-insensitive: so is the redaction */
+    char out[256];
+    const char *sec[] = {"C:\\Users\\Bob", "Bob"};
+    const char *rep[] = {"%USERPROFILE%", "<user>"};
+    qol_redact("c:\\users\\bob\\AppData BOB", out, sizeof out, sec, rep, 2);
+    CHECK(!strcmp(out, "%USERPROFILE%\\AppData <user>"));
+    /* reset against "everything held": a button held through it must come up first */
+    QolToggle t = {0, 0, 0};
+    CHECK(qol_toggle_apply(&t, K_B, K_B) == K_B);
+    qol_toggle_reset(&t, ~0u);
+    CHECK(qol_toggle_apply(&t, K_B, K_B) == 0);
+    CHECK(qol_toggle_apply(&t, 0, K_B) == 0);
+    CHECK(qol_toggle_apply(&t, K_B, K_B) == K_B);
+}
+
 int main(void) {
     test_buttons();
+    test_review_fixes();
     test_record_replay_roundtrip();
     test_replay_route_words();
     test_mark_divergence();

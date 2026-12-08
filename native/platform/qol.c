@@ -159,6 +159,13 @@ static int qol_next_step(QolReplay *r, char *buf, size_t cap, long *line) {
     }
 }
 
+/* an optional frame count at *o ("hold A 12 ..."): taken when present, *o moved past it */
+static void qol_opt_count(const char **o, long *n) {
+    char *end;
+    long v = strtol(*o, &end, 10);
+    if (end != *o) *n = v, *o = end;
+}
+
 int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
     for (;;) {
         if (r->left > 0) {
@@ -171,9 +178,10 @@ int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
             memset(f, 0, sizeof *f);
             return QOL_RP_FRAME;
         }
-        char step[256], op[16], btn[64];
+        char step[256], op[16], btn[96];   /* btn: the recorder's longest mask (every name + hex) */
         long line;
         if (!qol_next_step(r, step, sizeof step, &line)) return QOL_RP_END;
+        r->step_line = line;
         memset(&r->f, 0, sizeof r->f);
         r->left = r->gap = 0;
         int used = 0;
@@ -187,13 +195,12 @@ int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
             else r->left = n;
         } else if (!strcmp(op, "hold") || !strcmp(op, "press")) {
             long n = 6;
-            int k = sscanf(rest, " %63s %ld%n", btn, &n, &used);
-            if (k < 1 || qol_parse_buttons(btn, strlen(btn), &r->f.held)) {
+            if (sscanf(rest, " %95s%n", btn, &used) != 1 || qol_parse_buttons(btn, strlen(btn), &r->f.held)) {
                 bad = 1;
             } else {
-                if (k < 2) { n = 6; used = (int)strlen(rest); }
                 qol_stick_of(r->f.held, &r->f.cx, &r->f.cy);
                 const char *o = rest + used;
+                qol_opt_count(&o, &n);   /* "hold A stick 50 0": the default count, the stick kept */
                 char word[16];
                 int x, y, u;
                 while (!bad && sscanf(o, " %15s %d %d%n", word, &x, &y, &u) == 3) {
@@ -210,8 +217,13 @@ int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
         } else if (!strcmp(op, "touch")) {
             int x, y;
             long n = 6;
-            int k = sscanf(rest, "%d %d %ld", &x, &y, &n);
-            if (k < 2 || n < 0) bad = 1;
+            const char *o = rest;
+            if (sscanf(rest, "%d %d%n", &x, &y, &used) == 2) {
+                o = rest + used;
+                qol_opt_count(&o, &n);
+                while (qol_isspace((unsigned char)*o)) o++;
+            }
+            if (o == rest || *o || n < 0) bad = 1;   /* no x y, or something after the count */
             else {
                 r->f.touch = 1, r->f.tx = (int16_t)x, r->f.ty = (int16_t)y;
                 r->left = n;
@@ -400,7 +412,10 @@ void qol_redact(const char *in, char *out, size_t cap, const char *const *secret
         size_t best_len = 0;
         for (int i = 0; i < n; i++) {
             size_t sl = secret[i] ? strlen(secret[i]) : 0;
-            if (sl > best_len && !strncmp(in, secret[i], sl)) best = i, best_len = sl;
+            if (sl <= best_len) continue;
+            size_t k = 0;
+            while (k < sl && in[k] && qol_tolower((unsigned char)in[k]) == qol_tolower((unsigned char)secret[i][k])) k++;
+            if (k == sl) best = i, best_len = sl;
         }
         if (best >= 0) {
             for (const char *r = repl[best]; *r && o + 1 < cap; r++) out[o++] = *r;

@@ -691,11 +691,12 @@ int layout_save(const LayoutConfig *c, const char *path) {
         fprintf(f, "audio_device %s\n", c->audio_device);
     /* on disk before the rename replaces the old file: a crash or power loss right after it leaves
      * the old layout.cfg or the new one, never an empty one */
-    if (fflush(f) || fsync(fileno(f))) {
-        fclose(f);
+    int bad = ferror(f);   /* a failed fprintf whose bytes left the buffer already */
+    bad |= fflush(f) || fsync(fileno(f));
+    bad |= fclose(f);
+    if (bad || rename(tmp, path)) {
         remove(tmp);
         return -1;
     }
-    if (fclose(f)) return -1;
-    return rename(tmp, path) ? -1 : 0;
+    return 0;
 }

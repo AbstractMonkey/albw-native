@@ -55,7 +55,8 @@ enum { QOL_RP_FRAME = 1, QOL_RP_MARK = 2, QOL_RP_END = 0, QOL_RP_ERROR = -1 };
 typedef struct {
     const char *text;       /* the whole script, NUL-terminated (the caller keeps it alive) */
     size_t pos;             /* next line */
-    long line;              /* line number of the current step (1-based) */
+    long line;              /* line number of the next step to read (1-based) */
+    long step_line;         /* line number of the step just returned (a mark's, for a divergence) */
     QolFrame f;             /* the current step's frame */
     long left;              /* frames of it still to give */
     long gap;               /* then this many empty frames (press / touch release frame) */
@@ -150,7 +151,8 @@ void qol_led_reset(QolLed *l);
 int qol_led_step(QolLed *l, int hp, int max_hp, int low);
 
 /* ------------------------------------------------------------------ bug report / logs */
-/* copies in to out, replacing every occurrence of each non-empty secret[i] with repl[i] */
+/* copies in to out, replacing every occurrence of each non-empty secret[i] with repl[i]; ASCII case
+ * does not matter (Windows paths and user names are case-insensitive) */
 void qol_redact(const char *in, char *out, size_t cap, const char *const *secret, const char *const *repl, int n);
 /* "albw-report-YYYYMMDD-HHMMSS" from broken-down local time fields */
 void qol_report_name(char *out, size_t cap, int year, int mon, int mday, int hour, int min, int sec);

@@ -2412,7 +2412,11 @@ int main(int argc, char **argv) {
         MoveFileExA(beside, old, MOVEFILE_REPLACE_EXISTING);
         FILE *probe = fopen(beside, "w");   /* a failed freopen would leave stderr closed */
         if (probe) { fclose(probe); freopen(beside, "w", stderr); snprintf(log, sizeof log, "%s", beside); }
-        else freopen(log, "w", stderr);
+        else {   /* the user folder's log keeps its previous run as well */
+            snprintf(old, sizeof old, "%s.1", log);
+            MoveFileExA(log, old, MOVEFILE_REPLACE_EXISTING);
+            freopen(log, "w", stderr);
+        }
         snprintf(g_log_path, sizeof g_log_path, "%s", log);
         static char env_log[MAX_PATH * 2 + 20];
         snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);

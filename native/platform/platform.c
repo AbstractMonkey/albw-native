@@ -373,6 +373,7 @@ static void plat_qol_shutdown(void);
 static void plat_qol_bg_sync(void);
 static void plat_qol_report(void);
 static void plat_qol_prewarm_done(void);
+static void plat_qol_ss_loaded(void);
 /* native/audio/output.c (audio.h); qol_plat.c has silent weak defaults for builds without it */
 void aud_out_set_volume(float gain);
 void aud_out_set_mute(int on);
@@ -414,6 +415,7 @@ void plat_ss_loaded(void) {
     g_rumble_last_ns = 0;
     rumble_hard_stop(true);
     rumble_hooks_reset();
+    plat_qol_ss_loaded();   /* controller light: the loaded health is no damage flash */
     plat_ss_reset_ui();
     pace_restart();   /* the loaded state's frame measures no frame time and no work */
 }

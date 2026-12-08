@@ -92,6 +92,9 @@ static __attribute__((noinline)) void qol_led_frame(void) {
         g_qol.led_live = 1;
 }
 
+/* a save state loaded: its health is no damage (rumble_hooks_reset does the same for rumble) */
+static __attribute__((noinline)) void plat_qol_ss_loaded(void) { qol_led_reset(&g_qol.led); }
+
 /* ------------------------------------------------------------------ background */
 static __attribute__((noinline)) void plat_qol_bg_sync(void) {
     int focused = qol_app_focused();
@@ -136,8 +139,12 @@ static __attribute__((noinline)) void plat_qol_event(const SDL_Event *e) {
 }
 
 /* events kept through a background pause and put back afterwards: window / display / device changes
- * and releases (so nothing stays held); presses made elsewhere are dropped */
+ * and releases (so nothing stays held); presses made elsewhere are dropped, and so are the pointer
+ * crossing / expose window events (a mouse moved over the windows would fill the buffer and push
+ * out a controller hotplug or a key release) */
 static int qol_keep_event(Uint32 t) {
+    if (t == SDL_EVENT_WINDOW_MOUSE_ENTER || t == SDL_EVENT_WINDOW_MOUSE_LEAVE || t == SDL_EVENT_WINDOW_EXPOSED)
+        return 0;
     return t == SDL_EVENT_QUIT || (t >= SDL_EVENT_DISPLAY_FIRST && t <= SDL_EVENT_DISPLAY_LAST) ||
            (t >= SDL_EVENT_WINDOW_FIRST && t <= SDL_EVENT_WINDOW_LAST) || t == SDL_EVENT_KEY_UP ||
            t == SDL_EVENT_MOUSE_BUTTON_UP || t == SDL_EVENT_GAMEPAD_BUTTON_UP || t == SDL_EVENT_GAMEPAD_ADDED ||
@@ -148,7 +155,7 @@ static int qol_keep_event(Uint32 t) {
 /* the game waits here, between two frames, until a window has focus again. Nothing is locked: the
  * sound thread keeps running (muted), so it never waits on this one. */
 static __attribute__((noinline)) void qol_bg_pause_wait(void) {
-    SDL_Event keep[64];
+    SDL_Event keep[128];
     int nkeep = 0;
     fprintf(stderr, "background: paused (no window has focus)\n");
     plat_rumble_pause_set(RMB_PAUSE_FOCUS, 1);
@@ -156,7 +163,8 @@ static __attribute__((noinline)) void qol_bg_pause_wait(void) {
     while (!g_quit_req) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_EVENT_QUIT) g_quit_req = 1;
+            /* either window closed (separate windows send no SDL_EVENT_QUIT), as in plat_poll */
+            if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) g_quit_req = 1;
             plat_qol_event(&e);
             if (qol_keep_event(e.type) && nkeep < (int)(sizeof keep / sizeof *keep)) keep[nkeep++] = e;
         }
@@ -193,14 +201,14 @@ static __attribute__((noinline)) void plat_qol_input(PlatInput *pi) {
                 float d = 0;
                 if (!got) {
                     fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, no player\n",
-                            g_qol.rp.line, g_qol.rp_frames, want[0], want[1], want[2]);
+                            g_qol.rp.step_line, g_qol.rp_frames, want[0], want[1], want[2]);
                     g_quit_req = 1;
                     g_qol.rp_on = 0;
                     break;
                 }
                 if (qol_mark_diverged(want, got, g_qol.rp_tol, &d)) {
                     fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, Link at "
-                            "%.3f %.3f %.3f (off by %.3f > %.3f)\n", g_qol.rp.line, g_qol.rp_frames, want[0],
+                            "%.3f %.3f %.3f (off by %.3f > %.3f)\n", g_qol.rp.step_line, g_qol.rp_frames, want[0],
                             want[1], want[2], got[0], got[1], got[2], d, g_qol.rp_tol);
                     g_quit_req = 1;
                     g_qol.rp_on = 0;
@@ -362,6 +370,7 @@ typedef struct {
 static __attribute__((noinline)) void qol_redact_set(QolRedactSet *s) {
     memset(s, 0, sizeof *s);
     const char *home = getenv("HOME"), *prof = getenv("USERPROFILE"), *u = getenv("USER"), *un = getenv("USERNAME");
+    if (!u || !*u) u = getenv("LOGNAME");
     if (prof && strlen(prof) > 3) {
         s->secret[s->n] = prof; s->repl[s->n++] = "%USERPROFILE%";
         snprintf(s->home_fwd, sizeof s->home_fwd, "%s", prof);
@@ -374,7 +383,8 @@ static __attribute__((noinline)) void qol_redact_set(QolRedactSet *s) {
 }
 
 static __attribute__((noinline)) int qol_write_redacted(const char *path, const char *text, const QolRedactSet *s) {
-    size_t n = strlen(text), cap = n * 3 + 1024;
+    /* worst case: a 4-character USERPROFILE ("C:\\x") becomes the 13 of "%USERPROFILE%" */
+    size_t n = strlen(text), cap = n * 4 + 1024;
     char *out = (char *)malloc(cap);
     FILE *f = out ? fopen(path, "wb") : NULL;
     if (!f) { free(out); return -1; }
@@ -465,18 +475,26 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     if (p) QOL_PUT("Link:      %.2f %.2f %.2f\n", p[0], p[1], p[2]);
     QOL_PUT("controllers: %d\n", in.controllers);
     QOL_PUT("\nchanged settings (value, then the default):\n");
-    int any = 0;
-    for (int i = 0; i < MI_BIND_BASE + IN_ACTION_COUNT; i++) {
+    int any = 0, keep_pad = g_bind_pad;
+    for (int i = 0; i < MI_BIND_BASE + 2 * IN_ACTION_COUNT; i++) {
         if (i >= MI_COUNT && i < MI_BIND_BASE) continue;
+        int mi = i;
+        if (i >= MI_BIND_BASE) {   /* bindings: the keyboard's, then the controller's (Controls shows one) */
+            g_bind_pad = i - MI_BIND_BASE >= IN_ACTION_COUNT;
+            mi = MI_BIND_BASE + (i - MI_BIND_BASE) % IN_ACTION_COUNT;
+        }
         char def[96], lbl[96], val[160];
-        if (!menu_item_modified(i, def, sizeof def)) continue;
+        if (!menu_item_modified(mi, def, sizeof def)) continue;
         UiRowSpec sp;
         memset(&sp, 0, sizeof sp);
         lbl[0] = val[0] = 0;
-        menu_describe_row(i, lbl, sizeof lbl, val, sizeof val, &sp);
-        QOL_PUT("  %s: %s%s%s%s\n", lbl, val, def[0] ? " (default " : "", def, def[0] ? ")" : "");
+        menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
+        /* def is "Default: ..." already */
+        QOL_PUT("  %s%s: %s%s%s%s\n", mi >= MI_BIND_BASE ? (g_bind_pad ? "controller " : "keyboard ") : "", lbl, val,
+                def[0] ? " (" : "", def, def[0] ? ")" : "");
         any = 1;
     }
+    g_bind_pad = keep_pad;
     if (!any) QOL_PUT("  none\n");
 #undef QOL_PUT
     return o;
@@ -597,6 +615,9 @@ static __attribute__((noinline)) void qol_startup_frame(void) {
 
 static __attribute__((noinline)) void plat_qol_frame(void) {
     if (!g_qol.startup_printed) qol_startup_frame();
+    /* focus from the windows' flags each frame: loops that drain events without plat_qol_event (the
+     * shader prewarm, Name Entry) cannot leave a focus change unseen */
+    plat_qol_bg_sync();
     if (g_search_on && !g_menu_open) menu_search_open(0);
     if (g_layout_cfg.bg_pause && !g_qol.focused && !g_qol.rp_on && !g_quit_req) {
         const char *route = getenv("ALBW_ROUTE");   /* scripted runs are not held up */

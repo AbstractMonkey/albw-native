@@ -736,8 +736,10 @@ static uint32_t in_toggle_key_mask(uint32_t actions) {
 }
 
 void input_toggle_reset(void) {
+    /* every button counts as held: whatever is still down at the next input_update (the Esc menu's
+     * closing B / A, read by no update while the menu ran) must come up before it toggles */
     pthread_mutex_lock(&in_mu);
-    qol_toggle_reset(&in_toggle, in_toggle.prev);
+    qol_toggle_reset(&in_toggle, ~0u);
     pthread_mutex_unlock(&in_mu);
 }
 
