@@ -56,8 +56,8 @@ int qol_rotate_log(const char *path);   /* platform/qol.c: albw.log -> albw.log.
 static void log_to_logcat(void) {
     char path[1100];
     snprintf(path, sizeof path, "%s/albw.log", g_base);
-    qol_rotate_log(path);   /* the previous run's log stays for a bug report */
-    g_logfile = fopen(path, "w");
+    int rot = qol_rotate_log(path);   /* the previous run's log stays for a bug report */
+    g_logfile = fopen(path, rot < 0 ? "a" : "w");
     /* the Esc menu's log items and bug report find it here (menu.c log_file), as on the desktop */
     if (g_logfile) setenv("ALBW_LOG_FILE", path, 1);
     if (pipe(g_pipe)) return;

@@ -122,6 +122,52 @@ static void wav_header(FILE *f, uint32_t frames) {
     fseek(f, 0, SEEK_END);
 }
 
+/* Unique, stable key (<= 127 bytes) for playback device ids[idx]: unique short names stay verbatim,
+ * overlong names truncate identically across list and lookup, and duplicate names get " (2)", ...
+ * (avoid '#' so layout.cfg comment filtering accepts the saved name). */
+static void out_format_device_key(const SDL_AudioDeviceID *ids, int idx, char *out, size_t cap) {
+    const char *nm = SDL_GetAudioDeviceName(ids[idx]);
+    if (!nm || !*nm) {
+        if (cap) out[0] = 0;
+        return;
+    }
+    char base[128];
+    snprintf(base, sizeof base, "%s", nm);
+    int occ = 1;
+    for (int j = 0; j < idx; j++) {
+        const char *prev = SDL_GetAudioDeviceName(ids[j]);
+        if (!prev || !*prev) continue;
+        char pbase[128];
+        snprintf(pbase, sizeof pbase, "%s", prev);
+        if (!strcmp(pbase, base)) occ++;
+    }
+    if (occ == 1) {
+        snprintf(out, cap, "%s", base);
+        return;
+    }
+    char suf[24];
+    int sl = snprintf(suf, sizeof suf, " (%d)", occ);
+    size_t keep = cap > (size_t)sl + 1 ? cap - 1 - (size_t)sl : 0;
+    size_t bl = strlen(base);
+    if (bl > keep) bl = keep;
+    memcpy(out, base, bl);
+    snprintf(out + bl, cap - bl, "%s", suf);
+}
+
+/* If name ends with " (<digits>)", copy the base prefix into out and return 1. */
+static int out_strip_dup_suffix(const char *name, char *out, size_t cap) {
+    size_t len = strlen(name);
+    if (len < 5 || name[len - 1] != ')') return 0;
+    size_t i = len - 2;
+    while (i > 0 && name[i] >= '0' && name[i] <= '9') i--;
+    if (i == len - 2 || i < 2 || name[i] != '(' || name[i - 1] != ' ') return 0;
+    size_t bl = i - 1;
+    if (!bl || bl >= cap) return 0;
+    memcpy(out, name, bl);
+    out[bl] = 0;
+    return 1;
+}
+
 /* the playback device named name ("" or not found: the system default) */
 static SDL_AudioDeviceID out_find_device(const char *name) {
     SDL_AudioDeviceID r = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
@@ -129,8 +175,26 @@ static SDL_AudioDeviceID out_find_device(const char *name) {
     int n = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     for (int i = 0; ids && i < n; i++) {
-        const char *nm = SDL_GetAudioDeviceName(ids[i]);
-        if (nm && !strcmp(nm, name)) r = ids[i];
+        char key[128];
+        out_format_device_key(ids, i, key, sizeof key);
+        if (key[0] && !strcmp(key, name)) {
+            r = ids[i];
+            break;
+        }
+    }
+    /* Graceful fallback when one of multiple identical endpoints was unplugged */
+    if (r == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK && ids) {
+        char prefix[128];
+        if (out_strip_dup_suffix(name, prefix, sizeof prefix)) {
+            size_t pl = strlen(prefix);
+            for (int i = 0; i < n; i++) {
+                const char *nm = SDL_GetAudioDeviceName(ids[i]);
+                if (nm && !strncmp(nm, prefix, pl)) {
+                    r = ids[i];
+                    break;
+                }
+            }
+        }
     }
     SDL_free(ids);
     if (r == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK) fprintf(stderr, "audio: no device '%s', using the default\n", name);
@@ -149,8 +213,9 @@ int aud_out_list_devices(char (*names)[128], int max) {
     int n = 0, k = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     for (int i = 0; ids && i < n && k < max; i++) {
-        const char *nm = SDL_GetAudioDeviceName(ids[i]);
-        if (nm && *nm) snprintf(names[k++], 128, "%s", nm);
+        char key[128];
+        out_format_device_key(ids, i, key, sizeof key);
+        if (key[0]) snprintf(names[k++], 128, "%s", key);
     }
     SDL_free(ids);
     return k;
@@ -267,6 +332,9 @@ void aud_out_close(void) {
         fprintf(stderr, "audio: %llu device underruns\n", (unsigned long long)g_underruns);
     __atomic_store_n(&g_open, false, __ATOMIC_RELEASE);
     OUT_STARTED(false);
+    pthread_mutex_lock(&g_mu);
+    if (g_cv_init) pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
     pthread_mutex_unlock(&g_dev_mu);
     if (g_wav) {
         wav_header(g_wav, g_wav_frames);
@@ -284,28 +352,38 @@ static void timespec_add_ns(struct timespec *t, long ns) {
 }
 
 void aud_out_wait(void) {
-    if (!__atomic_load_n(&g_open, __ATOMIC_ACQUIRE)) {
-        /* wall clock: one frame period = 160 / 32728.498 s */
-        static double acc;
-        acc += (double)AUD_FRAME * 1.0e9 / (double)AUD_RATE_EXACT;
-        long ns = (long)acc;
-        acc -= (double)ns;
-        timespec_add_ns(&g_next, ns);
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        if (now.tv_sec - g_next.tv_sec > 1) g_next = now;   /* stalled: do not catch up */
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &g_next, NULL) == EINTR) {
+    static double acc;
+    static bool was_open;
+    bool open = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
+    if (open) {
+        was_open = true;
+        pthread_mutex_lock(&g_mu);
+        while (__atomic_load_n(&g_open, __ATOMIC_ACQUIRE) && g_count + AUD_FRAME > g_target) {
+            struct timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            timespec_add_ns(&t, 50 * 1000 * 1000);   /* device stalled: still progress at 20 Hz */
+            if (pthread_cond_timedwait(&g_cv, &g_mu, &t) == ETIMEDOUT) break;
         }
-        return;
+        open = __atomic_load_n(&g_open, __ATOMIC_ACQUIRE);
+        pthread_mutex_unlock(&g_mu);
+        if (open) return;
     }
-    pthread_mutex_lock(&g_mu);
-    while (g_count + AUD_FRAME > g_target) {
-        struct timespec t;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        timespec_add_ns(&t, 50 * 1000 * 1000);   /* device stalled: still progress at 20 Hz */
-        if (pthread_cond_timedwait(&g_cv, &g_mu, &t) == ETIMEDOUT) break;
+    if (was_open) {
+        /* transitioned from audio device to wall-clock pacing: rebase deadline to avoid catch-up bursts */
+        clock_gettime(CLOCK_MONOTONIC, &g_next);
+        acc = 0.0;
+        was_open = false;
     }
-    pthread_mutex_unlock(&g_mu);
+    /* wall clock: one frame period = 160 / 32728.498 s */
+    acc += (double)AUD_FRAME * 1.0e9 / (double)AUD_RATE_EXACT;
+    long ns = (long)acc;
+    acc -= (double)ns;
+    timespec_add_ns(&g_next, ns);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (now.tv_sec - g_next.tv_sec > 1) g_next = now;   /* stalled: do not catch up */
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &g_next, NULL) == EINTR) {
+    }
 }
 
 void aud_out_push(const float *frame, int samples) {

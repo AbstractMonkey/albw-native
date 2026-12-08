@@ -28,7 +28,7 @@
 
 /* ------------------------------------------------------------------ input record / replay */
 typedef struct {
-    uint32_t held;          /* KEY_* bits as the frame composed them (before the single-screen remaps) */
+    uint32_t held;          /* KEY_* bits as the game reads them (finalized, after single-screen remaps) */
     int16_t cx, cy;         /* circle pad, -156..156 */
     uint8_t touch;          /* bottom screen touched */
     int16_t tx, ty;         /* touch position, 0..319 / 0..239 */
@@ -156,15 +156,15 @@ int qol_led_step(QolLed *l, int hp, int max_hp, int low);
 void qol_redact(const char *in, char *out, size_t cap, const char *const *secret, const char *const *repl, int n);
 /* "albw-report-YYYYMMDD-HHMMSS" from broken-down local time fields */
 void qol_report_name(char *out, size_t cap, int year, int mon, int mday, int hour, int min, int sec);
-/* path -> path.1 (an older path.1 is replaced); 1 = rotated, 0 = no log to rotate */
+/* path -> path.1 (an older path.1 is replaced atomically); 1 = rotated, 0 = no log, -1 = failed */
 int qol_rotate_log(const char *path);
 
 /* ------------------------------------------------------------------ durable writes */
 /* fflush + fsync: the bytes are on disk before the caller renames the temporary over the real file
  * (EINVAL/ENOTSUP from fsync is treated as non-fatal). 0 = ok. Does not close f. */
 int qol_fsync_file(FILE *f);
-/* removes "<path>.tmp" for each of paths[0..n) when present (a crash between write and rename);
- * returns how many were removed */
+/* removes stale "<path>.tmp.<pid>.<seq>" (dead owner PID on POSIX) and aged legacy "<path>.tmp"
+ * files for each of paths[0..n); never unlinks a live writer's temp file. Returns count removed. */
 int qol_remove_stale_tmp(const char *const *paths, int n);
 
 /* ------------------------------------------------------------------ startup timing */

@@ -22,6 +22,7 @@
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -241,6 +242,58 @@ static __attribute__((noinline)) int ss_file_sync(FILE *f) {
         || errno == EOPNOTSUPP
 #endif
         ;
+}
+/* exclusively created per-writer temp file so concurrent runs cannot clobber each other; noinline
+ * so do_save's stack frame stays unchanged */
+static __attribute__((noinline)) FILE *ss_open_tmp(const char *path, char *tmp, size_t cap) {
+    static unsigned seq;
+    unsigned pid = (unsigned)getpid();
+    tmp[0] = 0;
+    for (int tries = 0; tries < 64; tries++) {
+        if (snprintf(tmp, cap, "%s.tmp.%u.%u", path, pid, ++seq) >= (int)cap) { tmp[0] = 0; errno = ENAMETOOLONG; return NULL; }
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "wb");
+            if (!f) { int e = errno; close(fd); unlink(tmp); tmp[0] = 0; errno = e; }
+            return f;
+        }
+        if (errno != EEXIST) { tmp[0] = 0; return NULL; }
+    }
+    tmp[0] = 0;
+    errno = EEXIST;
+    return NULL;
+}
+/* rename tmp -> path and persist the parent directory entry on POSIX (Windows lx_rename uses
+ * MOVEFILE_WRITE_THROUGH); unlinks tmp if rename fails. noinline so do_save's stack frame stays
+ * unchanged. 1 = ok */
+static __attribute__((noinline)) int ss_commit_tmp(const char *tmp, const char *path) {
+    if (rename(tmp, path) != 0) {
+        int err = errno;
+        unlink(tmp);
+        errno = err;
+        return 0;
+    }
+#ifdef ALBW_WINDOWS
+    return 1;
+#else
+    char dir[4200];
+    if (snprintf(dir, sizeof dir, "%s", path) >= (int)sizeof dir) return 1;
+    char *sl = strrchr(dir, '/');
+    if (sl) { if (sl == dir) sl[1] = 0; else *sl = 0; }
+    else snprintf(dir, sizeof dir, ".");
+    int dfd = open(dir, O_RDONLY);
+    if (dfd < 0) return 1;
+    int r = fsync(dfd), err = errno;
+    close(dfd);
+    if (r == 0 || err == EINVAL || err == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+        || err == EOPNOTSUPP
+#endif
+        || err == EBADF || err == EROFS)
+        return 1;
+    errno = err;
+    return 0;
+#endif
 }
 static int mkdirs(const char *p) {
     char t[4096];
@@ -839,11 +892,10 @@ static __attribute__((noinline)) void do_save(int slot) {
     state_dir(dir, sizeof dir);
     mkdirs(dir);
     slot_path(slot, path, sizeof path);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "wb");
+    FILE *f = ss_open_tmp(path, tmp, sizeof tmp);
     int ok = f && fwrite(&h, sizeof h, 1, f) == 1 && fwrite(z, 1, packed, f) == packed && ss_file_sync(f);
     if (f && fclose(f)) ok = 0;
-    if (ok) ok = rename(tmp, path) == 0;
+    if (ok) ok = ss_commit_tmp(tmp, path);
     else unlink(tmp);
     if (ok) note("Saved state %d (%.0f MB)%s", slot + 1, packed / 1048576.0, h.session ? " - this run only" : "");
     else note("Save state %d failed: cannot write %s (%s)", slot + 1, path, strerror(errno));

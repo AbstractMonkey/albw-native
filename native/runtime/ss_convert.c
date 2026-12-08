@@ -832,7 +832,8 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                      * layout / audio / save-state additions); only the ones
                                                      * defined (nm count 1) in build/albw and build/win/albw:
                                                      * the static helpers clang inlines are not listed */
-                                                    "plat_qol_init", "plat_qol_event", "plat_qol_input",
+                                                    "plat_qol_init", "plat_qol_event", "plat_qol_replaying",
+                                                    "plat_qol_input",
                                                     "plat_qol_menu_opened", "plat_qol_frame", "plat_qol_shutdown",
                                                     "plat_qol_bg_sync", "plat_qol_report", "plat_qol_prewarm_done",
                                                     "plat_qol_ss_loaded",
@@ -842,12 +843,15 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "qol_png_crc", "qol_png_chunk", "qol_write_png",
                                                     "qol_redact_set", "qol_write_redacted", "qol_copy_log",
                                                     "qol_report_shots", "qol_report_text", "qol_clean_tmp",
+                                                    "qol_win_tmp_cb", "qol_tmp_is_aged",
                                                     "qol_startup_frame",
                                                     "qol_cvd_apply", "qol_cvd_name", "qol_cvd_simulate",
                                                     "qol_format_buttons", "qol_format_mark", "qol_format_startup",
                                                     "qol_fsync_file", "qol_led_reset",
                                                     "qol_led_step", "qol_mark_diverged",
-                                                    "qol_parse_buttons", "qol_rec_flush",
+                                                    "qol_opt_count", "qol_parse_buttons",
+                                                    "qol_parse_float", "qol_parse_long", "qol_parse_word",
+                                                    "qol_rec_flush",
                                                     "qol_rec_init", "qol_rec_line", "qol_rec_push", "qol_redact",
                                                     "qol_remove_stale_tmp", "qol_replay_init", "qol_replay_next",
                                                     "qol_report_name", "qol_rotate_log", "qol_search_match",
@@ -859,10 +863,13 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "input_toggle_reset", "input_walk_speed",
                                                     "input_set_walk_speed", "input_toggle_actions",
                                                     "input_set_toggle_actions", "input_set_led",
+                                                    "input_set_led_checked", "input_set_bg_blocked",
+                                                    "input_set_key_source",
                                                     "layout_onoff", "layout_cvd_key",
-                                                    "out_find_device", "aud_out_set_volume", "aud_out_set_mute",
+                                                    "out_format_device_key", "out_find_device",
+                                                    "aud_out_set_volume", "aud_out_set_mute",
                                                     "aud_out_list_devices", "aud_out_set_device",
-                                                    "ss_file_sync",
+                                                    "ss_file_sync", "ss_open_tmp", "ss_commit_tmp",
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;

@@ -273,8 +273,8 @@ static MENU_NOINLINE void log_enable(void) {
     else snprintf(path, sizeof path, "%s/.local/state/albw-port/", home && *home ? home : ".");
     SDL_CreateDirectory(path);
     strncat(path, "last-run.log", sizeof path - strlen(path) - 1);
-    qol_rotate_log(path);   /* the previous log stays as last-run.log.1 (bug reports) */
-    if (!freopen(path, "w", stderr)) { menu_set_note("Cannot write %s", path); return; }
+    int rot = qol_rotate_log(path);   /* the previous log stays as last-run.log.1 (bug reports) */
+    if (!freopen(path, rot < 0 ? "a" : "w", stderr)) { menu_set_note("Cannot write %s", path); return; }
     setvbuf(stderr, NULL, _IONBF, 0);
     static char env[1100];
     snprintf(env, sizeof env, "ALBW_LOG_FILE=%s", path);
@@ -1403,9 +1403,9 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         else ui_osd_toast("Color vision", qol_cvd_name(g_layout_cfg.cvd), 1, 1400);
         break;
     case MI_AUDIO_DEV: {
-        static char names[16][128];
-        int nd = aud_out_list_devices(names, 16), cur = -1;
-        for (int k = 0; k < nd; k++) if (!strcmp(names[k], g_layout_cfg.audio_device)) cur = k;
+        static char names[32][128];
+        int nd = aud_out_list_devices(names, 32), cur = -1;
+        for (int k = 0; k < nd; k++) if (!strcmp(names[k], g_layout_cfg.audio_device)) { cur = k; break; }
         /* -1 = the system default, then each device in turn */
         int next = cur + (dir < 0 ? -1 : 1);
         if (next < -1) next = nd - 1;
@@ -1648,6 +1648,15 @@ static MENU_NOINLINE void menu_wheel_scroll(int by) {
     }
 }
 
+static MENU_NOINLINE void menu_search_open(int on);
+static MENU_NOINLINE void menu_search_jump(int mi);
+static MENU_NOINLINE void menu_search_pad(void);
+
+static int menu_hit_search_pill(float mx, float my) {
+    return g_search_pill.w > 0.0f && mx >= g_search_pill.x && mx < g_search_pill.x + g_search_pill.w &&
+           my >= g_search_pill.y && my < g_search_pill.y + g_search_pill.h;
+}
+
 /* ------------------------------------------------------------------ Touch Bridge (used by vpad.c) */
 #ifdef ALBW_ANDROID
 static void vpad_menu_reset(void);
@@ -1659,6 +1668,7 @@ static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *ou
     float mx = nx * (float)g_menu_wl.m.fb_w;
     float my = ny * (float)g_menu_wl.m.fb_h;
     r = ui_workspace_hit(&g_menu_wl, mx, my);
+    if (g_search_on && r.kind == UI_HIT_ROW_SLIDER) r.kind = UI_HIT_ROW;   /* search results jump, never drag */
     if (out_item && r.index >= 0) {
         int items[UI_MAX_VISIBLE_ROWS];
         int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
@@ -1695,9 +1705,18 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
     if (!g_menu_wl_valid) return;
     float mx = nx * (float)g_menu_wl.m.fb_w;
     float my = ny * (float)g_menu_wl.m.fb_h;
+    if (menu_hit_search_pill(mx, my)) {
+        if (g_search_on) menu_search_open(0);
+        else menu_search_pad();
+        return;
+    }
     UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
     int items[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (g_search_on && hr.index >= 0 && hr.index < n && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) {
+        menu_search_jump(items[hr.index]);
+        return;
+    }
     switch (hr.kind) {
     case UI_HIT_OUTSIDE:
     case UI_HIT_CLOSE: menu_disarm_confirm(); g_zoom_preview_active = 0; g_menu_open = 0; break;
@@ -1831,29 +1850,38 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
                  ((e->key.mod & SDL_KMOD_ALT) && (k == SDLK_RETURN || k == SDLK_KP_ENTER)));
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        g_input_hint_kind = 1;
         switch (e->gbutton.button) {
         case SDL_GAMEPAD_BUTTON_SOUTH:
             if (g_menu_sel >= 0 && g_menu_sel < n) menu_search_jump(items[g_menu_sel]);
             return 1;
         case SDL_GAMEPAD_BUTTON_EAST: menu_search_open(0); return 1;
         case SDL_GAMEPAD_BUTTON_BACK: menu_search_pad(); return 1;
-        default: return 0;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+        case SDL_GAMEPAD_BUTTON_START:
+            return 0;   /* navigate results, switch section (closes search), or close menu */
+        default:
+            return 1;   /* do not adjust, reset, or toggle settings directly from search results */
         }
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        return e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX;   /* keep vertical scroll, block horizontal adjust */
     case SDL_EVENT_MOUSE_BUTTON_DOWN: {
         SDL_Window *mw = menu_window();
         SDL_WindowID mwid = mw ? SDL_GetWindowID(mw) : 0;
-        if (!g_menu_wl_valid || e->button.button != SDL_BUTTON_LEFT ||
+        if (!g_menu_wl_valid || (e->button.button != SDL_BUTTON_LEFT && e->button.button != SDL_BUTTON_RIGHT) ||
             (mwid && e->button.windowID != mwid)) return 0;
         float pd = SDL_GetWindowPixelDensity(mw);
         float mx = e->button.x * pd, my = e->button.y * pd;
-        if (g_search_pill.w > 0.0f && mx >= g_search_pill.x && mx < g_search_pill.x + g_search_pill.w &&
-            my >= g_search_pill.y && my < g_search_pill.y + g_search_pill.h) {
+        if (e->button.button == SDL_BUTTON_LEFT && menu_hit_search_pill(mx, my)) {
             menu_search_open(0);
             return 1;
         }
         UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
         if (hr.index >= 0 && hr.index < n && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) {
-            menu_search_jump(items[hr.index]);
+            if (e->button.button == SDL_BUTTON_LEFT) menu_search_jump(items[hr.index]);
             return 1;
         }
         return 0;
@@ -2083,8 +2111,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_RIGHT) {
             float mx = e->button.x * pd, my = e->button.y * pd;
             int back = (e->button.button == SDL_BUTTON_RIGHT);
-            if (!back && g_search_pill.w > 0.0f && mx >= g_search_pill.x && mx < g_search_pill.x + g_search_pill.w &&
-                my >= g_search_pill.y && my < g_search_pill.y + g_search_pill.h) {
+            if (!back && menu_hit_search_pill(mx, my)) {
                 menu_search_open(1);
                 return;
             }
@@ -2172,10 +2199,10 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (ww <= 0 || wh <= 0) return;
 
-    int items[UI_MAX_VISIBLE_ROWS];
-    char lbls[UI_MAX_VISIBLE_ROWS][96];
-    char vals[UI_MAX_VISIBLE_ROWS][96];
-    UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
+    static int items[UI_MAX_VISIBLE_ROWS];
+    static char lbls[UI_MAX_VISIBLE_ROWS][96];
+    static char vals[UI_MAX_VISIBLE_ROWS][96];
+    static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
 

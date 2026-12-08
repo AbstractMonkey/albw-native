@@ -106,6 +106,7 @@
  * touch controllers need SDL initialised with SDL_INIT_GAMEPAD (plat_init() does that); the
  * config functions work without SDL. */
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -232,6 +233,14 @@ void input_set_toggle_actions(uint32_t actions);
 /* Light bar colour of the controllers that have one (SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN).
  * Returns how many took it. */
 int input_set_led(uint8_t r, uint8_t g, uint8_t b);
+/* Same, also reporting in *attempted how many connected controllers advertised RGB LED support. */
+int input_set_led_checked(uint8_t r, uint8_t g, uint8_t b, int *attempted);
+/* Block controller gameplay/frontend reads while unfocused with background input off (hotplug and
+ * release bookkeeping in input_handle_event() stays active). */
+void input_set_bg_blocked(int blocked);
+/* Optional external keyboard state array (SDL_SCANCODE_COUNT booleans, e.g. Qt frontend) used
+ * instead of SDL_GetKeyboardState() so keyboard bindings share Walk and hold-to-toggle. */
+void input_set_key_source(const bool *keys);
 
 #ifdef __cplusplus
 }

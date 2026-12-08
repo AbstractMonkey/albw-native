@@ -2,15 +2,28 @@
  * and native/platform/test/qol_test.c builds it on its own. */
 #include "qol.h"
 
+#ifndef ALBW_WINDOWS
+#include <dirent.h>
+#include <signal.h>
+#endif
 #include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /* ASCII only, no <ctype.h>: its glibc tables (__ctype_b_loc ...) are not among the Windows loader's
  * imports */
 static int qol_isspace(int c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+static int qol_isdigit(int c) { return c >= '0' && c <= '9'; }
+static int qol_isxdigit(int c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+static int qol_isident(int c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
 static int qol_toupper(int c) { return c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c; }
 static int qol_tolower(int c) { return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c; }
 
@@ -57,9 +70,12 @@ int qol_parse_buttons(const char *s, size_t n, uint32_t *out) {
         memcpy(tok, s, t);
         tok[t] = 0;
         if (t > 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
+            for (size_t i = 2; i < t; i++)
+                if (!qol_isxdigit((unsigned char)tok[i])) return -1;
             char *end;
+            errno = 0;
             unsigned long b = strtoul(tok + 2, &end, 16);
-            if (*end) return -1;
+            if (errno == ERANGE || *end || b > 0xFFFFFFFFul) return -1;
             v |= (uint32_t)b;
         } else {
             size_t k = 0;
@@ -140,7 +156,7 @@ void qol_replay_init(QolReplay *r, const char *text) {
     r->line = 1;
 }
 
-/* next ';' or newline separated step into buf (trimmed); 0 = end of script */
+/* next ';' or newline separated step into buf (trimmed); 1 = step, 0 = end, -1 = overlong step */
 static int qol_next_step(QolReplay *r, char *buf, size_t cap, long *line) {
     for (;;) {
         const char *s = r->text + r->pos;
@@ -153,18 +169,66 @@ static int qol_next_step(QolReplay *r, char *buf, size_t cap, long *line) {
         while (n && qol_isspace((unsigned char)*s)) s++, n--;
         while (n && qol_isspace((unsigned char)s[n - 1])) n--;
         if (!n || *s == '#') continue;
-        if (n >= cap) n = cap - 1;
-        memcpy(buf, s, n);
-        buf[n] = 0;
-        return 1;
+        int over = n >= cap;
+        size_t copy = over ? cap - 1 : n;
+        memcpy(buf, s, copy);
+        buf[copy] = 0;
+        return over ? -1 : 1;
     }
 }
 
-/* an optional frame count at *o ("hold A 12 ..."): taken when present, *o moved past it */
-static void qol_opt_count(const char **o, long *n) {
+#define QOL_COUNT_MAX 0x7fffffffL
+
+static int qol_parse_long(const char **p, long lo, long hi, long *out) {
+    const char *s = *p;
+    while (qol_isspace((unsigned char)*s)) s++;
+    if (!qol_isdigit((unsigned char)s[0]) && !((s[0] == '-' || s[0] == '+') && qol_isdigit((unsigned char)s[1])))
+        return -1;
     char *end;
-    long v = strtol(*o, &end, 10);
-    if (end != *o) *n = v, *o = end;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (errno == ERANGE || end == s || (*end && !qol_isspace((unsigned char)*end))) return -1;
+    if (v < lo || v > hi) return -1;
+    *out = v;
+    *p = end;
+    return 0;
+}
+
+static int qol_parse_float(const char **p, float *out) {
+    const char *s = *p;
+    while (qol_isspace((unsigned char)*s)) s++;
+    if (!*s) return -1;
+    char *end;
+    errno = 0;
+    double v = strtod(s, &end);
+    if (errno == ERANGE || end == s || (*end && !qol_isspace((unsigned char)*end))) return -1;
+    float fv = (float)v;
+    if (!isfinite(fv)) return -1;
+    *out = fv;
+    *p = end;
+    return 0;
+}
+
+static int qol_parse_word(const char **p, char *out, size_t cap) {
+    const char *s = *p;
+    while (qol_isspace((unsigned char)*s)) s++;
+    if (!*s) return 0;
+    size_t n = 0;
+    while (s[n] && !qol_isspace((unsigned char)s[n])) n++;
+    if (n >= cap) return -1;
+    memcpy(out, s, n);
+    out[n] = 0;
+    *p = s + n;
+    return 1;
+}
+
+/* optional frame count at *o ("hold A 12 ..."): 1 = present & valid, 0 = absent, -1 = malformed */
+static int qol_opt_count(const char **o, long *n) {
+    const char *s = *o;
+    while (qol_isspace((unsigned char)*s)) s++;
+    if (!qol_isdigit((unsigned char)s[0]) && !((s[0] == '-' || s[0] == '+') && qol_isdigit((unsigned char)s[1])))
+        return 0;
+    return qol_parse_long(o, 0, QOL_COUNT_MAX, n) == 0 ? 1 : -1;
 }
 
 int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
@@ -181,60 +245,78 @@ int qol_replay_next(QolReplay *r, QolFrame *f, float mark[3]) {
         }
         char step[256], op[16], btn[96];   /* btn: the recorder's longest mask (every name + hex) */
         long line;
-        if (!qol_next_step(r, step, sizeof step, &line)) return QOL_RP_END;
+        int ns = qol_next_step(r, step, sizeof step, &line);
+        if (ns == 0) return QOL_RP_END;
         r->step_line = line;
+        if (ns < 0) {
+            snprintf(r->err, sizeof r->err, "line %ld: step too long", line);
+            return QOL_RP_ERROR;
+        }
         memset(&r->f, 0, sizeof r->f);
         r->left = r->gap = 0;
-        int used = 0;
-        if (sscanf(step, "%15s%n", op, &used) != 1) continue;
-        const char *rest = step + used;
-        int bad = 0;
-        if (!strcmp(op, "wait")) {
-            long n;
-            char extra;
-            if (sscanf(rest, "%ld %c", &n, &extra) != 1 || n < 0) bad = 1;
-            else r->left = n;
-        } else if (!strcmp(op, "hold") || !strcmp(op, "press")) {
+        const char *o = step;
+        int wr = qol_parse_word(&o, op, sizeof op);
+        if (wr == 0) continue;
+        int bad = wr < 0;
+        if (!bad && !strcmp(op, "wait")) {
+            long n = 0;
+            if (qol_parse_long(&o, 0, QOL_COUNT_MAX, &n)) bad = 1;
+            else {
+                while (qol_isspace((unsigned char)*o)) o++;
+                if (*o) bad = 1;
+                else r->left = n;
+            }
+        } else if (!bad && (!strcmp(op, "hold") || !strcmp(op, "press"))) {
             long n = 6;
-            if (sscanf(rest, " %95s%n", btn, &used) != 1 || qol_parse_buttons(btn, strlen(btn), &r->f.held)) {
+            if (qol_parse_word(&o, btn, sizeof btn) != 1 || qol_parse_buttons(btn, strlen(btn), &r->f.held)) {
                 bad = 1;
             } else {
                 qol_stick_of(r->f.held, &r->f.cx, &r->f.cy);
-                const char *o = rest + used;
-                qol_opt_count(&o, &n);   /* "hold A stick 50 0": the default count, the stick kept */
+                if (qol_opt_count(&o, &n) < 0) bad = 1;
                 char word[16];
-                int x, y, u;
-                while (!bad && sscanf(o, " %15s %d %d%n", word, &x, &y, &u) == 3) {
-                    if (!strcmp(word, "stick")) r->f.cx = (int16_t)x, r->f.cy = (int16_t)y;
-                    else if (!strcmp(word, "touch")) r->f.touch = 1, r->f.tx = (int16_t)x, r->f.ty = (int16_t)y;
-                    else bad = 1;
-                    o += u;
+                while (!bad) {
+                    int kw = qol_parse_word(&o, word, sizeof word);
+                    if (kw == 0) break;
+                    if (kw < 0) { bad = 1; break; }
+                    long x = 0, y = 0;
+                    if (!strcmp(word, "stick")) {
+                        if (qol_parse_long(&o, -156, 156, &x) || qol_parse_long(&o, -156, 156, &y)) bad = 1;
+                        else r->f.cx = (int16_t)x, r->f.cy = (int16_t)y;
+                    } else if (!strcmp(word, "touch")) {
+                        if (qol_parse_long(&o, 0, 319, &x) || qol_parse_long(&o, 0, 239, &y)) bad = 1;
+                        else r->f.touch = 1, r->f.tx = (int16_t)x, r->f.ty = (int16_t)y;
+                    } else {
+                        bad = 1;
+                    }
                 }
                 while (qol_isspace((unsigned char)*o)) o++;
-                if (*o || n < 0) bad = 1;
+                if (*o) bad = 1;
                 r->left = n;
                 r->gap = op[0] == 'p';   /* press: one frame released after it (ALBW_ROUTE) */
             }
-        } else if (!strcmp(op, "touch")) {
-            int x, y;
-            long n = 6;
-            const char *o = rest;
-            if (sscanf(rest, "%d %d%n", &x, &y, &used) == 2) {
-                o = rest + used;
-                qol_opt_count(&o, &n);
+        } else if (!bad && !strcmp(op, "touch")) {
+            long x = 0, y = 0, n = 6;
+            if (qol_parse_long(&o, 0, 319, &x) || qol_parse_long(&o, 0, 239, &y)) {
+                bad = 1;
+            } else {
+                if (qol_opt_count(&o, &n) < 0) bad = 1;
                 while (qol_isspace((unsigned char)*o)) o++;
+                if (*o) bad = 1;
+                else {
+                    r->f.touch = 1, r->f.tx = (int16_t)x, r->f.ty = (int16_t)y;
+                    r->left = n;
+                    r->gap = 1;
+                }
             }
-            if (o == rest || *o || n < 0) bad = 1;   /* no x y, or something after the count */
-            else {
-                r->f.touch = 1, r->f.tx = (int16_t)x, r->f.ty = (int16_t)y;
-                r->left = n;
-                r->gap = 1;
+        } else if (!bad && !strcmp(op, "mark")) {
+            if (qol_parse_float(&o, &mark[0]) || qol_parse_float(&o, &mark[1]) || qol_parse_float(&o, &mark[2])) {
+                bad = 1;
+            } else {
+                while (qol_isspace((unsigned char)*o)) o++;
+                if (*o) bad = 1;
+                else return QOL_RP_MARK;
             }
-        } else if (!strcmp(op, "mark")) {
-            char extra;
-            if (sscanf(rest, "%f %f %f %c", &mark[0], &mark[1], &mark[2], &extra) != 3) bad = 1;
-            else return QOL_RP_MARK;
-        } else {
+        } else if (!bad) {
             snprintf(r->err, sizeof r->err, "line %ld: unsupported step '%s'", line, step);
             return QOL_RP_ERROR;
         }
@@ -406,6 +488,7 @@ int qol_led_step(QolLed *l, int hp, int max_hp, int low) {
 
 /* ------------------------------------------------------------------ bug report / logs */
 void qol_redact(const char *in, char *out, size_t cap, const char *const *secret, const char *const *repl, int n) {
+    const char *start = in;
     size_t o = 0;
     if (!cap) return;
     while (*in && o + 1 < cap) {
@@ -414,9 +497,16 @@ void qol_redact(const char *in, char *out, size_t cap, const char *const *secret
         for (int i = 0; i < n; i++) {
             size_t sl = secret[i] ? strlen(secret[i]) : 0;
             if (sl <= best_len) continue;
+            /* Short secrets (< 3 chars, e.g. 1-2 char usernames): require token/path boundaries so
+             * ordinary words ("Link", "linear", "x86") are preserved while "/home/al/..." and "(al)"
+             * are redacted. */
+            if (sl < 3 && in > start && qol_isident((unsigned char)in[-1])) continue;
             size_t k = 0;
             while (k < sl && in[k] && qol_tolower((unsigned char)in[k]) == qol_tolower((unsigned char)secret[i][k])) k++;
-            if (k == sl) best = i, best_len = sl;
+            if (k != sl) continue;
+            if (sl < 3 && in[sl] && qol_isident((unsigned char)in[sl])) continue;
+            best = i;
+            best_len = sl;
         }
         if (best >= 0) {
             for (const char *r = repl[best]; *r && o + 1 < cap; r++) out[o++] = *r;
@@ -433,13 +523,13 @@ void qol_report_name(char *out, size_t cap, int year, int mon, int mday, int hou
 }
 
 int qol_rotate_log(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    fclose(f);
+    struct stat st;
+    if (stat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
     char old[1100];
-    if (snprintf(old, sizeof old, "%s.1", path) >= (int)sizeof old) return 0;
-    remove(old);
-    return rename(path, old) == 0;
+    if (snprintf(old, sizeof old, "%s.1", path) >= (int)sizeof old) return -1;
+    /* Replace .1 in one atomic rename (POSIX rename and Windows lx_rename MOVEFILE_REPLACE_EXISTING)
+     * without removing .1 beforehand, so a failed rename preserves both logs. */
+    return rename(path, old) == 0 ? 1 : -1;
 }
 
 /* ------------------------------------------------------------------ durable writes */
@@ -455,15 +545,76 @@ int qol_fsync_file(FILE *f) {
             ) ? 0 : -1;
 }
 
+#define QOL_STALE_TMP_AGE_S 60
+
+static int qol_tmp_is_aged(const char *p, time_t now) {
+    struct stat st;
+    if (stat(p, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+    return now > st.st_mtime && (now - st.st_mtime) >= QOL_STALE_TMP_AGE_S;
+}
+
+#ifndef ALBW_WINDOWS
+static int qol_parse_tmp_pid(const char *suffix, long *pid_out) {
+    /* suffix after ".tmp.": "<pid>.<seq>" */
+    if (!qol_isdigit((unsigned char)suffix[0])) return 0;
+    char *end;
+    errno = 0;
+    long pid = strtol(suffix, &end, 10);
+    if (errno == ERANGE || pid <= 0 || *end != '.') return 0;
+    end++;
+    if (!qol_isdigit((unsigned char)*end)) return 0;
+    while (qol_isdigit((unsigned char)*end)) end++;
+    if (*end) return 0;
+    *pid_out = pid;
+    return 1;
+}
+#endif
+
 int qol_remove_stale_tmp(const char *const *paths, int n) {
     int removed = 0;
+    time_t now = time(NULL);
     for (int i = 0; i < n; i++) {
+        if (!paths[i] || !paths[i][0]) continue;
+        /* Legacy fixed "<path>.tmp": remove only if aged, so a concurrently running older build's
+         * active write is never unlinked. */
         char tmp[1100];
-        if (!paths[i] || snprintf(tmp, sizeof tmp, "%s.tmp", paths[i]) >= (int)sizeof tmp) continue;
-        FILE *f = fopen(tmp, "rb");
-        if (!f) continue;
-        fclose(f);
-        if (remove(tmp) == 0) removed++;
+        if (snprintf(tmp, sizeof tmp, "%s.tmp", paths[i]) < (int)sizeof tmp && qol_tmp_is_aged(tmp, now)) {
+            if (remove(tmp) == 0) removed++;
+        }
+#ifndef ALBW_WINDOWS
+        /* Per-writer exclusive "<path>.tmp.<pid>.<seq>": remove only when owner PID is provably dead. */
+        char dir[1024];
+        const char *base = paths[i];
+        const char *sl = strrchr(paths[i], '/');
+        if (sl) {
+            size_t dl = (size_t)(sl - paths[i]);
+            if (dl == 0) snprintf(dir, sizeof dir, "/");
+            else if (dl < sizeof dir) { memcpy(dir, paths[i], dl); dir[dl] = 0; }
+            else continue;
+            base = sl + 1;
+        } else {
+            snprintf(dir, sizeof dir, ".");
+        }
+        char prefix[300];
+        int pl = snprintf(prefix, sizeof prefix, "%s.tmp.", base);
+        if (pl <= 0 || pl >= (int)sizeof prefix) continue;
+        DIR *dp = opendir(dir);
+        if (!dp) continue;
+        pid_t me = getpid();
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL) {
+            if (strncmp(de->d_name, prefix, (size_t)pl) != 0) continue;
+            long pid = 0;
+            if (!qol_parse_tmp_pid(de->d_name + pl, &pid)) continue;
+            if ((pid_t)pid == me) continue;
+            if (kill((pid_t)pid, 0) == -1 && errno == ESRCH) {
+                char full[1200];
+                if (snprintf(full, sizeof full, "%s/%s", dir, de->d_name) < (int)sizeof full && remove(full) == 0)
+                    removed++;
+            }
+        }
+        closedir(dp);
+#endif
     }
     return removed;
 }

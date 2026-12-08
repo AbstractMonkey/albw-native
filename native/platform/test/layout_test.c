@@ -151,6 +151,10 @@ static void test_qol_keys(const char *dir) {
     f = fopen(path, "w");
     if (f) { fputs("volume -3\n", f); fclose(f); }
     CHECK(layout_load(&d, path) == 0 && d.volume == 0);
+    /* duplicate-name audio device key (" (2)") persists cleanly through layout.cfg */
+    layout_defaults(&c);
+    snprintf(c.audio_device, sizeof c.audio_device, "USB Audio Device (2)");
+    CHECK(layout_save(&c, path) == 0 && layout_load(&d, path) == 0 && !strcmp(d.audio_device, "USB Audio Device (2)"));
     /* a name that would break the line-based file is not written: the default device instead */
     layout_defaults(&c);
     snprintf(c.audio_device, sizeof c.audio_device, "bad#name");

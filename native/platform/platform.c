@@ -366,6 +366,7 @@ static char g_menu_note[160];
  * stack frame stays as it is (save states record it) */
 static void plat_qol_init(void);
 static void plat_qol_event(const SDL_Event *e);
+static int plat_qol_replaying(void);
 static void plat_qol_input(PlatInput *pi);
 static void plat_qol_menu_opened(void);
 static void plat_qol_frame(void);
@@ -2736,7 +2737,8 @@ int plat_poll(void) {
     if (ss_active && !g_ss_front && g_layout_cfg.show_bottom && paused) {
         plat_single_screen_flip();   /* e.g. save state loaded into Pause while overlay was up */
     }
-    if (in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
+    int replaying = plat_qol_replaying();
+    if (!replaying && in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
         plat_single_screen_flip();
     if (g_geom_dirty_ns && plat_ticks_ns() - g_geom_dirty_ns > 500000000ull) {  /* moves settled */
         g_geom_dirty_ns = 0;
@@ -2812,8 +2814,7 @@ int plat_poll(void) {
         in.touch_y = g_route_ty;
     }
     in.held = kb | gp | cp | (in.touch ? KEY_TOUCH : 0) | sk;
-    plat_qol_input(&in);   /* ALBW_RECORD writes this frame's input, ALBW_REPLAY replaces it */
-    skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
+    if (!replaying) skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
     if (in.touch) in.held |= KEY_TOUCH;
     /* single-screen remaps only in the field (Link exists): at the title and the file select
      * Start goes to the game (straight to picking a save) and its own cursor works with the D-pad */
@@ -2828,7 +2829,7 @@ int plat_poll(void) {
      * the highlighted file. In single-screen mode, Start or A at the title (no player yet)
      * brings the bottom screen up; the top comes back once the player update runs (a save was
      * loaded). The game keeps its buttons meanwhile (g_ss_front). */
-    if (ss_active) {
+    if (ss_active && !replaying) {
         uint32_t pressed = in.held & ~prev;
         /* at_title(), not "!in_field": during a long
          * cutscene (Yuga's speech) the player update pauses for over 10 s, and every A press to
@@ -2852,35 +2853,40 @@ int plat_poll(void) {
      * leaving no way to reach the bottom screen without Tab (user) */
     static int start_prev;
     static int sel_suppressed;
-    int st = (in.held & KEY_START) != 0;
-    int sel = (in.held & KEY_SELECT) != 0;
-    if (!sel) sel_suppressed = 0;
-    if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
-        /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
-         * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
-         * does not use Select on the field.
-         * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
-         * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
-         * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
-         * emit a new game Start trigger). */
-        if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
-            plat_single_screen_flip();
-        in.held &= ~KEY_START;
-        if (was_bottom || g_layout_cfg.show_bottom) {
-            if (sel) sel_suppressed = 1;
-            in.held &= ~KEY_SELECT;
-        } else if (sel && !sel_suppressed) {
-            in.held = (in.held & ~KEY_SELECT) | KEY_START;
-        } else {
-            in.held &= ~KEY_SELECT;
+    if (!replaying) {
+        int st = (in.held & KEY_START) != 0;
+        int sel = (in.held & KEY_SELECT) != 0;
+        if (!sel) sel_suppressed = 0;
+        if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
+            /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
+             * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
+             * does not use Select on the field.
+             * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
+             * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
+             * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
+             * emit a new game Start trigger). */
+            if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
+                plat_single_screen_flip();
+            in.held &= ~KEY_START;
+            if (was_bottom || g_layout_cfg.show_bottom) {
+                if (sel) sel_suppressed = 1;
+                in.held &= ~KEY_SELECT;
+            } else if (sel && !sel_suppressed) {
+                in.held = (in.held & ~KEY_SELECT) | KEY_START;
+            } else {
+                in.held &= ~KEY_SELECT;
+            }
+        } else if (sel) {
+            /* keep a Select held from outside the remap (title, file select, two-screen, portrait
+             * override) suppressed until release */
+            sel_suppressed = 1;
         }
-    } else if (sel) {
-        /* keep a Select held from outside the remap (title, file select, two-screen, portrait
-         * override) suppressed until release */
-        sel_suppressed = 1;
+        start_prev = st;
+        sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
     }
-    start_prev = st;
-    sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
+    /* ALBW_RECORD snapshots the finalized game input (including mouse Skip & single-screen taps),
+     * and ALBW_REPLAY injects recorded game input at the same boundary (once per game frame). */
+    plat_qol_input(&in);
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;
     return 1;

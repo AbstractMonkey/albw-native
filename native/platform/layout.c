@@ -3,6 +3,7 @@
  * change) and as its own translation unit by the Qt frontend. */
 #include "layout.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -645,12 +646,53 @@ int layout_load(LayoutConfig *c, const char *path) {
     return 0;
 }
 
+static FILE *layout_open_tmp(const char *path, char *tmp, size_t cap) {
+    static unsigned seq;
+    unsigned pid = (unsigned)getpid();
+    for (int tries = 0; tries < 64; tries++) {
+        if (snprintf(tmp, cap, "%s.tmp.%u.%u", path, pid, ++seq) >= (int)cap) { errno = ENAMETOOLONG; return NULL; }
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "w");
+            if (!f) { int e = errno; close(fd); remove(tmp); errno = e; }
+            return f;
+        }
+        if (errno != EEXIST) return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+static int layout_sync_parent_dir(const char *path) {
+#ifdef ALBW_WINDOWS
+    (void)path;
+    return 0;   /* lx_rename uses MOVEFILE_WRITE_THROUGH */
+#else
+    char dir[1100];
+    if (snprintf(dir, sizeof dir, "%s", path) >= (int)sizeof dir) return 0;
+    char *sl = strrchr(dir, '/');
+    if (sl) { if (sl == dir) sl[1] = 0; else *sl = 0; }
+    else snprintf(dir, sizeof dir, ".");
+    int dfd = open(dir, O_RDONLY);
+    if (dfd < 0) return 0;
+    int r = fsync(dfd), err = errno;
+    close(dfd);
+    if (r == 0 || err == EINVAL || err == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+        || err == EOPNOTSUPP
+#endif
+        || err == EBADF || err == EROFS)
+        return 0;
+    errno = err;
+    return -1;
+#endif
+}
+
 int layout_save(const LayoutConfig *c, const char *path) {
     if (!path) path = layout_default_path();
     if (mkdirs_for(path)) return -1;
-    char tmp[1100];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
+    char tmp[1140];
+    FILE *f = layout_open_tmp(path, tmp, sizeof tmp);
     if (!f) return -1;
     char r[32];
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
@@ -707,5 +749,5 @@ int layout_save(const LayoutConfig *c, const char *path) {
         remove(tmp);
         return -1;
     }
-    return 0;
+    return layout_sync_parent_dir(path);
 }

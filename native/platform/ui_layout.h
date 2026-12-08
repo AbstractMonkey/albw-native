@@ -70,7 +70,7 @@ typedef struct {
 } UiKern;
 #endif
 
-#define UI_MAX_VISIBLE_ROWS 48   /* Controls: 10 settings + 26 bindings; a search across every section */
+#define UI_MAX_VISIBLE_ROWS 128   /* all sections combined (~90 rows) for full settings search */
 
 typedef struct {
     UiRowKind kind;

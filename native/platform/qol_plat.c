@@ -37,17 +37,19 @@ static struct {
     int hint_bg_input;            /* SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS as last set (-1 = never) */
     QolLed led;
     int led_live;                 /* this run changed a controller light (so it is put back to rest) */
+    int led_retry_wait, led_retries;
     FILE *rec;                    /* ALBW_RECORD */
     QolRecorder recorder;
-    long rec_mark_every, rec_frames;
+    long rec_mark_every, rec_frames, rec_last_frame;
     char *rp_text;                /* ALBW_REPLAY script */
     QolReplay rp;
-    int rp_on;
-    long rp_frames;
+    int rp_on, rp_has_cur;
+    long rp_frames, rp_last_frame;
+    QolFrame rp_cur;
     float rp_tol;
     uint64_t t_prewarm, t_first;
     int startup_printed;
-} g_qol = {.focused = 1, .hint_bg_input = -1};
+} g_qol = {.focused = 1, .hint_bg_input = -1, .rec_last_frame = -1, .rp_last_frame = -1};
 
 /* ROM header checks passed (native/sdk/fs.c calls this, on whichever thread opens the ROM; its weak
  * default does nothing). Microseconds in 32 bits: a plain atomic on every target (71 minutes). */
@@ -78,22 +80,38 @@ static __attribute__((noinline)) void qol_led_to_rest(void) {
         input_set_led(g_qol.led.rgb[0], g_qol.led.rgb[1], g_qol.led.rgb[2]);
         g_qol.led_live = 0;
     }
+    g_qol.led_retry_wait = g_qol.led_retries = 0;
     qol_led_reset(&g_qol.led);   /* the next live colour is sent again */
 }
 
 static __attribute__((noinline)) void qol_led_frame(void) {
     if (!g_layout_cfg.gamepad_led || !g_qol.focused) {
         if (g_qol.led_live) qol_led_to_rest();
+        g_qol.led_retry_wait = g_qol.led_retries = 0;
         return;
     }
     int max = albw_rumble_player_max_hp(), hp = max > 0 ? albw_rumble_player_hp() : -1;
-    if (qol_led_step(&g_qol.led, hp, max, hp > 0 && rumble_hooks_is_low_hp(hp, max)) &&
-        input_set_led(g_qol.led.rgb[0], g_qol.led.rgb[1], g_qol.led.rgb[2]) > 0)
-        g_qol.led_live = 1;
+    int send = qol_led_step(&g_qol.led, hp, max, hp > 0 && rumble_hooks_is_low_hp(hp, max));
+    if (!send && g_qol.led_retry_wait > 0 && --g_qol.led_retry_wait == 0) send = 1;
+    if (send) {
+        int cap = 0;
+        int ok = input_set_led_checked(g_qol.led.rgb[0], g_qol.led.rgb[1], g_qol.led.rgb[2], &cap);
+        if (ok > 0) g_qol.led_live = 1;
+        if (ok < cap && g_qol.led_retries < 5) {
+            g_qol.led_retries++;
+            g_qol.led_retry_wait = 60;   /* bounded 1 Hz retry after transient HID failure */
+        } else {
+            g_qol.led_retry_wait = 0;
+            if (ok == cap) g_qol.led_retries = 0;
+        }
+    }
 }
 
 /* a save state loaded: its health is no damage (rumble_hooks_reset does the same for rumble) */
-static __attribute__((noinline)) void plat_qol_ss_loaded(void) { qol_led_reset(&g_qol.led); }
+static __attribute__((noinline)) void plat_qol_ss_loaded(void) {
+    g_qol.led_retry_wait = g_qol.led_retries = 0;
+    qol_led_reset(&g_qol.led);
+}
 
 /* ------------------------------------------------------------------ background */
 static __attribute__((noinline)) void plat_qol_bg_sync(void) {
@@ -103,6 +121,7 @@ static __attribute__((noinline)) void plat_qol_bg_sync(void) {
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, bg_input ? "1" : "0");
         g_qol.hint_bg_input = bg_input;
     }
+    input_set_bg_blocked(!focused && !bg_input);
     int mute = !focused && g_layout_cfg.bg_mute;
     if (mute != g_qol.muted) {
         aud_out_set_mute(mute);
@@ -131,6 +150,7 @@ static __attribute__((noinline)) void plat_qol_event(const SDL_Event *e) {
         plat_qol_bg_sync();
         break;
     case SDL_EVENT_GAMEPAD_ADDED: case SDL_EVENT_GAMEPAD_REMOVED:
+        g_qol.led_retry_wait = g_qol.led_retries = 0;
         qol_led_reset(&g_qol.led);   /* a new controller gets the colour on the next frame */
         break;
     default:
@@ -138,17 +158,22 @@ static __attribute__((noinline)) void plat_qol_event(const SDL_Event *e) {
     }
 }
 
-/* events kept through a background pause and put back afterwards: window / display / device changes
- * and releases (so nothing stays held); presses made elsewhere are dropped, and so are the pointer
- * crossing / expose window events (a mouse moved over the windows would fill the buffer and push
- * out a controller hotplug or a key release) */
+/* input topology and release events handled live during background pause so controller hotplug,
+ * remaps, and key/button releases are never dropped by a full replay buffer */
+static int qol_is_input_bookkeeping(Uint32 t) {
+    return t == SDL_EVENT_KEY_UP || t == SDL_EVENT_GAMEPAD_BUTTON_UP || t == SDL_EVENT_GAMEPAD_ADDED ||
+           t == SDL_EVENT_GAMEPAD_REMOVED || t == SDL_EVENT_GAMEPAD_REMAPPED || t == SDL_EVENT_JOYSTICK_ADDED ||
+           t == SDL_EVENT_JOYSTICK_REMOVED;
+}
+
+/* events kept through a background pause and put back afterwards: window / display / audio changes
+ * and mouse releases; window/display events coalesce by (type, id) so geometry streams cannot fill
+ * the buffer */
 static int qol_keep_event(Uint32 t) {
     if (t == SDL_EVENT_WINDOW_MOUSE_ENTER || t == SDL_EVENT_WINDOW_MOUSE_LEAVE || t == SDL_EVENT_WINDOW_EXPOSED)
         return 0;
     return t == SDL_EVENT_QUIT || (t >= SDL_EVENT_DISPLAY_FIRST && t <= SDL_EVENT_DISPLAY_LAST) ||
-           (t >= SDL_EVENT_WINDOW_FIRST && t <= SDL_EVENT_WINDOW_LAST) || t == SDL_EVENT_KEY_UP ||
-           t == SDL_EVENT_MOUSE_BUTTON_UP || t == SDL_EVENT_GAMEPAD_BUTTON_UP || t == SDL_EVENT_GAMEPAD_ADDED ||
-           t == SDL_EVENT_GAMEPAD_REMOVED || t == SDL_EVENT_JOYSTICK_ADDED || t == SDL_EVENT_JOYSTICK_REMOVED ||
+           (t >= SDL_EVENT_WINDOW_FIRST && t <= SDL_EVENT_WINDOW_LAST) || t == SDL_EVENT_MOUSE_BUTTON_UP ||
            t == SDL_EVENT_AUDIO_DEVICE_ADDED || t == SDL_EVENT_AUDIO_DEVICE_REMOVED;
 }
 
@@ -166,7 +191,24 @@ static __attribute__((noinline)) void qol_bg_pause_wait(void) {
             /* either window closed (separate windows send no SDL_EVENT_QUIT), as in plat_poll */
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) g_quit_req = 1;
             plat_qol_event(&e);
-            if (qol_keep_event(e.type) && nkeep < (int)(sizeof keep / sizeof *keep)) keep[nkeep++] = e;
+            if (qol_is_input_bookkeeping(e.type)) {
+                input_handle_event(&e);
+                continue;
+            }
+            if (!qol_keep_event(e.type)) continue;
+            int replaced = 0;
+            if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) {
+                for (int i = 0; i < nkeep; i++)
+                    if (keep[i].type == e.type && keep[i].window.windowID == e.window.windowID) {
+                        keep[i] = e; replaced = 1; break;
+                    }
+            } else if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) {
+                for (int i = 0; i < nkeep; i++)
+                    if (keep[i].type == e.type && keep[i].display.displayID == e.display.displayID) {
+                        keep[i] = e; replaced = 1; break;
+                    }
+            }
+            if (!replaced && nkeep < (int)(sizeof keep / sizeof *keep)) keep[nkeep++] = e;
         }
         if (g_qol.focused || !g_layout_cfg.bg_pause) break;
         SDL_WaitEventTimeout(NULL, 100);   /* wakes on the next event, leaves it queued */
@@ -187,55 +229,69 @@ static __attribute__((noinline)) void qol_rec_write(const char *line) {
 static __attribute__((noinline)) void qol_replay_stop(const char *why) {
     fprintf(stderr, "replay: %s\n", why);
     g_qol.rp_on = 0;
+    g_qol.rp_has_cur = 0;
 }
+
+static __attribute__((noinline)) int plat_qol_replaying(void) { return g_qol.rp_on; }
 
 static __attribute__((noinline)) void plat_qol_input(PlatInput *pi) {
     char line[200];
     if (g_qol.rp_on) {
-        QolFrame f;
-        float want[3];
-        for (;;) {
-            int r = qol_replay_next(&g_qol.rp, &f, want);
-            if (r == QOL_RP_MARK) {
-                const float *got = route_player_pos();
-                float d = 0;
-                if (!got) {
-                    fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, no player\n",
-                            g_qol.rp.step_line, g_qol.rp_frames, want[0], want[1], want[2]);
-                    g_quit_req = 1;
-                    g_qol.rp_on = 0;
-                    break;
+        if (g_plat_frames != g_qol.rp_last_frame) {
+            g_qol.rp_last_frame = g_plat_frames;
+            QolFrame f;
+            float want[3];
+            for (;;) {
+                int r = qol_replay_next(&g_qol.rp, &f, want);
+                if (r == QOL_RP_MARK) {
+                    const float *got = route_player_pos();
+                    float d = 0;
+                    if (!got) {
+                        fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, no player\n",
+                                g_qol.rp.step_line, g_qol.rp_frames, want[0], want[1], want[2]);
+                        g_quit_req = 1;
+                        g_qol.rp_on = 0;
+                        g_qol.rp_has_cur = 0;
+                        break;
+                    }
+                    if (qol_mark_diverged(want, got, g_qol.rp_tol, &d)) {
+                        fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, Link at "
+                                "%.3f %.3f %.3f (off by %.3f > %.3f)\n", g_qol.rp.step_line, g_qol.rp_frames, want[0],
+                                want[1], want[2], got[0], got[1], got[2], d, g_qol.rp_tol);
+                        g_quit_req = 1;
+                        g_qol.rp_on = 0;
+                        g_qol.rp_has_cur = 0;
+                        break;
+                    }
+                    continue;
                 }
-                if (qol_mark_diverged(want, got, g_qol.rp_tol, &d)) {
-                    fprintf(stderr, "replay: diverged at line %ld (frame %ld): mark %.3f %.3f %.3f, Link at "
-                            "%.3f %.3f %.3f (off by %.3f > %.3f)\n", g_qol.rp.step_line, g_qol.rp_frames, want[0],
-                            want[1], want[2], got[0], got[1], got[2], d, g_qol.rp_tol);
+                if (r == QOL_RP_FRAME) {
+                    g_qol.rp_cur = f;
+                    g_qol.rp_has_cur = 1;
+                    g_qol.rp_frames++;
+                } else if (r == QOL_RP_END) {
+                    snprintf(line, sizeof line, "done after %ld frames; the controls are yours", g_qol.rp_frames);
+                    qol_replay_stop(line);
+                } else {
+                    snprintf(line, sizeof line, "stopped: %s", g_qol.rp.err);
+                    qol_replay_stop(line);
                     g_quit_req = 1;
-                    g_qol.rp_on = 0;
-                    break;
                 }
-                continue;
+                break;
             }
-            if (r == QOL_RP_FRAME) {
-                pi->held = f.held | (f.touch ? KEY_TOUCH : 0);
-                pi->cpad_x = f.cx;
-                pi->cpad_y = f.cy;
-                pi->touch = f.touch;
-                pi->touch_x = f.tx;
-                pi->touch_y = f.ty;
-                g_qol.rp_frames++;
-            } else if (r == QOL_RP_END) {
-                snprintf(line, sizeof line, "done after %ld frames; the controls are yours", g_qol.rp_frames);
-                qol_replay_stop(line);
-            } else {
-                snprintf(line, sizeof line, "stopped: %s", g_qol.rp.err);
-                qol_replay_stop(line);
-                g_quit_req = 1;
-            }
-            break;
+        }
+        if (g_qol.rp_on && g_qol.rp_has_cur) {
+            const QolFrame *f = &g_qol.rp_cur;
+            pi->held = f->held | (f->touch ? KEY_TOUCH : 0);
+            pi->cpad_x = f->cx;
+            pi->cpad_y = f->cy;
+            pi->touch = f->touch;
+            pi->touch_x = f->tx;
+            pi->touch_y = f->ty;
         }
     }
-    if (g_qol.rec) {
+    if (g_qol.rec && g_plat_frames != g_qol.rec_last_frame) {
+        g_qol.rec_last_frame = g_plat_frames;
         /* a checkpoint before this frame's input: a replay compares it at the same point */
         if (g_qol.rec_mark_every > 0 && g_qol.rec_frames > 0 && g_qol.rec_frames % g_qol.rec_mark_every == 0) {
             const float *p = route_player_pos();
@@ -378,21 +434,43 @@ static __attribute__((noinline)) void qol_redact_set(QolRedactSet *s) {
         s->secret[s->n] = s->home_fwd; s->repl[s->n++] = "%USERPROFILE%";
     }
     if (home && strlen(home) > 1) { s->secret[s->n] = home; s->repl[s->n++] = "~"; }
-    if (u && strlen(u) >= 3) { s->secret[s->n] = u; s->repl[s->n++] = "<user>"; }
-    if (un && strlen(un) >= 3 && (!u || strcmp(u, un))) { s->secret[s->n] = un; s->repl[s->n++] = "<user>"; }
+    if (u && *u) { s->secret[s->n] = u; s->repl[s->n++] = "<user>"; }
+    if (un && *un && (!u || strcmp(u, un))) { s->secret[s->n] = un; s->repl[s->n++] = "<user>"; }
 }
 
 static __attribute__((noinline)) int qol_write_redacted(const char *path, const char *text, const QolRedactSet *s) {
-    /* worst case: a 4-character USERPROFILE ("C:\\x") becomes the 13 of "%USERPROFILE%" */
-    size_t n = strlen(text), cap = n * 4 + 1024;
-    char *out = (char *)malloc(cap);
-    FILE *f = out ? fopen(path, "wb") : NULL;
-    if (!f) { free(out); return -1; }
-    qol_redact(text, out, cap, s->secret, s->repl, s->n);
-    size_t len = strlen(out);
-    int bad = fwrite(out, 1, len, f) != len;
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    char *line_in = NULL, *line_out = NULL;
+    size_t in_cap = 0, out_cap = 0;
+    int bad = 0;
+    const char *p = text;
+    while (*p && !bad) {
+        const char *nl = strchr(p, '\n');
+        size_t chunk = nl ? (size_t)(nl - p) + 1 : strlen(p);
+        if (chunk + 1 > in_cap) {
+            size_t nc = chunk + 1024;
+            char *nb = (char *)realloc(line_in, nc);
+            if (!nb) { bad = 1; break; }
+            line_in = nb; in_cap = nc;
+        }
+        /* worst case: 1-char username -> "<user>" (6x) or 4-char profile -> "%USERPROFILE%" (3.25x) */
+        size_t need = chunk * 7 + 1024;
+        if (need > out_cap) {
+            char *nb = (char *)realloc(line_out, need);
+            if (!nb) { bad = 1; break; }
+            line_out = nb; out_cap = need;
+        }
+        memcpy(line_in, p, chunk);
+        line_in[chunk] = 0;
+        qol_redact(line_in, line_out, out_cap, s->secret, s->repl, s->n);
+        size_t len = strlen(line_out);
+        if (fwrite(line_out, 1, len, f) != len) bad = 1;
+        p += chunk;
+    }
+    free(line_in);
+    free(line_out);
     if (fclose(f)) bad = 1;
-    free(out);
     return bad ? -1 : 0;
 }
 
@@ -417,22 +495,29 @@ static __attribute__((noinline)) int qol_copy_log(const char *src, const char *d
 
 /* both game screens as the last frame left them (the menu is drawn over the window, not into them) */
 static __attribute__((noinline)) int qol_report_shots(const char *dir) {
+    if (!SDL_GL_GetCurrentContext()) return 0;
     int saved = 0;
-    GLint prev = 0;
-    glGetIntegerv(0x8CA6 /* GL_FRAMEBUFFER_BINDING */, &prev);
+    GLint prev_draw = 0, prev_read = 0;
+    glGetIntegerv(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */, &prev_draw);
+    glGetIntegerv(0x8CAA /* GL_READ_FRAMEBUFFER_BINDING */, &prev_read);
     for (int i = 0; i < 2; i++) {
         Target *t = &screens[i];
         if (!t->fbo || t->w <= 0 || t->h <= 0) continue;
-        uint8_t *px = (uint8_t *)malloc((size_t)t->w * t->h * 4);
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, t->fbo);
+        if (glCheckFramebufferStatus(0x8CA8 /* GL_READ_FRAMEBUFFER */) != GL_FRAMEBUFFER_COMPLETE) continue;
+        uint8_t *px = (uint8_t *)calloc((size_t)t->w * t->h, 4);
         if (!px) continue;
-        glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
+        for (int k = 0; k < 32 && glGetError && glGetError() != 0 /* GL_NO_ERROR */; k++) {}
         glReadPixels(0, 0, t->w, t->h, 0x1908 /*GL_RGBA*/, 0x1401 /*GL_UNSIGNED_BYTE*/, px);
-        char path[1200];
-        snprintf(path, sizeof path, "%s/screen-%s.png", dir, i ? "bottom" : "top");
-        if (!qol_write_png(path, px, t->w, t->h)) saved++;
+        if (!glGetError || glGetError() == 0 /* GL_NO_ERROR */) {
+            char path[1200];
+            snprintf(path, sizeof path, "%s/screen-%s.png", dir, i ? "bottom" : "top");
+            if (!qol_write_png(path, px, t->w, t->h)) saved++;
+        }
         free(px);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
+    glBindFramebuffer(0x8CA9 /* GL_DRAW_FRAMEBUFFER */, (GLuint)prev_draw);
+    glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, (GLuint)prev_read);
     return saved;
 }
 
@@ -565,6 +650,35 @@ static __attribute__((noinline)) void plat_qol_report(void) {
 }
 
 /* ------------------------------------------------------------------ lifecycle */
+#ifdef ALBW_WINDOWS
+typedef struct {
+    const char *prefix;
+    size_t plen;
+    unsigned my_pid;
+    time_t now;
+    int removed;
+} QolWinTmpSweep;
+
+static SDL_EnumerationResult SDLCALL qol_win_tmp_cb(void *ud, const char *dirname, const char *fname) {
+    QolWinTmpSweep *sw = (QolWinTmpSweep *)ud;
+    if (strncmp(fname, sw->prefix, sw->plen) != 0) return SDL_ENUM_CONTINUE;
+    const char *suf = fname + sw->plen;
+    if (!(*suf >= '0' && *suf <= '9')) return SDL_ENUM_CONTINUE;
+    char *end;
+    unsigned long pid = strtoul(suf, &end, 10);
+    if (!pid || (unsigned)pid == sw->my_pid || *end != '.') return SDL_ENUM_CONTINUE;
+    end++;
+    if (!(*end >= '0' && *end <= '9')) return SDL_ENUM_CONTINUE;
+    while (*end >= '0' && *end <= '9') end++;
+    if (*end) return SDL_ENUM_CONTINUE;
+    char full[1200];
+    if (snprintf(full, sizeof full, "%s%s", dirname, fname) < (int)sizeof full && qol_tmp_is_aged(full, sw->now) &&
+        remove(full) == 0)
+        sw->removed++;
+    return SDL_ENUM_CONTINUE;
+}
+#endif
+
 static __attribute__((noinline)) void qol_clean_tmp(void) {
     static char slots[10][1100];
     const char *paths[12];
@@ -581,6 +695,26 @@ static __attribute__((noinline)) void qol_clean_tmp(void) {
         paths[n++] = slots[i];
     }
     int removed = qol_remove_stale_tmp(paths, n);
+#ifdef ALBW_WINDOWS
+    time_t now = time(NULL);
+    unsigned me = (unsigned)getpid();
+    for (int i = 0; i < n; i++) {
+        if (!paths[i] || !paths[i][0]) continue;
+        char dir[1024];
+        snprintf(dir, sizeof dir, "%s", paths[i]);
+        for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
+        char *sl = strrchr(dir, '/');
+        const char *base = sl ? sl + 1 : dir;
+        char prefix[300];
+        int pl = snprintf(prefix, sizeof prefix, "%s.tmp.", base);
+        if (pl <= 0 || pl >= (int)sizeof prefix) continue;
+        if (sl) { if (sl == dir) sl[1] = 0; else *sl = 0; }
+        else snprintf(dir, sizeof dir, ".");
+        QolWinTmpSweep sw = {prefix, (size_t)pl, me, now, 0};
+        SDL_EnumerateDirectory(dir, qol_win_tmp_cb, &sw);
+        removed += sw.removed;
+    }
+#endif
     if (removed) fprintf(stderr, "startup: removed %d stale .tmp file%s (a write cut off by a crash)\n", removed,
                          removed == 1 ? "" : "s");
 }

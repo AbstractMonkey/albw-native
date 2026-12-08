@@ -9,7 +9,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+#include <utime.h>
 
 static int g_fail, g_checks;
 #define CHECK(c) do { g_checks++; if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); g_fail++; } } while (0)
@@ -321,7 +325,7 @@ static void test_files(void) {
     CHECK(qol_rotate_log(log) == 1);                       /* replaces the older .1 */
     CHECK(file_text(log1, buf, sizeof buf) == 0 && !strcmp(buf, "second"));
 
-    char cfg[300], tmp[300], other[300];
+    char cfg[300], tmp[300], tmp_live[340], tmp_dead[340], other[300];
     snprintf(cfg, sizeof cfg, "%s/layout.cfg", dir);
     snprintf(tmp, sizeof tmp, "%s/layout.cfg.tmp", dir);
     snprintf(other, sizeof other, "%s/input.cfg", dir);
@@ -338,9 +342,39 @@ static void test_files(void) {
         fclose(nf);
     }
     const char *paths[] = {cfg, other};
+    /* Fresh legacy .tmp is NOT removed (could belong to an active older-build writer) */
+    CHECK(qol_remove_stale_tmp(paths, 2) == 0);
+    CHECK(access(tmp, F_OK) == 0);
+    /* Aged legacy .tmp IS removed */
+    struct utimbuf old_t = {time(NULL) - 120, time(NULL) - 120};
+    CHECK(utime(tmp, &old_t) == 0);
     CHECK(qol_remove_stale_tmp(paths, 2) == 1);
     CHECK(access(tmp, F_OK) != 0);
+    /* Live-PID exclusive .tmp.<pid>.<seq> is preserved; dead-PID one is removed */
+    snprintf(tmp_live, sizeof tmp_live, "%s.tmp.%u.1", cfg, (unsigned)getpid());
+    f = fopen(tmp_live, "w"); fputs("live", f); fclose(f);
+    pid_t dead_pid = fork();
+    if (dead_pid == 0) _exit(0);
+    CHECK(dead_pid > 0);
+    int st = 0;
+    if (dead_pid > 0) waitpid(dead_pid, &st, 0);
+    snprintf(tmp_dead, sizeof tmp_dead, "%s.tmp.%u.1", cfg, (unsigned)dead_pid);
+    f = fopen(tmp_dead, "w"); fputs("dead", f); fclose(f);
+    CHECK(qol_remove_stale_tmp(paths, 2) == 1);
+    CHECK(access(tmp_dead, F_OK) != 0);
+    CHECK(access(tmp_live, F_OK) == 0);
+    remove(tmp_live);
     CHECK(qol_remove_stale_tmp(paths, 2) == 0);
+    /* Failed log rotation preserves .1 and returns -1 (directory over .1 blocks rename) */
+    char badlog[300], badlog1[300];
+    snprintf(badlog, sizeof badlog, "%s/fail.log", dir);
+    snprintf(badlog1, sizeof badlog1, "%s/fail.log.1", dir);
+    CHECK(mkdir(badlog1, 0755) == 0);
+    f = fopen(badlog, "w"); fputs("keep", f); fclose(f);
+    CHECK(qol_rotate_log(badlog) == -1);
+    CHECK(file_text(badlog, buf, sizeof buf) == 0 && !strcmp(buf, "keep"));
+    remove(badlog);
+    rmdir(badlog1);
     remove(log1);
     rmdir(dir);
 }
@@ -398,6 +432,37 @@ static void test_review_fixes(void) {
     CHECK(qol_toggle_apply(&t, K_B, K_B) == 0);
     CHECK(qol_toggle_apply(&t, 0, K_B) == 0);
     CHECK(qol_toggle_apply(&t, K_B, K_B) == K_B);
+    /* Sol review fixes: strict replay bounds/overflow/overlong steps & short-username redaction */
+    char overlong[320];
+    strcpy(overlong, "wait 1");
+    memset(overlong + 6, ' ', 260);
+    strcpy(overlong + 266, "garbage\n");
+    qol_replay_init(&rp, overlong);
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR && strstr(rp.err, "line 1") != NULL);
+    qol_replay_init(&rp, "hold A 1 stick 65536 0\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "hold A 1 stick -200 0\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "touch 320 0\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "touch 0 240\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "hold A 12stick 50 0\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "hold 0x100000001 1\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "hold 0x-1 1\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "wait 99999999999999999999\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "mark 1 2 nan\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    qol_replay_init(&rp, "mark 1 2 1e50\n");
+    CHECK(qol_replay_next(&rp, &f, mk) == QOL_RP_ERROR);
+    const char *short_sec[] = {"al", "x"};
+    const char *short_rep[] = {"<user>", "<user>"};
+    qol_redact("Link albw /mnt/al/log (AL) x86 user=x", out, sizeof out, short_sec, short_rep, 2);
+    CHECK(!strcmp(out, "Link albw /mnt/<user>/log (<user>) x86 user=<user>"));
 }
 
 int main(void) {

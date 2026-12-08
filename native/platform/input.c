@@ -6,6 +6,7 @@
 #include <SDL3/SDL.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -226,13 +227,17 @@ static char in_path_default[512], in_path_loaded[512];
 static struct timespec in_mtime_loaded;
 static char in_last_err[1024], in_err_ret[1024];
 static int in_menu_prev, in_quit_prev;   /* controllers: edge detection on held state */
-static int in_kb_menu_ev, in_kb_quit_ev, in_kb_screen_ev, in_screen_prev; /* keyboard: from key-down events (keys a frontend layer
-                                      consumed before input_handle_event() never count) */
+static int in_kb_menu_ev, in_kb_quit_ev, in_kb_screen_ev, in_screen_prev, in_screen_spoiled;
 static unsigned in_frame_count;
 static char in_cap_name[48];
 static uint32_t in_cap_id;
 static int in_cap_new;
 static in_Consumed in_suppressed;
+static QolToggle in_toggle;
+static int in_bg_blocked;
+static const bool *in_ext_keys;
+
+static const bool *in_key_state(void) { return in_ext_keys ? in_ext_keys : SDL_GetKeyboardState(NULL); }
 
 static void in_err_add(const char *fmt, ...) {
     size_t len = strlen(in_last_err);
@@ -391,6 +396,9 @@ static void in_apply_config(void) {
         in_compile_pad(&in_pads[i]);
         in_pad_sensors(&in_pads[i]);
     }
+    /* Dropping latches on config reload/replacement prevents a removed binding from stranding a
+     * latched toggle permanently held; anything still held must be released before re-latching. */
+    qol_toggle_reset(&in_toggle, ~0u);
 }
 
 /* ------------------------------------------------------------------ hotplug */
@@ -557,14 +565,14 @@ void input_shutdown(void) {
 
 /* key-down of sc completes an alternative of b (the other keys of a combination held) */
 static int in_key_triggers(const in_Bind *b, SDL_Scancode sc) {
-    const bool *ks = SDL_GetKeyboardState(NULL);
+    const bool *ks = in_key_state();
     for (int i = 0; i < b->n; i++) {
         const in_Alt *A = &b->a[i];
         int has = 0, others = 1;
         for (int k = 0; k < A->n; k++) {
             if (A->e[k].kind != EL_KEY) others = 0;
             else if (A->e[k].idx == (int)sc) has = 1;
-            else others &= ks[A->e[k].idx];
+            else others &= ks && ks[A->e[k].idx];
         }
         if (has && others) return 1;
     }
@@ -725,7 +733,6 @@ static void in_pick_larger(int16_t *dx, int16_t *dy, int x, int y) {
 
 /* hold-to-toggle latches (qol.h). WALK has no 3DS button bit: it latches under a bit no button uses. */
 #define IN_WALK_LATCH_BIT (1u << 24)
-static QolToggle in_toggle;
 
 static uint32_t in_toggle_key_mask(uint32_t actions) {
     uint32_t m = 0;
@@ -770,20 +777,42 @@ void input_set_toggle_actions(uint32_t actions) {
     pthread_mutex_lock(&in_mu);
     in_ensure_cfg();
     g_input_cfg.toggle = actions & IN_TOGGLE_ACTIONS;
+    in_toggle.latched &= in_toggle_key_mask(g_input_cfg.toggle);
     pthread_mutex_unlock(&in_mu);
 }
 
-int input_set_led(uint8_t r, uint8_t g, uint8_t b) {
-    int n = 0;
+int input_set_led_checked(uint8_t r, uint8_t g, uint8_t b, int *attempted) {
+    int n = 0, cap = 0;
     pthread_mutex_lock(&in_mu);
     for (int i = 0; i < in_npads; i++) {
         SDL_Gamepad *gp = in_pads[i].gp;
         if (!gp || !SDL_GetBooleanProperty(SDL_GetGamepadProperties(gp), SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, false))
             continue;
+        cap++;
         if (SDL_SetGamepadLED(gp, r, g, b)) n++;
     }
     pthread_mutex_unlock(&in_mu);
+    if (attempted) *attempted = cap;
     return n;
+}
+
+int input_set_led(uint8_t r, uint8_t g, uint8_t b) {
+    return input_set_led_checked(r, g, b, NULL);
+}
+
+void input_set_bg_blocked(int blocked) {
+    pthread_mutex_lock(&in_mu);
+    in_bg_blocked = blocked ? 1 : 0;
+    if (in_bg_blocked) {
+        in_menu_prev = in_quit_prev = in_screen_prev = in_screen_spoiled = 0;
+    }
+    pthread_mutex_unlock(&in_mu);
+}
+
+void input_set_key_source(const bool *keys) {
+    pthread_mutex_lock(&in_mu);
+    in_ext_keys = keys;
+    pthread_mutex_unlock(&in_mu);
 }
 
 int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp_out) {
@@ -799,7 +828,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     }
     pthread_mutex_lock(&in_mu);
     in_ensure_cfg();
-    const bool *ks = SDL_GetKeyboardState(NULL);
+    const bool *ks = in_key_state();
     uint32_t kb = 0, gp = 0;
     int menu = 0, quit = 0, screen = 0, menu_any = 0;
 
@@ -846,27 +875,30 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in->cstick_x = (int16_t)x;
     in->cstick_y = (int16_t)y;
 
-    /* controllers */
+    /* controllers (gated off when unfocused with background_input disabled so cached held SDL
+     * button/stick states cannot keep driving the game) */
     const in_Pad *motion_pad = NULL;
-    for (int i = 0; i < in_npads; i++) {
-        const in_Pad *p = &in_pads[i];
-        in_Consumed pc = {{0}, in_suppressed.btn};
-        menu |= in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, &pc);
-        quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, NULL, &pc);
-        int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, NULL);
-        menu_any |= m;
-        screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, NULL, &pc);   /* not inside the menu combo */
-        if (!g_input_cfg.multi && p->id != in_active_id) continue;
-        for (int a = 0; a <= IN_DRIGHT; a++)
-            if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
-        walk |= in_bind_held(&p->p.bind[IN_WALK], p, NULL, &pc, NULL);
-        in_read_stick(p->gp, p->p.circle_pad, p->p.dz, p->p.outer, &x, &y);
-        in_digital_stick(p->p.bind, IN_CPAD_UP, p, NULL, &pc, &x, &y);
-        in_pick_larger(&in->cpad_x, &in->cpad_y, x, y);
-        in_read_stick(p->gp, p->p.c_stick, p->p.cdz, p->p.outer, &x, &y);
-        in_digital_stick(p->p.bind, IN_CSTICK_UP, p, NULL, &pc, &x, &y);
-        in_pick_larger(&in->cstick_x, &in->cstick_y, x, y);
-        if (!motion_pad && p->sensors_on) motion_pad = p;
+    if (!in_bg_blocked) {
+        for (int i = 0; i < in_npads; i++) {
+            const in_Pad *p = &in_pads[i];
+            in_Consumed pc = {{0}, in_suppressed.btn};
+            menu |= in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, &pc);
+            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, NULL, &pc);
+            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, NULL, NULL);
+            menu_any |= m;
+            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, NULL, &pc);   /* not inside the menu combo */
+            if (!g_input_cfg.multi && p->id != in_active_id) continue;
+            for (int a = 0; a <= IN_DRIGHT; a++)
+                if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
+            walk |= in_bind_held(&p->p.bind[IN_WALK], p, NULL, &pc, NULL);
+            in_read_stick(p->gp, p->p.circle_pad, p->p.dz, p->p.outer, &x, &y);
+            in_digital_stick(p->p.bind, IN_CPAD_UP, p, NULL, &pc, &x, &y);
+            in_pick_larger(&in->cpad_x, &in->cpad_y, x, y);
+            in_read_stick(p->gp, p->p.c_stick, p->p.cdz, p->p.outer, &x, &y);
+            in_digital_stick(p->p.bind, IN_CSTICK_UP, p, NULL, &pc, &x, &y);
+            in_pick_larger(&in->cstick_x, &in->cstick_y, x, y);
+            if (!motion_pad && p->sensors_on) motion_pad = p;
+        }
     }
 
     /* motion: SDL gives m/s^2 and rad/s */
@@ -890,10 +922,9 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     /* controller SCREEN (right-stick click) fires on release, and only if the menu combo (both
      * sticks) was not held meanwhile: R3 landing a frame before L3 flipped the screen and then
      * opened the menu */
-    static int screen_spoiled;
-    if (menu_any) screen_spoiled = 1;
-    in->screen = (!screen && in_screen_prev && !screen_spoiled) || in_kb_screen_ev;
-    if (!screen && !menu_any) screen_spoiled = 0;
+    if (menu_any) in_screen_spoiled = 1;
+    in->screen = (!screen && in_screen_prev && !in_screen_spoiled) || in_kb_screen_ev;
+    if (!screen && !menu_any) in_screen_spoiled = 0;
     in_screen_prev = screen;
     in_menu_prev = menu;
     in_quit_prev = quit;
@@ -1173,14 +1204,55 @@ static void in_write_profile(FILE *f, const InputPadProfile *p, int is_default) 
             fprintf(f, "%s = %s\n", in_ACTION_NAMES[a], p->bind[a][0] ? p->bind[a] : "none");
 }
 
+static FILE *in_open_tmp(const char *path, char *tmp, size_t cap) {
+    static unsigned seq;
+    unsigned pid = (unsigned)getpid();
+    for (int tries = 0; tries < 64; tries++) {
+        if (snprintf(tmp, cap, "%s.tmp.%u.%u", path, pid, ++seq) >= (int)cap) { errno = ENAMETOOLONG; return NULL; }
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+        if (fd >= 0) {
+            FILE *f = fdopen(fd, "w");
+            if (!f) { int e = errno; close(fd); remove(tmp); errno = e; }
+            return f;
+        }
+        if (errno != EEXIST) return NULL;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
+static int in_sync_parent_dir(const char *path) {
+#ifdef ALBW_WINDOWS
+    (void)path;
+    return 0;   /* lx_rename uses MOVEFILE_WRITE_THROUGH */
+#else
+    char dir[600];
+    if (snprintf(dir, sizeof dir, "%s", path) >= (int)sizeof dir) return 0;
+    char *sl = strrchr(dir, '/');
+    if (sl) { if (sl == dir) sl[1] = 0; else *sl = 0; }
+    else snprintf(dir, sizeof dir, ".");
+    int dfd = open(dir, O_RDONLY);
+    if (dfd < 0) return 0;
+    int r = fsync(dfd), err = errno;
+    close(dfd);
+    if (r == 0 || err == EINVAL || err == ENOTSUP
+#if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
+        || err == EOPNOTSUPP
+#endif
+        || err == EBADF || err == EROFS)
+        return 0;
+    errno = err;
+    return -1;
+#endif
+}
+
 int input_save(const char *path) {
     if (!path) path = input_config_path();
     pthread_mutex_lock(&in_mu);
     in_ensure_cfg();
     in_last_err[0] = 0;
-    char tmp[600];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = in_mkdirs(path) ? NULL : fopen(tmp, "w");
+    char tmp[640];
+    FILE *f = in_mkdirs(path) ? NULL : in_open_tmp(path, tmp, sizeof tmp);
     if (!f) {
         in_err_add("%s: %s", path, strerror(errno));
         pthread_mutex_unlock(&in_mu);
@@ -1219,6 +1291,11 @@ int input_save(const char *path) {
     if (bad || rename(tmp, path)) {
         in_err_add("%s: %s", path, strerror(errno));
         remove(tmp);
+        pthread_mutex_unlock(&in_mu);
+        return -1;
+    }
+    if (in_sync_parent_dir(path)) {
+        in_err_add("%s: %s", path, strerror(errno));
         pthread_mutex_unlock(&in_mu);
         return -1;
     }
