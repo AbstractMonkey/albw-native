@@ -20,6 +20,7 @@
 import argparse
 import collections
 import concurrent.futures as cf
+import glob
 import json
 import os
 import re
@@ -28,6 +29,7 @@ import subprocess
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # noqa: E402
 from albw_jobs import albw_jobs  # noqa: E402
+import pmf_call_fix  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "decomp")
@@ -511,7 +513,7 @@ def mirror(decomp):
     for sub in ("src", os.path.join("shared", "include")):
         for dp, _, files in os.walk(os.path.join(decomp, sub)):
             for f in files:
-                if not f.endswith((".c", ".cpp", ".cc", ".h", ".hpp", ".inc")):
+                if not f.endswith((".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".inc")):
                     continue
                 s = os.path.join(dp, f)
                 d = os.path.join(OUT, os.path.relpath(s, decomp))
@@ -802,7 +804,7 @@ def build_one(job):
     obj = os.path.join(OUT, "obj", path + ".o")
     fin = os.path.join(OUT, "obj", path + ".final.o")
     os.makedirs(os.path.dirname(obj), exist_ok=True)
-    cpp = path.endswith((".cpp", ".cc"))
+    cpp = path.endswith((".cpp", ".cc", ".cxx"))
     cmd = ["clang", "--target=" + TARGET, "-c", "-O1", "-g0", "-w", "-ffunction-sections",
            "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-fwrapv", "-fno-exceptions",
            "-ferror-limit=3", "-include", COMPAT,
@@ -828,7 +830,18 @@ def build_one(job):
     matched_src = not path.startswith("ghidra_fallback/") and "/nonmatching/" not in path
     lay_file = fin + ".layout64"
     layout = []
-    if not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src)):
+    stale = not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src))
+    if cpp and pmf_call_fix.applies(path):
+        # pointer-to-member calls -> ALBW_PMF_CALL (the game's PMFs are ARM-ABI, tools/pmf_call_fix.py):
+        # rewritten in place (only when the text holds one, so a clean tree rebuilds nothing); an
+        # object built from a raw `->*` / `.*` text is rebuilt; one the rewrite cannot handle is never
+        # compiled (error "pmf: ...": main() / snapshot_main() fail the build)
+        try:
+            if pmf_call_fix.fix_file(src):
+                stale = True
+        except pmf_call_fix.PmfError as e:
+            return {"path": path, "addrs": addrs, "ok": False, "error": "pmf: %s" % e}
+    if stale:
         if not cpp and pmf_this_enabled() and "/ghidra_fallback/" in src:
             text = open(src).read()
             new_text = stack_arg_rewrite(pmf_this_rewrite(text))
@@ -1001,7 +1014,7 @@ def _invalidate_stale_pick_primary(jobs):
         return 0
     n = 0
     for path, addrs, _ in jobs:
-        if not path.endswith((".cpp", ".cc")):
+        if not path.endswith((".cpp", ".cc", ".cxx")):
             continue
         fin = os.path.join(OUT, "obj", path + ".final.o")
         src = os.path.join(OUT, path)
@@ -1022,6 +1035,128 @@ def _stamp_pick_primary():
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, PICK_PRIMARY_STAMP), "w", encoding="utf-8") as fh:
         fh.write("v2\n")
+
+
+GHIDRA_ALT = "ghidra_alt"   # <snapshot>/ghidra_alt/<ADDR>.c: tools/export_snapshot.py --ghidra-alt (GitHub #64)
+
+
+def _stage(src, rel):
+    """copy src to OUT/rel unless OUT/rel already holds the same bytes (a staged file of another
+    snapshot can be newer than this one's: mtimes are not compared); rel"""
+    dst = os.path.join(OUT, rel)
+    with open(src, "rb") as fh:
+        data = fh.read()
+    try:
+        with open(dst, "rb") as fh:
+            same = fh.read() == data
+    except OSError:
+        same = False
+    if not same:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as fh:
+            fh.write(data)
+        os.utime(dst)   # newer than any object built from another text
+    return rel
+
+
+def snapshot_ghidra_sources(snap, addr):
+    """The Ghidra sources (paths relative to OUT) a snapshot build can use for a matched address
+    whose matched object cannot be used (64-bit layout-critical), in the order to try them:
+    <snap>/ghidra_alt/<ADDR>.c (bundled by tools/export_snapshot.py --ghidra-alt, converted for the
+    target) staged as OUT/ghidra_fallback/ghidra_alt/<aaa>/func_<ADDR>.c, then the snapshot's own
+    Ghidra source of the address (src/ghidra_fallback/<dump>/<aaa>/func_<ADDR>.c), staged again by
+    content: snapshot_main's copy keeps an OUT file that is newer than the snapshot's, which can be
+    another snapshot's text. Empty: the matched object stays."""
+    out = []
+    alt = os.path.join(snap, GHIDRA_ALT, addr + ".c")
+    if os.path.isfile(alt):
+        out.append(_stage(alt, os.path.join("ghidra_fallback", GHIDRA_ALT, addr[:3], "func_%s.c" % addr)))
+    for p in sorted(glob.glob(os.path.join(snap, "src", "ghidra_fallback", "*", addr[:3], "func_%s.c" % addr))):
+        out.append(_stage(p, os.path.relpath(p, os.path.join(snap, "src"))))
+    return out
+
+
+def final_obj(r):
+    """the object a result links: r["obj"] (a sidecar, snapshot_layout_fallback) or its .final.o"""
+    return r.get("obj") or os.path.join(OUT, "obj", r["path"] + ".final.o")
+
+
+def localize_impls(r, impls):
+    """r with its returns-this impls (func_<A>__impl) renamed func_<A>__superseded_impl and made
+    local, in a sidecar object next to the cached .final.o (left as it is: the next build reuses
+    it); the sidecar is what links. Local is not enough: tools/link*.sh list every defined
+    `__impl$` symbol, local ones too (llvm-nm --defined-only), and a thunk for a local impl would
+    not link. The object's own calls keep reaching its body under the new name."""
+    fin = final_obj(r)
+    side = os.path.join(OUT, "obj", r["path"] + ".partial.o")
+    args = []
+    for s in impls:
+        new = s[:-len("__impl")] + "__superseded_impl"
+        args += ["--redefine-sym", "%s=%s" % (s, new), "--localize-symbol=" + s, "--localize-symbol=" + new]
+    p = subprocess.run(["llvm-objcopy"] + args + [fin, side], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError("llvm-objcopy %s: %s" % (fin, p.stderr.strip()[:200]))
+    return dict(r, obj=side)
+
+
+def snapshot_layout_fallback(snap, res, nproc, build=None, log=print, localize=None):
+    """64-bit snapshot build: the addresses of matched objects with pointer-sized game-memory words
+    (layout64) are built from a Ghidra version where the snapshot has one (snapshot_ghidra_sources:
+    the next one is tried when one fails to compile), as the full build does from its Ghidra dump.
+    Link order: tools/link*.sh `ld.lld -r` keeps the first weak func_<ADDR>, and an address can
+    have several matched owners (00138DC0 has three), so every fallback object goes first, before
+    every matched object. A layout-critical matched object leaves the link when every address of it
+    has a fallback; one that stays (its other addresses) keeps its weak func_<A> behind the
+    fallback's, but its returns-this impl func_<A>__impl would get a strong func_<A> thunk
+    (tools/link64.sh) over the fallback: it is renamed and made local in a sidecar object
+    (localize_impls).
+    A fallback that does not compile is a warning, not a failure: the matched objects keep the
+    address. Returns (results, layout-critical objects, fallback objects)."""
+    build = build or build_one
+    localize = localize or localize_impls
+    pending = {}   # addr -> [candidates] (once per address, whatever its number of owners)
+    layout_n = 0
+    for r in res:
+        if not (r["ok"] and r.get("layout64")):
+            continue
+        layout_n += 1
+        for addr in r["addrs"]:
+            if addr not in pending:
+                cands = snapshot_ghidra_sources(snap, addr)
+                if cands:
+                    pending[addr] = cands
+    fbs = []
+    while pending:
+        order = sorted(pending)
+        with cf.ThreadPoolExecutor(nproc) as ex:
+            out = list(ex.map(build, [(pending[a][0], [a], None) for a in order]))
+        nxt = {}
+        for addr, fr in zip(order, out):
+            cands = pending[addr]
+            if fr["ok"] and addr in fr["primary"]:
+                fbs.append(fr)
+                continue
+            log("WARNING: 64-bit fallback %s for %s does not build (%s)%s"
+                % (cands[0], addr, fr.get("error", "no func_%s" % addr),
+                   ", trying %s" % cands[1] if len(cands) > 1 else ", the matched object keeps it"))
+            if len(cands) > 1:
+                nxt[addr] = cands[1:]
+        pending = nxt
+    if not fbs:
+        return res, layout_n, 0
+    replaced = {a for f in fbs for a in f["primary"]}
+    kept = []
+    for r in res:
+        if r["ok"] and r.get("layout64") and set(r["addrs"]) <= replaced:
+            continue   # every address has a fallback
+        if r["ok"]:
+            defs = set(r.get("defs") or ())
+            impls = sorted("func_%s__impl" % a for a in set(r["addrs"]) & replaced
+                           if "func_%s__impl" % a in defs)
+            if impls:
+                r = localize(r, impls)
+        kept.append(r)
+    return fbs + kept, layout_n, len(fbs)
 
 
 def snapshot_main(a):
@@ -1078,13 +1213,20 @@ def snapshot_main(a):
     _invalidate_stale_pick_primary(jobs)
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         res = list(ex.map(one, jobs))
+    if ARCH64:
+        res, layout_n, alt_n = snapshot_layout_fallback(snap, res, a.jobs)
+        print("64-bit layout-critical matched sources: %d, Ghidra versions compiled instead: %d (%s)"
+              % (layout_n, alt_n, "ghidra_alt/" if os.path.isdir(os.path.join(snap, GHIDRA_ALT)) else "no ghidra_alt/"))
     ok = [r for r in res if r["ok"]]
     bad = [(r["path"], r["error"]) for r in res if not r["ok"]]
+    for p, e in bad:
+        if e.startswith("pmf:"):
+            print("PMF ERROR (not compiled): %s" % e)
     defined = set()
     for r in ok:
         defined.update(r["defs"])
     und = collections.Counter(u for r in ok for u in r["und"] if u not in defined)
-    rep = {"objects": [os.path.join(OUT, "obj", r["path"] + ".final.o") for r in ok],
+    rep = {"objects": [final_obj(r) for r in ok],
            "sources": len(jobs), "compiled": len(ok), "failed": bad, "unresolved": dict(und.most_common())}
     json.dump(rep, open(os.path.join(OUT, "report.json"), "w"), indent=1)
     print("compiled %d / %d sources%s" % (len(ok), len(jobs), "" if not bad else ", FAILED: %d (first: %s)" % (len(bad), bad[0])))
@@ -1099,7 +1241,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=albw_jobs())
     ap.add_argument("--only", default="")
     ap.add_argument("--snapshot", default="",
-                    help="build from a source snapshot (tools/export_snapshot.py: decomp/), no Ghidra dump or decomp repo")
+                    help="build from a source snapshot (tools/export_snapshot.py: decomp/), no Ghidra dump or decomp repo; "
+                         "with --arch x86_64, <snapshot>/ghidra_alt/<ADDR>.c replaces a layout-critical matched source")
     ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android"), default="x86",
                     help="x86 = 32-bit intermediate build; x86_64 = the release target (tracks 64-bit health). "
                          "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android)")
@@ -1395,7 +1538,16 @@ def main():
     print("top compile failures:")
     for e, n in fails.most_common(12):
         print("  %5d  %s" % (n, e))
+    # a matched C++ source with a pointer-to-member call tools/pmf_call_fix.py cannot rewrite is never
+    # compiled (its address may have built from Ghidra instead): the build fails until it is fixed
+    pmf_bad = sorted({r["error"] for r in res if not r["ok"] and r["error"].startswith("pmf:")})
+    if pmf_bad:
+        for e in pmf_bad:
+            print("PMF ERROR (not compiled): %s" % e)
+        print("%d matched C++ source(s) with unrewritable pointer-to-member calls" % len(pmf_bad))
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

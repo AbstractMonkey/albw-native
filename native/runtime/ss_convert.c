@@ -38,13 +38,17 @@
 
 #define TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
-#if UINTPTR_MAX == 0xFFFFFFFFu
+/* ------------------------------------------------------------------ images
+ * The symbol tables are read the same way for ELF32 and ELF64 (image_syms / image_syms64, and
+ * native/runtime/test/ss_convert_test.c checks both on -m32 and -m64); the conversion itself and
+ * the trailer are 32-bit only (the #else at the end). */
 #define SS_MAX_SECS  96
-#define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
-extern char albw_data[] __attribute__((weak));   /* the game's .data (tools/gen_data.py, .albw_rw) */
-/* ------------------------------------------------------------------ images */
-typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;
-typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, dup, local; } Sym;   /* dup: key not unique */
+#define SS_UNUSED __attribute__((unused))   /* the shared helpers are unused by the 64-bit stub */
+#define SS_CONVERT_HAVE_SYMS64 1            /* image_syms64 (the unit test's ELF64 cases) */
+typedef struct { uint32_t addr, size, flags; char name[24]; } Sec;   /* the SYMS trailer stores these: fixed layout */
+/* dup: key not unique; sized: st_size != 0, or the size of a co-located sized symbol (an alias);
+ * typed: STT_FUNC / STT_OBJECT; shndx: the symbol's section; idx: its symbol-table index */
+typedef struct { uint32_t addr, size; const char *name, *file; uint8_t exec, sized, dup, local, typed; uint16_t shndx; uint32_t idx; } Sym;
 typedef struct {
     Sec sec[SS_MAX_SECS];
     int nsec;
@@ -59,7 +63,7 @@ typedef struct {
     size_t code_n;
 } Image;
 
-static uint32_t fnv(const char *a, const char *b) {
+SS_UNUSED static uint32_t fnv(const char *a, const char *b) {
     uint32_t h = 2166136261u;
     if (a) for (; *a; a++) h = (h ^ (uint8_t)*a) * 16777619u;
     h = (h ^ 1u) * 16777619u;
@@ -69,58 +73,109 @@ static uint32_t fnv(const char *a, const char *b) {
 /* key = name + file + binding: a global and a local of the same name are different symbols
  * (merged objects whose locals lack STT_FILE entries would otherwise collide and mark both
  * ambiguous, leaving global pointers unmapped) */
-static int same_key(const Sym *x, const Sym *y) {
+SS_UNUSED static int same_key(const Sym *x, const Sym *y) {
     if (x->local != y->local) return 0;
     if (strcmp(x->name, y->name)) return 0;
     if (!x->file != !y->file) return 0;
     return !x->file || !strcmp(x->file, y->file);
 }
-static int cmp_sym(const void *a, const void *b) {
+/* by address; at one address (aliases) the symbol that carries the real extent first: sized
+ * STT_FUNC / STT_OBJECT, then other sized symbols, then unsized ones (--defsym aliases from
+ * tools/gen_names.py have st_size 0; asm and data labels); then symbol-table order
+ * (qsort is not stable: without it which alias came first could change between builds) */
+SS_UNUSED static int sym_rank(const Sym *s) { return s->sized ? (s->typed ? 0 : 1) : 2; }
+SS_UNUSED static int cmp_sym(const void *a, const void *b) {
     const Sym *x = a, *y = b;
-    return x->addr < y->addr ? -1 : x->addr > y->addr ? 1 : 0;
+    if (x->addr != y->addr) return x->addr < y->addr ? -1 : 1;
+    int rx = sym_rank(x), ry = sym_rank(y);
+    if (rx != ry) return rx < ry ? -1 : 1;
+    return x->idx < y->idx ? -1 : x->idx > y->idx ? 1 : 0;
 }
 
-static const Sec *sec_of(const Image *im, uint32_t a) {
+SS_UNUSED static const Sec *sec_of(const Image *im, uint32_t a) {
     for (int i = 0; i < im->nsec; i++)
         if (a >= im->sec[i].addr && a - im->sec[i].addr < im->sec[i].size) return &im->sec[i];
     return NULL;
 }
 
-/* build sym[] / hash from an ELF32 symbol table */
-static int image_syms(Image *im, const Elf32_Sym *st, uint32_t n, const char *str, uint32_t strn) {
+/* one symbol-table entry of either ELF class */
+typedef struct { uint32_t name; uint8_t info; uint16_t shndx; uint64_t value, size; } SymIn;
+SS_UNUSED static SymIn sym_in(const void *st, uint32_t i, int elf64) {
+    SymIn r;
+    if (elf64) {
+        Elf64_Sym s;
+        memcpy(&s, (const uint8_t *)st + (size_t)i * sizeof s, sizeof s);
+        r = (SymIn){s.st_name, s.st_info, s.st_shndx, s.st_value, s.st_size};
+    } else {
+        Elf32_Sym s;
+        memcpy(&s, (const uint8_t *)st + (size_t)i * sizeof s, sizeof s);
+        r = (SymIn){s.st_name, s.st_info, s.st_shndx, s.st_value, s.st_size};
+    }
+    return r;
+}
+
+/* the span of im->sym[i]: up to the next symbol at a higher address, or the end of its section */
+SS_UNUSED static uint32_t sym_span(const Image *im, int i) {
+    const Sym *s = &im->sym[i];
+    const Sec *sc = sec_of(im, s->addr);
+    uint32_t end = sc ? sc->addr + sc->size : s->addr;
+    for (int j = i + 1; j < im->nsym; j++)
+        if (im->sym[j].addr > s->addr) { if (im->sym[j].addr < end) end = im->sym[j].addr; break; }
+    return end - s->addr;
+}
+
+/* build sym[] / hash from a symbol table (elf64: Elf64_Sym entries, else Elf32_Sym; read with
+ * memcpy: st need not be aligned) */
+SS_UNUSED static int image_syms_any(Image *im, const void *st, uint32_t n, int elf64, const char *str, uint32_t strn) {
     im->sym = calloc(n ? n : 1, sizeof *im->sym);
     if (!im->sym) return -1;
     const char *file = NULL;
     for (uint32_t i = 0; i < n; i++) {
-        const Elf32_Sym *s = &st[i];
-        if (s->st_name >= strn) continue;
-        const char *nm = str + s->st_name;
-        int type = ELF32_ST_TYPE(s->st_info), bind = ELF32_ST_BIND(s->st_info);
+        SymIn s = sym_in(st, i, elf64);
+        if (s.name >= strn) continue;
+        const char *nm = str + s.name;
+        int type = ELF32_ST_TYPE(s.info), bind = ELF32_ST_BIND(s.info);   /* the same for ELF64 */
         if (type == STT_FILE) { file = nm; continue; }
         if (type != STT_FUNC && type != STT_OBJECT && type != STT_NOTYPE) continue;
-        if (!*nm || nm[0] == '.' || nm[0] == '$' || s->st_shndx == SHN_UNDEF || s->st_shndx >= SHN_LORESERVE) continue;
-        const Sec *sc = sec_of(im, s->st_value);
+        if (!*nm || nm[0] == '.' || nm[0] == '$' || s.shndx == SHN_UNDEF || s.shndx >= SHN_LORESERVE) continue;
+        if (s.value > 0xFFFFFFFFu || s.size > 0xFFFFFFFFu) continue;   /* addresses are 32-bit (low-4GB layout) */
+        const Sec *sc = sec_of(im, (uint32_t)s.value);
         if (!sc) continue;
         Sym *d = &im->sym[im->nsym++];
-        d->addr = s->st_value;
-        d->size = s->st_size;
+        d->addr = (uint32_t)s.value;
+        d->size = (uint32_t)s.size;
         d->name = nm;
         d->file = bind == STB_LOCAL ? file : NULL;
         d->local = bind == STB_LOCAL;
         d->exec = (sc->flags & SHF_EXECINSTR) != 0;
-        d->sized = s->st_size != 0;
+        d->sized = s.size != 0;
+        d->typed = type == STT_FUNC || type == STT_OBJECT;
+        d->shndx = s.shndx;
+        d->idx = i;
     }
     qsort(im->sym, im->nsym, sizeof *im->sym, cmp_sym);
-    /* unsized symbols (asm labels, game-data labels): up to the next symbol or the section end */
-    for (int i = 0; i < im->nsym; i++) {
-        Sym *s = &im->sym[i];
-        if (s->size) continue;
-        const Sec *sc = sec_of(im, s->addr);
-        uint32_t end = sc->addr + sc->size;
-        for (int j = i + 1; j < im->nsym; j++)
-            if (im->sym[j].addr > s->addr) { if (im->sym[j].addr < end) end = im->sym[j].addr; break; }
-        s->size = end - s->addr;
+    /* an unsized alias of a sized symbol (--defsym NAME=func_X: st_size 0, STT_NOTYPE from GNU ld,
+     * STT_FUNC from lld, at the same address in the same section) is that symbol: its size, not
+     * the span up to the next symbol, which takes in the alignment padding after the function.
+     * The padding moves with unrelated code: the 0x124 bytes of sead_Framework_Run read as 0x128
+     * in one build and 0x12c in the next refused cross-build loads ("was running and changed",
+     * GitHub #79). The first sized STT_FUNC / STT_OBJECT of the address (cmp_sym) in the alias's
+     * section gives the size. */
+    for (int i = 0, j; i < im->nsym; i = j) {
+        for (j = i + 1; j < im->nsym && im->sym[j].addr == im->sym[i].addr; j++) {}
+        for (int k = i; k < j; k++) {
+            Sym *s = &im->sym[k];
+            if (s->sized) continue;
+            for (int m = i; m < j; m++) {
+                const Sym *t = &im->sym[m];
+                if (t->sized && t->typed && t->size && t->shndx == s->shndx) { s->size = t->size; break; }
+            }
+        }
+        for (int k = i; k < j; k++) if (im->sym[k].size) im->sym[k].sized = 1;
     }
+    /* truly unsized symbols (asm labels, game-data labels): up to the next symbol or the section end */
+    for (int i = 0; i < im->nsym; i++)
+        if (!im->sym[i].size) im->sym[i].size = sym_span(im, i);
     im->hcap = 1;
     while (im->hcap < (uint32_t)im->nsym * 2 + 16) im->hcap <<= 1;
     im->hash = calloc(im->hcap, sizeof *im->hash);
@@ -141,8 +196,14 @@ static int image_syms(Image *im, const Elf32_Sym *st, uint32_t n, const char *st
     }
     return 0;
 }
+SS_UNUSED static int image_syms(Image *im, const Elf32_Sym *st, uint32_t n, const char *str, uint32_t strn) {
+    return image_syms_any(im, st, n, 0, str, strn);
+}
+SS_UNUSED static int image_syms64(Image *im, const Elf64_Sym *st, uint32_t n, const char *str, uint32_t strn) {
+    return image_syms_any(im, st, n, 1, str, strn);
+}
 
-static const Sym *find_key(const Image *im, const Sym *k) {
+SS_UNUSED static const Sym *find_key(const Image *im, const Sym *k) {
     uint32_t h = fnv(k->file, k->name) & (im->hcap - 1);
     while (im->hash[h]) {
         const Sym *s = &im->sym[im->hash[h] - 1];
@@ -152,8 +213,9 @@ static const Sym *find_key(const Image *im, const Sym *k) {
     return NULL;
 }
 
-/* the symbols containing a (several can share an address: aliases) */
-static int sym_at(const Image *im, uint32_t a, int *first) {
+/* the symbols containing a (several can share an address: aliases, in cmp_sym order: the sized
+ * symbol before its unsized aliases) */
+SS_UNUSED static int sym_at(const Image *im, uint32_t a, int *first) {
     int lo = 0, hi = im->nsym - 1, r = -1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;
@@ -166,6 +228,9 @@ static int sym_at(const Image *im, uint32_t a, int *first) {
     return r - f + 1;
 }
 
+#if UINTPTR_MAX == 0xFFFFFFFFu
+#define SS_MAX_BLOBS 512   /* >= 16 fixed + SS_MAX_RANGES (256) + 2*64 threads */
+extern char albw_data[] __attribute__((weak));   /* the game's .data (tools/gen_data.py, .albw_rw) */
 /* ------------------------------------------------------------------ this binary */
 static Image g_self;
 static int g_self_ok = -1;
@@ -207,8 +272,8 @@ static int self_image(void) {
         if (!strcmp(nm, ".rodata")) { g_self.ro = (const uint8_t *)(uintptr_t)sh[i].sh_addr; g_self.ro_addr = sh[i].sh_addr; g_self.ro_size = sh[i].sh_size; }
     }
     if (!sym || !str) return 0;
-    if (image_syms(&g_self, (const Elf32_Sym *)(g_self_file + sym->sh_offset), sym->sh_size / sizeof(Elf32_Sym),
-                   (const char *)g_self_file + str->sh_offset, str->sh_size))
+    if (image_syms_any(&g_self, g_self_file + sym->sh_offset, sym->sh_size / sizeof(Elf32_Sym), 0,
+                       (const char *)g_self_file + str->sh_offset, str->sh_size))
         return 0;
     g_self_ok = 1;
     return 1;
@@ -521,7 +586,8 @@ static int same_code(const Conv *c, const uint8_t *o, const uint8_t *n, uint32_t
 /* does the old code have a call instruction ending right before a? */
 static int after_call(const uint8_t *code, uint32_t start, uint32_t size, uint32_t a) {
     uint32_t off = a - start;
-    if (off >= 5 && off <= size && code[off - 5] == 0xE8) return 1;
+    if (off > size) return 0;   /* past the recorded bytes (a short CODE record): nothing to read */
+    if (off >= 5 && code[off - 5] == 0xE8) return 1;
     for (int k = 2; k <= 7; k++)   /* ff /2 with modrm / sib / disp */
         if (off >= (uint32_t)k && code[off - k] == 0xFF && ((code[off - k + 1] >> 3) & 7) == 2) return 1;
     return 0;
@@ -670,7 +736,16 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         if (pol != P_STACK) return v;
         uint32_t osz;
         const uint8_t *oc = old_code(c, s->addr, &osz);
-        int is_ret = oc && after_call(oc, s->addr, osz, v);
+        /* a state saved before the alias fix (GitHub #79) recorded an alias's span: the function
+         * plus the padding up to the next symbol. Only s->size bytes (its own size now) are the
+         * function. A record longer than s->size by anything else is not this function's code:
+         * refused below when the word is a live return address */
+        int bad_rec = 0;
+        if (oc && osz > s->size) {
+            if (osz == sym_span(&c->old, (int)(s - c->old.sym))) osz = s->size;
+            else bad_rec = 1;
+        }
+        int is_ret = oc && after_call(oc, s->addr, bad_rec ? s->size : osz, v);
         if (!is_ret) return v;
         /* functions that never block: a save is taken while every game thread waits in the kernel,
          * so a return address into one of these is a stale word left in a reused stack slot (the
@@ -899,16 +974,25 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
+        /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
+         * start of a function: the callee is the next line, it returns at once): never a live frame,
+         * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
+         * func_0064E9F4+0xF after a rebuild changed that function). Before the record's size is
+         * judged: a stale word is never refused */
+        if (off >= 5 && off <= osz && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
+        if (bad_rec) {
+            if (!c->err)
+                snprintf(c->why, sizeof c->why, "%s was running and the state's code record of it is %#x bytes, "
+                         "the function %#x", s->name, osz, s->size);
+            logw(c, at, v, v, "REFUSED", s->name, off);
+            c->err = 1;
+            return v;
+        }
         if (!n) {
             if (!c->err) snprintf(c->why, sizeof c->why, "%s was running and is gone in this build", s->name);
             c->err = 1;
             return v;
         }
-        /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
-         * start of a function: the callee is the next line, it returns at once): never a live frame,
-         * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
-         * func_0064E9F4+0xF after a rebuild changed that function) */
-        if (off >= 5 && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
         /* Returning from do_save / do_load into albw_ss_frame_point across builds: always route
          * through albw_ss_fp_tail rather than callsite_map / same_code. Even with an identical
          * prologue and frame size (e.g. v0.2.28 -> later builds, both 0x221c), the compiler can
@@ -1129,12 +1213,12 @@ static int old_image(Conv *c, const Parse *ps) {
     if ((size_t)(e - p) < 4) return -1;
     uint32_t nsym = rd32(p); p += 4;
     if ((size_t)nsym > (size_t)(e - p) / sizeof(Elf32_Sym)) return -1;
-    const Elf32_Sym *st = (const Elf32_Sym *)p;
+    const void *st = p;   /* the trailer is unaligned: image_syms_any reads entries with memcpy */
     p += (size_t)nsym * sizeof(Elf32_Sym);
     if ((size_t)(e - p) < 4) return -1;
     uint32_t strn = rd32(p); p += 4;
     if ((size_t)strn > (size_t)(e - p)) return -1;
-    if (image_syms(&c->old, st, nsym, (const char *)p, strn)) return -1;
+    if (image_syms_any(&c->old, st, nsym, 0, (const char *)p, strn)) return -1;
     c->old_lo = 0xFFFFFFFFu;
     c->old_hi = 0;
     for (int i = 0; i < c->old.nsec; i++) {
