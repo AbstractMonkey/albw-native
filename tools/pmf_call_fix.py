@@ -8,9 +8,10 @@ not the Ghidra texts) becomes `ALBW_PMF_CALL(A, B, args)` (decomp/include/albw_p
 file includes albw_pmf.hpp. The game's state tables hold ARM-ABI PMFs; the x86 compiler read a
 virtual entry {0x10, 1} as the address 0x10 (crash at a warp hole, state machine 00231E58).
 Both the snapshot (decomp/src/<rel>) and the dev tree's copy (build/decomp/<rel>) are rewritten
-when present; with FILE arguments only those files. Prints the files changed. A `->*` / `.*`
-left after the rewrite (a pointer-to-data-member access, a call shape the rewrite does not know)
-is an error: exit 1 with every site listed (it would compile with the x86 ABI's PMF layout).
+when present; with FILE arguments only those files (C++ translation units: .cpp / .cc / .cxx;
+any other file is skipped with a note). Prints the files changed. A `->*` / `.*` left after the
+rewrite (a pointer-to-data-member access, a call shape the rewrite does not know) is an error:
+exit 1 with every site listed (it would compile with the x86 ABI's PMF layout).
 --check rewrites nothing and fails when any operator is left to rewrite.
 
 Only the translation units are rewritten, not the headers next to them: albw_pmf_call reads a
@@ -18,9 +19,11 @@ non-virtual {ptr, adj} as ARM (this += adj >> 1), which would misdispatch an x86
 code built itself with a non-zero this adjustment.
 
 tools/build_decomp.py (compiling matched C++) and tools/export_snapshot.py (writing decomp/src)
-apply it through fix_text() / fix_file(). Not operators: comments, string / character / raw
-string literals (u8R"d(...)d" too), `operator->*` declarations, `...` and float literals such as
-`2.*x`. Operators split by a backslash-newline are found (as the compiler sees them) and reported."""
+apply it through fix_text() / fix_file() / uses_helper(). Everything here reads one view of a
+text: the logical text of translation phase 2 (backslash-newlines removed, logical()) with
+comments, string / character literals and whole raw string literals (u8R"d(...)d" too, delimiters
+included) masked (mask()). Not operators: what that masks, `operator->*` declarations, `...` and
+float literals such as `2.*x`. An operator split by a backslash-newline is reported, not rewritten."""
 import json
 import os
 import re
@@ -29,6 +32,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDE = '#include "albw_pmf.hpp"\n'
 RE_HAS_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]albw_pmf\.hpp[>"]', re.M)
+RE_HELPER_CALL = re.compile(r"\bALBW_PMF_CALL\b")
 CPP_EXT = (".cpp", ".cc", ".cxx")
 # keywords that can stand right before a parenthesised expression (not a call's argument list)
 EXPR_KEYWORDS = {"return", "co_return", "co_yield", "co_await", "throw", "case", "else", "do", "and", "or",
@@ -54,12 +58,32 @@ def applies(rel):
     return rel.endswith(CPP_EXT) and not rel.startswith("ghidra_fallback/") and "/ghidra_fallback/" not in rel
 
 
+RE_SPLICE = re.compile(r"\\\r?\n")
+
+
+def logical(text):
+    """(text as the compiler reads it after translation phase 2: backslash-newlines removed,
+    idx): idx[i] is the offset in text of logical character i, idx[len(logical)] == len(text)."""
+    out, idx, last = [], [], 0
+    for m in RE_SPLICE.finditer(text):
+        out.append(text[last:m.start()])
+        idx.extend(range(last, m.start()))
+        last = m.end()
+    out.append(text[last:])
+    idx.extend(range(last, len(text)))
+    idx.append(len(text))
+    return "".join(out), idx
+
+
 RE_RAW_PREFIX = re.compile(r'(?:u8|u|U|L)?R"([^()\\\s]{0,16})\(')
 
 
-def mask(text, strings=True):
-    """text with comments (and, with strings, string and character literal contents) blanked to
-    spaces: same length, newlines kept, so offsets in the result are offsets in text."""
+def mask(text, strings=True, raw=None):
+    """text with comments blanked to spaces, and with strings the contents of string / character
+    literals, and with raw (default: strings) every raw string literal whole (prefix, delimiters
+    and quotes: `R"->*(x)->*"` holds no operator). Same length, newlines kept: offsets in the
+    result are offsets in text. Give it a logical() text: a backslash-newline is not undone here."""
+    raw = strings if raw is None else raw
     out = list(text)
     i, n = 0, len(text)
 
@@ -70,16 +94,8 @@ def mask(text, strings=True):
     while i < n:
         c = text[i]
         if c == "/" and text.startswith("//", i):
-            j = i
-            while True:   # a line comment ends at a newline not spliced by a backslash
-                j = text.find("\n", j)
-                if j < 0:
-                    j = n
-                    break
-                if j > 0 and text[j - 1] == "\\" or (j > 1 and text[j - 1] == "\r" and text[j - 2] == "\\"):
-                    j += 1
-                    continue
-                break
+            j = text.find("\n", i)
+            j = n if j < 0 else j
             blank(i, j)
             i = j
         elif c == "/" and text.startswith("/*", i):
@@ -91,8 +107,8 @@ def mask(text, strings=True):
             m = RE_RAW_PREFIX.match(text, i)
             end = text.find(")" + m.group(1) + '"', m.end())
             j = n if end < 0 else end + len(m.group(1)) + 2
-            if strings:
-                blank(m.end(), j - 1)
+            if raw:
+                blank(i, j)
             i = j
         elif c in "\"'":
             # a digit separator (1'000) is not a character literal
@@ -112,27 +128,23 @@ def mask(text, strings=True):
     return "".join(out)
 
 
+def mask_source(text, strings=True):
+    """mask() of text's logical view laid back onto text's own offsets (a spliced backslash is
+    blank, its newline kept): for scanners that report text's line numbers"""
+    lg, idx = logical(text)
+    m = mask(lg, strings)
+    out = ["\n" if c == "\n" else " " for c in text]
+    for i, c in enumerate(m):
+        out[idx[i]] = c
+    return "".join(out)
+
+
 def strip_comments(s):
-    """s without its comments (string literals kept); leading / trailing space removed"""
+    """s (a logical text) without its comments (literals kept); leading / trailing space removed"""
     return mask(s, strings=False).strip()
 
 
 RE_OP = re.compile(r"->\*|\.\*")
-RE_SPLICE = re.compile(r"\\\r?\n")
-
-
-def _spliced(text):
-    """(text with backslash-newlines removed, index map to text or None): translation phase 2"""
-    if not RE_SPLICE.search(text):
-        return text, None
-    out, idx, last = [], [], 0
-    for m in RE_SPLICE.finditer(text):
-        out.append(text[last:m.start()])
-        idx.extend(range(last, m.start()))
-        last = m.end()
-    out.append(text[last:])
-    idx.extend(range(last, len(text)))
-    return "".join(out), idx
 
 
 def _is_operator(m_text, start, op):
@@ -150,21 +162,23 @@ def _is_operator(m_text, start, op):
     return True
 
 
+def _ops(masked):
+    """[(start, end, op)] of the operators in a masked logical text (logical offsets)"""
+    return [(m.start(), m.end(), m.group(0)) for m in RE_OP.finditer(masked)
+            if _is_operator(masked, m.start(), m.group(0))]
+
+
 def find_ops(text, masked=None):
-    """[(start, end, op)] of the pointer-to-member operators in text as the compiler sees it
-    (comments / literals ignored, backslash-newlines spliced); offsets are in text. (masked is
-    accepted for compatibility and not used.)"""
-    sp, idx = _spliced(text)
-    t = mask(sp)
-    out = []
-    for m in RE_OP.finditer(t):
-        if not _is_operator(t, m.start(), m.group(0)):
-            continue
-        s, e = m.start(), m.end()
-        if idx is not None:
-            s, e = idx[s], idx[e - 1] + 1
-        out.append((s, e, m.group(0)))
-    return out
+    """[(start, end, op)] of the pointer-to-member operators in text as the compiler sees it;
+    offsets are in text (an operator split by a backslash-newline spans it). (masked is accepted
+    for compatibility and not used.)"""
+    lg, idx = logical(text)
+    return [(idx[s], idx[e - 1] + 1, op) for s, e, op in _ops(mask(lg))]
+
+
+def needs_scan(text):
+    """True when text may hold a pointer-to-member operator (cheap pre-filter on the logical text)"""
+    return bool(RE_OP.search(logical(text)[0]))
 
 
 def _line_col(text, i):
@@ -263,10 +277,12 @@ def _paren_is_expression(masked, lo):
     return c not in "]>"
 
 
-def _try_rewrite(text, masked, start, end, op):
-    """(new_text, lo) rewriting the call whose operator is at [start, end), or None."""
-    if text[start:end] != op:
-        return None   # split by a backslash-newline: left for a hand fix
+def _try_rewrite(text, lg, masked, idx, start, end, op):
+    """(new text, its offset where the rewritten call starts) for the call whose operator is at
+    logical [start, end), or None. Everything is found in the logical masked view; the call's
+    span maps back to text through idx and is replaced by a call built from the logical text."""
+    if idx[end - 1] - idx[start] != end - start - 1:
+        return None   # the operator itself is split by a backslash-newline: left for a hand fix
     lo = match_left(masked, start - 1)
     hi = match_right(masked, end)
     if lo < 0 or hi < 0 or not _paren_is_expression(masked, lo):
@@ -280,16 +296,16 @@ def _try_rewrite(text, masked, start, end, op):
     if ae < 0:
         return None
     # comments go: a `//` left inside the macro's arguments would comment out the rest of the call
-    obj = strip_comments(text[lo + 1:start])
-    pm = strip_comments(text[end:hi])
-    args = strip_comments(text[j + 1:ae])
+    obj = strip_comments(lg[lo + 1:start])
+    pm = strip_comments(lg[end:hi])
+    args = strip_comments(lg[j + 1:ae])
     mobj, mpm = masked[lo + 1:start], masked[end:hi]
     if not obj or not pm or _top_level(mobj, ",?=") or _top_level(mpm, ",?="):
         return None
     if op == ".*":
         obj = "&(%s)" % obj
     call = "ALBW_PMF_CALL(%s, %s%s)" % (obj, pm, ", " + args if args else "")
-    return text[:lo] + call + text[ae + 1:], lo
+    return text[:idx[lo]] + call + text[idx[ae] + 1:], idx[lo]
 
 
 def rewrite(text):
@@ -297,24 +313,31 @@ def rewrite(text):
     n = 0
     pos = 0
     while True:
-        masked = mask(text)
-        ops = [o for o in find_ops(text) if o[0] >= pos]
+        lg, idx = logical(text)
+        masked = mask(lg)
+        ops = [o for o in _ops(masked) if idx[o[0]] >= pos]
         if not ops:
             break
         start, end, op = ops[0]
-        r = _try_rewrite(text, masked, start, end, op)
+        r = _try_rewrite(text, lg, masked, idx, start, end, op)
         if r is None:
-            pos = end           # leave it; reported below
+            pos = idx[end - 1] + 1   # leave it; reported below
             continue
-        text, lo = r
-        pos = lo                # nested calls in the arguments come next
+        text, pos = r                # nested calls in the arguments come next
         n += 1
     return text, n, raw_ops(text)
 
 
 def has_include(text):
-    """True when text includes albw_pmf.hpp outside comments"""
-    return bool(RE_HAS_INCLUDE.search(mask(text, strings=False)))
+    """True when text includes albw_pmf.hpp (not in a comment or a raw string literal)"""
+    return bool(RE_HAS_INCLUDE.search(mask(logical(text)[0], strings=False, raw=True)))
+
+
+def uses_helper(text):
+    """True when text needs decomp/include/albw_pmf.hpp: it includes it or calls ALBW_PMF_CALL
+    (comments and literals ignored, backslash-newlines spliced)"""
+    lg = logical(text)[0]
+    return has_include(text) or bool(RE_HELPER_CALL.search(mask(lg)))
 
 
 def fix_text(text, path=None):
@@ -333,7 +356,7 @@ def fix_file(path, dry=False):
     PmfError (file untouched) when an operator cannot be rewritten."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
-    if not RE_OP.search(_spliced(text)[0]):
+    if not needs_scan(text):
         return 0
     new, n = fix_text(text, path)
     if new != text and not dry:
@@ -347,7 +370,11 @@ def main(argv=None):
     dry = "--dry-run" in argv or "--check" in argv
     check = "--check" in argv
     files = [a for a in argv if not a.startswith("--")]
-    if not files:
+    if files:
+        for f in [f for f in files if not f.endswith(CPP_EXT)]:
+            print("%s: skipped (not a C++ translation unit; headers are never rewritten)" % f)
+        files = [f for f in files if f.endswith(CPP_EXT)]
+    else:
         os.chdir(ROOT)
         with open("decomp/jobs.json") as fh:
             jobs = json.load(fh)

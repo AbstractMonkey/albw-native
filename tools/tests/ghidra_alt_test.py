@@ -41,6 +41,11 @@ def read(path):
         return fh.read()
 
 
+def read_bytes(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
 class Export(unittest.TestCase):
     """export_snapshot.main on a synthetic repository (build/decomp with report.json; llvm-nm faked
     from the object names)."""
@@ -179,6 +184,27 @@ class Export(unittest.TestCase):
         self.assertIn("albw_pmf.hpp", str(cm.exception))
         self.assert_untouched(old)
 
+    def test_spliced_operator_stops_before_writing(self):
+        old = self.old_snapshot()
+        write(os.path.join(self.repo, "build", "decomp", "src/m/func_%s.cpp" % M1),
+              "int func_%s(O *o, int O::*dm) { return o-\\\n>*dm; }\n" % M1)
+        with self.assertRaises(SystemExit) as cm:
+            self.export()
+        self.assertIn("PMF ERROR", str(cm.exception))
+        self.assert_untouched(old)
+
+    def test_spliced_helper_uses_need_albw_pmf_hpp(self):
+        for text in ("void func_%s(O *o, Fn fn) { ALBW_PMF_\\\nCALL(o, fn, 1); }\n" % M1,
+                     '#include "albw_pmf\\\n.hpp"\nvoid func_%s(void) {}\n' % M1):
+            old = self.old_snapshot()
+            os.remove(os.path.join(self.repo, "build", "decomp", "shared", "include", "albw_pmf.hpp")) \
+                if os.path.exists(os.path.join(self.repo, "build", "decomp", "shared", "include", "albw_pmf.hpp")) else None
+            write(os.path.join(self.repo, "build", "decomp", "src/m/func_%s.cpp" % M1), text)
+            with self.assertRaises(SystemExit, msg=text) as cm:
+                self.export()
+            self.assertIn("albw_pmf.hpp", str(cm.exception))
+            self.assert_untouched(old)
+
     def test_no_helper_needed_without_pmf_sources(self):
         os.remove(os.path.join(self.repo, "build", "decomp", "shared", "include", "albw_pmf.hpp"))
         write(os.path.join(self.repo, "build", "decomp", "src/m/func_%s.cpp" % M1),
@@ -287,10 +313,10 @@ class SnapshotFallback(unittest.TestCase):
         self.built = []
         res, layout_n, alt_n = self.run_fallback(self.multi_results(), self.fake_build)
         self.assertEqual((layout_n, alt_n), (1, 1))
-        # the fallback of M1 BEFORE the matched object that still defines M1 (weak) and M2:
-        # ld.lld -r keeps the first weak func_<M1>
+        # every fallback first, before every matched object (one that still defines M1, weak,
+        # and M2 stays): ld.lld -r keeps the first weak func_<M1>
         self.assertEqual([r["path"] for r in res],
-                         ["src/m/func_%s.c" % M3, self.alt_rel(M1), "src/m/multi.cpp", "src/m/after.c"])
+                         [self.alt_rel(M1), "src/m/func_%s.c" % M3, "src/m/multi.cpp", "src/m/after.c"])
 
     def test_full_multi_address_fallback_replaces(self):
         for a in (M1, M2):
@@ -299,7 +325,7 @@ class SnapshotFallback(unittest.TestCase):
         res, _, alt_n = self.run_fallback(self.multi_results(), self.fake_build)
         self.assertEqual(alt_n, 2)
         self.assertEqual([r["path"] for r in res],
-                         ["src/m/func_%s.c" % M3, self.alt_rel(M1), self.alt_rel(M2), "src/m/after.c"])
+                         [self.alt_rel(M1), self.alt_rel(M2), "src/m/func_%s.c" % M3, "src/m/after.c"])
 
     def test_failed_alt_falls_through_to_own_ghidra(self):
         write(os.path.join(self.snap, "ghidra_alt", M1 + ".c"), "/* alt: does not compile */\n")
@@ -341,33 +367,127 @@ class SnapshotFallback(unittest.TestCase):
         write(os.path.join(self.snap, "ghidra_alt", M1 + ".c"), "/* alt */\n")
         self.built = []
         res, _, _ = self.run_fallback(self.multi_results(), self.fake_build)
-        d = os.path.join(self.tmp.name, "link")
-        os.makedirs(d)
-        bodies = {self.alt_rel(M1): "int func_%s(void) { return 2; }\n" % M1,
-                  "src/m/multi.cpp": "int func_%s(void) { return 1; }\nint func_%s(void) { return 1; }\n" % (M1, M2),
-                  "src/m/func_%s.c" % M3: "int func_%s(void) { return 3; }\n" % M3,
-                  "src/m/after.c": "int func_00300000(void) { return 4; }\n"}
-        objs = {}
-        for i, (rel, body) in enumerate(bodies.items()):
-            c, o = os.path.join(d, "%d.c" % i), os.path.join(d, "%d.o" % i)
-            write(c, body.replace("int func_", "__attribute__((weak)) int func_"))
-            subprocess.run(["clang", "-c", "-O1", c, "-o", o], check=True)
-            objs[rel] = o
-        main = os.path.join(d, "main.c")
-        write(main, '#include <stdio.h>\nint func_%s(void); int func_%s(void);\n'
-                    'int main(void) { printf("%%d %%d\\n", func_%s(), func_%s()); return 0; }\n' % (M1, M2, M1, M2))
-
-        def run(order):
-            lst = os.path.join(d, "objs.txt")
-            write(lst, "\n".join(objs[r] for r in order) + "\n")
-            game = os.path.join(d, "game.o")
-            subprocess.run(["ld.lld", "-r", "-o", game, "@" + lst], check=True)
-            exe = os.path.join(d, "t")
-            subprocess.run(["clang", main, game, "-o", exe], check=True)
-            return subprocess.run([exe], capture_output=True, text=True, check=True).stdout.split()
-        self.assertEqual(run([r["path"] for r in res]), ["2", "1"])   # fallback M1, matched M2
+        objs = {self.alt_rel(M1): self.cc("alt", "int func_%s(void) { return 2; }" % M1),
+                "src/m/multi.cpp": self.cc("multi", "int func_%s(void) { return 1; }\nint func_%s(void) { return 1; }" % (M1, M2)),
+                "src/m/func_%s.c" % M3: self.cc("m3", "int func_%s(void) { return 3; }" % M3),
+                "src/m/after.c": self.cc("after", "int func_00300000(void) { return 4; }")}
+        self.assertEqual(self.link([objs[r["path"]] for r in res], [M1, M2]), ["2", "1"])   # fallback M1, matched M2
         wrong = ["src/m/func_%s.c" % M3, "src/m/multi.cpp", self.alt_rel(M1), "src/m/after.c"]
-        self.assertEqual(run(wrong), ["1", "1"])                       # appended after: the matched body
+        self.assertEqual(self.link([objs[r] for r in wrong], [M1, M2]), ["1", "1"])         # after: the matched body
+
+    # -- the real tools (tools/link64.sh): weak definitions, `ld.lld -r` over the report's order,
+    # returns-this thunks for every func_<A>__impl the relocatable object still exports
+    def cc(self, name, body, path=None):
+        """a weak-definition object compiled from body (int func_X(void) ...)"""
+        d = os.path.join(self.tmp.name, "cc")
+        os.makedirs(d, exist_ok=True)
+        c = os.path.join(d, name + ".c")
+        o = path or os.path.join(d, name + ".o")
+        os.makedirs(os.path.dirname(o), exist_ok=True)
+        write(c, body.replace("int func_", "__attribute__((weak)) int func_") + "\n")
+        subprocess.run(["clang", "-c", "-O1", c, "-o", o], check=True)
+        return o
+
+    def link(self, objs, addrs, thunks=False):
+        """`ld.lld -r` objs in order (+ link64.sh's returns-this thunks), run: func_<addr>() of each"""
+        d = os.path.join(self.tmp.name, "link")
+        os.makedirs(d, exist_ok=True)
+        lst, game, exe = (os.path.join(d, n) for n in ("objs.txt", "game.o", "t"))
+        write(lst, "\n".join(objs) + "\n")
+        subprocess.run(["ld.lld", "-r", "-o", game, "@" + lst], check=True)
+        extra = []
+        if thunks:
+            impls = subprocess.run(["llvm-nm", "--defined-only", "--format=just-symbols", game],
+                                   capture_output=True, text=True, check=True).stdout.split()
+            src = "".join("int %s(void);\nint %s(void) { return %s(); }\n" % (i, i[:-len("__impl")], i)
+                          for i in sorted(set(i for i in impls if i.endswith("__impl"))))
+            write(os.path.join(d, "thunks.c"), src or "int albw_no_thunks;\n")   # strong func_<A>
+            extra = [os.path.join(d, "thunks.c")]
+        main = os.path.join(d, "main.c")
+        write(main, "#include <stdio.h>\n" + "".join("int func_%s(void);\n" % a for a in addrs)
+              + "int main(void) {" + "".join(' printf("%%d ", func_%s());' % a for a in addrs) + " return 0; }\n")
+        subprocess.run(["clang", main, game, *extra, "-o", exe], check=True)
+        return subprocess.run([exe], capture_output=True, text=True, check=True).stdout.split()
+
+    def obj_of(self, r):
+        return r.get("obj") or os.path.join(build_decomp.OUT, "obj", r["path"] + ".final.o")
+
+    def test_shared_address_owners_all_behind_the_fallback(self):
+        """00138DC0 has three layout-critical matched owners: the fallback goes before all of them"""
+        A, B, C = M1, M2, M3
+        def r(path, addrs):
+            return {"path": path, "addrs": addrs, "ok": True, "primary": {a: "func_" + a for a in addrs},
+                    "layout64": ["ptr"], "missing_primary": [], "defs": [], "und": []}
+        res0 = [r("src/m/o1.cpp", [A, B]), r("src/m/o2.cpp", [A]), r("src/m/o3.cpp", [A, C])]
+        write(os.path.join(self.snap, "ghidra_alt", A + ".c"), "/* alt */\n")
+        self.built = []
+        res, layout_n, alt_n = self.run_fallback(res0, self.fake_build)
+        self.assertEqual((layout_n, alt_n), (3, 1))
+        self.assertEqual(self.built, [self.alt_rel(A)])                 # built once
+        self.assertEqual([x["path"] for x in res], [self.alt_rel(A), "src/m/o1.cpp", "src/m/o3.cpp"])
+        if not (shutil.which("clang") and shutil.which("ld.lld")):
+            self.skipTest("clang / ld.lld not on PATH")
+        objs = {self.alt_rel(A): self.cc("alt", "int func_%s(void) { return 2; }" % A),
+                "src/m/o1.cpp": self.cc("o1", "int func_%s(void) { return 1; }\nint func_%s(void) { return 3; }" % (A, B)),
+                "src/m/o2.cpp": self.cc("o2", "int func_%s(void) { return 1; }" % A),
+                "src/m/o3.cpp": self.cc("o3", "int func_%s(void) { return 1; }\nint func_%s(void) { return 5; }" % (A, C))}
+        self.assertEqual(self.link([objs[x["path"]] for x in res], [A, B, C]), ["2", "3", "5"])
+
+    @unittest.skipUnless(shutil.which("clang") and shutil.which("ld.lld") and shutil.which("llvm-objcopy"),
+                         "clang / ld.lld / llvm-objcopy not on PATH")
+    def test_retained_returns_this_impl_made_local(self):
+        """[M1, M2] stays (M2 has no fallback) and M1 returns this: its func_M1__impl would get a
+        strong func_M1 thunk over the fallback; the linked object is a sidecar without it"""
+        res0 = [{"path": "src/m/multi.cpp", "addrs": [M1, M2], "ok": True,
+                 "primary": {M1: "func_" + M1, M2: "func_" + M2}, "layout64": ["ptr"], "missing_primary": [],
+                 "defs": ["func_%s__impl" % M1, "func_" + M2], "und": []}]
+        fin = os.path.join(build_decomp.OUT, "obj", "src/m/multi.cpp.final.o")
+        self.cc("multi", "int func_%s__impl(void) { return 1; }\nint func_%s(void) { return 3; }" % (M1, M2), fin)
+        before = read_bytes(fin)
+        write(os.path.join(self.snap, "ghidra_alt", M1 + ".c"), "/* alt */\n")
+
+        def build(job):
+            r = self.fake_build(job)
+            self.cc("alt", "int func_%s(void) { return 2; }" % M1, self.obj_of(r))
+            return r
+        self.built = []
+        res, _, alt_n = self.run_fallback(res0, build)
+        self.assertEqual(alt_n, 1)
+        self.assertEqual([x["path"] for x in res], [self.alt_rel(M1), "src/m/multi.cpp"])
+        side = self.obj_of(res[1])
+        self.assertNotEqual(side, fin)
+        self.assertEqual(read_bytes(fin), before)                       # the cached object untouched
+        # no `__impl` of M1 at all, local ones included (link64.sh lists those too)
+        syms = subprocess.run(["llvm-nm", "--defined-only", "--format=just-symbols", side],
+                              capture_output=True, text=True, check=True).stdout.split()
+        self.assertNotIn("func_%s__impl" % M1, syms)
+        self.assertIn("func_" + M2, syms)
+        gsyms = subprocess.run(["llvm-nm", "--defined-only", "-g", "--format=just-symbols", side],
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertNotIn("func_%s__superseded_impl" % M1, gsyms)      # renamed and local
+        self.assertEqual(self.link([self.obj_of(x) for x in res], [M1, M2], thunks=True), ["2", "3"])
+        self.assertEqual(self.link([self.obj_of(res[0]), fin], [M1, M2], thunks=True), ["1", "3"])   # unfixed
+
+    def test_own_ghidra_source_restaged_by_content(self):
+        """the snapshot's own Ghidra text replaces a NEWER one another snapshot left in OUT"""
+        own = os.path.join(self.snap, "src", self.own_rel(M1))
+        write(own, "/* this snapshot */\n")
+        write(os.path.join(self.snap, "ghidra_alt", M1 + ".c"), "/* alt: does not compile */\n")
+        staged = os.path.join(build_decomp.OUT, self.own_rel(M1))
+        write(staged, "/* another snapshot */\n")
+        t = time.time()
+        os.utime(own, (t - 1000, t - 1000))
+        os.utime(staged, (t + 1000, t + 1000))
+        seen = []
+
+        def build(job):
+            if job[0] == self.alt_rel(M1):
+                return {"path": job[0], "addrs": job[1], "ok": False, "error": "x.c:1:1: error"}
+            seen.append(read(os.path.join(build_decomp.OUT, job[0])))
+            self.built = []
+            return self.fake_build(job)
+        self.run_fallback(self.layout_results(), build)
+        self.assertEqual(seen, ["/* this snapshot */\n"])
 
 
 if __name__ == "__main__":

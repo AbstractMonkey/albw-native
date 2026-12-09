@@ -44,7 +44,7 @@ def check_pmf(snap, jobs):
             continue
         with open(p, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
-        if not pmf_call_fix.RE_OP.search(text):
+        if not pmf_call_fix.needs_scan(text):
             continue
         for line, col, op, snip in pmf_call_fix.raw_ops(text):
             bad.append("%s:%d:%d: raw `%s` (%s)" % (rel, line, col, op, snip))

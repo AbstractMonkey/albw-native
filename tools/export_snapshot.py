@@ -38,14 +38,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GHIDRA_ALT = "ghidra_alt"   # tools/build_decomp.py GHIDRA_ALT
 
 
-RE_USES_HELPER = re.compile(r"\bALBW_PMF_CALL\b|albw_pmf\.hpp")
-
-
 def pmf_texts(rels, src_root):
     """({rel: rewritten text}, [rels that need include/albw_pmf.hpp]) for the matched C++ sources:
     rewritten = tools/pmf_call_fix.py rewrote a pointer-to-member call; need the helper = rewritten
-    or already using ALBW_PMF_CALL / albw_pmf.hpp. Raises SystemExit listing every source it cannot
-    rewrite."""
+    or already using ALBW_PMF_CALL / albw_pmf.hpp. Detection is tools/pmf_call_fix.py's own (one
+    spliced, masked view: an operator, ALBW_PMF_CALL or the include split by a backslash-newline
+    counts). Raises SystemExit listing every source it cannot rewrite."""
     fixed, uses, errors = {}, [], []
     for rel in rels:
         if not pmf_call_fix.applies(rel):
@@ -53,9 +51,9 @@ def pmf_texts(rels, src_root):
         with open(os.path.join(src_root, rel), encoding="utf-8", errors="replace") as fh:
             text = fh.read()
         key = os.path.normpath(rel).replace(os.sep, "/")
-        if RE_USES_HELPER.search(pmf_call_fix.mask(text, strings=False)):
+        if pmf_call_fix.uses_helper(text):
             uses.append(key)
-        if not pmf_call_fix.RE_OP.search(text):
+        if not pmf_call_fix.needs_scan(text):
             continue
         try:
             new, n = pmf_call_fix.fix_text(text, rel)

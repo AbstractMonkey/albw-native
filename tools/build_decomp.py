@@ -1064,64 +1064,99 @@ def snapshot_ghidra_sources(snap, addr):
     whose matched object cannot be used (64-bit layout-critical), in the order to try them:
     <snap>/ghidra_alt/<ADDR>.c (bundled by tools/export_snapshot.py --ghidra-alt, converted for the
     target) staged as OUT/ghidra_fallback/ghidra_alt/<aaa>/func_<ADDR>.c, then the snapshot's own
-    Ghidra source of the address (src/ghidra_fallback/<dump>/<aaa>/func_<ADDR>.c, in OUT since
-    snapshot_main copied src/). Empty: the matched object stays."""
+    Ghidra source of the address (src/ghidra_fallback/<dump>/<aaa>/func_<ADDR>.c), staged again by
+    content: snapshot_main's copy keeps an OUT file that is newer than the snapshot's, which can be
+    another snapshot's text. Empty: the matched object stays."""
     out = []
     alt = os.path.join(snap, GHIDRA_ALT, addr + ".c")
     if os.path.isfile(alt):
         out.append(_stage(alt, os.path.join("ghidra_fallback", GHIDRA_ALT, addr[:3], "func_%s.c" % addr)))
     for p in sorted(glob.glob(os.path.join(snap, "src", "ghidra_fallback", "*", addr[:3], "func_%s.c" % addr))):
-        out.append(os.path.relpath(p, os.path.join(snap, "src")))
+        out.append(_stage(p, os.path.relpath(p, os.path.join(snap, "src"))))
     return out
 
 
-def snapshot_layout_fallback(snap, res, nproc, build=None, log=print):
+def final_obj(r):
+    """the object a result links: r["obj"] (a sidecar, snapshot_layout_fallback) or its .final.o"""
+    return r.get("obj") or os.path.join(OUT, "obj", r["path"] + ".final.o")
+
+
+def localize_impls(r, impls):
+    """r with its returns-this impls (func_<A>__impl) renamed func_<A>__superseded_impl and made
+    local, in a sidecar object next to the cached .final.o (left as it is: the next build reuses
+    it); the sidecar is what links. Local is not enough: tools/link*.sh list every defined
+    `__impl$` symbol, local ones too (llvm-nm --defined-only), and a thunk for a local impl would
+    not link. The object's own calls keep reaching its body under the new name."""
+    fin = final_obj(r)
+    side = os.path.join(OUT, "obj", r["path"] + ".partial.o")
+    args = []
+    for s in impls:
+        new = s[:-len("__impl")] + "__superseded_impl"
+        args += ["--redefine-sym", "%s=%s" % (s, new), "--localize-symbol=" + s, "--localize-symbol=" + new]
+    p = subprocess.run(["llvm-objcopy"] + args + [fin, side], capture_output=True, text=True)
+    if p.returncode:
+        raise RuntimeError("llvm-objcopy %s: %s" % (fin, p.stderr.strip()[:200]))
+    return dict(r, obj=side)
+
+
+def snapshot_layout_fallback(snap, res, nproc, build=None, log=print, localize=None):
     """64-bit snapshot build: the addresses of matched objects with pointer-sized game-memory words
     (layout64) are built from a Ghidra version where the snapshot has one (snapshot_ghidra_sources:
     the next one is tried when one fails to compile), as the full build does from its Ghidra dump.
-    Order (tools/link*.sh `ld.lld -r` keeps the first of two weak func_<ADDR>): each fallback object
-    goes right before the matched object it replaces; the matched object leaves the link when every
-    address of it has a fallback, else it stays after them (its other addresses). A fallback that
-    does not compile is a warning, not a failure: the matched object keeps the address.
-    Returns (results, layout-critical objects, fallback objects)."""
+    Link order: tools/link*.sh `ld.lld -r` keeps the first weak func_<ADDR>, and an address can
+    have several matched owners (00138DC0 has three), so every fallback object goes first, before
+    every matched object. A layout-critical matched object leaves the link when every address of it
+    has a fallback; one that stays (its other addresses) keeps its weak func_<A> behind the
+    fallback's, but its returns-this impl func_<A>__impl would get a strong func_<A> thunk
+    (tools/link64.sh) over the fallback: it is renamed and made local in a sidecar object
+    (localize_impls).
+    A fallback that does not compile is a warning, not a failure: the matched objects keep the
+    address. Returns (results, layout-critical objects, fallback objects)."""
     build = build or build_one
-    pending = {}   # addr -> (matched path, [candidates])
+    localize = localize or localize_impls
+    pending = {}   # addr -> [candidates] (once per address, whatever its number of owners)
     layout_n = 0
     for r in res:
         if not (r["ok"] and r.get("layout64")):
             continue
         layout_n += 1
         for addr in r["addrs"]:
-            cands = snapshot_ghidra_sources(snap, addr)
-            if cands:
-                pending[addr] = (r["path"], cands)
-    by_matched = collections.defaultdict(list)
+            if addr not in pending:
+                cands = snapshot_ghidra_sources(snap, addr)
+                if cands:
+                    pending[addr] = cands
+    fbs = []
     while pending:
         order = sorted(pending)
         with cf.ThreadPoolExecutor(nproc) as ex:
-            out = list(ex.map(build, [(pending[a][1][0], [a], None) for a in order]))
+            out = list(ex.map(build, [(pending[a][0], [a], None) for a in order]))
         nxt = {}
         for addr, fr in zip(order, out):
-            mpath, cands = pending[addr]
+            cands = pending[addr]
             if fr["ok"] and addr in fr["primary"]:
-                by_matched[mpath].append(fr)
+                fbs.append(fr)
                 continue
             log("WARNING: 64-bit fallback %s for %s does not build (%s)%s"
                 % (cands[0], addr, fr.get("error", "no func_%s" % addr),
                    ", trying %s" % cands[1] if len(cands) > 1 else ", the matched object keeps it"))
             if len(cands) > 1:
-                nxt[addr] = (mpath, cands[1:])
+                nxt[addr] = cands[1:]
         pending = nxt
-    if not by_matched:
+    if not fbs:
         return res, layout_n, 0
-    merged = []
+    replaced = {a for f in fbs for a in f["primary"]}
+    kept = []
     for r in res:
-        fbs = by_matched.get(r["path"], [])
-        merged += fbs
-        replaced = {a for f in fbs for a in f["primary"]}
-        if not (fbs and set(r["addrs"]) <= replaced):
-            merged.append(r)
-    return merged, layout_n, sum(len(v) for v in by_matched.values())
+        if r["ok"] and r.get("layout64") and set(r["addrs"]) <= replaced:
+            continue   # every address has a fallback
+        if r["ok"]:
+            defs = set(r.get("defs") or ())
+            impls = sorted("func_%s__impl" % a for a in set(r["addrs"]) & replaced
+                           if "func_%s__impl" % a in defs)
+            if impls:
+                r = localize(r, impls)
+        kept.append(r)
+    return fbs + kept, layout_n, len(fbs)
 
 
 def snapshot_main(a):
@@ -1191,7 +1226,7 @@ def snapshot_main(a):
     for r in ok:
         defined.update(r["defs"])
     und = collections.Counter(u for r in ok for u in r["und"] if u not in defined)
-    rep = {"objects": [os.path.join(OUT, "obj", r["path"] + ".final.o") for r in ok],
+    rep = {"objects": [final_obj(r) for r in ok],
            "sources": len(jobs), "compiled": len(ok), "failed": bad, "unresolved": dict(und.most_common())}
     json.dump(rep, open(os.path.join(OUT, "report.json"), "w"), indent=1)
     print("compiled %d / %d sources%s" % (len(ok), len(jobs), "" if not bad else ", FAILED: %d (first: %s)" % (len(bad), bad[0])))

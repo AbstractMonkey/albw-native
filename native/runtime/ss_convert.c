@@ -974,6 +974,12 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
+        /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
+         * start of a function: the callee is the next line, it returns at once): never a live frame,
+         * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
+         * func_0064E9F4+0xF after a rebuild changed that function). Before the record's size is
+         * judged: a stale word is never refused */
+        if (off >= 5 && off <= osz && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
         if (bad_rec) {
             if (!c->err)
                 snprintf(c->why, sizeof c->why, "%s was running and the state's code record of it is %#x bytes, "
@@ -987,11 +993,6 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
             c->err = 1;
             return v;
         }
-        /* right after `call <next instruction>` (E8 00 00 00 00, the PIC "get my address" trick at the
-         * start of a function: the callee is the next line, it returns at once): never a live frame,
-         * a leftover word in a reused stack slot - keep it (user slot 4 was refused for
-         * func_0064E9F4+0xF after a rebuild changed that function) */
-        if (off >= 5 && oc[off - 5] == 0xE8 && rd32(oc + off - 4) == 0) return v;
         /* Returning from do_save / do_load into albw_ss_frame_point across builds: always route
          * through albw_ss_fp_tail rather than callsite_map / same_code. Even with an identical
          * prologue and frame size (e.g. v0.2.28 -> later builds, both 0x221c), the compiler can

@@ -17,9 +17,10 @@ A hit = a function body of a matched (not ghidra_fallback) C source compiled fro
   3. then, in the same body, calls a prototyped function with >= 4 integer-class parameters and
      >= 1 float / double scalar parameter (`float *` is a pointer: integer class), none of the
      arguments naming `lv[0]` / `&lv[0]` / `lv`.
-Comments and string / character literals are ignored. A hit is live unless a file in a native
-directory tools/link.sh links defines func_<ADDR>, or it is on ALLOW below (documented, pending a fix
-on another branch). Exit 1 on a live hit."""
+Comments, string / character literals, preprocessor directive lines (with their continuation
+lines) and inactive `#if 0` groups are ignored. A hit is live unless a file in a native directory
+tools/link.sh links defines func_<ADDR> with external linkage (not static, not in `#if 0`), or it
+is on ALLOW below (documented, pending a fix on another branch). Exit 1 on a live hit."""
 import json
 import os
 import re
@@ -28,7 +29,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import pmf_call_fix  # noqa: E402  (mask: comments and literals)
+import pmf_call_fix  # noqa: E402  (mask_source: comments and literals)
 
 # native directories whose func_<ADDR> definitions replace the decomp's (tools/link.sh)
 OVERRIDE_DIRS = ("render", "sdk", "game", "robust", "gameplay", "compilefix", "framework", "core", "route", "hot")
@@ -39,7 +40,8 @@ ALLOW = {}
 # a store to lv[0]: lv[0] = ..., *(T *)((char *)&lv[0]) = ..., *(T *)lv = ... (not ==)
 RE_LV0_WRITE = re.compile(r"(?:\blv\s*\[\s*0\s*\]|\*\s*\([^()]*\*\s*\)\s*(?:\(\s*\(?\s*char\s*\*\s*\)\s*&\s*lv\s*\[\s*0\s*\]\s*\)"
                           r"|\(?\s*lv\s*\)?))\s*=(?!=)")
-RE_PROTO = re.compile(r"(?:^|[;}{\n])\s*(?:extern\s+)?(?:(?:unsigned|signed|const|static|struct|int|char|short|long|"
+# a prototype at the start of the text or after `;` / a brace / a newline (two on one line too)
+RE_PROTO = re.compile(r"(?:\A|(?<=[;}{\n]))\s*(?:extern\s+)?(?:(?:unsigned|signed|const|static|struct|int|char|short|long|"
                       r"float|double|void|u8|u16|u32|u64|s8|s16|s32|s64|f32|f64|\w+_t)\s+|\*\s*)+\**\s*"
                       r"(\w+)\s*\(([^;{}()]*)\)\s*;")
 RE_CALL = re.compile(r"\b(\w+)\s*\(")
@@ -51,6 +53,37 @@ RE_DECL_HEAD = re.compile(r"\s*(?!(?:return|goto|case|else|do|sizeof|if|while|fo
 RE_LV_DECLARATOR = re.compile(r"\s*\**\s*lv\s*\[\s*\d+\s*\]\s*(?:=|$)")
 RE_DECLARATOR = re.compile(r"\s*\**\s*[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)*(?:=|$)")
 RE_STMT_SPLIT = re.compile(r"[;{}]")
+
+
+RE_DIRECTIVE = re.compile(r"[ \t]*#[ \t]*(\w*)(.*)")
+
+
+def strip_preprocessor(masked, text):
+    """masked (mask_source(text)) with every preprocessor directive line (and its backslash
+    continuation lines) and every line of an inactive `#if 0` group blanked: a `#define OPEN {`
+    does not open a block, a definition in `#if 0` defines nothing. Offsets and lines are kept."""
+    out, stack, cont = [], [], False   # stack: [off, an `#if 0` level, parent off]
+    for lm, lt in zip(masked.split("\n"), text.split("\n")):
+        off = any(level[0] for level in stack)
+        directive = cont or bool(RE_DIRECTIVE.match(lm) and lm.lstrip().startswith("#"))
+        if directive and not cont:
+            kw, rest = RE_DIRECTIVE.match(lm).groups()
+            if kw == "if" and re.match(r"\s*0\b", rest):
+                stack.append([True, True, off])
+            elif kw in ("if", "ifdef", "ifndef"):
+                stack.append([off, False, off])
+            elif kw in ("else", "elif") and stack and stack[-1][1] and not stack[-1][2]:
+                stack[-1][0] = False   # the other branch of an `#if 0`: compiled (as far as known)
+            elif kw == "endif" and stack:
+                stack.pop()
+        out.append(" " * len(lm) if directive or off else lm)
+        cont = directive and lt.rstrip("\r").endswith("\\")
+    return "\n".join(out)
+
+
+def scan_view(text):
+    """what the scans read: text masked (pmf_call_fix.mask_source) and its preprocessor lines blanked"""
+    return strip_preprocessor(pmf_call_fix.mask_source(text), text)
 
 
 def _params(plist):
@@ -144,7 +177,7 @@ def _args_at(text, i):
 
 def scan_text(text):
     """[(callee, line)] of hazardous calls in one C source text."""
-    t = pmf_call_fix.mask(text)
+    t = scan_view(text)
     if "lv" not in t:
         return []
     protos = {}
@@ -174,10 +207,15 @@ def scan_text(text):
 
 
 def defines(path, addr):
-    """True when the C file at path defines func_<addr> (comments ignored)"""
+    """True when the C file at path defines func_<addr> with external linkage: not `static`,
+    not in an `#if 0` group (comments, literals and preprocessor lines ignored)"""
     with open(path, encoding="utf-8", errors="replace") as fh:
-        t = pmf_call_fix.mask(fh.read())
-    return re.search(r"\bfunc_%s\s*\([^;{}]*\)\s*\{" % addr, t) is not None
+        t = scan_view(fh.read())
+    for m in re.finditer(r"\bfunc_%s\s*\([^;{}]*\)\s*\{" % addr, t):
+        head = t[max(t.rfind(";", 0, m.start()), t.rfind("}", 0, m.start()), t.rfind("{", 0, m.start())) + 1:m.start()]
+        if not re.search(r"\bstatic\b", head):
+            return True
+    return False
 
 
 def overridden(addr):

@@ -315,6 +315,36 @@ static void test_bad_record(void) {
     free_image(&cur);
 }
 
+/* the PIC `call <next instruction>` (E8 00 00 00 00) of an oversized CODE record: a stale word,
+ * passed through untouched before the record's size is judged */
+static void test_pic_in_bad_record(void) {
+    static uint8_t cur_mem[0x3000] __attribute__((aligned(16)));
+    static uint8_t rec[8 + 0x1124];
+    uint32_t cur_text = (uint32_t)(uintptr_t)cur_mem, recorded = 0x1124;
+    Conv c;
+    memset(&c, 0, sizeof c);
+    Image cur;
+    if (build_image(&c.old, 0, 0x128, TEXT_AT) || build_image(&cur, 0, 0x12c, cur_text)) { fails++; return; }
+    c.cur = &cur;
+    c.old_lo = TEXT_AT;
+    c.old_hi = TEXT2_AT + 0x1000;
+    fill_code(cur_mem, 0x200);
+    memset(rec, 0xCC, sizeof rec);
+    memcpy(rec, &(uint32_t){TEXT_AT}, 4);
+    memcpy(rec + 4, &recorded, 4);
+    fill_code(rec + 8, 0x128);
+    rec[8 + 0x20] = 0xE8;   /* call +0 at +0x20: returns to +0x25 */
+    memset(rec + 8 + 0x21, 0, 4);
+    c.old.code = rec;
+    c.old.code_n = sizeof rec;
+    uint8_t slot[4];
+    uint32_t v = TEXT_AT + 0x25, w = map_word(&c, slot, v, P_STACK);
+    CHECK_EQ(w, v, "PIC return word in an oversized CODE record kept");
+    CHECK_EQ(c.err, 0, "no refusal for the PIC word");
+    free_image(&c.old);
+    free_image(&cur);
+}
+
 /* an indirect call (ff /2) ending at +0x20 lies past a 0x10-byte CODE record: after_call does not
  * read it, so the word is not a return address of the recorded code */
 static void test_short_record(void) {
@@ -386,6 +416,7 @@ int main(void) {
     test_return_address(0x128);
     test_return_address(0x124);
     test_bad_record();
+    test_pic_in_bad_record();
     test_short_record();
     test_unaligned_syms();
 #endif

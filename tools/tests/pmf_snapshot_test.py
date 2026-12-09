@@ -209,6 +209,59 @@ class PmfRewrite(unittest.TestCase):
         src = "// a comment \\\n (o->*fn)() still in the comment\nint x;\n"
         self.assertEqual(pmf.find_ops(src), [])
 
+    # -- review round 2: one spliced, masked view for detection, rewriting and the include
+    def test_spliced_call_prefix_refused(self):
+        src = "void f(O *o, int O::*pd) { consume\\\n(o->*pd)(); }\n"
+        with self.assertRaises(pmf.PmfError):
+            self.fix(src)
+        new, n, left = pmf.rewrite(src)
+        self.assertEqual((n, len(left)), (0, 1))
+        self.assertNotIn("ALBW_PMF_CALL", new)
+
+    def test_spliced_line_comment_delimiter(self):
+        src = ("void f(O *o, Fn fn) {\n"
+               "  (o /\\\n/ the owner ) (\n"
+               "   ->*fn)(1);\n"
+               "}\n")
+        new, n = self.fix(src)
+        self.assertEqual(n, 1)
+        call = new[new.index("ALBW_PMF_CALL("):]
+        call = call[:call.index(";")]
+        self.assertEqual(re.sub(r"\s+", "", call), "ALBW_PMF_CALL(o,fn,1)")
+        self.assertEqual(pmf.raw_ops(new), [])
+
+    def test_raw_string_delimiter_masked(self):
+        for pre in ("R", "u8R", "LR"):
+            src = 'const char *s = %s"->*(x)->*";\nconst char *t = %s".*(y).*";\n' % (pre, pre)
+            self.assertEqual(pmf.find_ops(src), [], pre)
+            self.assertEqual(self.fix(src), (src, 0), pre)
+
+    def test_include_in_raw_string_does_not_count(self):
+        src = ('const char *doc = R"(\n#include "albw_pmf.hpp"\n)";\n'
+               "void f(O *o, Fn fn) { (o->*fn)(); }\n")
+        self.assertFalse(pmf.has_include(src))
+        new, n = self.fix(src)
+        self.assertEqual(n, 1)
+        self.assertTrue(new.startswith(pmf.INCLUDE))
+
+    def test_uses_helper_sees_spliced_tokens(self):
+        self.assertTrue(pmf.uses_helper("void f() { ALBW_PMF_\\\nCALL(o, fn); }\n"))
+        self.assertTrue(pmf.uses_helper('#include "albw_pmf\\\n.hpp"\n'))
+        self.assertFalse(pmf.uses_helper("// ALBW_PMF_CALL\nconst char *s = \"ALBW_PMF_CALL\";\n"))
+        self.assertTrue(pmf.needs_scan("int x = o-\\\n>*dm;\n"))
+
+    def test_cli_skips_headers(self):
+        with tempfile.TemporaryDirectory() as d:
+            hdr = os.path.join(d, "host_pmf.hpp")
+            text = "struct H { void e() { (this->*mFn)(); } };\n"
+            write(hdr, text)
+            tool = os.path.join(ROOT, "tools", "pmf_call_fix.py")
+            for args in (["--check", hdr], [hdr]):
+                r = subprocess.run([sys.executable, tool, *args], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("not a C++ translation unit", r.stdout + r.stderr)
+                self.assertEqual(read(hdr), text)
+
     def test_prefixed_raw_strings_ignored(self):
         for pre in ("u8R", "uR", "UR", "LR", "R"):
             # a `"` inside: read as an ordinary string, `(o->*f)()` would fall outside it
@@ -399,6 +452,19 @@ class StackArgHazard(unittest.TestCase):
                 "void func_003AB344(unsigned a0)", "void func_003AB344(unsigned a0, unsigned *lv)")
             self.assertEqual(stack_arg_hazard.scan_text(text), [], stmt)
 
+    def test_two_prototypes_on_one_line(self):
+        text = LV0_HAZARD.replace("extern unsigned func_0018EDF8(",
+                                  "extern void other(void); extern unsigned func_0018EDF8(")
+        self.assertEqual(stack_arg_hazard.scan_text(text), [("func_0018EDF8", 11)])
+
+    def test_preprocessor_lines_ignored(self):
+        text = LV0_HAZARD.replace("typedef unsigned int u32;\n",
+                                  "typedef unsigned int u32;\n#define OPEN {\n#define TWO \\\n  {\n")
+        self.assertEqual(stack_arg_hazard.scan_text(text), [("func_0018EDF8", 14)])
+        inactive = LV0_HAZARD.replace("typedef unsigned int u32;\n",
+                                      "typedef unsigned int u32;\n#if 0\nvoid broken( {\n#endif\n")
+        self.assertEqual(stack_arg_hazard.scan_text(inactive), [("func_0018EDF8", 14)])
+
     def test_allow_is_empty(self):
         self.assertEqual(stack_arg_hazard.ALLOW, {})
 
@@ -446,7 +512,16 @@ class StackArgHazard(unittest.TestCase):
                 rc, _, err = self.run_main(d, {})
                 self.assertEqual(rc, 1, text)
                 self.assertIn("LIVE", err)
+            for text in ("static void func_003AB344(unsigned a0) {}\n",                # not exported
+                         "static inline void\nfunc_003AB344(unsigned a0)\n{\n}\n",
+                         "#if 0\nvoid func_003AB344(unsigned a0) {}\n#endif\n"):        # not compiled
+                write(p, text)
+                rc, _, err = self.run_main(d, {})
+                self.assertEqual(rc, 1, text)
             write(p, "/* override */\nvoid\nfunc_003AB344(unsigned a0)\n{\n}\n")
+            rc, _, _ = self.run_main(d, {})
+            self.assertEqual(rc, 0)
+            write(p, "#if 0\nstatic int x;\n#else\nvoid func_003AB344(unsigned a0) {}\n#endif\n")
             rc, _, _ = self.run_main(d, {})
             self.assertEqual(rc, 0)
 
