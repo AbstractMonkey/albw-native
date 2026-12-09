@@ -28,21 +28,46 @@ they run in the port, so the generated data is patched at run time as on hardwar
 hand transcription or a tool that may hold the pre-initialiser value. --hits: only those.
 """
 import bisect, glob, json, os, re, struct, sys
-import capstone
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEC = os.path.join(ROOT, "..", "albw-decomp-ai")
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import gen_data as gd
 
-code = open(os.path.join(DEC, "rom", "eu_code.bin"), "rb").read()
-emap = json.load(open(os.path.join(DEC, "shared", "eu_usa_map.json")))
-rd = lambda a: struct.unpack_from("<I", code, a - gd.TEXT)[0]
-fn_of = {int(v["eu"], 16): "func_" + k for k, v in emap.items()}
-eu_of = {v: k for k, v in fn_of.items()}
-starts = sorted(fn_of)
 IMG_END = gd.DATA + gd.DATA_SIZE
 BSS_END = gd.BSS + gd.BSS_SIZE
+# the EU code image and the USA<->EU function map, loaded on first use by _load() (main, rd, sweep),
+# so that importing this module (tools/tests/test_ctor_sweep.py) needs neither capstone nor the ROM
+code = emap = fn_of = eu_of = starts = None
+
+
+def _load():
+    global code, emap, fn_of, eu_of, starts
+    if code is not None:
+        return
+    code = open(os.path.join(DEC, "rom", "eu_code.bin"), "rb").read()
+    emap = json.load(open(os.path.join(DEC, "shared", "eu_usa_map.json")))
+    fn_of = {int(v["eu"], 16): "func_" + k for k, v in emap.items()}
+    eu_of = {v: k for k, v in fn_of.items()}
+    starts = sorted(fn_of)
+
+
+def rd(a):
+    _load()
+    return struct.unpack_from("<I", code, a - gd.TEXT)[0]
+
+
+# pc-relative literal-pool load operand: "rD, [pc, #imm]" (imm hex or decimal, may be negative);
+# Capstone 5 prints a zero displacement as "rD, [pc]" (older releases "rD, [pc, #0]")
+PC_LITERAL = re.compile(r"(\w+), \[pc(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+
+
+def pc_literal(op):
+    """(rD, displacement) of a literal-pool load's operand string, or None."""
+    m = PC_LITERAL.match(op)
+    if not m:
+        return None
+    return m.group(1), int(m.group(2), 0) if m.group(2) else 0
 
 
 def section(a):
@@ -56,20 +81,22 @@ def section(a):
 
 
 def sweep(eu):
+    _load()
     end = starts[bisect.bisect_right(starts, eu)] if bisect.bisect_right(starts, eu) < len(starts) else eu + 0x400
+    import capstone
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_ARM)
     md.skipdata = True
     reg = {}
     stores, calls, nbss = [], [], 0
     for ins in md.disasm(code[eu - gd.TEXT:end - gd.TEXT], eu):
         m, op = ins.mnemonic, ins.op_str
-        mm = re.match(r"ldr(?:eq|ne)?\s*$", m) and re.match(r"(\w+), \[pc, #(-?0x[0-9a-f]+|-?\d+)\]$", op)
-        if mm:
-            v = rd(ins.address + 8 + int(mm.group(2), 0))
+        lit = re.match(r"ldr(?:eq|ne)?\s*$", m) and pc_literal(op)
+        if lit:
+            v = rd(ins.address + 8 + lit[1])
             if section(v):
-                reg[mm.group(1)] = v
+                reg[lit[0]] = v
             else:
-                reg.pop(mm.group(1), None)
+                reg.pop(lit[0], None)
             continue
         mm = re.match(r"(\w+), (\w+), #(-?0x[0-9a-f]+|-?\d+)$", op)
         if m in ("add", "sub") and mm and mm.group(2) in reg:
@@ -142,6 +169,7 @@ def mentions(eu_addr):
 
 
 def main():
+    _load()
     ctors, inits = gd.init_tables(code, rd, fn_of)
     allf = [("ctor", c) for c in ctors] + [("init", i) for i in inits]
     print("static initializers: %d (Thumb ctor table %d, ARM init table %d)" % (len(allf), len(ctors), len(inits)))
