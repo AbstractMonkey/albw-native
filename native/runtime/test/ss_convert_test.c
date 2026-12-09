@@ -10,10 +10,15 @@
  *   - a truly unsized label (no sized symbol at its address): the span to the next symbol;
  *   - an alias at a sized symbol's address but in another section: no inheritance;
  *   - an unsized STT_FUNC next to a sized STT_NOTYPE: only FUNC / OBJECT sizes are inherited;
- *   - an object alias in .rodata.
+ *   - an object alias in .rodata;
+ *   - SHN_UNDEF / SHN_ABS / SHN_COMMON symbols at addresses inside a section: no symbols (they
+ *     would cut the spans of the labels before them).
  * On 32-bit also end to end: the CODE writer's function size (self_func_of) and a return address
  * into the function mapped across the two builds (map_word), from a state whose CODE section
- * recorded the alias span (a build without the fix) and from one that recorded the real size. */
+ * recorded the alias span (a build without the fix) and from one that recorded the real size;
+ * a CODE record longer than the alias span (refused, not trimmed); a short CODE record whose
+ * bytes end before an indirect call (after_call reads nothing past it); the state's SYMS trailer
+ * at an unaligned address (old_image; the test is built with -fsanitize=alignment). */
 #include "../ss_convert.c"
 
 #include <stdio.h>
@@ -53,6 +58,11 @@ static int specs(Spec *s, uint32_t padding) {
     s[n++] = (Spec){"func_004A1408", TEXT_AT + padding, 0x40, STT_FUNC, STB_GLOBAL, TEXT};
     /* a truly unsized label (asm): up to the next symbol */
     s[n++] = (Spec){"asm_label", TEXT_AT + 0x200, 0, STT_NOTYPE, STB_GLOBAL, TEXT};
+    /* not symbols of the image: an undefined reference, an absolute value and a common block whose
+     * values fall inside .text / .rodata (they would cut asm_label / str_label short) */
+    s[n++] = (Spec){"undef_ref", TEXT_AT + 0x240, 0, STT_FUNC, STB_GLOBAL, SHN_UNDEF};
+    s[n++] = (Spec){"abs_value", TEXT_AT + 0x240, 0, STT_NOTYPE, STB_GLOBAL, SHN_ABS};
+    s[n++] = (Spec){"common_buf", RODATA_AT + 0x100, 0x10, STT_OBJECT, STB_GLOBAL, SHN_COMMON};
     s[n++] = (Spec){"after_label", TEXT_AT + 0x280, 0x10, STT_FUNC, STB_GLOBAL, TEXT};
     /* a sized STT_NOTYPE does not give its size to an unsized STT_FUNC */
     s[n++] = (Spec){"asm_func", TEXT_AT + 0x400, 0, STT_FUNC, STB_GLOBAL, TEXT};
@@ -72,6 +82,8 @@ static int specs(Spec *s, uint32_t padding) {
 
 static char g_strtab[1024];
 static uint32_t g_strn;
+static Elf32_Sym g_t32[32];   /* the last ELF32 table build_image made (the SYMS trailer test) */
+static int g_nt32 __attribute__((unused));
 
 static uint32_t add_str(const char *s) {
     if (!g_strn) g_strn = 1;   /* index 0: the empty name */
@@ -98,7 +110,7 @@ static int build_image(Image *im, int elf64, uint32_t padding, uint32_t text_at)
     memset(im, 0, sizeof *im);
     g_strn = 0;
     sections(im, text_at, text_at + (TEXT2_AT - TEXT_AT));
-    static Elf32_Sym t32[32];
+    Elf32_Sym *t32 = g_t32;
     static Elf64_Sym t64[32];
     for (int i = 0; i < n; i++) {
         uint32_t v = s[i].value;
@@ -108,6 +120,7 @@ static int build_image(Image *im, int elf64, uint32_t padding, uint32_t text_at)
         if (elf64) t64[i] = (Elf64_Sym){nm, info, 0, (uint16_t)s[i].shndx, v, s[i].size};
         else t32[i] = (Elf32_Sym){nm, v, s[i].size, info, 0, (uint16_t)s[i].shndx};
     }
+    if (!elf64) g_nt32 = n;
     char *str = malloc(g_strn);   /* the image's names point into it: kept for the test's life */
     if (!str) return -1;
     memcpy(str, g_strtab, g_strn);
@@ -201,6 +214,10 @@ static void test_tables(int elf64) {
     const Sym *oa = by_name(&a, "obj_alias");
     CHECK(oa && oa->sized);
     CHECK_EQ(size_of(&a, "str_label"), 0x1000 - 0x40, "unsized label up to the section end");
+    /* SHN_UNDEF / SHN_ABS / SHN_COMMON: not in the image */
+    CHECK(by_name(&a, "undef_ref") == NULL);
+    CHECK(by_name(&a, "abs_value") == NULL);
+    CHECK(by_name(&a, "common_buf") == NULL);
     /* aliases are still found by name (the conversion maps by name + file) */
     Sym key = {0};
     key.name = "sead_Framework_Run";
@@ -267,6 +284,98 @@ static void test_return_address(uint32_t recorded) {
     free_image(&c.old);
     free_image(&cur);
 }
+
+/* a state whose CODE record of func_004A12E0 is 0x1124 bytes, the next symbol at +0x128: not an
+ * unfixed build's alias span (0x128), so not trimmed to the function: a live return address into
+ * it is refused */
+static void test_bad_record(void) {
+    static uint8_t cur_mem[0x3000] __attribute__((aligned(16)));
+    static uint8_t rec[8 + 0x1124];
+    uint32_t cur_text = (uint32_t)(uintptr_t)cur_mem, recorded = 0x1124;
+    Conv c;
+    memset(&c, 0, sizeof c);
+    Image cur;
+    if (build_image(&c.old, 0, 0x128, TEXT_AT) || build_image(&cur, 0, 0x12c, cur_text)) { fails++; return; }
+    c.cur = &cur;
+    c.old_lo = TEXT_AT;
+    c.old_hi = TEXT2_AT + 0x1000;
+    fill_code(cur_mem, 0x200);
+    memset(rec, 0xCC, sizeof rec);
+    memcpy(rec, &(uint32_t){TEXT_AT}, 4);
+    memcpy(rec + 4, &recorded, 4);
+    fill_code(rec + 8, 0x128);
+    c.old.code = rec;
+    c.old.code_n = sizeof rec;
+    uint8_t slot[4];
+    uint32_t v = TEXT_AT + 0x11, w = map_word(&c, slot, v, P_STACK);
+    CHECK_EQ(w, v, "return address left unmapped (CODE record 0x1124, next symbol at +0x128)");
+    CHECK_EQ(c.err, 1, "refused");
+    CHECK(strstr(c.why, "code record") != NULL);
+    free_image(&c.old);
+    free_image(&cur);
+}
+
+/* an indirect call (ff /2) ending at +0x20 lies past a 0x10-byte CODE record: after_call does not
+ * read it, so the word is not a return address of the recorded code */
+static void test_short_record(void) {
+    uint8_t code[0x40];
+    memset(code, 0x90, sizeof code);
+    code[0x1E] = 0xFF;   /* call *(%eax) */
+    code[0x1F] = 0x10;
+    CHECK_EQ(after_call(code, 0x1000, 0x40, 0x1020), 1, "indirect call inside the record");
+    CHECK_EQ(after_call(code, 0x1000, 0x10, 0x1020), 0, "indirect call past a short record");
+    CHECK_EQ(after_call(code, 0x1000, 0x10, 0x1011), 0, "one byte past a short record");
+
+    static uint8_t cur_mem[0x3000] __attribute__((aligned(16)));
+    uint32_t cur_text = (uint32_t)(uintptr_t)cur_mem, recorded = 0x10;
+    Conv c;
+    memset(&c, 0, sizeof c);
+    Image cur;
+    if (build_image(&c.old, 0, 0x128, TEXT_AT) || build_image(&cur, 0, 0x12c, cur_text)) { fails++; return; }
+    c.cur = &cur;
+    c.old_lo = TEXT_AT;
+    c.old_hi = TEXT2_AT + 0x1000;
+    fill_code(cur_mem, 0x200);
+    uint8_t rec[8 + 0x40];
+    memcpy(rec, &(uint32_t){TEXT_AT}, 4);
+    memcpy(rec + 4, &recorded, 4);
+    memcpy(rec + 8, code, sizeof code);   /* bytes after the record: what an over-read would see */
+    c.old.code = rec;
+    c.old.code_n = 8 + recorded;
+    uint8_t slot[4];
+    uint32_t v = TEXT_AT + 0x20, w = map_word(&c, slot, v, P_STACK);
+    CHECK_EQ(w, v, "word past a short CODE record kept");
+    CHECK_EQ(c.err, 0, "no refusal for a word past a short CODE record");
+    free_image(&c.old);
+    free_image(&cur);
+}
+
+/* the state's SYMS trailer at an odd address (it follows other trailer sections byte for byte) */
+static void test_unaligned_syms(void) {
+    Image tmp;
+    if (build_image(&tmp, 0, 0x128, TEXT_AT)) { fails++; return; }
+    static uint8_t buf[1 + 4 + 3 * sizeof(Sec) + 4 + sizeof g_t32 + 4 + sizeof g_strtab];
+    uint8_t *p = buf + 1, *q = p;
+    uint32_t nsec = (uint32_t)tmp.nsec, nsym = (uint32_t)g_nt32, strn = g_strn;
+    memcpy(q, &nsec, 4); q += 4;
+    memcpy(q, tmp.sec, nsec * sizeof(Sec)); q += nsec * sizeof(Sec);
+    memcpy(q, &nsym, 4); q += 4;
+    memcpy(q, g_t32, nsym * sizeof(Elf32_Sym)); q += nsym * sizeof(Elf32_Sym);
+    memcpy(q, &strn, 4); q += 4;
+    memcpy(q, g_strtab, strn); q += strn;
+    static Parse ps;
+    memset(&ps, 0, sizeof ps);
+    ps.syms = p;
+    ps.syms_n = (size_t)(q - p);
+    Conv c;
+    memset(&c, 0, sizeof c);
+    CHECK_EQ(old_image(&c, &ps), 0, "old_image of an unaligned SYMS trailer");
+    CHECK_EQ(c.old.nsym, tmp.nsym, "symbols read from the unaligned trailer");
+    CHECK_EQ(size_of(&c.old, "sead_Framework_Run"), 0x124, "alias size from the unaligned trailer");
+    CHECK_EQ(size_of(&c.old, "asm_label"), 0x80, "label span from the unaligned trailer");
+    free_image(&c.old);
+    free_image(&tmp);
+}
 #endif
 
 int main(void) {
@@ -276,6 +385,9 @@ int main(void) {
     test_code_writer();
     test_return_address(0x128);
     test_return_address(0x124);
+    test_bad_record();
+    test_short_record();
+    test_unaligned_syms();
 #endif
     if (fails) {
         fprintf(stderr, "ss_convert_test (%d-bit): %d of %d checks FAILED\n", (int)(sizeof(void *) * 8), fails, checks);

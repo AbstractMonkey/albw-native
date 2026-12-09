@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -139,23 +140,93 @@ class PmfRewrite(unittest.TestCase):
 
     def test_applies(self):
         self.assertTrue(pmf.applies("src/work5/agent1/func_001D02E0.cpp"))
+        self.assertTrue(pmf.applies("src/w/func_001D02E0.cc"))
+        self.assertTrue(pmf.applies("src/w/func_001D02E0.cxx"))
         self.assertFalse(pmf.applies("src/work8/lead/matched_1020/003AB344.c"))
         self.assertFalse(pmf.applies("ghidra_fallback/ghidra_analyzed5_v4/001/func_00100000.cpp"))
-        self.assertTrue(pmf.applies_header("src/work7/gpt22/range.h"))
-        self.assertFalse(pmf.applies_header("ghidra_fallback/x/y.h"))
+        self.assertFalse(pmf.applies("src/work7/gpt22/range.h"))       # headers: never (host PMFs)
+        self.assertFalse(hasattr(pmf, "applies_header"))
+
+    # -- review round 1: a parenthesised `->*` after a name is an argument list, not a PMF call
+    def test_argument_list_not_rewritten(self):
+        for src in ("void f(O *o, int O::*pd) { consume(o->*pd)(); }\n",
+                    "void f(O *o, int O::*pd) { tbl[0](o->*pd)(); }\n",
+                    "void f(O *o, int O::*pd) { get()(o->*pd)(); }\n",
+                    "void f(O *o, int O::*pd) { make<int>(o->*pd)(); }\n"):
+            with self.assertRaises(pmf.PmfError, msg=src):
+                self.fix(src)
+            new, n, left = pmf.rewrite(src)
+            self.assertEqual(n, 0, src)
+            self.assertNotIn("ALBW_PMF_CALL", new, src)
+            self.assertEqual(len(left), 1, src)
+
+    def test_expression_keywords_and_operators_still_rewritten(self):
+        new, n = self.fix("int f(O *o, Fn fn) { return (o->*fn)(1); }\n"
+                          "int g(O *o, Fn fn) { return h((o->*fn)(2)) + !(o->*fn)(3); }\n")
+        self.assertEqual(n, 3)
+        self.assertIn("return ALBW_PMF_CALL(o, fn, 1);", new)
+        self.assertIn("h(ALBW_PMF_CALL(o, fn, 2)) + !ALBW_PMF_CALL(o, fn, 3);", new)
+        # after a statement's condition: a statement, not a call of the condition's value
+        new, n = self.fix("void k(O *o, Fn fn, int n) { while (n--) (o->*fn)(n);\n"
+                          "  for (int i = 0; i < n; i++) (o->*fn)(i);\n  if (f(n)) (o->*fn)(0); }\n")
+        self.assertEqual(n, 3)
+        self.assertEqual(pmf.raw_ops(new), [])
+        with self.assertRaises(pmf.PmfError):           # `)` of a call, not of a condition
+            self.fix("void k(O *o, int O::*pd) { if (o) g(o)(o->*pd)(); }\n")
+
+    def test_comments_in_operands_stripped(self):
+        src = ("void f(O *o, Fn fn) {\n"
+               "  (o // the owner\n"
+               "   ->* /* member */ fn)(1 /* one */, 2);\n"
+               "}\n")
+        new, n = self.fix(src)
+        self.assertEqual(n, 1)
+        call = new[new.index("ALBW_PMF_CALL("):]
+        call = call[:call.index(";")]
+        self.assertNotIn("//", call)
+        self.assertNotIn("/*", call)
+        self.assertEqual(re.sub(r"\s+", "", call), "ALBW_PMF_CALL(o,fn,1,2)")
+
+    def test_commented_out_include_does_not_count(self):
+        for pre in ('// #include "albw_pmf.hpp"\n', '/* #include "albw_pmf.hpp" */\n'):
+            new, n = self.fix(pre + "void f(O *o, Fn fn) { (o->*fn)(); }\n")
+            self.assertEqual(n, 1)
+            self.assertTrue(pmf.has_include(new), pre)
+            self.assertEqual(new.count("albw_pmf.hpp"), 2, pre)
+            self.assertFalse(pmf.has_include(pre))
+
+    # -- review round 1: translation-phase-2 line splices and prefixed raw strings
+    def test_line_splice_inside_operator(self):
+        for src in ("void f(O *o, Fn fn) { (o-\\\n>*fn)(); }\n",
+                    "void f(O *o, Fn fn) { (o->\\\n*fn)(); }\n",
+                    "void f(O &o, Fn fn) { (o.\\\n*fn)(); }\n"):
+            ops = pmf.raw_ops(src)
+            self.assertEqual(len(ops), 1, src)              # found, not missed
+            with self.assertRaises(pmf.PmfError, msg=src):   # and refused, not mangled
+                self.fix(src)
+
+    def test_line_splice_in_comment_continues_it(self):
+        src = "// a comment \\\n (o->*fn)() still in the comment\nint x;\n"
+        self.assertEqual(pmf.find_ops(src), [])
+
+    def test_prefixed_raw_strings_ignored(self):
+        for pre in ("u8R", "uR", "UR", "LR", "R"):
+            # a `"` inside: read as an ordinary string, `(o->*f)()` would fall outside it
+            src = 'const auto *s = %s"d()" (o->*f)() and (x.*y)(z) ")d";\n' % pre
+            self.assertEqual(pmf.find_ops(src), [], pre)
+            self.assertEqual(self.fix(src), (src, 0), pre)
 
 
 class BuildDecompWiring(unittest.TestCase):
-    """build_one rewrites a matched C++ source before compiling it, rebuilds an object whose text
-    (or a header) still held a raw call, refuses an unrewritable one, and leaves a clean,
-    up-to-date object alone."""
+    """build_one rewrites a matched C++ source (.cpp / .cc / .cxx) before compiling it, rebuilds an
+    object whose text still held a raw call, refuses an unrewritable one, leaves a clean, up-to-date
+    object alone, and never rewrites a header."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.out = self.tmp.name
-        self.saved = (build_decomp.OUT, build_decomp.subprocess.run, dict(build_decomp._include_cache))
+        self.saved = (build_decomp.OUT, build_decomp.subprocess.run)
         build_decomp.OUT = self.out
-        build_decomp._include_cache.clear()
         self.calls = []
 
         def fake_run(cmd, *a, **k):
@@ -166,9 +237,7 @@ class BuildDecompWiring(unittest.TestCase):
         build_decomp.subprocess.run = fake_run
 
     def tearDown(self):
-        build_decomp.OUT, build_decomp.subprocess.run, cache = self.saved
-        build_decomp._include_cache.clear()
-        build_decomp._include_cache.update(cache)
+        build_decomp.OUT, build_decomp.subprocess.run = self.saved
         self.tmp.cleanup()
 
     def paths(self, rel):
@@ -223,36 +292,31 @@ class BuildDecompWiring(unittest.TestCase):
         build_decomp.build_one((rel, ["00444444"], None))
         self.assertEqual(len(self.compiled()), 1)
 
-    def test_header_rewrite_rebuilds_dependents_once(self):
+    def test_cxx_is_cpp(self):
+        rel = "src/w/func_00666666.cxx"
+        src, _ = self.paths(rel)
+        write(src, "void func_00666666(O *o, Fn fn) { (o->*fn)(); }\n")
+        build_decomp.build_one((rel, ["00666666"], None))
+        self.assertIn("ALBW_PMF_CALL(o, fn)", read(src))
+        cmd = self.compiled()[0]
+        self.assertIn("c++", cmd[cmd.index("-x") + 1:cmd.index("-x") + 2])
+
+    def test_headers_never_rewritten(self):
         rel = "src/w/func_00555555.cpp"
         src, fin = self.paths(rel)
         hdr = os.path.join(os.path.dirname(src), "statemgr.h")
-        write(hdr, "struct M { void execute() { (mOwner->*mExec[mCur])(); } };\n")
+        htext = "struct M { void execute() { (mOwner->*mExec[mCur])(); } };\n"
+        write(hdr, htext)
         write(src, '#include "statemgr.h"\nvoid func_00555555(M *m) { m->execute(); }\n')
         write(fin, "")
         t = time.time()
         for p in (hdr, src):
             os.utime(p, (t - 100, t - 100))
-        n, errors = build_decomp.pmf_fix_headers(os.path.join(self.out, "src"))
-        self.assertEqual((n, errors), (1, []))
-        os.utime(fin, (t - 50, t - 50))                # built before the rewrite
-        self.assertIn("ALBW_PMF_CALL(mOwner, mExec[mCur]);", read(hdr))
-        self.assertEqual(build_decomp.pmf_fix_headers(os.path.join(self.out, "src")), (0, []))   # idempotent
         build_decomp.build_one((rel, ["00555555"], None))
-        self.assertEqual(len(self.compiled()), 1)      # the header is newer than the object
-        self.calls.clear()
-        write(fin, "")                                 # rebuilt: newer than the header now
-        build_decomp._include_cache.clear()
-        build_decomp.build_one((rel, ["00555555"], None))
-        self.assertEqual(self.compiled(), [])
-
-    def test_header_errors_reported(self):
-        write(os.path.join(self.out, "src", "w", "bad.h"), "int v(O *o, int O::*dm) { return o->*dm; }\n")
-        write(os.path.join(self.out, "ghidra_fallback", "d", "skip.h"), "int v(O *o, int O::*dm) { return o->*dm; }\n")
-        n, errors = build_decomp.pmf_fix_headers(self.out)
-        self.assertEqual(n, 0)
-        self.assertEqual(len(errors), 1)
-        self.assertTrue(errors[0].startswith("pmf: ") and "bad.h" in errors[0])
+        self.assertEqual(read(hdr), htext)              # a header PMF may be a host PMF
+        self.assertEqual(self.compiled(), [])           # and touching nothing rebuilds nothing
+        for name in ("pmf_fix_headers", "newest_local_include", "_include_cache", "RE_LOCAL_INCLUDE"):
+            self.assertFalse(hasattr(build_decomp, name), name)
 
 
 LV0_HAZARD = """typedef unsigned int u32;
@@ -295,9 +359,48 @@ class StackArgHazard(unittest.TestCase):
             "store after the call": LV0_HAZARD.replace("  *(unsigned *)((char *)&lv[0]) = t27;\n", "").replace(
                 "  *(unsigned *)((char *)a0 + 0x3C) = t31;", "  lv[0] = t31;"),
             "no lv array": LV0_HAZARD.replace("unsigned lv[4];", "unsigned *lv;"),
+            "float * parameters (pointers: core registers)": LV0_HAZARD.replace(
+                "unsigned, float, float);", "unsigned, float *, double *);"),
+            "the lv[0] store in a string": LV0_HAZARD.replace(
+                "*(unsigned *)((char *)&lv[0]) = t27;", 'puts("lv[0] = t27;");'),
+            "the lv[0] store in a character-literal-delimited comment": LV0_HAZARD.replace(
+                "*(unsigned *)((char *)&lv[0]) = t27;", "t27 = '/'; /* lv[0] = t27; */"),
         }
         for why, text in cases.items():
             self.assertEqual(stack_arg_hazard.scan_text(text), [], why)
+
+    def test_scope_is_one_function(self):
+        other = ("void other(unsigned a0)\n{\n  unsigned t25 = 0;\n  float x2, x3;\n"
+                 "  func_0018EDF8(a0, a0, a0, t25, x3, x2);\n}\n")
+        # the store and the array in one function, the call in the next
+        split = LV0_HAZARD.replace(
+            "  t31 = func_0018EDF8(a0, (unsigned)&lv[1], a0, t25, x3, x2);\n", "") + other
+        self.assertEqual(stack_arg_hazard.scan_text(split), [])
+        # the array in one function, the store and the call in another without one
+        decl_only = ("void a(void)\n{\n  unsigned lv[4];\n  lv[1] = 0;\n}\n"
+                     + LV0_HAZARD.replace("  unsigned lv[4];\n", "  unsigned *lv = 0;\n"))
+        self.assertEqual(stack_arg_hazard.scan_text(decl_only), [])
+        # both functions hazardous: both reported, each at its own line
+        two = LV0_HAZARD + LV0_HAZARD.replace("func_003AB344", "func_003AB348")
+        self.assertEqual(stack_arg_hazard.scan_text(two), [("func_0018EDF8", 11), ("func_0018EDF8", 24)])
+
+    def test_literals_do_not_break_function_bodies(self):
+        text = LV0_HAZARD.replace("  float x2, x3;\n", "  float x2, x3;\n  char c = '}'; const char *s = \"}{\";\n")
+        self.assertEqual(stack_arg_hazard.scan_text(text), [("func_0018EDF8", 12)])
+
+    def test_multi_declarators(self):
+        for decl in ("unsigned lv[4], n;", "unsigned n, lv[4];", "unsigned *p, lv[2] = {0}, n;",
+                     "unsigned lv [4];", "unsigned int lv[4];"):
+            text = LV0_HAZARD.replace("unsigned lv[4];", decl)
+            self.assertEqual(len(stack_arg_hazard.scan_text(text)), 1, decl)
+        for stmt in ("x2 = 0, lv[1] = 2;", "lv[1] = 2, x2 = 0;"):
+            # an expression, not a declaration (lv is then the parameter of an outer scope)
+            text = LV0_HAZARD.replace("unsigned lv[4];", stmt).replace(
+                "void func_003AB344(unsigned a0)", "void func_003AB344(unsigned a0, unsigned *lv)")
+            self.assertEqual(stack_arg_hazard.scan_text(text), [], stmt)
+
+    def test_allow_is_empty(self):
+        self.assertEqual(stack_arg_hazard.ALLOW, {})
 
     def make_snapshot(self, d, addr="003AB344"):
         rel = "src/work8/lead/matched_1020/%s.c" % addr
@@ -328,6 +431,22 @@ class StackArgHazard(unittest.TestCase):
             rc, out, _ = self.run_main(d, {"003AB344": "pending"})
             self.assertEqual(rc, 0)                                  # overridden (after the fix merges)
             self.assertIn("stale ALLOW entry 003AB344", out)
+            rc, _, _ = self.run_main(d, {})
+            self.assertEqual(rc, 0)
+
+    def test_override_file_must_define_the_function(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make_snapshot(d)
+            p = os.path.join(d, "native", "compilefix", "func_003AB344.c")
+            for text in ("/* void func_003AB344(unsigned a0) { } */\n",          # commented out
+                         "void func_003AB344(unsigned a0);\n",                     # declared only
+                         "void func_003AB3440(unsigned a0) {}\n",                  # another function
+                         'const char *s = "void func_003AB344(unsigned a0) {";\n'):
+                write(p, text)
+                rc, _, err = self.run_main(d, {})
+                self.assertEqual(rc, 1, text)
+                self.assertIn("LIVE", err)
+            write(p, "/* override */\nvoid\nfunc_003AB344(unsigned a0)\n{\n}\n")
             rc, _, _ = self.run_main(d, {})
             self.assertEqual(rc, 0)
 
@@ -368,21 +487,20 @@ class SnapshotHygiene(unittest.TestCase):
             self.assertEqual(len(res["pmf"]), 1)
             self.assertIn("src/a/func_00100000.cpp:1:", res["pmf"][0])
 
-    def test_headers(self):
+    def test_headers_not_checked(self):
+        # a header PMF may be a host (Itanium) PMF: only the matched C++ sources are gated
         with tempfile.TemporaryDirectory() as d:
-            info = []
-            for rel, text in {"src/a/func_00100000.cpp": '#include "s.h"\n',
-                              "src/a/s.h": "struct M { void e() { (mOwner->*mExec[mCur])(); } };\n",
-                              "ghidra_fallback/g/x.h": "int v(O *o, int O::*dm) { return o->*dm; }\n"}.items():
-                write(os.path.join(d, "src", rel), text)
-            write(os.path.join(d, "jobs.json"), json.dumps([["src/a/func_00100000.cpp", ["00100000"]]]))
-            res, _ = snapshot_hygiene.run(d, not_functions=set(), info=info)
-            self.assertEqual(res["pmf"], [])              # rewritable header: rewritten at build time
-            self.assertEqual(info, ["src/a/s.h (1 call(s))"])
-            write(os.path.join(d, "src", "src/a/bad.hpp"), "int v(O *o, int O::*dm) { return o->*dm; }\n")
-            res, _ = snapshot_hygiene.run(d, not_functions=set())
+            res = self.snapshot(d, [["src/a/func_00100000.cxx", ["00100000"]]],
+                                {"src/a/func_00100000.cxx": '#include "s.h"\n',
+                                 "src/a/s.h": "struct M { void e() { (mOwner->*mExec[mCur])(); } };\n",
+                                 "src/a/bad.hpp": "int v(O *o, int O::*dm) { return o->*dm; }\n"})
+            self.assertEqual(res["pmf"], [])
+
+    def test_raw_pmf_in_cxx_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = self.snapshot(d, [["src/a/func_00100000.cxx", ["00100000"]]],
+                                {"src/a/func_00100000.cxx": "void f(O *o, Fn fn) { (o->*fn)(); }\n"})
             self.assertEqual(len(res["pmf"]), 1)
-            self.assertIn("bad.hpp", res["pmf"][0])
 
     def test_v4_not_functions(self):
         with tempfile.TemporaryDirectory() as d:

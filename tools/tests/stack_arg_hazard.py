@@ -11,43 +11,112 @@ armcc lay the call out the same way, the source declares the callee with dummy f
 argument is the first dummy float, never `lv[0]` (003AB344 -> 0018EDF8: the flag `t25 == 0` was
 read from x3, a float). Such a function needs a hand-written override (native/compilefix/...).
 
-A hit = a matched (not ghidra_fallback) C source compiled from decomp/jobs.json that
-  1. declares a local array `lv[N]`,
+A hit = a function body of a matched (not ghidra_fallback) C source compiled from decomp/jobs.json that
+  1. declares a local array `lv[N]` (also in a declarator list: `int n, lv[2];`, `int lv[1], n;`),
   2. writes `lv[0]` (`lv[0] = `, `*(T *)((char *)&lv[0]) = `, `*(T *)lv = `),
-  3. then calls a prototyped function with >= 4 integer-class arguments and >= 1 float / double
-     argument, none of the arguments naming `lv[0]` / `&lv[0]` / `lv`.
-A hit is live unless an override defines func_<ADDR> in a native directory tools/link.sh links,
-or it is on ALLOW below (documented, pending a fix on another branch). Exit 1 on a live hit."""
+  3. then, in the same body, calls a prototyped function with >= 4 integer-class parameters and
+     >= 1 float / double scalar parameter (`float *` is a pointer: integer class), none of the
+     arguments naming `lv[0]` / `&lv[0]` / `lv`.
+Comments and string / character literals are ignored. A hit is live unless a file in a native
+directory tools/link.sh links defines func_<ADDR>, or it is on ALLOW below (documented, pending a fix
+on another branch). Exit 1 on a live hit."""
 import json
 import os
 import re
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import pmf_call_fix  # noqa: E402  (mask: comments and literals)
+
 # native directories whose func_<ADDR> definitions replace the decomp's (tools/link.sh)
 OVERRIDE_DIRS = ("render", "sdk", "game", "robust", "gameplay", "compilefix", "framework", "core", "route", "hot")
 # known live hits: address -> why it may stay. Entries whose override has landed are reported as
-# stale (remove them) but do not fail, so this gate passes before and after the fix merges.
-ALLOW = {
-    "003AB344": "native/compilefix/func_003AB344.c (upstream albw-decomp-ai preparedness Phase 1, separate branch)",
-}
+# stale (remove them) but do not fail.
+ALLOW = {}
 
-RE_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-RE_LV_DECL = re.compile(r"\blv\s*\[\s*\d+\s*\]\s*;")
 # a store to lv[0]: lv[0] = ..., *(T *)((char *)&lv[0]) = ..., *(T *)lv = ... (not ==)
 RE_LV0_WRITE = re.compile(r"(?:\blv\s*\[\s*0\s*\]|\*\s*\([^()]*\*\s*\)\s*(?:\(\s*\(?\s*char\s*\*\s*\)\s*&\s*lv\s*\[\s*0\s*\]\s*\)"
                           r"|\(?\s*lv\s*\)?))\s*=(?!=)")
-RE_PROTO = re.compile(r"(?:^|[;}\n])\s*(?:extern\s+)?(?:(?:unsigned|signed|const|static|struct|int|char|short|long|"
+RE_PROTO = re.compile(r"(?:^|[;}{\n])\s*(?:extern\s+)?(?:(?:unsigned|signed|const|static|struct|int|char|short|long|"
                       r"float|double|void|u8|u16|u32|u64|s8|s16|s32|s64|f32|f64|\w+_t)\s+|\*\s*)+\**\s*"
                       r"(\w+)\s*\(([^;{}()]*)\)\s*;")
 RE_CALL = re.compile(r"\b(\w+)\s*\(")
 RE_LV0_ARG = re.compile(r"\blv\s*\[\s*0\s*\]|(?<![\w\]])\blv\b(?!\s*\[)")
 FLOAT_T = re.compile(r"\b(?:float|double|f32|f64)\b")
+# a declaration statement: type words, then a declarator; not a statement keyword
+RE_DECL_HEAD = re.compile(r"\s*(?!(?:return|goto|case|else|do|sizeof|if|while|for|switch)\b)"
+                          r"(?:[A-Za-z_]\w*\s+|[A-Za-z_]\w*\s*(?=\*))+\**\s*")
+RE_LV_DECLARATOR = re.compile(r"\s*\**\s*lv\s*\[\s*\d+\s*\]\s*(?:=|$)")
+RE_DECLARATOR = re.compile(r"\s*\**\s*[A-Za-z_]\w*\s*(?:\[[^\]]*\]\s*)*(?:=|$)")
+RE_STMT_SPLIT = re.compile(r"[;{}]")
 
 
 def _params(plist):
     p = [x.strip() for x in plist.split(",")]
     return [] if p == ["void"] or p == [""] else p
+
+
+def _is_float_scalar(param):
+    """a float / double parameter passed in a VFP register: not a pointer or array to one"""
+    return bool(FLOAT_T.search(param)) and "*" not in param and "[" not in param
+
+
+def _top_commas(s):
+    d, cur, out = 0, [], []
+    for c in s:
+        if c in "([":
+            d += 1
+        elif c in ")]":
+            d -= 1
+        elif c == "," and d == 0:
+            out.append("".join(cur))
+            cur = []
+            continue
+        cur.append(c)
+    out.append("".join(cur))
+    return out
+
+
+def declares_lv(body):
+    """True when a declaration statement of body declares a local array lv[N]"""
+    for stmt in RE_STMT_SPLIT.split(body):
+        if "lv" not in stmt:
+            continue
+        m = RE_DECL_HEAD.match(stmt)
+        if not m:
+            continue
+        decls = _top_commas(stmt[m.end():])
+        head = stmt[:m.end()]
+        # `T lv [2]`: the head took the name as a type word
+        if re.search(r"(?:^|[\s*])lv\s*$", head) and re.match(r"\s*\[\s*\d+\s*\]\s*(?:=|$)", decls[0]):
+            return True
+        # the first declarator must look like one (`x = y, lv[1] = 2;` is an expression)
+        if not RE_DECLARATOR.match(decls[0]):
+            continue
+        if any(RE_LV_DECLARATOR.match(d) for d in decls):
+            return True
+    return False
+
+
+def function_bodies(t):
+    """[(start, end)] of the top-level `{ ... }` blocks after a `)` (function definitions) of masked text t"""
+    out, depth, start = [], 0, None
+    for i, c in enumerate(t):
+        if c == "{":
+            if depth == 0:
+                j = i - 1
+                while j >= 0 and t[j].isspace():
+                    j -= 1
+                start = i if j >= 0 and t[j] == ")" else None
+            depth += 1
+        elif c == "}" and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                out.append((start, i + 1))
+                start = None
+    return out
 
 
 def _args_at(text, i):
@@ -75,53 +144,55 @@ def _args_at(text, i):
 
 def scan_text(text):
     """[(callee, line)] of hazardous calls in one C source text."""
-    t = RE_COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
-    if not RE_LV_DECL.search(t):
+    t = pmf_call_fix.mask(text)
+    if "lv" not in t:
         return []
     protos = {}
     for m in RE_PROTO.finditer(t):
         protos[m.group(1)] = _params(m.group(2))
-    w = RE_LV0_WRITE.search(t)
-    if not w:
-        return []
     hits = []
-    for m in RE_CALL.finditer(t, w.end()):
-        name = m.group(1)
-        if name not in protos:
+    for lo, hi in function_bodies(t):
+        body = t[lo:hi]
+        if not declares_lv(body):
             continue
-        # (calls are looked for after the lv[0] store, inside the function body: the prototypes
-        # at file scope come before it)
-        params = protos[name]
-        args, _ = _args_at(t, m.end() - 1)
-        if args is None or len(args) != len(params):
+        w = RE_LV0_WRITE.search(t, lo, hi)
+        if not w:
             continue
-        nfloat = sum(1 for p in params if FLOAT_T.search(p))
-        nint = len(params) - nfloat
-        if nint >= 4 and nfloat >= 1 and not any(RE_LV0_ARG.search(a) for a in args):
-            hits.append((name, t.count("\n", 0, m.start()) + 1))
+        for m in RE_CALL.finditer(t, w.end(), hi):
+            name = m.group(1)
+            if name not in protos:
+                continue
+            params = protos[name]
+            args, _ = _args_at(t, m.end() - 1)
+            if args is None or len(args) != len(params):
+                continue
+            nfloat = sum(1 for p in params if _is_float_scalar(p))
+            nint = len(params) - nfloat
+            if nint >= 4 and nfloat >= 1 and not any(RE_LV0_ARG.search(a) for a in args):
+                hits.append((name, t.count("\n", 0, m.start()) + 1))
     return hits
+
+
+def defines(path, addr):
+    """True when the C file at path defines func_<addr> (comments ignored)"""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        t = pmf_call_fix.mask(fh.read())
+    return re.search(r"\bfunc_%s\s*\([^;{}]*\)\s*\{" % addr, t) is not None
 
 
 def overridden(addr):
     """the native file that defines func_<addr> (tools/link.sh links it over the decomp's), or None"""
-    pat = re.compile(r"\bfunc_%s\s*\([^;]*?\)\s*\{" % addr, re.S)
-    for d in OVERRIDE_DIRS:
-        nd = os.path.join(ROOT, "native", d)
-        if not os.path.isdir(nd):
-            continue
+    dirs = [os.path.join(ROOT, "native", d) for d in OVERRIDE_DIRS]
+    dirs = [d for d in dirs if os.path.isdir(d)]
+    for nd in dirs:   # the usual place first
         cand = os.path.join(nd, "func_%s.c" % addr)
-        if os.path.isfile(cand):
+        if os.path.isfile(cand) and defines(cand, addr):
             return os.path.relpath(cand, ROOT)
-    for d in OVERRIDE_DIRS:
-        nd = os.path.join(ROOT, "native", d)
-        if not os.path.isdir(nd):
-            continue
+    for nd in dirs:
         for f in sorted(os.listdir(nd)):
-            if f.endswith(".c"):
-                p = os.path.join(nd, f)
-                with open(p, encoding="utf-8", errors="replace") as fh:
-                    if pat.search(fh.read()):
-                        return os.path.relpath(p, ROOT)
+            p = os.path.join(nd, f)
+            if f.endswith(".c") and f != "func_%s.c" % addr and defines(p, addr):
+                return os.path.relpath(p, ROOT)
     return None
 
 

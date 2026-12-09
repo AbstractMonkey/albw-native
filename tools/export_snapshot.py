@@ -17,8 +17,10 @@ Writes, from the last tools/build_decomp*.sh run (build/decomp/report.json):
                                64-bit build's build/decomp64/ghidra_fallback/<dump>_v4): what
                                tools/build_decomp.py --snapshot --arch x86_64 builds instead of a
                                layout-critical matched source (GitHub #64)
-Matched C++ sources are written with their pointer-to-member calls rewritten (tools/pmf_call_fix.py);
-one the rewrite cannot handle stops the export before anything is written.
+Matched C++ sources (.cpp / .cc / .cxx) are written with their pointer-to-member calls rewritten
+(tools/pmf_call_fix.py; headers are copied as they are: see its docstring). A source the rewrite
+cannot handle, or C++ sources that need include/albw_pmf.hpp while build/decomp/shared/include has
+none, stop the export before anything is removed or written.
 No ROM data: the game's data is generated at build time from your ROM (tools/extract_code.py).
 """
 import argparse
@@ -36,15 +38,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GHIDRA_ALT = "ghidra_alt"   # tools/build_decomp.py GHIDRA_ALT
 
 
+RE_USES_HELPER = re.compile(r"\bALBW_PMF_CALL\b|albw_pmf\.hpp")
+
+
 def pmf_texts(rels, src_root):
-    """{rel: rewritten text} for the matched C++ sources whose pointer-to-member calls
-    tools/pmf_call_fix.py rewrites; raises SystemExit listing every source it cannot rewrite."""
-    fixed, errors = {}, []
+    """({rel: rewritten text}, [rels that need include/albw_pmf.hpp]) for the matched C++ sources:
+    rewritten = tools/pmf_call_fix.py rewrote a pointer-to-member call; need the helper = rewritten
+    or already using ALBW_PMF_CALL / albw_pmf.hpp. Raises SystemExit listing every source it cannot
+    rewrite."""
+    fixed, uses, errors = {}, [], []
     for rel in rels:
-        if not (pmf_call_fix.applies(rel) or pmf_call_fix.applies_header(rel)):
+        if not pmf_call_fix.applies(rel):
             continue
         with open(os.path.join(src_root, rel), encoding="utf-8", errors="replace") as fh:
             text = fh.read()
+        key = os.path.normpath(rel).replace(os.sep, "/")
+        if RE_USES_HELPER.search(pmf_call_fix.mask(text, strings=False)):
+            uses.append(key)
         if not pmf_call_fix.RE_OP.search(text):
             continue
         try:
@@ -53,10 +63,12 @@ def pmf_texts(rels, src_root):
             errors.append(str(e))
             continue
         if n:
-            fixed[os.path.normpath(rel).replace(os.sep, "/")] = new
+            fixed[key] = new
+            if key not in uses:
+                uses.append(key)
     if errors:
         raise SystemExit("export_snapshot: PMF ERROR, nothing written:\n  " + "\n  ".join(errors))
-    return fixed
+    return fixed, uses
 
 
 def export_file(src, dst, rel, fixed):
@@ -129,14 +141,12 @@ def main(argv=None, root=None):
             if m:
                 addrs.setdefault(f, set()).add(m.group(1))
     rels = [o.split("/obj/", 1)[1][:-len(".final.o")] for o in objs]
-    # matched C++ sources and every header that may be copied next to them: checked (and rewritten
-    # texts kept) before anything is removed or written
-    hdrs = []
-    for dp, dirs, files in os.walk(os.path.join("build", "decomp", "src")):
-        dirs[:] = [d for d in dirs if d != "ghidra_fallback"]
-        hdrs += [os.path.relpath(os.path.join(dp, f), os.path.join("build", "decomp")) for f in files
-                 if f.endswith(pmf_call_fix.HEADER_EXT)]
-    fixed = pmf_texts(rels + sorted(hdrs), "build/decomp")
+    # matched C++ sources: checked (and rewritten texts kept) before anything is removed or written
+    fixed, uses = pmf_texts(rels, "build/decomp")
+    helper = os.path.join("build", "decomp", "shared", "include", "albw_pmf.hpp")
+    if uses and not os.path.isfile(helper):
+        raise SystemExit("export_snapshot: PMF ERROR, nothing written: %d C++ source(s) need albw_pmf.hpp "
+                         "(first: %s), missing from %s" % (len(uses), uses[0], os.path.dirname(helper)))
     if os.path.isdir(os.path.join(out, "src")):
         shutil.rmtree(os.path.join(out, "src"))
     jobs, dirs = [], set()
@@ -153,7 +163,7 @@ def main(argv=None, root=None):
         sd = os.path.join("build/decomp", d)
         for n in os.listdir(sd):
             if n.endswith((".h", ".hpp", ".inc")):
-                export_file(os.path.join(sd, n), os.path.join(out, "src", d, n), os.path.join(d, n), fixed)
+                shutil.copy2(os.path.join(sd, n), os.path.join(out, "src", d, n))
                 nh += 1
     # headers a source reaches with #include "relative/path" (shared_include/, include/ of a sibling
     # work folder, ...): followed recursively, copied to the same place under src/. Without them 40
@@ -176,14 +186,11 @@ def main(argv=None, root=None):
             dst = os.path.join(out, "src", hrel)
             if not os.path.exists(dst):
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
-                export_file(os.path.join("build/decomp", hrel), dst, hrel, fixed)
+                shutil.copy2(os.path.join("build/decomp", hrel), dst)
                 nh += 1
     if os.path.isdir(os.path.join(out, "include")):
         shutil.rmtree(os.path.join(out, "include"))
     shutil.copytree("build/decomp/shared/include", os.path.join(out, "include"))
-    if fixed and not os.path.isfile(os.path.join(out, "include", "albw_pmf.hpp")):
-        raise SystemExit("export_snapshot: PMF ERROR: %d source(s) include albw_pmf.hpp, missing from %s"
-                         % (len(fixed), os.path.join(out, "include")))
     shutil.copy2("../albw-decomp-ai/shared/eu_usa_map.json", os.path.join(out, "eu_usa_map.json"))
     json.dump(jobs, open(os.path.join(out, "jobs.json"), "w"), indent=0)
     # the returns-this set the objects were really built with (native/returns_this.json and
@@ -212,7 +219,7 @@ def main(argv=None, root=None):
     if alt_dir:
         n_alt, n_miss = export_ghidra_alt(jobs, alt_dir, out)
         alt_msg = ", ghidra_alt %d (%d matched addresses without one in %s)" % (n_alt, n_miss, alt_dir)
-    print("snapshot: %d sources (%d sources / headers with pointer-to-member calls rewritten), %d headers, %d without addresses%s -> %s"
+    print("snapshot: %d sources (%d C++ sources with pointer-to-member calls rewritten), %d headers, %d without addresses%s -> %s"
           % (len(jobs), len(fixed), nh, sum(1 for j in jobs if not j[1]), alt_msg, out))
     return 0
 

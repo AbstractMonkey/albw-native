@@ -188,7 +188,8 @@ print(f"LF tripwire ok ({checked} {source} text files, 0 with CR)")
 PY
     python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py \
         tools/build_decomp.py tools/pmf_call_fix.py tools/export_snapshot.py tools/tests/snapshot_hygiene.py \
-        tools/tests/stack_arg_hazard.py tools/tests/pmf_snapshot_test.py tools/tests/ghidra_alt_test.py <<'PY' || return 1
+        tools/tests/stack_arg_hazard.py tools/tests/pmf_snapshot_test.py tools/tests/ghidra_alt_test.py \
+        tools/tests/test_ctor_sweep.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
@@ -641,9 +642,18 @@ suite_runtime_ss_compile() {
         clang "${cf[@]}" -c native/runtime/savestate.c -o "$TMP/savestate_$m.o" || return 1
         clang "${cf[@]}" -Werror native/runtime/test/ss_romfs_test.c -o "$TMP/ss_romfs_test_$m" || return 1
         "$TMP/ss_romfs_test_$m" || return 1
-        # --defsym aliases take their function's size, not the padding span (GitHub #79)
-        clang "${cf[@]}" -Werror native/runtime/test/ss_convert_test.c -o "$TMP/ss_convert_test_$m" || return 1
+        # --defsym aliases take their function's size, not the padding span (GitHub #79); a
+        # misaligned typed access traps (the SYMS trailer is unaligned)
+        clang "${cf[@]}" -Werror -fsanitize=alignment -fsanitize-trap=alignment \
+            native/runtime/test/ss_convert_test.c -o "$TMP/ss_convert_test_$m" || return 1
         "$TMP/ss_convert_test_$m" || return 1
+        # symbol tables are read entry by entry with memcpy (sym_in): no byte pointer cast to
+        # Elf32_Sym * (the state's SYMS trailer is unaligned)
+        if clang "${cf[@]}" -Wcast-align -c native/runtime/ss_convert.c -o "$TMP/ss_convert_ca_$m.o" 2>&1 \
+                | grep -F "to 'const Elf32_Sym *' increases required alignment"; then
+            echo "ss_convert.c: a byte pointer cast to Elf32_Sym * (read the entries with sym_in)" >&2
+            return 1
+        fi
     done
 }
 
@@ -662,6 +672,12 @@ suite_snapshot_hygiene() {
 # --- 5c. GitHub #64: export_snapshot --ghidra-alt, build_decomp --snapshot fallback selection ---
 suite_ghidra_alt() {
     python3 tools/tests/ghidra_alt_test.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]]
+}
+
+# --- 5d. tools/ctor_sweep.py literal-pool parser (no capstone, no ROM) ---
+suite_ctor_sweep() {
+    python3 tools/tests/test_ctor_sweep.py 2>&1 | tail -4
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
@@ -791,9 +807,10 @@ run_suite "platform_standalone (pacing, update_ui, update_install, rumble, readb
 run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
-run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79)" suite_runtime_ss_compile
-run_suite "snapshot_hygiene (pmf_call_fix, raw PMF, V4_NOT_FUNCTIONS, lv[0] stack args)" suite_snapshot_hygiene
+run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79, Elf32_Sym cast check)" suite_runtime_ss_compile
+run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args)" suite_snapshot_hygiene
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
+run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework
 run_suite "native/gameplay" suite_gameplay

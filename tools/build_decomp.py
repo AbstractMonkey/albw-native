@@ -513,7 +513,7 @@ def mirror(decomp):
     for sub in ("src", os.path.join("shared", "include")):
         for dp, _, files in os.walk(os.path.join(decomp, sub)):
             for f in files:
-                if not f.endswith((".c", ".cpp", ".cc", ".h", ".hpp", ".inc")):
+                if not f.endswith((".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".inc")):
                     continue
                 s = os.path.join(dp, f)
                 d = os.path.join(OUT, os.path.relpath(s, decomp))
@@ -798,63 +798,13 @@ def static_init(obj):
     return None
 
 
-# ------------------------------------------------------------------ pointer-to-member calls
-RE_LOCAL_INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
-_include_cache = {}   # header path -> (mtime, [included paths])
-
-
-def pmf_fix_headers(top):
-    """Rewrite the pointer-to-member calls in the headers next to the matched sources (top =
-    OUT/src; ghidra_fallback is skipped): inline methods such as StateMgr::execute()
-    `(mOwner->*mExec[mCur])()` are compiled into every C++ source that includes them (range.h:
-    330 sources). Only headers that hold one are written. (headers rewritten, [errors])"""
-    n, errors = 0, []
-    for dp, dirs, files in os.walk(top):
-        dirs[:] = [d for d in dirs if d != "ghidra_fallback"]
-        for f in files:
-            if not f.endswith(pmf_call_fix.HEADER_EXT):
-                continue
-            try:
-                if pmf_call_fix.fix_file(os.path.join(dp, f)):
-                    n += 1
-            except pmf_call_fix.PmfError as e:
-                errors.append("pmf: %s" % e)
-    return n, sorted(errors)
-
-
-def newest_local_include(src):
-    """mtime of the newest header src reaches through #include "..." resolved next to the including
-    file (recursively; -I paths are not followed): a C++ object older than it is rebuilt (a header
-    pmf_fix_headers rewrote, or a newer snapshot copy)."""
-    newest, todo, seen = 0.0, [src], {src}
-    while todo:
-        f = todo.pop()
-        ent = _include_cache.get(f)
-        if ent is None:
-            try:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    names = RE_LOCAL_INCLUDE.findall(fh.read())
-                ent = (os.path.getmtime(f), [os.path.normpath(os.path.join(os.path.dirname(f), x)) for x in names])
-            except OSError:
-                ent = (0.0, [])
-            if f != src:
-                _include_cache[f] = ent
-        if f != src:
-            newest = max(newest, ent[0])
-        for h in ent[1]:
-            if h not in seen and os.path.isfile(h):
-                seen.add(h)
-                todo.append(h)
-    return newest
-
-
 def build_one(job):
     path, addrs, decomp_flags = job
     src = os.path.join(OUT, path)
     obj = os.path.join(OUT, "obj", path + ".o")
     fin = os.path.join(OUT, "obj", path + ".final.o")
     os.makedirs(os.path.dirname(obj), exist_ok=True)
-    cpp = path.endswith((".cpp", ".cc"))
+    cpp = path.endswith((".cpp", ".cc", ".cxx"))
     cmd = ["clang", "--target=" + TARGET, "-c", "-O1", "-g0", "-w", "-ffunction-sections",
            "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-fwrapv", "-fno-exceptions",
            "-ferror-limit=3", "-include", COMPAT,
@@ -881,8 +831,6 @@ def build_one(job):
     lay_file = fin + ".layout64"
     layout = []
     stale = not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src))
-    if not stale and cpp and pmf_call_fix.applies(path) and newest_local_include(src) > os.path.getmtime(fin):
-        stale = True
     if cpp and pmf_call_fix.applies(path):
         # pointer-to-member calls -> ALBW_PMF_CALL (the game's PMFs are ARM-ABI, tools/pmf_call_fix.py):
         # rewritten in place (only when the text holds one, so a clean tree rebuilds nothing); an
@@ -1066,7 +1014,7 @@ def _invalidate_stale_pick_primary(jobs):
         return 0
     n = 0
     for path, addrs, _ in jobs:
-        if not path.endswith((".cpp", ".cc")):
+        if not path.endswith((".cpp", ".cc", ".cxx")):
             continue
         fin = os.path.join(OUT, "obj", path + ".final.o")
         src = os.path.join(OUT, path)
@@ -1092,53 +1040,88 @@ def _stamp_pick_primary():
 GHIDRA_ALT = "ghidra_alt"   # <snapshot>/ghidra_alt/<ADDR>.c: tools/export_snapshot.py --ghidra-alt (GitHub #64)
 
 
-def snapshot_ghidra_source(snap, addr):
-    """A Ghidra source (path relative to OUT) for a matched address of a snapshot build, for when its
-    matched object cannot be used (64-bit layout-critical): <snap>/ghidra_alt/<ADDR>.c (bundled by
-    tools/export_snapshot.py --ghidra-alt, already converted for the target) copied to
-    OUT/ghidra_fallback/ghidra_alt/<aaa>/func_<ADDR>.c; else the snapshot's own Ghidra source of the
-    address (src/ghidra_fallback/<dump>/<aaa>/func_<ADDR>.c, in OUT since snapshot_main copied src/);
-    else None (the matched object stays)."""
+def _stage(src, rel):
+    """copy src to OUT/rel unless OUT/rel already holds the same bytes (a staged file of another
+    snapshot can be newer than this one's: mtimes are not compared); rel"""
+    dst = os.path.join(OUT, rel)
+    with open(src, "rb") as fh:
+        data = fh.read()
+    try:
+        with open(dst, "rb") as fh:
+            same = fh.read() == data
+    except OSError:
+        same = False
+    if not same:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as fh:
+            fh.write(data)
+        os.utime(dst)   # newer than any object built from another text
+    return rel
+
+
+def snapshot_ghidra_sources(snap, addr):
+    """The Ghidra sources (paths relative to OUT) a snapshot build can use for a matched address
+    whose matched object cannot be used (64-bit layout-critical), in the order to try them:
+    <snap>/ghidra_alt/<ADDR>.c (bundled by tools/export_snapshot.py --ghidra-alt, converted for the
+    target) staged as OUT/ghidra_fallback/ghidra_alt/<aaa>/func_<ADDR>.c, then the snapshot's own
+    Ghidra source of the address (src/ghidra_fallback/<dump>/<aaa>/func_<ADDR>.c, in OUT since
+    snapshot_main copied src/). Empty: the matched object stays."""
+    out = []
     alt = os.path.join(snap, GHIDRA_ALT, addr + ".c")
     if os.path.isfile(alt):
-        rel = os.path.join("ghidra_fallback", GHIDRA_ALT, addr[:3], "func_%s.c" % addr)
-        dst = os.path.join(OUT, rel)
-        if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(alt):
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(alt, dst)
-            os.utime(dst)   # newer than any object built from an older text
-        return rel
+        out.append(_stage(alt, os.path.join("ghidra_fallback", GHIDRA_ALT, addr[:3], "func_%s.c" % addr)))
     for p in sorted(glob.glob(os.path.join(snap, "src", "ghidra_fallback", "*", addr[:3], "func_%s.c" % addr))):
-        return os.path.relpath(p, os.path.join(snap, "src"))
-    return None
+        out.append(os.path.relpath(p, os.path.join(snap, "src")))
+    return out
 
 
-def snapshot_layout_fallback(snap, res, nproc, build=None):
-    """64-bit snapshot build: matched objects with pointer-sized game-memory words (layout64) are
-    replaced by the address's Ghidra version where the snapshot has one (snapshot_ghidra_source), as
-    the full build does from its Ghidra dump. Returns (results, layout-critical objects, Ghidra
-    sources compiled instead)."""
+def snapshot_layout_fallback(snap, res, nproc, build=None, log=print):
+    """64-bit snapshot build: the addresses of matched objects with pointer-sized game-memory words
+    (layout64) are built from a Ghidra version where the snapshot has one (snapshot_ghidra_sources:
+    the next one is tried when one fails to compile), as the full build does from its Ghidra dump.
+    Order (tools/link*.sh `ld.lld -r` keeps the first of two weak func_<ADDR>): each fallback object
+    goes right before the matched object it replaces; the matched object leaves the link when every
+    address of it has a fallback, else it stays after them (its other addresses). A fallback that
+    does not compile is a warning, not a failure: the matched object keeps the address.
+    Returns (results, layout-critical objects, fallback objects)."""
     build = build or build_one
-    retry = []
+    pending = {}   # addr -> (matched path, [candidates])
     layout_n = 0
     for r in res:
         if not (r["ok"] and r.get("layout64")):
             continue
         layout_n += 1
         for addr in r["addrs"]:
-            g = snapshot_ghidra_source(snap, addr)
-            if g:
-                retry.append((g, [addr], None))
-    if not retry:
+            cands = snapshot_ghidra_sources(snap, addr)
+            if cands:
+                pending[addr] = (r["path"], cands)
+    by_matched = collections.defaultdict(list)
+    while pending:
+        order = sorted(pending)
+        with cf.ThreadPoolExecutor(nproc) as ex:
+            out = list(ex.map(build, [(pending[a][1][0], [a], None) for a in order]))
+        nxt = {}
+        for addr, fr in zip(order, out):
+            mpath, cands = pending[addr]
+            if fr["ok"] and addr in fr["primary"]:
+                by_matched[mpath].append(fr)
+                continue
+            log("WARNING: 64-bit fallback %s for %s does not build (%s)%s"
+                % (cands[0], addr, fr.get("error", "no func_%s" % addr),
+                   ", trying %s" % cands[1] if len(cands) > 1 else ", the matched object keeps it"))
+            if len(cands) > 1:
+                nxt[addr] = (mpath, cands[1:])
+        pending = nxt
+    if not by_matched:
         return res, layout_n, 0
-    with cf.ThreadPoolExecutor(nproc) as ex:
-        fb = list(ex.map(build, retry))
-    # a matched object whose addresses all have a working Ghidra version leaves the link (both
-    # export the same weak func_<ADDR>; ld would keep whichever comes first)
-    replaced = {ad for r in fb if r["ok"] for ad in r["primary"]}
-    fb_paths = {j[0] for j in retry}
-    res = [r for r in res if r["path"] not in fb_paths and not (r.get("layout64") and set(r["addrs"]) <= replaced)] + fb
-    return res, layout_n, len(retry)
+    merged = []
+    for r in res:
+        fbs = by_matched.get(r["path"], [])
+        merged += fbs
+        replaced = {a for f in fbs for a in f["primary"]}
+        if not (fbs and set(r["addrs"]) <= replaced):
+            merged.append(r)
+    return merged, layout_n, sum(len(v) for v in by_matched.values())
 
 
 def snapshot_main(a):
@@ -1178,13 +1161,6 @@ def snapshot_main(a):
         shutil.rmtree(inc)
     shutil.copytree(os.path.join(snap, "include"), inc)
     print("snapshot: %d sources updated, static constructors %d, returns-this %d" % (n, len(CTORS), len(RETURNS_THIS)))
-    nh, hdr_err = pmf_fix_headers(os.path.join(OUT, "src"))
-    if nh or hdr_err:
-        print("pointer-to-member calls rewritten in %d header(s) next to the matched sources" % nh)
-    for e in hdr_err:
-        print("PMF ERROR (header): %s" % e)
-    if hdr_err:
-        return 1
     jobs = []
     for path, addrs in json.load(open(os.path.join(snap, "jobs.json"))):
         if not addrs:
@@ -1260,8 +1236,6 @@ def main():
     CTORS = {c[5:] for c in ctors}
     print("static constructors: %d" % len(CTORS))
     print("mirrored %d files" % mirror(decomp))
-    nh, hdr_err = pmf_fix_headers(os.path.join(OUT, "src"))
-    print("pointer-to-member calls rewritten in %d header(s) next to the matched sources" % nh)
 
     matched = json.load(open(os.path.join(decomp, "functions.json")))
     ghidra = json.load(open(os.path.join(decomp, "nonmatching.json")))
@@ -1531,7 +1505,7 @@ def main():
         print("  %5d  %s" % (n, e))
     # a matched C++ source with a pointer-to-member call tools/pmf_call_fix.py cannot rewrite is never
     # compiled (its address may have built from Ghidra instead): the build fails until it is fixed
-    pmf_bad = sorted({r["error"] for r in res if not r["ok"] and r["error"].startswith("pmf:")} | set(hdr_err))
+    pmf_bad = sorted({r["error"] for r in res if not r["ok"] and r["error"].startswith("pmf:")})
     if pmf_bad:
         for e in pmf_bad:
             print("PMF ERROR (not compiled): %s" % e)

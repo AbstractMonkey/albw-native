@@ -114,7 +114,18 @@ SS_UNUSED static SymIn sym_in(const void *st, uint32_t i, int elf64) {
     return r;
 }
 
-/* build sym[] / hash from a symbol table (elf64: Elf64_Sym entries, else Elf32_Sym) */
+/* the span of im->sym[i]: up to the next symbol at a higher address, or the end of its section */
+SS_UNUSED static uint32_t sym_span(const Image *im, int i) {
+    const Sym *s = &im->sym[i];
+    const Sec *sc = sec_of(im, s->addr);
+    uint32_t end = sc ? sc->addr + sc->size : s->addr;
+    for (int j = i + 1; j < im->nsym; j++)
+        if (im->sym[j].addr > s->addr) { if (im->sym[j].addr < end) end = im->sym[j].addr; break; }
+    return end - s->addr;
+}
+
+/* build sym[] / hash from a symbol table (elf64: Elf64_Sym entries, else Elf32_Sym; read with
+ * memcpy: st need not be aligned) */
 SS_UNUSED static int image_syms_any(Image *im, const void *st, uint32_t n, int elf64, const char *str, uint32_t strn) {
     im->sym = calloc(n ? n : 1, sizeof *im->sym);
     if (!im->sym) return -1;
@@ -163,15 +174,8 @@ SS_UNUSED static int image_syms_any(Image *im, const void *st, uint32_t n, int e
         for (int k = i; k < j; k++) if (im->sym[k].size) im->sym[k].sized = 1;
     }
     /* truly unsized symbols (asm labels, game-data labels): up to the next symbol or the section end */
-    for (int i = 0; i < im->nsym; i++) {
-        Sym *s = &im->sym[i];
-        if (s->size) continue;
-        const Sec *sc = sec_of(im, s->addr);
-        uint32_t end = sc->addr + sc->size;
-        for (int j = i + 1; j < im->nsym; j++)
-            if (im->sym[j].addr > s->addr) { if (im->sym[j].addr < end) end = im->sym[j].addr; break; }
-        s->size = end - s->addr;
-    }
+    for (int i = 0; i < im->nsym; i++)
+        if (!im->sym[i].size) im->sym[i].size = sym_span(im, i);
     im->hcap = 1;
     while (im->hcap < (uint32_t)im->nsym * 2 + 16) im->hcap <<= 1;
     im->hash = calloc(im->hcap, sizeof *im->hash);
@@ -268,8 +272,8 @@ static int self_image(void) {
         if (!strcmp(nm, ".rodata")) { g_self.ro = (const uint8_t *)(uintptr_t)sh[i].sh_addr; g_self.ro_addr = sh[i].sh_addr; g_self.ro_size = sh[i].sh_size; }
     }
     if (!sym || !str) return 0;
-    if (image_syms(&g_self, (const Elf32_Sym *)(g_self_file + sym->sh_offset), sym->sh_size / sizeof(Elf32_Sym),
-                   (const char *)g_self_file + str->sh_offset, str->sh_size))
+    if (image_syms_any(&g_self, g_self_file + sym->sh_offset, sym->sh_size / sizeof(Elf32_Sym), 0,
+                       (const char *)g_self_file + str->sh_offset, str->sh_size))
         return 0;
     g_self_ok = 1;
     return 1;
@@ -582,7 +586,8 @@ static int same_code(const Conv *c, const uint8_t *o, const uint8_t *n, uint32_t
 /* does the old code have a call instruction ending right before a? */
 static int after_call(const uint8_t *code, uint32_t start, uint32_t size, uint32_t a) {
     uint32_t off = a - start;
-    if (off >= 5 && off <= size && code[off - 5] == 0xE8) return 1;
+    if (off > size) return 0;   /* past the recorded bytes (a short CODE record): nothing to read */
+    if (off >= 5 && code[off - 5] == 0xE8) return 1;
     for (int k = 2; k <= 7; k++)   /* ff /2 with modrm / sib / disp */
         if (off >= (uint32_t)k && code[off - k] == 0xFF && ((code[off - k + 1] >> 3) & 7) == 2) return 1;
     return 0;
@@ -732,9 +737,15 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
         uint32_t osz;
         const uint8_t *oc = old_code(c, s->addr, &osz);
         /* a state saved before the alias fix (GitHub #79) recorded an alias's span: the function
-         * plus the padding after it. Only s->size bytes (its own size now) are the function */
-        if (oc && osz > s->size) osz = s->size;
-        int is_ret = oc && after_call(oc, s->addr, osz, v);
+         * plus the padding up to the next symbol. Only s->size bytes (its own size now) are the
+         * function. A record longer than s->size by anything else is not this function's code:
+         * refused below when the word is a live return address */
+        int bad_rec = 0;
+        if (oc && osz > s->size) {
+            if (osz == sym_span(&c->old, (int)(s - c->old.sym))) osz = s->size;
+            else bad_rec = 1;
+        }
+        int is_ret = oc && after_call(oc, s->addr, bad_rec ? s->size : osz, v);
         if (!is_ret) return v;
         /* functions that never block: a save is taken while every game thread waits in the kernel,
          * so a return address into one of these is a stale word left in a reused stack slot (the
@@ -963,6 +974,14 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;
+        if (bad_rec) {
+            if (!c->err)
+                snprintf(c->why, sizeof c->why, "%s was running and the state's code record of it is %#x bytes, "
+                         "the function %#x", s->name, osz, s->size);
+            logw(c, at, v, v, "REFUSED", s->name, off);
+            c->err = 1;
+            return v;
+        }
         if (!n) {
             if (!c->err) snprintf(c->why, sizeof c->why, "%s was running and is gone in this build", s->name);
             c->err = 1;
@@ -1193,12 +1212,12 @@ static int old_image(Conv *c, const Parse *ps) {
     if ((size_t)(e - p) < 4) return -1;
     uint32_t nsym = rd32(p); p += 4;
     if ((size_t)nsym > (size_t)(e - p) / sizeof(Elf32_Sym)) return -1;
-    const Elf32_Sym *st = (const Elf32_Sym *)p;
+    const void *st = p;   /* the trailer is unaligned: image_syms_any reads entries with memcpy */
     p += (size_t)nsym * sizeof(Elf32_Sym);
     if ((size_t)(e - p) < 4) return -1;
     uint32_t strn = rd32(p); p += 4;
     if ((size_t)strn > (size_t)(e - p)) return -1;
-    if (image_syms(&c->old, st, nsym, (const char *)p, strn)) return -1;
+    if (image_syms_any(&c->old, st, nsym, 0, (const char *)p, strn)) return -1;
     c->old_lo = 0xFFFFFFFFu;
     c->old_hi = 0;
     for (int i = 0; i < c->old.nsec; i++) {
