@@ -304,10 +304,10 @@ output. Windowing, input and audio use [SDL3](https://www.libsdl.org/).
 
 The port's own code (`native/`, `tools/`, `windows/`, scripts) is MIT: see [LICENSE](LICENSE). It
 does not cover the game or its data. The decompiled sources in `decomp/` come from albw-decomp-ai
-(and Ghidra), so the port's MIT license does not cover them. Upstream has since added its own MIT
-License (commit `74ea4a6a`), acknowledgements (`cb02f2b5`) and fork credits (`2fd61a92`); the
-snapshot here is still pinned to `9b615ded`, before those, until it is refreshed (see
-[decomp/README.md](decomp/README.md)).
+(and Ghidra), so the port's MIT license does not cover them. Upstream is MIT licensed (commit
+`74ea4a6a`), with acknowledgements (`cb02f2b5`) and fork credits (`2fd61a92`). The snapshot mixes
+matched sources from upstream `10a229df` that pass the port's gates with sources kept from the
+previous snapshot (`9b615ded`): see [decomp/README.md](decomp/README.md).
 
 ## Legal
 

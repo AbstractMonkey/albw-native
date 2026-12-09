@@ -58,7 +58,46 @@ COMPAT = os.path.join(ROOT, "native", "albw_native.h")
 RE_TLS = re.compile(r"__asm\s*\{\s*mrc\s+p15\s*,\s*0\s*,\s*(\w+)\s*,\s*c13\s*,\s*c0\s*,\s*3\s*\}")
 RE_ASM_BLOCK = re.compile(r"__asm\s*\{[^{}]*\}")
 RE_REG_PIN = re.compile(r"__asm\s*\(\s*\"r\d+\"\s*\)")
-RE_OP_NEW = re.compile(r"(\boperator\s+new(?:\[\])?\s*\(\s*)unsigned(?:\s+int)?\b")
+# the size parameter of an operator new / new[] declaration or definition typed with the 3DS's 32-bit
+# size type (`unsigned [int]`, `int unsigned`, `u32`, `uint32_t`, `const` before or after): requires
+# the `void *` return type (optional `Class::` qualifier) so call expressions like
+# `::operator new(u32, p)` or `operator new(u32(n))` never match, and never `unsigned long` /
+# `short` / `char`. Matched against a masked text (op_new_size: comments and literals blank).
+RE_OP_NEW = re.compile(
+    r"\bvoid\s*\*\s*(?:[A-Za-z_]\w*\s*::\s*)*operator\s+new\s*(?:\[\s*\]\s*)?\(\s*"
+    r"(?P<type>(?:const\s+)?(?:unsigned(?:\s+const)?(?:\s+int)?|int(?:\s+const)?\s+unsigned|u32|uint32_t)\b(?:\s+const\b)?)"
+    r"(?=\s*[,)]|\s*(?!(?:const|int|long|short|char|signed|unsigned)\b)[A-Za-z_]\w*\s*(?:[,)=]|\[))"
+)
+RE_SIZE_TOK = re.compile(r"\b(?:unsigned|int|u32|uint32_t)\b")
+
+
+def _replace_op_new_type(seg, mseg):
+    """Replace the 1-2 size-type tokens inside seg (located via masked mseg) with __SIZE_TYPE__,
+    keeping const, comments, and embedded newlines (including CRLF) intact."""
+    toks = list(RE_SIZE_TOK.finditer(mseg))
+    out = seg
+    if len(toks) == 2:
+        s, e = toks[1].span()
+        ls = s
+        while ls > 0 and out[ls - 1] in " \t":
+            ls -= 1
+        if ls < s and (ls == 0 or out[ls - 1] != "\n"):
+            s = ls
+        out = out[:s] + out[e:]
+    s, e = toks[0].span()
+    return out[:s] + "__SIZE_TYPE__" + out[e:]
+
+
+def op_new_size(text):
+    """(text with every RE_OP_NEW size type made __SIZE_TYPE__ (const, comments and newlines kept),
+    number of rewrites); comments and string / character literals are never touched."""
+    if "operator" not in text:
+        return text, 0
+    masked = pmf_call_fix.mask_source(text)
+    spans = [m.span("type") for m in RE_OP_NEW.finditer(masked)]
+    for a, b in reversed(spans):
+        text = text[:a] + _replace_op_new_type(text[a:b], masked[a:b]) + text[b:]
+    return text, len(spans)
 RE_HEX_E = re.compile(r"(0[xX][0-9a-fA-F]*[eE])([+-])")
 
 
@@ -148,7 +187,7 @@ def rewrite(text):
     text = RE_REG_PIN.sub("", text)
     text = RE_HEX_E.sub(r"\1 \2 ", text)
     # armcc's size_t is unsigned int; operator new must take the host size_t (same type on i386)
-    text = RE_OP_NEW.sub(r"\1__SIZE_TYPE__", text)
+    text = op_new_size(text)[0]
     return text
 
 
@@ -681,8 +720,9 @@ def fconv_enabled():
 
 
 # mid-function blocks of a switch (`switchD_xxx::caseD_..`) that the function table lists as
-# functions: live registers / the parent's frame, not callable C functions (native/compilefix)
-V4_NOT_FUNCTIONS = {"003E5518", "003E5520", "0056B010", "0056B050", "0056B088", "0056B0C0", "0056B0F8"}
+# functions (and upstream's not_starts.txt): never built (tools/not_functions.py, which
+# tools/gen_data.py shares: never relocated as function pointers either)
+from not_functions import V4_NOT_FUNCTIONS  # noqa: E402
 
 
 MANGLED = re.compile(r"^_Z(\d+)")
@@ -1159,6 +1199,102 @@ def snapshot_layout_fallback(snap, res, nproc, build=None, log=print, localize=N
     return fbs + kept, layout_n, len(fbs)
 
 
+SRC_EXT = (".c", ".cpp", ".cc", ".cxx")
+HDR_EXT = (".h", ".hpp", ".inc", ".inl")
+RE_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*(["<])([^">]+)[">]', re.M)
+
+
+def snapshot_op_new_size(out):
+    """64-bit snapshot build: the snapshot's C++ texts (sources and headers under out/src and
+    out/shared/include) declare operator new / new[] with the 3DS's 32-bit size type (`u32`,
+    `unsigned int`: size_t on i386, so the 32-bit build and the exported texts keep it), which clang
+    rejects on x86-64 ("'operator new' takes type size_t ('unsigned long') as 1st parameter": 399
+    sources of the 9b615ded snapshot never compiled for x86-64). Rewritten in the build tree only
+    (op_new_size), keeping comments and line endings intact. A rewritten source is newer than its
+    object; every source that reaches a rewritten header under build_one's exact `-I out/shared/include
+    -I <source dir>` include search order (quoted or angled, cycle-safe) is touched, so its cached
+    object is rebuilt too (build_one compares the source with the object only).
+    Returns (texts rewritten, includers touched)."""
+    src_root = os.path.join(out, "src")
+    inc_root = os.path.join(out, "shared", "include")
+    n, headers, rewritten, sources = 0, set(), set(), []
+    for root, collect_src in ((src_root, True), (inc_root, False)):
+        if not os.path.isdir(root):
+            continue
+        for base, _, files in os.walk(root):
+            for f in files:
+                if not f.endswith(SRC_EXT + HDR_EXT):
+                    continue
+                p = os.path.normpath(os.path.join(base, f))
+                if collect_src and f.endswith(SRC_EXT):
+                    sources.append(p)
+                with open(p, encoding="latin-1", newline="") as fh:
+                    text = fh.read()
+                if "operator" not in text:
+                    continue
+                new, k = op_new_size(text)
+                if k:
+                    with open(p, "w", encoding="latin-1", newline="") as fh:
+                        fh.write(new)
+                    n += 1
+                    rewritten.add(p)
+                    if f.endswith(HDR_EXT):
+                        headers.add(p)
+    touched = 0
+    if headers:
+        inc_dirs = [inc_root] if os.path.isdir(inc_root) else []
+        inc_cache = {}
+        exists_cache = {}
+
+        def get_includes(path):
+            res = inc_cache.get(path)
+            if res is None:
+                try:
+                    with open(path, encoding="latin-1", newline="") as fh:
+                        res = RE_INCLUDE.findall(fh.read())
+                except OSError:
+                    res = []
+                inc_cache[path] = res
+            return res
+
+        def is_file(path):
+            ok = exists_cache.get(path)
+            if ok is None:
+                ok = os.path.isfile(path)
+                exists_cache[path] = ok
+            return ok
+
+        for src in sources:
+            if src in rewritten:
+                continue
+            src_dir = os.path.dirname(src)
+            seen = {src}
+            q = collections.deque([src])
+            hit = False
+            while q and not hit:
+                cur = q.popleft()
+                cur_dir = os.path.dirname(cur)
+                for delim, name in get_includes(cur):
+                    # Exact build_one search order (`-I out/shared/include -I <src_dir>`):
+                    # quoted includes check cur_dir first; angled includes check shared/include then src_dir.
+                    dirs = ([cur_dir] + inc_dirs + [src_dir]) if delim == '"' else (inc_dirs + [src_dir])
+                    for d in dirs:
+                        h = os.path.normpath(os.path.join(d, name))
+                        if is_file(h):
+                            if h in headers:
+                                hit = True
+                            elif h not in seen:
+                                seen.add(h)
+                                q.append(h)
+                            break
+                    if hit:
+                        break
+            if hit:
+                os.utime(src)
+                touched += 1
+    return n, touched
+
+
 def snapshot_main(a):
     """Compile the source snapshot (decomp/src, decomp/jobs.json) exactly as the converted build did:
     same flags (round-3 V4 stage 2), no conversion step, the snapshot's texts are final."""
@@ -1196,6 +1332,9 @@ def snapshot_main(a):
         shutil.rmtree(inc)
     shutil.copytree(os.path.join(snap, "include"), inc)
     print("snapshot: %d sources updated, static constructors %d, returns-this %d" % (n, len(CTORS), len(RETURNS_THIS)))
+    if ARCH64:
+        print("snapshot: operator new size parameters made size_t in %d C++ texts, %d includers rebuilt (x86-64)"
+              % snapshot_op_new_size(OUT))
     jobs = []
     for path, addrs in json.load(open(os.path.join(snap, "jobs.json"))):
         if not addrs:

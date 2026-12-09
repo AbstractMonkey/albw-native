@@ -675,6 +675,14 @@ suite_ghidra_alt() {
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
+# --- 5c2. snapshot build safety nets: x86-64 operator new size rewrite (declarations only, line endings
+# kept, includers of rewritten headers rebuilt), no function pointer to a switch-case fragment
+# (tools/gen_data.py), sret calls into Ghidra / native callees (tools/matched_abi.py) ---
+suite_decomp_tools() {
+    python3 tools/tests/decomp_tools_test.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]]
+}
+
 # --- 5d. tools/ctor_sweep.py literal-pool parser (no capstone, no ROM) ---
 suite_ctor_sweep() {
     python3 tools/tests/test_ctor_sweep.py 2>&1 | tail -4
@@ -812,6 +820,7 @@ run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79, Elf32_Sym cast check)" suite_runtime_ss_compile
 run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args)" suite_snapshot_hygiene
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
+run_suite "decomp_tools (operator new size, gen_data not-functions, matched_abi sret calls)" suite_decomp_tools
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework

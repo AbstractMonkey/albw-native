@@ -10,7 +10,7 @@ typedef unsigned long long u64;
 typedef float f32;
 
 struct NoThrowTag {};
-void* operator new(unsigned int size, NoThrowTag) throw();
+void* operator new(__SIZE_TYPE__ size, NoThrowTag) throw();
 
 struct Vec3 { f32 x, y, z; };
 

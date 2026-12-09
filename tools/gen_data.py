@@ -21,6 +21,9 @@ import json
 import os
 import re
 import struct
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # noqa: E402
+from not_functions import V4_NOT_FUNCTIONS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEXT, RO, DATA = 0x00100000, 0x00693000, 0x006FF000
@@ -35,6 +38,22 @@ POOL_NAME = re.compile(r"^(?:[a-z]*Ram|DAT_|PTR_)([0-9a-f]{8})$")
 # any other name that ends in an 8-digit address (str_00694EBC, gTable_006F0000, ...)
 LABEL_NAME = re.compile(r"^(?:[su]_.*_|_DAT_)([0-9a-f]{8})$")  # Ghidra full-analysis labels (EU addresses)
 ADDR_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*_(?:0x)?([0-9A-Fa-f]{8})$")
+
+
+def load_fn_of(map_path=None, extra_path=None, decomp=None):
+    """{code address in this binary: func_<USA ADDR>} of every function start a data word may point
+    to: eu_usa_map.json (+ native/extra_functions.json) for an EU code.bin, else the decomp's
+    funcs.json starts. The table's switch-case fragments (tools/not_functions.py) are left out: a
+    data word equal to one is data, not a function pointer (001AD3DC, a word of packed data at
+    0x00717C50, became `.long func_001AD3DC`, a link tripwire)."""
+    if map_path:
+        fn_of = {int(v["eu"], 16): "func_" + k for k, v in json.load(open(map_path)).items()}
+        if extra_path and os.path.exists(extra_path):  # functions only reached through pointers (USA -> EU)
+            fn_of.update({int(eu, 16): "func_" + usa for usa, eu in json.load(open(extra_path)).items()})
+    else:
+        starts = json.load(open(os.path.join(decomp, "funcs.json")))["starts"]
+        fn_of = {s: "func_%08X" % s for s in starts}
+    return {k: v for k, v in fn_of.items() if v[5:] not in V4_NOT_FUNCTIONS}
 
 
 def section_ref(a):
@@ -216,14 +235,7 @@ def main():
     text_end = TEXT + (RO - TEXT)
 
     # code address in this binary -> USA function name
-    if a.map:
-        fn_of = {int(v["eu"], 16): "func_" + k for k, v in json.load(open(a.map)).items()}
-        extra = os.path.join(ROOT, "native", "extra_functions.json")
-        if os.path.exists(extra):  # functions only reached through pointers (USA -> EU)
-            fn_of.update({int(eu, 16): "func_" + usa for usa, eu in json.load(open(extra)).items()})
-    else:
-        starts = json.load(open(os.path.join(a.decomp, "funcs.json")))["starts"]
-        fn_of = {s: "func_%08X" % s for s in starts}
+    fn_of = load_fn_of(a.map, os.path.join(ROOT, "native", "extra_functions.json"), a.decomp)
     unresolved = dict(json.load(open(a.report))["unresolved"])
     if a.extra and os.path.exists(a.extra):
         for name in open(a.extra).read().split():
