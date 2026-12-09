@@ -754,6 +754,8 @@ suite_gameplay() {
     run_gp64 wall "$G/test/wall_test.c" "$G/func_0038E13C.c" "$G/func_0038EA34.c" "$G/func_0038E8C8.c" \
         "$G/func_00115C54.c" "$G/func_00115C70.c" "$G/func_00115D70.c" "$G/func_00115DC8.c" || return 1
     run_gp64 action "$G/test/action_test.c" "$G/func_002908B8.c" || return 1
+    run_gp64 notice "$G/test/notice_test.c" native/compilefix/func_00339B54.c || return 1
+    run_gp64 tanf -Inative/robust "$G/test/tanf_test.c" native/compilefix/func_00591804.c native/robust/func_005919C4.c || return 1
 }
 
 # --- 9. native/hot tests ---
