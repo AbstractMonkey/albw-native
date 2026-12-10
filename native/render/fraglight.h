@@ -109,6 +109,22 @@ void fraglight_upload(FLLoc *loc, int unit);
  * sends them; returns the light count */
 int fraglight_config(int cfg[4], int in[8]);
 
+/* frame interpolation (render/interp.h): the logical lighting state of a draw as a plain block, and the replay
+ * sandbox - while replaying, the state is a captured snapshot and the LUT rows go to a dedicated texture
+ * (S.replay_tex); the canonical state, texture and rows are restored / untouched (generations stay monotonic).
+ * The snapshot names its LUT rows as immutable copies in the capturing frame's arena (interp_cap_keyed, by
+ * content version): a replay never reads the mutable registry. */
+size_t fraglight_snapshot_size(void);
+void fraglight_snapshot(void *out);            /* fraglight_snapshot_size() bytes, padding zeroed */
+void fraglight_replay_begin(void);
+/* NULL: the reset state; `arena`: the frame the snapshot was captured in. 0: a row is missing */
+int fraglight_replay_apply(const void *snap, const uint8_t *arena);
+int fraglight_replay_end(void);   /* 0: the replay's LUT texture could not be made (not exact) */
+unsigned fraglight_debug_tex(int replay);      /* tests: the LUT row texture (canonical / replay) */
+#ifdef ALBW_TEST_HOOKS   /* host tests only */
+void fraglight_debug_set_upload_hook(void (*fn)(void));   /* tests: called before the row upload takes its lock */
+#endif
+
 /* debugging */
 const FLEnv *fraglight_env(void);
 #include <stdio.h>

@@ -411,6 +411,12 @@ EOF
 
 # --- 3. Standalone render tests (spec_key, prog_cache, render_shadow, texpack_async) ---
 suite_render_standalone() {
+    # every glGetError of the renderer / platform layer goes through gl.h's gl_err_take / gl_err_drain (the
+    # frame-interpolation capture window attributes errors whoever drains them): no other call may exist
+    if grep -rnE '(^|[^_A-Za-z])glGetError[[:space:]]*\(' native/render native/platform --include='*.c' --include='*.h' \
+        | grep -vE '^native/platform/gl\.h:|/test/'; then
+        echo "raw glGetError() outside native/platform/gl.h (use gl_err_take / gl_err_drain)"; return 1
+    fi
     local m
     local -a SDL_CFLAGS=()
     for m in "${ARCHES[@]}"; do
@@ -430,11 +436,24 @@ suite_render_standalone() {
         resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
             -Inative/include "${SDL_CFLAGS[@]}" \
-            native/render/render.c native/render/spec_key.c native/render/prog_cache.c native/render/fraglight.c \
-            native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
+            native/render/render.c native/render/interp.c native/render/spec_key.c native/render/prog_cache.c \
+            native/render/fraglight.c native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
         "$TMP/render_shadow_test$m" || return 1
         ALBW_TEXHASH_BACKOFF=4 "$TMP/render_shadow_test$m" || return 1
+        # frame interpolation sandbox-leak gate (A -> B -> C); position independent, no -msse2 / -no-pie.
+        # It runs platform.c's production gl_get_program_binary (ALBW_PROGBIN_BLOCK: its GL error bracket).
+        mkdir -p "$TMP/progbin" || return 1
+        sed -n '/ALBW_PROGBIN_BLOCK_BEGIN/,/ALBW_PROGBIN_BLOCK_END/p' native/platform/platform.c > "$TMP/progbin/progbin_block.inc" || return 1
+        grep -q 'int gl_get_program_binary' "$TMP/progbin/progbin_block.inc" || return 1
+        # ALBW_TEST_HOOKS: the test-only hooks (interp_debug_set_*_hook, fraglight_debug_set_upload_hook,
+        # render_debug_trylock) exist only in this build, never in the game's
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
+            -DALBW_TEST_HOOKS -Inative/include -I"$TMP/progbin" "${SDL_CFLAGS[@]}" \
+            native/render/render.c native/render/interp.c native/render/spec_key.c native/render/prog_cache.c \
+            native/render/fraglight.c native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
+            native/render/h3d.c native/render/test/interp_sandbox_test.c -lm -lpthread -o "$TMP/interp_sandbox_test$m" || return 1
+        "$TMP/interp_sandbox_test$m" || return 1
     done
 }
 
@@ -835,7 +854,7 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, texpack_async)" suite_render_standalone
+run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
 run_suite "platform_standalone (render_early, pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
 run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout

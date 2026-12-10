@@ -315,14 +315,18 @@ void render_draw_indexed(int prim, const void *indices, int index_u16, uint32_t 
  *         that address (command blobs of model files decoded once at load), else the range is
  *         scanned for markers as usual;
  *   mem:  told about render_mem_written ranges (any thread).
+ *   entry: (optional) the extension's current bindings (vertex layout / material) as plain bytes, at most
+ *         `cap` (RENDER_EXT_ENTRY_MAX); returns the size - the frame-interpolation capture's entry state.
  * vs_src / defines: GLSL body (no #version line) of RPROG_H3D_DEFAULT and the #define block of a
  * variant (render_set_program_variant); NULL keeps the generic placeholder program. */
+#define RENDER_EXT_ENTRY_MAX 1024
 typedef struct {
     void (*op)(const ROp *op);
     int (*call)(uintptr_t addr, uint32_t size);
     void (*mem)(uintptr_t addr, size_t size);
     const char *h3d_vs_body;
     void (*h3d_defines)(int variant, char *buf, size_t n);
+    size_t (*entry)(void *out, size_t cap);
 } RenderExt;
 void render_set_ext(const RenderExt *ext);
 

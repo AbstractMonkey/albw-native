@@ -971,6 +971,48 @@ static uint32_t map_word(Conv *c, const uint8_t *at, uint32_t v, int pol) {
                                                     "aud_out_set_volume", "aud_out_set_mute",
                                                     "aud_out_list_devices", "aud_out_set_device",
                                                     "ss_file_sync", "ss_open_tmp", "ss_commit_tmp",
+                                                    /* frame interpolation capture / replay (render/interp.c,
+                                                       render.c rrp_* / render_replay_*): lock-free generation
+                                                       bumps and GL-thread bookkeeping, no waits. Every name is
+                                                       __attribute__((noinline)) (always emitted, one definition) */
+                                                    "interp_capturing", "interp_cap_fail", "interp_cap_chunk",
+                                                    "interp_cap_op", "interp_cap_entry", "interp_cap_block",
+                                                    "interp_cap_keyed",
+                                                    "interp_cap_surface", "interp_cap_first_touch",
+                                                    "interp_cap_seed", "interp_cap_vtx", "interp_cap_idx",
+                                                    "interp_cap_fill", "interp_cap_blit", "interp_cap_draw",
+                                                    "interp_submission_begin", "interp_submission_seal",
+                                                    "interp_submission_abort", "interp_replay_frame",
+                                                    "interp_frame_maintenance", "interp_notify_inval",
+                                                    "interp_notify_cfg_change", "interp_active_texture_referenced",
+                                                    "interp_retire_texture", "interp_retire_fbo",
+                                                    "ip_arena_put", "ip_stage_put", "ip_closure",
+                                                    "ip_retire", "ip_retire_process", "ip_fence_mark", "ip_fence_poll",
+                                                    "ip_gpu_timer_poll",
+                                                    "rrp_surface_new", "rrp_surface_free", "rrp_blit_whole",
+                                                    "rrp_fbo_for", "rrp_bind_unit",
+                                                    "render_cap_entry", "render_cap_ext_draw",
+                                                    "render_replay_begin", "render_replay_end", "render_replay_twin",
+                                                    "render_replay_fill", "render_replay_blit", "render_replay_clear",
+                                                    "render_replay_draw", "render_replay_scanout", "render_replay_upload",
+                                                    "render_replay_seed_free",
+                                                    "fraglight_snapshot", "fraglight_replay_begin",
+                                                    "fraglight_replay_apply", "fraglight_replay_end", "fl_state_set",
+                                                    "h3d_interp_capture",
+                                                    /* review fixes: GL error checks of replay / seed copies /
+                                                       texture-pack uploads, explicit cube pairing, H3D forget
+                                                       overlap, LUT generation hint (noinline, one definition) */
+                                                    "rcap_cube_pair",
+                                                    "h3d_span_hits", "h3d_vtx_hits", "fl_lut_gen_hint",
+                                                    /* review fixes (2): GL errors of captured canonical commands,
+                                                       failure-safe retained-texture forks, physical GL state
+                                                       save / restore around seeds and replays (noinline) */
+                                                    "render_cap_end", "rgl_phys_save", "rgl_phys_restore",
+                                                    /* review fixes (4): in-place canonical textures (frames naming a
+                                                       mutated one become ineligible), replay sampler objects. None of
+                                                       these waits on the render lock: the render.c entry points only
+                                                       TRY it (lock_try) and fall back */
+                                                    "interp_texture_mutated", "rrp_samp",
                                                     NULL };
         for (int i = 0; never_blocks[i]; i++)
             if (!strcmp(s->name, never_blocks[i])) return v;

@@ -263,9 +263,10 @@ print('.section .note.GNU-stack,\\\"\\\",%progbits')" > $B/thunks.s
 clang "${ASFLAGS[@]}" -c $B/thunks.s -o $B/native/thunks.o
 NATIVE+=($B/native/thunks.o)
 python3 tools/gen_stubs.py $B/albw_game.o "${NATIVE[@]}" > $B/stubs.c
-# a port helper macro (ALBW_*) or native port hook (albw_*) must never become a fatal tripwire stub
-if grep -qE '__asm__\("(ALBW|albw)_' $B/stubs.c; then
-    echo "link: undefined port helper(s) stubbed:"; grep -oE '__asm__\("(ALBW|albw)_[A-Za-z0-9_]*' $B/stubs.c | sort -u; exit 1
+# a port helper macro (ALBW_*), native port hook (albw_*) or frame-interpolation entry (interp_*) must never
+# become a fatal tripwire stub
+if grep -qE '__asm__\("(ALBW|albw|interp)_' $B/stubs.c; then
+    echo "link: undefined port helper(s) stubbed:"; grep -oE '__asm__\("(ALBW|albw|interp)_[A-Za-z0-9_]*' $B/stubs.c | sort -u; exit 1
 fi
 clang "${CFLAGS[@]}" -w -c $B/stubs.c -o $B/native/stubs.o
 # descriptive names (native/names.txt) as aliases of the func_<ADDR> they name

@@ -565,9 +565,9 @@ static __attribute__((noinline)) int qol_report_shots(const char *dir) {
         if (glCheckFramebufferStatus(0x8CA8 /* GL_READ_FRAMEBUFFER */) != GL_FRAMEBUFFER_COMPLETE) continue;
         uint8_t *px = (uint8_t *)calloc((size_t)t->w * t->h, 4);
         if (!px) continue;
-        for (int k = 0; k < 32 && glGetError && glGetError() != 0 /* GL_NO_ERROR */; k++) {}
+        (void)gl_err_drain();   /* earlier errors are not this read's */
         glReadPixels(0, 0, t->w, t->h, 0x1908 /*GL_RGBA*/, 0x1401 /*GL_UNSIGNED_BYTE*/, px);
-        if (!glGetError || glGetError() == 0 /* GL_NO_ERROR */) {
+        if (gl_err_drain() == 0 /* GL_NO_ERROR */) {
             char path[1200];
             snprintf(path, sizeof path, "%s/screen-%s.png", dir, i ? "bottom" : "top");
             if (!qol_write_png(path, px, t->w, t->h)) saved++;
@@ -825,7 +825,7 @@ static __attribute__((noinline)) int qol_ss_read_screen(const Target *t, uint8_t
     uint8_t *px = (uint8_t *)malloc((size_t)t->w * (size_t)t->h * 4), *out = (uint8_t *)malloc((size_t)tw * th * 3);
     if (!px || !out) { free(px); free(out); return -1; }
     GLint rfb = 0, pbo = 0, al = 4, rl = 0, sr = 0, sp = 0;
-    for (int i = 0; i < 16 && glGetError() != 0; i++) {}   /* earlier errors are not this read's */
+    (void)gl_err_drain();   /* earlier errors are not this read's */
     glGetIntegerv(0x8CAA /* READ_FRAMEBUFFER_BINDING */, &rfb);
     glGetIntegerv(0x88ED /* PIXEL_PACK_BUFFER_BINDING */, &pbo);
     glGetIntegerv(0x0D05 /* PACK_ALIGNMENT */, &al);
@@ -839,7 +839,7 @@ static __attribute__((noinline)) int qol_ss_read_screen(const Target *t, uint8_t
     glPixelStorei(0x0D03, 0);
     glPixelStorei(0x0D04, 0);
     glReadPixels(0, 0, t->w, t->h, 0x1908 /* RGBA */, 0x1401 /* UNSIGNED_BYTE */, px);
-    int bad = glGetError() != 0;
+    int bad = gl_err_drain() != 0;
     glBindFramebuffer(0x8CA8, (GLuint)rfb);
     glBindBuffer(0x88EB, (GLuint)pbo);
     glPixelStorei(0x0D05, al);

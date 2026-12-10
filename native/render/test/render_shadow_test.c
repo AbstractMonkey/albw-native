@@ -131,6 +131,8 @@ static void counts_reset(void) { memset(&g_cnt, 0, sizeof g_cnt); }
 /* ================================================================== mock GL core function pointers */
 
 int g_gl_es = 0;
+int g_gl_err_window;      /* gl.h error helper state (platform.c in the game) */
+unsigned g_gl_err_seen;
 
 static void m_Clear(GLbitfield m) { (void)m; }
 static void m_Flush(void) {}
@@ -168,10 +170,18 @@ static const GLubyte *m_GetString(GLenum n) {
     return (const GLubyte *)"3.3.0 Mock";
 }
 static GLenum m_GetError(void) { return 0; }
+static GLuint g_read_fbo;   /* GL_READ_FRAMEBUFFER binding (g_gl.cur_fbo: the draw binding) */
 static void m_GetIntegerv(GLenum p, GLint *v) {
     if (!v) return;
     if (p == 0x0D33 /* GL_MAX_TEXTURE_SIZE */) { *v = 4096; return; }
     if (p == 0x84E0 /* GL_ACTIVE_TEXTURE */) { *v = GL_TEXTURE0 + g_gl.active_unit; return; }
+    /* bindings (render.c checks a fresh name's first bind by query before writing through it) */
+    if (p == 0x8069 /* GL_TEXTURE_BINDING_2D */) {
+        *v = g_gl.active_unit >= 0 && g_gl.active_unit < 8 ? (GLint)g_gl.bound_tex2d[g_gl.active_unit] : 0;
+        return;
+    }
+    if (p == 0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */) { *v = (GLint)g_gl.cur_fbo; return; }
+    if (p == 0x8CAA /* GL_READ_FRAMEBUFFER_BINDING */) { *v = (GLint)g_read_fbo; return; }
     *v = 0;
 }
 static void m_PixelStorei(GLenum p, GLint v) { (void)p; (void)v; }
@@ -270,8 +280,8 @@ static void m_Uniform4fv(GLint l, GLsizei c, const GLfloat *v) { (void)l; (void)
 static void m_UniformMatrix4fv(GLint l, GLsizei c, GLboolean t, const GLfloat *v) { (void)l; (void)c; (void)t; (void)v; }
 static void m_GenFramebuffers(GLsizei n, GLuint *ids) { for (GLsizei i = 0; i < n; i++) ids[i] = g_gl.next_id++; }
 static void m_BindFramebuffer(GLenum target, GLuint fbo) {
-    if (target == GL_FRAMEBUFFER) { g_cnt.bind_fbo++; g_gl.cur_fbo = fbo; }
-    else if (target == 0x8CA8 /* GL_READ_FRAMEBUFFER */) { g_cnt.bind_fbo_read++; }
+    if (target == GL_FRAMEBUFFER) { g_cnt.bind_fbo++; g_gl.cur_fbo = fbo; g_read_fbo = fbo; }
+    else if (target == 0x8CA8 /* GL_READ_FRAMEBUFFER */) { g_cnt.bind_fbo_read++; g_read_fbo = fbo; }
     else if (target == 0x8CA9 /* GL_DRAW_FRAMEBUFFER */) { g_cnt.bind_fbo_draw++; g_gl.cur_fbo = fbo; }
 }
 static void m_FramebufferTexture2D(GLenum t, GLenum a, GLenum tt, GLuint tex, GLint l) { (void)t; (void)a; (void)tt; (void)tex; (void)l; }

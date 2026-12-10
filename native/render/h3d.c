@@ -57,6 +57,7 @@ __attribute__((weak)) int albw_neighbour_draw(uint32_t a) { (void)a; return 0; }
 
 #include "../platform/platform.h"
 #include "fraglight.h"
+#include "interp.h"
 
 const char RENDER_VS_H3D[] =
     "layout(location = 0) in vec4 v0; layout(location = 1) in vec4 v1; layout(location = 2) in vec4 v2;\n"
@@ -268,8 +269,26 @@ typedef struct {
     unsigned ibo;
     uint32_t max_index;
     int dirty;
+    uint8_t *shadow;   /* frame interpolation: the bytes of the last upload (NULL: none) */
 } Ibuf;
 
+/* Frame interpolation: immutable host copies of the bytes each canonical GL vertex / index buffer was last
+ * specified with, taken at upload (ibuf_upload / vtx_upload, under g_mx) while interpolation is enabled. A
+ * captured extension draw copies its vertices / indices from these - exactly what the GPU draws - never from
+ * live game memory, which the CPU may rewrite without dirtying a static layout. The vertex copies live in a
+ * side table keyed by the H3dVtx (its size is fixed: layouts are in pmem, restored byte for byte by save
+ * states); entries are freed when the layout's memory is forgotten / re-uploaded / reset. */
+typedef struct {
+    const H3dVtx *v;
+    uint8_t *bytes;           /* the GL buffer's contents: buffer k at off[k] */
+    size_t total;
+    size_t off[H3D_MAX_VBUF];
+    uint32_t verts;
+} VtxShadow;
+
+#if !defined(PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP) && defined(PTHREAD_RECURSIVE_MUTEX_INITIALIZER)
+#define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP PTHREAD_RECURSIVE_MUTEX_INITIALIZER   /* macOS host tests */
+#endif
 static pthread_mutex_t g_mx = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static Blob *g_blob; static size_t g_nblob, g_capblob;     /* open addressing on addr */
 static H3dVtx **g_vtx; static size_t g_nvtx, g_capvtx;
@@ -278,6 +297,7 @@ static Ibuf **g_ibh; static size_t g_capibh;         /* open-addressing index on
 static H3dVtx *g_cur;
 static int g_mat_variant = H3D_VARIANT(H3D_SKIN_ANY, H3D_LIGHT_NL, 0); /* last material's shader */
 static H3dStats g_st;
+static VtxShadow *g_vsh; static size_t g_capvsh, g_nvsh;   /* open addressing on the H3dVtx pointer */
 
 static void *xrealloc(void *p, size_t n) {
     void *q = realloc(p, n ? n : 1);
@@ -330,6 +350,7 @@ void h3d_blob_drop(uintptr_t addr) {   /* remove a decode: CALLs then run the wo
     pthread_mutex_lock(&g_mx);
     Blob *b = blob_find(addr);
     if (b) {
+        interp_notify_inval();   /* an existing decode goes (inside g_mx, before it is observable) */
         /* open addressing: re-insert the rest of the cluster after removing */
         size_t cap = g_capblob, h = (size_t)(b - g_blob);
         pf(b->ops); b->ops = NULL; b->addr = 0; b->n = 0; g_nblob--;
@@ -363,6 +384,12 @@ void h3d_blob_set(uintptr_t addr, uint32_t bytes, const ROp *ops, int n) {
         g_nblob++;
         g_st.blobs++;
     } else {
+        /* the same decode again changes nothing; a different one replaces ops retained frames may name */
+        if (b->bytes == bytes && b->n == n && (!n || !memcmp(b->ops, ops, sizeof *ops * (size_t)n))) {
+            pthread_mutex_unlock(&g_mx);
+            return;
+        }
+        interp_notify_inval();   /* inside g_mx, before the new ops are observable */
         pf(b->ops);
     }
     b->bytes = bytes;
@@ -388,11 +415,14 @@ int h3d_blob_set_texaddr(uintptr_t blob, const ROp *texop) {
     int n = 0;
     pthread_mutex_lock(&g_mx);
     Blob *b = blob_find(blob);
+    int changed = 0;
     for (int i = 0; b && i < b->n; i++)
         if (b->ops[i].type == ROP_EXT && b->ops[i].u.ext.kind == H3D_TEXADDR && b->ops[i].unit == texop->unit) {
+            changed |= memcmp(&b->ops[i], texop, sizeof *texop) != 0;
             b->ops[i] = *texop;
             n++;
         }
+    if (changed) interp_notify_inval();   /* inside g_mx: an op retained frames may name changed */
     pthread_mutex_unlock(&g_mx);
     return n;
 }
@@ -406,20 +436,45 @@ H3dVtx *h3d_vtx_new(void) {
     return v;
 }
 
+static void vsh_drop(const H3dVtx *v);
+static void ib_shadow_drop(Ibuf *b) { free(b->shadow); b->shadow = NULL; }
+
+/* [a, a + n) (n 0: the address alone) overlaps [lo, hi); overflow-safe */
+static __attribute__((noinline)) int h3d_span_hits(uintptr_t a, uint64_t n, uintptr_t lo, uintptr_t hi) {
+    uint64_t e = (uint64_t)a + (n ? n : 1);
+    return (uint64_t)a < (uint64_t)hi && e > (uint64_t)lo;
+}
+/* the game memory a vertex layout's GL buffer was / will be filled from (ext_mem's extent) */
+static __attribute__((noinline)) int h3d_vtx_hits(const H3dVtx *v, uintptr_t lo, uintptr_t hi) {
+    if (v->addr && h3d_span_hits(v->addr, (uint64_t)v->verts * v->stride, lo, hi)) return 1;
+    for (int k = 1; h3d_vtx_ext(v) && k < v->nbuffers && k < H3D_MAX_VBUF; k++)
+        if (v->baddr[k] && h3d_span_hits(v->baddr[k], (uint64_t)v->verts * v->bstride[k], lo, hi)) return 1;
+    return 0;
+}
+
+/* A file unloaded / reloaded. Every entry whose memory OVERLAPS [lo, hi) goes - a blob decode, a vertex layout or
+ * an index buffer that starts before the range but extends into it as well as one starting inside it - and the
+ * interpolation invalidation is bumped only when one did, inside g_mx, before the change is observable (never
+ * under the render lock: lock-free). */
 void h3d_forget_range(uintptr_t lo, uintptr_t hi) {
+    if (hi <= lo) return;
     pthread_mutex_lock(&g_mx);
     size_t keep = 0;
+    int hit = 0;
     for (size_t i = 0; i < g_capblob; i++)
-        if (g_blob[i].addr >= lo && g_blob[i].addr < hi) { pf(g_blob[i].ops); g_blob[i].ops = NULL; g_blob[i].addr = 0; }
+        if (g_blob[i].addr && h3d_span_hits(g_blob[i].addr, g_blob[i].bytes, lo, hi)) { pf(g_blob[i].ops); g_blob[i].ops = NULL; g_blob[i].addr = 0; hit = 1; }
         else if (g_blob[i].addr) keep++;
     g_nblob = keep;
-    if (g_capblob) blob_rehash(g_capblob);
+    if (hit && g_capblob) blob_rehash(g_capblob);
     /* vertex layouts and GL buffers of that memory are re-uploaded on their next use (they may be
-       referenced by pooled ops, so the objects themselves stay) */
+       referenced by pooled ops, so the objects themselves stay); their upload copies go */
     for (size_t i = 0; i < g_nvtx; i++)
-        if (g_vtx[i]->addr >= lo && g_vtx[i]->addr < hi) g_vtx[i]->dirty = 1;
+        if (h3d_vtx_hits(g_vtx[i], lo, hi)) { g_vtx[i]->dirty = 1; vsh_drop(g_vtx[i]); hit = 1; }
     for (size_t i = 0; i < g_nib; i++)
-        if (g_ib[i]->addr >= lo && g_ib[i]->addr < hi) g_ib[i]->dirty = 1;
+        if (g_ib[i]->addr && h3d_span_hits(g_ib[i]->addr, (uint64_t)g_ib[i]->count << g_ib[i]->u16, lo, hi)) {
+            g_ib[i]->dirty = 1; ib_shadow_drop(g_ib[i]); hit = 1;
+        }
+    if (hit) interp_notify_inval();
     pthread_mutex_unlock(&g_mx);
 }
 
@@ -445,6 +500,9 @@ size_t h3d_ss_state(void *buf, size_t n, int restore) {
         g_mat_variant = x->mat_variant;
         g_st = x->st;
         g_cur = NULL;
+        for (size_t i = 0; i < g_capvsh; i++) { free(g_vsh[i].bytes); g_vsh[i] = (VtxShadow){0}; }   /* upload copies */
+        g_nvsh = 0;
+        for (size_t i = 0; i < g_nib; i++) ib_shadow_drop(g_ib[i]);
         for (size_t i = 0; i < g_nvtx; i++) {   /* GL names of the saving run: made again on use */
             g_vtx[i]->vbo = g_vtx[i]->vao = 0;
             g_vtx[i]->verts = 0;
@@ -504,6 +562,56 @@ static Ibuf *ibuf_get(uintptr_t addr, uint32_t count, int u16) {
     return b;
 }
 
+/* ---- frame interpolation upload copies (under g_mx) */
+static size_t vsh_hash(const H3dVtx *v, size_t cap) { return (size_t)(((uintptr_t)v >> 3) * 2654435761u) & (cap - 1); }
+static VtxShadow *vsh_find(const H3dVtx *v) {
+    if (!g_capvsh) return NULL;
+    for (size_t h = vsh_hash(v, g_capvsh);; h = (h + 1) & (g_capvsh - 1)) {
+        if (!g_vsh[h].v) return NULL;
+        if (g_vsh[h].v == v) return &g_vsh[h];
+    }
+}
+static void vsh_drop(const H3dVtx *v) {
+    VtxShadow *e = vsh_find(v);
+    if (!e) return;
+    free(e->bytes);
+    size_t cap = g_capvsh, h = (size_t)(e - g_vsh);
+    *e = (VtxShadow){0};
+    g_nvsh--;
+    for (size_t j = (h + 1) & (cap - 1); g_vsh[j].v; j = (j + 1) & (cap - 1)) {   /* re-insert the cluster */
+        VtxShadow x = g_vsh[j];
+        g_vsh[j] = (VtxShadow){0};
+        size_t k = vsh_hash(x.v, cap);
+        while (g_vsh[k].v) k = (k + 1) & (cap - 1);
+        g_vsh[k] = x;
+    }
+}
+static VtxShadow *vsh_get(const H3dVtx *v) {
+    VtxShadow *e = vsh_find(v);
+    if (e) return e;
+    if ((g_nvsh + 1) * 2 > g_capvsh) {
+        VtxShadow *old = g_vsh;
+        size_t ocap = g_capvsh;
+        g_capvsh = ocap ? ocap * 2 : 256;
+        g_vsh = calloc(g_capvsh, sizeof *g_vsh);
+        if (!g_vsh) abort();
+        for (size_t i = 0; i < ocap; i++) {
+            if (!old[i].v) continue;
+            size_t k = vsh_hash(old[i].v, g_capvsh);
+            while (g_vsh[k].v) k = (k + 1) & (g_capvsh - 1);
+            g_vsh[k] = old[i];
+        }
+        free(old);
+    }
+    size_t k = vsh_hash(v, g_capvsh);
+    while (g_vsh[k].v) k = (k + 1) & (g_capvsh - 1);
+    g_vsh[k].v = v;
+    g_nvsh++;
+    return &g_vsh[k];
+}
+/* host copies only while interpolation is on (otherwise nothing is captured and nothing is kept) */
+static int shadow_on(void) { return interp_enabled(); }
+
 static void ibuf_upload(Ibuf *b) {
     const uint8_t *src = (const uint8_t *)b->addr;
     uint32_t mx = 0;
@@ -512,19 +620,61 @@ static void ibuf_upload(Ibuf *b) {
         if (v > mx) mx = v;
     }
     b->max_index = mx;
-    if (!b->ibo) glGenBuffers(1, &b->ibo);
-    glBindVertexArray(0);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b->ibo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)b->count << b->u16, src, GL_STATIC_DRAW);
+    size_t n = (size_t)b->count << b->u16;
+    ib_shadow_drop(b);
+    if (shadow_on()) {   /* the exact bytes the GL buffer gets */
+        b->shadow = malloc(n ? n : 1);
+        if (!b->shadow) abort();
+        memcpy(b->shadow, src, n);
+        src = b->shadow;
+    }
+    int fresh = !b->ibo;
+    if (fresh) glGenBuffers(1, &b->ibo);
+    if (!b->ibo) return;   /* no name: never specify through whatever is bound (dirty: asked for again) */
+    /* specified through GL_COPY_WRITE_BUFFER: GL_ELEMENT_ARRAY_BUFFER is VAO state, and binding / specifying it
+       with VAO 0 is an error on desktop GL 3.3 core (draw() binds it inside the layout's VAO). GL_COPY_WRITE_BUFFER
+       is not VAO state: the bound VAO is left alone, so render.c's VAO shadow stays true on every return here (a
+       dropped draw never reaches render_draw_bind, which would invalidate it) */
+    GLint prev_cw = 0;   /* context state: the binding found is put back (the upload leaves no trace in it) */
+    glGetIntegerv(0x8F37 /* GL_COPY_WRITE_BUFFER (binding) */, &prev_cw);
+    glBindBuffer(0x8F37 /* GL_COPY_WRITE_BUFFER */, b->ibo);
+    if (fresh) {   /* a rejected first bind keeps prev_cw bound (another GL user's buffer): nothing is specified */
+        GLint cur = 0;
+        glGetIntegerv(0x8F37, &cur);
+        if ((GLuint)cur != b->ibo) {
+            glDeleteBuffers(1, &b->ibo);
+            b->ibo = 0;
+            return;
+        }
+    }
+    glBufferData(0x8F37, (GLsizeiptr)n, src, GL_STATIC_DRAW);
+    glBindBuffer(0x8F37, (GLuint)prev_cw);
     b->dirty = 0;
     g_st.ibo_uploads++;
 }
 
-static void vtx_upload(H3dVtx *v, uint32_t verts) {
-    if (!v->vao) glGenVertexArrays(1, &v->vao);
-    if (!v->vbo) glGenBuffers(1, &v->vbo);
-    glBindVertexArray(v->vao);
+/* 0: nothing uploaded (no name, or a fresh name's first bind rejected), the draw is dropped and v stays dirty */
+static int vtx_upload(H3dVtx *v, uint32_t verts) {
+    int fresh_vao = !v->vao, fresh_vbo = !v->vbo;
+    if (fresh_vao) glGenVertexArrays(1, &v->vao);
+    if (fresh_vbo) glGenBuffers(1, &v->vbo);
+    if (!v->vao || !v->vbo) { v->dirty = 1; return 0; }
+    /* a fresh name's first bind is checked by a binding query before anything is written through it (GL keeps the
+       previous binding when it rejects a bind: the data / attribute pointers would land in render.c's stream VBO or
+       VAO). The buffer first: GL_ARRAY_BUFFER is not VAO state, so a rejected buffer leaves the bound VAO (and
+       render.c's VAO shadow) as found; a rejected VAO bind leaves it too */
     glBindBuffer(GL_ARRAY_BUFFER, v->vbo);
+    if (fresh_vbo) {
+        GLint cur = 0;
+        glGetIntegerv(0x8894 /* GL_ARRAY_BUFFER_BINDING */, &cur);
+        if ((GLuint)cur != v->vbo) { glDeleteBuffers(1, &v->vbo); v->vbo = 0; v->dirty = 1; return 0; }
+    }
+    glBindVertexArray(v->vao);
+    if (fresh_vao) {
+        GLint cur = 0;
+        glGetIntegerv(0x85B5 /* GL_VERTEX_ARRAY_BINDING */, &cur);
+        if ((GLuint)cur != v->vao) { v->vao = 0; v->dirty = 1; return 0; }   /* the name is dropped (gl.h has no glDeleteVertexArrays) and made again */
+    }
     /* the game's vertex buffers, one after the other in the GL buffer (usually just one) */
     int nb = h3d_vtx_ext(v) && v->nbuffers > 1 ? (v->nbuffers < H3D_MAX_VBUF ? v->nbuffers : H3D_MAX_VBUF) : 1;
     int dyn = h3d_vtx_ext(v) && v->dynamic;
@@ -534,7 +684,26 @@ static void vtx_upload(H3dVtx *v, uint32_t verts) {
         off[k] = total;
         total += (size_t)verts * st;
     }
-    if (nb == 1) {
+    VtxShadow *sh = NULL;
+    vsh_drop(v);
+    if (shadow_on()) {   /* one host copy of the whole GL buffer, uploaded from that copy */
+        sh = vsh_get(v);
+        sh->bytes = calloc(1, total ? total : 1);
+        if (!sh->bytes) abort();
+        sh->total = total;
+        sh->verts = verts;
+        memcpy(sh->off, off, sizeof sh->off);
+        if (nb == 1) {
+            memcpy(sh->bytes, (const void *)(uintptr_t)v->addr, total);
+        } else {
+            for (int k = 0; k < nb; k++)
+                if (v->baddr[k] && v->bstride[k])
+                    memcpy(sh->bytes + off[k], (const void *)(uintptr_t)v->baddr[k], (size_t)verts * v->bstride[k]);
+        }
+    }
+    if (sh) {
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)total, sh->bytes, dyn ? GL_STREAM_DRAW : GL_STATIC_DRAW);
+    } else if (nb == 1) {
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)total, (const void *)(uintptr_t)v->addr,
                      dyn ? GL_STREAM_DRAW : GL_STATIC_DRAW);
     } else {
@@ -560,6 +729,7 @@ static void vtx_upload(H3dVtx *v, uint32_t verts) {
     v->verts = verts;
     v->dirty = 0;
     g_st.vbo_uploads++;
+    return 1;
 }
 
 /* Index buffer address of a draw: the PICA index word (0x227) holds a 28-bit offset from the
@@ -786,6 +956,47 @@ static void snap_maybe(void) {
     free(px);
 }
 
+/* frame interpolation capture of an extension draw (g_mx held): the resolved layout over the immutable copies of
+ * the bytes the canonical GL buffers were specified with (vtx_upload / ibuf_upload) - exactly what the GPU draws,
+ * whatever the CPU has written to game memory since. No copy, or one that does not cover the draw: the frame is
+ * ineligible (never live memory). Debug probes that change GL state behind the renderer's back make the frame
+ * ineligible too. The canonical VBO / IBO are never used by a replay (it draws from the frame's own staging), so
+ * re-uploading or deleting them never races a retained frame. */
+static __attribute__((noinline)) void h3d_interp_capture(const H3dVtx *v, const Ibuf *ib, const ROp *op, int u16, int dbg) {
+    if (dbg) { interp_cap_fail(INTERP_FB_UNCAPTURED_DRAW); return; }
+    const VtxShadow *sh = vsh_find(v);
+    if (!sh || !sh->bytes || !ib->shadow || ib->u16 != u16 || op->u.ext.b > ib->count || ib->max_index >= sh->verts) {
+        interp_cap_fail(INTERP_FB_UNCAPTURED_DRAW);
+        return;
+    }
+    int nb = h3d_vtx_ext(v) && v->nbuffers > 1 ? (v->nbuffers < H3D_MAX_VBUF ? v->nbuffers : H3D_MAX_VBUF) : 1;
+    InterpVSrc bufs[H3D_MAX_VBUF];
+    for (int k = 0; k < nb; k++) {
+        uint32_t st = nb > 1 ? v->bstride[k] : v->stride;
+        bool have = nb > 1 ? v->baddr[k] && v->bstride[k] : 1;
+        bufs[k].src = have ? sh->bytes + sh->off[k] : NULL;
+        bufs[k].bytes = st;   /* stride: the vertex range is the caller's */
+    }
+    InterpAttr at[RENDER_MAX_ATTRIBS];
+    memset(at, 0, sizeof at);
+    for (int r = 0; r < 12 && r < RENDER_MAX_ATTRIBS; r++) { at[r].k[3] = 1.0f; }
+    for (int i = 0; i < v->nattr; i++) {
+        const H3dAttr *a = &v->attr[i];
+        if (a->reg >= 12 || a->reg >= RENDER_MAX_ATTRIBS) continue;
+        InterpAttr *d = &at[a->reg];
+        if (a->fixed) { memcpy(d->k, a->value, sizeof d->k); d->enabled = 0; continue; }
+        int k = nb > 1 && a->buf < nb ? a->buf : 0;
+        if (!bufs[k].src || !bufs[k].bytes) { interp_cap_fail(INTERP_FB_UNCAPTURED_DRAW); return; }
+        d->enabled = 1;
+        d->count = a->comps;
+        d->type = (uint8_t)(a->type & 3);
+        d->buf = (uint8_t)k;
+        d->stride = bufs[k].bytes;
+        d->offset = a->offset;
+    }
+    render_cap_ext_draw(PRIM[op->u.ext.c % 3], op->u.ext.b, u16, ib->shadow, bufs, nb, at);
+}
+
 static void draw(const ROp *op) {
     { /* debug (ALBW_H3D_VTXTRACE): draws whose layout has a colour attribute but colour scale c7.w = 0 */
         static int vt = -1; static unsigned with_col, zero_scale, total;
@@ -845,9 +1056,13 @@ static void draw(const ROp *op) {
     pthread_mutex_lock(&g_mx);
     Ibuf *ib = ibuf_get(ia, op->u.ext.b, u16);
     int dyn = h3d_vtx_ext(v) && v->dynamic;   /* the CPU rewrites its buffers every frame */
-    if (ib->dirty || dyn) ibuf_upload(ib);
-    if (v->dirty || dyn || v->verts < ib->max_index + 1)
-        vtx_upload(v, v->verts > ib->max_index + 1 && !v->dirty && !dyn ? v->verts : ib->max_index + 1);
+    /* frame interpolation on: a buffer uploaded before it has no host copy yet - upload it once more */
+    int need_sh = shadow_on();
+    if (ib->dirty || dyn || (need_sh && !ib->shadow)) ibuf_upload(ib);
+    if (!ib->ibo) { pthread_mutex_unlock(&g_mx); g_st.dropped++; return; }   /* no index buffer object (ibuf_upload) */
+    if ((v->dirty || dyn || v->verts < ib->max_index + 1 || (need_sh && !vsh_find(v))) &&
+        !vtx_upload(v, v->verts > ib->max_index + 1 && !v->dirty && !dyn ? v->verts : ib->max_index + 1)) {
+        pthread_mutex_unlock(&g_mx); g_st.dropped++; return; }   /* no vertex buffer / VAO (vtx_upload) */
     /* the model's own program: the material's DefaultShader variant, unless a shader bind of an
        h3d program (ROP_PROGRAM with a registered DVLE) selected one since */
     /* flag 2: a draw of a live-translated block (nw::eft, sdk/h3d.c h3d_translate_live) keeps the
@@ -1026,6 +1241,9 @@ static void draw(const ROp *op) {
         }
     }
     { extern unsigned long g_render_draws; g_render_draws++; }
+    if (interp_capturing())
+        h3d_interp_capture(v, ib, op, u16, white || skipv >= 0 || nod >= 0 || noa >= 0 || qon || noat >= 0 ||
+                                               getenv("ALBW_H3D_NOCULL") || getenv("ALBW_H3D_DFUNC_VAR"));
     glDrawElements(PRIM[op->u.ext.c % 3], (GLsizei)op->u.ext.b, u16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE, 0);
     if (qon) {
         pEndQ(0x8914);
@@ -1203,8 +1421,22 @@ static void ext_mem(uintptr_t addr, size_t size) {
     pthread_mutex_unlock(&g_mx);
 }
 
+/* frame interpolation entry state: the bound layout (by value) and material shader */
+static size_t ext_entry(void *out, size_t cap) {
+    struct { uintptr_t cur; int32_t mat_variant, has; H3dVtx v; } e;
+    if (cap < sizeof e) return 0;
+    memset(&e, 0, sizeof e);
+    pthread_mutex_lock(&g_mx);
+    e.cur = (uintptr_t)g_cur;
+    e.mat_variant = g_mat_variant;
+    if (g_cur) { e.has = 1; memcpy(&e.v, g_cur, sizeof e.v); }
+    pthread_mutex_unlock(&g_mx);
+    memcpy(out, &e, sizeof e);
+    return sizeof e;
+}
+
 static void init_once(void) {
-    RenderExt e = {ext_op, ext_call, ext_mem, RENDER_VS_H3D, h3d_variant_defines};
+    RenderExt e = {ext_op, ext_call, ext_mem, RENDER_VS_H3D, h3d_variant_defines, ext_entry};
     render_set_ext(&e);
 }
 

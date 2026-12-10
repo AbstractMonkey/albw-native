@@ -112,16 +112,6 @@ static void *gl_resolve_opt(const char *name) {
     return (void *)(uintptr_t)SDL_GL_GetProcAddress(name);
 }
 
-static GLenum gl_drain_errors(void) {
-    GLenum err = 0;
-    if (!glGetError) return 0;
-    for (int i = 0; i < 16; i++) {
-        GLenum e = glGetError();
-        if (e == 0) break;
-        err = e;
-    }
-    return err;
-}
 
 static void gl_ext_init(void) {
     if (g_gl_ext_inited) return;
@@ -152,10 +142,10 @@ static void gl_ext_init(void) {
         glGetIntegerv(GL_MAJOR_VERSION, &major);
         glGetIntegerv(GL_MINOR_VERSION, &minor);
         if (g_gl_es || major * 10 + minor >= 41 || SDL_GL_ExtensionSupported("GL_ARB_get_program_binary")) {
-            (void)gl_drain_errors();
+            (void)gl_err_drain();
             GLint nfmt = 0;
             glGetIntegerv(ALBW_GL_NUM_PROGRAM_BINARY_FORMATS, &nfmt);
-            GLenum err = gl_drain_errors();
+            GLenum err = gl_err_drain();
             if (err == 0 && nfmt > 0) g_gl_program_binary = 1;
         }
     }
@@ -182,6 +172,9 @@ void gl_enable_debug(void *(*get_proc)(const char *)) {
 }
 
 int g_gl_es;
+/* gl.h gl_err_take / gl_err_drain: the frame-interpolation capture window and its sticky error flag */
+int g_gl_err_window;
+unsigned g_gl_err_seen;
 
 /* "#version 330 core" -> ES 3.20 with default precisions (ES has none for these in a fragment shader).
  * Bump ALBW_ES_REWRITE_VER in platform.h if this rewrite changes so programs.bin invalidates. */
@@ -288,6 +281,9 @@ int gl_program_binary_supported(void) {
     return g_gl_program_binary;
 }
 
+/* ALBW_PROGBIN_BLOCK_BEGIN: gl_get_program_binary up to ALBW_PROGBIN_BLOCK_END builds on its own against gl.h
+   (needs g_gl_program_binary, gl_ext_init, p_glGetProgramBinary and ALBW_GL_PROGRAM_BINARY_LENGTH): tools/run_host_tests.sh
+   and native/render/test/build.sh extract it for interp_sandbox_test, which runs this production error bracket */
 int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *fmt, void *bin) {
     if (len) *len = 0;
     if (fmt) *fmt = 0;
@@ -300,23 +296,24 @@ int gl_get_program_binary(GLuint prog, GLsizei buf_size, GLsizei *len, GLenum *f
         *len = (GLsizei)bin_len;
         return 0;
     }
-    (void)gl_drain_errors();
+    (void)gl_err_drain();
     GLsizei got = 0;
     GLenum f = 0;
     p_glGetProgramBinary(prog, buf_size, &got, &f, bin);
-    GLenum err = gl_drain_errors();
+    GLenum err = gl_err_drain();
     if (err != 0 || got <= 0 || got > buf_size) return 0;
     *len = got;
     *fmt = f;
     return 1;
 }
+/* ALBW_PROGBIN_BLOCK_END */
 
 int gl_load_program_binary(GLuint prog, GLenum fmt, const void *bin, GLsizei len) {
     gl_ext_init();
     if (!g_gl_program_binary || !prog || !bin || len <= 0) return 0;
-    (void)gl_drain_errors();
+    (void)gl_err_drain();
     p_glProgramBinary(prog, fmt, bin, len);
-    GLenum err = gl_drain_errors();
+    GLenum err = gl_err_drain();
     if (err != 0) return 0;
     GLint ok = 0;
     glGetProgramiv(prog, GL_LINK_STATUS, &ok);
@@ -471,7 +468,7 @@ static void pic_uniform(GLint loc) {   /* loc: the program's "pic", cached when 
 }
 
 /* ALBW_RB_BLOCK_BEGIN: the readback ring up to ALBW_RB_BLOCK_END builds on its own against gl.h (needs only
- * gl_resolve_opt / gl_drain_errors and the C library): a mock-GL unit test extracts it as is */
+ * gl_resolve_opt / gl.h gl_err_drain and the C library): a mock-GL unit test extracts it as is */
 /* ------------------------------------------------------------------ asynchronous pixel readback
  * The single-screen helpers (title_composite, items_composite, skip_composite, selector.c sel_composite)
  * judge a few pixels of the bottom screen's target. glReadPixels into client memory waits for the GPU to
@@ -611,9 +608,9 @@ static __attribute__((noinline)) int rb_begin(Readback *rb, size_t bytes, uint32
         if (!rb->pbo[i]) { rb_fail_async(rb, "glGenBuffers"); return rb_begin(rb, bytes, tag); }
         glBindBuffer(RB_PIXEL_PACK_BUFFER, rb->pbo[i]);
         if (rb->cap[i] < bytes) {   /* first use, or a larger render scale: (re)specify its storage */
-            (void)gl_drain_errors();
+            (void)gl_err_drain();
             glBufferData(RB_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, RB_STREAM_READ);
-            if (gl_drain_errors()) { rb_fail_async(rb, "glBufferData(GL_PIXEL_PACK_BUFFER)"); return rb_begin(rb, bytes, tag); }
+            if (gl_err_drain()) { rb_fail_async(rb, "glBufferData(GL_PIXEL_PACK_BUFFER)"); return rb_begin(rb, bytes, tag); }
             rb->cap[i] = bytes;
         }
         rb->len[i] = bytes;
@@ -687,7 +684,7 @@ static __attribute__((noinline)) const uint8_t *rb_poll(Readback *rb, uint32_t *
         if (p_glUnmapBuffer(RB_PIXEL_PACK_BUFFER)) mapped_ok = 1;
         else out = NULL;   /* contents lost (e.g. a mode switch): skip it */
     } else {
-        (void)gl_drain_errors();
+        (void)gl_err_drain();
     }
     glBindBuffer(RB_PIXEL_PACK_BUFFER, 0);
     if (out) rb->ctag = rb->tag[last];

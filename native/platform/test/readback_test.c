@@ -73,7 +73,7 @@ static void mock_reset(void) {
     g_gl.next_pbo = 1;
 }
 
-static int gl_drain_errors(void) { return 0; }
+static int gl_err_drain(void) { return 0; }   /* gl.h's error helper (no errors in this mock) */
 
 static void glGenBuffers(GLsizei n, GLuint *buffers) {
     g_gl.gen_buf_calls++;

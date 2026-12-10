@@ -156,6 +156,36 @@ GL_FUNCS(GL_DECLARE)
 /* OpenGL ES 3.2 instead of desktop 3.3 core: always on Android (ALBW_GLES), else ALBW_GLES=1 at run time.
  * The GLSL stays 330 core text; shaders are given an ES version line and default precisions. */
 extern int g_gl_es;
+
+/* GL errors: EVERY glGetError of the renderer and the platform layer goes through these two (tools/run_host_tests.sh
+ * fails on any other call in native/render or native/platform). While a frame-interpolation capture window is open
+ * (g_gl_err_window: render.c render_cap_entry .. render_cap_end, GL thread only) any error taken - by whichever caller,
+ * for whatever purpose - and any other GL failure signal (gl_fault_note: glUnmapBuffer returning GL_FALSE...) is also
+ * recorded in the sticky g_gl_err_seen: the capture is then ineligible no matter who drained the error. Callers that
+ * check their own commands bracket them: gl_err_drain() before (errors of earlier commands are not theirs),
+ * gl_err_take() / gl_err_drain() after. Both variables are defined next to g_gl_es (platform.c, host-test mocks). */
+extern int g_gl_err_window;
+extern unsigned g_gl_err_seen;
+static inline void gl_fault_note(void) {
+    if (g_gl_err_window) g_gl_err_seen = 1;
+}
+/* the next pending error (0: none) */
+static inline GLenum gl_err_take(void) {
+    GLenum e = glGetError ? glGetError() : 0;
+    if (e) gl_fault_note();
+    return e;
+}
+/* every pending error (bounded: a lost context may report one forever); returns the first (0: none) */
+static inline GLenum gl_err_drain(void) {
+    GLenum first = 0;
+    for (int i = 0; i < 16; i++) {
+        GLenum e = gl_err_take();
+        if (!e) break;
+        if (!first) first = e;
+    }
+    return first;
+}
+
 int gl_load(void *(*get_proc)(const char *));   /* returns number of missing functions */
 GLuint gl_program(const char *vs, const char *fs);  /* compile + link, aborts with the log on error */
 void gl_enable_debug(void *(*get_proc)(const char *)); /* KHR_debug messages to stderr if available */

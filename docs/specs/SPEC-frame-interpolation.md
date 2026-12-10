@@ -275,6 +275,18 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `g_cur_fy`, uniform shadows, `FLLoc.gen`), keeps specialization generations monotonic, NEVER
      rewinds live `R.vbo_off`/`R.ibo_off`, and excludes `R.st` counters, deferred fills, and trace
      accumulators from replay.
+   - **Shared GL state contract (invariant 2):** capture and replay leave every piece of shared GL
+     object / context state a later canonical draw or another GL user can observe exactly as they
+     found it: bindings (units 0-7, samplers, framebuffers, VAO, buffers), fixed-function state, the
+     current generic vertex attribute values, the contents of every VAO they did not create (VAO 0
+     included), and canonical texture / buffer objects. A fresh object name's first bind is checked by
+     a binding query before anything is written through it (a rejected bind leaves the previous object
+     bound). The one documented exception is the uniform values of render.c's own programs: no other GL
+     user binds those programs, and `render_replay_end` invalidates every uniform shadow so canonical
+     re-uploads each uniform it reads before drawing - no later draw can observe the replay's values.
+   - **Conservative refusals instead of GL emulation:** a sampler object another GL user left bound on
+     units 0-3 (checked at capture open and close), a surface without a framebuffer / texture, a
+     missing replay VAO, or a rejected first bind make the frame ineligible or the replay fall back.
 3. **Canonical `screens[0..1]` vs Presentation Target (W2-C1, W2-M10):**
    - Canonical `screens[0..1]` ALWAYS hold the untouched `alpha = 1.0` canonical images (used by
      `albw_ss_frame_point` thumbnails, `shot_maybe()` / `ALBW_SHOT`, and bottom-screen PBO
