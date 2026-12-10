@@ -431,9 +431,13 @@ interp_math_imports() {
     fi
     clang "${tgt[@]}" -std=gnu11 -O2 -Wall -Wextra -Werror -fno-strict-aliasing -fno-stack-protector \
         -c native/render/interp_math.c -o "$TMP/interp_math_imports$m.o" || return 1
-    bad=$(nm -u "$TMP/interp_math_imports$m.o" | awk '{print $NF}' | sed 's/^_//' | grep -vxF -f <(tr ' ' '\n' <<<"$allowed"))
+    # linker-provided, not library imports: the PIC base (_GLOBAL_OFFSET_TABLE_) and i386 pc thunks
+    local imports
+    imports=$(nm -u "$TMP/interp_math_imports$m.o" | awk '{print $NF}' | sed 's/^_//' \
+        | grep -vE '^(GLOBAL_OFFSET_TABLE_|_?_x86\.get_pc_thunk\..*)$')
+    bad=$(grep -vxF -f <(tr ' ' '\n' <<<"$allowed") <<<"$imports")
     [[ -z $bad ]] || { echo "interp_math.c ($m-bit) imports functions outside [$allowed]:"; echo "$bad" | sed 's/^/    /'; return 1; }
-    echo "  interp_math.c ($m-bit) imports: $(nm -u "$TMP/interp_math_imports$m.o" | awk '{print $NF}' | sed 's/^_//' | tr '\n' ' ')"
+    echo "  interp_math.c ($m-bit) imports: $(tr '\n' ' ' <<<"$imports")"
 }
 
 # --- 3. Standalone render tests (spec_key, prog_cache, fogcmd, interp, render_shadow, interp_sandbox, texpack_async) ---
