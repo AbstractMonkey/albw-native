@@ -66,10 +66,15 @@ static double dist3(const float a[3], const float b[3])
     return sqrt(d0 * d0 + d1 * d1 + d2 * d2);
 }
 
+/* largest element difference; a NaN anywhere (either side) is an infinite difference */
 static double max_diff(const float *a, const float *b, int n)
 {
     double m = 0;
-    for (int i = 0; i < n; i++) if (fabs((double)a[i] - b[i]) > m) m = fabs((double)a[i] - b[i]);
+    for (int i = 0; i < n; i++) {
+        double d = fabs((double)a[i] - b[i]);
+        if (d != d) return INFINITY;
+        if (d > m) m = d;
+    }
     return m;
 }
 
@@ -205,6 +210,21 @@ static void test_rigid_mirrored(void)
         CHECK_NEAR(col_len(o, 1), 1.0, EPS);
         CHECK_NEAR(col_len(o, 2), 2.0, EPS);
     }
+    /* alpha 0 / 1 return the endpoints verbatim, not a recomposition (73 degrees with non-uniform scale does
+     * not round-trip TRS bit-exactly) */
+    mk(m0, 0.3, -1, 0.7, 73, (const double[]){1.7, 0.6, 2.3}, (const double[]){0.1, 0.2, 0.3});
+    mk(m1, 0.3, -1, 0.7, 101, (const double[]){1.7, 0.6, 2.3}, (const double[]){1.1, 0.2, 0.3});
+    InterpTRS ta, tb;
+    float rc[12];
+    CHECK(interp_trs_decompose(m0, &ta) == 0 && interp_trs_decompose(m1, &tb) == 0);
+    interp_trs_compose(&ta, rc);
+    CHECK(memcmp(rc, m0, sizeof rc) != 0); /* the control: recomposing is not bit-exact here */
+    interp_trs_compose(&tb, rc);
+    CHECK(memcmp(rc, m1, sizeof rc) != 0);
+    CHECK(interp_rigid(m0, m1, 0.0f, o) == 0 && memcmp(o, m0, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 1.0f, o) == 0 && memcmp(o, m1, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, -3.0f, o) == 0 && memcmp(o, m0, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 7.0f, o) == 0 && memcmp(o, m1, sizeof o) == 0);
     /* scale lerps linearly while the rotation slerps */
     const double sa[3] = {1, 1, 1}, sb[3] = {2, 2, 2};
     mk(m0, 1, 0, 0, 0, sa, t0);
@@ -239,7 +259,7 @@ static void test_rigid_guards(void)
     EXPECT_CUT(INTERP_CUT_SHEAR);
     memcpy(m1, m0, sizeof m1);
     m1[3] = NAN;
-    EXPECT_CUT(INTERP_CUT_DEGENERATE);
+    EXPECT_CUT(INTERP_CUT_NONFINITE);
 #undef EXPECT_CUT
     /* bit-identity fast path */
     CHECK(interp_rigid(m0, m0, 0.5f, o) == INTERP_SAME && memcmp(o, m0, sizeof o) == 0);
@@ -284,7 +304,7 @@ static void test_hierarchy_60(void)
     const float elbow_local[3] = {2, 0, 0}, origin[3] = {0, 0, 0};
     for (int k = 1; k < 16; k++) {
         float a = k / 16.0f;
-        interp_skel_eval(NB, bones, w0, w1, a, out);
+        CHECK(interp_skel_eval(NB, bones, w0, w1, a, out) == 0);
         /* zero joint opening: the forearm's origin is exactly where the upper arm's frame puts the elbow */
         float elbow[3], fore[3], sh[3];
         xform(out + 3 * 12, elbow_local, elbow);
@@ -343,6 +363,65 @@ static void test_hierarchy_guards(void)
     CHECK(interp_skel_prepare(NB, self, w0, w1, bones) == INTERP_CUT_HIERARCHY);
 }
 
+/* a child-local translation jump under an unchanged root is an animation discontinuity: cut, not 0 -> 5 */
+static void test_hierarchy_child_jump(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    float w0[24], w1[24], out[24];
+    InterpBone bones[2];
+    mk(w0, 0, 1, 0, 0, ONE, ZERO);
+    memcpy(w1, w0, 48);
+    mk(w0 + 12, 0, 1, 0, 0, ONE, ZERO);
+    mk(w1 + 12, 0, 1, 0, 0, ONE, (const double[]){10, 0, 0});
+    InterpResult r = interp_skel_prepare(2, par, w0, w1, bones);
+    CHECK(r == INTERP_CUT_TELEPORT);
+    /* the guard is in world units: the same 3-unit local step is fine under a unit parent, a cut under a
+     * parent scaled 1.5 (4.5 world units) */
+    mk(w1 + 12, 0, 1, 0, 0, ONE, (const double[]){3, 0, 0});
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == 0);
+    interp_skel_eval(2, bones, w0, w1, 0.5f, out);
+    CHECK_NEAR(out[12 + 3], 1.5, EPS);
+    const double s15[3] = {1.5, 1.5, 1.5};
+    mk(w0, 0, 1, 0, 0, s15, ZERO);
+    memcpy(w1, w0, 48);
+    mk(w0 + 12, 0, 1, 0, 0, s15, ZERO);
+    mk(w1 + 12, 0, 1, 0, 0, s15, (const double[]){4.5, 0, 0});
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_TELEPORT);
+}
+
+/* known limitation: Maya segment-scale-compensation under a NON-uniformly scaled parent gives a sheared
+ * parent-local transform, which is a cut (the skeleton snaps), not interpolated */
+static void test_hierarchy_ssc_limitation(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    float w0[24], w1[24], l[12];
+    InterpBone bones[2];
+    const double sp[3] = {2, 1, 1}, inv[3] = {0.5, 1, 1};
+    mk(w0, 0, 1, 0, 0, sp, ZERO);
+    memcpy(w1, w0, 48);
+    /* SSC: W[child] = W[parent] * S_parent^-1 * L_child, with L_child rotating 30 -> 40 degrees about z */
+    float comp[12];
+    mk(comp, 0, 0, 1, 0, inv, ZERO);
+    mk(l, 0, 0, 1, 30, ONE, (const double[]){1, 0, 0});
+    interp_mtx34_mul(comp, l, l);
+    interp_mtx34_mul(w0, l, w0 + 12);
+    mk(l, 0, 0, 1, 40, ONE, (const double[]){1, 0, 0});
+    interp_mtx34_mul(comp, l, l);
+    interp_mtx34_mul(w1, l, w1 + 12);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
+}
+
+/* non-finite bones: never SAME, never success */
+static void test_hierarchy_nonfinite(void)
+{
+    float w0[NB * 12], w1[NB * 12];
+    InterpBone bones[NB];
+    skel_pose(w0, 0, 0, 0);
+    memcpy(w1, w0, sizeof w1);
+    w0[3 * 12 + 7] = w1[3 * 12 + 7] = NAN; /* identical NaN in both frames */
+    CHECK(interp_skel_prepare(NB, PARENT, w0, w1, bones) == INTERP_CUT_NONFINITE);
+}
+
 /* ---- camera & cut latches ---- */
 
 static void test_view_and_cuts(void)
@@ -393,11 +472,29 @@ static void test_view_and_cuts(void)
     CHECK(interp_view_cut(id, r1, persp, p2, 0) == 0);
     p2[1] = persp[1] * 1.3f; p2[4] = persp[4] * 1.3f; /* 30 %: cut */
     CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_PROJ);
+    /* each focal axis on its own (row 0's xy, then row 1's xy) */
+    memcpy(p2, persp, sizeof p2);
+    p2[1] = persp[1] * 1.3f;
+    CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_PROJ);
+    memcpy(p2, persp, sizeof p2);
+    p2[4] = persp[4] * 1.3f;
+    CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_PROJ);
+    /* non-finite projection, even in an element the focal / persp tests do not read */
+    memcpy(p2, persp, sizeof p2);
+    p2[10] = NAN;
+    CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_NONFINITE);
+    CHECK(interp_view_cut(id, r1, p2, persp, INTERP_CUT_PENDING) == (INTERP_CUT_NONFINITE | INTERP_CUT_PENDING));
     /* non-orthonormal view: no clean rotation, snap */
     float bad[12];
     memcpy(bad, r1, sizeof bad);
     bad[0] *= 1.1f;
     CHECK(interp_view(id, bad, 0.5f, o) == INTERP_CUT_SHEAR && memcmp(o, bad, sizeof o) == 0);
+    /* non-finite views: never SAME, never success, out = curr */
+    memcpy(bad, id, sizeof bad);
+    bad[7] = NAN;
+    CHECK(interp_view(bad, bad, 0.5f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_view(id, bad, 0.0f, o) == INTERP_CUT_NONFINITE && memcmp(o, bad, sizeof o) == 0);
+    CHECK(interp_view_cut(bad, id, NULL, NULL, 0) == INTERP_CUT_NONFINITE);
     /* a mirrored view is not a rotation either */
     memcpy(bad, id, sizeof bad);
     bad[0] = -1;
@@ -459,6 +556,66 @@ static void test_light_orbit(void)
     memcpy(bad, v1, sizeof bad);
     bad[5] *= 2;
     CHECK(interp_light_pos(v0, pv0, bad, pv1, v1, 0.5f, o) == INTERP_CUT_SHEAR && memcmp(o, pv1, sizeof o) == 0);
+
+    /* a MOVING world light under the orbit: world position lerps (not frozen at either end) */
+    const float q0[3] = {1.0f, 2.0f, 0.5f}, q1[3] = {-1.0f, 1.0f, 2.5f};
+    xform(v0, q0, pv0);
+    xform(v1, q1, pv1);
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f, qa[3] = {q0[0] + (q1[0] - q0[0]) * a, q0[1] + (q1[1] - q0[1]) * a, q0[2] + (q1[2] - q0[2]) * a};
+        interp_view(v0, v1, a, va);
+        CHECK(interp_light_pos(v0, pv0, v1, pv1, va, a, o) == 0);
+        xform(va, qa, want);
+        CHECK(dist3(o, want) < 4 * EPS);
+    }
+}
+
+/* the replay view differs from the (identical) producing views: still taken through world space */
+static void test_light_replay_view(void)
+{
+    float id[12], va[12], o[3];
+    mk(id, 0, 1, 0, 0, ONE, ZERO);
+    mk(va, 0, 1, 0, 0, ONE, (const double[]){2, 0, 0}); /* replay view translated +2 on x */
+    const float p[3] = {1, 0, 0};
+    CHECK(interp_light_pos(id, p, id, p, va, 0.5f, o) == 0);
+    CHECK_NEAR(o[0], 3.0, EPS);
+    CHECK(interp_light_pos(id, p, id, p, va, 0.0f, o) == 0 && o[0] == 3.0f); /* endpoints too */
+    CHECK(interp_light_pos(id, p, id, p, va, 1.0f, o) == 0 && o[0] == 3.0f);
+    CHECK(interp_light_pos(id, p, id, p, id, 0.5f, o) == INTERP_SAME && memcmp(o, p, sizeof o) == 0);
+    /* direction under a rotated replay view: d_v = -R_a d_w with d_w = -d */
+    float rv[12], want[3];
+    mk(rv, 0, 1, 0, 90, ONE, ZERO);
+    const float d[3] = {1, 0, 0}, dw[3] = {-1, 0, 0};
+    CHECK(interp_light_dir(id, d, id, d, rv, 0.5f, o) == 0);
+    for (int i = 0; i < 3; i++) want[i] = -(rv[i * 4] * dw[0] + rv[i * 4 + 1] * dw[1] + rv[i * 4 + 2] * dw[2]);
+    CHECK(dist3(o, want) < EPS);
+    CHECK(interp_light_dir(id, d, id, d, rv, 1.0f, o) == 0 && dist3(o, want) < EPS);
+    CHECK(interp_light_dir(id, d, id, d, id, 0.5f, o) == INTERP_SAME && memcmp(o, d, sizeof o) == 0);
+}
+
+/* non-finite light data: INTERP_CUT_NONFINITE with out = curr; overflow-safe norms */
+static void test_light_nonfinite(void)
+{
+    float id[12], bad[12], o[3];
+    mk(id, 0, 1, 0, 0, ONE, ZERO);
+    const float p0[3] = {1, 0, 0}, p1[3] = {1, 1, 0}, pn[3] = {NAN, 0, 0};
+    memcpy(bad, id, sizeof bad);
+    bad[3] = NAN; /* NaN in the replay view's translation */
+    CHECK(interp_light_pos(id, p0, id, p1, bad, 0.5f, o) == INTERP_CUT_NONFINITE && memcmp(o, p1, sizeof o) == 0);
+    CHECK(interp_light_dir(id, p0, id, p1, bad, 0.5f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_light_pos(bad, p0, id, p1, id, 0.5f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_light_pos(id, pn, id, pn, id, 0.5f, o) == INTERP_CUT_NONFINITE); /* identical NaN: not SAME */
+    CHECK(interp_light_pos(id, p0, id, pn, id, 0.0f, o) == INTERP_CUT_NONFINITE);
+    /* huge positions whose world-space difference overflows */
+    const float h0[3] = {3e38f, 0, 0}, h1[3] = {-3e38f, 0, 0};
+    CHECK(interp_light_pos(id, h0, id, h1, id, 0.5f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_light_pos(id, h0, id, h1, id, 0.0f, o) == INTERP_CUT_NONFINITE);
+    /* a 1e20 direction: |d|^2 overflows float, the rescaled norm does not */
+    const float d0[3] = {1e20f, 0, 0}, d1[3] = {0, 0, 1e20f};
+    CHECK(interp_light_dir(id, d0, id, d1, id, 0.5f, o) == 0);
+    CHECK(isfinite(o[0]) && isfinite(o[1]) && isfinite(o[2]));
+    CHECK_NEAR(o[0] / 1e20, sqrt(0.5), 1e-5);
+    CHECK_NEAR(o[2] / 1e20, sqrt(0.5), 1e-5);
 }
 
 static void test_light_dir(void)
@@ -492,6 +649,13 @@ static void test_light_dir(void)
     CHECK(interp_light_dir(id, m0, id, n1, id, 0.5f, o) == INTERP_CUT_ANTIPODAL);
     float side[3] = {-0.99f, 0.141f, 0}; /* dot -0.99 > -0.999: still interpolates */
     CHECK(interp_light_dir(id, d0, id, side, id, 0.5f, o) == 0);
+    /* the classification does not depend on alpha: antipodal and zero-length pairs cut at 0 and 1 too */
+    const float a[3] = {0.0f, 1.0f, 0.5f};
+    float zero[3] = {0, 0, 0};
+    for (int k = 0; k < 3; k++) {
+        CHECK(interp_light_dir(id, d0, id, n0, id, a[k], o) == INTERP_CUT_ANTIPODAL && memcmp(o, n0, sizeof o) == 0);
+        CHECK(interp_light_dir(id, zero, id, d1, id, a[k], o) == INTERP_CUT_DEGENERATE && memcmp(o, d1, sizeof o) == 0);
+    }
     /* endpoints */
     CHECK(interp_light_dir(id, d0, id, d1, id, 0.0f, o) == 0 && memcmp(o, d0, sizeof o) == 0);
     CHECK(interp_light_dir(id, d0, id, d1, id, 1.0f, o) == 0 && memcmp(o, d1, sizeof o) == 0);
@@ -531,6 +695,76 @@ static void test_uv_wrap(void)
     CHECK(interp_texmtx(a, b, 0, INTERP_WRAP_REPEAT, 0.5f, o) == 0);
     CHECK_NEAR(o[7], 0.0, 0); /* a delta of exactly half a period is a tie: roundf(0.5) = 1 takes -0.5 */
     CHECK(interp_texmtx(a, a, 0, 0, 0.5f, o) == INTERP_SAME);
+    /* the negative tie: a delta of -0.5 rounds away from zero to -1, so d = +0.5 (0.75 -> 1.0), unlike
+     * floorf(d + 0.5f), which would keep -0.5 (0.75 -> 0.5) */
+    memcpy(b, a, sizeof b);
+    a[3] = 0.75f; b[3] = 0.25f;
+    CHECK(interp_texmtx(a, b, INTERP_WRAP_REPEAT, 0, 0.5f, o) == 0);
+    CHECK_NEAR(o[3], 1.0, 0);
+    /* the wrap matches roundf on both signs, ties, just-below-ties and large deltas */
+    const float pairs[][2] = {{0, 0.5f}, {0.5f, 0}, {0, 1.5f}, {1.5f, 0}, {0, 2.5f}, {2.5f, 0}, {0, 0.49999997f},
+                              {0.49999997f, 0}, {0, 0.50000006f}, {0.50000006f, 0}, {0.3f, 0}, {0, 0.3f},
+                              {0, 8388608.5f}, {0, -8388609.0f}, {1e7f, -0.5f}, {-3.25f, 1.75f}};
+    for (unsigned k = 0; k < sizeof pairs / sizeof pairs[0]; k++) {
+        a[3] = pairs[k][0]; b[3] = pairs[k][1];
+        float d = b[3] - a[3];
+        float want = a[3] + (d - roundf(d)) * 0.25f;
+        CHECK(interp_texmtx(a, b, INTERP_WRAP_REPEAT, 0, 0.25f, o) == 0);
+        CHECK(memcmp(&o[3], &want, sizeof want) == 0);
+    }
+    /* non-finite: never SAME, never success */
+    memcpy(b, a, sizeof b);
+    b[5] = INFINITY;
+    CHECK(interp_texmtx(b, b, 0, 0, 0.5f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_texmtx(a, b, 0, 0, 0.0f, o) == INTERP_CUT_NONFINITE && memcmp(o, b, sizeof o) == 0);
+    /* a finite pair whose (wrapped) delta overflows cuts at every alpha */
+    memcpy(b, a, sizeof b);
+    a[0] = 3e38f; b[0] = -3e38f;
+    CHECK(interp_texmtx(a, b, 0, 0, 0.0f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_texmtx(a, b, 0, 0, 0.5f, o) == INTERP_CUT_NONFINITE);
+}
+
+/* rigid / TRS non-finite and alpha-independence */
+static void test_nonfinite_rigid(void)
+{
+    float m[12], o[12];
+    mk(m, 0, 1, 0, 0, ONE, ZERO);
+    m[5] = NAN;
+    InterpTRS t;
+    CHECK(interp_trs_decompose(m, &t) == INTERP_CUT_NONFINITE);
+    CHECK(interp_rigid(m, m, 0.5f, o) == INTERP_CUT_NONFINITE); /* identical NaN: not SAME */
+    CHECK(memcmp(o, m, sizeof o) == 0);                          /* out is curr verbatim (invalid) */
+    float g[12];
+    mk(g, 0, 1, 0, 0, ONE, ZERO);
+    CHECK(interp_rigid(g, m, 0.0f, o) == INTERP_CUT_NONFINITE);
+    CHECK(interp_rigid(g, m, 1.0f, o) == INTERP_CUT_NONFINITE);
+}
+
+/* every cut is classified the same at alpha 0, 0.5 and 1 */
+static void test_cut_alpha_independent(void)
+{
+    const float al[3] = {0.0f, 0.5f, 1.0f};
+    float m0[12], m1[12], o[12];
+    mk(m0, 0, 1, 0, 0, ONE, ZERO);
+    mk(m1, 0, 1, 0, 10, ONE, (const double[]){4.5, 0, 0});
+    for (int k = 0; k < 3; k++) CHECK(interp_rigid(m0, m1, al[k], o) == INTERP_CUT_TELEPORT);
+    float v1[12];
+    mk(v1, 0, 1, 0, 40, ONE, ZERO);
+    for (int k = 0; k < 3; k++) CHECK(interp_view(m0, v1, al[k], o) == INTERP_CUT_TURN);
+    float t0[12] = {1, 0, 0, 0.1f, 0, 1, 0, 0, 0, 0, 1, 0}, t1[12];
+    memcpy(t1, t0, sizeof t1);
+    t1[3] = 0.2f;
+    for (int k = 0; k < 3; k++) CHECK(interp_texmtx(t0, t1, 0, 0, al[k], o) == INTERP_CUT_UV_WRAP);
+}
+
+/* interp_trs_lerp at alpha 0 / 1 returns the endpoint TRS exactly (1e8 -> 1 would give 0 at alpha 1) */
+static void test_trs_lerp_endpoints(void)
+{
+    InterpTRS a = {{0, 0, 0, 1}, {1, 1, 1}, {1e8f, 0, 0}}, b = {{0, 0, 0, 1}, {2, 2, 2}, {1, 0, 0}}, o;
+    interp_trs_lerp(&a, &b, 1.0f, &o);
+    CHECK(memcmp(&o, &b, sizeof o) == 0);
+    interp_trs_lerp(&a, &b, 0.0f, &o);
+    CHECK(memcmp(&o, &a, sizeof o) == 0);
 }
 
 int main(void)
@@ -542,10 +776,18 @@ int main(void)
     test_rigid_guards();
     test_hierarchy_60();
     test_hierarchy_guards();
+    test_hierarchy_child_jump();
+    test_hierarchy_ssc_limitation();
+    test_hierarchy_nonfinite();
     test_view_and_cuts();
     test_light_orbit();
+    test_light_replay_view();
+    test_light_nonfinite();
     test_light_dir();
     test_uv_wrap();
+    test_nonfinite_rigid();
+    test_cut_alpha_independent();
+    test_trs_lerp_endpoints();
     if (fails) { fprintf(stderr, "interp_test: %d of %d checks failed\n", fails, checks); return 1; }
     printf("interp_test: ok (%d checks)\n", checks);
     return 0;
