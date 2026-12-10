@@ -8,6 +8,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 /* the same for the renderer (native/render/render.c: internal resolution) and the profiler
  * (native/runtime/prof.c), which builds without them (asset viewer, render tests) lack */
 #include "../render/render.h"
+#include "../render/interp.h"   /* render_cfg_gen bumps (interp_note_cfg_event): resize, zoom, pause, display */
 #include "../render/prog_cache.h"
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
@@ -1380,6 +1381,7 @@ static void plat_apply_vsync(void) {
  * the name entry's event loops): vsync follows the primary window's display and its refresh rate.
  * noinline: menu_event is inlined into plat_end_frame (whose stack frame must not change) */
 static __attribute__((noinline)) void plat_check_display_vsync(void) {
+    interp_note_cfg_event(INTERP_CFG_DISPLAY);
     if (plat_refresh_hz(plat_vsync_window()) != g_vsync_hz) plat_apply_vsync();
 }
 
@@ -1483,6 +1485,7 @@ static __attribute__((noinline)) void plat_window_geom_event(SDL_WindowID id) {
             g.has_pos = 1;
         }
         if (memcmp(&g, &g_layout_cfg.window[s], sizeof g)) {
+            interp_note_cfg_event(INTERP_CFG_RESIZE);   /* separate windows: resized / moved */
             g_layout_cfg.window[s] = g;
             g_geom_dirty_ns = plat_ticks_ns();
         }
@@ -1522,6 +1525,12 @@ static void plat_separate_cycle(int back) {
 static void plat_layout_update(void) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
+    {   /* called every frame: only a real size change bumps render_cfg_gen (lock-free, no GL) */
+        static int pw = -1, ph = -1;
+        if (ww != pw || wh != ph) interp_note_cfg_event(INTERP_CFG_RESIZE);
+        pw = ww;
+        ph = wh;
+    }
     layout_compute(&g_layout_cfg, ww, wh, &g_layout);
 #ifdef ALBW_ANDROID
     if (s2_active()) layout_compute_single(&g_layout_cfg, SCREEN_TOP, ww, wh, &g_layout);   /* bottom: second display */
@@ -1547,6 +1556,7 @@ static void plat_layout_title(void) {
 }
 
 static void plat_layout_changed(void) {
+    interp_note_cfg_event(INTERP_CFG_RESIZE);   /* screen placement / layout setting changed */
     plat_layout_update();
     plat_layout_title();
     if (layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
@@ -1998,7 +2008,9 @@ static void plat_zoom_key(int step) {
  * projections (pumping events can happen mid-frame) */
 void albw_neighbour_terrain_frame(void) __attribute__((weak));   /* runtime/neighbour_terrain.c */
 void plat_frame_end_hook(void) {
-    g_view_zoom = (float)g_layout_cfg.zoom / 100.0f;
+    float z = (float)g_layout_cfg.zoom / 100.0f;
+    if (z != g_view_zoom) interp_note_cfg_event(INTERP_CFG_ZOOM);   /* projections change from the next frame */
+    g_view_zoom = z;
     /* zoom-out: load / drop / hide the terrain of the areas around the current one
      * (native/NEIGHBOUR_TERRAIN.md); between two game frames, like the save states */
     if (albw_neighbour_terrain_frame) albw_neighbour_terrain_frame();

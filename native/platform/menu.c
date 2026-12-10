@@ -2524,9 +2524,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 /* menu_run is inlined into plat_end_frame (a fixed stack frame): its entry / exit work stays out of line */
 static MENU_NOINLINE void menu_run_begin(void) {
     g_menu_opened_ns = plat_ticks_ns();
+    interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }
 
 static MENU_NOINLINE void menu_run_end(void) {
+    interp_note_cfg_event(INTERP_CFG_PAUSE);
     g_slider_drag_mi = -1;   /* a drag the close cut short (L3 / B mid-drag) must not keep the cursor shown */
     g_scroll_drag = 0;
     input_require_fresh_press();   /* MENU still held from closing / bind capture: no instant re-open */
