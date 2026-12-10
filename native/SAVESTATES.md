@@ -6,8 +6,9 @@ and on stderr.
 Headless test: `ALBW_SS_AT=<frame>:save|load:<slot>[,...]`.
 
 States are files: ~/.local/share/albw-port/states/slot<N>.state (ALBW_STATE_DIR overrides), zlib
-compressed (~17 MB), loadable by any later run of the same binary AND by later builds: a state of
-another build is converted on load (section "Other builds" below). The slot list shows
+compressed (~17 MB), loadable by any later run of the same binary. A state of another build is
+converted on load on a best-effort basis (section "Other builds" below): it may be refused, and
+across updates the game's own save file is the reliable way to keep progress. The slot list shows
 "(older build)" for those.
 
 Each save also writes slot<N>.state.png beside the state (platform/qol_plat.c, `albw_ss_committed`,
@@ -62,6 +63,10 @@ trailer) and states whose saved stacks run code that changed still need a new ro
 (tools/route_vane.sh makes one at the weather-vane save prompt in ~1 min).
 
 ## Other builds (runtime/ss_convert.c, 2026-11-17)
+
+Best-effort since 2026-12-10 (AGENTS.md section 2): builds no longer keep the code a state can be
+parked in compatible with older states, so a state of another build is often refused, and in rare
+cases a converted state can misbehave. Same-build save / load is the supported path.
 
 A relink moves code and native statics. Loading a state of another build rewrites it in memory first:
 - The game's generated data (vtables, tables, strings, globals) is at fixed addresses (tools/gen_data.py

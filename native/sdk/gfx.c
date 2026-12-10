@@ -92,6 +92,7 @@
 #include "../render/render.h"
 #include "../runtime/runtime.h"
 #include "../include/gptr.h" /* ALBW_GP: game pointer words (x86-64 low-4GB build) */
+#include "gfx_early.h"       /* render-then-present helpers (sdk/render_early.c) */
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
@@ -221,7 +222,20 @@ typedef struct CmdList {
     uint32_t run_bytes;     /* bytes of 3D chunks executed (param 0x209) */
     void (*callback)(int32_t);
     uint8_t irq_on_done;    /* 005FFBDC(-1) */
+    /* render-then-present: the early 00601390 of this tick already fired the irq_on_done
+     * callback; the post-wait 00601390 (00322460) must not fire it again. In the struct's tail
+     * padding (sizeof unchanged, checked below) so it is saved and restored with the list;
+     * pmem_calloc zeroes it, so older states read 0. */
+    uint8_t early_cb_fired;
 } CmdList;
+
+/* layout without early_cb_fired: the field must live in existing tail padding */
+typedef struct {
+    uint32_t id; void *game_obj; uint8_t *buf; uint32_t buf_size; uint8_t *req_rec; size_t map_size;
+    uint32_t used, flushed; Request *req; uint32_t req_max, req_used, req_run, run_bytes;
+    void (*callback)(int32_t); uint8_t irq_on_done;
+} CmdListBase;
+_Static_assert(sizeof(CmdList) == sizeof(CmdListBase), "CmdList.early_cb_fired must not grow CmdList");
 
 typedef struct {
     uint32_t id;
@@ -629,6 +643,8 @@ static void fire(Callback cb) {
 static Callback kick(CmdList *l) {
     Callback cb = {0, 0};
     if (!l || l != G.running || !G.run_enabled) return cb;
+    bool early_done = l->early_cb_fired != 0;
+    l->early_cb_fired = 0;
     uint32_t done = 0;
     while (l->req_run < l->req_used) {
         Request *r = &l->req[l->req_run];
@@ -637,7 +653,7 @@ static Callback kick(CmdList *l) {
         done++;
         if (r->irq && l->callback) cb = (Callback){l->callback, (int32_t)l->req_run};
     }
-    if (done && l->irq_on_done && l->callback) cb = (Callback){l->callback, (int32_t)l->req_run};
+    if (done && l->irq_on_done && l->callback && !early_done) cb = (Callback){l->callback, (int32_t)l->req_run};
     return cb;
 }
 
@@ -659,6 +675,7 @@ static void list_free_storage(CmdList *l) {
 }
 
 static void list_reset(CmdList *l) {
+    l->early_cb_fired = 0;
     if (l->req) memset(l->req, 0, l->req_max * sizeof *l->req);
     l->used = l->flushed = 0;
     l->req_used = l->req_run = 0;
@@ -1742,12 +1759,15 @@ int albw_gfx_ss_check(SsBuf *b, char *why, size_t whylen) {
     return 0;
 }
 
+static void early_reset_window(uint64_t presents);
+
 void albw_gfx_ss_load(SsBuf *b) {
     size_t n;
     const void *g = ss_get_section(b, 0x31584647u, &n);
     lock();
     memcpy(&G, g, sizeof G);
     G.dirty = true;
+    early_reset_window(G.presents);
     for (size_t i = 0; i < G.ndbufs; i++) {
         DisplayBuffer *d = G.dbufs[i];
         if (d->mem) render_display_register(d->mem, d->bytes, (int)d->width, (int)d->height, fmt_to_pica(d->format));
@@ -1762,4 +1782,94 @@ int albw_gfx_screens_shown(void) {
     const void *m0 = G.shown_mem[0], *m1 = G.shown_mem[1];
     unlock();
     return render_display_shown(m0) && render_display_shown(m1);
+}
+
+/* ================================================================== render-then-present (sdk/render_early.c)
+ * The func_0032259C wrapper runs the frame's bound command list before the vblank wait instead of
+ * after it (docs/specs/SPEC-frame-interpolation.md section 4). Its switch and telemetry are kept
+ * here, out of struct G (the "GFX1" section is sizeof G) and in this host-side object (not saved),
+ * since render_early.o is saved and must stay stateless. None of these block. */
+static int g_early_on = -1;              /* ALBW_RENDER_EARLY (default 1) */
+static int g_early_stats = -1;           /* ALBW_RENDER_EARLY_STATS=1 */
+static struct {
+    uint64_t seq;                        /* early submissions so far */
+    uint64_t last_ns, last_presents;
+    uint64_t sum_ns, max_ns, n;          /* intervals between submissions, this report window */
+    uint64_t off_cadence;                /* submissions not exactly one present after the previous */
+    uint32_t top, bot;                   /* display buffers of the last submission */
+} g_early;
+
+static void early_reset_window(uint64_t presents) {
+    g_early.last_ns = 0;
+    g_early.last_presents = presents;
+    g_early.sum_ns = g_early.max_ns = g_early.n = g_early.off_cadence = 0;
+}
+
+__attribute__((noinline)) int albw_gfx_render_early_enabled(void) {
+    if (g_early_on < 0) {
+        const char *e = getenv("ALBW_RENDER_EARLY");
+        g_early_on = !(e && e[0] == '0' && e[1] == 0);
+    }
+    return g_early_on;
+}
+
+__attribute__((noinline)) int albw_gfx_bound_has_pending(void) {
+    lock();
+    int r = G.bound && G.bound->req_run < G.bound->req_used;
+    unlock();
+    return r;
+}
+
+__attribute__((noinline)) uint64_t albw_gfx_dbuf_serial(uint32_t dbuf_id) {
+    lock();
+    const DisplayBuffer *b = dbuf_find(dbuf_id);
+    uint64_t s = b && b->written ? b->serial : 0;
+    unlock();
+    return s;
+}
+
+__attribute__((noinline)) void albw_gfx_mark_early_submission(uint32_t top_dbuf_id, uint32_t bot_dbuf_id) {
+    if (g_early_stats < 0) {
+        const char *e = getenv("ALBW_RENDER_EARLY_STATS");
+        g_early_stats = e && e[0] == '1';
+    }
+    uint64_t t = now_ns();
+    uint64_t r_seq = 0, r_sum = 0, r_max = 0, r_off = 0, r_n = 0;
+    int report = 0;
+    bool gl = on_gl_thread();
+    lock();
+    /* recorded on the list (saved with it) only when the early 00601390 fired irq_on_done: as in
+     * kick(), that needs a completion callback too (irq_on_done with no callback fires nothing) */
+    if (G.bound) G.bound->early_cb_fired = G.bound->req_run > 0 && G.bound->irq_on_done && G.bound->callback;
+    uint64_t presents = gl ? G.presents : 0;
+    g_early.seq++;
+    g_early.top = top_dbuf_id;
+    g_early.bot = bot_dbuf_id;
+    if (g_early_stats > 0 && g_early.last_ns) {
+        uint64_t d = t - g_early.last_ns;
+        g_early.sum_ns += d;
+        if (d > g_early.max_ns) g_early.max_ns = d;
+        g_early.n++;
+        /* G.presents is maintained unlocked on the GL thread; only read/compare when called on it */
+        if (gl && presents - g_early.last_presents != 1) g_early.off_cadence++;
+        if (g_early.n >= 600) {
+            r_seq = g_early.seq;
+            r_sum = g_early.sum_ns;
+            r_max = g_early.max_ns;
+            r_off = g_early.off_cadence;
+            r_n = g_early.n;
+            g_early.sum_ns = g_early.max_ns = g_early.n = g_early.off_cadence = 0;
+            report = 1;
+        }
+    }
+    g_early.last_ns = t;
+    if (gl) g_early.last_presents = presents;
+    unlock();
+    if (report) {
+        fprintf(stderr, "gfx: render-early: %llu submissions, interval avg %.3f ms max %.3f ms, "
+                        "%llu of the last %llu not one present apart (top %#x bottom %#x)\n",
+                (unsigned long long)r_seq, (double)r_sum / (double)r_n / 1e6,
+                (double)r_max / 1e6, (unsigned long long)r_off,
+                (unsigned long long)r_n, (unsigned)top_dbuf_id, (unsigned)bot_dbuf_id);
+    }
 }

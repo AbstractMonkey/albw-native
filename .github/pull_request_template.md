@@ -7,7 +7,7 @@
 <!-- Tick what this PR touches; write "none" otherwise. AGENTS.md has the procedure for each. -->
 - [ ] Decomp snapshot (`decomp/jobs.json`, `decomp/src/`) or gate tooling (`tools/build_decomp.py`, `tools/matched_abi.py`, livein data)
 - [ ] Game-to-host data paths: `GameFS`, save paths, host config (AGENTS.md §1)
-- [ ] Save-state paths: `ss_convert.c`, parked-frame functions, `never_blocks[]` (AGENTS.md §2)
+- [ ] Same-build save / load still works (same process and fresh process); cross-build states are best-effort and may be refused (AGENTS.md §2)
 - [ ] Linux GL exports / AppImage, Windows loader / imports (AGENTS.md §3, §5)
 - [ ] Rumble or controller paths (AGENTS.md §4: no smoke reaches them without a controller)
 - [ ] Smoke routes (`tools/replays/`): each changed scenario says why in its header

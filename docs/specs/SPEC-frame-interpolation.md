@@ -16,8 +16,8 @@ refresh ceilings.
 **North Star Goal:** Buttery-smooth, responsive high-refresh gameplay (**120 Hz, 144 Hz, 165/240 Hz,
 and VRR**) with **minimal input-to-photon latency** (equal to or *lower* than today's 60 Hz port)
 and **microscopic, rock-steady frame times**, while keeping ALBW's fixed **60 Hz** simulation
-determinism, audio sync, input record/replay, and cross-version save-state compatibility 100%
-intact.
+determinism, audio sync, input record/replay, and same-build save / load 100% intact
+(cross-build save-state loading is best-effort since 2026-12-10, AGENTS.md section 2).
 
 ---
 
@@ -85,25 +85,14 @@ Every PR must preserve all verified repository invariants ([AGENTS.md](../../AGE
      line 435) saves blob/vertex registry pointers (index buffers are dropped on load);
      `light_ss_export()` ([native/sdk/light.c](../../native/sdk/light.c) line 97) serializes
      `sizeof(Side)` (`LSD1`); `albw_gfx_ss_write()` serializes `sizeof(G)`.
-   - **Rule:** Never alter `sizeof(ROp)`, `H3dVtx`, `struct Side`, or `struct G`.
-3. **Parked-Thread Stability, `never_blocks[]` & Save/Load Gates ([AGENTS.md](../../AGENTS.md) §2):**
-   - Preserve normalized instructions, prologues, frame sizes, and resume call sites of
-     `albw_ss_frame_point`, `do_save`, `plat_end_frame` ([platform.c:3325](../../native/platform/platform.c),
-     noting `menu_run()` at [menu.c:2535](../../native/platform/menu.c) carries an explicit stack
-     pad and `plat_end_frame`'s inline title block at [platform.c:3432](../../native/platform/platform.c)
-     stays untouched), `present_maybe` ([gfx.c:398](../../native/sdk/gfx.c), inlining `present_now`
-     at line 352), and `wait_vblank` ([gfx.c:1650](../../native/sdk/gfx.c); active pacing uses
-     `wait_vblank_paced` at line 1677). Compare normalized instructions/prologues/callsites via
-     `llvm-objdump -d` (raw bytes can shift via rel32/GOT relocations).
-   - Preserve `frame_point_tail()` precedence in [ss_convert.c](../../native/runtime/ss_convert.c)
-     and pass `ss_romfs_test` ([run_host_tests.sh:636](../../tools/run_host_tests.sh)).
-   - Add every newly modified or added non-blocking helper/producer to `never_blocks[]`
-     ([ss_convert.c:759](../../native/runtime/ss_convert.c)) in the **same PR** (avoiding
-     duplicates — `func_001708A0` is already listed!), proving no live guest park can sit in it
-     and separately verifying `nm` symbol count `== 1` in both `build/albw` and `build/win/albw`
-     (`tools/link.sh:406` rejects duplicates but allows 0 for historical entries).
-   - Gate every PR on **three save-state tests**: (1) loading a previous-release busy-3D save
-     state, (2) same-process save + load, and (3) fresh-process save + load.
+   - **Rule:** Prefer not to alter `sizeof(ROp)`, `H3dVtx`, `struct Side`, or `struct G`. If one
+     changes, a state of an older build must be refused by the section size check, not misread.
+3. **Save/Load Gates ([AGENTS.md](../../AGENTS.md) §2, revised 2026-12-10):**
+   - Same-build save / load is required: gate every PR on (1) same-process save + load and
+     (2) fresh-process save + load of a busy-3D state.
+   - Cross-build loading is best-effort: no parked-function prologue / callsite preservation, no
+     `never_blocks[]` additions and no `ss_convert.c` hardening are required, and a refused older
+     state is acceptable. `tools/link.sh`'s automatic `never_blocks[]` check must still pass.
 4. **Weak-Hook, `.dynsym`, Host-Test & Cross-Platform ABI Hygiene ([AGENTS.md](../../AGENTS.md) §1, §3, §5):**
    - Never declare bare undefined `__attribute__((weak))` symbols; provide weak default bodies
      where optional. Extend [tools/link.sh:265](../../tools/link.sh) tripwire regex to also reject
@@ -223,7 +212,7 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
 **Mandatory Pre-Phase Verification Gates:**
 1. Measure end-to-end input sampling -> swap -> display latency (`ALBW_RENDER_EARLY=0` vs `=1`).
 2. Audit `func_0049AD24` (`vtbl+0x8C`, GPU-done tick callback) firing ~16 ms earlier and verify
-   `0032259C` never parks a saved thread on desktop (`never_blocks[]` safety); verify
+   `0032259C` never parks a saved thread on desktop (same-build save / load safety); verify
    `render_frame_end()`'s `albw_view_refresh()` / `plat_frame_end_hook()` (widescreen/zoom toggle)
    applies cleanly between ticks.
 3. Verify first boot (`[0x53] < 1`), alternate framework loops (`004960AC`/`0049A944`/`00322BF0`
@@ -240,7 +229,7 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
   frame producer (ignoring keepalive presents and incomplete/non-display utility kicks), tagged
   with a monotonic `submission_id` and `render_cfg_gen` (bumped on resize, scale, widescreen,
   zoom, save-state load, pause, or display change).
-- **Capture hooks (all in `never_blocks[]`):** `render_exec_cmds` ([render.c:5002](../../native/render/render.c)),
+- **Capture hooks:** `render_exec_cmds` ([render.c:5002](../../native/render/render.c)),
   `render_exec_op` ([render.c:4781](../../native/render/render.c) — capturing leaf ops *including*
   decoded/live-translated ops emitted by `ext_call()` at [render/h3d.c:1157](../../native/render/h3d.c)!),
   `render_fill`, `render_transfer` ([render.c:2362](../../native/render/render.c)),
@@ -350,7 +339,6 @@ from `c79..c84` down to `c37..c42` overlap bone palettes and straddle 16-registe
   4. **Material / Light-Set scope:** Tracked independently on `func_00565204` (`TexMtx`/`TexTran`)
      and `ROP_FL(FL_POS)` (`(light_set_or_owner, light_id, pass_key)` — emitted at
      [sdk/light.c:204](../../native/sdk/light.c), zero hooks in `sdk/light.c`!).
-- Every modified producer is added to `never_blocks[]` in the Phase 1 PR (`nm == 1` in both ELFs).
   `RPROG_EFT` particle pass camera `c85..c92` is matched by value against the captured 3D camera
   (zero hooks in `sdk/eft.c`; particles step at 60 Hz while camera-locked until Phase 3).
 
@@ -477,11 +465,10 @@ GLX, or gamescope.
 
 Every PR must pass: (a) `tools/run_host_tests.sh` (32- & 64-bit), (b) `build/stubs.c` check (zero
 `ALBW_`/`albw_`/`interp_` stubs + active rumble audit), (c) zero exported GL symbols in `.dynsym`,
-(d) `bash windows/build_windows.sh` (`imports, all provided`), (e) `never_blocks[]` `nm == 1` check
-for every newly required symbol in `build/albw` and `build/win/albw`, (f) normalized instruction /
-prologue / resume-callsite check on `present_maybe`, `wait_vblank`, `plat_end_frame`, `do_save`,
-`albw_ss_frame_point` (`frame_point_tail()` precedence + `ss_romfs_test`), and (g) **legacy
-release + same-process + fresh-process busy-3D save/load**.
+(d) `bash windows/build_windows.sh` (`imports, all provided`), and (e) **same-process +
+fresh-process busy-3D save/load**. (Former gates on `never_blocks[]` additions, parked-function
+prologue / callsite preservation and legacy-release state loading were dropped on 2026-12-10:
+cross-build save states are best-effort, AGENTS.md section 2.)
 
 1. **Pre-Phase PR — Unsplit Render-then-Present at 60 Hz (`func_0032259C` wrapper):**
    - Gates: measured ~16.67 ms latency win (`ALBW_RENDER_EARLY=0` vs `=1`), first boot (`[0x53] < 1`),
@@ -504,7 +491,7 @@ release + same-process + fresh-process busy-3D save/load**.
    - Deliverables: independent pass/model/palette/material scopes, submission-owned host metadata
      (zero op-pool growth), `func_00676BF4` parent-local hierarchy skinning, `V_prod^-1`
      world-space light recovery, repeat-only `roundf` UV wrap, shader-blended (or Phase-1 snapped)
-     wall strip, `never_blocks[]` updates, and `native/render/test/interp_test.c`.
+     wall strip, and `native/render/test/interp_test.c`.
    - Gates: `interp_test` (32- & 64-bit, `-Werror`) covering SLERP, mirrored TRS, 60° parent-local
      bone hierarchy (zero joint opening & zero length contraction), `V_prod^-1` 30° orbital point
      light (zero chord drift / snap), antipodal direction guard, repeat-only UV wrap, and cut
