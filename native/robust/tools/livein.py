@@ -8,21 +8,41 @@ kill. This gives the REAL parameter registers of each function, independent of G
 
 Output: livein.json {USA: [live-in argument registers]} next to this script.
 
-Run with the decomp venv python (capstone):
-  ../albw-decomp-ai/.venv/bin/python native/robust/tools/livein.py
+Run with a python that has capstone (the address registers of loads/stores come from the operand
+text, armregs.py, so the result does not depend on the capstone version):
+  python3 native/robust/tools/livein.py
+Inputs: the EU code (ALBW_CODE_BIN, else ../albw-decomp-ai/rom/eu_code.bin, else
+build/rom/eu_code.bin from build.sh), the snapshot's decomp/eu_usa_map.json (else
+../albw-decomp-ai/shared/eu_usa_map.json) and native/extra_functions.json (functions outside the
+map; an EU start the map already names keeps the map's USA name).
 """
 import bisect, json, os, struct, sys
 import capstone
 from capstone import arm as A
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from armregs import mem_operand_reads  # noqa: E402
+
 PORT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 DEC = os.path.join(os.path.dirname(PORT), "albw-decomp-ai")
-code = open(os.path.join(DEC, "rom", "eu_code.bin"), "rb").read()
-emap = json.load(open(os.path.join(DEC, "shared", "eu_usa_map.json")))
+
+
+def _first(*paths):
+    for p in paths:
+        if p and os.path.exists(p):
+            return p
+    raise FileNotFoundError("none of %s" % ", ".join(p for p in paths if p))
+
+
+code = open(_first(os.environ.get("ALBW_CODE_BIN"), os.path.join(DEC, "rom", "eu_code.bin"),
+                   os.path.join(PORT, "build", "rom", "eu_code.bin")), "rb").read()
+emap = json.load(open(_first(os.path.join(PORT, "decomp", "eu_usa_map.json"),
+                             os.path.join(DEC, "shared", "eu_usa_map.json"))))
 extra = json.load(open(os.path.join(PORT, "native", "extra_functions.json")))
 usa2eu = {k: int(v["eu"], 16) for k, v in emap.items()}
 usa2eu.update({k: int(v, 16) for k, v in extra.items()})
-eu2usa = {v: k for k, v in usa2eu.items()}
+eu2usa = {int(v, 16): k for k, v in extra.items()}
+eu2usa.update({int(v["eu"], 16): k for k, v in emap.items()})  # the map's name wins
 starts = sorted(eu2usa)
 TEXT_END = 0x693000
 
@@ -79,6 +99,8 @@ def summarize(usa):
             rn |= norm(ins.reg_name(r))
         for r in ww:
             wn |= norm(ins.reg_name(r))
+        for r in mem_operand_reads(ins.op_str):  # address registers (capstone may omit them)
+            rn |= norm(r)
         is_push = mnem.startswith(("push", "vpush")) or (mnem.startswith(("stm", "vstm")) and "sp!" in ins.op_str)
         if mnem.startswith(("ldm", "vldm", "pop", "vpop")) and "{" in ins.op_str:
             # capstone reports the register list as read: it is written; only the base is read

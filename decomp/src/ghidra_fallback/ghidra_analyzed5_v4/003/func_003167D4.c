@@ -51,4 +51,3 @@ undefined4 func_003167D4(undefined4 *param_1,undefined4 param_2,undefined4 *para
   local_2c0 = param_2;
   return func_004C43E0(*DAT_00316864,&local_2e0);
 }
-

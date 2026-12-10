@@ -49,7 +49,8 @@ def load_fn_of(map_path=None, extra_path=None, decomp=None):
     if map_path:
         fn_of = {int(v["eu"], 16): "func_" + k for k, v in json.load(open(map_path)).items()}
         if extra_path and os.path.exists(extra_path):  # functions only reached through pointers (USA -> EU)
-            fn_of.update({int(eu, 16): "func_" + usa for usa, eu in json.load(open(extra_path)).items()})
+            for usa, eu in json.load(open(extra_path)).items():  # a map start keeps the map's name
+                fn_of.setdefault(int(eu, 16), "func_" + usa)
     else:
         starts = json.load(open(os.path.join(decomp, "funcs.json")))["starts"]
         fn_of = {s: "func_%08X" % s for s in starts}

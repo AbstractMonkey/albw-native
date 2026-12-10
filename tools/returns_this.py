@@ -41,7 +41,8 @@ def load():
     extra_p = os.path.join(ROOT, "native", "extra_functions.json")
     extra = json.load(open(extra_p)) if os.path.exists(extra_p) else {}
     eu2usa = {int(v["eu"], 16): k for k, v in emap.items()}
-    eu2usa.update({int(e, 16): u for u, e in extra.items()})
+    for u, e in extra.items():  # functions outside the map; a map start keeps the map's name
+        eu2usa.setdefault(int(e, 16), u)
     return code, eu2usa
 
 

@@ -14,5 +14,10 @@ void En::f() {
     Vec3 p = m3d0 + dir * 0.0f;
     Vec3 m = *func_00520FC0(this) + p;
     V3yxz c(m.x * 0.5f, m.y, m.z * 0.5f);
-    func_001E8500(o, &c, 200, 15.0f);
+    // port: the linked 001E8500 is the Ghidra text (int, float *, float param_3, float fparam_0),
+    // whose param_3 is the ARM r2 integer (EU 0020CE20: r2 = 200, s0 = 15.0f) carried as float
+    // bits: pass the bits of 200 as a float (the same i386 stack slot; %xmm0 / %xmm1 on x86-64,
+    // where an int would go to %edx and the callee would read 15.0f as param_3)
+    union { s32 i; f32 f; } r2 = { 200 };
+    ((void (*)(Obj18 *, const Vec3 *, f32, f32))func_001E8500)(o, &c, r2.f, 15.0f);
 }

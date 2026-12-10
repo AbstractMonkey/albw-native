@@ -47,11 +47,26 @@ from capstone import arm as A
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 DEC = os.path.join(os.path.dirname(PORT), "albw-decomp-ai")
-code = open(os.path.join(DEC, "rom", "eu_code.bin"), "rb").read()
-emap = json.load(open(os.path.join(DEC, "shared", "eu_usa_map.json")))
+
+
+def _first(*paths):
+    for p in paths:
+        if p and os.path.exists(p):
+            return p
+    return paths[-1]
+
+
+# the port's own inputs first (as native/robust/tools/livein.py): the audited map in decomp/
+# (an older ../albw-decomp-ai map keys moved functions to their old EU starts), and the code
+# from ALBW_CODE_BIN / the decomp checkout / the port's build/rom
+code = open(_first(os.environ.get("ALBW_CODE_BIN"), os.path.join(DEC, "rom", "eu_code.bin"),
+                   os.path.join(PORT, "build", "rom", "eu_code.bin")), "rb").read()
+emap = json.load(open(_first(os.path.join(PORT, "decomp", "eu_usa_map.json"),
+                             os.path.join(DEC, "shared", "eu_usa_map.json"))))
 extra = json.load(open(os.path.join(PORT, "native", "extra_functions.json")))
 usa2eu = {k: int(v["eu"], 16) for k, v in emap.items()}
-usa2eu.update({k: int(v, 16) for k, v in extra.items()})
+for k, v in extra.items():  # functions outside the map; a map name keeps its own start
+    usa2eu.setdefault(k, int(v, 16))
 eu2usa = {v: k for k, v in usa2eu.items()}
 starts = sorted(eu2usa)
 TEXT_END = 0x693000

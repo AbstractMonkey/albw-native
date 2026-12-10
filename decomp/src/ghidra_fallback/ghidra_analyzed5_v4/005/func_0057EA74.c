@@ -8,7 +8,7 @@ void func_0057EA74(int param_1,undefined4 param_2)
 {
   int iVar1;
   int iVar2;
-  
+
   do {
     *(undefined4 *)(param_1 + 0x3c) = param_2;
     iVar1 = *(int *)(param_1 + 0x14);
@@ -27,4 +27,3 @@ void func_0057EA74(int param_1,undefined4 param_2)
   } while (iVar2 != 0 && param_1 != 0);
   return;
 }
-

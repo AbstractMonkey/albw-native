@@ -117,7 +117,18 @@ if want prep; then
         step "prep: livein2.json missing, native/robust/tools/livein2.py"
         "$PY" "$T/livein2.py" > "$LOGS/livein2.log" 2>&1
     fi
-    if newer "$LI3" "$LI2" "$T/livein2.py" "$T/livein.py" "$P/native/gameplay/tools/livein_dregs.py" tools/livein3.py; then
+    # mtimes alone miss a stale committed livein3.json (a checkout dates every file alike), so
+    # it is also regenerated whenever its keys or integer registers disagree with livein2.json
+    li3_consistent() {
+        "$PY" - "$LI2" "$LI3" <<'EOF'
+import json, sys
+l2, l3 = (json.load(open(f)) for f in sys.argv[1:3])
+I = {"r0", "r1", "r2", "r3"}
+sys.exit(set(l2) != set(l3) or any(set(l2[k]["final"]) & I != set(l3[k]["final"]) & I for k in l2))
+EOF
+    }
+    if newer "$LI3" "$LI2" "$T/livein2.py" "$T/livein.py" "$T/armregs.py" "$P/native/gameplay/tools/livein_dregs.py" \
+            tools/livein3.py decomp/eu_usa_map.json native/extra_functions.json || ! li3_consistent; then
         step "prep: tools/livein3.py (vpush {d0} / d-register float arguments)"
         "$PY" tools/livein3.py > "$LOGS/livein3.log" 2>&1
         grep -v -e Warning "$LOGS/livein3.log" | tail -2

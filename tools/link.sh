@@ -196,6 +196,10 @@ clang "${ASFLAGS[@]}" -c $B/data/gamedata.s -o $B/data/gamedata.o
 python3 -c "import json;print('\n'.join(json.load(open('$DEC/report.json'))['objects']))" > $B/objs.txt
 echo $B/data/gamedata.o >> $B/objs.txt
 ld.lld -m $LDEMU -r -o $B/albw_game.o @$B/objs.txt
+# the native/ definitions alone, before the generated boolret.o / thunks.o adapters (which wrap a
+# matched body instead of replacing it): the native overrides tools/matched_abi.py reads from the
+# sources (tools/tests/decomp_tools_test.py compares the two)
+llvm-nm --defined-only -g --format=just-symbols "${NATIVE[@]}" | sort -u > $B/native_overrides.txt
 # bool results come back in %al only: zero-extending adapters for the decomp's bool functions
 # (tools/boolret.py), the converted callers read the whole register (ARM: the callee extends, r0 = 0/1)
 if [[ $ARCH == x86 ]]; then

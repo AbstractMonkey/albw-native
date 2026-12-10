@@ -14,8 +14,8 @@ mmaupas forks (`2fd61a92`). The port's own MIT license does not cover these file
 ## What the snapshot holds
 
 A gated mix of two upstream commits, not a plain copy of either: of the 26,219 objects in
-`jobs.json`, 17,697 are Ghidra versions (`src/ghidra_fallback/`) and 8,522 are matched sources,
-1,859 of them taken from upstream `10a229df` (2026-11-29) and 6,663 kept from the previous snapshot,
+`jobs.json`, 17,721 are Ghidra versions (`src/ghidra_fallback/`) and 8,498 are matched sources,
+1,835 of them taken from upstream `10a229df` (2026-11-29) and 6,663 kept from the previous snapshot,
 upstream `9b615ded`.
 
 An upstream `10a229df` change was taken only when it passed the port's gates: a single-file
@@ -26,12 +26,42 @@ callers), `tools/pmf_call_fix.py` and `tools/tests/stack_arg_hazard.py`, adds no
 keeps no game global in private native storage, defines no other global function that has an
 object of its own, and is not shadowed by an earlier decomp object. `native/` strong definitions
 continue to override weak matched symbols (`func_<ADDR>`) or `returns_this` (`func_<ADDR>__impl`)
-thunks: of the 1,859 accepted `10a229df` matches, 1,775 are selected in the final 32-bit link and
-84 (77 weak `func_<ADDR>` and 7 `returns_this` `__impl` definitions, including 26 in
-`native/compilefix/` and 9 in `native/game/`) are overridden by `native/`, just as 163 of the
+thunks: of the 1,835 accepted `10a229df` matches, 1,752 are selected in the final 32-bit link and
+83 (76 weak `func_<ADDR>` and 7 `returns_this` `__impl` definitions, including 27 in
+`native/compilefix/` and 9 in `native/game/`) are overridden by `native/`, just as 165 of the
 6,663 kept `9b615ded` matches are. 1,859 of 3,474 candidates passed (892 newer paths of a matched
 function, 10 `hack` matches made `honest`, 957 functions that were Ghidra versions); every other
-function keeps its previous source. These gates are compile-, link- and calling-convention checks:
+function keeps its previous source. 24 of the 957 were later returned to their Ghidra versions:
+18 one-instruction forwarders and `00496FEC` whose definitions declared fewer register parameters
+than their ARM code reads at entry (`void func_00521060() { func_00521064(); }` for a NOP that
+falls through with r0 = `this`, the PR #90 crash), which the argument check missed because
+`native/robust/tools/livein2.json` was stale against the audited address map. `matched_abi.py`
+now also checks each definition against its own live-in registers and the Ghidra prototype's
+register parameters (audited exceptions with ARM proof: `ALLOW_DEF_LIVEIN`), and
+`native/compilefix/func_00383DF8.c` replaces the `10a229df` match that passed an uninitialised
+`in_r1`. Binding each matched address to the symbol its built object actually defines (the
+`func_<ADDR>` alias's location, `bound_symbols`) instead of skipping unbindable definitions
+exposed five more, returned to their Ghidra versions: `00456284`, `0040EBA8` and `0040EE34`
+(float parameters declared where the ARM s-registers sit, so i386 read them from the wrong stack
+slots), `003167D4` (a one-word by-value struct, a different class on x86-64) and `0057EA74`
+(two definitions carry the address; at -O1 the build's tie-break bound the one-store
+`Node::set` instead of the recursive `Node::setAll` the ARM function is). Two kept `9b615ded`
+matches whose calls put a float in the wrong slot are replaced from the EU ARM
+(`native/compilefix/func_002A52D8.c`, `func_00109D78.c`), and three kept matches that were right
+on i386 only are corrected in place for x86-64 as well: `0020CE20` and `00229FE0` pass the integer
+their Ghidra callee types as `float param_3` as float bits (x86-64 passes an int and a float in
+different registers), and `0036174C` reads its child as a 32-bit game-memory word. Restored Ghidra
+versions keep the 64-bit pointer conversion their removed `ghidra_alt/` copies had (`ALBW_GP`, empty
+on i386: `00100C90`, `00104940`, `003167D4`, `003E31E4`, `003E3F00`). `matched_abi.py --snapshot decomp
+--fail` needs no ROM and no build: it compiles the snapshot's own texts (with `-DALBW_V4`, as the
+snapshot build does), takes the native overrides
+from the `native/` sources (the objects' set in `build/native_overrides.txt` agrees; the generated
+bool-result and returns-this adapters wrap a matched body, they do not replace it), gives every
+matched address one disposition (checked, native override, flagged, unbound, no IR) and fails on
+the last three; an address several `jobs.json` rows list is checked in the row whose object the
+link takes (the first that exports it), a call into a Ghidra-built callee is judged by the
+prototype of the definition that row exports, and with a build present every IR binding and every
+such owner row must agree with the objects'. These gates are compile-, link- and calling-convention checks:
 they do not prove a match behaves like the game, and no snapshot function was run against the
 original.
 
@@ -54,11 +84,20 @@ converted for x86-64 (`tools/ptr32.py`), of matched functions that are layout-cr
 (pointer-sized words in game memory). `tools/build_decomp.py --snapshot decomp --arch x86_64`
 compiles them instead of the matched source; the 32-bit build never reads them.
 
-Only functions whose Ghidra version the previous snapshot had are bundled: 560 of the 4,335
-layout-critical distinct addresses / matched objects (4,344 job address entries). The other
-3,775 distinct addresses (3,775 objects: 3,402 kept matched sources and 373 of the `10a229df`
-matches; 3,784 job address entries) have no Ghidra version here, so the x86-64 build compiles their
-32-bit-layout matched source. A clean x86-64 build of the snapshot compiles and links as a
+Only functions whose Ghidra version the previous snapshot had are bundled: 555 of the 4,329
+layout-critical distinct addresses / matched objects (4,338 job address entries; `00496FEC` left
+both counts when it returned to its Ghidra version, which is the same text as its former
+`ghidra_alt/00496FEC.c`, and likewise `0040EBA8`, `0040EE34`, `003167D4` and `0057EA74`). The other
+3,774 distinct addresses (3,774 objects: 3,401 kept matched sources and 373 of the `10a229df`
+matches; 3,783 job address entries) have no Ghidra version here, so the x86-64 build compiles their
+32-bit-layout matched source; among them `0054E370`, `00270B6C` and `0020CE20`, whose widened
+layouts have no Ghidra text in either upstream commit (`0036174C` left the set when it was
+corrected to read a 32-bit word). The `src/ghidra_fallback/` texts themselves are compiled as
+written on x86-64 too: the full `tools/ptr32.py` pass (`rewrite_ghidra`) would rewrite 11,322 of
+the 17,721 (6,366 with pointer-to-pointer types, 8,331 with pointer-typed extern globals, the
+two overlapping, and 47 through its other rewrites only: array alignment, pointer-width casts,
+negative indices, calls through function-pointer words), and only the five restored ones above
+carry its `ALBW_GP` conversion. A clean x86-64 build of the snapshot compiles and links as a
 relocatable object (`ld.lld -r`), which says nothing about it running correctly: the 64-bit game is
 not runtime-tested.
 

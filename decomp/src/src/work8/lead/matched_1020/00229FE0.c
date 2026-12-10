@@ -17,7 +17,12 @@ void func_00229FE0(unsigned a0, unsigned a1)
       *(float *)((char *)&lv[0]) = x1;
       *(float *)((char *)&lv[1]) = x2;
       *(float *)((char *)&lv[2]) = x3;
-      ((unsigned (*)(unsigned, unsigned, unsigned, float, float, float))func_001E8440)(*(unsigned *)((char *)*(unsigned *)((char *)data_00708998) + 0x18), (unsigned)&lv[0], 1, x1, x2, x3);
+      /* port: the linked 001E8440 is the Ghidra text (int, float *, float param_3) and EU 00229FE0
+       * passes r0, r1 = sp, r2 = 1 (its live-ins are r0-r2; s0-s2 are leftovers of the vector
+       * stores): the bits of 1 go as a float and the stack vector as a full pointer (the same
+       * i386 slots; on x86-64 %xmm0 and a 64-bit address, not x1 and a truncated one) */
+      union { unsigned i; float f; } r2 = { 1 };
+      ((unsigned (*)(unsigned, float *, float))func_001E8440)(*(unsigned *)((char *)*(unsigned *)((char *)data_00708998) + 0x18), (float *)&lv[0], r2.f);
     }
   }
   func_004F68AC(a0, a1);

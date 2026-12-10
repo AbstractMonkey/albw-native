@@ -1441,7 +1441,8 @@ def main():
     eu2usa = {v["eu"].lower(): k for k, v in json.load(open(os.path.join(decomp, "shared", "eu_usa_map.json"))).items()}
     extra_path = os.environ.get("ALBW_EXTRA_FUNCTIONS") or os.path.join(ROOT, "native", "extra_functions.json")
     extra = json.load(open(extra_path)) if os.path.exists(extra_path) else {}  # USA -> EU
-    eu2usa.update({eu.lower(): usa for usa, eu in extra.items()})
+    for usa, eu in extra.items():  # functions outside the map; a map start keeps the map's name
+        eu2usa.setdefault(eu.lower(), usa)
     extra_dir = os.environ.get("ALBW_GHIDRA_EXTRA_DIR") or os.path.join(ROOT, "build", "ghidra_extra")
 
     def eu_fun_to_usa(text):
