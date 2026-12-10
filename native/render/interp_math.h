@@ -20,13 +20,13 @@
  * The cut classification depends only on the endpoints (and, for lights, the replay view), never on
  * alpha: a pair that cuts at alpha 0.5 also cuts at alpha 0 and 1. Only then do alpha 0 / 1 short-cut.
  *
- * Non-finite data. A NaN / inf anywhere in an input (either endpoint, a projection, a producing or replay
+ * Non-finite data. A NaN / inf, or a magnitude above 1e12 (out of range for any game value; it keeps every
+ * intermediate finite, so classification never depends on alpha through overflow), anywhere in an input (either endpoint, a projection, a producing or replay
  * view), in an intermediate the classification computes (an eye, a world-space light, a wrapped UV
  * delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical NaN
  * endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
  * non-finite the output is non-finite too: the caller must treat any INTERP_CUT_NONFINITE result as
- * "no valid interpolated value" and validate curr itself if it is to be shown. Norms are overflow-safe
- * (rescaled), so large finite vectors such as a 1e20 light direction interpolate.
+ * "no valid interpolated value" and validate curr itself if it is to be shown.
  *
  * libm: the object may import only sqrtf, sinf, cosf and floorf (windows/loader.c's import table and the
  * glibc <= 2.34 ceiling; tools/run_host_tests.sh checks it). The slerp angle uses a local atan, the UV
@@ -57,7 +57,7 @@
 #define INTERP_CUT_SINGULAR    0x0800u /* a parent bone with |det A| < INTERP_MIN_PARENT_DET */
 #define INTERP_CUT_HIERARCHY   0x1000u /* parent index cycle (no topological order) */
 #define INTERP_CUT_UV_WRAP     0x2000u /* a UV translation changed on a non-Repeat axis */
-#define INTERP_CUT_NONFINITE   0x4000u /* a NaN / inf input, intermediate or result (see above) */
+#define INTERP_CUT_NONFINITE   0x4000u /* a NaN / inf / out-of-range input, intermediate or result (see above) */
 #define INTERP_CUT_MASK        0x7ffeu
 typedef uint32_t InterpResult;
 #define INTERP_IS_CUT(r) (((r) & INTERP_CUT_MASK) != 0)

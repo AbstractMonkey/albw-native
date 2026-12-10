@@ -610,12 +610,39 @@ static void test_light_nonfinite(void)
     const float h0[3] = {3e38f, 0, 0}, h1[3] = {-3e38f, 0, 0};
     CHECK(interp_light_pos(id, h0, id, h1, id, 0.5f, o) == INTERP_CUT_NONFINITE);
     CHECK(interp_light_pos(id, h0, id, h1, id, 0.0f, o) == INTERP_CUT_NONFINITE);
-    /* a 1e20 direction: |d|^2 overflows float, the rescaled norm does not */
+    /* out of range (> 1e12): cut at every alpha, never an overflow-dependent result */
     const float d0[3] = {1e20f, 0, 0}, d1[3] = {0, 0, 1e20f};
-    CHECK(interp_light_dir(id, d0, id, d1, id, 0.5f, o) == 0);
+    const float g0[3] = {3e38f, 3e38f, 0}, g1[3] = {1, 0, 0};
+    for (int k = 0; k < 3; k++) {
+        float a = 0.5f * (float)k;
+        CHECK(interp_light_dir(id, d0, id, d1, id, a, o) == INTERP_CUT_NONFINITE);
+        CHECK(interp_light_dir(id, g0, id, g1, id, a, o) == INTERP_CUT_NONFINITE);
+    }
+    /* a large in-range direction still interpolates with a finite result */
+    const float e0[3] = {1e9f, 0, 0}, e1[3] = {0, 0, 1e9f};
+    CHECK(interp_light_dir(id, e0, id, e1, id, 0.5f, o) == 0);
     CHECK(isfinite(o[0]) && isfinite(o[1]) && isfinite(o[2]));
-    CHECK_NEAR(o[0] / 1e20, sqrt(0.5), 1e-5);
-    CHECK_NEAR(o[2] / 1e20, sqrt(0.5), 1e-5);
+    CHECK_NEAR(o[0] / 1e9, sqrt(0.5), 1e-5);
+    CHECK_NEAR(o[2] / 1e9, sqrt(0.5), 1e-5);
+}
+
+/* final verification: overflow in an intermediate (decompose scale, focal norm, camera eye) is out of range */
+static void test_out_of_range(void)
+{
+    float id[12], m[12], o[12];
+    InterpTRS t;
+    mk(id, 0, 1, 0, 0, ONE, ZERO);
+    memcpy(m, id, sizeof m);
+    m[0] = 3e38f; m[4] = 3e38f; /* a finite matrix whose column norm overflows */
+    CHECK(interp_trs_decompose(m, &t) == INTERP_CUT_NONFINITE);
+    float p0[16] = {0}, p1[16] = {0};
+    p0[0] = p0[1] = 2.42e38f; p1[0] = p1[1] = 3.2e38f; p0[5] = p1[5] = 1; p0[10] = p1[10] = -1; p0[14] = p1[14] = -1;
+    CHECK(interp_view_cut(id, id, p0, p1, 0) & INTERP_CUT_NONFINITE);
+    float far[12];
+    memcpy(far, id, sizeof far);
+    far[3] = far[7] = 2.6e38f; /* a camera at an out-of-range eye */
+    for (int k = 0; k < 3; k++)
+        CHECK(interp_view(far, far, 0.5f * (float)k, o) == INTERP_CUT_NONFINITE);
 }
 
 static void test_light_dir(void)
@@ -783,6 +810,7 @@ int main(void)
     test_light_orbit();
     test_light_replay_view();
     test_light_nonfinite();
+    test_out_of_range();
     test_light_dir();
     test_uv_wrap();
     test_nonfinite_rigid();

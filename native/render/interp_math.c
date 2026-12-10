@@ -13,10 +13,14 @@
 
 static float clamp01(float a) { return a > 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f; } /* NaN -> 0 */
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+/* A value counts as valid only when finite and |v| <= INTERP_MAX_ABS. Game coordinates, matrix entries and light
+ * vectors are orders of magnitude smaller; the bound keeps every intermediate (products of up to three inputs,
+ * sums of squares) finite, so overflow can never turn a classification alpha-dependent or a result non-finite. */
+#define INTERP_MAX_ABS 1e12f
 static int finite_n(const float *v, int n)
 {
     for (int i = 0; i < n; i++)
-        if (!isfinite(v[i]))
+        if (!(fabsf(v[i]) <= INTERP_MAX_ABS)) /* NaN fails the comparison */
             return 0;
     return 1;
 }
