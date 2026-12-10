@@ -2492,7 +2492,7 @@ static Display *display_at(uintptr_t a) {
  * never accept output for a display that was already invalid. */
 void render_display_register(const void *mem, size_t bytes, int w, int h, int fmt) {
     lock();
-    interp_notify_cfg_change();   /* display change: retained frames show other buffers */
+    interp_note_cfg_event(INTERP_CFG_DISPLAY);   /* display change: retained frames show other buffers */
     Display *d = display_at((uintptr_t)mem);
     if (!d) {
         VEC_PUSH(R.disp, R.ndisp, R.capdisp);
@@ -2541,7 +2541,7 @@ void render_display_unregister(const void *mem) {
             break;
         }
     interp_notify_inval();
-    interp_notify_cfg_change();
+    interp_note_cfg_event(INTERP_CFG_DISPLAY);
     unlock();
 }
 
@@ -3923,7 +3923,7 @@ void render_set_scale(int scale) {
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
         R.frag_dirty = R.tev_dirty = R.vsf_dirty = true;
-        interp_notify_cfg_change();
+        interp_note_cfg_event(INTERP_CFG_SCALE);
         rlog("internal scale %d -> %d", old, scale);
     }
     unlock();
@@ -3934,7 +3934,7 @@ void render_set_scale(int scale) {
 void render_set_widescreen(int rows) {
     if (rows < 400) rows = 400;
     if (rows > 800) rows = 800;
-    if (!render_ready()) { if (rows != g_ws_rows) interp_notify_cfg_change(); g_ws_rows = rows; return; }
+    if (!render_ready()) { if (rows != g_ws_rows) interp_note_cfg_event(INTERP_CFG_WIDESCREEN); g_ws_rows = rows; return; }
     lock();
     if (rows != g_ws_rows) {
         g_ws_rows = rows;
@@ -3950,7 +3950,7 @@ void render_set_widescreen(int rows) {
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
         R.frag_dirty = R.tev_dirty = R.vsf_dirty = true;
-        interp_notify_cfg_change();
+        interp_note_cfg_event(INTERP_CFG_WIDESCREEN);
         rlog("widescreen: top screen %d x 240", rows);
     }
     unlock();
@@ -5598,7 +5598,7 @@ void render_ss_loaded(void) {
     g_spec_cache_gen++;
     /* lock-free: game memory replaced - retained frames are stale (render/ is not in save states) */
     interp_notify_inval();
-    interp_notify_cfg_change();
+    interp_note_cfg_event(INTERP_CFG_STATE_LOAD);
 }
 
 /* debug (gdb): pool slot state = live | type << 8 | pinned << 16 | gen << 24 */
@@ -6824,6 +6824,53 @@ unsigned render_debug_display_tex(uintptr_t mem, unsigned *fbo) {
     Display *d = display_at(mem);
     if (fbo) *fbo = d && d->img ? d->img->fbo : 0;
     return d && d->img ? d->img->tex : 0;
+}
+/* ALBW_INTERP_VERIFY / ALBW_INTERP_HASH (interp.c producer probes, GL thread, outside capture and replay): see
+   interp.h. Only the read framebuffer binding changes, and it is put back; the draw binding and render.c's shadows
+   stay valid (invalidated anyway: debug path). */
+#define GL_PIXEL_PACK_BUFFER_BINDING_ 0x88ED
+#define GL_READ_FRAMEBUFFER_BINDING_ 0x8CAA
+int render_debug_read_display(uintptr_t mem, int which, uint8_t **px, int *w, int *h) {
+    if (!px || !w || !h) return 0;
+    *px = NULL;
+    *w = *h = 0;
+    if (!R.ready || R.replaying || !lock_try()) return 0;
+    Surface *s = NULL;
+    if (which) {
+        s = R.replay_disp[0];
+    } else {
+        Display *d = display_at(mem);
+        s = d && d->valid ? d->img : NULL;
+    }
+    int ok = 0;
+    if (s && s->fbo && s->tex && !s->depth) {   /* never framebuffer 0 (the window's) */
+        int W = s->w * R.scale, H = sph(s) * R.scale;
+        GLint pack = 0, rl = 0, sr = 0, sp = 0, al = 4, prev = 0;
+        glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING_, &pack);
+        glGetIntegerv(0x0D05 /* GL_PACK_ALIGNMENT */, &al);
+        glGetIntegerv(0x0D02 /* GL_PACK_ROW_LENGTH */, &rl);
+        glGetIntegerv(0x0D03 /* GL_PACK_SKIP_ROWS */, &sr);
+        glGetIntegerv(0x0D04 /* GL_PACK_SKIP_PIXELS */, &sp);
+        uint8_t *buf = W > 0 && H > 0 && !pack && !rl && !sr && !sp && (al <= 4 || W % 2 == 0) ? malloc((size_t)W * (size_t)H * 4) : NULL;
+        if (buf) {
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_, &prev);
+            (void)gl_err_drain();   /* errors of earlier commands are not ours */
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, s->fbo);
+            rglReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev);
+            invalidate_fbo();
+            if (gl_err_drain() == 0) {
+                *px = buf;
+                *w = W;
+                *h = H;
+                ok = 1;
+            } else {
+                free(buf);
+            }
+        }
+    }
+    unlock();
+    return ok;
 }
 unsigned render_debug_fog_tex(int replay) { return replay ? R.replay_fog_tex : R.fog.tex; }
 unsigned render_debug_tex_gl(size_t i) { return i < R.ntex ? R.tex[i].tex : 0; }

@@ -308,9 +308,16 @@ unsigned g_gl_err_seen;
 
 static void mk_glClear(GLbitfield m) { U(m); }
 static void mk_glFlush(void) {}
+static uint64_t tex_content(GLuint t);
 static void mk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, void *p) {
-    U(x); U(y); U(w); U(h); U(f); U(t); U(p);
+    U(x); U(y);
     if (!G.read_fbo) g_default_fb_touch++;   /* the window's framebuffer read */
+    /* RGBA8 reads of an FBO: every pixel carries the colour attachment's content digest (the producer's verify
+       readback compares a replayed image with the canonical one through this) */
+    if (p && G.read_fbo && G.read_fbo < MAXN && f == 0x1908 && t == 0x1401 && w > 0 && h > 0) {
+        uint64_t c = tex_content(g_fbo[G.read_fbo].color);
+        for (size_t i = 0, n = (size_t)w * (size_t)h * 4; i < n; i++) ((uint8_t *)p)[i] = (uint8_t)(c >> (8 * (i % 8)));
+    }
 }
 static void mk_glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) { U(r); U(g); U(b); U(a); }
 static void mk_glViewport(GLint x, GLint y, GLsizei w, GLsizei h) { G.vp[0] = x; G.vp[1] = y; G.vp[2] = w; G.vp[3] = h; }
@@ -3754,6 +3761,191 @@ static void test_perf(void) {
     CHECK(p.replays == 0);
 }
 
+/* ================================================================== producer wiring (sdk/gfx.c -> interp_producer_*)
+ * Which kicks count as a producer frame, the submission ids / generations they carry, the render_cfg_gen events, and
+ * the debug probes: ALBW_INTERP_VERIFY's A -> B readback compare (and that it catches a wrong B), ALBW_INTERP_PERF's
+ * probe replay, and ALBW_INTERP_HASH's canonical hashes (C unaffected by B: identical with and without the probe). */
+static void prod_corrupt_top_twin(void) {
+    GLuint t = render_debug_twin_display_tex((uintptr_t)g_disp_top);
+    if (!t || t >= MAXN) return;
+    if (g_tex[t].px && g_tex[t].pxn) g_tex[t].px[0] ^= 1;
+    else g_tex[t].sym ^= 0xBADull;
+}
+static InterpProducerKick prod_kick(int top_fresh) {
+    InterpProducerKick k;
+    memset(&k, 0, sizeof k);
+    k.top_mem = (uintptr_t)g_disp_top;
+    k.bot_mem = (uintptr_t)g_disp_bot;
+    k.top_fresh = (uint8_t)top_fresh;
+    k.bot_fresh = 1;
+    k.out_w = 400;
+    k.out_h = 240;
+    return k;
+}
+static uint32_t prod_frame(int flags, int top_fresh) {   /* one bracketed early kick */
+    uint32_t id = interp_producer_begin();
+    if (top_fresh) game_frame(flags);
+    else render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);   /* a utility kick: no top transfer */
+    InterpProducerKick k = prod_kick(top_fresh);
+    interp_producer_end(id, &k);
+    return id;
+}
+static int prod_read_hashes(const char *path, char lines[][64], int max) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int n = 0;
+    char buf[128];
+    while (n < max && fgets(buf, sizeof buf, f)) {
+        unsigned id;
+        char top[32], bot[32];
+        if (sscanf(buf, "%u %31s %31s", &id, top, bot) != 3) continue;
+        snprintf(lines[n++], 64, "%s %s", top, bot);   /* ids differ between runs only by where they start */
+    }
+    fclose(f);
+    return n;
+}
+static void producer_wiring_child(void) {
+    InterpProducerStats s0, s1;
+    InterpFrameInfo fi;
+    /* pure policy */
+    CHECK(interp_producer_classify(0, 1, 0x1000) == INTERP_PROD_SKIP);   /* nothing bracketed */
+    CHECK(interp_producer_classify(0, 0, 0) == INTERP_PROD_SKIP);
+    CHECK(interp_producer_classify(7, 0, 0x1000) == INTERP_PROD_ABORT);  /* utility kick: no top transfer */
+    CHECK(interp_producer_classify(7, 1, 0) == INTERP_PROD_ABORT);       /* unknown top display buffer */
+    CHECK(interp_producer_classify(7, 1, 0x1000) == INTERP_PROD_SEAL);
+
+    /* off (default): nothing bracketed, nothing captured, no GL work */
+    interp_debug_set_producer_modes(0, 0, "");
+    interp_set_enabled(0);
+    CHECK(!interp_producer_wanted());
+    interp_producer_stats(&s0);
+    GState g0, g1;
+    gstate_get(&g0);
+    uint32_t off_id = interp_producer_begin();
+    CHECK(off_id == 0 && !interp_capturing());
+    InterpProducerKick ko = prod_kick(1);
+    interp_producer_end(off_id, &ko);
+    gstate_get(&g1);
+    CHECK(gstate_eq(&g0, &g1));
+    interp_producer_stats(&s1);
+    CHECK(s1.last_id == s0.last_id && s1.opened == s0.opened && s1.hashed == s0.hashed);
+
+    /* on: a display kick is sealed under a new monotonic id and the current render_cfg_gen */
+    interp_set_enabled(1);
+    CHECK(interp_producer_wanted());
+    interp_producer_stats(&s0);
+    uint32_t id1 = prod_frame(0, 1);
+    CHECK(id1 != 0 && !interp_capturing());
+    CHECK(interp_debug_frame_info(0, &fi) && fi.sealed && fi.eligible && fi.submission_id == id1);
+    CHECK(fi.cfg_gen == interp_cfg_gen());
+    /* a utility kick is aborted: the sealed frame stays current, nothing is left building */
+    uint32_t id2 = prod_frame(0, 0);
+    CHECK(id2 > id1 && !interp_capturing());
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
+    CHECK(!interp_debug_frame_info(2, &fi));
+    interp_producer_stats(&s1);
+    CHECK(s1.opened == s0.opened + 2 && s1.sealed == s0.sealed + 1 && s1.eligible == s0.eligible + 1);
+    CHECK(s1.not_display == s0.not_display + 1 && s1.probes == s0.probes);   /* no probe without VERIFY / PERF */
+    CHECK(s1.last_id == id2);
+
+    /* render_cfg_gen: every cause bumps it once, counted by cause */
+    for (int ev = 0; ev < INTERP_CFG_EVENT_COUNT; ev++) {
+        interp_producer_stats(&s0);
+        uint32_t g = interp_cfg_gen();
+        interp_note_cfg_event((InterpCfgEvent)ev);
+        interp_producer_stats(&s1);
+        CHECK(interp_cfg_gen() == g + 1);
+        CHECK(s1.cfg_events[ev] == s0.cfg_events[ev] + 1);
+    }
+    /* ... and the renderer's own producers report theirs */
+    interp_producer_stats(&s0);
+    render_set_widescreen(427);
+    render_set_widescreen(427);   /* unchanged: no bump */
+    render_set_widescreen(400);
+    render_display_register(g_disp_top, sizeof g_disp_top, TOP_W, TOP_H, RFMT_RGBA8);
+    render_ss_loaded();
+    interp_producer_stats(&s1);
+    CHECK(s1.cfg_events[INTERP_CFG_WIDESCREEN] == s0.cfg_events[INTERP_CFG_WIDESCREEN] + 2);
+    CHECK(s1.cfg_events[INTERP_CFG_DISPLAY] == s0.cfg_events[INTERP_CFG_DISPLAY] + 1);
+    CHECK(s1.cfg_events[INTERP_CFG_STATE_LOAD] == s0.cfg_events[INTERP_CFG_STATE_LOAD] + 1);
+    /* a frame captured across a bump is sealed ineligible (counted by reason) and never probed */
+    interp_debug_set_producer_modes(1, -1, NULL);
+    interp_producer_stats(&s0);
+    uint32_t id3 = interp_producer_begin();
+    game_frame(0);
+    interp_note_cfg_event(INTERP_CFG_PAUSE);
+    InterpProducerKick k = prod_kick(1);
+    interp_producer_end(id3, &k);
+    interp_producer_stats(&s1);
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id3 && !fi.eligible && fi.why == INTERP_FB_CFG_GEN);
+    CHECK(s1.fallback[INTERP_FB_CFG_GEN] == s0.fallback[INTERP_FB_CFG_GEN] + 1 && s1.probes == s0.probes);
+
+    /* ALBW_INTERP_VERIFY: B == A, read back and compared */
+    char hp[2][256];
+    const char *tmp = getenv("TMPDIR");
+    for (int r = 0; r < 2; r++) {
+        snprintf(hp[r], sizeof hp[r], "%s/interp_hash_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
+        remove(hp[r]);
+    }
+    interp_debug_set_producer_modes(1, -1, hp[1]);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);   /* A, B */
+    prod_frame(1, 1);   /* C: inherits the previous frame's attachments, then its own B */
+    interp_producer_stats(&s1);
+    CHECK(s1.probes == s0.probes + 2 && s1.probe_replayed == s0.probe_replayed + 2);
+    CHECK(s1.identical == s0.identical + 2 && s1.mismatched == s0.mismatched && s1.read_errors == s0.read_errors);
+    CHECK(s1.hashed == s0.hashed + 2);
+    /* a wrong B is caught (the replayed top image changed after the scan-out) */
+    interp_debug_set_post_hook(prod_corrupt_top_twin);
+    prod_frame(0, 1);
+    interp_debug_set_post_hook(NULL);
+    interp_producer_stats(&s0);
+    CHECK(s0.mismatched == s1.mismatched + 1 && s0.identical == s1.identical);
+    /* ALBW_INTERP_PERF alone: the probe replay, no readback */
+    interp_debug_set_producer_modes(0, 1, "");
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.probes == s0.probes + 1 && s1.probe_replayed == s0.probe_replayed + 1);
+    CHECK(s1.identical == s0.identical && s1.mismatched == s0.mismatched && s1.hashed == s0.hashed);
+    FILE *rf = tmpfile();
+    CHECK(rf != NULL);
+    if (rf) { interp_producer_report(rf); CHECK(ftell(rf) > 0); fclose(rf); }
+
+    /* ALBW_INTERP_HASH without ALBW_INTERP: the same canonical frames hash the same as with A -> B (C unaffected) */
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, 0, hp[0]);
+    CHECK(interp_producer_wanted());
+    uint32_t h1 = prod_frame(0, 1);
+    CHECK(h1 != 0 && !interp_capturing());
+    prod_frame(1, 1);
+    prod_frame(0, 0);   /* a utility kick: no line */
+    char la[4][64], lb[4][64];
+    int na = prod_read_hashes(hp[0], la, 4), nb = prod_read_hashes(hp[1], lb, 4);
+    CHECK(na == 2 && nb == 3);   /* the verify run also hashed the corrupted-B frame (a frame-0 image again) */
+    if (nb == 3) CHECK(!strcmp(lb[2], la[0]));   /* a wrong B never reaches the canonical image */
+    for (int i = 0; i < na && i < 2; i++) {
+        CHECK(!strcmp(la[i], lb[i]));
+        CHECK(la[i][0] != '?' && strstr(la[i], " -") == NULL);   /* both screens read back */
+    }
+    CHECK(na == 2 && strcmp(la[0], la[1]) != 0);   /* A and C are different images */
+    remove(hp[0]);
+    remove(hp[1]);
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+static void test_producer_wiring(void) {
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();   /* the renderer state it changes (widescreen, state load) stays in the child */
+    if (pid == 0) {
+        g_failures = 0;
+        producer_wiring_child();
+        fflush(stdout); fflush(stderr);
+        _exit(g_failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 static char g_cache_paths[2][128];
 static int run_suite(void) {
     /* the program binary cache open (a program built inside a capture saves its binary: the reviewer's shader-cache
@@ -3847,6 +4039,7 @@ static int run_suite(void) {
     test_rc2_display_no_fbo();
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
+    test_producer_wiring();
     test_perf();
 
     /* the strict profile held throughout */

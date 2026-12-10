@@ -57,8 +57,9 @@
  * replay re-checks both generations after the scan-out: a reader can never observe new data under an
  * old generation and still publish.
  *
- * Phase 0 replays alpha == 1.0 only (exact identity, the sandbox-leak gate); Phase 1 adds the
- * submission-scoped interpolation, Phase 2 the display scheduling (gfx.c / plat_end_frame integration).
+ * Phase 0 replays alpha == 1.0 only (exact identity, the sandbox-leak gate); the real game's producer is wired
+ * through sdk/gfx.c (see "producer wiring" below), where only debug probes replay. Phase 1 adds the
+ * submission-scoped interpolation, Phase 2 the display scheduling (plat_end_frame integration).
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
 #include <stddef.h>
@@ -198,6 +199,84 @@ void interp_perf_report(FILE *f);
  * the queue depth after it, display slots it missed and the delay of its guest tick */
 void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, uint32_t missed_slots,
                               uint64_t guest_tick_delay_ns);
+
+/* ------------------------------------------------------------------ producer wiring (sdk/gfx.c, GL thread)
+ *
+ * The proven frame producer is the render-then-present wrapper of func_0032259C (sdk/render_early.c, spec §4.2):
+ * one call of the original 00601390 there runs the frame's whole command list, then the wrapper swaps display slot
+ * i. sdk/gfx.c brackets exactly that call: interp_producer_begin() right before it, interp_producer_end() after the
+ * swap. Nothing else is a submission: keepalive presents, the post-wait 00601390 (it finds nothing left), the HOME /
+ * sleep / keyboard paths (00322BF0), loader lists (006013F0) and ALBW_RENDER_EARLY=0 never open one. A bracketed kick
+ * that did not write the top display buffer (a utility kick) is aborted, not sealed.
+ *
+ * Debug modes, all off by default and only with ALBW_INTERP=1 unless noted:
+ *   ALBW_INTERP_PERF=1    after each eligible seal, one forced alpha = 1.0 replay (with the scan-out into
+ *                         replay_screen[0] at the top screen's size): real-game capture / seal / replay CPU time
+ *                         and fallback counts, reported every 600 host frames on stderr ("interp-perf:" and
+ *                         "interp-producer:" lines).
+ *   ALBW_INTERP_VERIFY=1  the A -> B -> C gate: the same forced replay, then the replay's top display image (B) is
+ *                         read back and compared pixel for pixel with the canonical one (A). Each mismatch, readback
+ *                         failure and probe fallback is logged ("interp-verify: ..."; the first 32, then every 600th);
+ *                         totals and fallback reasons every 600 host frames ("interp-producer:" lines).
+ *                         ALBW_INTERP_VERIFY_DUMP=<dir>: the first 4 mismatching pairs as PPM files there.
+ *   ALBW_INTERP_HASH=<file>  (also without ALBW_INTERP) one line per producer frame: "<submission id> <top hash>
+ *                         <bottom hash or ->" of the canonical display images, read back after the (optional)
+ *                         replay. Two runs with the same ALBW_REPLAY input, one with ALBW_INTERP=0 and one with
+ *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical files: C is unaffected by B. */
+
+typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
+/* pure policy: what to do with a bracketed kick. `id` 0: nothing was opened. `top_fresh`: the kick wrote the top
+   display buffer (its transfer serial changed); `top_mem`: that buffer's storage. */
+InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t top_mem);
+/* 1 when the producer brackets anything (ALBW_INTERP or ALBW_INTERP_HASH); 0: the hooks do nothing at all */
+int interp_producer_wanted(void);
+/* before the early 00601390: a new monotonic submission id (0: nothing wanted), and the capture opened under it
+   when ALBW_INTERP is on */
+uint32_t interp_producer_begin(void);
+typedef struct {
+    uintptr_t top_mem, bot_mem;   /* display buffer storage (0: unknown) */
+    uint8_t top_fresh, bot_fresh; /* written by this kick */
+    int out_w, out_h;             /* top screen target size: the probe replay's scan-out (0: none) */
+} InterpProducerKick;
+/* after the swap: seal or abort (interp_producer_classify), then the debug probes above */
+void interp_producer_end(uint32_t id, const InterpProducerKick *k);
+
+/* render_cfg_gen bumps by cause (one interp_notify_cfg_change each, counted for ALBW_INTERP_PERF / tests) */
+typedef enum {
+    INTERP_CFG_RESIZE = 0,    /* window resize / layout recompute (platform.c) */
+    INTERP_CFG_SCALE,         /* render_set_scale */
+    INTERP_CFG_WIDESCREEN,    /* render_set_widescreen */
+    INTERP_CFG_ZOOM,          /* zoom-out setting taking effect (platform.c plat_frame_end_hook) */
+    INTERP_CFG_STATE_LOAD,    /* render_ss_loaded (same-build save-state load) */
+    INTERP_CFG_PAUSE,         /* Esc menu / background pause, entered and left */
+    INTERP_CFG_DISPLAY,       /* display buffer (un)registered, or the window's display / mode changed */
+    INTERP_CFG_EVENT_COUNT
+} InterpCfgEvent;
+void interp_note_cfg_event(InterpCfgEvent ev);   /* any thread, lock-free */
+
+/* pure: compare two RGBA8 images of w x h; returns the number of differing pixels (first: its index, maxd: the
+   largest channel difference) */
+uint64_t interp_verify_compare(const uint8_t *a, const uint8_t *b, int w, int h, int64_t *first, int *maxd);
+
+typedef struct {
+    uint64_t opened, sealed, eligible, not_display;   /* producer kicks */
+    uint64_t probes, probe_replayed;                  /* forced alpha = 1.0 replays */
+    uint64_t identical, mismatched, read_errors;      /* ALBW_INTERP_VERIFY */
+    uint64_t hashed;                                  /* ALBW_INTERP_HASH lines */
+    uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason */
+    uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
+    uint32_t last_id;
+} InterpProducerStats;
+void interp_producer_stats(InterpProducerStats *out);
+void interp_producer_report(FILE *f);
+/* debug / tests: force the modes (-1 keeps the environment's); hash_path NULL keeps ALBW_INTERP_HASH, "" turns it off */
+void interp_debug_set_producer_modes(int verify, int perf_probe, const char *hash_path);
+
+/* render.c (debug readback, GL thread): a display image as RGBA8 rows, bottom row first. which 0: the canonical
+   display image of `mem`; 1: the replay's top output (R.replay_disp[0]). Never waits for the render lock; restores the
+   read framebuffer binding; refuses with a pixel-pack buffer bound; GL errors bracketed. Returns 1 and a malloc'd
+   *px (caller frees), 0 when not readable. */
+int render_debug_read_display(uintptr_t mem, int which, uint8_t **px, int *w, int *h);
 
 /* ------------------------------------------------------------------ test hooks (interp_sandbox_test) */
 
