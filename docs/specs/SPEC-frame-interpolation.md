@@ -499,6 +499,17 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      DMA, audio) in between. Verify: (1) **B == A** pixel-identically at `alpha = 1.0`, (2) **C**
      is pixel-identical to a run without **B**, and (3) `ALBW_SHOT` / save thumbnails from
      canonical `screens[0..1]` are pixel-identical to interpolation OFF at arbitrary `alpha`.
+   - **Runtime producer wiring (Wave 2A):** `sdk/gfx.c` `albw_gfx_interp_begin` / `_end` bracket
+     exactly the render-then-present wrapper's early `00601390` (`sdk/render_early.c`); a bracketed
+     kick that wrote no top display buffer is aborted, never sealed. Submissions carry a monotonic
+     id and `render_cfg_gen`, bumped by cause through `interp_note_cfg_event` (resize / layout,
+     scale, widescreen, zoom, same-build state load, Esc-menu and background pause, display buffer
+     or window display change). All of it is inert unless `ALBW_INTERP=1` (or `ALBW_INTERP_HASH`).
+     The real-game gate runs as debug probes: `ALBW_INTERP_VERIFY=1` (B == A by GL readback,
+     `ALBW_INTERP_VERIFY_DUMP=<dir>` for mismatch PPMs), `ALBW_INTERP_HASH=<file>` (canonical
+     display hashes per submission; identical files from an interpolation-off run and a verify run
+     of the same `ALBW_REPLAY` input = C unaffected by B) and `ALBW_INTERP_PERF=1` (probe replay
+     cost and fallback reasons on the real loop). `ALBW_RENDER_EARLY=0` has no producer.
 3. **Phase 1 PR — Submission-Scoped Provenance & Hierarchy/World-Light Math:**
    - Deliverables: independent pass/model/palette/material scopes, submission-owned host metadata
      (zero op-pool growth), `func_00676BF4` parent-local hierarchy skinning, `V_prod^-1`
