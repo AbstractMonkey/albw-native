@@ -4,13 +4,82 @@
 #include <math.h>
 #include <string.h>
 
+/* libm: only sqrtf, sinf, cosf and floorf (fabsf / isfinite / signbit are inline). Every libm function
+ * the game imports must exist in windows/loader.c's import table and in glibc <= 2.34 (acosf, atan2f,
+ * hypotf and roundf do not all qualify); tools/run_host_tests.sh checks this object's imports. */
+
 #define M34_BYTES (12 * sizeof(float))
+#define PI_F 3.14159265358979323846f
 
 static float clamp01(float a) { return a > 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f; } /* NaN -> 0 */
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
-static int finite3(const float v[3]) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
+static int finite_n(const float *v, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (!isfinite(v[i]))
+            return 0;
+    return 1;
+}
+static int finite3(const float v[3]) { return finite_n(v, 3); }
 static float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-static float len3(const float v[3]) { return sqrtf(dot3(v, v)); }
+
+/* Euclidean length of n <= 4 floats without overflow: the plain sum of squares when it is finite, else
+ * rescaled by the largest magnitude (a non-finite input stays non-finite). */
+static float len_n(const float *v, int n)
+{
+    float s = 0.0f;
+    for (int i = 0; i < n; i++)
+        s += v[i] * v[i];
+    if (isfinite(s))
+        return sqrtf(s);
+    float m = 0.0f;
+    for (int i = 0; i < n; i++)
+        if (!(fabsf(v[i]) <= m))
+            m = fabsf(v[i]); /* NaN / inf propagate into m */
+    if (!isfinite(m))
+        return m;
+    float k = 1.0f / m;
+    s = 0.0f;
+    for (int i = 0; i < n; i++)
+        s += (v[i] * k) * (v[i] * k);
+    return m * sqrtf(s);
+}
+static float len3(const float v[3]) { return len_n(v, 3); }
+
+/* atan(x) for x >= 0 (Cephes atanf: two-step range reduction + degree-9 odd polynomial, ~1 ulp) */
+static float atan_pos(float x)
+{
+    float y = 0.0f;
+    if (x > 2.414213562373095f) { /* tan(3 pi / 8) */
+        y = PI_F * 0.5f;
+        x = -1.0f / x;
+    } else if (x > 0.4142135623730950f) { /* tan(pi / 8) */
+        y = PI_F * 0.25f;
+        x = (x - 1.0f) / (x + 1.0f);
+    }
+    float z = x * x;
+    return y + ((((8.05374449538e-2f * z - 1.38776856032e-1f) * z + 1.99777106478e-1f) * z - 3.33329491539e-1f) *
+                    z * x + x);
+}
+
+/* the angle in [0, pi] whose sine is proportional to s >= 0 and cosine to c (atan2(s, c) for s >= 0) */
+static float angle_sc(float s, float c)
+{
+    float ac = fabsf(c), a;
+    if (!(s > 0.0f))
+        return c < 0.0f ? PI_F : 0.0f;
+    a = ac >= s ? atan_pos(s / ac) : PI_F * 0.5f - atan_pos(ac / s);
+    return c < 0.0f ? PI_F - a : a;
+}
+
+/* roundf: round half away from zero, keeping the sign of zero (roundf(-0.3) = -0) */
+static float round_half_away(float x)
+{
+    float a = fabsf(x), f = floorf(a);
+    if (a - f >= 0.5f) /* exact for a < 2^23; above, a is integral and a - f = 0 */
+        f += 1.0f;
+    return signbit(x) ? -f : f;
+}
 
 /* ---------------------------------------------------------------- primitives */
 
@@ -55,8 +124,8 @@ float interp_mtx34_inverse(const float a[12], float out[12])
 
 static InterpQuat qnorm(InterpQuat q)
 {
-    float n = sqrtf(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-    if (n > 0.0f) {
+    float v[4] = {q.x, q.y, q.z, q.w}, n = len_n(v, 4);
+    if (n > 0.0f && isfinite(n)) {
         float in = 1.0f / n;
         q.x *= in; q.y *= in; q.z *= in; q.w *= in;
     } else {
@@ -124,8 +193,9 @@ InterpQuat interp_quat_slerp(InterpQuat q0, InterpQuat q1, float alpha)
     if (d > INTERP_NLERP_DOT) {
         w0 = 1.0f - alpha;
         w1 = alpha;
-    } else {
-        float th = acosf(d), s = sinf(th);
+    } else { /* theta from its sine |q1 - d q0| and cosine d */
+        float perp[4] = {q1.x - d * q0.x, q1.y - d * q0.y, q1.z - d * q0.z, q1.w - d * q0.w};
+        float th = angle_sc(len_n(perp, 4), d), s = sinf(th);
         w0 = sinf((1.0f - alpha) * th) / s;
         w1 = sinf(alpha * th) / s;
     }
@@ -137,11 +207,15 @@ InterpQuat interp_quat_slerp(InterpQuat q0, InterpQuat q1, float alpha)
 
 InterpResult interp_trs_decompose(const float m[12], InterpTRS *out)
 {
+    if (!finite_n(m, 12))
+        return INTERP_CUT_NONFINITE;
     float rot[12] = {0}, det = det3(m);
+    if (!isfinite(det))
+        return INTERP_CUT_NONFINITE;
     for (int j = 0; j < 3; j++) {
         float c[3] = {m[j], m[4 + j], m[8 + j]};
         float s = len3(c);
-        if (!finite3(c) || !(s >= INTERP_MIN_SCALE))
+        if (!(s >= INTERP_MIN_SCALE))
             return INTERP_CUT_DEGENERATE;
         if (j == 0 && det < 0.0f)
             s = -s; /* mirrored: carried by the x axis, R stays a proper rotation */
@@ -150,8 +224,6 @@ InterpResult interp_trs_decompose(const float m[12], InterpTRS *out)
             rot[r * 4 + j] = c[r] / s;
     }
     out->t[0] = m[3]; out->t[1] = m[7]; out->t[2] = m[11];
-    if (!finite3(out->t))
-        return INTERP_CUT_DEGENERATE;
     for (int i = 0; i < 3; i++)
         for (int j = i + 1; j < 3; j++) {
             float d = rot[i] * rot[j] + rot[4 + i] * rot[4 + j] + rot[8 + i] * rot[8 + j];
@@ -174,6 +246,14 @@ void interp_trs_compose(const InterpTRS *trs, float m[12])
 
 void interp_trs_lerp(const InterpTRS *a, const InterpTRS *b, float alpha, InterpTRS *out)
 {
+    if (!(alpha > 0.0f)) { /* endpoints exactly (a + (b - a) * 1 need not be b) */
+        *out = *a;
+        return;
+    }
+    if (alpha >= 1.0f) {
+        *out = *b;
+        return;
+    }
     out->q = interp_quat_slerp(a->q, b->q, alpha);
     for (int i = 0; i < 3; i++) {
         out->s[i] = lerpf(a->s[i], b->s[i], alpha);
@@ -204,6 +284,10 @@ static InterpResult trs_pair(const float m0[12], const float m1[12], float max_d
 
 InterpResult interp_rigid(const float prev[12], const float curr[12], float alpha, float out[12])
 {
+    if (!finite_n(prev, 12) || !finite_n(curr, 12)) {
+        memcpy(out, curr, M34_BYTES);
+        return INTERP_CUT_NONFINITE;
+    }
     if (memcmp(prev, curr, M34_BYTES) == 0) {
         memcpy(out, curr, M34_BYTES);
         return INTERP_SAME;
@@ -221,6 +305,10 @@ InterpResult interp_rigid(const float prev[12], const float curr[12], float alph
     }
     interp_trs_lerp(&a, &b, alpha, &m);
     interp_trs_compose(&m, out);
+    if (!finite_n(out, 12)) {
+        memcpy(out, curr, M34_BYTES);
+        return INTERP_CUT_NONFINITE;
+    }
     return 0;
 }
 
@@ -258,12 +346,17 @@ InterpResult interp_view_cut(const float prev[12], const float curr[12], const f
                              InterpResult latch)
 {
     InterpResult r = latch & (INTERP_CUT_PENDING | INTERP_CUT_NONCONSEC);
+    if (!finite_n(prev, 12) || !finite_n(curr, 12) || (proj0 && !finite_n(proj0, 16)) ||
+        (proj1 && !finite_n(proj1, 16)))
+        return r | INTERP_CUT_NONFINITE;
     if (!view_ok(prev) || !view_ok(curr))
         return r | INTERP_CUT_SHEAR;
     float e0[3], e1[3];
     view_eye(prev, e0);
     view_eye(curr, e1);
     float d[3] = {e1[0] - e0[0], e1[1] - e0[1], e1[2] - e0[2]};
+    if (!finite3(d))
+        return r | INTERP_CUT_NONFINITE;
     if (!(len3(d) <= INTERP_CAM_MAX_EYE_DIST))
         r |= INTERP_CUT_TELEPORT;
     if (!(dot3(prev + 8, curr + 8) >= INTERP_CAM_MIN_FWD_DOT)) /* row 2 = the view z axis in world */
@@ -271,8 +364,7 @@ InterpResult interp_view_cut(const float prev[12], const float curr[12], const f
     if (proj0 && proj1) {
         /* 3DS projections are rotated 90 degrees: the focal of each clip axis is the length of its xy */
         if (proj_persp(proj0) != proj_persp(proj1) ||
-            focal_jump(hypotf(proj0[0], proj0[1]), hypotf(proj1[0], proj1[1])) ||
-            focal_jump(hypotf(proj0[4], proj0[5]), hypotf(proj1[4], proj1[5])))
+            focal_jump(len_n(proj0, 2), len_n(proj1, 2)) || focal_jump(len_n(proj0 + 4, 2), len_n(proj1 + 4, 2)))
             r |= INTERP_CUT_PROJ;
     }
     return r;
@@ -280,11 +372,13 @@ InterpResult interp_view_cut(const float prev[12], const float curr[12], const f
 
 InterpResult interp_view(const float prev[12], const float curr[12], float alpha, float out[12])
 {
-    if (memcmp(prev, curr, M34_BYTES) == 0) {
+    InterpResult r = finite_n(prev, 12) && finite_n(curr, 12) ? 0 : INTERP_CUT_NONFINITE;
+    if (!r && memcmp(prev, curr, M34_BYTES) == 0) {
         memcpy(out, curr, M34_BYTES);
         return INTERP_SAME;
     }
-    InterpResult r = interp_view_cut(prev, curr, NULL, NULL, 0);
+    if (!r)
+        r = interp_view_cut(prev, curr, NULL, NULL, 0);
     alpha = clamp01(alpha);
     if (r || alpha == 1.0f) {
         memcpy(out, curr, M34_BYTES);
@@ -302,6 +396,10 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
     interp_rot_from_quat(interp_quat_slerp(interp_quat_from_rot(prev), interp_quat_from_rot(curr), alpha), out);
     for (int r_ = 0; r_ < 3; r_++)
         out[r_ * 4 + 3] = -dot3(out + r_ * 4, e);
+    if (!finite_n(out, 12)) {
+        memcpy(out, curr, M34_BYTES);
+        return INTERP_CUT_NONFINITE;
+    }
     return 0;
 }
 
@@ -312,6 +410,8 @@ InterpResult interp_skel_prepare(int nbones, const uint16_t *parent, const float
 {
     if (nbones <= 0 || nbones > 0xFFFF)
         return nbones == 0 ? INTERP_SAME : INTERP_CUT_HIERARCHY;
+    if (!finite_n(w0, nbones * 12) || !finite_n(w1, nbones * 12))
+        return INTERP_CUT_NONFINITE;
     const uint16_t none = 0xFFFF;
     for (int b = 0; b < nbones; b++)
         bones[b].slot = none;
@@ -355,18 +455,30 @@ InterpResult interp_skel_prepare(int nbones, const uint16_t *parent, const float
         }
         interp_mtx34_mul(inv0, m0, l0);
         interp_mtx34_mul(inv1, m1, l1);
-        r |= trs_pair(l0, l1, 0.0f, &e->a, &e->b); /* a bone's own length never "teleports" */
+        r |= trs_pair(l0, l1, 0.0f, &e->a, &e->b);
+        if (r)
+            break;
+        /* the local translation's change in world units (through the curr parent): a large one is an
+         * animation discontinuity, not motion, and cuts like a root teleport */
+        const float *pa = w1 + p * 12;
+        float dl[3] = {e->b.t[0] - e->a.t[0], e->b.t[1] - e->a.t[1], e->b.t[2] - e->a.t[2]}, dw[3];
+        for (int k = 0; k < 3; k++)
+            dw[k] = dot3(pa + k * 4, dl);
+        if (!(len3(dw) <= INTERP_RIGID_MAX_DIST))
+            r |= INTERP_CUT_TELEPORT;
     }
     return r ? r : all_same ? INTERP_SAME : 0;
 }
 
-void interp_skel_eval(int nbones, const InterpBone *bones, const float *w0, const float *w1, float alpha,
-                      float *out)
+InterpResult interp_skel_eval(int nbones, const InterpBone *bones, const float *w0, const float *w1, float alpha,
+                              float *out)
 {
+    if (nbones <= 0)
+        return 0;
     alpha = clamp01(alpha);
     if (alpha == 0.0f || alpha == 1.0f) {
         memcpy(out, alpha == 0.0f ? w0 : w1, (size_t)nbones * M34_BYTES);
-        return;
+        return 0;
     }
     for (int i = 0; i < nbones; i++) {
         const InterpBone *e = &bones[i];
@@ -381,6 +493,11 @@ void interp_skel_eval(int nbones, const InterpBone *bones, const float *w0, cons
         if (e->parent < nbones) /* the parent precedes in the order: out[parent] is W[parent](alpha) */
             interp_mtx34_mul(out + e->parent * 12, o, o);
     }
+    if (!finite_n(out, nbones * 12)) {
+        memcpy(out, w1, (size_t)nbones * M34_BYTES);
+        return INTERP_CUT_NONFINITE;
+    }
+    return 0;
 }
 
 /* ---------------------------------------------------------------- lights */
@@ -398,68 +515,99 @@ static void to_world_dir(const float v[12], const float d[3], float w[3]) /* -R^
         w[c] = -(v[c] * d[0] + v[4 + c] * d[1] + v[8 + c] * d[2]);
 }
 
-/* common head: SAME fast path, producing-view check, alpha endpoints. Returns 1 when out is final. */
-static int light_head(const float v0[12], const float a0[3], const float v1[12], const float a1[3], float *alpha,
-                      float out[3], InterpResult *res)
+/* the classification both lights share, independent of alpha: 0 = go on */
+static InterpResult light_classify(const float v0[12], const float a0[3], const float v1[12], const float a1[3],
+                                   const float view_a[12])
 {
-    if (memcmp(v0, v1, M34_BYTES) == 0 && memcmp(a0, a1, 3 * sizeof(float)) == 0) {
-        memcpy(out, a1, 3 * sizeof(float));
-        *res = INTERP_SAME;
+    if (!finite_n(v0, 12) || !finite_n(v1, 12) || !finite_n(view_a, 12) || !finite3(a0) || !finite3(a1))
+        return INTERP_CUT_NONFINITE;
+    /* SAME only when the replay view is the producing one too: otherwise the value still has to be
+     * taken through world space into view_a */
+    if (memcmp(v0, v1, M34_BYTES) == 0 && memcmp(view_a, v1, M34_BYTES) == 0 &&
+        memcmp(a0, a1, 3 * sizeof(float)) == 0)
+        return INTERP_SAME;
+    return view_ok(v0) && view_ok(v1) ? 0 : INTERP_CUT_SHEAR;
+}
+
+/* alpha 0 / 1 under the producing view of that end: the captured value exactly. Returns 1 when out is final. */
+static int light_endpoint(const float v0[12], const float a0[3], const float v1[12], const float a1[3],
+                          const float view_a[12], float alpha, float out[3])
+{
+    if (alpha == 0.0f && memcmp(view_a, v0, M34_BYTES) == 0) {
+        memcpy(out, a0, 3 * sizeof(float));
         return 1;
     }
-    *res = view_ok(v0) && view_ok(v1) && finite3(a0) && finite3(a1) ? 0 : INTERP_CUT_SHEAR;
-    *alpha = clamp01(*alpha);
-    if (*res || *alpha == 1.0f || *alpha == 0.0f) {
-        memcpy(out, *res || *alpha == 1.0f ? a1 : a0, 3 * sizeof(float));
+    if (alpha == 1.0f && memcmp(view_a, v1, M34_BYTES) == 0) {
+        memcpy(out, a1, 3 * sizeof(float));
         return 1;
     }
     return 0;
+}
+
+static InterpResult light_out(InterpResult r, const float a1[3], float out[3])
+{
+    if (r)
+        memcpy(out, a1, 3 * sizeof(float));
+    else if (!finite3(out)) {
+        memcpy(out, a1, 3 * sizeof(float));
+        r = INTERP_CUT_NONFINITE;
+    }
+    return r;
 }
 
 InterpResult interp_light_pos(const float v0[12], const float pv0[3], const float v1[12], const float pv1[3],
                               const float view_a[12], float alpha, float out[3])
 {
-    InterpResult r;
-    if (light_head(v0, pv0, v1, pv1, &alpha, out, &r))
-        return r;
-    float w0[3], w1[3], w[3];
+    InterpResult r = light_classify(v0, pv0, v1, pv1, view_a);
+    if (r)
+        return light_out(r, pv1, out);
+    float w0[3], w1[3], dw[3], w[3];
     to_world_pos(v0, pv0, w0);
     to_world_pos(v1, pv1, w1);
     for (int i = 0; i < 3; i++)
-        w[i] = lerpf(w0[i], w1[i], alpha);
+        dw[i] = w1[i] - w0[i];
+    if (!finite3(w0) || !finite3(w1) || !finite3(dw))
+        return light_out(INTERP_CUT_NONFINITE, pv1, out);
+    alpha = clamp01(alpha);
+    if (light_endpoint(v0, pv0, v1, pv1, view_a, alpha, out))
+        return 0;
+    for (int i = 0; i < 3; i++)
+        w[i] = alpha == 1.0f ? w1[i] : w0[i] + dw[i] * alpha;
     for (int i = 0; i < 3; i++)
         out[i] = dot3(view_a + i * 4, w) + view_a[i * 4 + 3];
-    return 0;
+    return light_out(0, pv1, out);
 }
 
 InterpResult interp_light_dir(const float v0[12], const float dv0[3], const float v1[12], const float dv1[3],
                               const float view_a[12], float alpha, float out[3])
 {
-    InterpResult r;
-    if (light_head(v0, dv0, v1, dv1, &alpha, out, &r))
-        return r;
+    InterpResult r = light_classify(v0, dv0, v1, dv1, view_a);
+    if (r)
+        return light_out(r, dv1, out);
     float w0[3], w1[3], w[3];
     to_world_dir(v0, dv0, w0);
     to_world_dir(v1, dv1, w1);
+    if (!finite3(w0) || !finite3(w1))
+        return light_out(INTERP_CUT_NONFINITE, dv1, out);
     float l0 = len3(w0), l1 = len3(w1);
-    if (!(l0 >= INTERP_MIN_SCALE && l1 >= INTERP_MIN_SCALE)) {
-        memcpy(out, dv1, 3 * sizeof(float));
-        return INTERP_CUT_DEGENERATE;
-    }
+    if (!(l0 >= INTERP_MIN_SCALE && l1 >= INTERP_MIN_SCALE))
+        return light_out(INTERP_CUT_DEGENERATE, dv1, out);
     for (int i = 0; i < 3; i++) {
         w0[i] /= l0;
         w1[i] /= l1;
     }
     float d = dot3(w0, w1), k0, k1;
-    if (d < INTERP_ANTIPODAL_DOT) { /* no meaningful shortest arc */
-        memcpy(out, dv1, 3 * sizeof(float));
-        return INTERP_CUT_ANTIPODAL;
-    }
+    if (d < INTERP_ANTIPODAL_DOT) /* no meaningful shortest arc */
+        return light_out(INTERP_CUT_ANTIPODAL, dv1, out);
+    alpha = clamp01(alpha);
+    if (light_endpoint(v0, dv0, v1, dv1, view_a, alpha, out))
+        return 0;
     if (d > INTERP_NLERP_DOT) {
         k0 = 1.0f - alpha;
         k1 = alpha;
-    } else {
-        float th = acosf(d), s = sinf(th);
+    } else { /* theta from its sine |w0 x w1| and cosine d */
+        float c[3] = {w0[1] * w1[2] - w0[2] * w1[1], w0[2] * w1[0] - w0[0] * w1[2], w0[0] * w1[1] - w0[1] * w1[0]};
+        float th = angle_sc(len3(c), d), s = sinf(th);
         k0 = sinf((1.0f - alpha) * th) / s;
         k1 = sinf(alpha * th) / s;
     }
@@ -470,7 +618,7 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
         w[i] *= mag;
     for (int i = 0; i < 3; i++) /* back to view space: d = -R w */
         out[i] = -dot3(view_a + i * 4, w);
-    return 0;
+    return light_out(0, dv1, out);
 }
 
 /* ---------------------------------------------------------------- UV */
@@ -478,15 +626,24 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
 InterpResult interp_texmtx(const float prev[12], const float curr[12], int wrap_s, int wrap_t, float alpha,
                            float out[12])
 {
+    if (!finite_n(prev, 12) || !finite_n(curr, 12)) {
+        memcpy(out, curr, M34_BYTES);
+        return INTERP_CUT_NONFINITE;
+    }
     if (memcmp(prev, curr, M34_BYTES) == 0) {
         memcpy(out, curr, M34_BYTES);
         return INTERP_SAME;
     }
     int rep[2] = {wrap_s == INTERP_WRAP_REPEAT, wrap_t == INTERP_WRAP_REPEAT};
     InterpResult r = 0;
-    for (int i = 0; i < 12; i++)
-        if (!isfinite(prev[i]) || !isfinite(curr[i]))
-            r = INTERP_CUT_DEGENERATE;
+    float d[12];
+    for (int i = 0; i < 12; i++) {
+        d[i] = curr[i] - prev[i];
+        if ((i == 3 && rep[0]) || (i == 7 && rep[1]))
+            d[i] -= round_half_away(d[i]); /* the shortest way round the repeat period */
+    }
+    if (!finite_n(d, 12))
+        r |= INTERP_CUT_NONFINITE;
     for (int row = 0; row < 2; row++)
         if (!rep[row] && prev[row * 4 + 3] != curr[row * 4 + 3])
             r |= INTERP_CUT_UV_WRAP;
@@ -499,11 +656,11 @@ InterpResult interp_texmtx(const float prev[12], const float curr[12], int wrap_
         memcpy(out, prev, M34_BYTES);
         return 0;
     }
-    for (int i = 0; i < 12; i++) {
-        float d = curr[i] - prev[i];
-        if ((i == 3 && rep[0]) || (i == 7 && rep[1]))
-            d -= roundf(d); /* the shortest way round the repeat period */
-        out[i] = prev[i] + d * alpha;
+    for (int i = 0; i < 12; i++)
+        out[i] = prev[i] + d[i] * alpha;
+    if (!finite_n(out, 12)) {
+        memcpy(out, curr, M34_BYTES);
+        return INTERP_CUT_NONFINITE;
     }
     return 0;
 }

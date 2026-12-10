@@ -16,6 +16,26 @@
  *   any INTERP_CUT_*    do not interpolate: output == curr (a camera cut, a teleport, a degenerate or
  *                       non-TRS matrix, ...). The caller shows canonical curr at every sub-frame.
  * alpha is clamped to [0, 1] (no extrapolation, §9).
+ *
+ * The cut classification depends only on the endpoints (and, for lights, the replay view), never on
+ * alpha: a pair that cuts at alpha 0.5 also cuts at alpha 0 and 1. Only then do alpha 0 / 1 short-cut.
+ *
+ * Non-finite data. A NaN / inf anywhere in an input (either endpoint, a projection, a producing or replay
+ * view), in an intermediate the classification computes (an eye, a world-space light, a wrapped UV
+ * delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical NaN
+ * endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
+ * non-finite the output is non-finite too: the caller must treat any INTERP_CUT_NONFINITE result as
+ * "no valid interpolated value" and validate curr itself if it is to be shown. Norms are overflow-safe
+ * (rescaled), so large finite vectors such as a 1e20 light direction interpolate.
+ *
+ * libm: the object may import only sqrtf, sinf, cosf and floorf (windows/loader.c's import table and the
+ * glibc <= 2.34 ceiling; tools/run_host_tests.sh checks it). The slerp angle uses a local atan, the UV
+ * wrap a local round-half-away-from-zero identical to roundf.
+ *
+ * Known limitation (hierarchy). Children decompose as parent-local TRS L = W[parent]^-1 W. That is exact
+ * for H3D scale modes 0 (Standard) and 2 (Softimage) and for mode 1 (Maya segment-scale-compensation)
+ * under a uniformly scaled parent; under a NON-uniformly scaled parent, Maya SSC yields a sheared L,
+ * which is INTERP_CUT_SHEAR and snaps the whole skeleton for that tick. Shear is not interpolated.
  */
 #ifndef ALBW_RENDER_INTERP_MATH_H
 #define ALBW_RENDER_INTERP_MATH_H
@@ -24,11 +44,11 @@
 
 /* ---- result bits ---- */
 #define INTERP_SAME            0x0001u /* endpoints bit-identical: output = curr (not a cut) */
-#define INTERP_CUT_DEGENERATE  0x0002u /* a scale axis < INTERP_MIN_SCALE, or a non-finite value */
+#define INTERP_CUT_DEGENERATE  0x0002u /* a scale axis / light direction shorter than INTERP_MIN_SCALE */
 #define INTERP_CUT_SHEAR       0x0004u /* A is not R * diag(s) within INTERP_ORTHO_TOL (no clean TRS) */
 #define INTERP_CUT_HANDEDNESS  0x0008u /* sign(det A) differs between prev and curr */
 #define INTERP_CUT_SCALE_JUMP  0x0010u /* a scale axis changed by more than INTERP_MAX_SCALE_RATIO */
-#define INTERP_CUT_TELEPORT    0x0020u /* translation / eye moved more than the jump threshold */
+#define INTERP_CUT_TELEPORT    0x0020u /* translation / eye / child-local offset moved more than the jump threshold */
 #define INTERP_CUT_TURN        0x0040u /* camera forward axes: dot < INTERP_CAM_MIN_FWD_DOT */
 #define INTERP_CUT_PENDING     0x0080u /* caller latch: pending cut (func_00120FBC blend frames == 0) */
 #define INTERP_CUT_NONCONSEC   0x0100u /* caller latch: prev / curr are not consecutive submissions */
@@ -37,7 +57,8 @@
 #define INTERP_CUT_SINGULAR    0x0800u /* a parent bone with |det A| < INTERP_MIN_PARENT_DET */
 #define INTERP_CUT_HIERARCHY   0x1000u /* parent index cycle (no topological order) */
 #define INTERP_CUT_UV_WRAP     0x2000u /* a UV translation changed on a non-Repeat axis */
-#define INTERP_CUT_MASK        0x3ffeu
+#define INTERP_CUT_NONFINITE   0x4000u /* a NaN / inf input, intermediate or result (see above) */
+#define INTERP_CUT_MASK        0x7ffeu
 typedef uint32_t InterpResult;
 #define INTERP_IS_CUT(r) (((r) & INTERP_CUT_MASK) != 0)
 
@@ -45,7 +66,8 @@ typedef uint32_t InterpResult;
 #define INTERP_CAM_MAX_EYE_DIST   3.5f    /* |E1 - E0| */
 #define INTERP_CAM_MIN_FWD_DOT    0.82f   /* forward(prev) . forward(curr) */
 #define INTERP_MAX_FOCAL_RATIO    1.25f   /* > 25 % focal change */
-#define INTERP_RIGID_MAX_DIST     4.0f    /* |T1 - T0| of a WrldMtx / root bone */
+#define INTERP_RIGID_MAX_DIST     4.0f    /* |T1 - T0| of a WrldMtx / root bone; a child bone's local
+                                            offset change, measured in world units through W1[parent] */
 #define INTERP_MIN_SCALE          1e-5f   /* |s_j| */
 #define INTERP_MAX_SCALE_RATIO    2.5f    /* max(|s1_j| / |s0_j|, |s0_j| / |s1_j|) */
 #define INTERP_MIN_PARENT_DET     1e-6f   /* |det A| of a parent bone */
@@ -72,10 +94,11 @@ void interp_rot_from_quat(InterpQuat q, float m[12]); /* writes the 3x3 part onl
 /* shortest-arc slerp (q1 negated when dot < 0), nlerp when dot > INTERP_NLERP_DOT; alpha 0 / 1 exact */
 InterpQuat interp_quat_slerp(InterpQuat q0, InterpQuat q1, float alpha);
 
-/* TRS decomposition: 0 or INTERP_CUT_DEGENERATE / INTERP_CUT_SHEAR (then *out is unspecified). */
+/* TRS decomposition: 0 or INTERP_CUT_NONFINITE / _DEGENERATE / _SHEAR (then *out is unspecified). */
 InterpResult interp_trs_decompose(const float m[12], InterpTRS *out);
 void interp_trs_compose(const InterpTRS *trs, float m[12]);
-/* slerp q, lerp s and t (no guards; endpoints from interp_trs_decompose) */
+/* slerp q, lerp s and t (no guards; endpoints from interp_trs_decompose); alpha <= 0 / >= 1 (and NaN, as 0)
+ * return a / b exactly */
 void interp_trs_lerp(const InterpTRS *a, const InterpTRS *b, float alpha, InterpTRS *out);
 
 /* ---- rigid WrldMtx (§6.2.3) ----
@@ -97,9 +120,11 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  * w0 / w1 = nbones world matrices (12 floats each) of prev / curr; parent[b] >= nbones marks a root.
  * interp_skel_prepare (once per changed skeleton per tick) decomposes roots as world TRS and children
  * as parent-local L[b] = W[parent]^-1 W[b], in a topological order it stores in bones[]. A cut anywhere
- * (root teleport / guards, singular parent, local decomposition, cycle) snaps the WHOLE skeleton:
- * the caller then uses w1. interp_skel_eval (per sub-frame) rebuilds W[b](alpha) = W[parent](alpha) *
- * L[b](alpha); a bone whose chain to its root is bit-identical between w0 and w1 is copied from w1.
+ * (non-finite w0 / w1, root teleport / guards, singular parent, local decomposition, a child-local
+ * offset jump > INTERP_RIGID_MAX_DIST world units, cycle) snaps the WHOLE skeleton: the caller then uses
+ * w1. interp_skel_eval (per sub-frame, only after a 0 / INTERP_SAME prepare) rebuilds W[b](alpha) =
+ * W[parent](alpha) * L[b](alpha); a bone whose chain to its root is bit-identical between w0 and w1 is
+ * copied from w1. It returns 0, or INTERP_CUT_NONFINITE with out = w1 when a result overflowed.
  * Palette entries are then interp_mtx34_mul(W[bone], inv_bind[bone]) (smooth) or W[bone] (rigid). */
 typedef struct {
     InterpTRS a, b;    /* prev / curr: world (root) or parent-local (child) */
@@ -111,15 +136,18 @@ typedef struct {
 } InterpBone;
 InterpResult interp_skel_prepare(int nbones, const uint16_t *parent, const float *w0, const float *w1,
                                  InterpBone *bones);
-void interp_skel_eval(int nbones, const InterpBone *bones, const float *w0, const float *w1, float alpha,
-                      float *out);
+InterpResult interp_skel_eval(int nbones, const InterpBone *bones, const float *w0, const float *w1, float alpha,
+                              float *out);
 
 /* ---- world-recovered fragment lights (§6.2.5) ----
  * v0 / v1 = the orthonormal producing ViewMtx of prev / curr, pv0 / pv1 the captured view-space
  * values, view_a = the pass's interpolated view at alpha (interp_view). The value is taken to world
  * space by V_prod^-1 (position R^T (p - t), direction -R^T d), lerped (position) or slerped
  * (direction / spot direction, magnitude lerped, INTERP_CUT_ANTIPODAL below INTERP_ANTIPODAL_DOT) in
- * world space, and taken back by view_a. A non-orthonormal producing view is INTERP_CUT_SHEAR. */
+ * world space, and taken back by view_a. A non-orthonormal producing view is INTERP_CUT_SHEAR, a zero
+ * direction INTERP_CUT_DEGENERATE. INTERP_SAME needs v0 == v1 == view_a and pv0 == pv1 (bit-identical);
+ * alpha 0 / 1 return pv0 / pv1 exactly only when view_a is v0 / v1, otherwise the value still goes
+ * through world space into view_a. */
 InterpResult interp_light_pos(const float v0[12], const float pv0[3], const float v1[12], const float pv1[3],
                               const float view_a[12], float alpha, float out[3]);
 InterpResult interp_light_dir(const float v0[12], const float dv0[3], const float v1[12], const float dv1[3],
@@ -127,7 +155,7 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
 
 /* ---- UV texture matrix (§6.2.6) ----
  * TexMtx rows 0 / 1 produce s / t; their translations m[3] / m[7] interpolate across the wrap
- * (d = b - a; d -= roundf(d)) only when that axis wraps Repeat (PICA wrap mode 2). A translation
+ * (d = b - a; d -= round-half-away(d), i.e. roundf) only when that axis wraps Repeat (PICA wrap mode 2). A translation
  * change on a non-Repeat axis (clamp, border, mirrored repeat) is INTERP_CUT_UV_WRAP. Every other
  * element lerps linearly. */
 #define INTERP_WRAP_REPEAT 2

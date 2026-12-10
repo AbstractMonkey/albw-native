@@ -384,12 +384,14 @@ in `native/render/test/interp_test.c`:
      - Root bones (`parent >= nbones`): $W_{\text{root}}(\alpha) = \text{TRS\_SLERP}(W_0, W_1, \alpha)$.
      - Child bones in topological order (`parent < nbones`): compute exact parent-local transforms
        $L_0[b] = W_0[\text{parent}]^{-1} W_0[b]$ and $L_1[b] = W_1[\text{parent}]^{-1} W_1[b]$
-       (automatically invariant across all three H3D scale modes `0/1/2` — Standard, Maya SSC,
-       Softimage!), interpolate $L[b](\alpha) = \text{TRS\_SLERP}(L_0[b], L_1[b], \alpha)$, and
+       (exact for H3D scale modes `0` Standard and `2` Softimage, and for `1` Maya SSC under a uniformly
+       scaled parent; Maya SSC under a NON-uniformly scaled parent yields a sheared local, which cuts and
+       snaps the skeleton — a known limitation, shear is not interpolated), interpolate $L[b](\alpha) = \text{TRS\_SLERP}(L_0[b], L_1[b], \alpha)$, and
        reconstruct $W[b](\alpha) = W[\text{parent}](\alpha) \cdot L[b](\alpha)$.
      - Rebuild palette entry: smooth (`kind & 1`) $P_i(\alpha) = W[\text{bone}_i](\alpha) \cdot \text{inv\_bind}[\text{bone}_i]$;
        rigid $P_i(\alpha) = W[\text{bone}_i](\alpha)$. Guard singular parents ($|\det| < 10^{-6}$)
-       by snapping the skeleton group cleanly.
+       and child-local offset jumps (more than 4.0 world units through $W_1[\text{parent}]$, an animation
+       discontinuity) by snapping the skeleton group cleanly.
    - **Result:** Watertight joints AND rigid, zero-shrinkage 60° sword swings / spin attacks!
 5. **World-Recovered Fragment Lights (W2-M7 — Zero `sdk/light.c` Hooks, Zero Chord Error):**
    - For each `FL_POS` light recorded under pass `p` with known orthonormal producing view
