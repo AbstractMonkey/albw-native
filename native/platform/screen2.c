@@ -122,6 +122,18 @@ static void s2_apply(void) {
     if (was != s2_active()) plat_layout_update();
 }
 
+/* frame interpolation's presentation signature (platform.c plat_interp_geom): whether the bottom surface is up, and
+   its drawable pixels (0 x 0 when not) */
+static int s2_geom(int *w, int *h) {
+    EGLint ew = 0, eh = 0;
+    if (s2_active()) {
+        eglQuerySurface(s2_dpy, s2_surf, EGL_WIDTH, &ew);
+        eglQuerySurface(s2_dpy, s2_surf, EGL_HEIGHT, &eh);
+    }
+    *w = ew, *h = eh;
+    return s2_active();
+}
+
 /* the bottom screen's place on the panel (w x h pixels) */
 static void s2_layout(int w, int h, Layout *l) { layout_compute_single(&g_layout_cfg, SCREEN_BOTTOM, w, h, l); }
 

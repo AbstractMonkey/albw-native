@@ -1191,21 +1191,29 @@ int interp_producer_wanted(void) {
 /* log the first 32 of a kind, then every 600th */
 static int ip_log_due(uint64_t n) { return n <= 32 || n % 600 == 0; }
 
+static int ip_hash_open(void);
+static int ip_hash_flush(int r);
+/* a sealed submission that was never presented (the next bracket opened first, or the game exits): its probes never
+   ran. Counted, logged, and its id gets a HASH-INCOMPLETE line in the hash file */
+static void ip_pend_abandon(void) {
+    if (!g_pend.on) return;
+    if (g_pend.probe && ip_verify()) {
+        g_prod.unpresented++;
+        if (ip_log_due(g_prod.unpresented))
+            fprintf(stderr, "interp-verify-fail: submission %u: never presented (not verified)\n", (unsigned)g_pend.id);
+    }
+    if (g_pend.hash && g_hash_path) {
+        g_prod.hash_unpresented++;
+        if (ip_log_due(g_prod.hash_unpresented))
+            fprintf(stderr, "interp-hash-fail: submission %u: never presented (not hashed)\n", (unsigned)g_pend.id);
+        if (ip_hash_open()) ip_hash_flush(fprintf(g_hash_fp, "%u HASH-INCOMPLETE unpresented\n", (unsigned)g_pend.id));
+    }
+    ip_pend_drop();
+}
+
 __attribute__((noinline)) uint32_t interp_producer_begin(uintptr_t top_mem) {
     if (!interp_producer_wanted()) return 0;
-    if (g_pend.on) {   /* the previous sealed submission was never presented: its probes did not run */
-        if (g_pend.probe && ip_verify()) {
-            g_prod.unpresented++;
-            if (ip_log_due(g_prod.unpresented))
-                fprintf(stderr, "interp-verify-fail: submission %u: never presented (not verified)\n", (unsigned)g_pend.id);
-        }
-        if (g_pend.hash) {
-            g_prod.hash_unpresented++;
-            if (ip_log_due(g_prod.hash_unpresented))
-                fprintf(stderr, "interp-hash-fail: submission %u: never presented (not hashed)\n", (unsigned)g_pend.id);
-        }
-        ip_pend_drop();
-    }
+    ip_pend_abandon();
     uint32_t id = ++g_prod.last_id;
     if (!id) id = ++g_prod.last_id;   /* 0 means "nothing bracketed" */
     g_top_w0 = render_display_write_seq(top_mem);
@@ -1279,6 +1287,9 @@ static __attribute__((noinline)) void ip_probe_replay(void) {
     uint32_t id = g_pend.id;
     InterpFallback why = INTERP_FB_NONE;
     g_prod.probes++;
+    /* the canonical read counts whatever the replay does: a fallback below must not hide a failed read */
+    int canon_ok = g_pend.rd[0] || !ip_verify();
+    if (!canon_ok) ip_verify_fail(&g_prod.read_errors, id, "canonical screen readback failed");
     InterpStatus st = interp_replay_frame(1.0f, g_pend.out_w, g_pend.out_h, &why);
     if (st != INTERP_REPLAYED) {
         if ((unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
@@ -1287,9 +1298,8 @@ static __attribute__((noinline)) void ip_probe_replay(void) {
         return;
     }
     g_prod.probe_replayed++;
-    if (!ip_verify()) return;
+    if (!ip_verify() || !canon_ok) return;
     if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return; }
-    if (!g_pend.rd[0]) { ip_verify_fail(&g_prod.read_errors, id, "canonical screen readback failed"); return; }
     uint8_t *b = NULL;
     int bw = 0, bh = 0;
     if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return; }
@@ -1331,8 +1341,7 @@ static uint64_t ip_fnv(const uint8_t *px, int w, int h) {
 /* ALBW_INTERP_HASH: both screen targets as the canonical scan-out left them this present (what the player sees,
    before the window composite). Any failed read / write is a hard failure: counted, logged, and a HASH-INCOMPLETE
    line in the file itself */
-static __attribute__((noinline)) void ip_hash_line(void) {
-    uint32_t id = g_pend.id;
+static int ip_hash_open(void) {
     if (!g_hash_fp && !g_hash_failed) {
         g_hash_fp = fopen(g_hash_path, "w");
         if (!g_hash_fp) {
@@ -1340,7 +1349,22 @@ static __attribute__((noinline)) void ip_hash_line(void) {
             fprintf(stderr, "interp-hash-fail: cannot write ALBW_INTERP_HASH file %s (%s)\n", g_hash_path, strerror(errno));
         }
     }
-    if (!g_hash_fp) { g_prod.hash_write_failed++; return; }
+    if (!g_hash_fp) g_prod.hash_write_failed++;
+    return g_hash_fp != NULL;
+}
+/* after a line's fprintf (r): flushed (the game exits through _exit); a write error stops the file */
+static int ip_hash_flush(int r) {
+    if (r >= 0 && fflush(g_hash_fp) == 0 && !ferror(g_hash_fp)) return 1;
+    g_prod.hash_write_failed++;
+    fprintf(stderr, "interp-hash-fail: write error on %s (%s): no more lines\n", g_hash_path, strerror(errno));
+    fclose(g_hash_fp);
+    g_hash_fp = NULL;
+    g_hash_failed = 1;
+    return 0;
+}
+static __attribute__((noinline)) void ip_hash_line(void) {
+    uint32_t id = g_pend.id;
+    if (!ip_hash_open()) return;
     int r;
     const char *bad = g_pend.shown[0] != g_pend.top_mem ? "presented-another-top-buffer"
                     : !g_pend.rd[0] || !g_pend.rd[1] ? "screen-readback-failed" : NULL;
@@ -1354,15 +1378,7 @@ static __attribute__((noinline)) void ip_hash_line(void) {
                     (unsigned long long)ip_fnv(g_pend.px[0], g_pend.w[0], g_pend.h[0]),
                     (unsigned long long)ip_fnv(g_pend.px[1], g_pend.w[1], g_pend.h[1]));
     }
-    if (r < 0 || fflush(g_hash_fp) != 0 || ferror(g_hash_fp)) {   /* fflush: the game exits through _exit */
-        g_prod.hash_write_failed++;
-        fprintf(stderr, "interp-hash-fail: write error on %s (%s): no more lines\n", g_hash_path, strerror(errno));
-        fclose(g_hash_fp);
-        g_hash_fp = NULL;
-        g_hash_failed = 1;
-        return;
-    }
-    if (!bad) g_prod.hashed++;
+    if (ip_hash_flush(r) && !bad) g_prod.hashed++;
 }
 
 __attribute__((noinline)) void interp_producer_end(uint32_t id, const InterpProducerKick *k) {
@@ -1470,6 +1486,7 @@ void interp_producer_report(FILE *fp) {
 void interp_producer_final_report(FILE *fp) {
     if (!fp || g_enabled < 0) return;   /* the producer never ran: nothing to say (and no environment read here) */
     if (!(g_enabled > 0 && ip_verify()) && !g_hash_path) return;
+    ip_pend_abandon();   /* a sealed submission still waiting for its present never got one */
     InterpProducerStats s;
     interp_producer_stats(&s);
     ip_summary(fp, &s, "final ");

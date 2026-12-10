@@ -4144,6 +4144,152 @@ static void producer_wiring_child(void) {
     }
     interp_debug_set_producer_modes(-1, -1, "");
 }
+/* final verification fixes: each in a fresh child (the producer's verdict counters start clean) */
+static int final_has(const char *needle) {   /* interp_producer_final_report's text contains `needle` */
+    FILE *rf = tmpfile();
+    if (!rf) return 0;
+    interp_producer_final_report(rf);
+    long n = ftell(rf);
+    char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+    int hit = 0;
+    if (buf) {
+        rewind(rf);
+        hit = fread(buf, 1, (size_t)n, rf) == (size_t)n && strstr(buf, needle) != NULL;
+        free(buf);
+    }
+    fclose(rf);
+    return hit;
+}
+static int file_has(const char *path, const char *needle) {
+    FILE *f = fopen(path, "r");
+    char buf[256];
+    int hit = 0;
+    while (f && !hit && fgets(buf, sizeof buf, f)) hit = strstr(buf, needle) != NULL;
+    if (f) fclose(f);
+    return hit;
+}
+static void final_hash_path(char *p, size_t cap, int r) {
+    const char *tmp = getenv("TMPDIR");
+    snprintf(p, cap, "%s/interp_final_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
+    remove(p);
+}
+static void final_warmup(void) {   /* probes off: the screen targets and the first frames exist, nothing counted */
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(0, 0, "");
+    prod_frame(0, 1);
+    prod_frame(1, 1);
+}
+static uint32_t prod_seal_unpresented(void) {   /* a display kick sealed, its present not (yet) run */
+    uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
+    game_frame(0);
+    InterpProducerKick k = prod_kick(1);
+    interp_producer_end(id, &k);
+    CHECK(interp_producer_probe_due());
+    return id;
+}
+/* fix 1: after a verified frame, a failed canonical top-screen read on a sealed frame the replay then rejects
+   (cfg-gen moved between the seal and the present) is still a read failure: never PASS, never read-failed=0 */
+static void final_canon_read_child(void) {
+    final_warmup();
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    InterpProducerStats s0, s1;
+    prod_frame(0, 1);
+    interp_producer_stats(&s0);
+    CHECK(s0.identical == 1 && !strcmp(interp_producer_verify_status(&s0), "PASS") && final_has("status=PASS"));
+    prod_seal_unpresented();
+    interp_note_cfg_event(INTERP_CFG_PAUSE);   /* the replay now falls back on cfg-gen */
+    g_inject_read_err = 1;                     /* the next glReadPixels: the canonical top screen's */
+    prod_present();
+    interp_producer_stats(&s1);
+    CHECK(s1.fallback[INTERP_FB_CFG_GEN] == s0.fallback[INTERP_FB_CFG_GEN] + 1 && s1.probe_replayed == s0.probe_replayed);
+    CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "INCOMPLETE"));
+    CHECK(final_has("read-failed=1") && !final_has("status=PASS"));
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+/* fix 2a: the final reporter with a sealed submission still waiting for its present: unpresented, never PASS /
+   COMPLETE, and its id gets a HASH-INCOMPLETE line */
+static void final_pending_child(void) {
+    final_warmup();
+    char hp[256], want[64];
+    final_hash_path(hp, sizeof hp, 0);
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, hp);
+    InterpProducerStats s0, s1;
+    prod_frame(0, 1);
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "PASS") && !strcmp(interp_producer_hash_status(&s0), "COMPLETE"));
+    uint32_t id = prod_seal_unpresented();
+    CHECK(final_has("verify-summary verified=1 mismatched=0 read-failed=0 unpresented=1"));
+    CHECK(final_has("hash-summary lines=1 read-failed=0 write-failed=0 unpresented=1"));
+    CHECK(!final_has("status=PASS") && !final_has("status=COMPLETE"));
+    interp_producer_stats(&s1);
+    CHECK(s1.unpresented == s0.unpresented + 1 && s1.hash_unpresented == s0.hash_unpresented + 1);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "INCOMPLETE") && !strcmp(interp_producer_hash_status(&s1), "INCOMPLETE"));
+    snprintf(want, sizeof want, "%u HASH-INCOMPLETE unpresented", (unsigned)id);
+    CHECK(file_has(hp, want));
+    interp_debug_set_producer_modes(-1, -1, "");
+    remove(hp);
+}
+/* fix 2b: a submission abandoned when the next bracket opens writes `<id> HASH-INCOMPLETE unpresented` */
+static void final_abandon_child(void) {
+    final_warmup();
+    char hp[256], want[64];
+    final_hash_path(hp, sizeof hp, 1);
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, 0, hp);
+    InterpProducerStats s0, s1;
+    interp_producer_stats(&s0);
+    uint32_t un = prod_seal_unpresented();
+    uint32_t next = prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_unpresented == s0.hash_unpresented + 1 && s1.hashed == s0.hashed + 1);
+    snprintf(want, sizeof want, "%u HASH-INCOMPLETE unpresented", (unsigned)un);
+    CHECK(file_has(hp, want));
+    snprintf(want, sizeof want, "%u ", (unsigned)next);
+    CHECK(file_has(hp, want) && !file_has(hp, "HASH-INCOMPLETE screen"));
+    interp_debug_set_producer_modes(-1, -1, "");
+    remove(hp);
+}
+/* fix 3 (interp side): platform.c's signature now carries the Android second surface's presence and drawable pixels
+   (sampled after s2_apply). Attaching it, resizing it at the same presence and every other field the same, and
+   detaching it each bump once; an unchanged frame does not */
+static void final_geom_child(void) {
+    InterpProducerStats s0, s1;
+    /* 2 windows x (pixel w, h, target w, h), separate, single, show_bottom, swap, preset, vis x2, s2 present, w, h */
+    int sig[18] = {800, 480, 400, 240, 0, 0, 320, 240, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0};
+    interp_note_present_geom(sig, 18);
+    uint32_t g = interp_cfg_gen();
+    interp_producer_stats(&s0);
+    CHECK(interp_note_present_geom(sig, 18) == 0 && interp_cfg_gen() == g);
+    sig[15] = 1, sig[16] = 1080, sig[17] = 1240;   /* the bottom EGL surface attached */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 1);
+    CHECK(interp_note_present_geom(sig, 18) == 0 && interp_cfg_gen() == g + 1);
+    sig[16] = 1240, sig[17] = 1080;                /* resized (rotated panel): only its drawable changes */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 2);
+    sig[15] = 0, sig[16] = 0, sig[17] = 0;         /* detached */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 3);
+    interp_producer_stats(&s1);
+    CHECK(s1.cfg_events[INTERP_CFG_RESIZE] == s0.cfg_events[INTERP_CFG_RESIZE] + 3);
+}
+static void run_child(void (*fn)(void)) {
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        g_failures = 0;
+        fn();
+        fflush(stdout); fflush(stderr);
+        _exit(g_failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+static void test_final_canon_read_fallback(void) { run_child(final_canon_read_child); }
+static void test_final_pending_unpresented(void) { run_child(final_pending_child); }
+static void test_final_abandon_hash_line(void) { run_child(final_abandon_child); }
+static void test_final_s2_geom(void) { run_child(final_geom_child); }
 static void test_producer_wiring(void) {
     fflush(stdout); fflush(stderr);
     pid_t pid = fork();   /* the renderer state it changes (widescreen, state load) stays in the child */
@@ -4252,6 +4398,10 @@ static int run_suite(void) {
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
     test_producer_wiring();
+    test_final_canon_read_fallback();
+    test_final_pending_unpresented();
+    test_final_abandon_hash_line();
+    test_final_s2_geom();
     test_perf();
 
     /* the strict profile held throughout */

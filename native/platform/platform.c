@@ -788,6 +788,7 @@ static int s2_active(void);
 static void s2_apply(void);
 static void s2_draw(void);
 static int s2_touch(int *tx, int *ty);
+static int s2_geom(int *w, int *h);
 #endif
 
 /* ------------------------------------------------------------------ leased bottom panel (drmlease.h)
@@ -3329,10 +3330,11 @@ static __attribute__((noinline)) void frame_ms_trace(void) {
 
 /* frame interpolation (render/interp.h): once per presented frame, everything the presentation of a retained frame
  * depends on here - each window's drawable pixel size (a separate window can change it at the same logical size), the
- * screen targets, the window mode and which screen is up (a single-screen flip keeps every size). A change bumps
- * render_cfg_gen. noinline: out of plat_end_frame's stack frame */
+ * screen targets, the window mode and which screen is up (a single-screen flip keeps every size), and on Android the
+ * second display's EGL surface (attached / resized with single-screen off changes the layout and nothing else here).
+ * Called after s2_apply. A change bumps render_cfg_gen. noinline: out of plat_end_frame's stack frame */
 static __attribute__((noinline)) void plat_interp_geom(void) {
-    int sig[16], n = 0;
+    int sig[20], n = 0;
     for (int s = 0; s < 2; s++) {
         int w = 0, h = 0;
         SDL_Window *wn = plat_window_of(s);
@@ -3349,6 +3351,14 @@ static __attribute__((noinline)) void plat_interp_geom(void) {
     sig[n++] = g_layout_cfg.preset;
     sig[n++] = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
     sig[n++] = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
+#ifdef ALBW_ANDROID
+    {
+        int w = 0, h = 0;
+        sig[n++] = s2_geom(&w, &h);
+        sig[n++] = w;
+        sig[n++] = h;
+    }
+#endif
     interp_note_present_geom(sig, n);
 }
 
@@ -3387,11 +3397,11 @@ void plat_end_frame(void) {
     }
     shot_maybe();
     prof_frame();
-    plat_interp_geom();
     SDL_Window *last;   /* presented after the block below starts: may wait for vsync */
 #ifdef ALBW_ANDROID
     s2_apply();   /* a second display's Surface came or went */
 #endif
+    plat_interp_geom();   /* after s2_apply: the second display's surface as this frame presents it */
     if (!g_separate) {
         plat_layout_update();
 #ifdef ALBW_DRM_LEASE

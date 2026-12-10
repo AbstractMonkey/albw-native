@@ -301,7 +301,8 @@ void interp_producer_report(FILE *f);
 /* "PASS" (verified > 0, nothing failed) / "FAIL" (a mismatch) / "INCOMPLETE"; "COMPLETE" / "INCOMPLETE" */
 const char *interp_producer_verify_status(const InterpProducerStats *s);
 const char *interp_producer_hash_status(const InterpProducerStats *s);
-/* at exit (gfx.c quit_now): the verify / hash summaries, when those probes were on */
+/* at exit (gfx.c quit_now): the verify / hash summaries, when those probes were on. A sealed submission still waiting
+   for its present is counted unpresented (and gets a HASH-INCOMPLETE line) first */
 void interp_producer_final_report(FILE *f);
 /* debug / tests: force the modes (-1 keeps the environment's); hash_path NULL keeps ALBW_INTERP_HASH, "" turns it off */
 void interp_debug_set_producer_modes(int verify, int perf_probe, const char *hash_path);
