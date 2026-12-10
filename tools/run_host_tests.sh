@@ -189,7 +189,7 @@ PY
     python3 - "$TMP" tools/check_arm_ptrs.py tools/gen_ssmap.py tools/fallthrough_bin.py tools/prof_report.py \
         tools/build_decomp.py tools/pmf_call_fix.py tools/export_snapshot.py tools/tests/snapshot_hygiene.py \
         tools/tests/stack_arg_hazard.py tools/tests/pmf_snapshot_test.py tools/tests/ghidra_alt_test.py \
-        tools/tests/test_ctor_sweep.py <<'PY' || return 1
+        tools/tests/test_ctor_sweep.py tools/indirect_args_scan.py tools/tests/test_indirect_args_scan.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
@@ -689,6 +689,13 @@ suite_ctor_sweep() {
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
+# --- 5e. tools/indirect_args_scan.py: reaching argument writes across blocks, per-offset pairing
+# (BOOT_LOG 228; no ROM, no build, no disassembler) ---
+suite_indirect_args() {
+    python3 tools/tests/test_indirect_args_scan.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]]
+}
+
 # --- 6. native/core tests ---
 suite_core() {
     if [[ "$NO_32BIT" != 1 ]]; then
@@ -767,6 +774,15 @@ suite_gameplay() {
     run_gp64 selector383 -Idecomp/include "$G/test/selector383_test.c" native/compilefix/func_00383DF8.c || return 1
     run_gp64 argorder -Idecomp/include "$G/test/argorder_test.c" native/compilefix/func_002A52D8.c \
         native/compilefix/func_00109D78.c || return 1
+    # the decomp sources through tools/ptr32.py --native, as tools/link64.sh (run_tests.sh P32=1)
+    local P=$TMP/p32 f SRC=()
+    mkdir -p "$P"
+    for f in native/compilefix/func_003103B4.c native/robust/func_00625804.c native/robust/func_0060BC9C.c \
+             native/robust/func_0063A680.c; do
+        python3 tools/ptr32.py --native "$f" "$P/$(basename "$f")" || return 1
+        SRC+=(-I"$(dirname "$f")" "$P/$(basename "$f")")
+    done
+    run_gp64 indirect_args -Idecomp/include -include native/include/gptr.h "$G/test/indirect_args_test.c" "${SRC[@]}" || return 1
 }
 
 # --- 9. native/hot tests ---
@@ -825,6 +841,7 @@ run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTI
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
 run_suite "decomp_tools (operator new size, gen_data not-functions, matched_abi sret calls)" suite_decomp_tools
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
+run_suite "indirect_args (indirect_args_scan.py CFG reaching writes, BOOT_LOG 228)" suite_indirect_args
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework
 run_suite "native/gameplay" suite_gameplay

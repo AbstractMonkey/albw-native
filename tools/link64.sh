@@ -39,6 +39,8 @@ fi
 NATIVE=()
 # the decompiled-code directories (as link.sh): Ghidra-style C, pointer words of game memory
 # kept 4 bytes by tools/ptr32.py --native
+# (headers: the decomp build's shared/include, as link.sh's -I$DEC/shared/include, then decomp/include
+# for ghidra_types.h when build/decomp64 is not there yet: 714 native/compilefix files include it)
 GAMEDIRS="native/game native/robust native/gameplay native/compilefix native/framework native/core native/route native/hot"
 is_game() { local d; d=$(dirname "$1"); [[ " $GAMEDIRS " == *" $d "* ]]; }
 # native/x64/*.c: 64-bit-only replacements (strong func_<ADDR>); native/refs/lms: LibMessageStudio
@@ -58,7 +60,7 @@ for f in "${PLATFORM[@]}" native/runtime/*.c native/audio/mixer.c native/audio/f
     mkdir -p $O/$sub
     EXTRA=()
     if is_game "$f" || [[ "$f" == native/x64/* || "$f" == native/refs/lms/* ]]; then
-        EXTRA=(-DALBW_LINK_GAME_003E6AA8 -Inative/route -Inative/robust -Inative/gameplay -Inative/compilefix -Inative/framework -Inative/core -Inative/hot -include native/albw_native.h -I../albw-decomp-ai/shared/include -w -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=incompatible-function-pointer-types -Wno-error=return-type)
+        EXTRA=(-DALBW_LINK_GAME_003E6AA8 -Inative/route -Inative/robust -Inative/gameplay -Inative/compilefix -Inative/framework -Inative/core -Inative/hot -include native/albw_native.h -I$B/decomp64/shared/include -Idecomp/include -I../albw-decomp-ai/shared/include -w -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=incompatible-function-pointer-types -Wno-error=return-type)
     fi
     if [[ "${ALBW_REAL_SND:-1}" == 0 && ( "$f" == native/sdk/snd.c || "$f" == native/audio/* ) ]]; then continue; fi
     if [[ "$f" == native/sdk/snd_silent.c ]]; then

@@ -7,13 +7,29 @@ cd "$(dirname "$0")/../../.."
 OUT=${TMPDIR:-/tmp}/albw_gameplay_tests; mkdir -p "$OUT"
 G=native/gameplay
 fail=0
+# -m64 sources of a P32=1 run: the decompiled-code files (native/compilefix, native/robust, ...) go
+# through tools/ptr32.py --native first, as tools/link64.sh builds them (4-byte game pointer words)
+p32() {
+    local a d
+    SRC64=(-include native/include/gptr.h)
+    for a in "$@"; do
+        case $a in
+        native/compilefix/*.c|native/robust/*.c|native/game/*.c|native/framework/*.c|native/core/*.c|native/route/*.c|native/hot/*.c)
+            d=$OUT/p32/$(dirname "$a"); mkdir -p "$d"
+            python3 tools/ptr32.py --native "$a" "$d/$(basename "$a")" || return 1
+            SRC64+=(-I"$(dirname "$a")" "$d/$(basename "$a")") ;;
+        *) SRC64+=("$a") ;;
+        esac
+    done
+}
 run() {   # name sources...
     local name=$1; shift
     for m in 32 64; do
-        local X=""; [ $m = 64 ] && X=-fms-extensions
+        local X="" SRC64=("$@"); [ $m = 64 ] && X=-fms-extensions
+        if [ $m = 64 ] && [ "${P32:-0}" = 1 ] && ! p32 "$@"; then echo "BUILD FAILED: $name ptr32"; fail=1; continue; fi
         if ! clang -m$m $X -no-pie -fno-pic -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter \
                 -msse2 -mfpmath=sse -ffp-contract=off -Inative/include -I$G -I$G/test \
-                -I../albw-decomp-ai/shared/include "$@" -lm -o "$OUT/$name$m"; then
+                -I../albw-decomp-ai/shared/include "${SRC64[@]}" -lm -o "$OUT/$name$m"; then
             echo "BUILD FAILED: $name -m$m"; fail=1; continue
         fi
         "$OUT/$name$m" || { echo "TEST FAILED: $name -m$m"; fail=1; }
@@ -37,4 +53,6 @@ run tanf -Inative/robust $G/test/tanf_test.c native/compilefix/func_00591804.c n
 run icefloor $G/test/icefloor_test.c $G/func_001920E4.c
 run selector383 -Idecomp/include $G/test/selector383_test.c native/compilefix/func_00383DF8.c
 run argorder -Idecomp/include $G/test/argorder_test.c native/compilefix/func_002A52D8.c native/compilefix/func_00109D78.c
+P32=1 run indirect_args -Idecomp/include $G/test/indirect_args_test.c native/compilefix/func_003103B4.c \
+    native/robust/func_00625804.c native/robust/func_0060BC9C.c native/robust/func_0063A680.c
 exit $fail
