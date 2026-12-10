@@ -16,6 +16,8 @@
  * previous-slot byte +0x18A copied in 00322880) was open and 00601390 freshly wrote that buffer).
  * The present after the wait then shows this tick's frame, and 00322460's own 00601390 after the
  * wait finds no prior requests left (any loader DMA appended mid-wait runs on the main thread then).
+ * That early 00601390 is the frame interpolation producer's one canonical submission (spec section 5.1):
+ * albw_gfx_interp_begin / _end bracket it (both do nothing unless ALBW_INTERP / ALBW_INTERP_HASH is set).
  *
  * Not run: on frame 0 (self[0x53] < 1, 0032259C returns early and the original order stands), when
  * the bound list has nothing pending (the HOME / sleep / software-keyboard paths 00322944 / 0032274C
@@ -63,6 +65,7 @@ uint32_t func_0032259C(int32_t *param_1, uint32_t param_2, uint32_t param_3) {
     uint64_t bot_ser0 = want_bot ? albw_gfx_dbuf_serial(cand_bot) : 0;
 
     func_003E35DC(func_0010EE40(), func_001022F4());
+    uint32_t sub = albw_gfx_interp_begin(top_id);   /* frame interpolation capture (0: off) */
     func_00601390();
     func_00601600();   /* preserve stopped dispatcher across the unlocked 00322880 wait */
 
@@ -80,5 +83,6 @@ uint32_t func_0032259C(int32_t *param_1, uint32_t param_2, uint32_t param_3) {
         func_00601658(0x400);
     }
     albw_gfx_mark_early_submission(top_id, bot_id);
+    albw_gfx_interp_end(sub, top_id, bot_id);
     return ret;
 }

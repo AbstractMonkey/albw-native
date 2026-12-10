@@ -90,6 +90,7 @@
 #include "../platform/platform.h"
 #include "../platform/pacing.h"   /* the 60 Hz master clock (vcount / wait_vblank_paced) */
 #include "../render/render.h"
+#include "../render/interp.h"   /* frame interpolation producer (albw_gfx_interp_begin / _end) */
 #include "../runtime/runtime.h"
 #include "../include/gptr.h" /* ALBW_GP: game pointer words (x86-64 low-4GB build) */
 #include "gfx_early.h"       /* render-then-present helpers (sdk/render_early.c) */
@@ -1809,6 +1810,8 @@ __attribute__((noinline)) int albw_gfx_render_early_enabled(void) {
     if (g_early_on < 0) {
         const char *e = getenv("ALBW_RENDER_EARLY");
         g_early_on = !(e && e[0] == '0' && e[1] == 0);
+        if (!g_early_on && interp_producer_wanted())
+            gfx_log("ALBW_RENDER_EARLY=0: no frame interpolation producer (ALBW_INTERP / ALBW_INTERP_HASH capture nothing)");
     }
     return g_early_on;
 }
@@ -1872,4 +1875,32 @@ __attribute__((noinline)) void albw_gfx_mark_early_submission(uint32_t top_dbuf_
                 (double)r_max / 1e6, (unsigned long long)r_off,
                 (unsigned long long)r_n, (unsigned)top_dbuf_id, (unsigned)bot_dbuf_id);
     }
+}
+
+/* frame interpolation producer (gfx_early.h): host-side state only (this object is not saved) */
+static uint64_t g_interp_top_ser0;   /* the top buffer's transfer serial before the bracketed kick */
+
+__attribute__((noinline)) uint32_t albw_gfx_interp_begin(uint32_t top_dbuf_id) {
+    if (!interp_producer_wanted() || !on_gl_thread()) return 0;
+    lock();
+    const DisplayBuffer *b = dbuf_find(top_dbuf_id);
+    g_interp_top_ser0 = b && b->written ? b->serial : 0;
+    unlock();
+    return interp_producer_begin();
+}
+
+__attribute__((noinline)) void albw_gfx_interp_end(uint32_t sub, uint32_t top_dbuf_id, uint32_t bot_dbuf_id) {
+    if (!sub) return;
+    InterpProducerKick k;
+    memset(&k, 0, sizeof k);
+    lock();
+    const DisplayBuffer *t = dbuf_find(top_dbuf_id);
+    const DisplayBuffer *b = bot_dbuf_id ? dbuf_find(bot_dbuf_id) : NULL;
+    k.top_mem = t ? (uintptr_t)t->mem : 0;
+    k.top_fresh = t && t->written && t->serial != g_interp_top_ser0;
+    k.bot_mem = b ? (uintptr_t)b->mem : 0;
+    k.bot_fresh = b && b->written;   /* the wrapper swaps the bottom only when this kick wrote it */
+    unlock();
+    plat_screen_size(0, &k.out_w, &k.out_h);
+    interp_producer_end(sub, &k);
 }
