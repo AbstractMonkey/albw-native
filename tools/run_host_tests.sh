@@ -88,6 +88,15 @@ suite_scripts_and_metadata() {
     for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
         bash -n "$sh" || return 1
     done
+    # platform.c (and the files it #includes) builds without the renderer (native/assets/build.sh's viewer): every
+    # render/interp.c entry point it calls needs a weak default body there (AGENTS.md section 1), not a bare declaration
+    local fn missing=0
+    for fn in $(grep -ohE '\binterp_[a-z_]+\(' native/platform/platform.c native/platform/menu.c native/platform/qol_plat.c \
+                | sort -u | tr -d '('); do
+        grep -qE "^__attribute__\(\(weak\)\) [a-zA-Z_ ]+\*? ?${fn}\([^;]*\{" native/platform/platform.c \
+            || { echo "platform.c calls ${fn} without a weak default body" >&2; missing=1; }
+    done
+    [[ $missing == 0 ]] || return 1
     # LF tripwire (F11): no tracked text file may contain a CR byte (.gitattributes: eol=lf). Reads the
     # git index; a tree git cannot read or lists nothing for (an unpacked tarball, a Windows-made
     # worktree opened from WSL) falls back to walking the tree on disk (root build/ gen/ screenshots/,

@@ -500,16 +500,26 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      is pixel-identical to a run without **B**, and (3) `ALBW_SHOT` / save thumbnails from
      canonical `screens[0..1]` are pixel-identical to interpolation OFF at arbitrary `alpha`.
    - **Runtime producer wiring (Wave 2A):** `sdk/gfx.c` `albw_gfx_interp_begin` / `_end` bracket
-     exactly the render-then-present wrapper's early `00601390` (`sdk/render_early.c`); a bracketed
-     kick that wrote no top display buffer is aborted, never sealed. Submissions carry a monotonic
-     id and `render_cfg_gen`, bumped by cause through `interp_note_cfg_event` (resize / layout,
-     scale, widescreen, zoom, same-build state load, Esc-menu and background pause, display buffer
-     or window display change). All of it is inert unless `ALBW_INTERP=1` (or `ALBW_INTERP_HASH`).
-     The real-game gate runs as debug probes: `ALBW_INTERP_VERIFY=1` (B == A by GL readback,
-     `ALBW_INTERP_VERIFY_DUMP=<dir>` for mismatch PPMs), `ALBW_INTERP_HASH=<file>` (canonical
-     display hashes per submission; identical files from an interpolation-off run and a verify run
-     of the same `ALBW_REPLAY` input = C unaffected by B) and `ALBW_INTERP_PERF=1` (probe replay
-     cost and fallback reasons on the real loop). `ALBW_RENDER_EARLY=0` has no producer.
+     exactly the render-then-present wrapper's early `00601390` (`sdk/render_early.c`). A bracketed
+     kick is sealed only when the renderer really wrote the top display image during it
+     (`render_display_write_seq` moved: a GL copy into it succeeded); a utility kick, a zero-size
+     transfer or a skipped copy is aborted. Submissions carry a monotonic id and `render_cfg_gen`,
+     bumped by cause through `interp_note_cfg_event` (presentation geometry: every window's drawable
+     pixel size, screen targets, window mode, single-screen flip, swap, preset; scale, widescreen,
+     zoom, same-build state load, Esc-menu and background pause, display buffer or window display
+     change). All of it is inert unless `ALBW_INTERP=1` (or `ALBW_INTERP_HASH`). SDL frontend only
+     for now (the Qt frontend has no SDL GL context; `ALBW_INTERP=1` there logs one line).
+     The real-game gate runs as debug probes at the present that shows the sealed frame (`present_now`,
+     after the game's display critical section, right after the canonical scan-out):
+     `ALBW_INTERP_VERIFY=1` compares the replay's scan-out (`replay_screen[0]`) with the top screen
+     target canonical `render_scanout` drew (same size and rotation; `ALBW_INTERP_VERIFY_DUMP=<dir>`
+     for mismatch PPMs, created exclusively), `ALBW_INTERP_HASH=<file>` hashes both screen targets
+     after the canonical scan-out per submission (identical, complete files from an
+     interpolation-off run and a verify run of the same `ALBW_REPLAY` input = C unaffected by B) and
+     `ALBW_INTERP_PERF=1` reports probe replay cost and fallback reasons on the real loop. Failed
+     readbacks, write errors and sealed frames never presented are hard failures
+     (`interp-verify-fail:` / `interp-hash-fail:` records, `status=INCOMPLETE` summaries).
+     `ALBW_RENDER_EARLY=0` has no producer.
 3. **Phase 1 PR — Submission-Scoped Provenance & Hierarchy/World-Light Math:**
    - Deliverables: independent pass/model/palette/material scopes, submission-owned host metadata
      (zero op-pool growth), `func_00676BF4` parent-local hierarchy skinning, `V_prod^-1`

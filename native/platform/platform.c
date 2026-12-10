@@ -10,6 +10,9 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 #include "../render/render.h"
 #include "../render/interp.h"   /* render_cfg_gen bumps (interp_note_cfg_event): resize, zoom, pause, display */
 #include "../render/prog_cache.h"
+/* render/interp.c's render_cfg_gen bumps: no-ops in builds without the renderer (asset viewer) */
+__attribute__((weak)) void interp_note_cfg_event(InterpCfgEvent ev) { (void)ev; }
+__attribute__((weak)) int interp_note_present_geom(const int *sig, int n) { (void)sig; (void)n; return 0; }
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
@@ -1485,7 +1488,6 @@ static __attribute__((noinline)) void plat_window_geom_event(SDL_WindowID id) {
             g.has_pos = 1;
         }
         if (memcmp(&g, &g_layout_cfg.window[s], sizeof g)) {
-            interp_note_cfg_event(INTERP_CFG_RESIZE);   /* separate windows: resized / moved */
             g_layout_cfg.window[s] = g;
             g_geom_dirty_ns = plat_ticks_ns();
         }
@@ -1525,12 +1527,6 @@ static void plat_separate_cycle(int back) {
 static void plat_layout_update(void) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
-    {   /* called every frame: only a real size change bumps render_cfg_gen (lock-free, no GL) */
-        static int pw = -1, ph = -1;
-        if (ww != pw || wh != ph) interp_note_cfg_event(INTERP_CFG_RESIZE);
-        pw = ww;
-        ph = wh;
-    }
     layout_compute(&g_layout_cfg, ww, wh, &g_layout);
 #ifdef ALBW_ANDROID
     if (s2_active()) layout_compute_single(&g_layout_cfg, SCREEN_TOP, ww, wh, &g_layout);   /* bottom: second display */
@@ -3331,6 +3327,31 @@ static __attribute__((noinline)) void frame_ms_trace(void) {
 }
 }
 
+/* frame interpolation (render/interp.h): once per presented frame, everything the presentation of a retained frame
+ * depends on here - each window's drawable pixel size (a separate window can change it at the same logical size), the
+ * screen targets, the window mode and which screen is up (a single-screen flip keeps every size). A change bumps
+ * render_cfg_gen. noinline: out of plat_end_frame's stack frame */
+static __attribute__((noinline)) void plat_interp_geom(void) {
+    int sig[16], n = 0;
+    for (int s = 0; s < 2; s++) {
+        int w = 0, h = 0;
+        SDL_Window *wn = plat_window_of(s);
+        if (wn) SDL_GetWindowSizeInPixels(wn, &w, &h);
+        sig[n++] = w;
+        sig[n++] = h;
+        sig[n++] = screens[s].w;
+        sig[n++] = screens[s].h;
+    }
+    sig[n++] = g_separate;
+    sig[n++] = plat_single_screen_active();
+    sig[n++] = g_layout_cfg.show_bottom;
+    sig[n++] = g_layout_cfg.swap;
+    sig[n++] = g_layout_cfg.preset;
+    sig[n++] = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
+    sig[n++] = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
+    interp_note_present_geom(sig, n);
+}
+
 void plat_end_frame(void) {
     frame_ms_trace();
 
@@ -3366,6 +3387,7 @@ void plat_end_frame(void) {
     }
     shot_maybe();
     prof_frame();
+    plat_interp_geom();
     SDL_Window *last;   /* presented after the block below starts: may wait for vsync */
 #ifdef ALBW_ANDROID
     s2_apply();   /* a second display's Surface came or went */

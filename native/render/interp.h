@@ -202,48 +202,67 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
 
 /* ------------------------------------------------------------------ producer wiring (sdk/gfx.c, GL thread)
  *
+ * SDL frontend only for now: the Qt frontend's QOpenGLContext path has no SDL GL context, so sdk/gfx.c never opens
+ * a bracket there (ALBW_INTERP=1 under Qt logs one line saying so).
+ *
  * The proven frame producer is the render-then-present wrapper of func_0032259C (sdk/render_early.c, spec §4.2):
  * one call of the original 00601390 there runs the frame's whole command list, then the wrapper swaps display slot
  * i. sdk/gfx.c brackets exactly that call: interp_producer_begin() right before it, interp_producer_end() after the
  * swap. Nothing else is a submission: keepalive presents, the post-wait 00601390 (it finds nothing left), the HOME /
  * sleep / keyboard paths (00322BF0), loader lists (006013F0) and ALBW_RENDER_EARLY=0 never open one. A bracketed kick
- * that did not write the top display buffer (a utility kick) is aborted, not sealed.
+ * is sealed only when it really wrote the top display image (render_display_write_seq moved: a GL copy into it
+ * succeeded); anything else (a utility kick, a zero-size transfer, a skipped copy) is aborted.
  *
- * Debug modes, all off by default and only with ALBW_INTERP=1 unless noted:
+ * The debug probes do not run in the bracket: a sealed submission waits for its present. present_now (gfx.c, GL
+ * thread, after the game released its display critical section) scans the screens out as always, reads each screen
+ * target back (interp_producer_screen) and then calls interp_producer_present(), which runs them:
  *   ALBW_INTERP_PERF=1    after each eligible seal, one forced alpha = 1.0 replay (with the scan-out into
  *                         replay_screen[0] at the top screen's size): real-game capture / seal / replay CPU time
  *                         and fallback counts, reported every 600 host frames on stderr ("interp-perf:" and
  *                         "interp-producer:" lines).
- *   ALBW_INTERP_VERIFY=1  the A -> B -> C gate: the same forced replay, then the replay's top display image (B) is
- *                         read back and compared pixel for pixel with the canonical one (A). Each mismatch, readback
- *                         failure and probe fallback is logged ("interp-verify: ..."; the first 32, then every 600th);
- *                         totals and fallback reasons every 600 host frames ("interp-producer:" lines).
- *                         ALBW_INTERP_VERIFY_DUMP=<dir>: the first 4 mismatching pairs as PPM files there.
- *   ALBW_INTERP_HASH=<file>  (also without ALBW_INTERP) one line per producer frame: "<submission id> <top hash>
- *                         <bottom hash or ->" of the canonical display images, read back after the (optional)
- *                         replay. Two runs with the same ALBW_REPLAY input, one with ALBW_INTERP=0 and one with
- *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical files: C is unaffected by B. */
+ *   ALBW_INTERP_VERIFY=1  the A -> B gate on the presented output: the same forced replay, then replay_screen[0] (B)
+ *                         is read back and compared pixel for pixel with the top screen target canonical
+ *                         render_scanout just drew (A), same size and rotation. Every failed frame is one
+ *                         "interp-verify-fail: submission N: ..." line (MISMATCH, a failed readback, a sealed frame
+ *                         never presented); summaries ("interp-producer: verify-summary verified=N ... status=PASS|
+ *                         FAIL|INCOMPLETE") every 600 host frames and at exit. PASS needs verified > 0 and no failure.
+ *                         ALBW_INTERP_VERIFY_DUMP=<dir>: the first 4 mismatching pairs as PPM files there (created
+ *                         exclusively, never over an existing name).
+ *   ALBW_INTERP_HASH=<file>  (also without ALBW_INTERP) one line per sealed producer frame: "<submission id> <top
+ *                         screen hash> <bottom screen hash>" of the screen targets after the canonical scan-out. A
+ *                         failed readback or a frame never presented writes "<id> HASH-INCOMPLETE <why>"; failed
+ *                         writes stop the file; each is an "interp-hash-fail:" line, and the "hash-summary" line says
+ *                         status=INCOMPLETE. B at frame N can only reach the canonical output of frame N + 1 onward,
+ *                         which the next lines hash: two runs with the same ALBW_REPLAY input, ALBW_INTERP=0 and
+ *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical, complete files (C unaffected). */
 
 typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
 /* pure policy: what to do with a bracketed kick. `id` 0: nothing was opened. `top_fresh`: the kick wrote the top
-   display buffer (its transfer serial changed); `top_mem`: that buffer's storage. */
+   display image (GFX transfer serial changed AND the renderer's successful-write sequence moved); `top_mem`: that
+   buffer's storage. */
 InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t top_mem);
 /* 1 when the producer brackets anything (ALBW_INTERP or ALBW_INTERP_HASH); 0: the hooks do nothing at all */
 int interp_producer_wanted(void);
 /* before the early 00601390: a new monotonic submission id (0: nothing wanted), and the capture opened under it
-   when ALBW_INTERP is on */
-uint32_t interp_producer_begin(void);
+   when ALBW_INTERP is on. top_mem: the top display buffer the kick is expected to write. */
+uint32_t interp_producer_begin(uintptr_t top_mem);
 typedef struct {
     uintptr_t top_mem, bot_mem;   /* display buffer storage (0: unknown) */
-    uint8_t top_fresh, bot_fresh; /* written by this kick */
+    uint8_t top_fresh, bot_fresh; /* the GFX transfer serial says this kick wrote it */
     int out_w, out_h;             /* top screen target size: the probe replay's scan-out (0: none) */
 } InterpProducerKick;
-/* after the swap: seal or abort (interp_producer_classify), then the debug probes above */
+/* after the swap: seal or abort; a sealed frame with a probe / hash wanted waits for its present */
 void interp_producer_end(uint32_t id, const InterpProducerKick *k);
+/* present_now: 1 while a sealed frame waits for its probes (no environment read, no GL) */
+int interp_producer_probe_due(void);
+/* present_now, right after screen `screen`'s scan-out (or clear) with its target still bound: read it back */
+void interp_producer_screen(int screen, const void *shown_mem);
+/* present_now, after both screens: the probes of the waiting frame (VERIFY / PERF replay, HASH line) */
+void interp_producer_present(void);
 
 /* render_cfg_gen bumps by cause (one interp_notify_cfg_change each, counted for ALBW_INTERP_PERF / tests) */
 typedef enum {
-    INTERP_CFG_RESIZE = 0,    /* window resize / layout recompute (platform.c) */
+    INTERP_CFG_RESIZE = 0,    /* window pixel size / layout / presentation geometry (platform.c) */
     INTERP_CFG_SCALE,         /* render_set_scale */
     INTERP_CFG_WIDESCREEN,    /* render_set_widescreen */
     INTERP_CFG_ZOOM,          /* zoom-out setting taking effect (platform.c plat_frame_end_hook) */
@@ -253,30 +272,47 @@ typedef enum {
     INTERP_CFG_EVENT_COUNT
 } InterpCfgEvent;
 void interp_note_cfg_event(InterpCfgEvent ev);   /* any thread, lock-free */
+/* platform.c, once per presented frame: `sig` describes the presentation geometry (every window's drawable pixel
+   size, the screen targets' sizes, separate / single-screen / shown-screen flip / swap / preset ...). Any change from
+   the previous call bumps INTERP_CFG_RESIZE (returns 1). */
+#define INTERP_GEOM_MAX 32
+int interp_note_present_geom(const int *sig, int n);
 
 /* pure: compare two RGBA8 images of w x h; returns the number of differing pixels (first: its index, maxd: the
    largest channel difference) */
 uint64_t interp_verify_compare(const uint8_t *a, const uint8_t *b, int w, int h, int64_t *first, int *maxd);
+/* <dir>/<name> created exclusively (O_CREAT | O_EXCL: never an existing file or symlink); NULL when the path does not
+   fit `cap` (never truncated) or the file exists. path: the full path (for messages). */
+FILE *interp_debug_create_file(const char *dir, const char *name, char *path, size_t cap);
 
 typedef struct {
     uint64_t opened, sealed, eligible, not_display;   /* producer kicks */
     uint64_t probes, probe_replayed;                  /* forced alpha = 1.0 replays */
     uint64_t identical, mismatched, read_errors;      /* ALBW_INTERP_VERIFY */
-    uint64_t hashed;                                  /* ALBW_INTERP_HASH lines */
+    uint64_t unpresented;                             /* ALBW_INTERP_VERIFY: sealed frames never presented */
+    uint64_t hashed;                                  /* ALBW_INTERP_HASH complete lines */
+    uint64_t hash_read_failed, hash_write_failed, hash_unpresented;
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
     uint32_t last_id;
 } InterpProducerStats;
 void interp_producer_stats(InterpProducerStats *out);
 void interp_producer_report(FILE *f);
+/* "PASS" (verified > 0, nothing failed) / "FAIL" (a mismatch) / "INCOMPLETE"; "COMPLETE" / "INCOMPLETE" */
+const char *interp_producer_verify_status(const InterpProducerStats *s);
+const char *interp_producer_hash_status(const InterpProducerStats *s);
+/* at exit (gfx.c quit_now): the verify / hash summaries, when those probes were on */
+void interp_producer_final_report(FILE *f);
 /* debug / tests: force the modes (-1 keeps the environment's); hash_path NULL keeps ALBW_INTERP_HASH, "" turns it off */
 void interp_debug_set_producer_modes(int verify, int perf_probe, const char *hash_path);
 
-/* render.c (debug readback, GL thread): a display image as RGBA8 rows, bottom row first. which 0: the canonical
-   display image of `mem`; 1: the replay's top output (R.replay_disp[0]). Never waits for the render lock; restores the
-   read framebuffer binding; refuses with a pixel-pack buffer bound; GL errors bracketed. Returns 1 and a malloc'd
-   *px (caller frees), 0 when not readable. */
-int render_debug_read_display(uintptr_t mem, int which, uint8_t **px, int *w, int *h);
+/* render.c: the successful-write sequence of display `mem` (0: none / unknown); moves on every GL copy into it */
+uint64_t render_display_write_seq(uintptr_t mem);
+/* render.c (debug readback, GL thread): RGBA8 rows, bottom row first. which 0: the currently bound draw framebuffer
+   (a screen target; never framebuffer 0) at plat_screen_size(screen); 1: the replay's replay_screen[screen]. Waits for
+   the render lock; restores the read framebuffer binding; refuses with a pixel-pack buffer bound or non-default pack
+   state; GL errors bracketed. Returns 1 and a malloc'd *px (caller frees), 0 when not readable. */
+int render_debug_read_screen(int which, int screen, uint8_t **px, int *w, int *h);
 
 /* ------------------------------------------------------------------ test hooks (interp_sandbox_test) */
 

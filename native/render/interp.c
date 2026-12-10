@@ -14,6 +14,7 @@
 #include "interp.h"
 
 #include <SDL3/SDL.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -995,7 +996,7 @@ __attribute__((noinline)) void interp_frame_maintenance(void) {
     g_maint_tick++;
     if (interp_retire_pending() || g_nfq) ip_retire_process();
     if (g_enabled > 0) ip_gpu_timer_poll();
-    if (g_perf_on > 0 || (g_enabled > 0 && ip_verify())) {
+    if (g_perf_on > 0 || (g_enabled > 0 && ip_verify()) || g_hash_path) {
         static uint32_t n;
         if (++n % 600 == 0) {
             if (g_perf_on > 0) interp_perf_report(stderr);
@@ -1110,7 +1111,10 @@ int interp_debug_frame_info(int which, InterpFrameInfo *out) {
 }
 
 /* ================================================================== producer wiring (interp.h; sdk/gfx.c calls these
- * around the render-then-present wrapper's 00601390, on the GL thread) */
+ * around the render-then-present wrapper's 00601390 and in present_now, on the GL thread) */
+
+#include <fcntl.h>
+#include <unistd.h>
 
 static InterpProducerStats g_prod;
 static uint64_t g_cfg_ev[INTERP_CFG_EVENT_COUNT];   /* any thread: __atomic */
@@ -1118,6 +1122,18 @@ static int g_force_verify = -1, g_force_probe = -1;
 static FILE *g_hash_fp;
 static int g_hash_failed;
 static unsigned g_dumps;
+static uint64_t g_top_w0;   /* render_display_write_seq of the top display when the bracket opened */
+/* a sealed submission waiting for its present: the probes run there, after the canonical scan-out and outside the
+   game's display critical section (interp_producer_present) */
+static struct {
+    int on, probe, hash;
+    uint32_t id;
+    uintptr_t top_mem;
+    int out_w, out_h;
+    uintptr_t shown[2];
+    int rd[2], w[2], h[2];
+    uint8_t *px[2];
+} g_pend;
 
 static const char *const CFG_EV_NAME[INTERP_CFG_EVENT_COUNT] = {
     "resize", "scale", "widescreen", "zoom", "state-load", "pause", "display",
@@ -1128,6 +1144,19 @@ __attribute__((noinline)) void interp_note_cfg_event(InterpCfgEvent ev) {
     interp_notify_cfg_change();
 }
 
+/* platform.c, once per presented frame (one thread): bump on any change of the presentation geometry it describes */
+int interp_note_present_geom(const int *sig, int n) {
+    static int prev[INTERP_GEOM_MAX], have, pn;
+    if (!sig || n <= 0) return 0;
+    if (n > INTERP_GEOM_MAX) n = INTERP_GEOM_MAX;
+    int changed = have && (n != pn || memcmp(prev, sig, (size_t)n * sizeof *sig) != 0);
+    memcpy(prev, sig, (size_t)n * sizeof *sig);
+    pn = n;
+    have = 1;
+    if (changed) interp_note_cfg_event(INTERP_CFG_RESIZE);
+    return changed;
+}
+
 InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t top_mem) {
     if (!id) return INTERP_PROD_SKIP;   /* nothing bracketed */
     /* a kick that wrote no top display image (utility / non-display work) is not a canonical submission */
@@ -1136,6 +1165,11 @@ InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t 
 
 static int ip_verify(void) { return g_force_verify >= 0 ? g_force_verify : g_verify_on; }
 static int ip_probe(void) { return ip_verify() || (g_force_probe >= 0 ? g_force_probe : g_perf_on > 0); }
+static void ip_pend_drop(void) {
+    free(g_pend.px[0]);
+    free(g_pend.px[1]);
+    memset(&g_pend, 0, sizeof g_pend);
+}
 void interp_debug_set_producer_modes(int verify, int perf_probe, const char *hash_path) {
     ip_cfg_load();
     g_force_verify = verify < 0 ? -1 : verify != 0;
@@ -1146,6 +1180,7 @@ void interp_debug_set_producer_modes(int verify, int perf_probe, const char *has
         g_hash_failed = 0;
         g_hash_path = *hash_path ? hash_path : NULL;
     }
+    ip_pend_drop();
 }
 
 int interp_producer_wanted(void) {
@@ -1153,10 +1188,27 @@ int interp_producer_wanted(void) {
     return g_enabled > 0 || g_hash_path != NULL;
 }
 
-__attribute__((noinline)) uint32_t interp_producer_begin(void) {
+/* log the first 32 of a kind, then every 600th */
+static int ip_log_due(uint64_t n) { return n <= 32 || n % 600 == 0; }
+
+__attribute__((noinline)) uint32_t interp_producer_begin(uintptr_t top_mem) {
     if (!interp_producer_wanted()) return 0;
+    if (g_pend.on) {   /* the previous sealed submission was never presented: its probes did not run */
+        if (g_pend.probe && ip_verify()) {
+            g_prod.unpresented++;
+            if (ip_log_due(g_prod.unpresented))
+                fprintf(stderr, "interp-verify-fail: submission %u: never presented (not verified)\n", (unsigned)g_pend.id);
+        }
+        if (g_pend.hash) {
+            g_prod.hash_unpresented++;
+            if (ip_log_due(g_prod.hash_unpresented))
+                fprintf(stderr, "interp-hash-fail: submission %u: never presented (not hashed)\n", (unsigned)g_pend.id);
+        }
+        ip_pend_drop();
+    }
     uint32_t id = ++g_prod.last_id;
     if (!id) id = ++g_prod.last_id;   /* 0 means "nothing bracketed" */
+    g_top_w0 = render_display_write_seq(top_mem);
     if (g_enabled > 0) {
         g_prod.opened++;
         interp_submission_begin(id);
@@ -1184,26 +1236,50 @@ uint64_t interp_verify_compare(const uint8_t *a, const uint8_t *b, int w, int h,
     return n;
 }
 
+/* a debug file that never follows or replaces anything already there (a symlink at the predictable name included):
+   created exclusively; a path that does not fit is refused, never truncated */
+FILE *interp_debug_create_file(const char *dir, const char *name, char *path, size_t cap) {
+    if (!dir || !name || !path || !cap) return NULL;
+    int n = snprintf(path, cap, "%s/%s", dir, name);
+    if (n < 0 || (size_t)n >= cap) { errno = ENAMETOOLONG; return NULL; }
+    int fl = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+    fl |= O_CLOEXEC;
+#endif
+#ifdef O_NOFOLLOW
+    fl |= O_NOFOLLOW;
+#endif
+    int fd = open(path, fl, 0644);
+    if (fd < 0) return NULL;
+    FILE *f = fdopen(fd, "wb");
+    if (!f) { int e = errno; close(fd); errno = e; }
+    return f;
+}
+
 static void ip_dump_ppm(const char *dir, uint32_t id, const char *what, const uint8_t *px, int w, int h) {
-    char path[1024];
-    snprintf(path, sizeof path, "%s/interp_verify_%u_%s.ppm", dir, (unsigned)id, what);
-    FILE *f = fopen(path, "wb");
-    if (!f) { fprintf(stderr, "interp-verify: cannot write %s\n", path); return; }
+    char path[1024], name[96];
+    snprintf(name, sizeof name, "interp_verify_%u_%s.ppm", (unsigned)id, what);
+    FILE *f = interp_debug_create_file(dir, name, path, sizeof path);
+    if (!f) { fprintf(stderr, "interp-verify: cannot create %s/%s (%s)\n", dir, name, strerror(errno)); return; }
     fprintf(f, "P6\n%d %d\n255\n", w, h);
     for (int y = h - 1; y >= 0; y--)   /* glReadPixels: bottom row first */
         for (int x = 0; x < w; x++) fwrite(px + ((size_t)y * (size_t)w + (size_t)x) * 4, 1, 3, f);
-    fclose(f);
-    fprintf(stderr, "interp-verify: wrote %s\n", path);
+    if (fclose(f) != 0) fprintf(stderr, "interp-verify: write error on %s\n", path);
+    else fprintf(stderr, "interp-verify: wrote %s\n", path);
 }
 
-/* log the first 32 of a kind, then every 600th */
-static int ip_log_due(uint64_t n) { return n <= 32 || n % 600 == 0; }
+static void ip_verify_fail(uint64_t *ctr, uint32_t id, const char *what) {
+    (*ctr)++;
+    if (ip_log_due(*ctr)) fprintf(stderr, "interp-verify-fail: submission %u: %s\n", (unsigned)id, what);
+}
 
-/* the A -> B gate: B (the forced alpha = 1.0 replay into the twins) against A (the canonical display image) */
-static __attribute__((noinline)) void ip_probe_replay(uint32_t id, const InterpProducerKick *k) {
+/* the A -> B gate on the presented output: B (the forced alpha = 1.0 replay's scan-out, replay_screen[0], at the top
+   screen's size) against A (the top screen target as canonical render_scanout left it this present) */
+static __attribute__((noinline)) void ip_probe_replay(void) {
+    uint32_t id = g_pend.id;
     InterpFallback why = INTERP_FB_NONE;
     g_prod.probes++;
-    InterpStatus st = interp_replay_frame(1.0f, k->out_w, k->out_h, &why);
+    InterpStatus st = interp_replay_frame(1.0f, g_pend.out_w, g_pend.out_h, &why);
     if (st != INTERP_REPLAYED) {
         if ((unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
         if (ip_verify() && ip_log_due(g_prod.probes - g_prod.probe_replayed))
@@ -1212,18 +1288,17 @@ static __attribute__((noinline)) void ip_probe_replay(uint32_t id, const InterpP
     }
     g_prod.probe_replayed++;
     if (!ip_verify()) return;
-    uint8_t *a = NULL, *b = NULL;
-    int aw = 0, ah = 0, bw = 0, bh = 0;
-    int ra = render_debug_read_display(k->top_mem, 0, &a, &aw, &ah);
-    int rb = render_debug_read_display(0, 1, &b, &bw, &bh);
-    if (!ra || !rb) {
-        g_prod.read_errors++;
-        if (ip_log_due(g_prod.read_errors))
-            fprintf(stderr, "interp-verify: submission %u: readback failed (canonical %d replay %d)\n", (unsigned)id, ra, rb);
-    } else if (aw != bw || ah != bh) {
-        g_prod.mismatched++;
-        if (ip_log_due(g_prod.mismatched))
-            fprintf(stderr, "interp-verify: MISMATCH submission %u: size canonical %dx%d replay %dx%d\n", (unsigned)id, aw, ah, bw, bh);
+    if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return; }
+    if (!g_pend.rd[0]) { ip_verify_fail(&g_prod.read_errors, id, "canonical screen readback failed"); return; }
+    uint8_t *b = NULL;
+    int bw = 0, bh = 0;
+    if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return; }
+    const uint8_t *a = g_pend.px[0];
+    int aw = g_pend.w[0], ah = g_pend.h[0];
+    if (aw != bw || ah != bh) {
+        char m[128];
+        snprintf(m, sizeof m, "MISMATCH size canonical %dx%d replay %dx%d", aw, ah, bw, bh);
+        ip_verify_fail(&g_prod.mismatched, id, m);
     } else {
         int64_t first = -1;
         int maxd = 0;
@@ -1231,11 +1306,10 @@ static __attribute__((noinline)) void ip_probe_replay(uint32_t id, const InterpP
         if (!diff) {
             g_prod.identical++;
         } else {
-            g_prod.mismatched++;
-            if (ip_log_due(g_prod.mismatched))
-                fprintf(stderr, "interp-verify: MISMATCH submission %u: %llu of %dx%d pixels differ, first at (%lld, %lld), "
-                        "max channel delta %d\n", (unsigned)id, (unsigned long long)diff, aw, ah,
-                        (long long)(first % aw), (long long)(ah - 1 - first / aw), maxd);
+            char m[192];
+            snprintf(m, sizeof m, "MISMATCH %llu of %dx%d pixels differ, first at (%lld, %lld), max channel delta %d",
+                     (unsigned long long)diff, aw, ah, (long long)(first % aw), (long long)(ah - 1 - first / aw), maxd);
+            ip_verify_fail(&g_prod.mismatched, id, m);
             if (g_verify_dump && g_dumps < 4) {
                 g_dumps++;
                 ip_dump_ppm(g_verify_dump, id, "canonical", a, aw, ah);
@@ -1243,40 +1317,61 @@ static __attribute__((noinline)) void ip_probe_replay(uint32_t id, const InterpP
             }
         }
     }
-    free(a);
     free(b);
 }
 
-static int ip_hash_display(uintptr_t mem, char *out, size_t n) {
-    uint8_t *px = NULL;
-    int w = 0, h = 0;
-    if (!render_debug_read_display(mem, 0, &px, &w, &h)) { snprintf(out, n, "?"); return 0; }
+static uint64_t ip_fnv(const uint8_t *px, int w, int h) {
     uint64_t x = 0xcbf29ce484222325ull;   /* FNV-1a 64 over the size and the pixels */
     uint32_t dims[2] = {(uint32_t)w, (uint32_t)h};
     for (size_t i = 0; i < sizeof dims; i++) { x ^= ((const uint8_t *)dims)[i]; x *= 0x100000001b3ull; }
     for (size_t i = 0, e = (size_t)w * (size_t)h * 4; i < e; i++) { x ^= px[i]; x *= 0x100000001b3ull; }
-    free(px);
-    snprintf(out, n, "%016llx", (unsigned long long)x);
-    return 1;
+    return x;
 }
 
-static __attribute__((noinline)) void ip_hash_line(uint32_t id, const InterpProducerKick *k) {
+/* ALBW_INTERP_HASH: both screen targets as the canonical scan-out left them this present (what the player sees,
+   before the window composite). Any failed read / write is a hard failure: counted, logged, and a HASH-INCOMPLETE
+   line in the file itself */
+static __attribute__((noinline)) void ip_hash_line(void) {
+    uint32_t id = g_pend.id;
     if (!g_hash_fp && !g_hash_failed) {
         g_hash_fp = fopen(g_hash_path, "w");
-        if (!g_hash_fp) { g_hash_failed = 1; fprintf(stderr, "interp: cannot write ALBW_INTERP_HASH file %s\n", g_hash_path); }
+        if (!g_hash_fp) {
+            g_hash_failed = 1;
+            fprintf(stderr, "interp-hash-fail: cannot write ALBW_INTERP_HASH file %s (%s)\n", g_hash_path, strerror(errno));
+        }
     }
-    if (!g_hash_fp) return;
-    char top[24], bot[24] = "-";
-    ip_hash_display(k->top_mem, top, sizeof top);
-    if (k->bot_fresh && k->bot_mem) ip_hash_display(k->bot_mem, bot, sizeof bot);
-    fprintf(g_hash_fp, "%u %s %s\n", (unsigned)id, top, bot);
-    fflush(g_hash_fp);   /* the game exits through _exit */
-    g_prod.hashed++;
+    if (!g_hash_fp) { g_prod.hash_write_failed++; return; }
+    int r;
+    const char *bad = g_pend.shown[0] != g_pend.top_mem ? "presented-another-top-buffer"
+                    : !g_pend.rd[0] || !g_pend.rd[1] ? "screen-readback-failed" : NULL;
+    if (bad) {
+        uint64_t *c = g_pend.shown[0] != g_pend.top_mem ? &g_prod.hash_unpresented : &g_prod.hash_read_failed;
+        (*c)++;
+        if (ip_log_due(*c)) fprintf(stderr, "interp-hash-fail: submission %u: %s\n", (unsigned)id, bad);
+        r = fprintf(g_hash_fp, "%u HASH-INCOMPLETE %s\n", (unsigned)id, bad);
+    } else {
+        r = fprintf(g_hash_fp, "%u %016llx %016llx\n", (unsigned)id,
+                    (unsigned long long)ip_fnv(g_pend.px[0], g_pend.w[0], g_pend.h[0]),
+                    (unsigned long long)ip_fnv(g_pend.px[1], g_pend.w[1], g_pend.h[1]));
+    }
+    if (r < 0 || fflush(g_hash_fp) != 0 || ferror(g_hash_fp)) {   /* fflush: the game exits through _exit */
+        g_prod.hash_write_failed++;
+        fprintf(stderr, "interp-hash-fail: write error on %s (%s): no more lines\n", g_hash_path, strerror(errno));
+        fclose(g_hash_fp);
+        g_hash_fp = NULL;
+        g_hash_failed = 1;
+        return;
+    }
+    if (!bad) g_prod.hashed++;
 }
 
 __attribute__((noinline)) void interp_producer_end(uint32_t id, const InterpProducerKick *k) {
     if (!id || !k) return;
-    InterpProdAction a = interp_producer_classify(id, k->top_fresh, k->top_mem);
+    /* sealed only when this kick really wrote the top display image: the renderer's own successful-write sequence
+       moved (a zero-size transfer or a skipped copy advances the GFX serial but draws nothing) */
+    int wrote = k->top_mem && render_display_write_seq(k->top_mem) != g_top_w0;
+    InterpProdAction a = interp_producer_classify(id, k->top_fresh && wrote, k->top_mem);
+    int probe = 0;
     if (g_enabled > 0) {
         if (a == INTERP_PROD_ABORT) {
             if (g_cap_on) interp_submission_abort();
@@ -1286,13 +1381,42 @@ __attribute__((noinline)) void interp_producer_end(uint32_t id, const InterpProd
             g_prod.sealed++;
             if (eligible) {
                 g_prod.eligible++;
-                if (ip_probe()) ip_probe_replay(id, k);
+                probe = ip_probe();
             } else if (g_curr >= 0 && (unsigned)g_fr[g_curr].why < INTERP_FB_COUNT) {
                 g_prod.fallback[g_fr[g_curr].why]++;
             }
         }
+    } else if (a == INTERP_PROD_ABORT) {
+        g_prod.not_display++;
     }
-    if (g_hash_path && a == INTERP_PROD_SEAL) ip_hash_line(id, k);
+    if (a == INTERP_PROD_SEAL && (probe || g_hash_path)) {
+        ip_pend_drop();
+        g_pend.on = 1;
+        g_pend.probe = probe;
+        g_pend.hash = g_hash_path != NULL;
+        g_pend.id = id;
+        g_pend.top_mem = k->top_mem;
+        g_pend.out_w = k->out_w;
+        g_pend.out_h = k->out_h;
+    }
+}
+
+int interp_producer_probe_due(void) { return g_pend.on; }
+
+void interp_producer_screen(int screen, const void *shown_mem) {
+    if (!g_pend.on) return;
+    screen &= 1;
+    free(g_pend.px[screen]);
+    g_pend.px[screen] = NULL;
+    g_pend.shown[screen] = (uintptr_t)shown_mem;
+    g_pend.rd[screen] = render_debug_read_screen(0, screen, &g_pend.px[screen], &g_pend.w[screen], &g_pend.h[screen]);
+}
+
+__attribute__((noinline)) void interp_producer_present(void) {
+    if (!g_pend.on) return;
+    if (g_pend.probe) ip_probe_replay();
+    if (g_pend.hash) ip_hash_line();
+    ip_pend_drop();
 }
 
 void interp_producer_stats(InterpProducerStats *out) {
@@ -1301,15 +1425,38 @@ void interp_producer_stats(InterpProducerStats *out) {
     for (int i = 0; i < INTERP_CFG_EVENT_COUNT; i++) out->cfg_events[i] = __atomic_load_n(&g_cfg_ev[i], __ATOMIC_RELAXED);
 }
 
+const char *interp_producer_verify_status(const InterpProducerStats *s) {
+    if (s->mismatched) return "FAIL";
+    if (s->read_errors || s->unpresented || !s->identical) return "INCOMPLETE";
+    return "PASS";
+}
+const char *interp_producer_hash_status(const InterpProducerStats *s) {
+    return s->hash_read_failed || s->hash_write_failed || s->hash_unpresented || !s->hashed ? "INCOMPLETE" : "COMPLETE";
+}
+
+/* the verdict lines (also at exit: interp_producer_final_report). One record prefix per failed frame
+   ("interp-verify-fail:", "interp-hash-fail:"); the summaries never use it */
+static void ip_summary(FILE *fp, const InterpProducerStats *s, const char *tag) {
+    if (g_enabled > 0 && ip_verify())
+        fprintf(fp, "interp-producer: %sverify-summary verified=%llu mismatched=%llu read-failed=%llu unpresented=%llu "
+                "probe-fallbacks=%llu status=%s\n", tag, (unsigned long long)s->identical, (unsigned long long)s->mismatched,
+                (unsigned long long)s->read_errors, (unsigned long long)s->unpresented,
+                (unsigned long long)(s->probes - s->probe_replayed), interp_producer_verify_status(s));
+    if (g_hash_path)
+        fprintf(fp, "interp-producer: %shash-summary lines=%llu read-failed=%llu write-failed=%llu unpresented=%llu status=%s\n",
+                tag, (unsigned long long)s->hashed, (unsigned long long)s->hash_read_failed,
+                (unsigned long long)s->hash_write_failed, (unsigned long long)s->hash_unpresented,
+                interp_producer_hash_status(s));
+}
+
 void interp_producer_report(FILE *fp) {
     if (!fp) return;
     InterpProducerStats s;
     interp_producer_stats(&s);
     fprintf(fp, "interp-producer: kicks opened %llu sealed %llu eligible %llu not-display %llu | probe replays %llu ok %llu |"
-            " verify identical %llu MISMATCHED %llu read-errors %llu | hashed %llu | last submission %u\n",
+            " hashed %llu | last submission %u\n",
             (unsigned long long)s.opened, (unsigned long long)s.sealed, (unsigned long long)s.eligible,
             (unsigned long long)s.not_display, (unsigned long long)s.probes, (unsigned long long)s.probe_replayed,
-            (unsigned long long)s.identical, (unsigned long long)s.mismatched, (unsigned long long)s.read_errors,
             (unsigned long long)s.hashed, (unsigned)s.last_id);
     fprintf(fp, "interp-producer: fallbacks (ineligible seals + probe fallbacks):");
     for (int i = 1; i < INTERP_FB_COUNT; i++)
@@ -1317,4 +1464,14 @@ void interp_producer_report(FILE *fp) {
     fprintf(fp, " | cfg events:");
     for (int i = 0; i < INTERP_CFG_EVENT_COUNT; i++) fprintf(fp, " %s %llu", CFG_EV_NAME[i], (unsigned long long)s.cfg_events[i]);
     fputc('\n', fp);
+    ip_summary(fp, &s, "");
+}
+
+void interp_producer_final_report(FILE *fp) {
+    if (!fp || g_enabled < 0) return;   /* the producer never ran: nothing to say (and no environment read here) */
+    if (!(g_enabled > 0 && ip_verify()) && !g_hash_path) return;
+    InterpProducerStats s;
+    interp_producer_stats(&s);
+    ip_summary(fp, &s, "final ");
+    fflush(fp);
 }

@@ -147,7 +147,8 @@ typedef struct {
     GLuint ebo;
     int alive, replay, bound_once;   /* (not part of what a draw fetches: vao_hash covers en..ebo) */
 } MVao;
-typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; } MProg;   /* tc: texcfg as uploaded */
+typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; int noattr; } MProg;   /* tc: texcfg as uploaded;
+   noattr: its vertex shader declares no inputs (render.c's SCAN_VS: gl_VertexID) - a draw fetches no array */
 
 static MTex *g_tex;
 static MFbo *g_fbo;
@@ -309,8 +310,10 @@ unsigned g_gl_err_seen;
 static void mk_glClear(GLbitfield m) { U(m); }
 static void mk_glFlush(void) {}
 static uint64_t tex_content(GLuint t);
+static int g_inject_read_err;   /* the next glReadPixels is rejected (GL_INVALID_OPERATION) */
 static void mk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, void *p) {
     U(x); U(y);
+    if (g_inject_read_err) { g_inject_read_err = 0; g_gl_error = 0x0502; return; }
     if (!G.read_fbo) g_default_fb_touch++;   /* the window's framebuffer read */
     /* RGBA8 reads of an FBO: every pixel carries the colour attachment's content digest (the producer's verify
        readback compares a replayed image with the canonical one through this) */
@@ -865,6 +868,7 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
     if (p && p->fog0 == 5) h = h_mix(h_mix(h, tex_content(G.t2d[6])), tex_eff_params(G.t2d[6], 6));
     if (p && p->set[LOC_FL_L]) h = h_mix(h_mix(h, tex_content(G.t2d[4])), tex_eff_params(G.t2d[4], 4));
     const MVao *v = &g_vao[G.vao];
+    if (p && p->noattr) return h;   /* no vertex input: nothing fetched, whatever arrays the VAO has on */
     for (GLsizei k = 0; k < count; k++) {
         int64_t vtx = first + k;
         if (indexed) {
@@ -1100,7 +1104,13 @@ int texpack_poll(TexpackResult *out) {
 }
 
 GLuint gl_program(const char *vs, const char *fs);
-GLuint gl_program(const char *vs, const char *fs) { U(vs); U(fs); return new_prog(); }
+GLuint gl_program(const char *vs, const char *fs) {
+    U(fs);
+    GLuint p = new_prog();
+    /* a vertex shader with no input (render.c's SCAN_VS: gl_VertexID only) fetches no vertex array */
+    g_prog[p - 50000].noattr = vs && !strstr(vs, " in ") && !strstr(vs, "\nin ") && strstr(vs, "gl_VertexID") != NULL;
+    return p;
+}
 int gl_program_binary_supported(void);
 int gl_program_binary_supported(void) { return 1; }
 int gl_load_program_binary(GLuint p, GLenum f, const void *d, GLsizei l);
@@ -3762,14 +3772,49 @@ static void test_perf(void) {
 }
 
 /* ================================================================== producer wiring (sdk/gfx.c -> interp_producer_*)
- * Which kicks count as a producer frame, the submission ids / generations they carry, the render_cfg_gen events, and
- * the debug probes: ALBW_INTERP_VERIFY's A -> B readback compare (and that it catches a wrong B), ALBW_INTERP_PERF's
- * probe replay, and ALBW_INTERP_HASH's canonical hashes (C unaffected by B: identical with and without the probe). */
-static void prod_corrupt_top_twin(void) {
-    GLuint t = render_debug_twin_display_tex((uintptr_t)g_disp_top);
-    if (!t || t >= MAXN) return;
-    if (g_tex[t].px && g_tex[t].pxn) g_tex[t].px[0] ^= 1;
-    else g_tex[t].sym ^= 0xBADull;
+ * Which kicks count as a producer frame (only a real GL write into the top display image seals), the submission
+ * ids / generations they carry, the render_cfg_gen events, and the debug probes, run at the present as sdk/gfx.c's
+ * present_now does: ALBW_INTERP_VERIFY's compare of the replay's scan-out (replay_screen[0]) with the screen target
+ * canonical render_scanout drew (and that it catches a wrong B), strict failure accounting (failed reads, frames never
+ * presented, write errors), ALBW_INTERP_PERF's probe replay, and ALBW_INTERP_HASH's hashes of the scanned-out screens
+ * (C unaffected by B: identical with and without the probe). */
+static GLuint g_scr_fbo[2], g_scr_tex[2];
+static int g_scr_perturb = -1;   /* debug: this screen target changes after its scan-out (a scan-out-stage difference) */
+static int g_scr_unbound = -1;   /* debug: this screen is scanned out with no screen target bound (framebuffer 0) */
+static void prod_corrupt_replay_screen(void) {   /* a wrong B in the presented replay target only */
+    GLuint t = render_replay_screen_tex(0);
+    if (t && t < MAXN) g_tex[t].sym ^= 0xBADull;
+}
+static void prod_present(void) {   /* sdk/gfx.c present_now: scan-out, the screen readback, the probes */
+    int probe = interp_producer_probe_due();
+    for (int s = 0; s < 2; s++) {
+        if (!g_scr_fbo[s]) {
+            int w, h;
+            plat_screen_size(s, &w, &h);
+            mk_glGenTextures(1, &g_scr_tex[s]);
+            mk_glBindTexture(GL_TEXTURE_2D, g_scr_tex[s]);
+            mk_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            mk_glGenFramebuffers(1, &g_scr_fbo[s]);
+            mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_fbo[s]);
+            mk_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scr_tex[s], 0);
+        }
+        static const float opaque[4] = {0, 0, 0, 1};
+        mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_unbound == s ? 0 : g_scr_fbo[s]);
+        if (g_scr_unbound != s) {   /* the mock's draws mix into the old content: start each present from one value */
+            GLuint cm = G.cmask;
+            int sc = G.cap_scissor;
+            G.cmask = 15;
+            G.cap_scissor = 0;
+            mk_ClearBufferfv(0x1800 /* GL_COLOR */, 0, opaque);
+            G.cmask = cm;
+            G.cap_scissor = sc;
+        }
+        if (g_scr_unbound != s) CHECK(render_scanout(s, s ? (void *)g_disp_bot : (void *)g_disp_top) == 1);
+        if (g_scr_perturb == s) g_tex[g_scr_tex[s]].sym ^= 0x5CA7ull;
+        if (probe) interp_producer_screen(s, s ? (void *)g_disp_bot : (void *)g_disp_top);
+    }
+    if (probe) interp_producer_present();
+    mk_glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 static InterpProducerKick prod_kick(int top_fresh) {
     InterpProducerKick k;
@@ -3782,14 +3827,27 @@ static InterpProducerKick prod_kick(int top_fresh) {
     k.out_h = 240;
     return k;
 }
-static uint32_t prod_frame(int flags, int top_fresh) {   /* one bracketed early kick */
-    uint32_t id = interp_producer_begin();
-    if (top_fresh) game_frame(flags);
-    else render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);   /* a utility kick: no top transfer */
-    InterpProducerKick k = prod_kick(top_fresh);
+enum { PK_UTIL = 0, PK_DISPLAY, PK_ZERO_B2L, PK_SKIPPED_COPY };
+static uint32_t prod_kind(int flags, int kind) {   /* one bracketed early kick, then its present */
+    uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
+    switch (kind) {
+    case PK_DISPLAY: game_frame(flags); break;
+    case PK_UTIL: render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32); break;   /* no top transfer */
+    case PK_ZERO_B2L:   /* a zero-width transfer into the top display: the GFX serial moves, nothing is drawn */
+        render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);
+        CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, 0, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+        break;
+    case PK_SKIPPED_COPY:   /* a TextureCopy into the top display too small to be a whole-surface GL copy */
+        render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);
+        render_block_copy(g_main, g_disp_top, 64);
+        break;
+    }
+    InterpProducerKick k = prod_kick(kind != PK_UTIL);   /* the B2L / COPY requests did advance the GFX serial */
     interp_producer_end(id, &k);
+    prod_present();
     return id;
 }
+static uint32_t prod_frame(int flags, int top_fresh) { return prod_kind(flags, top_fresh ? PK_DISPLAY : PK_UTIL); }
 static int prod_read_hashes(const char *path, char lines[][64], int max) {
     FILE *f = fopen(path, "r");
     if (!f) return 0;
@@ -3803,6 +3861,21 @@ static int prod_read_hashes(const char *path, char lines[][64], int max) {
     }
     fclose(f);
     return n;
+}
+static int report_has(const char *needle) {   /* interp_producer_report's text contains `needle` */
+    FILE *rf = tmpfile();
+    if (!rf) return 0;
+    interp_producer_report(rf);
+    long n = ftell(rf);
+    char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+    int hit = 0;
+    if (buf) {
+        rewind(rf);
+        hit = fread(buf, 1, (size_t)n, rf) == (size_t)n && strstr(buf, needle) != NULL;
+        free(buf);
+    }
+    fclose(rf);
+    return hit;
 }
 static void producer_wiring_child(void) {
     InterpProducerStats s0, s1;
@@ -3821,10 +3894,11 @@ static void producer_wiring_child(void) {
     interp_producer_stats(&s0);
     GState g0, g1;
     gstate_get(&g0);
-    uint32_t off_id = interp_producer_begin();
+    uint32_t off_id = interp_producer_begin((uintptr_t)g_disp_top);
     CHECK(off_id == 0 && !interp_capturing());
     InterpProducerKick ko = prod_kick(1);
     interp_producer_end(off_id, &ko);
+    CHECK(!interp_producer_probe_due());
     gstate_get(&g1);
     CHECK(gstate_eq(&g0, &g1));
     interp_producer_stats(&s1);
@@ -3847,6 +3921,22 @@ static void producer_wiring_child(void) {
     CHECK(s1.opened == s0.opened + 2 && s1.sealed == s0.sealed + 1 && s1.eligible == s0.eligible + 1);
     CHECK(s1.not_display == s0.not_display + 1 && s1.probes == s0.probes);   /* no probe without VERIFY / PERF */
     CHECK(s1.last_id == id2);
+    /* review fix 1: the GFX serial moved but nothing was drawn into the top display (a zero-width transfer, a COPY
+       the renderer skipped): aborted, never sealed */
+    interp_producer_stats(&s0);
+    uint32_t idz = prod_kind(0, PK_ZERO_B2L);
+    uint32_t idc = prod_kind(0, PK_SKIPPED_COPY);
+    interp_producer_stats(&s1);
+    CHECK(idz > id2 && idc > idz && !interp_capturing());
+    CHECK(s1.sealed == s0.sealed && s1.not_display == s0.not_display + 2);
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
+    /* render_display_write_seq moves on a real copy into the display only */
+    uint64_t w0 = render_display_write_seq((uintptr_t)g_disp_top);
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, 0, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+    render_block_copy(g_main, g_disp_top, 64);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) == w0);
+    game_frame(0);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) > w0);
 
     /* render_cfg_gen: every cause bumps it once, counted by cause */
     for (int ev = 0; ev < INTERP_CFG_EVENT_COUNT; ev++) {
@@ -3856,6 +3946,22 @@ static void producer_wiring_child(void) {
         interp_producer_stats(&s1);
         CHECK(interp_cfg_gen() == g + 1);
         CHECK(s1.cfg_events[ev] == s0.cfg_events[ev] + 1);
+    }
+    /* review fix 4: platform.c's per-frame presentation geometry - any field (a window's drawable pixel size at the
+       same logical size, a single-screen flip at the same sizes) bumps once; an unchanged frame does not */
+    {
+        int sig[8] = {400, 240, 320, 240, 1, 1, 0, 0};
+        interp_note_present_geom(sig, 8);
+        uint32_t g = interp_cfg_gen();
+        interp_producer_stats(&s0);
+        CHECK(interp_note_present_geom(sig, 8) == 0 && interp_cfg_gen() == g);
+        sig[2] = 640;   /* the bottom window's drawable pixels (e.g. a HiDPI move), logical geometry unchanged */
+        CHECK(interp_note_present_geom(sig, 8) == 1 && interp_cfg_gen() == g + 1);
+        CHECK(interp_note_present_geom(sig, 8) == 0 && interp_cfg_gen() == g + 1);
+        sig[6] = 1;     /* single-screen flip: the bottom screen comes up, every size the same */
+        CHECK(interp_note_present_geom(sig, 8) == 1 && interp_cfg_gen() == g + 2);
+        interp_producer_stats(&s1);
+        CHECK(s1.cfg_events[INTERP_CFG_RESIZE] == s0.cfg_events[INTERP_CFG_RESIZE] + 2);
     }
     /* ... and the renderer's own producers report theirs */
     interp_producer_stats(&s0);
@@ -3871,45 +3977,48 @@ static void producer_wiring_child(void) {
     /* a frame captured across a bump is sealed ineligible (counted by reason) and never probed */
     interp_debug_set_producer_modes(1, -1, NULL);
     interp_producer_stats(&s0);
-    uint32_t id3 = interp_producer_begin();
+    uint32_t id3 = interp_producer_begin((uintptr_t)g_disp_top);
     game_frame(0);
     interp_note_cfg_event(INTERP_CFG_PAUSE);
     InterpProducerKick k = prod_kick(1);
     interp_producer_end(id3, &k);
+    prod_present();
     interp_producer_stats(&s1);
     CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id3 && !fi.eligible && fi.why == INTERP_FB_CFG_GEN);
     CHECK(s1.fallback[INTERP_FB_CFG_GEN] == s0.fallback[INTERP_FB_CFG_GEN] + 1 && s1.probes == s0.probes);
 
-    /* ALBW_INTERP_VERIFY: B == A, read back and compared */
-    char hp[2][256];
+    /* ALBW_INTERP_VERIFY: B == A on the presented output, read back and compared at the present */
+    char hp[4][256];
     const char *tmp = getenv("TMPDIR");
-    for (int r = 0; r < 2; r++) {
+    for (int r = 0; r < 4; r++) {
         snprintf(hp[r], sizeof hp[r], "%s/interp_hash_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
         remove(hp[r]);
     }
     interp_debug_set_producer_modes(1, -1, hp[1]);
     interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "INCOMPLETE"));   /* nothing verified yet: never a pass */
     prod_frame(0, 1);   /* A, B */
     prod_frame(1, 1);   /* C: inherits the previous frame's attachments, then its own B */
     interp_producer_stats(&s1);
     CHECK(s1.probes == s0.probes + 2 && s1.probe_replayed == s0.probe_replayed + 2);
     CHECK(s1.identical == s0.identical + 2 && s1.mismatched == s0.mismatched && s1.read_errors == s0.read_errors);
     CHECK(s1.hashed == s0.hashed + 2);
-    /* a wrong B is caught (the replayed top image changed after the scan-out) */
-    interp_debug_set_post_hook(prod_corrupt_top_twin);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "PASS") && report_has("verify-summary verified=2 mismatched=0"));
+    CHECK(report_has("status=PASS") && !report_has("interp-verify-fail"));
+    /* review fix 2: a wrong B only in the presented replay target (replay_screen[0], after the scan-out) is caught */
+    interp_debug_set_post_hook(prod_corrupt_replay_screen);
     prod_frame(0, 1);
     interp_debug_set_post_hook(NULL);
     interp_producer_stats(&s0);
     CHECK(s0.mismatched == s1.mismatched + 1 && s0.identical == s1.identical);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "FAIL") && report_has("status=FAIL"));
     /* ALBW_INTERP_PERF alone: the probe replay, no readback */
     interp_debug_set_producer_modes(0, 1, "");
     prod_frame(0, 1);
     interp_producer_stats(&s1);
     CHECK(s1.probes == s0.probes + 1 && s1.probe_replayed == s0.probe_replayed + 1);
     CHECK(s1.identical == s0.identical && s1.mismatched == s0.mismatched && s1.hashed == s0.hashed);
-    FILE *rf = tmpfile();
-    CHECK(rf != NULL);
-    if (rf) { interp_producer_report(rf); CHECK(ftell(rf) > 0); fclose(rf); }
+    CHECK(report_has("interp-producer: kicks opened"));
 
     /* ALBW_INTERP_HASH without ALBW_INTERP: the same canonical frames hash the same as with A -> B (C unaffected) */
     interp_set_enabled(0);
@@ -3919,17 +4028,120 @@ static void producer_wiring_child(void) {
     CHECK(h1 != 0 && !interp_capturing());
     prod_frame(1, 1);
     prod_frame(0, 0);   /* a utility kick: no line */
+    prod_kind(0, PK_ZERO_B2L);   /* review fix 1: no line either (the previous image is still in the slot) */
     char la[4][64], lb[4][64];
     int na = prod_read_hashes(hp[0], la, 4), nb = prod_read_hashes(hp[1], lb, 4);
     CHECK(na == 2 && nb == 3);   /* the verify run also hashed the corrupted-B frame (a frame-0 image again) */
-    if (nb == 3) CHECK(!strcmp(lb[2], la[0]));   /* a wrong B never reaches the canonical image */
-    for (int i = 0; i < na && i < 2; i++) {
-        CHECK(!strcmp(la[i], lb[i]));
-        CHECK(la[i][0] != '?' && strstr(la[i], " -") == NULL);   /* both screens read back */
-    }
+    if (nb == 3) CHECK(!strcmp(lb[2], la[0]));   /* a wrong B never reaches the canonical screens */
+    for (int i = 0; i < na && i < 2; i++) CHECK(!strcmp(la[i], lb[i]));
     CHECK(na == 2 && strcmp(la[0], la[1]) != 0);   /* A and C are different images */
-    remove(hp[0]);
-    remove(hp[1]);
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_hash_status(&s0), "COMPLETE"));
+    /* review fix 2: the hash is taken downstream of the scan-out - a difference only there changes it */
+    interp_debug_set_producer_modes(0, 0, hp[2]);
+    prod_frame(0, 1);
+    g_scr_perturb = 0;
+    prod_frame(1, 1);
+    g_scr_perturb = -1;
+    char lc[4][64];
+    int nc = prod_read_hashes(hp[2], lc, 4);
+    CHECK(nc == 2 && !strcmp(lc[0], la[0]) && strcmp(lc[1], la[1]) != 0);
+
+    /* review fix 3: a failed read is a hard failure, never a hashed / verified frame */
+    interp_debug_set_producer_modes(0, 0, hp[3]);
+    interp_producer_stats(&s0);
+    g_inject_read_err = 1;
+    uint32_t hf = prod_frame(0, 1);   /* screen 0's readback rejected by GL */
+    g_scr_unbound = 1;
+    prod_frame(1, 1);                 /* screen 1 with no screen target bound (framebuffer 0 is never read) */
+    g_scr_unbound = -1;
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_read_failed == s0.hash_read_failed + 2 && s1.hashed == s0.hashed);
+    CHECK(!strcmp(interp_producer_hash_status(&s1), "INCOMPLETE") && report_has("hash-summary") && report_has("status=INCOMPLETE"));
+    {
+        FILE *f = fopen(hp[3], "r");
+        char buf[256] = "";
+        int incomplete = 0;
+        while (f && fgets(buf, sizeof buf, f)) incomplete += strstr(buf, "HASH-INCOMPLETE") != NULL;
+        if (f) fclose(f);
+        CHECK(incomplete == 2);
+        (void)hf;
+    }
+    /* a sealed frame never presented (the next bracket opens first): counted, not silently skipped */
+    interp_producer_stats(&s0);
+    uint32_t un = interp_producer_begin((uintptr_t)g_disp_top);
+    game_frame(0);
+    InterpProducerKick ku = prod_kick(1);
+    interp_producer_end(un, &ku);
+    CHECK(interp_producer_probe_due());
+    prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_unpresented == s0.hash_unpresented + 1);
+    /* write failures: an unwritable hash file */
+    char bad[300];
+    snprintf(bad, sizeof bad, "%s/no-such-dir-%d/h.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid());
+    interp_debug_set_producer_modes(0, 0, bad);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_write_failed == s0.hash_write_failed + 1 && s1.hashed == s0.hashed);
+    /* the verify side: a failed readback of either image is a read error, never a verified frame */
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    prod_frame(0, 1);   /* a clean frame first: what follows must still make the summary INCOMPLETE */
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "FAIL"));   /* the corrupted-B frame above is still counted */
+    g_inject_read_err = 1;
+    prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical);
+    for (int r = 0; r < 4; r++) remove(hp[r]);
+
+    /* review fix 5: debug dump files are created exclusively and never at a truncated path */
+    {
+        char dir[256], big[400], tgt[300], lnk[300];
+        snprintf(dir, sizeof dir, "%s", tmp && *tmp ? tmp : "/tmp");
+        size_t dl = strlen(dir);
+        if (dl && dir[dl - 1] == '/') dir[dl - 1] = 0;
+        char nm[64];
+        snprintf(nm, sizeof nm, "interp_dump_%d.ppm", (int)getpid());
+        char full[300];
+        snprintf(full, sizeof full, "%s/%s", dir, nm);
+        remove(full);
+        FILE *f = interp_debug_create_file(dir, nm, big, sizeof big);
+        CHECK(f != NULL);
+        if (f) fclose(f);
+        CHECK(interp_debug_create_file(dir, nm, big, sizeof big) == NULL);   /* exists: never reused / truncated */
+        remove(full);
+        /* one byte short: a truncated path would be a creatable sibling name ("....pp") - refused, nothing created */
+        char trunc[300];
+        snprintf(trunc, sizeof trunc, "%s", full);
+        trunc[strlen(trunc) - 1] = 0;
+        remove(trunc);
+        CHECK(interp_debug_create_file(dir, nm, big, strlen(full)) == NULL);
+        FILE *chk = fopen(trunc, "r");
+        CHECK(chk == NULL);
+        if (chk) fclose(chk);
+        remove(trunc);
+        chk = fopen(full, "r");
+        CHECK(chk == NULL);
+        if (chk) fclose(chk);
+        /* a symlink planted at the predictable name: not followed, its target untouched */
+        snprintf(tgt, sizeof tgt, "%s/interp_dump_target_%d", dir, (int)getpid());
+        snprintf(lnk, sizeof lnk, "%s/%s", dir, nm);
+        remove(tgt);
+        remove(lnk);
+        FILE *t = fopen(tgt, "w");
+        if (t) { fputs("keep", t); fclose(t); }
+        CHECK(symlink(tgt, lnk) == 0);
+        CHECK(interp_debug_create_file(dir, nm, big, sizeof big) == NULL);
+        t = fopen(tgt, "r");
+        char kb[8] = "";
+        if (t) { if (!fgets(kb, sizeof kb, t)) kb[0] = 0; fclose(t); }
+        CHECK(!strcmp(kb, "keep"));
+        remove(lnk);
+        remove(tgt);
+    }
     interp_debug_set_producer_modes(-1, -1, "");
 }
 static void test_producer_wiring(void) {
