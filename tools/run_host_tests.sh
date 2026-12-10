@@ -409,7 +409,7 @@ EOF
     SDL_CFLAGS=(-I"$TMP/sdl_stub")
 }
 
-# --- 3. Standalone render tests (spec_key, prog_cache, render_shadow, texpack_async) ---
+# --- 3. Standalone render tests (spec_key, prog_cache, fogcmd, interp, render_shadow, interp_sandbox, texpack_async) ---
 suite_render_standalone() {
     # every glGetError of the renderer / platform layer goes through gl.h's gl_err_take / gl_err_drain (the
     # frame-interpolation capture window attributes errors whoever drains them): no other call may exist
@@ -429,6 +429,13 @@ suite_render_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/fogcmd.c native/render/test/fogcmd_test.c -o "$TMP/fogcmd_test$m" || return 1
         "$TMP/fogcmd_test$m" || return 1
+        # frame interpolation Phase 1 math core (SPEC-frame-interpolation section 6.2): the game's float model
+        # (single precision, no FMA contraction; SSE on x86 so 32-bit does not round through x87)
+        local -a fpm=(-ffp-contract=off)
+        case $(clang -m"$m" -dumpmachine) in x86_64*|i?86*) fpm+=(-msse2 -mfpmath=sse) ;; esac
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing "${fpm[@]}" \
+            native/render/interp_math.c native/render/test/interp_test.c -lm -o "$TMP/interp_test$m" || return 1
+        "$TMP/interp_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
             -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
@@ -854,7 +861,7 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache, fogcmd, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
+run_suite "render_standalone (spec_key, prog_cache, fogcmd, interp, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
 run_suite "platform_standalone (render_early, pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
 run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
