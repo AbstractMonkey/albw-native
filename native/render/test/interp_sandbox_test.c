@@ -147,8 +147,9 @@ typedef struct {
     GLuint ebo;
     int alive, replay, bound_once;   /* (not part of what a draw fetches: vao_hash covers en..ebo) */
 } MVao;
-typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; int noattr; } MProg;   /* tc: texcfg as uploaded;
-   noattr: its vertex shader declares no inputs (render.c's SCAN_VS: gl_VertexID) - a draw fetches no array */
+typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; int noattr, unit0_only; } MProg;   /* tc: texcfg as
+   uploaded; noattr: its vertex shader declares no inputs (render.c's SCAN_VS: gl_VertexID) - a draw fetches no array;
+   unit0_only: its fragment shader's one sampler is unit 0's 2D texture (SCAN_FS: `img`) - nothing else bound is read */
 
 static MTex *g_tex;
 static MFbo *g_fbo;
@@ -858,9 +859,13 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
         for (int l = 0; l < 32; l++) if (p->set[l]) h = h_mix(h_mix(h, (uint64_t)l), p->u[l]);
     }
     h = h_mix(h, ff_state());
-    for (int u = 0; u < 3; u++) h = h_mix(h_mix(h, tex_content(G.t2d[u])), tex_eff_params(G.t2d[u], u));
-    for (int u = 0; u < 3; u++) if (G.tcube[u]) h = h_mix(h_mix(h, 0xC0BE), tex_content(G.tcube[u]));
     const MProg *p = G.prog >= 50000 ? &g_prog[G.prog - 50000] : NULL;
+    /* only what the program samples: the scan-out program reads unit 0 alone, so a texture left bound on units 1-2
+       (e.g. the screen target being drawn, bound when it was created) is not part of its result */
+    int nu = p && p->unit0_only ? 1 : 3;
+    for (int u = 0; u < nu; u++) h = h_mix(h_mix(h, tex_content(G.t2d[u])), tex_eff_params(G.t2d[u], u));
+    if (nu == 3)
+        for (int u = 0; u < 3; u++) if (G.tcube[u]) h = h_mix(h_mix(h, 0xC0BE), tex_content(G.tcube[u]));
     /* the shader's texcube0 (unit 3): sampled when texture 0 is on with a cube type (texcfg.x & 1, texcfg.z == 1) */
     if (p && (p->tc[0] & 1) && p->tc[2] == 1)
         h = h_mix(h_mix(h_mix(h, 0xC0B3), tex_content(G.tcube[3])), tex_eff_params(G.tcube[3], 3));
@@ -1105,10 +1110,11 @@ int texpack_poll(TexpackResult *out) {
 
 GLuint gl_program(const char *vs, const char *fs);
 GLuint gl_program(const char *vs, const char *fs) {
-    U(fs);
     GLuint p = new_prog();
     /* a vertex shader with no input (render.c's SCAN_VS: gl_VertexID only) fetches no vertex array */
     g_prog[p - 50000].noattr = vs && !strstr(vs, " in ") && !strstr(vs, "\nin ") && strstr(vs, "gl_VertexID") != NULL;
+    /* a fragment shader whose one sampler is `img` (render.c's SCAN_FS) samples unit 0's 2D texture alone */
+    g_prog[p - 50000].unit0_only = fs && strstr(fs, "uniform sampler2D img;") && !strstr(fs, "tex1") && !strstr(fs, "samplerCube");
     return p;
 }
 int gl_program_binary_supported(void);
@@ -4173,11 +4179,9 @@ static void final_hash_path(char *p, size_t cap, int r) {
     snprintf(p, cap, "%s/interp_final_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
     remove(p);
 }
-static void final_warmup(void) {   /* probes off: the screen targets and the first frames exist, nothing counted */
+static void final_warmup(void) {   /* no producer frame first: the game's VERIFY is on from its very first frame */
     interp_set_enabled(1);
     interp_debug_set_producer_modes(0, 0, "");
-    prod_frame(0, 1);
-    prod_frame(1, 1);
 }
 static uint32_t prod_seal_unpresented(void) {   /* a display kick sealed, its present not (yet) run */
     uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
@@ -4206,6 +4210,20 @@ static void final_canon_read_child(void) {
     CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical);
     CHECK(!strcmp(interp_producer_verify_status(&s1), "INCOMPLETE"));
     CHECK(final_has("read-failed=1") && !final_has("status=PASS"));
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+/* the very first producer frame, VERIFY on from the start (as the game runs it): no screen target exists before this
+   present, so it is created here (the mock leaves it bound on whatever unit was active - unit 1 after the game frame).
+   The scan-out samples unit 0 only, so the canonical and replay scan-outs must agree: PASS on submission 1 */
+static void final_first_frame_child(void) {
+    CHECK(!g_scr_fbo[0] && !g_scr_fbo[1]);
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    InterpProducerStats s;
+    prod_frame(0, 1);
+    interp_producer_stats(&s);
+    CHECK(s.probes == 1 && s.probe_replayed == 1 && s.identical == 1 && s.mismatched == 0 && s.read_errors == 0);
+    CHECK(!strcmp(interp_producer_verify_status(&s), "PASS") && final_has("verified=1 mismatched=0") && final_has("status=PASS"));
     interp_debug_set_producer_modes(-1, -1, "");
 }
 /* fix 2a: the final reporter with a sealed submission still waiting for its present: unpresented, never PASS /
@@ -4290,6 +4308,7 @@ static void test_final_canon_read_fallback(void) { run_child(final_canon_read_ch
 static void test_final_pending_unpresented(void) { run_child(final_pending_child); }
 static void test_final_abandon_hash_line(void) { run_child(final_abandon_child); }
 static void test_final_s2_geom(void) { run_child(final_geom_child); }
+static void test_final_first_frame_verify(void) { run_child(final_first_frame_child); }
 static void test_producer_wiring(void) {
     fflush(stdout); fflush(stderr);
     pid_t pid = fork();   /* the renderer state it changes (widescreen, state load) stays in the child */
@@ -4402,6 +4421,7 @@ static int run_suite(void) {
     test_final_pending_unpresented();
     test_final_abandon_hash_line();
     test_final_s2_geom();
+    test_final_first_frame_verify();
     test_perf();
 
     /* the strict profile held throughout */
