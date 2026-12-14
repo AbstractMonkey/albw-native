@@ -164,7 +164,10 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
  * TexMtx rows 0 / 1 produce s / t; their translations m[3] / m[7] interpolate across the wrap
  * (d = b - a; d -= round-half-away(d), i.e. roundf) only when that axis wraps Repeat (PICA wrap mode 2). A translation
  * change on a non-Repeat axis (clamp, border, mirrored repeat) is INTERP_CUT_UV_WRAP. Every other
- * element lerps linearly. */
+ * element lerps linearly. prev / curr / out are 3-row (12-float) buffers: TexMtx2 has only two rows
+ * (c17..c18, and c19 is the independently owned TexTran), so the caller pads it into a 12-float temp and
+ * never passes a contiguous register pointer. The Repeat wrap fits only the UV-attribute paths; projective
+ * texgen (m[3] divided by q) and TexTran need their own handling in the runtime wiring. */
 #define INTERP_WRAP_REPEAT 2
 InterpResult interp_texmtx(const float prev[12], const float curr[12], int wrap_s, int wrap_t, float alpha,
                            float out[12]);
