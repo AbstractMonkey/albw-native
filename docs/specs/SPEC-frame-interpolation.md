@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated |
+| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7) |
 | Base | `origin/master` @ `2939443d` |
 | Related | [ISSUES_TRIAGE.md](../../ISSUES_TRIAGE.md) Issue #3 ("120+ FPS"), PR #49 (unified 60 Hz pacing & dual-motor rumble), PR #71 (MTSDF pause UI & OSD), PR #80/#88 (`ss_convert` & RomFS protection), v0.4.1 (`GL_HIDDEN` `.dynsym` & `video_driver.h`), `qol_plat.c` (`ALBW_RECORD` / `ALBW_REPLAY`) |
 | Decision owner | Sean |
@@ -296,6 +296,15 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      any fallback clear!). `plat_composite` / `plat_composite_subframe` composites from
      `replay_screen[0]` when `alpha < 1.0` and from canonical `screens[0]` when `alpha == 1.0`
      (zero replay cost at `alpha == 1.0`, zero contamination of thumbnails or `ALBW_SHOT`!).
+   - *Status (Wave 2C): the presentation half is met under the debug present.* With `ALBW_INTERP=1
+     ALBW_INTERP_ALPHA=<a>` the present replays the sealed frame at `a` into `replay_screen[0]` and
+     `plat_composite_to` ([platform.c:3041](../../native/platform/platform.c)) shows that texture for the top screen
+     whenever this present's replay succeeded (`interp_present_take`, taken once per `plat_end_frame` at
+     [platform.c:3452](../../native/platform/platform.c), cleared after its composites; the top window only with
+     `g_separate`); otherwise the canonical `screens[0]`. Canonical `screens[0..1]` are never written, so `ALBW_SHOT` and
+     thumbnails stay canonical by construction. The debug present replays at `alpha == 1.0` too
+     (`ALBW_INTERP_ALPHA=1`); skipping the replay at `alpha == 1.0` is Phase 2's scheduling. Off on Android (the
+     second display's size race, PR #104 F3, is not fixed).
 
 ### 5.3 Resource Version Retention & Lock-Free Concurrency Contract (W2-C6, W2-M3)
 1. **Zero lock-order inversions (AB/BA deadlock prevention):**
@@ -310,10 +319,17 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `g_interp_inval_gen` and `render_cfg_gen` before issuing draws, and holds **zero registry
      locks across swaps, sleeps, or Core-0 token reacquisition**.
 2. **Immutable resource versions & deferred retirement (W2-M3):**
-   - `tp_drain()` ([render.c:4502](../../native/render/render.c)) must NOT overwrite a live texture
+   - `tp_drain()` ([render.c:5324](../../native/render/render.c)) must NOT overwrite a live texture
      in place while a retained replay frame references it — publish a new GL texture object (or
      defer replacement) and retire old GL textures/buffers/VAOs only once no retained frame and
      no pending GPU fence references them.
+   - *Status note (Wave 2C, design text above unchanged):* the code currently takes the conservative branch: a texture a
+     retained or building frame samples that canonical re-uploads / replaces (in its own object) makes that frame
+     ineligible first - `interp_texture_mutated` ([interp.c:377](../../native/render/interp.c)), called from
+     `tex_upload_body` ([render.c:3312](../../native/render/render.c)) and `tp_drain`
+     ([render.c:5363](../../native/render/render.c)), fallback `INTERP_FB_TEX_MUTATED`. Whether `tp_drain` should instead
+     publish a new texture object (keeping the retained frame replayable) or keep marking it ineligible is pending the
+     decision owner's call.
    - During replay (`R.replaying == 1`), strict **no-validate / no-upload** binds retained GL
      resource versions directly with their captured sampler/program state (never compiling shaders
      synchronously on a miss).
@@ -337,14 +353,14 @@ from `c79..c84` down to `c37..c42` overlap bone palettes and straddle 16-registe
   ignored by `ext_op`) carries only a low-cardinality static/reusable identity or bounded
   submission metadata index (with command-buffer space budgeted explicitly).
 - **Four independent ownership scopes (never colliding on one `active_owner_ptr`):**
-  1. **Pass / Camera scope:** Tagged at `camera_rec()` ([sdk/h3d.c:1674](../../native/sdk/h3d.c)),
+  1. **Pass / Camera scope:** Tagged at `camera_rec()` ([sdk/h3d.c:1671](../../native/sdk/h3d.c)),
      keyed by validated `(pass_target, view_ptr, lifetime_gen)` (direct callers `00132784`,
      `003BB8EC`, `002FF5D0`, `0054391C` verified non-stack, though not all are `cam+4`).
   2. **Model scope:** Tagged at `func_00170558`, `func_00387E58`, `func_002C3870`, `func_00171510`,
      explicitly carrying inherited model identity across `00170558`'s `prev`-element skip
-     ([sdk/h3d.c:2020](../../native/sdk/h3d.c)).
+     ([sdk/h3d.c:2015](../../native/sdk/h3d.c)).
   3. **Skinned palette write provenance (W2-M6):** Tagged directly at `func_005683D0`
-     ([sdk/h3d.c:1833](../../native/sdk/h3d.c)) and `func_00568224` ([sdk/h3d.c:1807](../../native/sdk/h3d.c))
+     ([sdk/h3d.c:1830](../../native/sdk/h3d.c)) and `func_00568224` ([sdk/h3d.c:1804](../../native/sdk/h3d.c))
      with exact `(model, skel, mesh, submesh_idx, start_reg = G8(loc, 2), bone_count, kind)` +
      skeleton snapshot into the submission host arena — completely immune to `c79`-down vertex
      light overlap and 16-reg chunk boundaries!
@@ -368,7 +384,7 @@ in `native/render/test/interp_test.c`:
      jump, non-consecutive submissions). On a cut, display canonical `curr` at every sub-frame.
    - `NormMtx` (`c3..c5`): verify equality with active `ViewMtx` upper 3×3 at capture (`1e-4`);
      derive from `View(α)` if matched, else rigid-interp on its own key. Audit env blocks CALLed
-     at [sdk/h3d.c:2244](../../native/sdk/h3d.c) and leave ambiguous values current.
+     at [sdk/h3d.c:2239](../../native/sdk/h3d.c) and leave ambiguous values current.
 3. **Rigid `WrldMtx` (`3x4` `[A | T]`):**
    - Jump/scale/handedness guards ($\|T_1 - T_0\|_2 > 4.0$, $s_j < 10^{-5}$, scale ratio $>2.5\times$,
      $\text{sign}(\det A)$ flip -> snap to `curr`). Polar/TRS + mirrored-prop handling + SLERP.
@@ -377,7 +393,7 @@ in `native/render/test/interp_test.c`:
      `nbones = *(int32_t*)(skel + 0x08)`, `parent_idx[b] = *(uint16_t*)(*(uint32_t*)(skel + 0x04) + 2*b)`
      (root when `parent >= nbones`), world matrices `W[b]` at `*(uint32_t*)(skel + 0x14) + b*0x30`,
      and static `inv_bind[b]` at `G32(G32(mesh, 0x2C), 0x70) + b*0x64 + 0x2C`
-     ([sdk/h3d.c:1836,1854](../../native/sdk/h3d.c)).
+     ([sdk/h3d.c:1833,1851](../../native/sdk/h3d.c)).
    - Snapshot `W[0..nbones-1]` once per skeleton per submission into the host arena (shared across
      all submeshes and weapon/shield attachments referencing that `skel`!).
    - At replay (per changed skeleton, cached for the sub-frame):
@@ -448,7 +464,7 @@ GLX, or gamescope.
        an integer multiple (`120 / 180 / 240`), or 144 Hz `5:12`.
      - **Early wake before work (W2-M9):** In Free mode, wake ahead of the target presentation
        slot by `replay_est_ns + composite_est_ns` (NOT right before swap!), and cap sub-frame spin
-       tails (`<= 300 us`) while leaving `pace_mark_work_end()` ([platform.c:3031](../../native/platform/platform.c))
+       tails (`<= 300 us`) while leaving `pace_mark_work_end()` ([platform.c:3087](../../native/platform/platform.c))
        strictly for the canonical tick.
 
 ### 7.2 Full Budget Accounting & Resumable Maintenance (W2-M9, C5)
@@ -458,20 +474,20 @@ GLX, or gamescope.
   completion (timer queries where available), actual presentation delta, queue depth, missed
   display slots, and worst-case guest tick delay across `render_scale` 1×–4×.
 - **Resumable maintenance with guaranteed progress (W2-M9):** Break shader finalization, prewarm,
-  `tp_drain()` ([render.c:4502](../../native/render/render.c)), and op-pool GC
-  ([render.c:4646–4666](../../native/render/render.c)) into bounded incremental steps that run in
+  `tp_drain()` ([render.c:5324](../../native/render/render.c)), and op-pool GC
+  ([render.c:5500–5520](../../native/render/render.c)) into bounded incremental steps that run in
   mid-tick idle slots when headroom exists AND guarantee bounded forward progress even at 60 Hz or
   during sustained sub-frame drops (never starving).
 - **Sub-frame loop & `plat_end_frame` preservation:** Runs inside `albw_sched_block_begin/end`
-  ([platform.c:3402](../../native/platform/platform.c)) via `noinline frame_pace()` -> `noinline
+  ([platform.c:3496](../../native/platform/platform.c)) via `noinline frame_pace()` -> `noinline
   plat_interp_subframes()` (holding zero registry locks across swaps/sleeps!). In dual-window
   `g_separate` mode, sub-frames present to the **top window only**. `plat_end_frame`'s inline
-  title block ([platform.c:3432](../../native/platform/platform.c)) stays untouched.
+  title block ([platform.c:3534](../../native/platform/platform.c)) stays untouched.
 - **Input & UI:** `plat_poll_subframe()` pumps window/display events, queues hotkeys/save requests
   to the tick boundary, and tracks held state vs queued button edges without ever invoking
   `plat_qol_input()`. Add `frame_rate 60 | 120 | 144 | match | unlocked` (default `60`; `ALBW_FPS`
   override) in `layout.{h,c}` and `Esc -> Video -> Frame Rate` in `menu.c`, pacing `menu_run()`
-  ([menu.c:2535](../../native/platform/menu.c)) at display Hz when enabled.
+  ([menu.c:2603](../../native/platform/menu.c)) at display Hz when enabled.
 
 ---
 
@@ -522,6 +538,24 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      readbacks, write errors and sealed frames never presented are hard failures
      (`interp-verify-fail:` / `interp-hash-fail:` records, `status=INCOMPLETE` summaries).
      `ALBW_RENDER_EARLY=0` has no producer.
+   - **Alpha admission & debug present (Wave 2C):** `interp_replay_frame` takes any finite alpha in `(0, 1]` (NaN,
+     infinities, `<= 0`, `> 1`: `INTERP_FB_ALPHA`, canonical). Below 1 the current frame is paired with the previous one
+     only when the previous is sealed and eligible, `submission_id == prev + 1`, both carry the same `render_cfg_gen` and
+     both pass the generation check; otherwise the replay snaps (the current frame exactly as at `alpha = 1.0`) and counts
+     the reason (`InterpAdmit`: no-prev, prev-ineligible, id-gap, cfg-gen, prev-gens; `ALBW_INTERP_PERF` "admission:"
+     and the producer report's "debug present:" counts) - never a silent fallback. Phase 0 has no interpolation scopes,
+     so a paired replay shows the current frame verbatim (its output equals the `alpha = 1.0` output). A paired replay
+     stamps the previous frame with its fence too. `ALBW_INTERP_ALPHA=<a>` (needs `ALBW_INTERP=1`; off on Android) makes
+     the present replay every eligible sealed frame at `a` and composite `replay_screen[0]` for the top screen (5.2.3);
+     a failed replay, a present of another top buffer or an ineligible seal composites the canonical target (counted,
+     `interp-present:` lines). With `ALBW_INTERP_VERIFY=1` as well, the `alpha = 1.0` compare runs first and the present
+     after it. **Gate (3) is met under the debug present:** `ALBW_SHOT` and save thumbnails read canonical
+     `screens[0..1]`, which the debug present never writes; the real-game check is an `ALBW_SHOT` / `ALBW_INTERP_HASH`
+     run with `ALBW_INTERP_ALPHA=0.5` identical to interpolation off (host test: `interp_sandbox_test` 29).
+     Open (not a Wave 2C change): on the `tools/overnight/route_press.txt` route to frame 7000, `ALBW_INTERP_VERIFY=1`
+     reports 98 replay-vs-canonical mismatches of 1 to 13 pixels with a channel delta of 1 (submissions 4522-4584, plus
+     8 later). The PR #103 build (`68695251`) gives the same 98 mismatches at the same submissions. The canonical hash
+     files are identical in both runs. The cause is replay rounding still to be found, and gate (1) needs it fixed.
 3. **Phase 1 PR — Submission-Scoped Provenance & Hierarchy/World-Light Math:**
    - Deliverables: independent pass/model/palette/material scopes, submission-owned host metadata
      (zero op-pool growth), `func_00676BF4` parent-local hierarchy skinning, `V_prod^-1`
