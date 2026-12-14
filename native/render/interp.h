@@ -57,9 +57,11 @@
  * replay re-checks both generations after the scan-out: a reader can never observe new data under an
  * old generation and still publish.
  *
- * Phase 0 replays alpha == 1.0 only (exact identity, the sandbox-leak gate); the real game's producer is wired
- * through sdk/gfx.c (see "producer wiring" below), where only debug probes replay. Phase 1 adds the
- * submission-scoped interpolation, Phase 2 the display scheduling (plat_end_frame integration).
+ * Phase 0 replays the current frame exactly (the sandbox-leak gate): alpha 1, or an alpha in (0, 1) admitted with the
+ * previous frame or snapped (InterpAdmit) - without interpolation scopes both show the current frame verbatim. The real
+ * game's producer is wired through sdk/gfx.c (see "producer wiring" below), where only debug probes replay (and, with
+ * ALBW_INTERP_ALPHA, the debug present). Phase 1 adds the submission-scoped interpolation, Phase 2 the display
+ * scheduling (plat_end_frame integration).
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
 #include <stddef.h>
@@ -74,7 +76,7 @@ typedef enum {
     INTERP_FB_NONE = 0,         /* replayed */
     INTERP_FB_DISABLED,         /* interpolation off (ALBW_INTERP=1 / interp_set_enabled) */
     INTERP_FB_NO_FRAME,         /* no sealed frame */
-    INTERP_FB_ALPHA,            /* alpha other than 1.0 (Phase 0 replays the identity only) */
+    INTERP_FB_ALPHA,            /* alpha refused: not finite, or outside (0, 1] */
     INTERP_FB_CFG_GEN,          /* render configuration changed since the capture (scale, widescreen, display, state load) */
     INTERP_FB_INVAL_GEN,        /* loader / memory invalidation since the capture began */
     INTERP_FB_NO_OUTPUT,        /* no transfer / copy into the top display buffer */
@@ -92,6 +94,26 @@ typedef enum {
 typedef enum { INTERP_CANONICAL = 0, INTERP_REPLAYED = 1 } InterpStatus;
 
 const char *interp_fallback_name(InterpFallback why);
+
+/* Alpha admission of a replay (interp_replay_frame). alpha == 1 replays the current frame alone (IDENTITY). An alpha in
+   (0, 1) blends the previous sealed frame towards the current one, so it needs both: the previous frame sealed and
+   eligible, the current one's submission id exactly the previous id + 1, the same render_cfg_gen at both captures, and
+   both frames passing the generation check now. Otherwise the replay SNAPS: it shows the current frame exactly as at
+   alpha 1 and counts the reason (never a silent fallback). Phase 0 has no interpolation scopes yet (Phase 1 adds them):
+   a PAIRED replay also shows the current frame verbatim, so its output equals the alpha 1 output. */
+typedef enum {
+    INTERP_ADMIT_IDENTITY = 0,           /* alpha == 1: the current frame alone */
+    INTERP_ADMIT_PAIRED,                 /* alpha < 1: previous + current admitted */
+    INTERP_ADMIT_SNAP_NO_PREV,           /* snapped: no sealed previous frame */
+    INTERP_ADMIT_SNAP_PREV_INELIGIBLE,   /* snapped: the previous frame is not eligible for replay */
+    INTERP_ADMIT_SNAP_ID_GAP,            /* snapped: submission id is not the previous id + 1 (a frame in between) */
+    INTERP_ADMIT_SNAP_CFG_GEN,           /* snapped: the two frames were captured under different render_cfg_gen */
+    INTERP_ADMIT_SNAP_PREV_GENS,         /* snapped: the previous frame fails the generation check (invalidated since) */
+    INTERP_ADMIT_COUNT
+} InterpAdmit;
+const char *interp_admit_name(InterpAdmit a);
+/* the admission of the last interp_replay_frame that returned INTERP_REPLAYED */
+InterpAdmit interp_last_admit(void);
 
 /* ------------------------------------------------------------------ lifecycle (GL thread) */
 
@@ -111,9 +133,10 @@ void interp_submission_abort(void);
 
 /* Replay the current frame at `alpha` into the sandbox and scan its top screen out into
  * replay_screen[0] (out_w x out_h; 0: no scan-out). INTERP_CANONICAL: show the canonical frame
- * (`why`). Phase 0: alpha == 1.0f only. Both generations are checked again after the scan-out (a
+ * (`why`). alpha must be finite and in (0, 1] (else INTERP_FB_ALPHA); below 1 it is admitted or
+ * snapped (InterpAdmit, interp_last_admit). Both generations are checked again after the scan-out (a
  * bump while the replay ran discards its output); a fence after the replay's commands covers every
- * object it sampled (deferred retirement). */
+ * object it sampled - the previous frame's too when the replay paired it (deferred retirement). */
 InterpStatus interp_replay_frame(float alpha, int out_w, int out_h, InterpFallback *why);
 /* replay_screen[0]'s texture after INTERP_REPLAYED (0 after a fallback) */
 unsigned interp_replay_output_tex(void);
@@ -176,6 +199,8 @@ typedef struct {
     uint64_t submissions, sealed, eligible, aborted;
     uint64_t replays, replayed, fallbacks;
     uint64_t fallback[INTERP_FB_COUNT];   /* by reason (ineligible seals count under their reason too) */
+    uint64_t paired, snapped;             /* replayed at alpha < 1: admitted with the previous frame / snapped */
+    uint64_t admit[INTERP_ADMIT_COUNT];   /* replayed frames by admission (IDENTITY: alpha 1; SNAP_*: the reason) */
     uint64_t submit_ns, submit_ns_max;    /* CPU: begin .. seal (canonical execution + capture) */
     uint64_t seal_ns, seal_ns_max;        /* CPU: closure + staging upload */
     uint64_t replay_ns, replay_ns_max;    /* CPU: interp_replay_frame */
@@ -326,6 +351,7 @@ typedef struct {
     uint32_t ext_draws, kept_ext_draws;   /* extension (render/h3d.c) draws captured / in the closure */
     uint32_t replayed_ext_draws;          /* extension draws the last replay of this frame drew (0 after a fallback) */
     size_t arena_bytes, vtx_bytes, idx_bytes;
+    uint64_t last_replay_fence;           /* fence point after the last replay that used this frame (0 none) */
 } InterpFrameInfo;
 /* which: 0 current, 1 previous, 2 building */
 int interp_debug_frame_info(int which, InterpFrameInfo *out);

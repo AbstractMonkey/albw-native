@@ -118,6 +118,12 @@ static const char *const FB_NAME[INTERP_FB_COUNT] = {
 const char *interp_fallback_name(InterpFallback why) {
     return (unsigned)why < INTERP_FB_COUNT ? FB_NAME[why] : "?";
 }
+static const char *const ADMIT_NAME[INTERP_ADMIT_COUNT] = {
+    "identity", "paired", "no-prev", "prev-ineligible", "id-gap", "cfg-gen", "prev-gens",
+};
+const char *interp_admit_name(InterpAdmit a) { return (unsigned)a < INTERP_ADMIT_COUNT ? ADMIT_NAME[a] : "?"; }
+static InterpAdmit g_last_admit;
+InterpAdmit interp_last_admit(void) { return g_last_admit; }
 
 /* ================================================================== generations (lock-free) */
 
@@ -867,6 +873,21 @@ static InterpFallback ip_gens_check(const Frame *f) {
     return INTERP_FB_NONE;
 }
 
+/* alpha admission (interp.h InterpAdmit), for a replay of `c` (the current frame, sealed and eligible). The current
+   frame's own generations are the replay's checks (a whole-frame fallback). A paired replay needs nothing re-checked for
+   the previous frame after the scan-out: admitted, both frames carry the generations current at admission, so the
+   replay's final check of the current frame fails exactly when the previous frame's would. */
+static InterpAdmit ip_admit(const Frame *c, float alpha) {
+    if (alpha == 1.0f) return INTERP_ADMIT_IDENTITY;
+    const Frame *p = g_prev >= 0 ? &g_fr[g_prev] : NULL;
+    if (!p || p->state != FR_SEALED) return INTERP_ADMIT_SNAP_NO_PREV;
+    if (!p->eligible) return INTERP_ADMIT_SNAP_PREV_INELIGIBLE;
+    if (c->submission_id != p->submission_id + 1u) return INTERP_ADMIT_SNAP_ID_GAP;
+    if (c->cfg_gen != p->cfg_gen) return INTERP_ADMIT_SNAP_CFG_GEN;
+    if (ip_gens_check(p) != INTERP_FB_NONE) return INTERP_ADMIT_SNAP_PREV_GENS;
+    return INTERP_ADMIT_PAIRED;
+}
+
 __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_w, int out_h, InterpFallback *why) {
     ip_cfg_load();
     uint64_t t0 = ip_now_ns();
@@ -875,12 +896,17 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
     if (why) *why = INTERP_FB_NONE;
     if (!g_enabled) return ip_replay_fail(INTERP_FB_DISABLED, why);
     if (g_replaying || g_cap_on) return ip_replay_fail(INTERP_FB_REENTRANT, why);
-    if (!(alpha == 1.0f)) return ip_replay_fail(INTERP_FB_ALPHA, why);
+    /* finite and in (0, 1]: NaN, infinities, <= 0 and > 1 are refused (the comparisons are false for NaN) */
+    if (!(alpha > 0.0f && alpha <= 1.0f)) return ip_replay_fail(INTERP_FB_ALPHA, why);
     Frame *f = g_curr >= 0 ? &g_fr[g_curr] : NULL;
     if (!f || f->state != FR_SEALED) return ip_replay_fail(INTERP_FB_NO_FRAME, why);
     if (!f->eligible) return ip_replay_fail(f->why ? f->why : INTERP_FB_NO_FRAME, why);
     InterpFallback g = ip_gens_check(f);
     if (g) return ip_replay_fail(g, why);
+    /* below 1: paired with the previous frame, or snapped (the current frame as at alpha 1, the reason counted). Phase 0
+       has no interpolation scopes: both replay the current frame verbatim */
+    InterpAdmit admit = ip_admit(f, alpha);
+    Frame *pf = admit == INTERP_ADMIT_PAIRED ? &g_fr[g_prev] : NULL;
     if (!render_replay_begin()) return ip_replay_fail(INTERP_FB_NO_GL, why);
     g_replaying = 1;
     ip_gl_load();
@@ -967,6 +993,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
        is dropped (ip_frame_clear) */
     uint64_t fence = ip_fence_mark();
     f->last_replay_fence = fence;
+    if (pf) pf->last_replay_fence = fence;   /* a paired replay uses the previous frame too (Phase 1 samples it) */
     ip_retire_stamp(NULL, fence);
     /* a loader / configuration change while the replay ran (after the per-node checks, during the scan-out
        or the fence): the output may mix old and new data - discard it */
@@ -981,6 +1008,10 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
     g_out_tex = out_w > 0 && out_h > 0 ? render_replay_screen_tex(0) : 0;
     g_perf.replayed++;
     g_perf.draws_replayed += draws;
+    g_perf.admit[admit]++;
+    if (admit == INTERP_ADMIT_PAIRED) g_perf.paired++;
+    else if (admit != INTERP_ADMIT_IDENTITY) g_perf.snapped++;
+    g_last_admit = admit;
     return INTERP_REPLAYED;
 }
 
@@ -1076,6 +1107,10 @@ void interp_perf_report(FILE *fp) {
     fprintf(fp, "interp-perf: fallback reasons:");
     for (int i = 1; i < INTERP_FB_COUNT; i++)
         if (p->fallback[i]) fprintf(fp, " %s %llu", FB_NAME[i], (unsigned long long)p->fallback[i]);
+    fprintf(fp, " | admission: identity %llu paired %llu snapped %llu", (unsigned long long)p->admit[INTERP_ADMIT_IDENTITY],
+            (unsigned long long)p->paired, (unsigned long long)p->snapped);
+    for (int i = INTERP_ADMIT_SNAP_NO_PREV; i < INTERP_ADMIT_COUNT; i++)
+        if (p->admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)p->admit[i]);
     fputc('\n', fp);
 }
 
@@ -1105,6 +1140,7 @@ int interp_debug_frame_info(int which, InterpFrameInfo *out) {
     out->arena_bytes = f->alen;
     out->vtx_bytes = f->vlen;
     out->idx_bytes = f->ilen;
+    out->last_replay_fence = f->last_replay_fence;
     return 1;
 }
 

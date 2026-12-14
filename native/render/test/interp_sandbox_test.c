@@ -81,6 +81,12 @@
  *      texture; the ALBW_RENDER_DUMP readers never read framebuffer 0.
  *  26. issue #102, on the scan-out path: a shown display whose resized image gets no framebuffer is not shown any more;
  *      an incomplete display-image framebuffer keeps no name (the transfer into it is no copy and clears nothing).
+ *  27. alpha admission: refused alphas (NaN, infinities, <= 0, > 1); paired vs snapped (no previous frame, ineligible
+ *      previous, submission id gap, render_cfg_gen change, invalidation since the previous capture) with the reason
+ *      counted; an invalidation between seal and replay falls back whole; alpha 0.5 output == alpha 1 output == A; C after
+ *      a paired alpha 0.5 B is identical to C without B (fork, with test 3).
+ *  28. retirement stamps: a frame keeps its stamp through the rotation to previous; a paired replay stamps the previous
+ *      frame with its own fence, a snapped one does not.
  */
 #define _GNU_SOURCE
 #include "../render.h"
@@ -92,6 +98,7 @@
 #include "../../platform/gl.h"
 
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -1549,7 +1556,7 @@ static int no_replay_bound(void) {
     return 1;
 }
 static int g_b_out_w = 400, g_b_out_h = 240;   /* the replay's scan-out size */
-static InterpStatus run_b(InterpFallback *why) {
+static InterpStatus run_b_at(float alpha, InterpFallback *why) {
     g_live_writes = g_replay_writes = g_b_draws = 0;
     g_hook_calls = 0;
     g_live_param_writes = 0;
@@ -1558,7 +1565,7 @@ static InterpStatus run_b(InterpFallback *why) {
     float ga0[16][4];
     memcpy(ga0, G.ga, sizeof ga0);
     uint64_t vao0 = vao_hash();
-    InterpStatus s = interp_replay_frame(1.0f, g_b_out_w, g_b_out_h, why);
+    InterpStatus s = interp_replay_frame(alpha, g_b_out_w, g_b_out_h, why);
     /* the generic attribute values (context state) and every VAO the replay did not create: exactly as found */
     CHECK(!memcmp(ga0, G.ga, sizeof ga0));
     CHECK(vao_hash() == vao0);
@@ -1567,6 +1574,7 @@ static InterpStatus run_b(InterpFallback *why) {
     for (int u = 0; u < 8; u++) CHECK(G.samp[u] == samp0[u]);
     return s;
 }
+static InterpStatus run_b(InterpFallback *why) { return run_b_at(1.0f, why); }
 
 /* the replay falls back, or reproduces exactly what canonical scanned out (invariant 1) */
 static uint64_t top_now(void) { return tex_content(render_debug_display_tex((uintptr_t)g_disp_top, NULL)); }
@@ -1670,12 +1678,16 @@ static void test_sandbox_and_exactness(void) {
 typedef struct { uint64_t result, trace; Canon canon; unsigned draws; int ok; } CResult;
 /* end: render_frame_end between B (or its absence) and C; without it C's first command follows the replay
    directly and must not inherit any of B's GL state (programs, bindings, FBOs, VAOs, uniforms) */
-static void run_c_child(int with_b, int end, CResult *out) {
+/* half: B at alpha 0.5, paired with the previous frame (9) */
+static void run_c_child(int with_b, int end, int half, CResult *out) {
     g_failures = 0;
+    CHECK(captured_frame(9, 0) == 1);
+    render_frame_end();
     CHECK(captured_frame(10, 0) == 1);
     if (with_b) {
         InterpFallback why;
-        CHECK(run_b(&why) == INTERP_REPLAYED);
+        CHECK(run_b_at(half ? 0.5f : 1.0f, &why) == INTERP_REPLAYED);
+        CHECK(interp_last_admit() == (half ? INTERP_ADMIT_PAIRED : INTERP_ADMIT_IDENTITY));
         CHECK(g_live_writes == 0);
     }
     if (end) render_frame_end();
@@ -1694,20 +1706,23 @@ static void run_c_child(int with_b, int end, CResult *out) {
     out->ok = g_failures == 0;
 }
 static void test_c_identical_without_b(void) {
-    CResult *res = mmap(NULL, 4 * sizeof(CResult), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    CResult *res = mmap(NULL, 8 * sizeof(CResult), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     CHECK(res != MAP_FAILED);
     if (res == MAP_FAILED) return;
-    memset(res, 0, 4 * sizeof *res);
-    for (int k = 0; k < 4; k++) {   /* bit 0: with B; bit 1: no render_frame_end before C */
+    memset(res, 0, 8 * sizeof *res);
+    /* bit 0: with B; bit 1: no render_frame_end before C; bit 2: B at alpha 0.5 (paired) instead of 1 */
+    for (int k = 0; k < 8; k++) {
+        if ((k & 4) && !(k & 1)) continue;   /* no B: no alpha */
         fflush(stdout); fflush(stderr);
         pid_t pid = fork();
-        if (pid == 0) { run_c_child(k & 1, !(k & 2), &res[k]); fflush(stdout); fflush(stderr); _exit(0); }
+        if (pid == 0) { run_c_child(k & 1, !(k & 2), (k & 4) != 0, &res[k]); fflush(stdout); fflush(stderr); _exit(0); }
         int st = 0;
         waitpid(pid, &st, 0);
         CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
     }
-    for (int k = 0; k < 4; k += 2) {
-        const CResult *a = &res[k], *b = &res[k + 1];
+    for (int j = 0; j < 4; j++) {   /* without B (k) against B at alpha 1 (k + 1) and at alpha 0.5 (k + 5) */
+        int k = j & 2;
+        const CResult *a = &res[k], *b = &res[k + ((j & 1) ? 5 : 1)];
         CHECK(a->ok && b->ok);
         CHECK(a->draws > 0 && a->draws == b->draws);
         CHECK(a->trace == b->trace);
@@ -1717,7 +1732,132 @@ static void test_c_identical_without_b(void) {
         CHECK(a->canon.pend == b->canon.pend);
         CHECK(a->canon.sgen == b->canon.sgen && a->canon.cgen == b->canon.cgen);
     }
-    munmap(res, 4 * sizeof(CResult));
+    munmap(res, 8 * sizeof(CResult));
+}
+
+/* 27. alpha admission: alpha in (0, 1] or refused (canonical); below 1 the previous frame is paired with the current
+   one only when it is sealed and eligible, the ids are consecutive, both were captured under the same render_cfg_gen and
+   both pass the generation check - otherwise the replay snaps (the current frame exactly as at alpha 1) and counts why.
+   Phase 0 has no interpolation scopes: a paired replay's output is the alpha 1 output, which is canonical A */
+static void test_alpha_admission(void) {
+    InterpFallback why;
+    InterpPerf p0, p1;
+    interp_reset();
+    render_frame_end();
+    interp_perf_get(&p0);
+    /* no previous frame */
+    CHECK(captured_frame(600, 0) == 1);
+    uint64_t a = top_now();
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && why == INTERP_FB_NONE);
+    CHECK(interp_last_admit() == INTERP_ADMIT_SNAP_NO_PREV);
+    CHECK(tex_content(render_replay_disp_tex(0)) == a);
+    render_frame_end();
+    /* consecutive, same configuration: paired; output identical to alpha 1 and to A */
+    CHECK(captured_frame(601, 0) == 1);
+    a = top_now();
+    CHECK(run_b_at(1.0f, &why) == INTERP_REPLAYED);
+    CHECK(interp_last_admit() == INTERP_ADMIT_IDENTITY);
+    uint64_t disp1 = tex_content(render_replay_disp_tex(0)), out1 = tex_content(interp_replay_output_tex());
+    CHECK(disp1 == a && interp_replay_output_tex() != 0);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && why == INTERP_FB_NONE);
+    CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(tex_content(render_replay_disp_tex(0)) == a);
+    CHECK(interp_replay_output_tex() != 0 && tex_content(interp_replay_output_tex()) == out1);
+    CHECK(run_b_at(1e-6f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(run_b_at(0.999f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    /* refused: not finite, or outside (0, 1] - the canonical frame, nothing published */
+    const float bad[] = {0.0f, -0.0f, -0.5f, 1.5f, 1.0000001f, NAN, INFINITY, -INFINITY};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        InterpPerf q0, q1;
+        interp_perf_get(&q0);
+        why = INTERP_FB_NONE;
+        CHECK(run_b_at(bad[i], &why) == INTERP_CANONICAL && why == INTERP_FB_ALPHA);
+        CHECK(interp_replay_output_tex() == 0);
+        interp_perf_get(&q1);
+        CHECK(q1.fallback[INTERP_FB_ALPHA] == q0.fallback[INTERP_FB_ALPHA] + 1 && q1.replayed == q0.replayed);
+    }
+    render_frame_end();
+    /* a frame in between (submission id gap) */
+    CHECK(captured_frame(603, 0) == 1);
+    a = top_now();
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_ID_GAP);
+    CHECK(tex_content(render_replay_disp_tex(0)) == a);
+    render_frame_end();
+    /* render_cfg_gen changed between the two captures */
+    interp_notify_cfg_change();
+    CHECK(captured_frame(604, 0) == 1);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_CFG_GEN);
+    render_frame_end();
+    CHECK(captured_frame(605, 0) == 1);   /* both under the new generation */
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    render_frame_end();
+    /* an invalidation between the previous frame's capture and the current one: the previous fails its check */
+    interp_notify_inval();
+    CHECK(captured_frame(606, 0) == 1);
+    a = top_now();
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_PREV_GENS);
+    CHECK(tex_content(render_replay_disp_tex(0)) == a);
+    render_frame_end();
+    /* an invalidation between the seal and the replay: the current frame itself is stale - the whole replay falls back */
+    CHECK(captured_frame(607, 0) == 1);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    bump_from_thread(0);
+    CHECK(run_b_at(0.5f, &why) == INTERP_CANONICAL && why == INTERP_FB_INVAL_GEN);
+    CHECK(interp_replay_output_tex() == 0);
+    render_frame_end();
+    /* an ineligible previous frame (no top output) */
+    interp_submission_begin(608);
+    game_frame(0);
+    CHECK(interp_submission_seal(0) == 0);
+    CHECK(captured_frame(609, 0) == 1);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_PREV_INELIGIBLE);
+    render_frame_end();
+    /* counted: paired vs snapped, by reason */
+    interp_perf_get(&p1);
+    CHECK(p1.paired == p0.paired + 5);
+    CHECK(p1.snapped == p0.snapped + 5);
+    CHECK(p1.admit[INTERP_ADMIT_PAIRED] == p0.admit[INTERP_ADMIT_PAIRED] + 5);
+    CHECK(p1.admit[INTERP_ADMIT_IDENTITY] == p0.admit[INTERP_ADMIT_IDENTITY] + 1);
+    for (int r = INTERP_ADMIT_SNAP_NO_PREV; r < INTERP_ADMIT_COUNT; r++) CHECK(p1.admit[r] == p0.admit[r] + 1);
+    FILE *f = tmpfile();
+    if (f) {   /* the perf report names them */
+        interp_perf_report(f);
+        long n = ftell(f);
+        char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+        if (buf) {
+            rewind(f);
+            CHECK(fread(buf, 1, (size_t)n, f) == (size_t)n);
+            CHECK(strstr(buf, "paired 5") != NULL || p0.paired != 0);
+            CHECK(strstr(buf, "prev-ineligible 1") != NULL || p0.admit[INTERP_ADMIT_SNAP_PREV_INELIGIBLE] != 0);
+            free(buf);
+        }
+        fclose(f);
+    }
+}
+
+/* 28. a frame's retirement stamp (the fence after the last replay that used it) survives its rotation to previous, and a
+   paired replay - which uses the previous frame as well - moves the previous frame's stamp to its own fence */
+static void test_alpha_prev_stamp(void) {
+    InterpFallback why;
+    InterpFrameInfo c, pv;
+    CHECK(captured_frame(620, 0) == 1);
+    CHECK(run_b(&why) == INTERP_REPLAYED);
+    CHECK(interp_debug_frame_info(0, &c) && c.last_replay_fence != 0);
+    uint64_t f620 = c.last_replay_fence;
+    render_frame_end();
+    CHECK(captured_frame(621, 0) == 1);
+    CHECK(interp_debug_frame_info(1, &pv) && pv.submission_id == 620 && pv.last_replay_fence == f620);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(interp_debug_frame_info(0, &c) && interp_debug_frame_info(1, &pv));
+    CHECK(c.last_replay_fence > f620 && pv.last_replay_fence == c.last_replay_fence);
+    uint64_t f621 = c.last_replay_fence;
+    render_frame_end();
+    /* a snapped replay does not use the previous frame: its stamp stays */
+    CHECK(captured_frame(623, 0) == 1);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_ID_GAP);
+    CHECK(interp_debug_frame_info(1, &pv) && pv.submission_id == 621 && pv.last_replay_fence == f621);
+    CHECK(interp_debug_frame_info(0, &c) && c.last_replay_fence > f621);
+    render_frame_end();
 }
 
 /* 4 (second half): reads of attachments from before the capture */
@@ -4624,6 +4764,8 @@ static int run_suite(void) {
     test_rc2_fog_tex_bind();      /* forks: each child's first fog draw */
     test_sandbox_and_exactness();
     test_c_identical_without_b();
+    test_alpha_admission();
+    test_alpha_prev_stamp();
     test_uncaptured_dependencies();
     test_concurrent_generations();
     test_texture_retirement();
