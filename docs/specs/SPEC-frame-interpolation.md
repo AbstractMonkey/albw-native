@@ -49,8 +49,10 @@ determinism, audio sync, input record/replay, and same-build save / load 100% in
      `replay_screen[0]` presentation target — leaving real `Display` images, canonical
      `screens[0..1]`, live shared LUT textures, and live renderer state untouched.
    - **Lock-free invalidation generations:** Loader/background hooks bump an atomic generation
-     counter (zero lock inversion with `gfx g_lock -> render g_lock -> h3d g_mx`); GL resource
-     retirement and `tp_drain()` replacement are deferred while referenced by a replay frame.
+     counter (zero lock inversion with `gfx g_lock -> render g_lock -> h3d g_mx`); retirement of
+     replay-owned GL resources is deferred while a replay frame references them. Canonical textures
+     change in place, only at the tick boundary, and a frame that samples a changed texture is made
+     ineligible (5.3.2).
    - **Submission-owned semantic metadata & full math:** Keeps changing pose floats out of
      `render_rec()`'s op pool (avoiding `BOOT_LOG 208` pool-GC hitches), tracks pass / model /
      mesh-submesh / material-light-set scopes independently, reconstructs full parent-local
@@ -326,17 +328,27 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `g_interp_inval_gen` and `render_cfg_gen` before issuing draws, and holds **zero registry
      locks across swaps, sleeps, or Core-0 token reacquisition**.
 2. **Immutable resource versions & deferred retirement (W2-M3):**
-   - `tp_drain()` ([render.c:5324](../../native/render/render.c)) must NOT overwrite a live texture
-     in place while a retained replay frame references it — publish a new GL texture object (or
-     defer replacement) and retire old GL textures/buffers/VAOs only once no retained frame and
-     no pending GPU fence references them.
-   - *Status note (Wave 2C, design text above unchanged):* the code currently takes the conservative branch: a texture a
-     retained or building frame samples that canonical re-uploads / replaces (in its own object) makes that frame
-     ineligible first - `interp_texture_mutated` ([interp.c:377](../../native/render/interp.c)), called from
-     `tex_upload_body` ([render.c:3312](../../native/render/render.c)) and `tp_drain`
-     ([render.c:5363](../../native/render/render.c)), fallback `INTERP_FB_TEX_MUTATED`. Whether `tp_drain` should instead
-     publish a new texture object (keeping the retained frame replayable) or keep marking it ineligible is pending the
-     decision owner's call.
+   - **Canonical textures change in place, at the tick boundary only (decided 2026-12-14).** A game
+     re-upload (`tex_upload_body`), a texture-pack replacement (`tp_drain`) or mip growth writes the
+     entry's own GL object. Before the write, `interp_texture_mutated` makes every retained or building
+     frame that samples that object ineligible (fallback `INTERP_FB_TEX_MUTATED`). No new texture object
+     is published; the earlier publish-new design is dropped.
+   - Why this costs no in-between frames in practice: replay draws only `curr`'s captured draws, so an
+     in-between frame samples `curr`'s textures and never `prev`'s, and replay never reads
+     `prev->eligible`. The next tick's uploads happen after every sub-frame of the `(prev, curr)` pair is
+     presented. Only a texture that is sampled and then overwritten within the same submission (a
+     mid-submission DMA or block copy) loses that tick. Measured on 2026-12-14 (Linux headless, p103
+     build, about 30,800 ticks across Link's house, the castle, field areas, area boundaries and menus):
+     0 changed-bytes re-uploads without a pack and 0 same-submission losses. With the 4K pack, 119
+     replacements landed only in load bursts. Grass and flower sway is a per-instance model matrix,
+     texture-pattern animation binds a different texture, and UV scroll is `TexMtx`: none of them
+     re-uploads.
+   - Invariants that keep this true: (a) no replay or scheduler path may require `prev->eligible`;
+     (b) `tp_drain`, `tex_prewarm` and any other in-place texture write run only at the tick boundary,
+     after the last sub-frame of the pair and before the next submission (7.2); (c) all sub-frames of a
+     pair are presented before that tick's `render_frame_end` (7.1).
+   - Retire replay-owned GL textures, buffers and VAOs only once no retained frame and no pending GPU
+     fence references them.
    - During replay (`R.replaying == 1`), strict **no-validate / no-upload** binds retained GL
      resource versions directly with their captured sampler/program state (never compiling shaders
      synchronously on a miss).
@@ -486,7 +498,12 @@ GLX, or gamescope.
   `tp_drain()` ([render.c:5324](../../native/render/render.c)), and op-pool GC
   ([render.c:5500–5520](../../native/render/render.c)) into bounded incremental steps that run in
   mid-tick idle slots when headroom exists AND guarantee bounded forward progress even at 60 Hz or
-  during sustained sub-frame drops (never starving).
+  during sustained sub-frame drops (never starving). Exception: `tp_drain()` and `tex_prewarm()`
+  write canonical textures in place, so they never run between sub-frames; they stay at the tick
+  boundary (5.3.2 invariant b). Their progress is already guaranteed (`tp_drain` applies at least one
+  replacement per tick). One 4K replacement plus mip generation can still exceed the 2 ms budget in a
+  single item (measured up to 87 ms on software GL); splitting a replacement across ticks is a
+  separate follow-up.
 - **Sub-frame loop & `plat_end_frame` preservation:** Runs inside `albw_sched_block_begin/end`
   ([platform.c:3496](../../native/platform/platform.c)) via `noinline frame_pace()` -> `noinline
   plat_interp_subframes()` (holding zero registry locks across swaps/sleeps!). In dual-window
@@ -519,11 +536,13 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      `tools/run_host_tests.sh`, `tools/link.sh` `interp_` tripwire), resolved draw packets +
      versioned RTT dependency graph + replay twins + dedicated `R.replay_fog_tex` / `S.replay_tex`
      + `replay_screen[0]` + replay-owned VAOs + lock-free `g_interp_inval_gen` + deferred
-     `tp_drain()` retirement + `ALBW_INTERP_PERF=1` telemetry.
+     retirement of replay-owned resources + `interp_texture_mutated` ineligibility (5.3.2) +
+     `ALBW_INTERP_PERF=1` telemetry.
    - **Decisive A -> B -> C Sandbox-Leak Gate:** Run canonical render **A** -> forced replay **B**
      -> canonical render **C** (with inherited state), exercising LUT changes, partial RTT writes,
      shared depth, `tp_drain()` replacement, and concurrent loader invalidation (`h3d_register_file`,
-     DMA, audio) in between. Verify: (1) **B == A** pixel-identically at `alpha = 1.0`, (2) **C**
+     DMA, audio) in between. Verify: (1) **B == A** pixel-identically at `alpha = 1.0`, or B refused
+     with `INTERP_FB_TEX_MUTATED` when a texture A sampled was replaced in between, (2) **C**
      is pixel-identical to a run without **B**, and (3) `ALBW_SHOT` / save thumbnails from
      canonical `screens[0..1]` are pixel-identical to interpolation OFF at arbitrary `alpha`.
    - **Runtime producer wiring (Wave 2A):** `sdk/gfx.c` `albw_gfx_interp_begin` / `_end` bracket
@@ -588,6 +607,10 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      (`rumble_is_active_target() == 1`, `o->valid == 1`), and audio stability; (2) measured
      presentation-timestamp histograms, missed display slots, queue depth, and worst-case guest
      tick delay on Linux (X11/Wayland/gamescope), Windows (`ALBW.exe`), and Android.
+     (3) the `INTERP_FB_TEX_MUTATED` fallback count stays 0 with and without the 4K texture pack
+     outside load bursts, on a route that adds dialog text, a cutscene, a dungeon and effect-heavy
+     combat (not covered by the 2026-12-14 measurement; dynamic font sheets are the likeliest
+     CPU-written textures).
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
@@ -622,7 +645,7 @@ cross-build save states are best-effort, AGENTS.md section 2.)
     atomic `g_interp_inval_gen` + deferred GL resource retirement; zero locks held across swaps.
   - **W2-M1..M4:** Added entry-state capture, normalized resolved draw packets (post-`0x80` fixup),
     complete GL shadow invalidation, versioned RTT dependency graph, `tp_drain()` publish-new /
-    defer-free, `render_set_widescreen()` invalidation, whole-frame canonical fallback (no silent
+    defer-free (superseded 2026-12-14 by in-place writes plus ineligibility, 5.3.2), `render_set_widescreen()` invalidation, whole-frame canonical fallback (no silent
     single-draw drops), replay-owned VAOs, and zero-upload wall-strip handling.
   - **W2-M5..M7:** Moved changing pose data out of `render_rec()` op pool into submission-owned
     host metadata, split into 4 independent ownership scopes, used palette write provenance over
