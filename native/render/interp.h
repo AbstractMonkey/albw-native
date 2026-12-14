@@ -106,7 +106,8 @@ typedef enum {
     INTERP_ADMIT_PAIRED,                 /* alpha < 1: previous + current admitted */
     INTERP_ADMIT_SNAP_NO_PREV,           /* snapped: no sealed previous frame */
     INTERP_ADMIT_SNAP_PREV_INELIGIBLE,   /* snapped: the previous frame is not eligible for replay */
-    INTERP_ADMIT_SNAP_ID_GAP,            /* snapped: submission id is not the previous id + 1 (a frame in between) */
+    INTERP_ADMIT_SNAP_ID_GAP,            /* snapped: submission id is not the previous id + 1 (a canonical display kick
+                                            in between that was not sealed; aborted utility kicks take no id) */
     INTERP_ADMIT_SNAP_CFG_GEN,           /* snapped: the two frames were captured under different render_cfg_gen */
     INTERP_ADMIT_SNAP_PREV_GENS,         /* snapped: the previous frame fails the generation check (invalidated since) */
     INTERP_ADMIT_COUNT
@@ -236,7 +237,8 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  * swap. Nothing else is a submission: keepalive presents, the post-wait 00601390 (it finds nothing left), the HOME /
  * sleep / keyboard paths (00322BF0), loader lists (006013F0) and ALBW_RENDER_EARLY=0 never open one. A bracketed kick
  * is sealed only when it really wrote the top display image (render_display_write_seq moved: a GL copy into it
- * succeeded); anything else (a utility kick, a zero-size transfer, a skipped copy) is aborted.
+ * succeeded); anything else (a utility kick, a zero-size transfer, a skipped copy) is aborted, and its id goes back
+ * (interp_producer_end): submission ids number the canonical display kicks only, consecutively.
  *
  * The debug probes do not run in the bracket: a sealed submission waits for its present. present_now (gfx.c, GL
  * thread, after the game released its display critical section) scans the screens out as always, reads back the
@@ -266,8 +268,10 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  *                         plat_end_frame's composite shows that texture in place of the top screen target
  *                         (interp_present_take: the top screen only - with two windows, the top window). Canonical
  *                         screens[0..1] are never written, so ALBW_SHOT, save thumbnails and ALBW_INTERP_HASH stay
- *                         canonical by construction. A failed replay, a present of another top buffer or a frame
- *                         without an eligible seal shows the canonical target (counted, "interp-present:" lines).
+ *                         canonical by construction. A failed replay or a present of another top buffer shows the
+ *                         canonical target (the "debug present:" counts, "interp-present:" lines); a frame without an
+ *                         eligible seal is not replayed and shows it too (counted under the producer's ineligible-seal
+ *                         fallback reasons, no "interp-present:" line).
  *                         With ALBW_INTERP_VERIFY=1 too, the alpha 1 compare runs first and the present after it. */
 
 typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
@@ -278,14 +282,16 @@ InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t 
 /* 1 when the producer brackets anything (ALBW_INTERP or ALBW_INTERP_HASH); 0: the hooks do nothing at all */
 int interp_producer_wanted(void);
 /* before the early 00601390: a new monotonic submission id (0: nothing wanted), and the capture opened under it
-   when ALBW_INTERP is on. top_mem: the top display buffer the kick is expected to write. */
+   when ALBW_INTERP is on. top_mem: the top display buffer the kick is expected to write. An aborted kick's id is
+   handed out again by the next call (interp_producer_end): ids number canonical display kicks only. */
 uint32_t interp_producer_begin(uintptr_t top_mem);
 typedef struct {
     uintptr_t top_mem, bot_mem;   /* display buffer storage (0: unknown) */
     uint8_t top_fresh, bot_fresh; /* the GFX transfer serial says this kick wrote it */
     int out_w, out_h;             /* top screen target size: the probe replay's scan-out (0: none) */
 } InterpProducerKick;
-/* after the swap: seal or abort; a sealed frame with a probe / hash wanted waits for its present */
+/* after the swap: seal or abort (an aborted kick returns its id); a sealed frame with a probe / hash wanted waits for
+   its present */
 void interp_producer_end(uint32_t id, const InterpProducerKick *k);
 /* present_now: 1 while a sealed frame waits for its probes (no environment read, no GL) */
 int interp_producer_probe_due(void);
@@ -298,7 +304,8 @@ void interp_producer_present(void);
    target (the debug present's replay_screen[0]), or 0 for the canonical target. Consumes it (a second call returns 0);
    never valid past this present (also cleared by interp_frame_maintenance, the next probe, any replay, interp_reset) */
 unsigned interp_present_take(void);
-/* pure: `s` is a whole number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything else (NaN, infinities, <= 0, > 1, junk) */
+/* pure: `s`, the whole string, is a number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything else (NaN, infinities, <= 0,
+   > 1 even where it rounds to 1.0f, an underflow to 0, leading white space, trailing junk) */
 int interp_parse_alpha(const char *s, float *out);
 /* debug / tests: the debug present's alpha (< 0 keeps ALBW_INTERP_ALPHA's, 0 off) */
 void interp_debug_set_present_alpha(float alpha);
@@ -338,7 +345,7 @@ typedef struct {
     uint64_t present_replays, presented;              /* ALBW_INTERP_ALPHA: debug present replays / shown */
     uint64_t present_fallbacks, present_other_top;    /* ... canonical shown: a failed replay / another top buffer */
     uint64_t present_admit[INTERP_ADMIT_COUNT];       /* ... shown, by admission (paired, snapped by reason) */
-    uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason */
+    uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
     uint32_t last_id;
 } InterpProducerStats;

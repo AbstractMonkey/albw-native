@@ -4284,22 +4284,23 @@ static void producer_wiring_child(void) {
     CHECK(id1 != 0 && !interp_capturing());
     CHECK(interp_debug_frame_info(0, &fi) && fi.sealed && fi.eligible && fi.submission_id == id1);
     CHECK(fi.cfg_gen == interp_cfg_gen());
-    /* a utility kick is aborted: the sealed frame stays current, nothing is left building */
+    /* a utility kick is aborted: the sealed frame stays current, nothing is left building, and its id goes back (ids
+       number canonical display kicks only) */
     uint32_t id2 = prod_frame(0, 0);
-    CHECK(id2 > id1 && !interp_capturing());
+    CHECK(id2 == id1 + 1 && !interp_capturing());
     CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
     CHECK(!interp_debug_frame_info(2, &fi));
     interp_producer_stats(&s1);
     CHECK(s1.opened == s0.opened + 2 && s1.sealed == s0.sealed + 1 && s1.eligible == s0.eligible + 1);
     CHECK(s1.not_display == s0.not_display + 1 && s1.probes == s0.probes);   /* no probe without VERIFY / PERF */
-    CHECK(s1.last_id == id2);
+    CHECK(s1.last_id == id1);
     /* review fix 1: the GFX serial moved but nothing was drawn into the top display (a zero-width transfer, a COPY
        the renderer skipped): aborted, never sealed */
     interp_producer_stats(&s0);
     uint32_t idz = prod_kind(0, PK_ZERO_B2L);
     uint32_t idc = prod_kind(0, PK_SKIPPED_COPY);
     interp_producer_stats(&s1);
-    CHECK(idz > id2 && idc > idz && !interp_capturing());
+    CHECK(idz == id1 + 1 && idc == id1 + 1 && s1.last_id == id1 && !interp_capturing());
     CHECK(s1.sealed == s0.sealed && s1.not_display == s0.not_display + 2);
     CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
     /* render_display_write_seq moves on a real copy into the display only */
@@ -4721,7 +4722,8 @@ static void present_alpha_child(void) {
     CHECK(interp_parse_alpha("1", &a) && a == 1.0f);
     CHECK(interp_parse_alpha("1e-3", &a) && a > 0.0f && a < 0.01f);
     static const char *const bad[] = {"0", "-0", "-0.5", "1.5", "1.0001", "nan", "NaN", "inf", "-inf", "", "abc", "0.5x",
-                                      "0.5 ", "1e-60"};
+                                      "0.5 ", "1e-60",
+                                      " 0.5", "\t1", "1.00000001"};   /* review: leading space; > 1 rounding to 1.0f */
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         a = 0.25f;
         CHECK(!interp_parse_alpha(bad[i], &a) && a == 0.25f);
@@ -4804,6 +4806,67 @@ static void present_alpha_child(void) {
     CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED);   /* the present ran after the compare */
     CHECK(interp_present_take() != 0);
     CHECK(report_has("debug present: replays"));
+    render_frame_end();
+    /* review: VERIFY and the debug present, the replay falls back - the identity probe and the present replay the same
+       frame, and the fallback reason is counted once for it (the present's in present_fallbacks) */
+    interp_producer_stats(&s0);
+    g_prod_pre_probe = pp_bump_inval;
+    prod_frame(0, 1);
+    g_prod_pre_probe = NULL;
+    interp_producer_stats(&s1);
+    CHECK(interp_present_take() == 0);
+    CHECK(s1.present_fallbacks == s0.present_fallbacks + 1);
+    CHECK(s1.fallback[INTERP_FB_INVAL_GEN] == s0.fallback[INTERP_FB_INVAL_GEN] + 1);
+    render_frame_end();
+    interp_debug_set_producer_modes(0, 0, NULL);
+    /* review: a utility kick (aborted, no frame) between two sealed frames is no frame in between - consecutive ids,
+       paired, not an id gap */
+    prod_frame(0, 1);
+    render_frame_end();
+    (void)interp_present_take();
+    InterpFrameInfo fa;
+    CHECK(interp_debug_frame_info(0, &fa) && fa.sealed);
+    interp_producer_stats(&s0);
+    prod_frame(0, 0);   /* a utility kick */
+    uint32_t idu = prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.not_display == s0.not_display + 1);
+    CHECK(idu == fa.submission_id + 1 && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(s1.present_admit[INTERP_ADMIT_PAIRED] == s0.present_admit[INTERP_ADMIT_PAIRED] + 1);
+    CHECK(s1.present_admit[INTERP_ADMIT_SNAP_ID_GAP] == s0.present_admit[INTERP_ADMIT_SNAP_ID_GAP]);
+    CHECK(interp_present_take() != 0);
+    render_frame_end();
+    /* a display kick in between that was not captured (here: hash-only, the producer numbers it but captures nothing)
+       is a canonical frame in between: it keeps its id, and the next frame snaps as an id gap */
+    prod_frame(0, 1);
+    render_frame_end();
+    (void)interp_present_take();
+    char hp[512];
+    final_hash_path(hp, sizeof hp, 9);
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, 0, hp);   /* hash-only: ids handed out, nothing captured */
+    CHECK(interp_producer_wanted());
+    prod_frame(0, 1);
+    interp_debug_set_producer_modes(0, 0, "");
+    remove(hp);
+    interp_set_enabled(1);
+    prod_frame(0, 1);
+    CHECK(interp_last_admit() == INTERP_ADMIT_SNAP_ID_GAP);
+    CHECK(interp_present_take() != 0);
+    render_frame_end();
+    /* review (coverage): a present texture not yet taken is gone after a replay, a present without a waiting frame, or
+       interp_reset - never a stale replay_screen[0] */
+    prod_frame(0, 1);
+    CHECK(interp_replay_frame(1.0f, 400, 240, NULL) == INTERP_REPLAYED && interp_present_take() == 0);
+    render_frame_end();
+    prod_frame(0, 1);
+    CHECK(!interp_producer_probe_due());
+    interp_producer_present();
+    CHECK(interp_present_take() == 0);
+    render_frame_end();
+    prod_frame(0, 1);
+    interp_reset();
+    CHECK(interp_present_take() == 0);
     render_frame_end();
     /* off: nothing presented */
     interp_debug_set_producer_modes(0, 0, NULL);

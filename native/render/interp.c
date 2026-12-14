@@ -77,15 +77,18 @@ static size_t g_arena_max, g_stage_max;
 static int g_verify_on;            /* ALBW_INTERP_VERIFY (producer probe + readback compare) */
 static const char *g_hash_path;    /* ALBW_INTERP_HASH (canonical display hashes, also without ALBW_INTERP) */
 static const char *g_verify_dump;  /* ALBW_INTERP_VERIFY_DUMP (mismatch PPMs) */
+#ifndef ALBW_ANDROID   /* no debug present on Android (PR #104 F3) */
 static float g_present_alpha;      /* ALBW_INTERP_ALPHA: the debug present's alpha (0: off) */
+#endif
 
 int interp_parse_alpha(const char *s, float *out) {
-    if (!s || !*s) return 0;
+    if (!s || (unsigned char)*s <= ' ') return 0;   /* empty, or leading white space (strtod would skip it) */
     char *end = NULL;
     double v = strtod(s, &end);   /* (strtod: in the Windows loader's import table; strtof is not) */
     if (end == s || *end) return 0;
+    if (!(v > 0.0 && v <= 1.0)) return 0;   /* NaN, infinities, <= 0, > 1 - before narrowing: 1.00000001 is > 1 */
     float a = (float)v;
-    if (!(a > 0.0f && a <= 1.0f)) return 0;   /* NaN, infinities, <= 0 (an underflow to 0 included), > 1 */
+    if (!(a > 0.0f)) return 0;   /* an underflow to 0 */
     if (out) *out = a;
     return 1;
 }
@@ -1231,6 +1234,7 @@ InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t 
 static int ip_verify(void) { return g_force_verify >= 0 ? g_force_verify : g_verify_on; }
 static float ip_present_alpha(void) {
 #ifdef ALBW_ANDROID
+    (void)g_force_alpha;   /* set by interp_debug_set_present_alpha, never used here */
     return 0.0f;   /* no debug present on Android (PR #104 F3) */
 #else
     return g_force_alpha >= 0.0f ? g_force_alpha : g_present_alpha;
@@ -1365,8 +1369,9 @@ static void ip_verify_fail(uint64_t *ctr, uint32_t id, const char *what) {
 }
 
 /* the A -> B gate on the presented output: B (the forced alpha = 1.0 replay's scan-out, replay_screen[0], at the top
-   screen's size) against A (the top screen target as canonical render_scanout left it this present) */
-static __attribute__((noinline)) void ip_probe_identity(void) {
+   screen's size) against A (the top screen target as canonical render_scanout left it this present). Returns 1 when
+   the replay fell back (its reason counted in g_prod.fallback) */
+static __attribute__((noinline)) int ip_probe_identity(void) {
     uint32_t id = g_pend.id;
     InterpFallback why = INTERP_FB_NONE;
     g_prod.probes++;
@@ -1378,14 +1383,14 @@ static __attribute__((noinline)) void ip_probe_identity(void) {
         if ((unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
         if (ip_verify() && ip_log_due(g_prod.probes - g_prod.probe_replayed))
             fprintf(stderr, "interp-verify: submission %u: replay fell back (%s)\n", (unsigned)id, interp_fallback_name(why));
-        return;
+        return 1;
     }
     g_prod.probe_replayed++;
-    if (!ip_verify() || !canon_ok) return;
-    if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return; }
+    if (!ip_verify() || !canon_ok) return 0;
+    if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return 0; }
     uint8_t *b = NULL;
     int bw = 0, bh = 0;
-    if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return; }
+    if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return 0; }
     const uint8_t *a = g_pend.px[0];
     int aw = g_pend.w[0], ah = g_pend.h[0];
     if (aw != bw || ah != bh) {
@@ -1411,12 +1416,15 @@ static __attribute__((noinline)) void ip_probe_identity(void) {
         }
     }
     free(b);
+    return 0;
 }
 
 /* ALBW_INTERP_ALPHA, the debug present: the waiting frame replayed at `alpha` (admitted or snapped) into
    replay_screen[0], handed to plat_end_frame's composite in place of the top screen target. Only when this present
-   shows the sealed frame's top buffer and the replay succeeded; anything else leaves the canonical target (counted) */
-static __attribute__((noinline)) void ip_present_replay(float alpha) {
+   shows the sealed frame's top buffer and the replay succeeded; anything else leaves the canonical target (counted).
+   `counted`: this frame's identity probe already counted a fallback reason (VERIFY) - a frame's reason is counted once
+   in g_prod.fallback, the present's own in present_fallbacks */
+static __attribute__((noinline)) void ip_present_replay(float alpha, int counted) {
     uint32_t id = g_pend.id;
     g_prod.present_replays++;
     if (g_pend.shown[0] != g_pend.top_mem) {   /* the replay would show another frame than the one on screen */
@@ -1430,7 +1438,7 @@ static __attribute__((noinline)) void ip_present_replay(float alpha) {
     unsigned tex = st == INTERP_REPLAYED ? interp_replay_output_tex() : 0;
     if (!tex) {
         if (st == INTERP_REPLAYED) why = INTERP_FB_NO_OUTPUT;   /* replayed without a scan-out size */
-        if ((unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
+        if (!counted && (unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
         g_prod.present_fallbacks++;
         if (ip_log_due(g_prod.present_fallbacks))
             fprintf(stderr, "interp-present: submission %u: canonical frame shown (%s)\n", (unsigned)id, interp_fallback_name(why));
@@ -1449,8 +1457,9 @@ static __attribute__((noinline)) void ip_present_replay(float alpha) {
    it runs without VERIFY) */
 static __attribute__((noinline)) void ip_probe_replay(void) {
     float pa = ip_present_alpha();
-    if (ip_verify() || !(pa > 0.0f)) ip_probe_identity();
-    if (pa > 0.0f) ip_present_replay(pa);
+    int counted = 0;
+    if (ip_verify() || !(pa > 0.0f)) counted = ip_probe_identity();
+    if (pa > 0.0f) ip_present_replay(pa, counted);
 }
 
 static uint64_t ip_fnv(const uint8_t *px, int w, int h) {
@@ -1528,6 +1537,11 @@ __attribute__((noinline)) void interp_producer_end(uint32_t id, const InterpProd
     } else if (a == INTERP_PROD_ABORT) {
         g_prod.not_display++;
     }
+    /* an aborted kick is no canonical submission: its id goes back, so submission ids number canonical display kicks
+       only (SPEC 5.1) and a utility kick between two sealed frames is no id gap for alpha admission. Off or on, so the
+       ALBW_INTERP_HASH files of both number their lines alike. A display kick that was not captured keeps its id: a
+       canonical frame in between */
+    if (a == INTERP_PROD_ABORT && g_prod.last_id == id) g_prod.last_id = id - 1u;
     if (a == INTERP_PROD_SEAL && (probe || g_hash_path)) {
         ip_pend_drop();
         g_pend.on = 1;
