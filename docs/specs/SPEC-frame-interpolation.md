@@ -227,7 +227,8 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
 ### 5.1 Submission Sealing, Entry-State Capture & Resolved Draw Packets (W2-M1, W2-M4)
 - **Explicit sealing:** Seal an `InterpFrame` on a complete canonical submission from the proven
   frame producer (ignoring keepalive presents and incomplete/non-display utility kicks), tagged
-  with a monotonic `submission_id` and `render_cfg_gen` (bumped on resize, scale, widescreen,
+  with a monotonic `submission_id` (consecutive across canonical submissions: an aborted kick
+  returns its id) and `render_cfg_gen` (bumped on resize, scale, widescreen,
   zoom, save-state load, pause, or display change).
 - **Capture hooks:** `render_exec_cmds` ([render.c:5002](../../native/render/render.c)),
   `render_exec_op` ([render.c:4781](../../native/render/render.c) — capturing leaf ops *including*
@@ -304,7 +305,13 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `g_separate`); otherwise the canonical `screens[0]`. Canonical `screens[0..1]` are never written, so `ALBW_SHOT` and
      thumbnails stay canonical by construction. The debug present replays at `alpha == 1.0` too
      (`ALBW_INTERP_ALPHA=1`); skipping the replay at `alpha == 1.0` is Phase 2's scheduling. Off on Android (the
-     second display's size race, PR #104 F3, is not fixed).
+     second display's size race, PR #104 F3, is not fixed). Real-game evidence for the platform half (Phase 0's replay
+     output equals the canonical target, so identical hashes and shots alone cannot tell which texture was composited):
+     a scratch build (never committed) that painted a 64x64 magenta block into the texture `interp_present_take` returns
+     showed that block in every `ALBW_WIN_SHOT` window shot of an `ALBW_INTERP_ALPHA=0.5` run (title screen, frames
+     600-1500, the top screen only in the window there), while its `ALBW_SHOT` top and bottom shots stayed identical to
+     interpolation off. Not covered by that run: the bottom screen's composite (not in the window at those frames) and
+     the clear after the composites (no host test compiles `plat_composite_to`).
 
 ### 5.3 Resource Version Retention & Lock-Free Concurrency Contract (W2-C6, W2-M3)
 1. **Zero lock-order inversions (AB/BA deadlock prevention):**
@@ -540,15 +547,17 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      `ALBW_RENDER_EARLY=0` has no producer.
    - **Alpha admission & debug present (Wave 2C):** `interp_replay_frame` takes any finite alpha in `(0, 1]` (NaN,
      infinities, `<= 0`, `> 1`: `INTERP_FB_ALPHA`, canonical). Below 1 the current frame is paired with the previous one
-     only when the previous is sealed and eligible, `submission_id == prev + 1`, both carry the same `render_cfg_gen` and
-     both pass the generation check; otherwise the replay snaps (the current frame exactly as at `alpha = 1.0`) and counts
+     only when the previous is sealed and eligible, `submission_id == prev + 1` (ids number canonical display kicks only:
+     an aborted utility kick returns its id, so only a display kick in between that was not sealed is an id gap), both
+     carry the same `render_cfg_gen` and both pass the generation check; otherwise the replay snaps (the current frame exactly as at `alpha = 1.0`) and counts
      the reason (`InterpAdmit`: no-prev, prev-ineligible, id-gap, cfg-gen, prev-gens; `ALBW_INTERP_PERF` "admission:"
      and the producer report's "debug present:" counts) - never a silent fallback. Phase 0 has no interpolation scopes,
      so a paired replay shows the current frame verbatim (its output equals the `alpha = 1.0` output). A paired replay
      stamps the previous frame with its fence too. `ALBW_INTERP_ALPHA=<a>` (needs `ALBW_INTERP=1`; off on Android) makes
      the present replay every eligible sealed frame at `a` and composite `replay_screen[0]` for the top screen (5.2.3);
-     a failed replay, a present of another top buffer or an ineligible seal composites the canonical target (counted,
-     `interp-present:` lines). With `ALBW_INTERP_VERIFY=1` as well, the `alpha = 1.0` compare runs first and the present
+     a failed replay or a present of another top buffer composites the canonical target (the "debug present:" counts,
+     `interp-present:` lines); an ineligible seal is not replayed and composites it too (counted under the producer's
+     ineligible-seal fallback reasons, no `interp-present:` line). With `ALBW_INTERP_VERIFY=1` as well, the `alpha = 1.0` compare runs first and the present
      after it. **Gate (3) is met under the debug present:** `ALBW_SHOT` and save thumbnails read canonical
      `screens[0..1]`, which the debug present never writes; the real-game check is an `ALBW_SHOT` / `ALBW_INTERP_HASH`
      run with `ALBW_INTERP_ALPHA=0.5` identical to interpolation off (host test: `interp_sandbox_test` 29).
