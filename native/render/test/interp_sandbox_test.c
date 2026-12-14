@@ -212,6 +212,7 @@ static int g_inject_fresh_vao_bind;     /* the next first bind of a fresh VAO na
 /* closure re-check #2 injections */
 static int g_inject_fresh_ab_bind;      /* the next first bind of a fresh buffer name to GL_ARRAY_BUFFER: rejected */
 static int g_inject_canon_incomplete = -1;   /* k >= 0: skip k status checks of non-replay FBOs, report the next incomplete */
+static int g_inject_incomplete_color_w;   /* w > 0: report the next non-replay FBO whose colour texture is w wide incomplete */
 static GLuint g_injected_incomplete;   /* ... the FBO it was reported for */
 static unsigned g_tex0_writes;   /* parameter / image writes through texture 0 (the default texture) */
 static unsigned g_reattach;   /* an FBO attachment re-pointed at another texture (the renderer attaches once per FBO) */
@@ -811,6 +812,13 @@ static GLenum mk_glCheckFramebufferStatus(GLenum t) {
         else if (!m->color && !m->depth) st = 0x8CD7;
         else if (!m->color && !g_gl_es && !m->draw_none) st = 0x8CDB;
         else if (!m->color && !g_gl_es && !m->read_none) st = 0x8CDC;
+    }
+    if (g_inject_incomplete_color_w > 0 && f && f < MAXN && !g_fbo[f].replay && g_fbo[f].color && g_fbo[f].color < MAXN &&
+        g_tex[g_fbo[f].color].w == g_inject_incomplete_color_w) {
+        g_inject_incomplete_color_w = 0;
+        g_injected_incomplete = f;
+        g_fbo[f].incomplete = 1;
+        return 0x8CD6;
     }
     if (g_inject_canon_incomplete >= 0 && f && f < MAXN && !g_fbo[f].replay && g_inject_canon_incomplete-- == 0) {
         g_injected_incomplete = f;
@@ -4886,6 +4894,59 @@ static void present_alpha_child(void) {
 }
 static void test_present_alpha(void) { run_child(present_alpha_child); }
 
+/* issue #102 (1) on the internal-scale and widescreen paths (GPT 6.3 Astra review of #136, F2): a shown display whose
+   image is re-created by render_set_scale / render_set_widescreen and gets no framebuffer. Its picture was not carried
+   across: not shown, not scanned out, until a copy into a working image succeeds. A later rescale that succeeds does
+   not show it again (nothing was copied into it). In a child: the scale and widescreen stay there */
+#define I102_RS_W 132   /* a display shape no other surface has (3:5, wide-shaped: widescreen re-creates it too) */
+#define I102_RS_H 220
+static uint8_t g_i102_rs_disp[I102_RS_W * I102_RS_H * 4];
+static int g_i102_rs_rows = 400;
+static void i102_rescale_toggle(int ws) {
+    if (ws) render_set_widescreen(g_i102_rs_rows = g_i102_rs_rows == 400 ? 427 : 400);
+    else render_set_scale(render_get_scale() == 1 ? 2 : 1);
+}
+static int i102_rs_xfer(void) {
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    return render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_rs_disp, I102_RS_W, I102_RS_H, RFMT_RGBA8, 0, 0);
+}
+static void i102_rescale_case(int ws) {
+    render_display_register(g_i102_rs_disp, sizeof g_i102_rs_disp, I102_RS_W, I102_RS_H, RFMT_RGBA8);
+    CHECK(i102_rs_xfer() == 1);
+    CHECK(render_display_shown(g_i102_rs_disp));
+    i102_rescale_toggle(ws);
+    CHECK(render_display_shown(g_i102_rs_disp));   /* a rescale that succeeds carries the picture across */
+    /* the display image's new framebuffer is incomplete (the next rescale's: width I102_RS_W x the scale after it) */
+    int scale_after = ws ? render_get_scale() : render_get_scale() == 1 ? 2 : 1;
+    g_inject_incomplete_color_w = I102_RS_W * scale_after;
+    g_injected_incomplete = 0;
+    i102_rescale_toggle(ws);
+    CHECK(g_inject_incomplete_color_w == 0 && g_injected_incomplete != 0);
+    g_inject_incomplete_color_w = 0;
+    (void)mk_glGetError();
+    unsigned fb = 1;
+    CHECK(render_debug_display_tex((uintptr_t)g_i102_rs_disp, &fb) != 0 && fb == 0);   /* the injected one */
+    CHECK(!render_display_shown(g_i102_rs_disp));
+    CHECK(render_scanout(0, g_i102_rs_disp) == 0);
+    /* a rescale that succeeds now has nothing to carry across: still not shown */
+    i102_rescale_toggle(ws);
+    (void)mk_glGetError();
+    CHECK(render_debug_display_tex((uintptr_t)g_i102_rs_disp, &fb) != 0 && fb != 0);
+    CHECK(!render_display_shown(g_i102_rs_disp));
+    CHECK(render_scanout(0, g_i102_rs_disp) == 0);
+    /* the next copy shows it again */
+    CHECK(i102_rs_xfer() == 1);
+    CHECK(render_display_shown(g_i102_rs_disp));
+    CHECK(render_scanout(0, g_i102_rs_disp) == 1);
+    render_frame_end();
+    render_display_unregister(g_i102_rs_disp);
+}
+static void i102_rescale_child(void) {
+    i102_rescale_case(0);
+    i102_rescale_case(1);
+}
+static void test_i102_rescale_no_fbo(void) { run_child(i102_rescale_child); }
+
 static void test_final_canon_read_fallback(void) { run_child(final_canon_read_child); }
 static void test_final_pending_unpresented(void) { run_child(final_pending_child); }
 static void test_final_abandon_hash_line(void) { run_child(final_abandon_child); }
@@ -5009,6 +5070,7 @@ static int run_suite(void) {
     test_rc2_display_no_fbo();
     test_i102_resize_no_fbo();
     test_i102_incomplete_display_fbo();
+    test_i102_rescale_no_fbo();   /* forks: the scale and widescreen changes stay in the child */
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
     test_producer_wiring();

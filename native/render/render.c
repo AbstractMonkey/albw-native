@@ -2801,7 +2801,7 @@ int render_scanout(int screen, const void *mem) {
     lock();
     Display *d = display_at((uintptr_t)mem);
     int ok = 0;
-    if (d && d->valid && d->img) {
+    if (d && d->valid && d->img && d->img->fbo) {   /* no framebuffer: nothing can have been copied into it */
         int sw, sh;
         plat_screen_size(screen, &sw, &sh);
         glViewport(0, 0, sw, sh);
@@ -2844,7 +2844,7 @@ int render_display_shown(const void *mem) {
     if (!mem || !render_ready()) return 0;
     lock();
     Display *d = display_at((uintptr_t)mem);
-    int ok = d && d->valid && d->img;
+    int ok = d && d->valid && d->img && d->img->fbo;
     unlock();
     return ok;
 }
@@ -3956,9 +3956,10 @@ static __attribute__((noinline)) void apply_frag(void) { apply_frag_ex(0); }
 
 /* Re-create one surface at the current scale, its old contents stretched into the new texture
  * (render targets the game reuses across frames, such as the screen capture behind the pause
- * menus, keep their picture). `old` = the scale the surface was made with. */
-static void surface_rescale(Surface *s, int old) {
-    if (!s->tex) return;
+ * menus, keep their picture). `old` = the scale the surface was made with. 1: the contents were
+ * carried across (both framebuffers usable); 0: the new texture holds none of them. */
+static int surface_rescale(Surface *s, int old) {
+    if (!s->tex) return 0;
     int oph = sph(s);
     GLuint otex = s->tex, ofbo = s->fbo;
     s->tex = s->fbo = 0;
@@ -3966,7 +3967,8 @@ static void surface_rescale(Surface *s, int old) {
     R.st.surfaces--;
     glDisable(GL_SCISSOR_TEST);
     rglColorMask(1, 1, 1, 1);
-    if (ofbo && s->fbo) {   /* framebuffer 0 is the window's: never read from or written to here */
+    int carried = ofbo && s->fbo;
+    if (carried) {   /* framebuffer 0 is the window's: never read from or written to here */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, ofbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo);
         invalidate_fbo();
@@ -3985,6 +3987,14 @@ static void surface_rescale(Surface *s, int old) {
     invalidate_tex_id(otex);
     glDeleteTextures(1, &otex);
     invalidate_frag_gl();
+    return carried;
+}
+
+/* a display image re-created at a new scale or widescreen size: what the display showed is gone unless it was carried
+   into the new image. Not shown again until a copy into a working image succeeds (issue #102; display_image's resize
+   does the same) */
+static void display_rescale(Display *d, int old) {
+    if (!surface_rescale(d->img, old)) d->valid = false;
 }
 
 int render_get_scale(void) { return R.scale; }
@@ -4003,7 +4013,7 @@ void render_set_scale(int scale) {
         invalidate_fbo();
         for (size_t i = 0; i < R.nsurf; i++) surface_rescale(R.surf[i], old);
         for (size_t i = 0; i < R.ndisp; i++)
-            if (R.disp[i].img) surface_rescale(R.disp[i].img, old);
+            if (R.disp[i].img) display_rescale(&R.disp[i], old);
         R.cur_fbo = fbo_for(R.cur_c, R.cur_d);
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
@@ -4030,7 +4040,7 @@ void render_set_widescreen(int rows) {
         for (size_t i = 0; i < R.nsurf; i++)
             if (surf_wide_shape(R.surf[i])) surface_rescale(R.surf[i], R.scale);
         for (size_t i = 0; i < R.ndisp; i++)
-            if (R.disp[i].img && surf_wide_shape(R.disp[i].img)) surface_rescale(R.disp[i].img, R.scale);
+            if (R.disp[i].img && surf_wide_shape(R.disp[i].img)) display_rescale(&R.disp[i], R.scale);
         R.cur_fbo = fbo_for(R.cur_c, R.cur_d);
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
