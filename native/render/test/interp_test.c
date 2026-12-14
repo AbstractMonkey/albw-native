@@ -101,6 +101,36 @@ static double rot_angle(const float a[12], const float b[12])
 
 static double quat_angle(InterpQuat q) { double w = fabs((double)q.w); return 2.0 * acos(w > 1 ? 1 : w) / DEG; }
 
+/* o = a * b (affine 3x4) in double precision, rounded once: the reference for interp_mtx34_mul */
+static void mul_ref(const float a[12], const float b[12], float o[12])
+{
+    double r[12];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 4; j++)
+            r[i * 4 + j] = (double)a[i * 4] * b[j] + (double)a[i * 4 + 1] * b[4 + j] + (double)a[i * 4 + 2] * b[8 + j] +
+                           (j == 3 ? (double)a[i * 4 + 3] : 0.0);
+    for (int i = 0; i < 12; i++) o[i] = (float)r[i];
+}
+
+/* ---- primitives: product and inverse against double-precision references (a general axis, so every
+ * off-diagonal term matters) ---- */
+
+static void test_mtx_primitives(void)
+{
+    float a[12], b[12], o[12], ref[12], inv[12];
+    mk(a, 1, 2, 3, 37, (const double[]){1.5, 0.7, 2.2}, (const double[]){0.4, -1.3, 2.1});
+    mk(b, -2, 0.5, 1, 71, (const double[]){0.8, 1.9, 1.1}, (const double[]){-0.6, 0.9, 1.7});
+    interp_mtx34_mul(a, b, o);
+    mul_ref(a, b, ref);
+    CHECK(max_diff(o, ref, 12) < 4 * EPS);
+    CHECK_NEAR(interp_mtx34_inverse(a, inv), det3d(a), 1e-5);
+    mul_ref(a, inv, o); /* A * A^-1 = I, computed independently of interp_mtx34_mul */
+    const float id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    CHECK(max_diff(o, id, 12) < 4 * EPS);
+    mul_ref(inv, a, o);
+    CHECK(max_diff(o, id, 12) < 4 * EPS);
+}
+
 /* ---- SLERP ---- */
 
 static void test_slerp(void)
@@ -277,13 +307,15 @@ static void skel_pose(float *w, double arm_deg, double elbow_deg, double root_x)
     const double s[3] = {1.5, 1.5, 1.5}, troot[3] = {root_x, 0, 0}, tsh[3] = {0, 1, 0}, tel[3] = {2, 0, 0},
                  tprop[3] = {0, 0, 1}, t4[3] = {7, 7, 7};
     float l[12];
-    mk(w + 0 * 12, 0, 1, 0, 0, s, troot);
+    /* the root is tilted about a general axis, so the parent inverse and the product use every term; the
+     * reference composes with mul_ref, not the multiply under test */
+    mk(w + 0 * 12, 1, 2, 0.5, 25, s, troot);
     mk(l, 0, 0, 1, arm_deg, ONE, tsh); /* shoulder: the 60 degree swing */
-    interp_mtx34_mul(w + 0 * 12, l, w + 3 * 12);
+    mul_ref(w + 0 * 12, l, w + 3 * 12);
     mk(l, 0, 0, 1, elbow_deg, ONE, tel); /* elbow at 2 units along the upper arm */
-    interp_mtx34_mul(w + 3 * 12, l, w + 1 * 12);
+    mul_ref(w + 3 * 12, l, w + 1 * 12);
     mk(l, 1, 0, 0, 20, ONE, tprop);
-    interp_mtx34_mul(w + 0 * 12, l, w + 2 * 12);
+    mul_ref(w + 0 * 12, l, w + 2 * 12);
     mk(w + 4 * 12, 1, 1, 0, 33, ONE, t4);
 }
 
@@ -492,6 +524,12 @@ static void test_view_and_cuts(void)
     float p2[16], ortho[16] = {0, 0.01f, 0, 0, -0.02f, 0, 0, 0, 0, 0, -0.01f, -1, 0, 0, 0, 1};
     CHECK(interp_view_cut(id, r1, persp, persp, 0) == 0);
     CHECK(interp_view_cut(id, r1, persp, ortho, 0) == INTERP_CUT_PROJ);
+    /* the type flip alone: an ortho with the perspective's xy focal entries */
+    memcpy(p2, persp, sizeof p2);
+    p2[14] = 0; p2[15] = 1;
+    CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_PROJ);
+    CHECK(interp_view_cut(id, r1, p2, persp, 0) == INTERP_CUT_PROJ);
+    CHECK(interp_view_cut(id, r1, p2, p2, 0) == 0);
     memcpy(p2, persp, sizeof p2);
     p2[1] *= 1.2f; p2[4] *= 1.2f; /* 20 % zoom: interpolate */
     CHECK(interp_view_cut(id, r1, persp, p2, 0) == 0);
@@ -707,6 +745,22 @@ static void test_light_dir(void)
     CHECK(interp_light_dir(id, d0, id, d1, id, 0.5f, o) == 0);
     CHECK_NEAR(o[0], sqrt(0.5), EPS);
     CHECK_NEAR(o[2], sqrt(0.5), EPS);
+    /* off the midpoint (where nlerp and slerp agree by symmetry): constant angular velocity, the angle
+     * from d0 is 90 a degrees (nlerp gives 18.4 at a = 0.25) */
+    for (int k = 1; k < 4; k += 2) {
+        float a = k / 4.0f;
+        CHECK(interp_light_dir(id, d0, id, d1, id, a, o) == 0);
+        CHECK_NEAR(o[0], cos(90.0 * a * DEG), EPS);
+        CHECK_NEAR(o[1], 0.0, EPS);
+        CHECK_NEAR(o[2], sin(90.0 * a * DEG), EPS);
+    }
+    /* the magnitude lerps while the direction slerps: |d| 1 -> 3 is 2 at a = 0.5 */
+    const float d3[3] = {0, 0, 3};
+    CHECK(interp_light_dir(id, d0, id, d3, id, 0.5f, o) == 0);
+    CHECK_NEAR(o[0], 2.0 * sqrt(0.5), 2 * EPS);
+    CHECK_NEAR(o[2], 2.0 * sqrt(0.5), 2 * EPS);
+    CHECK(interp_light_dir(id, d0, id, d3, id, 0.25f, o) == 0);
+    CHECK_NEAR(sqrt((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]), 1.5, 2 * EPS);
     /* antipodal guard: a direction flipping (dot < -0.999) has no shortest arc -> snap to curr */
     float n0[3] = {-1, 0, 0}, n1[3] = {0.9999f, 0.01f, 0};
     CHECK(interp_light_dir(id, d0, id, n0, id, 0.5f, o) == INTERP_CUT_ANTIPODAL && memcmp(o, n0, sizeof o) == 0);
@@ -787,6 +841,11 @@ static void test_uv_wrap(void)
     a[0] = 3e38f; b[0] = -3e38f;
     CHECK(interp_texmtx(a, b, 0, 0, 0.0f, o) == INTERP_CUT_NONFINITE);
     CHECK(interp_texmtx(a, b, 0, 0, 0.5f, o) == INTERP_CUT_NONFINITE);
+    /* in-range endpoints (9e11) whose delta (1.8e12) leaves the range: the delta guard, not the input check,
+     * cuts at every alpha */
+    a[0] = -9e11f; b[0] = 9e11f;
+    for (int k = 0; k < 3; k++)
+        CHECK(interp_texmtx(a, b, 0, 0, 0.5f * (float)k, o) == INTERP_CUT_NONFINITE && memcmp(o, b, sizeof o) == 0);
 }
 
 /* rigid / TRS non-finite and alpha-independence */
@@ -884,6 +943,7 @@ int main(void)
 {
     test_slerp();
     test_slerp_shortest_arc();
+    test_mtx_primitives();
     test_trs_roundtrip();
     test_rigid_mirrored();
     test_rigid_guards();
