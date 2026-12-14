@@ -1,6 +1,9 @@
 /* Headless sandbox-leak gate for the frame-interpolation replay (render/interp.c, render.c render_replay_*):
  * frame A is captured, B replays it (identity, alpha 1), C is the next canonical frame. The whole suite runs
- * twice (fork): against a strict desktop GL 3.3 core mock and against a GLES 3.2 mock (g_gl_es = 1).
+ * three times (fork): against a strict desktop GL 3.3 core mock, against a GLES 3.2 mock (g_gl_es = 1: the vertex
+ * / index streams mapped per upload) and against that GLES mock with GL_EXT_buffer_storage (g_mock_buffer_storage:
+ * the streams mapped once, persistently - render.c ALBW_STREAM=persist, the default on Android). The persistent
+ * stream's own cases (run_persist_suite) run in a fourth child.
  *
  * The mock GL is a small symbolic rasteriser: every texture / renderbuffer-like attachment has a content value
  * (real bytes for uploads, a hash of what was written for render targets), every draw has a digest of what it
@@ -57,7 +60,8 @@
  *  23. reviewer probes, each as a differential run (fork) where canonical output matters - draw trace, display /
  *      surface content, every texture entry's content + raw parameters and the name-normalised GL context state
  *      must be identical with and without the capture / replay: a program-binary save draining a rejected draw's
- *      error; glUnmapBuffer GL_FALSE (GLES: re-specified, capture failed); a rejected tp_drain bind after the seal;
+ *      error; glUnmapBuffer GL_FALSE (GLES: re-specified, capture failed); an index upload larger than the
+ *      index stream (dropped without a GL error: capture failed); a rejected tp_drain bind after the seal;
  *      one texture on two units with different mip / filter requests; replay sampler state vs a canonical cube draw;
  *      no framebuffer name for the seeds (default framebuffer never touched); an inherited binding whose texture
  *      is re-uploaded (nothing bound is deleted); the cube-pair query's active-unit restore; a rejected block copy.
@@ -141,13 +145,19 @@ typedef struct {
     int bound_once;          /* bound at least once (a fresh name's first bind is the rejectable one) */
 } MTex;
 typedef struct { int alive, replay; GLuint color, depth; int draw_none, read_none; int bound_once; } MFbo;
-typedef struct { int alive, replay; uint8_t *b; size_t n; int bound_once; } MBuf;
+typedef struct {
+    int alive, replay; uint8_t *b; size_t n; int bound_once;
+    int immutable;   /* glBufferStorageEXT: the store cannot be re-specified (glBufferData: GL_INVALID_OPERATION) */
+    int pmap;        /* mapped persistently: the pointer handed out is b itself */
+} MBuf;
 typedef struct {
     int en[16]; GLuint buf[16]; size_t off[16]; GLsizei stride[16]; GLint cnt[16]; GLenum type[16];
     GLuint ebo;
     int alive, replay, bound_once;   /* (not part of what a draw fetches: vao_hash covers en..ebo) */
 } MVao;
-typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; } MProg;   /* tc: texcfg as uploaded */
+typedef struct { uint64_t u[32]; int set[32]; GLint fog0; GLint tc[4]; int noattr, unit0_only; } MProg;   /* tc: texcfg as
+   uploaded; noattr: its vertex shader declares no inputs (render.c's SCAN_VS: gl_VertexID) - a draw fetches no array;
+   unit0_only: its fragment shader's one sampler is unit 0's 2D texture (SCAN_FS: `img`) - nothing else bound is read */
 
 static MTex *g_tex;
 static MFbo *g_fbo;
@@ -216,12 +226,10 @@ static void gstate_get(GState *out) { memcpy(out, &G, sizeof G); }
 static int gstate_eq(const GState *a, const GState *b) { return !memcmp(a, b, sizeof *a); }
 
 /* B accounting */
-static int g_in_b;               /* the test is between interp_replay_frame's begin and end (render_replaying) */
 static unsigned g_live_writes, g_replay_writes, g_b_draws, g_draws;
 static uint64_t g_draw_trace;    /* sequence hash of every draw (digest + destination) */
 static uint64_t g_canon_trace;   /* the same, canonical draws only (not render_replaying) */
 static unsigned g_canon_draws;
-static GLuint g_deleted_last;
 
 static int in_replay(void) { return render_replaying(); }
 
@@ -308,9 +316,22 @@ unsigned g_gl_err_seen;
 
 static void mk_glClear(GLbitfield m) { U(m); }
 static void mk_glFlush(void) {}
+static uint64_t tex_content(GLuint t);
+static int g_inject_read_err;   /* the next glReadPixels is rejected (GL_INVALID_OPERATION) */
+static int g_inject_read_skip;  /* ... after this many more reads succeed (0: the very next one) */
+static unsigned g_read_pixels;  /* glReadPixels calls (a synchronous readback: the producer probes' only ones) */
 static void mk_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, void *p) {
-    U(x); U(y); U(w); U(h); U(f); U(t); U(p);
+    U(x); U(y);
+    g_read_pixels++;
+    if (g_inject_read_err && g_inject_read_skip > 0) g_inject_read_skip--;
+    else if (g_inject_read_err) { g_inject_read_err = 0; g_gl_error = 0x0502; return; }
     if (!G.read_fbo) g_default_fb_touch++;   /* the window's framebuffer read */
+    /* RGBA8 reads of an FBO: every pixel carries the colour attachment's content digest (the producer's verify
+       readback compares a replayed image with the canonical one through this) */
+    if (p && G.read_fbo && G.read_fbo < MAXN && f == 0x1908 && t == 0x1401 && w > 0 && h > 0) {
+        uint64_t c = tex_content(g_fbo[G.read_fbo].color);
+        for (size_t i = 0, n = (size_t)w * (size_t)h * 4; i < n; i++) ((uint8_t *)p)[i] = (uint8_t)(c >> (8 * (i % 8)));
+    }
 }
 static void mk_glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) { U(r); U(g); U(b); U(a); }
 static void mk_glViewport(GLint x, GLint y, GLsizei w, GLsizei h) { G.vp[0] = x; G.vp[1] = y; G.vp[2] = w; G.vp[3] = h; }
@@ -335,11 +356,16 @@ static void mk_glDepthFunc(GLenum f) { G.depth_func = f; }
 static void mk_glDepthMask(GLboolean m) { G.depth_mask = m; }
 static const GLubyte *mk_glGetString(GLenum n) { U(n); return (const GLubyte *)"3.3.0 Mock"; }
 static GLenum mk_glGetError(void) { GLenum e = g_gl_error; g_gl_error = 0; return e; }
+static int g_mock_buffer_storage;   /* the mock exports GL_EXT_buffer_storage (glBufferStorageEXT, persistent maps) */
+static const GLubyte *mk_GetStringi(GLenum n, GLuint i) {
+    return g_mock_buffer_storage && n == 0x1F03 && i == 0 ? (const GLubyte *)"GL_EXT_buffer_storage" : NULL;
+}
 static int g_force_tex2d_query_zero;   /* revert probe: GL_TEXTURE_BINDING_2D always answers 0 */
 static void mk_glGetIntegerv(GLenum p, GLint *v) {
     if (!v) return;
     switch (p) {
     case 0x0D33: *v = g_max_tex; break;
+    case 0x821D: *v = g_mock_buffer_storage ? 1 : 0; break;   /* GL_NUM_EXTENSIONS */
     case 0x84E0: *v = (GLint)(0x84C0 + G.unit); break;
     case 0x8069: *v = g_force_tex2d_query_zero ? 0 : (GLint)G.t2d[G.unit & 7]; break;
     case 0x8514: *v = (GLint)G.tcube[G.unit & 7]; break;
@@ -401,7 +427,6 @@ static void mk_glDeleteTextures(GLsizei n, const GLuint *ids) {
         g_tex[t].px = NULL;
         g_tex[t].alive = 0;
         g_tex[t].deleted = 1;
-        g_deleted_last = t;
         for (int u = 0; u < 8; u++) { if (G.t2d[u] == t) G.t2d[u] = 0; if (G.tcube[u] == t) G.tcube[u] = 0; }
     }
 }
@@ -531,9 +556,13 @@ static void mk_glGenBuffers(GLsizei n, GLuint *ids) {
         ids[i] = b;
     }
 }
+static void ps_forget_buf(GLuint b);
 static void mk_glDeleteBuffers(GLsizei n, const GLuint *ids) {
     for (GLsizei i = 0; i < n; i++)
-        if (ids[i] && ids[i] < MAXN) { free(g_buf[ids[i]].b); g_buf[ids[i]].b = NULL; g_buf[ids[i]].alive = 0; }
+        if (ids[i] && ids[i] < MAXN) {
+            ps_forget_buf(ids[i]);   /* GL keeps a deleted buffer's store until the draws reading it are done */
+            free(g_buf[ids[i]].b); g_buf[ids[i]].b = NULL; g_buf[ids[i]].alive = 0; g_buf[ids[i]].immutable = g_buf[ids[i]].pmap = 0;
+        }
 }
 /* GL_ELEMENT_ARRAY_BUFFER is VAO state: desktop GL 3.3 core has no default VAO (an error with VAO 0); GLES has
    one (VAO 0 is a real object there) */
@@ -556,6 +585,7 @@ static void mk_glBindBuffer(GLenum t, GLuint b) {
 static void note_write_buf(GLuint b) {
     if (in_replay()) { if (g_buf[b].replay) g_replay_writes++; else g_live_writes++; }
 }
+static unsigned g_immutable_respecs;   /* glBufferData on an immutable store (must stay 0) */
 static void mk_glBufferData(GLenum t, GLsizeiptr s, const void *d, GLenum u) {
     U(u);
     GLuint *p = buf_binding(t);
@@ -563,11 +593,24 @@ static void mk_glBufferData(GLenum t, GLsizeiptr s, const void *d, GLenum u) {
     if (t == 0x8F37 && g_inject_upload_oom) { g_inject_upload_oom = 0; g_gl_error = 0x0505; return; }
     if (t == 0x8F37) g_copy_write_specs++;
     MBuf *m = &g_buf[*p];
+    if (m->immutable) { g_immutable_respecs++; g_gl_error = 0x0502; return; }
     note_write_buf(*p);
     free(m->b);
     m->n = (size_t)s;
     m->b = calloc(1, m->n ? m->n : 1);
     if (d) memcpy(m->b, d, m->n);
+}
+/* GL_EXT_buffer_storage: an immutable store */
+static void mk_BufferStorageEXT(GLenum t, GLsizeiptr s, const void *d, GLbitfield fl) {
+    U(fl);
+    GLuint *p = buf_binding(t);
+    if (!p || !*p || *p >= MAXN || g_buf[*p].immutable) { g_gl_error = 0x0502; return; }
+    MBuf *m = &g_buf[*p];
+    free(m->b);
+    m->n = (size_t)s;
+    m->b = calloc(1, m->n ? m->n : 1);
+    if (d) memcpy(m->b, d, m->n);
+    m->immutable = 1;
 }
 static void mk_glBufferSubData(GLenum t, GLintptr o, GLsizeiptr s, const void *d) {
     GLuint *p = buf_binding(t);
@@ -580,25 +623,35 @@ static void mk_glBufferSubData(GLenum t, GLintptr o, GLsizeiptr s, const void *d
 }
 /* buffer mapping (the GLES stream path). Fault injection: the next glUnmapBuffer reports GL_FALSE (the data store
    became undefined while mapped: OpenGL ES 3.2 §6.3.1) - the store's whole content is garbage afterwards */
-static int g_inject_unmap_false;
+static int g_inject_unmap_false;   /* n: the n-th glUnmapBuffer from now (1 = the next) */
 static struct { GLenum target; GLuint buf; size_t off, n; uint8_t *p; } g_map;
 static unsigned g_unmaps;
 static void *mk_MapBufferRange(GLenum t, GLintptr o, GLsizeiptr n, GLbitfield a) {
     GLuint *b = buf_binding(t);
     if (!b || !*b || *b >= MAXN || g_map.p || (size_t)o + (size_t)n > g_buf[*b].n) { g_gl_error = 0x0502; return NULL; }
+    if (a & 0x0040) {   /* MAP_PERSISTENT: immutable stores only; the client writes the store itself until it unmaps */
+        if (!g_buf[*b].immutable || g_buf[*b].pmap) { g_gl_error = 0x0502; return NULL; }
+        g_buf[*b].pmap = 1;
+        return g_buf[*b].b + o;
+    }
     if (a & 0x0008) memset(g_buf[*b].b, 0xCD, g_buf[*b].n);   /* INVALIDATE_BUFFER: undefined */
     g_map.target = t; g_map.buf = *b; g_map.off = (size_t)o; g_map.n = (size_t)n;
     g_map.p = malloc((size_t)n ? (size_t)n : 1);
     return g_map.p;
 }
 static GLboolean mk_UnmapBuffer(GLenum t) {
-    U(t);
+    GLuint *pb = buf_binding(t);
+    if (pb && *pb && *pb < MAXN && g_buf[*pb].pmap) {
+        g_buf[*pb].pmap = 0;
+        if (g_inject_unmap_false && !--g_inject_unmap_false) return 0;   /* the store was lost while mapped */
+        return 1;
+    }
     if (!g_map.p) { g_gl_error = 0x0502; return 0; }
     MBuf *m = &g_buf[g_map.buf];
     note_write_buf(g_map.buf);
     g_unmaps++;
     GLboolean ok = 1;
-    if (g_inject_unmap_false) { g_inject_unmap_false = 0; memset(m->b, 0xEE, m->n); ok = 0; }
+    if (g_inject_unmap_false && !--g_inject_unmap_false) { memset(m->b, 0xEE, m->n); ok = 0; }
     else memcpy(m->b + g_map.off, g_map.p, g_map.n);
     free(g_map.p);
     g_map.p = NULL;
@@ -848,9 +901,13 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
         for (int l = 0; l < 32; l++) if (p->set[l]) h = h_mix(h_mix(h, (uint64_t)l), p->u[l]);
     }
     h = h_mix(h, ff_state());
-    for (int u = 0; u < 3; u++) h = h_mix(h_mix(h, tex_content(G.t2d[u])), tex_eff_params(G.t2d[u], u));
-    for (int u = 0; u < 3; u++) if (G.tcube[u]) h = h_mix(h_mix(h, 0xC0BE), tex_content(G.tcube[u]));
     const MProg *p = G.prog >= 50000 ? &g_prog[G.prog - 50000] : NULL;
+    /* only what the program samples: the scan-out program reads unit 0 alone, so a texture left bound on units 1-2
+       (e.g. the screen target being drawn, bound when it was created) is not part of its result */
+    int nu = p && p->unit0_only ? 1 : 3;
+    for (int u = 0; u < nu; u++) h = h_mix(h_mix(h, tex_content(G.t2d[u])), tex_eff_params(G.t2d[u], u));
+    if (nu == 3)
+        for (int u = 0; u < 3; u++) if (G.tcube[u]) h = h_mix(h_mix(h, 0xC0BE), tex_content(G.tcube[u]));
     /* the shader's texcube0 (unit 3): sampled when texture 0 is on with a cube type (texcfg.x & 1, texcfg.z == 1) */
     if (p && (p->tc[0] & 1) && p->tc[2] == 1)
         h = h_mix(h_mix(h_mix(h, 0xC0B3), tex_content(G.tcube[3])), tex_eff_params(G.tcube[3], 3));
@@ -858,6 +915,7 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
     if (p && p->fog0 == 5) h = h_mix(h_mix(h, tex_content(G.t2d[6])), tex_eff_params(G.t2d[6], 6));
     if (p && p->set[LOC_FL_L]) h = h_mix(h_mix(h, tex_content(G.t2d[4])), tex_eff_params(G.t2d[4], 4));
     const MVao *v = &g_vao[G.vao];
+    if (p && p->noattr) return h;   /* no vertex input: nothing fetched, whatever arrays the VAO has on */
     for (GLsizei k = 0; k < count; k++) {
         int64_t vtx = first + k;
         if (indexed) {
@@ -874,8 +932,10 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
     }
     return h;
 }
+static uint64_t g_last_dg;   /* the last draw's digest (what it read: state, textures, vertices, indices) */
 static void do_draw(uint64_t dg) {
     GLuint f = G.draw_fbo;
+    g_last_dg = dg;
     /* desktop core: an enabled array's current generic value is undefined after the draw. Modelled for replay draws
        only (what the replay saves must not depend on it); canonical's attribute-value shadow is outside this gate */
     if (in_replay() && !g_gl_es)
@@ -890,17 +950,101 @@ static void do_draw(uint64_t dg) {
     g_draw_trace = h_mix(h_mix(g_draw_trace, dg), g_fbo[f].color ? tex_content(g_fbo[f].color) : 0);
     if (!in_replay()) { g_canon_trace = h_mix(h_mix(g_canon_trace, dg), g_fbo[f].color ? tex_content(g_fbo[f].color) : 0); g_canon_draws++; }
 }
+/* ---- persistent stream ring oracle (GL_EXT_buffer_storage; render.c PStream). The GPU reads a draw's vertex and
+   index bytes some time after the draw is issued, so a persistently mapped range must stay as it was at the draw
+   until a fence created AFTER that draw has been waited for successfully. Every draw from an immutable buffer
+   records the ranges it fetches (with a hash); a successful glClientWaitSync completes the draws issued before its
+   fence; a recorded range found changed while its draw is still pending is a race (g_ps_races). */
+static int g_ps_lag;                /* a slow GPU: fences signal on a blocking wait that flushes, never on a poll */
+static int g_ps_stuck;              /* fences never signal: every wait is TIMEOUT_EXPIRED */
+static int g_inject_wait_failed;    /* the next glClientWaitSync: GL_WAIT_FAILED (and GL_INVALID_VALUE) */
+static unsigned g_ps_races, g_ps_seq, g_ps_timeouts, g_ps_runaway, g_ps_blocking_waits;
+typedef struct { GLuint buf; size_t off, n; uint64_t h; unsigned seq; } PsRead;
+static PsRead *g_ps_rd;
+static size_t g_ps_nrd, g_ps_caprd;
+static unsigned *g_fence_seq;       /* by fence id: the draws issued when it was created */
+static size_t g_fence_seq_cap;
+static void ps_check(void) {
+    for (size_t i = 0; i < g_ps_nrd;) {
+        const PsRead *r = &g_ps_rd[i];
+        const MBuf *b = &g_buf[r->buf];
+        if (b->alive && b->b && r->off + r->n <= b->n && h_bytes(1, b->b + r->off, r->n) == r->h) { i++; continue; }
+        g_ps_races++;
+        g_ps_rd[i] = g_ps_rd[--g_ps_nrd];
+    }
+}
+static void ps_forget_buf(GLuint b) {
+    ps_check();
+    for (size_t i = 0; i < g_ps_nrd;)
+        if (g_ps_rd[i].buf == b) g_ps_rd[i] = g_ps_rd[--g_ps_nrd];
+        else i++;
+}
+static void ps_complete(uintptr_t fence) {   /* the fence signalled: every draw issued before it is done */
+    if (!fence || fence >= g_fence_seq_cap) return;
+    ps_check();
+    unsigned upto = g_fence_seq[fence];
+    for (size_t i = 0; i < g_ps_nrd;)
+        if (g_ps_rd[i].seq <= upto) g_ps_rd[i] = g_ps_rd[--g_ps_nrd];
+        else i++;
+}
+static void ps_note(GLuint buf, size_t off, size_t n) {
+    if (!buf || buf >= MAXN || !g_buf[buf].immutable || !g_buf[buf].b || !n || off + n > g_buf[buf].n) return;
+    if (g_ps_nrd == g_ps_caprd) {
+        g_ps_caprd = g_ps_caprd ? 2 * g_ps_caprd : 64;
+        g_ps_rd = realloc(g_ps_rd, g_ps_caprd * sizeof *g_ps_rd);
+        if (!g_ps_rd) abort();
+    }
+    g_ps_rd[g_ps_nrd++] = (PsRead){buf, off, n, h_bytes(1, g_buf[buf].b + off, n), g_ps_seq};
+}
+static void ps_note_draw(GLsizei count, int indexed, GLenum itype, size_t ioff, GLint base, GLint first) {
+    static const int tsz[] = {1, 1, 2, 2, 4, 4, 4};
+    if (!g_mock_buffer_storage || count <= 0) return;
+    ps_check();
+    g_ps_seq++;
+    const MVao *v = &g_vao[G.vao];
+    int64_t lo = first, hi = (int64_t)first + count - 1;
+    if (indexed) {
+        const MBuf *eb = &g_buf[v->ebo];
+        size_t isz = itype == GL_UNSIGNED_SHORT ? 2 : 1;
+        if (!eb->b || ioff + (size_t)count * isz > eb->n) return;
+        ps_note(v->ebo, ioff, (size_t)count * isz);
+        lo = INT64_MAX; hi = INT64_MIN;
+        for (GLsizei k = 0; k < count; k++) {
+            size_t o = ioff + (size_t)k * isz;
+            int64_t ix = (int64_t)(isz == 2 ? (uint32_t)(eb->b[o] | eb->b[o + 1] << 8) : eb->b[o]) + base;
+            if (ix < lo) lo = ix;
+            if (ix > hi) hi = ix;
+        }
+    }
+    if (lo < 0) return;
+    for (int i = 0; i < 12; i++) {
+        if (!v->en[i]) continue;
+        GLenum t = v->type[i];
+        size_t es = (size_t)((t >= 0x1400 && t <= 0x1406 ? tsz[t - 0x1400] : 4) * v->cnt[i]);
+        size_t st = v->stride[i] ? (size_t)v->stride[i] : es;
+        ps_note(v->buf[i], v->off[i] + (size_t)lo * st, (size_t)(hi - lo) * st + es);
+    }
+}
 static int draw_rejected(void) {   /* g_inject_draw_err = n: the n-th draw from now is rejected */
     if (!g_inject_draw_err || --g_inject_draw_err) return 0;
     g_gl_error = 0x0502;
     return 1;
 }
-static void mk_glDrawArrays(GLenum m, GLint first, GLsizei c) { if (!draw_rejected()) do_draw(draw_digest(m, c, 0, 0, 0, 0, first)); }
+static void mk_glDrawArrays(GLenum m, GLint first, GLsizei c) {
+    if (draw_rejected()) return;
+    if (c > (1 << 26)) { g_draws++; return; }   /* an absurd count: issued (counted), not worth digesting */
+    ps_note_draw(c, 0, 0, 0, 0, first);
+    do_draw(draw_digest(m, c, 0, 0, 0, 0, first));
+}
 static void mk_glDrawElements(GLenum m, GLsizei c, GLenum t, const void *i) {
-    if (!draw_rejected()) do_draw(draw_digest(m, c, 1, t, (size_t)(uintptr_t)i, 0, 0));
+    if (draw_rejected()) return;
+    ps_note_draw(c, 1, t, (size_t)(uintptr_t)i, 0, 0);
+    do_draw(draw_digest(m, c, 1, t, (size_t)(uintptr_t)i, 0, 0));
 }
 static void mk_DrawElementsBaseVertex(GLenum m, GLsizei c, GLenum t, const void *i, GLint b) {
-    if (!draw_rejected()) do_draw(draw_digest(m, c, 1, t, (size_t)(uintptr_t)i, b, 0));
+    if (draw_rejected()) return;
+    ps_note_draw(c, 1, t, (size_t)(uintptr_t)i, b, 0);
+    do_draw(draw_digest(m, c, 1, t, (size_t)(uintptr_t)i, b, 0));
 }
 
 /* ---- the rest of the fixed-function state */
@@ -959,11 +1103,32 @@ static void *mk_FenceSync(GLenum c, GLbitfield f) {
     U(c); U(f);
     if (g_inject_fence_err) { g_inject_fence_err = 0; g_gl_error = 0x0505; return NULL; }
     g_fences++;
+    if (g_fences >= g_fence_seq_cap) {
+        g_fence_seq_cap = g_fence_seq_cap ? 2 * g_fence_seq_cap : 256;
+        g_fence_seq = realloc(g_fence_seq, g_fence_seq_cap * sizeof *g_fence_seq);
+        if (!g_fence_seq) abort();
+    }
+    g_fence_seq[g_fences] = g_ps_seq;
     return (void *)(uintptr_t)g_fences;
 }
 static GLenum mk_ClientWaitSync(void *s, GLbitfield f, uint64_t t) {
-    U(f); U(t);
-    return g_fence_signaled || (uintptr_t)s <= g_fence_upto ? 0x911A : 0x911B;
+    if (g_inject_wait_failed) { g_inject_wait_failed = 0; g_gl_error = 0x0501; return 0x911D; }
+    if (t) g_ps_blocking_waits++;
+    if (g_ps_stuck) {
+        /* a caller that waits for ever is stopped here (reported: g_ps_runaway) so the test ends */
+        if (++g_ps_timeouts > 64) { g_ps_runaway = 1; return 0x911C; }
+        return 0x911B;
+    }
+    if (g_ps_lag) {
+        /* the fence is still in the client's command queue: only a wait that flushes (GL_SYNC_FLUSH_COMMANDS_BIT)
+           gets it to the GPU - a blocking wait without the bit times out (Codex round 2, finding 6) */
+        if (!t || !(f & 0x00000001)) return 0x911B;
+        ps_complete((uintptr_t)s);
+        return 0x911C;
+    }
+    if (!g_fence_signaled && (uintptr_t)s > g_fence_upto) return 0x911B;
+    ps_complete((uintptr_t)s);
+    return 0x911A;
 }
 static void mk_DeleteSync(void *s) { U(s); }
 static void mk_GenQueries(GLsizei n, GLuint *ids) { for (GLsizei i = 0; i < n; i++) ids[i] = new_name(); }
@@ -1002,7 +1167,7 @@ VoidFn SDL_GL_GetProcAddress(const char *name) {
     PROC(BeginQuery) PROC(EndQuery) PROC(GetQueryiv) PROC(GetQueryObjectuiv) PROC(GetQueryObjectui64v) PROC(ReadBuffer)
     PROC(DepthRangef) PROC(GenSamplers) PROC(BindSampler) PROC(SamplerParameteri) PROC(SamplerParameterf)
     PROC(SamplerParameterfv) PROC(GetTexParameteriv) PROC(MapBufferRange) PROC(UnmapBuffer)
-    PROC(GetVertexAttribfv)
+    PROC(GetVertexAttribfv) PROC(GetStringi) PROC(BufferStorageEXT)
 #undef PROC
 #define PROC2(n) if (!strcmp(name, #n)) return (VoidFn)mk_##n;
     PROC2(glUniform1iv) PROC2(glUniform4iv) PROC2(glUniform2i) PROC2(glUniform3f) PROC2(glUniform4f)
@@ -1093,7 +1258,14 @@ int texpack_poll(TexpackResult *out) {
 }
 
 GLuint gl_program(const char *vs, const char *fs);
-GLuint gl_program(const char *vs, const char *fs) { U(vs); U(fs); return new_prog(); }
+GLuint gl_program(const char *vs, const char *fs) {
+    GLuint p = new_prog();
+    /* a vertex shader with no input (render.c's SCAN_VS: gl_VertexID only) fetches no vertex array */
+    g_prog[p - 50000].noattr = vs && !strstr(vs, " in ") && !strstr(vs, "\nin ") && strstr(vs, "gl_VertexID") != NULL;
+    /* a fragment shader whose one sampler is `img` (render.c's SCAN_FS) samples unit 0's 2D texture alone */
+    g_prog[p - 50000].unit0_only = fs && strstr(fs, "uniform sampler2D img;") && !strstr(fs, "tex1") && !strstr(fs, "samplerCube");
+    return p;
+}
 int gl_program_binary_supported(void);
 int gl_program_binary_supported(void) { return 1; }
 int gl_load_program_binary(GLuint p, GLenum f, const void *d, GLsizei l);
@@ -1376,7 +1548,6 @@ static int g_b_out_w = 400, g_b_out_h = 240;   /* the replay's scan-out size */
 static InterpStatus run_b(InterpFallback *why) {
     g_live_writes = g_replay_writes = g_b_draws = 0;
     g_hook_calls = 0;
-    g_in_b = 1;
     g_live_param_writes = 0;
     GLuint samp0[8];
     memcpy(samp0, G.samp, sizeof samp0);
@@ -1384,7 +1555,6 @@ static InterpStatus run_b(InterpFallback *why) {
     memcpy(ga0, G.ga, sizeof ga0);
     uint64_t vao0 = vao_hash();
     InterpStatus s = interp_replay_frame(1.0f, g_b_out_w, g_b_out_h, why);
-    g_in_b = 0;
     /* the generic attribute values (context state) and every VAO the replay did not create: exactly as found */
     CHECK(!memcmp(ga0, G.ga, sizeof ga0));
     CHECK(vao_hash() == vao0);
@@ -2864,8 +3034,29 @@ static void scen_unmap(int inject) {
     game_frame(0);   /* the next frame streams normally */
     render_frame_end();
 }
+/* probe 2b: an indexed draw whose indices are larger than the whole index stream. render_draw_indexed drops it
+   before any GL command (#130), so no GL error says so: a dropped draw inside a capture window fails the capture
+   (gl_fault_note), as the map path's rejected upload did through its GL error before #130. Every profile */
+static void test_probe_persist_oversize(void) {
+    InterpFrameInfo fi;
+    size_t n = (2u << 20) / 2 + 8;   /* u16 indices: 16 bytes more than render.c's index stream (STREAM_BYTES / 4) */
+    uint16_t *big = calloc(n, sizeof *big);
+    if (!big) { CHECK(0); return; }
+    interp_submission_begin(215);
+    render_fill(g_aux, sizeof g_aux, 0x000000FFu, 32);
+    draw_quad((uintptr_t)g_aux, 0, 0, 0);
+    render_draw_indexed(RPRIM_TRIANGLES, big, 1, (uint32_t)n);   /* dropped */
+    draw_quad((uintptr_t)g_aux, 0, 0, 0);
+    top_transfer_of(g_aux);
+    CHECK(interp_submission_seal((uintptr_t)g_disp_top) == 0);
+    CHECK(interp_debug_frame_info(0, &fi) && !fi.eligible && fi.why == INTERP_FB_GL_ERROR);
+    render_frame_end();
+    CHECK(captured_frame(216, 0) == 1);   /* the next frame streams and captures normally */
+    render_frame_end();
+    free(big);
+}
 static void test_probe_unmap_false(void) {
-    if (!g_gl_es) return;   /* the mapped stream path is the GLES one */
+    if (!g_gl_es || g_mock_buffer_storage) return;   /* the map-per-upload stream path: GLES without persistent maps */
     DResult r[2];
     diff_run(scen_unmap, 2, r);
     diff_same(r, 2, "scen_unmap");
@@ -3754,7 +3945,592 @@ static void test_perf(void) {
     CHECK(p.replays == 0);
 }
 
+/* ================================================================== producer wiring (sdk/gfx.c -> interp_producer_*)
+ * Which kicks count as a producer frame (only a real GL write into the top display image seals), the submission
+ * ids / generations they carry, the render_cfg_gen events, and the debug probes, run at the present as sdk/gfx.c's
+ * present_now does: ALBW_INTERP_VERIFY's compare of the replay's scan-out (replay_screen[0]) with the screen target
+ * canonical render_scanout drew (and that it catches a wrong B), strict failure accounting (failed reads, frames never
+ * presented, write errors), ALBW_INTERP_PERF's probe replay, and ALBW_INTERP_HASH's hashes of the scanned-out screens
+ * (C unaffected by B: identical with and without the probe). */
+static GLuint g_scr_fbo[2], g_scr_tex[2];
+static int g_scr_perturb = -1;   /* debug: this screen target changes after its scan-out (a scan-out-stage difference) */
+static int g_scr_unbound = -1;   /* debug: this screen is scanned out with no screen target bound (framebuffer 0) */
+static void prod_corrupt_replay_screen(void) {   /* a wrong B in the presented replay target only */
+    GLuint t = render_replay_screen_tex(0);
+    if (t && t < MAXN) g_tex[t].sym ^= 0xBADull;
+}
+static void prod_present(void) {   /* sdk/gfx.c present_now: scan-out, the screen readback, the probes */
+    int probe = interp_producer_probe_due();
+    for (int s = 0; s < 2; s++) {
+        if (!g_scr_fbo[s]) {
+            int w, h;
+            plat_screen_size(s, &w, &h);
+            mk_glGenTextures(1, &g_scr_tex[s]);
+            mk_glBindTexture(GL_TEXTURE_2D, g_scr_tex[s]);
+            mk_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+            mk_glGenFramebuffers(1, &g_scr_fbo[s]);
+            mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_fbo[s]);
+            mk_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scr_tex[s], 0);
+        }
+        static const float opaque[4] = {0, 0, 0, 1};
+        mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_unbound == s ? 0 : g_scr_fbo[s]);
+        if (g_scr_unbound != s) {   /* the mock's draws mix into the old content: start each present from one value */
+            GLuint cm = G.cmask;
+            int sc = G.cap_scissor;
+            G.cmask = 15;
+            G.cap_scissor = 0;
+            mk_ClearBufferfv(0x1800 /* GL_COLOR */, 0, opaque);
+            G.cmask = cm;
+            G.cap_scissor = sc;
+        }
+        if (g_scr_unbound != s) CHECK(render_scanout(s, s ? (void *)g_disp_bot : (void *)g_disp_top) == 1);
+        if (g_scr_perturb == s) g_tex[g_scr_tex[s]].sym ^= 0x5CA7ull;
+        if (probe) interp_producer_screen(s, s ? (void *)g_disp_bot : (void *)g_disp_top);
+    }
+    if (probe) interp_producer_present();
+    mk_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+static InterpProducerKick prod_kick(int top_fresh) {
+    InterpProducerKick k;
+    memset(&k, 0, sizeof k);
+    k.top_mem = (uintptr_t)g_disp_top;
+    k.bot_mem = (uintptr_t)g_disp_bot;
+    k.top_fresh = (uint8_t)top_fresh;
+    k.bot_fresh = 1;
+    k.out_w = 400;
+    k.out_h = 240;
+    return k;
+}
+enum { PK_UTIL = 0, PK_DISPLAY, PK_ZERO_B2L, PK_SKIPPED_COPY };
+static uint32_t prod_kind(int flags, int kind) {   /* one bracketed early kick, then its present */
+    uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
+    switch (kind) {
+    case PK_DISPLAY: game_frame(flags); break;
+    case PK_UTIL: render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32); break;   /* no top transfer */
+    case PK_ZERO_B2L:   /* a zero-width transfer into the top display: the GFX serial moves, nothing is drawn */
+        render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);
+        CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, 0, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+        break;
+    case PK_SKIPPED_COPY:   /* a TextureCopy into the top display too small to be a whole-surface GL copy */
+        render_fill(g_rtt, sizeof g_rtt, 0x000000FFu, 32);
+        render_block_copy(g_main, g_disp_top, 64);
+        break;
+    }
+    InterpProducerKick k = prod_kick(kind != PK_UTIL);   /* the B2L / COPY requests did advance the GFX serial */
+    interp_producer_end(id, &k);
+    prod_present();
+    return id;
+}
+static uint32_t prod_frame(int flags, int top_fresh) { return prod_kind(flags, top_fresh ? PK_DISPLAY : PK_UTIL); }
+static int prod_read_hashes(const char *path, char lines[][64], int max) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int n = 0;
+    char buf[128];
+    while (n < max && fgets(buf, sizeof buf, f)) {
+        unsigned id;
+        char top[32], bot[32];
+        if (sscanf(buf, "%u %31s %31s", &id, top, bot) != 3) continue;
+        snprintf(lines[n++], 64, "%s %s", top, bot);   /* ids differ between runs only by where they start */
+    }
+    fclose(f);
+    return n;
+}
+static int report_has(const char *needle) {   /* interp_producer_report's text contains `needle` */
+    FILE *rf = tmpfile();
+    if (!rf) return 0;
+    interp_producer_report(rf);
+    long n = ftell(rf);
+    char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+    int hit = 0;
+    if (buf) {
+        rewind(rf);
+        hit = fread(buf, 1, (size_t)n, rf) == (size_t)n && strstr(buf, needle) != NULL;
+        free(buf);
+    }
+    fclose(rf);
+    return hit;
+}
+static void producer_wiring_child(void) {
+    InterpProducerStats s0, s1;
+    InterpFrameInfo fi;
+    /* pure policy */
+    CHECK(interp_producer_classify(0, 1, 0x1000) == INTERP_PROD_SKIP);   /* nothing bracketed */
+    CHECK(interp_producer_classify(0, 0, 0) == INTERP_PROD_SKIP);
+    CHECK(interp_producer_classify(7, 0, 0x1000) == INTERP_PROD_ABORT);  /* utility kick: no top transfer */
+    CHECK(interp_producer_classify(7, 1, 0) == INTERP_PROD_ABORT);       /* unknown top display buffer */
+    CHECK(interp_producer_classify(7, 1, 0x1000) == INTERP_PROD_SEAL);
+
+    /* off (default): nothing bracketed, nothing captured, no GL work */
+    interp_debug_set_producer_modes(0, 0, "");
+    interp_set_enabled(0);
+    CHECK(!interp_producer_wanted());
+    interp_producer_stats(&s0);
+    GState g0, g1;
+    gstate_get(&g0);
+    uint32_t off_id = interp_producer_begin((uintptr_t)g_disp_top);
+    CHECK(off_id == 0 && !interp_capturing());
+    InterpProducerKick ko = prod_kick(1);
+    interp_producer_end(off_id, &ko);
+    CHECK(!interp_producer_probe_due());
+    gstate_get(&g1);
+    CHECK(gstate_eq(&g0, &g1));
+    interp_producer_stats(&s1);
+    CHECK(s1.last_id == s0.last_id && s1.opened == s0.opened && s1.hashed == s0.hashed);
+
+    /* on: a display kick is sealed under a new monotonic id and the current render_cfg_gen */
+    interp_set_enabled(1);
+    CHECK(interp_producer_wanted());
+    interp_producer_stats(&s0);
+    uint32_t id1 = prod_frame(0, 1);
+    CHECK(id1 != 0 && !interp_capturing());
+    CHECK(interp_debug_frame_info(0, &fi) && fi.sealed && fi.eligible && fi.submission_id == id1);
+    CHECK(fi.cfg_gen == interp_cfg_gen());
+    /* a utility kick is aborted: the sealed frame stays current, nothing is left building */
+    uint32_t id2 = prod_frame(0, 0);
+    CHECK(id2 > id1 && !interp_capturing());
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
+    CHECK(!interp_debug_frame_info(2, &fi));
+    interp_producer_stats(&s1);
+    CHECK(s1.opened == s0.opened + 2 && s1.sealed == s0.sealed + 1 && s1.eligible == s0.eligible + 1);
+    CHECK(s1.not_display == s0.not_display + 1 && s1.probes == s0.probes);   /* no probe without VERIFY / PERF */
+    CHECK(s1.last_id == id2);
+    /* review fix 1: the GFX serial moved but nothing was drawn into the top display (a zero-width transfer, a COPY
+       the renderer skipped): aborted, never sealed */
+    interp_producer_stats(&s0);
+    uint32_t idz = prod_kind(0, PK_ZERO_B2L);
+    uint32_t idc = prod_kind(0, PK_SKIPPED_COPY);
+    interp_producer_stats(&s1);
+    CHECK(idz > id2 && idc > idz && !interp_capturing());
+    CHECK(s1.sealed == s0.sealed && s1.not_display == s0.not_display + 2);
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id1);
+    /* render_display_write_seq moves on a real copy into the display only */
+    uint64_t w0 = render_display_write_seq((uintptr_t)g_disp_top);
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, 0, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+    render_block_copy(g_main, g_disp_top, 64);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) == w0);
+    /* Codex (gpt-6.2-sol) F2: a transfer whose physical destination rounds down to zero pixels draws nothing either -
+       a 1-pixel-wide source with 2x horizontal AA (ow = 1 / 2), a 1-row source with 2x2 AA (oh = 1 / 2) */
+    render_transfer(g_main, 1, TOP_H, RFMT_RGBA8, g_disp_top, TOP_W, TOP_H, RFMT_RGBA8, 0, 1);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) == w0);
+    render_transfer(g_main, TOP_W, 1, RFMT_RGBA8, g_disp_top, TOP_W, TOP_H, RFMT_RGBA8, 0, 2);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) == w0);
+    game_frame(0);
+    CHECK(render_display_write_seq((uintptr_t)g_disp_top) > w0);
+
+    /* render_cfg_gen: every cause bumps it once, counted by cause */
+    for (int ev = 0; ev < INTERP_CFG_EVENT_COUNT; ev++) {
+        interp_producer_stats(&s0);
+        uint32_t g = interp_cfg_gen();
+        interp_note_cfg_event((InterpCfgEvent)ev);
+        interp_producer_stats(&s1);
+        CHECK(interp_cfg_gen() == g + 1);
+        CHECK(s1.cfg_events[ev] == s0.cfg_events[ev] + 1);
+    }
+    /* review fix 4: platform.c's per-frame presentation geometry - any field (a window's drawable pixel size at the
+       same logical size, a single-screen flip at the same sizes) bumps once; an unchanged frame does not */
+    {
+        int sig[8] = {400, 240, 320, 240, 1, 1, 0, 0};
+        interp_note_present_geom(sig, 8);
+        uint32_t g = interp_cfg_gen();
+        interp_producer_stats(&s0);
+        CHECK(interp_note_present_geom(sig, 8) == 0 && interp_cfg_gen() == g);
+        sig[2] = 640;   /* the bottom window's drawable pixels (e.g. a HiDPI move), logical geometry unchanged */
+        CHECK(interp_note_present_geom(sig, 8) == 1 && interp_cfg_gen() == g + 1);
+        CHECK(interp_note_present_geom(sig, 8) == 0 && interp_cfg_gen() == g + 1);
+        sig[6] = 1;     /* single-screen flip: the bottom screen comes up, every size the same */
+        CHECK(interp_note_present_geom(sig, 8) == 1 && interp_cfg_gen() == g + 2);
+        interp_producer_stats(&s1);
+        CHECK(s1.cfg_events[INTERP_CFG_RESIZE] == s0.cfg_events[INTERP_CFG_RESIZE] + 2);
+    }
+    /* ... and the renderer's own producers report theirs */
+    interp_producer_stats(&s0);
+    render_set_widescreen(427);
+    render_set_widescreen(427);   /* unchanged: no bump */
+    render_set_widescreen(400);
+    render_display_register(g_disp_top, sizeof g_disp_top, TOP_W, TOP_H, RFMT_RGBA8);
+    render_ss_loaded();
+    interp_producer_stats(&s1);
+    CHECK(s1.cfg_events[INTERP_CFG_WIDESCREEN] == s0.cfg_events[INTERP_CFG_WIDESCREEN] + 2);
+    CHECK(s1.cfg_events[INTERP_CFG_DISPLAY] == s0.cfg_events[INTERP_CFG_DISPLAY] + 1);
+    CHECK(s1.cfg_events[INTERP_CFG_STATE_LOAD] == s0.cfg_events[INTERP_CFG_STATE_LOAD] + 1);
+    /* a frame captured across a bump is sealed ineligible (counted by reason) and never probed */
+    interp_debug_set_producer_modes(1, -1, NULL);
+    interp_producer_stats(&s0);
+    uint32_t id3 = interp_producer_begin((uintptr_t)g_disp_top);
+    game_frame(0);
+    interp_note_cfg_event(INTERP_CFG_PAUSE);
+    InterpProducerKick k = prod_kick(1);
+    interp_producer_end(id3, &k);
+    prod_present();
+    interp_producer_stats(&s1);
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id3 && !fi.eligible && fi.why == INTERP_FB_CFG_GEN);
+    CHECK(s1.fallback[INTERP_FB_CFG_GEN] == s0.fallback[INTERP_FB_CFG_GEN] + 1 && s1.probes == s0.probes);
+
+    /* ALBW_INTERP_VERIFY: B == A on the presented output, read back and compared at the present */
+    char hp[4][256];
+    const char *tmp = getenv("TMPDIR");
+    for (int r = 0; r < 4; r++) {
+        snprintf(hp[r], sizeof hp[r], "%s/interp_hash_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
+        remove(hp[r]);
+    }
+    interp_debug_set_producer_modes(1, -1, hp[1]);
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "INCOMPLETE"));   /* nothing verified yet: never a pass */
+    prod_frame(0, 1);   /* A, B */
+    prod_frame(1, 1);   /* C: inherits the previous frame's attachments, then its own B */
+    interp_producer_stats(&s1);
+    CHECK(s1.probes == s0.probes + 2 && s1.probe_replayed == s0.probe_replayed + 2);
+    CHECK(s1.identical == s0.identical + 2 && s1.mismatched == s0.mismatched && s1.read_errors == s0.read_errors);
+    CHECK(s1.hashed == s0.hashed + 2);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "PASS") && report_has("verify-summary verified=2 mismatched=0"));
+    CHECK(report_has("status=PASS") && !report_has("interp-verify-fail"));
+    /* review fix 2: a wrong B only in the presented replay target (replay_screen[0], after the scan-out) is caught */
+    interp_debug_set_post_hook(prod_corrupt_replay_screen);
+    prod_frame(0, 1);
+    interp_debug_set_post_hook(NULL);
+    interp_producer_stats(&s0);
+    CHECK(s0.mismatched == s1.mismatched + 1 && s0.identical == s1.identical);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "FAIL") && report_has("status=FAIL"));
+    /* ALBW_INTERP_PERF alone: the probe replay, no readback (nothing compares or hashes the pixels, and a
+       synchronous glReadPixels of both screens per present would stall the loop the probe is timing) */
+    interp_debug_set_producer_modes(0, 1, "");
+    unsigned rp0 = g_read_pixels;
+    prod_frame(0, 1);
+    CHECK(g_read_pixels == rp0);
+    interp_producer_stats(&s1);
+    CHECK(s1.probes == s0.probes + 1 && s1.probe_replayed == s0.probe_replayed + 1);
+    CHECK(s1.identical == s0.identical && s1.mismatched == s0.mismatched && s1.hashed == s0.hashed);
+    CHECK(report_has("interp-producer: kicks opened"));
+
+    /* ALBW_INTERP_HASH without ALBW_INTERP: the same canonical frames hash the same as with A -> B (C unaffected) */
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, 0, hp[0]);
+    CHECK(interp_producer_wanted());
+    rp0 = g_read_pixels;
+    uint32_t h1 = prod_frame(0, 1);
+    CHECK(h1 != 0 && !interp_capturing());
+    CHECK(g_read_pixels == rp0 + 2);   /* the hash reads both screen targets, once each */
+    prod_frame(1, 1);
+    prod_frame(0, 0);   /* a utility kick: no line */
+    prod_kind(0, PK_ZERO_B2L);   /* review fix 1: no line either (the previous image is still in the slot) */
+    char la[4][64], lb[4][64];
+    int na = prod_read_hashes(hp[0], la, 4), nb = prod_read_hashes(hp[1], lb, 4);
+    CHECK(na == 2 && nb == 3);   /* the verify run also hashed the corrupted-B frame (a frame-0 image again) */
+    if (nb == 3) CHECK(!strcmp(lb[2], la[0]));   /* a wrong B never reaches the canonical screens */
+    for (int i = 0; i < na && i < 2; i++) CHECK(!strcmp(la[i], lb[i]));
+    CHECK(na == 2 && strcmp(la[0], la[1]) != 0);   /* A and C are different images */
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_hash_status(&s0), "COMPLETE"));
+    /* review fix 2: the hash is taken downstream of the scan-out - a difference only there changes it */
+    interp_debug_set_producer_modes(0, 0, hp[2]);
+    prod_frame(0, 1);
+    g_scr_perturb = 0;
+    prod_frame(1, 1);
+    g_scr_perturb = -1;
+    char lc[4][64];
+    int nc = prod_read_hashes(hp[2], lc, 4);
+    CHECK(nc == 2 && !strcmp(lc[0], la[0]) && strcmp(lc[1], la[1]) != 0);
+
+    /* review fix 3: a failed read is a hard failure, never a hashed / verified frame */
+    interp_debug_set_producer_modes(0, 0, hp[3]);
+    interp_producer_stats(&s0);
+    g_inject_read_err = 1;
+    uint32_t hf = prod_frame(0, 1);   /* screen 0's readback rejected by GL */
+    g_scr_unbound = 1;
+    prod_frame(1, 1);                 /* screen 1 with no screen target bound (framebuffer 0 is never read) */
+    g_scr_unbound = -1;
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_read_failed == s0.hash_read_failed + 2 && s1.hashed == s0.hashed);
+    CHECK(!strcmp(interp_producer_hash_status(&s1), "INCOMPLETE") && report_has("hash-summary") && report_has("status=INCOMPLETE"));
+    {
+        FILE *f = fopen(hp[3], "r");
+        char buf[256] = "";
+        int incomplete = 0;
+        while (f && fgets(buf, sizeof buf, f)) incomplete += strstr(buf, "HASH-INCOMPLETE") != NULL;
+        if (f) fclose(f);
+        CHECK(incomplete == 2);
+        (void)hf;
+    }
+    /* a sealed frame never presented (the next bracket opens first): counted, not silently skipped */
+    interp_producer_stats(&s0);
+    uint32_t un = interp_producer_begin((uintptr_t)g_disp_top);
+    game_frame(0);
+    InterpProducerKick ku = prod_kick(1);
+    interp_producer_end(un, &ku);
+    CHECK(interp_producer_probe_due());
+    prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_unpresented == s0.hash_unpresented + 1);
+    /* write failures: an unwritable hash file */
+    char bad[300];
+    snprintf(bad, sizeof bad, "%s/no-such-dir-%d/h.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid());
+    interp_debug_set_producer_modes(0, 0, bad);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_write_failed == s0.hash_write_failed + 1 && s1.hashed == s0.hashed);
+    /* Codex (gpt-6.2-sol) F8: a write error after the file opened (/dev/full: fopen succeeds, the flush fails) is a
+       failure too, and the file takes no more lines */
+    if (access("/dev/full", W_OK) == 0) {
+        interp_debug_set_producer_modes(0, 0, "/dev/full");
+        interp_producer_stats(&s0);
+        prod_frame(0, 1);
+        prod_frame(0, 1);
+        interp_producer_stats(&s1);
+        CHECK(s1.hash_write_failed >= s0.hash_write_failed + 1 && s1.hashed == s0.hashed);
+    }
+    /* the verify side: a failed readback of either image is a read error, never a verified frame */
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    rp0 = g_read_pixels;
+    prod_frame(0, 1);   /* a clean frame first: what follows must still make the summary INCOMPLETE */
+    CHECK(g_read_pixels == rp0 + 2);   /* VERIFY without HASH: the canonical top screen and the replay's, not the bottom */
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "FAIL"));   /* the corrupted-B frame above is still counted */
+    g_inject_read_err = 1;
+    prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical);
+    /* Codex (gpt-6.2-sol) F8: the canonical read succeeds and the replay's read fails: a read error as well */
+    interp_producer_stats(&s0);
+    g_inject_read_err = 1;
+    g_inject_read_skip = 1;
+    prod_frame(1, 1);
+    CHECK(g_inject_read_err == 0);   /* the second read of the frame (the replay's) was the one rejected */
+    interp_producer_stats(&s1);
+    CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical && s1.probe_replayed == s0.probe_replayed + 1);
+    for (int r = 0; r < 4; r++) remove(hp[r]);
+
+    /* review fix 5: debug dump files are created exclusively and never at a truncated path */
+    {
+        char dir[256], big[400], tgt[300], lnk[300];
+        snprintf(dir, sizeof dir, "%s", tmp && *tmp ? tmp : "/tmp");
+        size_t dl = strlen(dir);
+        if (dl && dir[dl - 1] == '/') dir[dl - 1] = 0;
+        char nm[64];
+        snprintf(nm, sizeof nm, "interp_dump_%d.ppm", (int)getpid());
+        char full[300];
+        snprintf(full, sizeof full, "%s/%s", dir, nm);
+        remove(full);
+        FILE *f = interp_debug_create_file(dir, nm, big, sizeof big);
+        CHECK(f != NULL);
+        if (f) fclose(f);
+        CHECK(interp_debug_create_file(dir, nm, big, sizeof big) == NULL);   /* exists: never reused / truncated */
+        remove(full);
+        /* one byte short: a truncated path would be a creatable sibling name ("....pp") - refused, nothing created */
+        char trunc[300];
+        snprintf(trunc, sizeof trunc, "%s", full);
+        trunc[strlen(trunc) - 1] = 0;
+        remove(trunc);
+        CHECK(interp_debug_create_file(dir, nm, big, strlen(full)) == NULL);
+        FILE *chk = fopen(trunc, "r");
+        CHECK(chk == NULL);
+        if (chk) fclose(chk);
+        remove(trunc);
+        chk = fopen(full, "r");
+        CHECK(chk == NULL);
+        if (chk) fclose(chk);
+        /* a symlink planted at the predictable name: not followed, its target untouched */
+        snprintf(tgt, sizeof tgt, "%s/interp_dump_target_%d", dir, (int)getpid());
+        snprintf(lnk, sizeof lnk, "%s/%s", dir, nm);
+        remove(tgt);
+        remove(lnk);
+        FILE *t = fopen(tgt, "w");
+        if (t) { fputs("keep", t); fclose(t); }
+        CHECK(symlink(tgt, lnk) == 0);
+        CHECK(interp_debug_create_file(dir, nm, big, sizeof big) == NULL);
+        t = fopen(tgt, "r");
+        char kb[8] = "";
+        if (t) { if (!fgets(kb, sizeof kb, t)) kb[0] = 0; fclose(t); }
+        CHECK(!strcmp(kb, "keep"));
+        remove(lnk);
+        remove(tgt);
+    }
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+/* final verification fixes: each in a fresh child (the producer's verdict counters start clean) */
+static int final_has(const char *needle) {   /* interp_producer_final_report's text contains `needle` */
+    FILE *rf = tmpfile();
+    if (!rf) return 0;
+    interp_producer_final_report(rf);
+    long n = ftell(rf);
+    char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+    int hit = 0;
+    if (buf) {
+        rewind(rf);
+        hit = fread(buf, 1, (size_t)n, rf) == (size_t)n && strstr(buf, needle) != NULL;
+        free(buf);
+    }
+    fclose(rf);
+    return hit;
+}
+static int file_has(const char *path, const char *needle) {
+    FILE *f = fopen(path, "r");
+    char buf[256];
+    int hit = 0;
+    while (f && !hit && fgets(buf, sizeof buf, f)) hit = strstr(buf, needle) != NULL;
+    if (f) fclose(f);
+    return hit;
+}
+static void final_hash_path(char *p, size_t cap, int r) {
+    const char *tmp = getenv("TMPDIR");
+    snprintf(p, cap, "%s/interp_final_%d_%d.txt", tmp && *tmp ? tmp : "/tmp", (int)getpid(), r);
+    remove(p);
+}
+static void final_warmup(void) {   /* no producer frame first: the game's VERIFY is on from its very first frame */
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(0, 0, "");
+}
+static uint32_t prod_seal_unpresented(void) {   /* a display kick sealed, its present not (yet) run */
+    uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
+    game_frame(0);
+    InterpProducerKick k = prod_kick(1);
+    interp_producer_end(id, &k);
+    CHECK(interp_producer_probe_due());
+    return id;
+}
+/* fix 1: after a verified frame, a failed canonical top-screen read on a sealed frame the replay then rejects
+   (cfg-gen moved between the seal and the present) is still a read failure: never PASS, never read-failed=0 */
+static void final_canon_read_child(void) {
+    final_warmup();
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    InterpProducerStats s0, s1;
+    prod_frame(0, 1);
+    interp_producer_stats(&s0);
+    CHECK(s0.identical == 1 && !strcmp(interp_producer_verify_status(&s0), "PASS") && final_has("status=PASS"));
+    prod_seal_unpresented();
+    interp_note_cfg_event(INTERP_CFG_PAUSE);   /* the replay now falls back on cfg-gen */
+    g_inject_read_err = 1;                     /* the next glReadPixels: the canonical top screen's */
+    prod_present();
+    interp_producer_stats(&s1);
+    CHECK(s1.fallback[INTERP_FB_CFG_GEN] == s0.fallback[INTERP_FB_CFG_GEN] + 1 && s1.probe_replayed == s0.probe_replayed);
+    CHECK(s1.read_errors == s0.read_errors + 1 && s1.identical == s0.identical);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "INCOMPLETE"));
+    CHECK(final_has("read-failed=1") && !final_has("status=PASS"));
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+/* the very first producer frame, VERIFY on from the start (as the game runs it): no screen target exists before this
+   present, so it is created here (the mock leaves it bound on whatever unit was active - unit 1 after the game frame).
+   The scan-out samples unit 0 only, so the canonical and replay scan-outs must agree: PASS on submission 1 */
+static void final_first_frame_child(void) {
+    CHECK(!g_scr_fbo[0] && !g_scr_fbo[1]);
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, "");
+    InterpProducerStats s;
+    prod_frame(0, 1);
+    interp_producer_stats(&s);
+    CHECK(s.probes == 1 && s.probe_replayed == 1 && s.identical == 1 && s.mismatched == 0 && s.read_errors == 0);
+    CHECK(!strcmp(interp_producer_verify_status(&s), "PASS") && final_has("verified=1 mismatched=0") && final_has("status=PASS"));
+    interp_debug_set_producer_modes(-1, -1, "");
+}
+/* fix 2a: the final reporter with a sealed submission still waiting for its present: unpresented, never PASS /
+   COMPLETE, and its id gets a HASH-INCOMPLETE line */
+static void final_pending_child(void) {
+    final_warmup();
+    char hp[256], want[64];
+    final_hash_path(hp, sizeof hp, 0);
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(1, -1, hp);
+    InterpProducerStats s0, s1;
+    prod_frame(0, 1);
+    interp_producer_stats(&s0);
+    CHECK(!strcmp(interp_producer_verify_status(&s0), "PASS") && !strcmp(interp_producer_hash_status(&s0), "COMPLETE"));
+    uint32_t id = prod_seal_unpresented();
+    CHECK(final_has("verify-summary verified=1 mismatched=0 read-failed=0 unpresented=1"));
+    CHECK(final_has("hash-summary lines=1 read-failed=0 write-failed=0 unpresented=1"));
+    CHECK(!final_has("status=PASS") && !final_has("status=COMPLETE"));
+    interp_producer_stats(&s1);
+    CHECK(s1.unpresented == s0.unpresented + 1 && s1.hash_unpresented == s0.hash_unpresented + 1);
+    CHECK(!strcmp(interp_producer_verify_status(&s1), "INCOMPLETE") && !strcmp(interp_producer_hash_status(&s1), "INCOMPLETE"));
+    snprintf(want, sizeof want, "%u HASH-INCOMPLETE unpresented", (unsigned)id);
+    CHECK(file_has(hp, want));
+    interp_debug_set_producer_modes(-1, -1, "");
+    remove(hp);
+}
+/* fix 2b: a submission abandoned when the next bracket opens writes `<id> HASH-INCOMPLETE unpresented` */
+static void final_abandon_child(void) {
+    final_warmup();
+    char hp[256], want[64];
+    final_hash_path(hp, sizeof hp, 1);
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, 0, hp);
+    InterpProducerStats s0, s1;
+    interp_producer_stats(&s0);
+    uint32_t un = prod_seal_unpresented();
+    uint32_t next = prod_frame(1, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_unpresented == s0.hash_unpresented + 1 && s1.hashed == s0.hashed + 1);
+    snprintf(want, sizeof want, "%u HASH-INCOMPLETE unpresented", (unsigned)un);
+    CHECK(file_has(hp, want));
+    snprintf(want, sizeof want, "%u ", (unsigned)next);
+    CHECK(file_has(hp, want) && !file_has(hp, "HASH-INCOMPLETE screen"));
+    interp_debug_set_producer_modes(-1, -1, "");
+    remove(hp);
+}
+/* fix 3 (interp side): platform.c's signature now carries the Android second surface's presence and drawable pixels
+   (sampled after s2_apply). Attaching it, resizing it at the same presence and every other field the same, and
+   detaching it each bump once; an unchanged frame does not */
+static void final_geom_child(void) {
+    InterpProducerStats s0, s1;
+    /* 2 windows x (pixel w, h, target w, h), separate, single, show_bottom, swap, preset, vis x2, s2 present, w, h */
+    int sig[18] = {800, 480, 400, 240, 0, 0, 320, 240, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0};
+    interp_note_present_geom(sig, 18);
+    uint32_t g = interp_cfg_gen();
+    interp_producer_stats(&s0);
+    CHECK(interp_note_present_geom(sig, 18) == 0 && interp_cfg_gen() == g);
+    sig[15] = 1, sig[16] = 1080, sig[17] = 1240;   /* the bottom EGL surface attached */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 1);
+    CHECK(interp_note_present_geom(sig, 18) == 0 && interp_cfg_gen() == g + 1);
+    sig[16] = 1240, sig[17] = 1080;                /* resized (rotated panel): only its drawable changes */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 2);
+    sig[15] = 0, sig[16] = 0, sig[17] = 0;         /* detached */
+    CHECK(interp_note_present_geom(sig, 18) == 1 && interp_cfg_gen() == g + 3);
+    interp_producer_stats(&s1);
+    CHECK(s1.cfg_events[INTERP_CFG_RESIZE] == s0.cfg_events[INTERP_CFG_RESIZE] + 3);
+}
+static void run_child(void (*fn)(void)) {
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        g_failures = 0;
+        fn();
+        fflush(stdout); fflush(stderr);
+        _exit(g_failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+static void test_final_canon_read_fallback(void) { run_child(final_canon_read_child); }
+static void test_final_pending_unpresented(void) { run_child(final_pending_child); }
+static void test_final_abandon_hash_line(void) { run_child(final_abandon_child); }
+static void test_final_s2_geom(void) { run_child(final_geom_child); }
+static void test_final_first_frame_verify(void) { run_child(final_first_frame_child); }
+static void test_producer_wiring(void) {
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();   /* the renderer state it changes (widescreen, state load) stays in the child */
+    if (pid == 0) {
+        g_failures = 0;
+        producer_wiring_child();
+        fflush(stdout); fflush(stderr);
+        _exit(g_failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
+}
+
 static char g_cache_paths[2][128];
+static void ps_case(void (*fn)(void), const char *name);
+static void oversized_index_case(void);
+static void midraw_wrap_case(void);
+static void huge_count_case(void);
+static void capture_vtx_plan_drop_case(void);
+static void perf_only_no_producer_report_case(void);
+static void interleaved_big_case(void);
+static void unmap_false_midraw_case(void);
 static int run_suite(void) {
     /* the program binary cache open (a program built inside a capture saves its binary: the reviewer's shader-cache
        drain), in fresh per-process files */
@@ -3821,6 +4597,7 @@ static int run_suite(void) {
     test_display_register_order();
     test_probe_shader_cache_drain();
     test_probe_unmap_false();
+    test_probe_persist_oversize();
     test_probe_two_unit_alias();
     test_probe_cube_sampler_leak();
     test_probe_zero_fbo();
@@ -3847,7 +4624,20 @@ static int run_suite(void) {
     test_rc2_display_no_fbo();
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
+    test_producer_wiring();
+    test_final_canon_read_fallback();
+    test_final_pending_unpresented();
+    test_final_abandon_hash_line();
+    test_final_s2_geom();
+    test_final_first_frame_verify();
     test_perf();
+    ps_case(oversized_index_case, "oversized indexed draw");   /* forks */
+    ps_case(midraw_wrap_case, "stream wrap inside a draw");
+    ps_case(huge_count_case, "vertex count that overflows 32-bit sizes");
+    ps_case(capture_vtx_plan_drop_case, "a vertex range dropped inside a capture window fails it");
+    ps_case(perf_only_no_producer_report_case, "ALBW_INTERP_PERF alone prints no producer report");
+    ps_case(interleaved_big_case, "a large interleaved draw is one upload");   /* the desktop default path too */
+    ps_case(unmap_false_midraw_case, "stream store lost between two uploads of a draw");
 
     /* the strict profile held throughout */
     CHECK(g_core_violations == 0);
@@ -3857,7 +4647,7 @@ static int run_suite(void) {
 
     remove(g_cache_paths[0]);
     remove(g_cache_paths[1]);
-    const char *prof = g_gl_es ? "GLES 3.2" : "GL 3.3 core";
+    const char *prof = g_mock_buffer_storage ? "GLES 3.2, persistent streams" : g_gl_es ? "GLES 3.2" : "GL 3.3 core";
     if (g_failures) {
         fprintf(stderr, "interp_sandbox_test (%zu-bit, %s): %d FAILED\n", sizeof(void *) * 8, prof, g_failures);
         return 1;
@@ -3866,9 +4656,492 @@ static int run_suite(void) {
     return 0;
 }
 
-int main(void) {
-    /* the GLES profile in a child (renderer statics start clean), then desktop core here */
+/* ================================================================== persistent stream ring
+ * GLES with GL_EXT_buffer_storage and ALBW_STREAM=persist (the Android default): render.c maps the vertex / index
+ * stream buffers once and writes a ring of fenced segments. Checked by the mock's oracle (ps_note_draw / ps_check):
+ * no mapped byte an issued draw still reads is ever rewritten before a fence created after that draw signalled. */
+
+static void ps_target(void) {
+    render_fill(g_bot, sizeof g_bot, 0x203040FFu, 32);
+    render_set_target((uintptr_t)g_bot, RFMT_RGBA8, 0, 0, TOP_W, 320);
+    render_set_viewport(0, 0, TOP_W, 320);
+    render_set_program(RPROG_GR_DEFAULT);
+    render_set_texconfig(0, 0);
+    geometry();
+}
+static unsigned ps_mapped(void) {   /* buffers mapped persistently right now */
+    unsigned n = 0;
+    for (GLuint b = 1; b < g_next_id && b < MAXN; b++) n += g_buf[b].alive && g_buf[b].pmap;
+    return n;
+}
+/* each case in its own process: the ring starts empty, a retired ring stays retired */
+static void ps_case(void (*fn)(void), const char *name) {
     fflush(stdout); fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        g_failures = 0;
+        fn();
+        fflush(stdout); fflush(stderr);
+        _exit(g_failures ? 1 : 0);
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    if (pid < 0 || !WIFEXITED(st) || WEXITSTATUS(st)) {
+        fprintf(stderr, "FAIL case (own process): %s%s\n", name, pid > 0 && WIFSIGNALED(st) ? " (crashed)" : "");
+        g_failures++;
+    }
+}
+
+/* the ring is in use: both stream buffers mapped once, uploads are plain writes (no map / unmap pair, no store
+   re-specified), every draw is issued and nothing races on a GPU that keeps up */
+static void pst_basic(void) {
+    CHECK(ps_mapped() == 2);
+    unsigned d0 = g_draws, u0 = g_unmaps;
+    for (int f = 0; f < 3; f++) {
+        ps_target();
+        render_draw(RPRIM_STRIP, 0, 4);
+        render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);
+        render_draw(RPRIM_TRIANGLES, 1, 3);
+        render_frame_end();
+    }
+    CHECK(g_draws == d0 + 9);
+    CHECK(g_unmaps == u0);
+    CHECK(ps_mapped() == 2);
+    CHECK(g_ps_races == 0);
+    CHECK(g_ps_blocking_waits == 0 && !g_ps_runaway);
+    CHECK(g_immutable_respecs == 0);
+    CHECK(g_gl_error == 0);
+}
+
+/* #126 review, finding 4: an indexed draw whose indices cannot fit the index stream buffer is dropped before its
+   indices are read - nothing is drawn from the stale indices at offset 0, the index memory is never scanned. Every
+   profile (the map / glBufferSubData paths drew from stale data too) */
+static void oversized_index_case(void) {
+    size_t cap = (8u << 20) / 4;   /* render.c: STREAM_BYTES / 4, the index stream buffer */
+    uint8_t *big = malloc(cap + 16);
+    if (!big) abort();
+    for (size_t i = 0; i < cap + 16; i++) big[i] = (uint8_t)(i & 3);
+    ps_target();
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);
+    unsigned d0 = g_draws;
+    render_draw_indexed(RPRIM_TRIANGLES, big, 0, (uint32_t)cap + 3);       /* u8: one triangle too many */
+    CHECK(g_draws == d0);
+    render_draw_indexed(RPRIM_TRIANGLES, big, 1, (uint32_t)(cap / 2) + 3); /* u16: the same */
+    CHECK(g_draws == d0);
+    /* a count from a corrupt command list: the indices are one readable page, then nothing */
+    size_t pg = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *m = mmap(NULL, 2 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (m == MAP_FAILED || mprotect(m + pg, pg, PROT_NONE)) abort();
+    render_draw_indexed(RPRIM_TRIANGLES, m, 1, 0x7FFFFFF0u);
+    CHECK(g_draws == d0);
+    munmap(m, 2 * pg);
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);   /* the next draw is unaffected */
+    CHECK(g_draws == d0 + 1);
+    CHECK(g_ps_races == 0);
+    CHECK(g_gl_error == 0);
+    free(big);
+}
+
+/* big vertex arrays for laps of the 8 MiB vertex ring (4 segments of 2 MiB): three attributes far apart in one
+   block - three upload groups a draw - whose bytes differ from vertex to vertex, so a rewrite with other vertices
+   changes what an earlier draw's range hashes to */
+#define PS_NV 262144u
+static float *g_ps_big;
+static void ps_big_geometry(void) {
+    const size_t nv = PS_NV + 16;
+    if (!g_ps_big) {
+        g_ps_big = malloc(nv * 9 * sizeof(float));
+        if (!g_ps_big) abort();
+        for (size_t i = 0; i < nv * 9; i++) g_ps_big[i] = (float)(i % 9973) * 0.25f + 1.0f;
+    }
+    render_disable_attribs();
+    render_set_attrib(0, g_ps_big, RATTR_FLOAT, 3, 12);
+    render_set_attrib(1, g_ps_big + nv * 3, RATTR_FLOAT, 4, 16);
+    render_set_attrib(2, g_ps_big + nv * 7, RATTR_FLOAT, 2, 8);
+}
+static void ps_small_draw(void) {
+    geometry();
+    render_draw(RPRIM_STRIP, 0, 4);
+}
+
+/* #126 review, finding 1: a draw with several upload groups whose first group straddles two segments. The segment
+   it left must be fenced after that draw is issued, not at the draw's next upload: on the next lap the writer waits
+   for that fence and then rewrites the segment, which the draw may still be reading if the fence predates it */
+static void pst_multi_group_straddle(void) {
+    g_ps_lag = 1;
+    ps_target();
+    unsigned d0 = g_draws;
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 180000);   /* D1: 2.16 MB (segments 0-1), then 2.88 MB and 1.44 MB */
+    ps_small_draw();                           /* D2 */
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 3, 180000);   /* D3: wraps, rewrites segments 0 and 1 with other vertices */
+    ps_small_draw();                           /* D4 (the oracle looks at what D1..D3 still read) */
+    CHECK(g_draws == d0 + 4);
+    CHECK(g_ps_races == 0);
+    CHECK(ps_mapped() == 2);
+    CHECK(g_gl_error == 0);
+}
+
+/* ... and a draw whose own uploads lap the ring (3 + 4 + 2 MiB into 8) cannot be issued: its last group would
+   overwrite its first, which no fence can wait for. It is dropped; the ring goes on */
+static void pst_draw_larger_than_ring(void) {
+    g_ps_lag = 1;
+    ps_target();
+    ps_small_draw();
+    unsigned d0 = g_draws;
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, PS_NV);
+    CHECK(g_draws == d0);
+    ps_small_draw();
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 5, 180000);
+    ps_small_draw();
+    CHECK(g_draws == d0 + 3);
+    CHECK(g_ps_races == 0);
+    CHECK(ps_mapped() == 2);
+    CHECK(g_gl_error == 0);
+}
+
+/* #126 review, finding 2: an upload exactly the size of the index ring (2 MiB) wraps to offset 0 while the writer
+   is still in segment 0, where an issued draw's indices sit. The wrapped range covers the writer's own segment:
+   it needs a fence after that draw and a wait like any other segment */
+static void pst_full_ring_index_wrap(void) {
+    const uint32_t n = (8u << 20) / 4;   /* render.c: STREAM_BYTES / 4 */
+    uint8_t *idx = malloc(n);
+    if (!idx) abort();
+    uint8_t *idx2 = malloc(n);   /* other bytes: I3 rewriting I2's range changes what I2 reads */
+    if (!idx2) abort();
+    for (uint32_t i = 0; i < n; i++) { idx[i] = (uint8_t)(3 - (i & 3)); idx2[i] = (uint8_t)((i + 1) & 3); }
+    g_ps_lag = 1;
+    ps_target();
+    unsigned d0 = g_draws;
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);   /* I1: 12 bytes at offset 0 */
+    render_draw_indexed(RPRIM_TRIANGLES, idx, 0, n - 1);   /* I2: the whole ring but one byte... */
+    render_draw_indexed(RPRIM_TRIANGLES, idx2, 0, n);      /* I3: ... and the whole ring, over I2's indices */
+    ps_small_draw();
+    CHECK(g_draws == d0 + 4);
+    CHECK(g_ps_races == 0);
+    CHECK(ps_mapped() == 2);
+    CHECK(g_gl_error == 0);
+    free(idx);
+    free(idx2);
+}
+
+/* #126 review, finding 3: only a fence that signalled (ALREADY_SIGNALED / CONDITION_SATISFIED) lets the writer
+   back into a segment. No sync object, GL_WAIT_FAILED or a fence that never signals within a bounded wait give
+   persistent streaming up: both rings are unmapped and replaced by map-per-upload buffers, nothing is written
+   into the old segment, and drawing goes on. how: 0 null fence, 1 GL_WAIT_FAILED, 2 a fence that never signals */
+static unsigned ps_dead_arrays(void) {   /* enabled attribute arrays whose buffer is deleted, over every live VAO */
+    unsigned n = 0;
+    for (GLuint v = 1; v < g_next_id && v < MAXN; v++)
+        for (int i = 0; g_vao[v].alive && i < 16; i++)
+            n += g_vao[v].en[i] && g_vao[v].buf[i] && !g_buf[g_vao[v].buf[i]].alive;
+    return n;
+}
+static void ps_sync_failure(int how) {
+    g_ps_lag = 1;
+    ps_target();
+    unsigned d0 = g_draws, u0 = g_unmaps;
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 180000);   /* D1: segments 0..3 */
+    if (how == 0) g_inject_fence_err = 1;      /* the fence of a segment D1 reads: no sync object */
+    ps_small_draw();                           /* D2 */
+    if (how == 1) g_inject_wait_failed = 1;
+    /* how 2 with a capture window open and the old store lost while it was mapped (glUnmapBuffer GL_FALSE): the
+       draws issued from it may have read anything, so the window must hear of it (Codex 7) */
+    if (how == 2) { g_ps_stuck = 1; g_inject_unmap_false = 1; g_gl_err_window = 1; g_gl_err_seen = 0; }
+    ps_big_geometry();
+    /* D3 wraps: its first group (1.98 MB) fits segment 0, which D1 still reads, and is written before any other
+       segment's fence is waited for */
+    render_draw(RPRIM_TRIANGLES, 3, 165000);
+    g_ps_stuck = 0;
+    if (how == 2) { CHECK(g_gl_err_seen == 1); g_gl_err_window = 0; g_gl_err_seen = 0; }
+    /* the draw being set up was dropped: the stream VAO, which scan-out draws with next, has no enabled array
+       left on a deleted buffer (Codex 2) */
+    CHECK(ps_dead_arrays() == 0);
+    ps_small_draw();
+    ps_big_geometry();
+    for (int i = 0; i < 4; i++) render_draw(RPRIM_TRIANGLES, 5 + (uint32_t)i, 180000);   /* laps of the new buffer */
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);
+    ps_small_draw();
+    CHECK(g_ps_races == 0);                    /* D1's bytes were never rewritten under it */
+    CHECK(!g_ps_runaway);                      /* the wait is bounded */
+    CHECK(g_ps_blocking_waits <= 8);
+    CHECK(ps_mapped() == 0);                   /* persistent streaming retired ... */
+    CHECK(g_unmaps > u0);                      /* ... for the map-per-upload path */
+    CHECK(g_draws >= d0 + 9 && g_draws <= d0 + 10);   /* only the draw being set up at the failure may be dropped */
+    CHECK(g_immutable_respecs == 0);
+    CHECK(g_gl_error == 0);                    /* the failure's GL error is taken, not left for the next bracket */
+}
+/* #104 over #130: every path where #130 drops a draw or retires the persistent rings without a GL command saying
+   so fails an open frame-interpolation capture window (gl_fault_note), as a GL error inside the window does. A
+   window is opened by hand (render_cap_entry .. render_cap_end set and take these two in the real loop) */
+static void cap_window_open(void) { g_gl_err_window = 1; g_gl_err_seen = 0; }
+static unsigned cap_window_close(void) { unsigned seen = g_gl_err_seen; g_gl_err_window = 0; g_gl_err_seen = 0; return seen; }
+/* a draw whose uploads together exceed the ring (3 + 4 + 2 MiB into 8) on the persistent path: vtx_plan refuses it
+   before any upload (since #130 its byte budget is the ring, so ps_reserve's own overlap drop is a backstop no draw
+   reaches: Codex gpt-6.2-sol F6). A draw that fits, in the same window, is not a fault */
+static void pst_capture_drop_over_ring_budget(void) {
+    g_ps_lag = 1;
+    ps_target();
+    ps_small_draw();
+    cap_window_open();
+    ps_small_draw();
+    CHECK(cap_window_close() == 0);
+    unsigned d0 = g_draws;
+    cap_window_open();
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, PS_NV);   /* 3 + 4 + 2 MiB into the 8 MiB ring: dropped (vtx_plan) */
+    CHECK(cap_window_close() == 1);
+    CHECK(g_draws == d0);
+    CHECK(g_gl_error == 0);
+}
+/* ps_retire on a fence that never signals, the old store unmapped fine (no GL error, no GL_FALSE): the rings are
+   retired and the draw being set up is dropped - still a failure of an open capture */
+static void pst_capture_stuck_fence_retire(void) {
+    g_ps_lag = 1;
+    ps_target();
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 180000);   /* D1: segments 0..3 */
+    ps_small_draw();                           /* D2 */
+    g_ps_stuck = 1;
+    cap_window_open();
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 3, 165000);   /* D3 wraps onto segment 0, whose fence never signals */
+    g_ps_stuck = 0;
+    CHECK(cap_window_close() == 1);
+    CHECK(ps_mapped() == 0);                   /* retired */
+    CHECK(g_gl_error == 0);
+}
+static void pst_null_fence(void) { ps_sync_failure(0); }
+static void pst_wait_failed(void) { ps_sync_failure(1); }
+static void pst_stuck_fence(void) { ps_sync_failure(2); }
+
+/* #126 review, findings 5 and 6: render_env reads each switch once per process (host side: never part of a save
+   state) - a later change of the environment is not seen, an unset switch is NULL */
+static void test_render_env(void) {
+    setenv("ALBW_H3D_MATSEL", "first", 1);
+    unsetenv("ALBW_SKEL_TRAP");
+    const char *v = render_env(RENV_H3D_MATSEL);
+    CHECK(v && !strcmp(v, "first"));
+    CHECK(render_env(RENV_SKEL_TRAP) == NULL);
+    unsetenv("ALBW_H3D_MATSEL");
+    setenv("ALBW_SKEL_TRAP", "1", 1);
+    CHECK(render_env(RENV_H3D_MATSEL) == v);
+    CHECK(render_env(RENV_SKEL_TRAP) == NULL);
+    CHECK(render_env(RENV_COUNT) == NULL);
+    unsetenv("ALBW_SKEL_TRAP");
+}
+
+/* Codex 5: uploads of one draw that fit the ring but would cross its end are not a reason to drop the draw - the
+   writer starts over before the first group instead. Offset 2.0 MB, then 2.16 + 2.88 + 1.44 MB */
+static void pst_fitting_draw_wraps_first(void) {
+    g_ps_lag = 1;
+    ps_target();
+    unsigned d0 = g_draws;
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 55555);    /* 2.0 MB */
+    render_draw(RPRIM_TRIANGLES, 2, 180000);
+    CHECK(g_draws == d0 + 2);
+    uint64_t dg = g_last_dg;
+    render_draw(RPRIM_TRIANGLES, 2, 180000);
+    CHECK(g_last_dg == dg);
+    CHECK(g_ps_races == 0);
+    CHECK(g_gl_error == 0);
+}
+
+/* Codex 1 (every profile): the stream buffer wraps between two upload groups of one draw. On the map and
+   glBufferSubData paths a wrap discards the whole store (MAP_INVALIDATE_BUFFER, glBufferData orphan), the draw's
+   first group included, so the wrap has to come before the first group. The same draw issued again reads the
+   same bytes: equal digests */
+static void midraw_wrap_case(void) {
+    ps_target();
+    unsigned d0 = g_draws;
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 180000);   /* 6.48 MB of the 8 MiB */
+    render_draw(RPRIM_TRIANGLES, 7, 100000);   /* 1.2 MB fits the tail, the next 1.6 MB does not */
+    uint64_t dg = g_last_dg;
+    render_draw(RPRIM_TRIANGLES, 7, 100000);
+    CHECK(g_draws == d0 + 3);
+    CHECK(g_last_dg == dg);
+    CHECK(g_ps_races == 0);
+    CHECK(g_gl_error == 0);
+}
+
+/* Codex 4 (32-bit builds): a vertex count whose byte spans overflow size_t (2^30 + 1 vertices of 12, 16 and 8
+   bytes: 12, 16 and 8 bytes mod 2^32) passed the size limit, one vertex went up and the draw was issued with the
+   whole count */
+/* Codex (gpt-6.2-sol) F5: ALBW_INTERP_PERF alone (interpolation off, no hash file) keeps master's interp-perf report
+   and prints no producer report - nothing is producing (run_suite sets ALBW_INTERP_PERF=1) */
+static void perf_only_no_producer_report_case(void) {
+    interp_set_enabled(0);
+    interp_debug_set_producer_modes(0, -1, "");
+    fflush(stderr);
+    FILE *tf = tmpfile();
+    if (!tf) { CHECK(0); return; }
+    int save = dup(2);
+    dup2(fileno(tf), 2);
+    for (int i = 0; i < 1200; i++) interp_frame_maintenance();
+    fflush(stderr);
+    dup2(save, 2);
+    close(save);
+    char buf[16384];
+    rewind(tf);
+    size_t n = fread(buf, 1, sizeof buf - 1, tf);
+    buf[n] = 0;
+    fclose(tf);
+    CHECK(strstr(buf, "interp-perf:") != NULL);
+    CHECK(strstr(buf, "interp-producer:") == NULL);
+}
+/* vtx_plan: a vertex range too large for the stream buffer is dropped before any GL command (every profile) */
+static void capture_vtx_plan_drop_case(void) {
+    ps_target();
+    ps_small_draw();
+    unsigned d0 = g_draws;
+    g_gl_err_window = 1; g_gl_err_seen = 0;
+    render_draw(RPRIM_TRIANGLES, 0, 0x40000001u);
+    CHECK(g_gl_err_seen == 1);
+    g_gl_err_window = 0; g_gl_err_seen = 0;
+    CHECK(g_draws == d0);
+    CHECK(g_gl_error == 0);
+}
+static void huge_count_case(void) {
+    ps_target();
+    ps_small_draw();
+    unsigned d0 = g_draws;
+    render_draw(RPRIM_TRIANGLES, 0, 0x40000001u);
+    CHECK(g_draws == d0);
+    ps_small_draw();
+    CHECK(g_draws == d0 + 1);
+    CHECK(g_gl_error == 0);
+}
+
+/* Codex round 2, finding 3: the draw's size is that of the uploads it makes. Three attributes interleaved in one
+   36-byte record go up as ONE group: a draw of 80001 vertices uploads 2.88 MB once and must not be sized as three
+   uploads (8.64 MB, over the 8 MiB buffer) and dropped. And two uploads of exactly 4 MiB fill the buffer exactly */
+extern unsigned long render_vtx_uploads, render_vtx_uploads_saved;
+static void interleaved_big_case(void) {
+    ps_target();
+    ps_big_geometry();
+    render_disable_attribs();
+    render_set_attrib(0, g_ps_big, RATTR_FLOAT, 3, 36);
+    render_set_attrib(1, g_ps_big + 3, RATTR_FLOAT, 4, 36);
+    render_set_attrib(2, g_ps_big + 7, RATTR_FLOAT, 2, 36);
+    unsigned d0 = g_draws;
+    unsigned long up0 = render_vtx_uploads, sv0 = render_vtx_uploads_saved;
+    render_draw(RPRIM_TRIANGLES, 0, 80001);
+    CHECK(g_draws == d0 + 1);
+    /* ONE upload, really (Codex round 3, finding 5): two of 2.88 MB would fit and be issued as well */
+    CHECK(render_vtx_uploads - up0 == 1 && render_vtx_uploads_saved - sv0 == 2);
+    render_disable_attribs();
+    render_set_attrib(0, g_ps_big, RATTR_FLOAT, 4, 16);                     /* 262144 vertices of 16 bytes: 4 MiB */
+    render_set_attrib(1, g_ps_big + 4 * (PS_NV + 8), RATTR_FLOAT, 4, 16);   /* and 4 MiB elsewhere */
+    render_draw(RPRIM_TRIANGLES, 0, PS_NV);
+    CHECK(g_draws == d0 + 2);
+    CHECK(render_vtx_uploads - up0 == 3 && render_vtx_uploads_saved - sv0 == 2);   /* two uploads, none saved */
+    CHECK(g_ps_races == 0);
+    CHECK(g_gl_error == 0);
+}
+
+/* Codex round 2, finding 5: the index upload of an indexed draw fails after its vertices are set up (the index
+   ring's fence wait fails, which retires both rings: the vertices just uploaded sat in the deleted vertex ring).
+   The draw must not be issued; the next one streams from the replacement buffers */
+static void pst_index_sync_failure(void) {
+    const uint32_t n = (8u << 20) / 4;   /* render.c: STREAM_BYTES / 4 */
+    uint8_t *idx = malloc(n);
+    if (!idx) abort();
+    for (uint32_t i = 0; i < n; i++) idx[i] = (uint8_t)(i & 3);
+    g_ps_lag = 1;
+    ps_target();
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);     /* I1: 12 bytes at offset 0 */
+    render_draw_indexed(RPRIM_TRIANGLES, idx, 0, n - 1);   /* I2: wraps, every segment of the index ring */
+    CHECK(ps_mapped() == 2);
+    unsigned d0 = g_draws;
+    g_inject_wait_failed = 1;
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);     /* I3: wraps onto segment 0, whose fence wait fails */
+    CHECK(g_inject_wait_failed == 0);
+    CHECK(ps_mapped() == 0);
+    CHECK(g_draws == d0);                                  /* not issued from the replacement buffers */
+    CHECK(ps_dead_arrays() == 0);
+    render_draw_indexed(RPRIM_TRIANGLES, g_idx, 1, 6);
+    ps_small_draw();
+    CHECK(g_draws == d0 + 2);
+    CHECK(g_ps_races == 0);
+    CHECK(g_gl_error == 0);
+    free(idx);
+}
+
+/* Codex round 2, finding 1 (the GLES map path; elsewhere nothing is unmapped and the draw is simply issued):
+   glUnmapBuffer reports GL_FALSE on the SECOND vertex upload of a draw. The recovery re-specifies the whole store,
+   which takes the draw's first upload with it: the draw is dropped, not issued with its first attribute reading
+   the new, empty store */
+static void unmap_false_midraw_case(void) {
+    ps_target();
+    ps_small_draw();   /* three arrays with three strides: three uploads */
+    uint64_t dg = g_last_dg;
+    unsigned d0 = g_draws, u0 = g_unmaps;
+    g_inject_unmap_false = 2;
+    ps_small_draw();
+    unsigned issued = g_unmaps > u0 ? 0 : 1;   /* this profile maps per upload: the draw lost its first upload */
+    if (!issued) CHECK(g_inject_unmap_false == 0);
+    g_inject_unmap_false = 0;
+    CHECK(g_draws == d0 + issued);
+    ps_small_draw();
+    CHECK(g_draws == d0 + issued + 1);
+    CHECK(g_last_dg == dg);
+    CHECK(g_gl_error == 0);
+}
+
+static int run_persist_suite(void) {
+    setenv("ALBW_STREAM", "persist", 1);
+    setenv("ALBW_NO_PROGRAM_CACHE", "1", 1);
+    setenv("ALBW_NO_PREWARM", "1", 1);
+    unsetenv("ALBW_INTERP");
+    unsetenv("ALBW_NO_VTX_OPT");
+    g_gl_es = 1;
+    g_mock_buffer_storage = 1;
+    init_mock_gl();
+    CHECK(render_ready() == 1);
+    test_render_env();
+    ps_case(pst_basic, "basic");
+    ps_case(oversized_index_case, "oversized indexed draw");
+    ps_case(pst_multi_group_straddle, "multi-group straddle");
+    ps_case(pst_draw_larger_than_ring, "draw larger than the ring");
+    ps_case(pst_full_ring_index_wrap, "full-ring index wrap");
+    ps_case(pst_null_fence, "sync failure: no sync object");
+    ps_case(pst_wait_failed, "sync failure: GL_WAIT_FAILED");
+    ps_case(pst_stuck_fence, "sync failure: a fence that never signals");
+    ps_case(pst_capture_drop_over_ring_budget, "a draw over the ring's budget inside a capture window fails it");
+    ps_case(pst_capture_stuck_fence_retire, "a retire inside a capture window fails it");
+    ps_case(capture_vtx_plan_drop_case, "a vertex range dropped inside a capture window fails it");
+    ps_case(pst_fitting_draw_wraps_first, "a draw that fits wraps before its first group");
+    ps_case(midraw_wrap_case, "stream wrap inside a draw");
+    ps_case(huge_count_case, "vertex count that overflows 32-bit sizes");
+    ps_case(interleaved_big_case, "a large interleaved draw is one upload");
+    ps_case(pst_index_sync_failure, "sync failure at the index upload of a draw");
+    ps_case(unmap_false_midraw_case, "stream store lost between two uploads of a draw");
+    if (g_failures) {
+        fprintf(stderr, "interp_sandbox_test (%zu-bit, GLES 3.2 persistent stream): %d FAILED\n", sizeof(void *) * 8, g_failures);
+        return 1;
+    }
+    printf("interp_sandbox_test (%zu-bit, GLES 3.2 persistent stream): ALL PASSED\n", sizeof(void *) * 8);
+    return 0;
+}
+
+int main(void) {
+    /* the persistent-stream cases, the GLES profile and the persistent-stream A -> B -> C profile each in a child
+       (renderer statics start clean), then desktop core here */
+    fflush(stdout); fflush(stderr);
+    pid_t ps_pid = fork();
+    if (ps_pid == 0) {
+        int r = run_persist_suite();
+        fflush(stdout); fflush(stderr);
+        _exit(r);
+    }
+    int ps_st = 0;
+    waitpid(ps_pid, &ps_st, 0);
+    int ps_ok = ps_pid > 0 && WIFEXITED(ps_st) && WEXITSTATUS(ps_st) == 0;
     pid_t pid = fork();
     if (pid == 0) {
         g_gl_es = 1;
@@ -3879,7 +5152,25 @@ int main(void) {
     int st = 0;
     waitpid(pid, &st, 0);
     int es_ok = pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    /* the whole A -> B -> C suite again on GLES with GL_EXT_buffer_storage: the vertex / index streams persistently
+       mapped (render.c ALBW_STREAM=persist, the default on Android) */
+    fflush(stdout); fflush(stderr);
+    pid = fork();
+    if (pid == 0) {
+        g_gl_es = 1;
+        g_mock_buffer_storage = 1;
+        setenv("ALBW_STREAM", "persist", 1);
+        int r = run_suite();
+        fflush(stdout); fflush(stderr);
+        _exit(r);
+    }
+    st = 0;
+    waitpid(pid, &st, 0);
+    int pss_ok = pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    unsetenv("ALBW_STREAM");
     int r = run_suite();
     if (!es_ok) fprintf(stderr, "interp_sandbox_test: GLES profile FAILED\n");
-    return r || !es_ok;
+    if (!ps_ok) fprintf(stderr, "interp_sandbox_test: GLES persistent stream profile FAILED\n");
+    if (!pss_ok) fprintf(stderr, "interp_sandbox_test: GLES persistent-stream A/B/C profile FAILED\n");
+    return r || !es_ok || !ps_ok || !pss_ok;
 }

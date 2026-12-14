@@ -31,20 +31,20 @@
  *   language system           system | en | fr | de | it | es (read at start-up)
  *   widescreen 0              1 = 16:9 top screen: the game draws a wider view (F10)
  *   touch_controls on         Android on-screen controls: on | off | auto (hidden while a controller is
- *                             connected). ALBW_VPAD=0 hides them whatever this says. Esc > Video
+ *                             connected). ALBW_VPAD=0 hides them whatever this says. Esc > Screens
  *   second_screen auto        Android: the bottom screen on a second display (the AYN Thor's bottom panel):
  *                             auto (a built-in second screen only) | on (any presentation display) | off
  *   zoom 100                  how much of the world the top screen shows, percent: 100 (the game's own)
  *                             to 200 (twice as much each way); PageUp / PageDown
- *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Video)
- *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Video)
- *   vsync auto                auto | on | off (Esc > Video). auto: wait for every k-th refresh when the
+ *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Display)
+ *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Display)
+ *   vsync auto                auto | on | off (Esc > Display). auto: wait for every k-th refresh when the
  *                             display runs at about k x 60 Hz (60, 120, 180, 240), else no vsync and the
  *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
  *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
  *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
- *   fullscreen 0              1 = start primary window fullscreen (Esc > Video > Fullscreen)
- *   shader_loading start      start | play (Esc > Video > Shader loading): build the shaders recorded in
+ *   fullscreen 0              1 = start primary window fullscreen (Esc > Display > Fullscreen)
+ *   shader_loading start      start | play (Esc > Advanced > Prewarm shaders): build the shaders recorded in
  *                             programs.cache before the game starts (a progress bar; no stutter later), or
  *                             a few per frame while playing (no wait, as before v0.2.30); from the next start.
  *                             ALBW_NO_STARTUP_PREWARM=1 forces play for a run; older builds ignore the key
@@ -52,8 +52,9 @@
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
  *                             bottom-right corner of the top screen, cut out of the bottom screen
- *   update_check 1            1 / on: the launcher (ALBW.exe, the AppImage) looks for a newer release once a
- *                             day and the game says so (update_ui.h); 0 / off: never. Esc > About
+ *   update_check 1            1 / on: the launcher (ALBW.exe, the AppImage) looks for a newer release on every
+ *                             launch and the game says so (update_ui.h); 0 / off: never. Esc > Support >
+ *                             Auto check for updates
  *   rumble high               off | low | medium | high (Esc > Controls). Dual-motor controller rumble
  *                             master intensity; ALBW_RUMBLE overrides it for that run
  *   rumble_sustain 60         0..100 percent intensity for sustained / ambient rumble loops (default 60)
@@ -141,7 +142,7 @@ typedef struct {
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
     int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
-    int fullscreen;          /* 1 = start primary window in fullscreen mode; Esc > Video > Fullscreen */
+    int fullscreen;          /* 1 = start primary window in fullscreen mode; Esc > Display > Fullscreen */
     int shader_startup;      /* 1 (default): shaders built at start-up; 0: while playing (render.c startup_prewarm) */
     int update_check;        /* 1 (default): launcher update check + notice (update_ui.h); 0: off */
     int rumble;              /* LAYOUT_RUMBLE_OFF / _LOW / _MEDIUM / _HIGH (default _HIGH) */

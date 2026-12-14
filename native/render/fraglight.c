@@ -239,14 +239,15 @@ int fraglight_material_get(uintptr_t key, FLLutCfg *cfg) {
 }
 
 /* save states (native/runtime/savestate.c): the LUT and material registries by value (recorded
- * FL ops refer to LUTs by index + 1) */
+ * FL ops refer to LUTs by index + 1). Tag FLR2; FLR1 sections (before the sign-magnitude LUT delta fix)
+ * load with their LUT entries repaired */
 size_t fraglight_export(void **out) {
     pthread_mutex_lock(&g_mx);
     size_t n = 12 + (size_t)g_nlut * sizeof *g_lut + g_nmat * sizeof *g_mat;
     uint8_t *b = malloc(n);
     if (b) {
         uint32_t nl = g_nlut, nm = (uint32_t)g_nmat;
-        memcpy(b, "FLR1", 4); memcpy(b + 4, &nl, 4); memcpy(b + 8, &nm, 4);
+        memcpy(b, "FLR2", 4); memcpy(b + 4, &nl, 4); memcpy(b + 8, &nm, 4);
         memcpy(b + 12, g_lut, (size_t)nl * sizeof *g_lut);
         memcpy(b + 12 + (size_t)nl * sizeof *g_lut, g_mat, nm * sizeof *g_mat);
     }
@@ -257,14 +258,24 @@ size_t fraglight_export(void **out) {
 int fraglight_import(const void *in, size_t n) {
     const uint8_t *b = in;
     uint32_t nl, nm;
-    if (n < 12 || memcmp(b, "FLR1", 4)) return -1;
+    /* FLR2: LUT deltas decoded sign-magnitude (fraglight_lut.h); FLR1 (older builds): the same layout with
+       two's-complement deltas, repaired entry by entry */
+    int v1 = n >= 12 && !memcmp(b, "FLR1", 4);
+    if (n < 12 || (!v1 && memcmp(b, "FLR2", 4))) return -1;
     memcpy(&nl, b + 4, 4); memcpy(&nm, b + 8, 4);
-    if (n != 12 + (size_t)nl * sizeof *g_lut + (size_t)nm * sizeof *g_mat) return -1;
+    /* each count bounded by the bytes left before multiplying: a product wrapping size_t (32-bit) must not pass */
+    size_t rest = n - 12;
+    if (nl > rest / sizeof *g_lut) return -1;
+    rest -= (size_t)nl * sizeof *g_lut;
+    if (nm > rest / sizeof *g_mat || rest != (size_t)nm * sizeof *g_mat) return -1;
     pthread_mutex_lock(&g_mx);
     if (nl > g_caplut) { g_caplut = nl; g_lut = xrealloc(g_lut, g_caplut * sizeof *g_lut); }
     if (nm > g_capmat) { g_capmat = nm; g_mat = xrealloc(g_mat, g_capmat * sizeof *g_mat); }
     g_nlut = nl; g_nmat = nm;
     memcpy(g_lut, b + 12, (size_t)nl * sizeof *g_lut);
+    if (v1)
+        for (uint32_t i = 0; i < nl; i++)
+            for (int k = 0; k < 256; k++) fraglight_lut_repair_v1(g_lut[i].e[k]);
     memcpy(g_mat, b + 12 + (size_t)nl * sizeof *g_lut, (size_t)nm * sizeof *g_mat);
     lut_ver_ensure(nl);
     for (uint32_t i = 0; i < nl; i++) g_lut_ver[i] = g_lut_ver_next++;

@@ -98,7 +98,8 @@ install_deps() {
         # the distribution's default clang can be too old (Ubuntu 24.04: 18, whose build crashed at
         # the first frame): take the newest versioned clang (19+), found in /usr/lib/llvm-N/bin
         local llvm_n
-        llvm_n=$(apt-cache search --names-only '^clang-[0-9]+$' | sed -E 's/^clang-([0-9]+).*/\1/' | sort -n | tail -1)
+        # ALBW_LLVM=<N>: that major (the pinned one CI tests with, tools/llvm_version)
+        llvm_n=${ALBW_LLVM:-$(apt-cache search --names-only '^clang-[0-9]+$' | sed -E 's/^clang-([0-9]+).*/\1/' | sort -n | tail -1)}
         [[ -n $llvm_n ]] || { echo "no clang-N package found"; exit 1; }
         $sudo apt-get install -y clang-$llvm_n lld-$llvm_n llvm-$llvm_n python3 cmake ninja-build git pkg-config \
             gcc-multilib lib32z1-dev libx11-dev libxext-dev libwayland-dev libxkbcommon-dev \
@@ -126,10 +127,17 @@ if [[ $DEPS == 1 ]]; then say "installing packages"; install_deps; fi
 # unversioned tools in /usr/lib/llvm-N/bin: the newest one goes first in PATH, and build/llvm_bin
 # remembers it for tools/link.sh run on its own.
 clang_major() { "$1" --version 2>/dev/null | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -1; }
-best=$(command -v clang || true); best_v=$( [[ -n $best ]] && clang_major "$best" || echo 0)
-for d in $(ls -d /usr/lib/llvm-[0-9]*/bin 2>/dev/null); do
-    v=$(clang_major "$d/clang"); [[ -n $v && $v -gt ${best_v:-0} ]] && { best=$d/clang; best_v=$v; }
-done
+if [[ -n ${ALBW_LLVM:-} ]]; then
+    # a pinned major (tools/llvm_version is the one CI tests with)
+    best=/usr/lib/llvm-$ALBW_LLVM/bin/clang; best_v=$(clang_major "$best" || true)
+    [[ ${best_v:-} == "$ALBW_LLVM" ]] || {
+        echo "ALBW_LLVM=$ALBW_LLVM: $best not found (apt.llvm.org: clang-$ALBW_LLVM lld-$ALBW_LLVM llvm-$ALBW_LLVM)"; exit 1; }
+else
+    best=$(command -v clang || true); best_v=$( [[ -n $best ]] && clang_major "$best" || echo 0)
+    for d in $(ls -d /usr/lib/llvm-[0-9]*/bin 2>/dev/null); do
+        v=$(clang_major "$d/clang"); [[ -n $v && $v -gt ${best_v:-0} ]] && { best=$d/clang; best_v=$v; }
+    done
+fi
 if [[ -z $best || ${best_v:-0} -lt 19 ]]; then
     echo "clang ${best_v:-?} found; the game needs clang 19 or newer (with lld and llvm tools)."
     echo "Debian/Ubuntu: sudo apt install clang-19 lld-19 llvm-19 (or newer), then rerun."
@@ -142,6 +150,15 @@ if [[ $best == /usr/lib/llvm-* ]]; then
 else
     rm -f build/llvm_bin
 fi
+# The object caches (tools/build_decomp.py, tools/link.sh) compare timestamps only: after a compiler change,
+# objects the old compiler built would be linked as they are. Record the compiler; when it changes, remove them.
+cid=$("$best" --version 2>/dev/null | head -1 || true)
+if [[ -f build/compiler_id && $(cat build/compiler_id) != "$cid" ]]; then
+    say "compiler changed ($(cat build/compiler_id) -> $cid): removing objects the old one built"
+    find build -maxdepth 1 \( -name 'nobj*' -o -name 'decomp*' \) -type d -print0 2>/dev/null \
+        | xargs -0 -r -I{} find {} -name '*.o' -delete
+fi
+echo "$cid" > build/compiler_id
 say "using clang $best_v ($best)"
 for t in clang ld.lld llvm-nm llvm-objcopy llvm-objdump llvm-readelf python3 pkg-config; do
     command -v $t >/dev/null || { echo "missing tool: $t"; exit 1; }

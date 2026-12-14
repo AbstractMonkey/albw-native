@@ -847,8 +847,20 @@ void func_003DE404(void *voice, int32_t priority) {
     aud_unlock();
 }
 
+/* A non-finite voice parameter from game code (the mixer plays a NaN / inf gain as 0, a NaN pitch
+ * as 0 and an infinite one at the maximum step): say who passed it (the first 20). nw::snd's Voice update 00414730 passes NaN volumes on some 3D sounds (user
+ * crackle report 2026-12-10; native/audio/test/mixer_nonfinite_test.c). */
+static void snd_nonfinite(const char *what, int k, float x, void *ra) {
+    static int told;   /* any thread may call the SDK: claim a slot atomically */
+    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 20) return;
+    char idx[16] = "";
+    if (k >= 0) snprintf(idx, sizeof idx, "[%d]", k);
+    fprintf(stderr, "snd: game code passed a non-finite %s%s %g from %p\n", what, idx, x, ra);
+}
+
 /* USA 003E176C (EU 003E174C) nn::snd::Voice::SetVolume(f32). Confidence: high. */
 void func_003E176C(void *voice, float volume) {
+    if (!isfinite(volume)) snd_nonfinite("volume", -1, volume, __builtin_return_address(0));
     int i = vidx(voice);
     if (i >= 0) aud_voice_set_volume(i, volume);
 }
@@ -856,6 +868,7 @@ void func_003E176C(void *voice, float volume) {
 /* USA 003DE4E4 (EU 003DE4C4) nn::snd::Voice::SetPitch(f32) (clamped >= 0): playback rate =
  * sample rate * pitch. Confidence: high. */
 void func_003DE4E4(void *voice, float pitch) {
+    if (!isfinite(pitch)) snd_nonfinite("pitch", -1, pitch, __builtin_return_address(0));
     int i = vidx(voice);
     if (i >= 0) aud_voice_set_pitch(i, pitch >= 0.0f ? pitch : 0.0f);
 }
@@ -864,6 +877,8 @@ void func_003DE4E4(void *voice, float pitch) {
  * bus then aux A then aux B, each front-left, front-right, rear-left, rear-right.
  * Confidence: high (copy of 12 words; order: SDK MixParam). */
 void func_003E0C30(void *voice, const float *mix) {
+    for (int k = 0; mix && k < 12; k++)
+        if (!isfinite(mix[k])) { snd_nonfinite("mix gain", k, mix[k], __builtin_return_address(0)); break; }
     int i = vidx(voice);
     if (i >= 0 && mix) aud_voice_set_mix(i, mix);
 }
@@ -959,12 +974,14 @@ static void *sound_thread_main(void *p) {
     float frame[AUD_FRAME * 2];
     while (atomic_load(&g_thr.running)) {
         aud_out_wait();                    /* = nn::snd::WaitForDspSync */
+        uint64_t te = now_ticks();
         if (albw_ss_host_enter) albw_ss_host_enter();   /* runs game code: held back during a save / load */
         uint64_t t0 = now_ticks();
         albw_snd_frame(frame);
         if (albw_ss_host_leave) albw_ss_host_leave();
         aud_out_push(frame, AUD_FRAME);
         g_thr.last_ticks = now_ticks() - t0;
+        aud_out_stats_frame((t0 - te) * 1000000000ull / 268111856ull, g_thr.last_ticks * 1000000000ull / 268111856ull);
     }
     return NULL;
 }

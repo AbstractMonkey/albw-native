@@ -237,6 +237,14 @@ static void launch_reserved(const char *cur_ver) {
     if (leaf2 && (!leaf || leaf2 > leaf)) leaf = leaf2;
     leaf = leaf ? leaf + 1 : exe;
     int can_self_upd = !albw_upd_ends_ci(leaf, ".old");
+    if (can_self_upd) {
+        /* SPEC-update-flow 5.3: a folder the installer could not write (Program Files, read-only media) gets
+           "Get vX from GitHub" in the menu instead of an install that fails after the game has closed */
+        char dir[MAX_PATH];
+        snprintf(dir, sizeof dir, "%.*s", (int)(leaf > exe ? leaf - exe - 1 : 0), exe);
+        for (char *p = dir; *p; p++) if (*p == '\\') *p = '/';
+        if (!dir[0] || albw_win_upd_check_writable(dir) != 0) can_self_upd = 0;
+    }
 
     char req_token[17] = "", req_file[MAX_PATH * 2] = "";
     _putenv("ALBW_LAUNCHED=1");
@@ -2393,7 +2401,7 @@ int main(int argc, char **argv) {
         slashes(env);
         _putenv(env);
     }
-    /* ALBW_VERSION from the VERSION file next to ALBW.exe, in console mode too (the game's Help menu and the
+    /* ALBW_VERSION from the VERSION file next to ALBW.exe, in console mode too (Esc > Support and the
        clipboard copy name it) */
     if (vb[0]) {
         static char env_ver[80];
@@ -2431,7 +2439,7 @@ int main(int argc, char **argv) {
         snprintf(g_log_path, sizeof g_log_path, "%s", log);
         static char env_log[MAX_PATH * 2 + 20];
         snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);
-        _putenv(env_log);   /* the game's Help menu (Esc) copies this file to the clipboard */
+        _putenv(env_log);   /* Esc > Support > Copy diagnostic log copies this file */
     }
     setvbuf(stderr, NULL, _IONBF, 0);   /* a game that hangs never flushes: every line must reach the log at once */
     if (vb[0]) fprintf(stderr, "albw: version %s\n", vb);

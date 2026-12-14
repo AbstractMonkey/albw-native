@@ -11,18 +11,34 @@ permissions:
 jobs:
   host-tests:
     name: Host unit tests, tripwires & compile hygiene
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # The LLVM major that builds releases (tools/llvm_version), from apt.llvm.org: Ubuntu 24.04's own
+      # clang is 18, which build.sh refuses for the game, and newer majors add warnings (-Werror) that
+      # an older CI clang would never raise.
+      - name: Install pinned LLVM (tools/llvm_version) from apt.llvm.org
+        run: |
+          set -euo pipefail
+          v=$(tr -dc 0-9 < tools/llvm_version)
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          # the key signs this source only (signed-by), not every source through the global keyring
+          sudo install -d -m 0755 /etc/apt/keyrings
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/apt.llvm.org.asc >/dev/null
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$v main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          echo "ALBW_LLVM=$v" >> "$GITHUB_ENV"
+
       - name: Install toolchain and 32-bit multilib
         run: |
+          v=$(tr -dc 0-9 < tools/llvm_version)
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang \
+            clang-$v lld-$v llvm-$v \
             gcc-multilib \
             gcc-mingw-w64-i686 \
             libz-mingw-w64-dev \

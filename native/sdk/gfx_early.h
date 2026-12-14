@@ -22,4 +22,12 @@ uint64_t albw_gfx_dbuf_serial(uint32_t dbuf_id);
  * ALBW_RENDER_EARLY_STATS=1 it reports the submission cadence on stderr. */
 void albw_gfx_mark_early_submission(uint32_t top_dbuf_id, uint32_t bot_dbuf_id);
 
+/* frame interpolation producer (docs/specs/SPEC-frame-interpolation.md section 5.1, render/interp.h): brackets the
+ * wrapper's early 00601390 - the one canonical frame submission. begin, right before it, returns the submission id
+ * (0: ALBW_INTERP / ALBW_INTERP_HASH off, or not on the GL thread: then nothing at all happens, end included);
+ * end, after the swap, seals the capture when the kick wrote the top display buffer `top_dbuf_id` (else aborts it)
+ * and runs the debug probes. bot_dbuf_id: the swapped bottom buffer (0: not swapped). */
+uint32_t albw_gfx_interp_begin(uint32_t top_dbuf_id);
+void albw_gfx_interp_end(uint32_t sub, uint32_t top_dbuf_id, uint32_t bot_dbuf_id);
+
 #endif

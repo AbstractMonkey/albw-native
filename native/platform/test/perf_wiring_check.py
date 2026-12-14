@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Source checks for the perf-metrics wiring that perfstats_test.c cannot see (docs/specs/SPEC-perf-metrics.md
+4.3, review round 4): where the hooks sit relative to the swap, the scheduler core and the event pump, and the
+smoke scripts' summary wait. Run from the repository root:  python3 native/platform/test/perf_wiring_check.py
+"""
+import re
+import sys
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def body(src, head):
+    """the brace-matched body of the first definition that starts with head"""
+    i = src.find(head)
+    if i < 0:
+        return None
+    i = src.find("{", i)
+    depth = 0
+    for j in range(i, len(src)):
+        if src[j] == "{":
+            depth += 1
+        elif src[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i:j + 1]
+    return None
+
+
+fails = []
+plat = read("native/platform/platform.c")
+perf = read("native/platform/perf.c")
+gfx = read("native/sdk/gfx.c")
+
+pef = body(plat, "void plat_end_frame(void)")
+pto = body(plat, "static __attribute__((noinline)) void pace_to(")
+pend = body(perf, "static void perf_present_end(")
+if not (pef and pto and pend):
+    sys.exit("perf wiring: plat_end_frame / pace_to / perf_present_end not found (renamed?)")
+
+# R4-1: the pacer's fast-swap test reads the primary swap's own return, stamped before perf_present_end's
+# telemetry work (sorting, stderr), not a clock read taken after it
+m = re.search(r"SDL_GL_SwapWindow\(last\);\s*(\w+)\s*=\s*plat_ticks_ns\(\);\s*perf_present_end\(\1\);", pef)
+if not m:
+    fails.append("R4-1: plat_end_frame must stamp the swap return right after SDL_GL_SwapWindow(last) and hand "
+                 "it to perf_present_end")
+elif not re.search(r"frame_pace\(now,\s*%s\)" % re.escape(m.group(1)), pef):
+    fails.append("R4-1: frame_pace must receive the swap-return stamp (%s) for the fast-swap test" % m.group(1))
+if re.search(r"pace_swap_fast\(g_work\.end,\s*now\)", pto):
+    fails.append("R4-1: pace_to's fast-swap test reads `now` (taken after the perf hook), not the swap return")
+
+# R4-2: the off-thread counters and the area are sampled at the present boundary while the main thread still
+# holds the core, not after the swap
+snap = pef.find("perf_present_snap();")
+blk = pef.find("albw_sched_block_begin();")
+if snap < 0 or blk < 0 or snap > blk:
+    fails.append("R4-2: perf_present_snap() must run in plat_end_frame before albw_sched_block_begin()")
+if "perf_counters(" in pend or "perf_area(" in pend:
+    fails.append("R4-2: perf_present_end samples counters / the area after the swap (use the snapshot)")
+
+# R5-2 (Fable 5.2): the wait to get the app core back after the swap and pacing is its own cause (core_wait):
+# stamped immediately before albw_sched_block_end(), ended by perf_frame_start() right after it
+if not re.search(r"perf_core_wait_begin\(\);[^;{}]*?\balbw_sched_block_end\(\);\s*perf_frame_start\(\);", pef):
+    fails.append("R5-2: plat_end_frame must call perf_core_wait_begin() immediately before albw_sched_block_end(), "
+                 "then perf_frame_start()")
+
+# R5-3 (Fable 5.2): a marker line at every area change, whatever the frame time: not only inside the slow-frame
+# line (printed when that frame is itself over ALBW_FRAME_MS) or the summary
+fm = body(pend, "if (g_perf.frame_ms_lim")
+sm = body(pend, "if (g_perf.summary)")
+if "ps_format_area_marker(" not in pend:
+    fails.append("R5-3: perf_present_end prints no area-change marker (ps_format_area_marker)")
+elif (fm and "ps_format_area_marker(" in fm) or (sm and "ps_format_area_marker(" in sm):
+    fails.append("R5-3: the area-change marker is printed only for slow frames or with the summary")
+elif not re.search(r"if \(fr\.flags & PF_A\)", pend):
+    fails.append("R5-3: the area-change marker must print on the frame's A flag")
+
+# R5-4 (Fable 5.2): each output line is one fwrite. On Windows stderr is unbuffered (_IONBF, loader.c) and
+# redirected to albw.log, so msvcrt's fprintf writes it a byte at a time: about 0.7 ms per frame-ms line on
+# the main thread, against fwrite's 6 us (measured, review round 5)
+# (Codex round 5: every stderr write in perf.c, the start-up notices included)
+for m in re.finditer(r"\bf?printf\s*\(\s*stderr|\bfputs\s*\(|\bputs\s*\(", perf):
+    fails.append("R5-4: perf.c:%d writes to stderr directly (one write per byte on Windows); use perf_emit"
+                 % (perf.count("\n", 0, m.start()) + 1))
+
+# R4-3: no event pump inside an open gfx_wait scope (an os.c wait reached from the pump would be counted twice)
+n = 0
+for r in re.finditer(r"albw_perf_scope_begin\(PS_GFX_WAIT\);(.*?)albw_perf_scope_end\(PS_GFX_WAIT\);", gfx, re.S):
+    n += 1
+    if "pump(" in r.group(1):
+        line = gfx.count("\n", 0, r.start()) + 1
+        fails.append("R4-3: gfx.c:%d: pump() runs inside the PS_GFX_WAIT scope" % line)
+if n < 2:
+    fails.append("R4-3: expected the gfx_wait scopes of wait_vblank and wait_vblank_paced, found %d" % n)
+
+# M104 (frame interpolation producer probes, PR #104 merged over the perf scopes): in present_now the per-screen
+# readback sits in the scan-out loop (its screen target is still bound; VERIFY / HASH only), and the probes (a
+# forced replay) run after the PS_SCANOUT scope has closed and before plat_end_frame (the frame boundary:
+# perf_present_snap, the swap), so a replay is never charged to scanout nor to the next frame
+pn = body(gfx, "static void present_now(")
+if not pn:
+    fails.append("M104: gfx.c present_now not found (renamed?)")
+else:
+    so = re.search(r"albw_perf_scope_begin\(PS_SCANOUT\);(.*?)albw_perf_scope_end\(PS_SCANOUT\);", pn, re.S)
+    # the readback of screen s in the same loop body as that screen's plat_begin_screen(s) and render_scanout(s, ...)
+    # (a second loop after the scan-outs would read the last-bound bottom target twice: Codex gpt-6.2-sol F7)
+    loop = body(so.group(1), "for (int s = 0; s < 2; s++)") if so else None
+    if not loop or not re.search(r"plat_begin_screen\(s\);.*render_scanout\(s,.*interp_producer_screen\(s,", loop, re.S) \
+            or len(re.findall(r"interp_producer_screen\(", so.group(1))) != 1:
+        fails.append("M104: present_now must read screen s back (interp_producer_screen(s, ...)) after its render_scanout, "
+                     "in the same scan-out loop body, once")
+    if not re.search(r"albw_perf_scope_end\(PS_SCANOUT\);\s*if \(probe\) interp_producer_present\(\);\s*"
+                     r"plat_end_frame\(\);", pn):
+        fails.append("M104: present_now must run interp_producer_present() between the end of the PS_SCANOUT "
+                     "scope and plat_end_frame()")
+
+# R4-6: both smoke scripts ask for a 1 s summary window and wait for the summary as well as the screenshot
+sh = read("tools/smoke_release.sh")
+ps = read("tools/smoke_release_windows.ps1")
+if not re.search(r"\bALBW_PERF_INTERVAL=1\b", sh):
+    fails.append("R4-6: tools/smoke_release.sh does not set ALBW_PERF_INTERVAL=1")
+if not re.search(r"\[\[ -s \$shot \]\][^\n]*PERF_RE", sh):
+    fails.append("R4-6: tools/smoke_release.sh stops on the screenshot without waiting for the perf: summary")
+if not re.search(r"ALBW_PERF_INTERVAL\s*=\s*'1'", ps):
+    fails.append("R4-6: tools/smoke_release_windows.ps1 does not set ALBW_PERF_INTERVAL = '1'")
+if not re.search(r"Test-Path \$bottom[^\n]*\$perfRe", ps):
+    fails.append("R4-6: tools/smoke_release_windows.ps1 stops on the screenshot without waiting for the summary")
+
+for f in fails:
+    print("perf wiring: " + f, file=sys.stderr)
+print("perf_wiring_check: %d failed" % len(fails))
+sys.exit(1 if fails else 0)

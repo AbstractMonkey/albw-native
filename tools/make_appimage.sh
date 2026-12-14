@@ -121,6 +121,7 @@ done
 echo "== $nfb fallback libraries (used only where the system lacks them)"
 
 cp packaging/appimage/AppRun $APPDIR/AppRun
+cp packaging/appimage/albw-update.sh $APPDIR/albw-update.sh   # sourced by AppRun: update check and one-click update
 [[ -f VERSION ]] && cp VERSION $APPDIR/VERSION
 cp packaging/recomplauncher.json $APPDIR/recomplauncher.json   # RecompLauncher reads it at the AppDir root (issue 20)
 chmod +x $APPDIR/AppRun

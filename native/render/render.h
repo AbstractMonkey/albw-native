@@ -362,3 +362,19 @@ int render_read_surface(uintptr_t color_addr, uint8_t *rgba, int *w, int *h);
 /* counters for traces */
 typedef struct { uint64_t ops_run, ops_recorded, ops_pooled, fills, transfers, draws, tex_uploads, surfaces; } RStats;
 RStats render_stats(void);
+
+/* Debug switches of the saved modules (native/sdk/h3d.c, eft.c), read from the environment once per process and
+ * kept here, on the host side. Those modules' own statics are written into save states and restored from them
+ * (tools/gen_ssmap.py), so a switch cached there came back from the process that saved - with, for a cached
+ * getenv() result, a pointer into that process's environment. The renderer's statics are not saved. Thread safe
+ * (one pthread_once load of every switch); the value is getenv()'s: NULL when unset. */
+#define RENDER_ENV_LIST(X) \
+    X(EFT_FOG_OFF) X(EFT_LAYOUT_TRACE) X(FOG_TRACE) X(H3D_CAMTRACE) X(H3D_FRAGTRACE) X(H3D_MATSEL) X(H3D_MODELMAP) \
+    X(H3D_MODELS) X(H3D_SCENE) X(H3D_SCENE_TRAP) X(H3D_TRACE) X(SKEL_TRAP)
+typedef enum {
+#define X(n) RENV_##n,   /* ALBW_<n> */
+    RENDER_ENV_LIST(X)
+#undef X
+    RENV_COUNT
+} RenderEnv;
+const char *render_env(RenderEnv which);

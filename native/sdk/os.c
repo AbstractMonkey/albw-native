@@ -113,13 +113,19 @@ static struct timespec deadline_after(int64_t ns) {
 static void sched_yield_turn(void);
 static void sched_release(void);
 static void sched_acquire(void);
+/* perf metrics: the main game thread's waits (definitions after the scheduler) */
+enum { MW_SYNC, MW_SLEEP, MW_SCHED };   /* albw_os_main_waits order */
+static uint64_t mw_begin(void);
+static void mw_end(int kind, uint64_t t0);
 
 static void sleep_ns(int64_t ns) {
-    if (ns <= 0) { sched_yield_turn(); return; }
+    if (ns <= 0) { sched_yield_turn(); return; }   /* Sleep(0): a scheduler turn, timed there alone */
+    uint64_t mw = mw_begin();
     struct timespec req = { (time_t)(ns / 1000000000), (long)(ns % 1000000000) }, rem;
     sched_release();
     while (nanosleep(&req, &rem) != 0 && errno == EINTR) req = rem;
     sched_acquire();
+    mw_end(MW_SLEEP, mw);
 }
 
 static void cond_init_monotonic(pthread_cond_t *cv) {
@@ -266,10 +272,12 @@ static void sched_preempt_check(void) {
     pthread_mutex_lock(&g_sched_m);
     SchedRec *best = g_core[r->core].ready;
     if (g_core[r->core].running == r && best && best->prio < r->prio) {
+        uint64_t mw = mw_begin();   /* only the turn that gives the core away can wait */
         g_core[r->core].running = NULL;
         ready_insert_locked(r, true);
         dispatch_locked(r->core);
         wait_turn_locked(r);
+        mw_end(MW_SCHED, mw);
     }
     pthread_mutex_unlock(&g_sched_m);
 }
@@ -281,13 +289,47 @@ static void sched_yield_turn(void) {
     pthread_mutex_lock(&g_sched_m);
     SchedRec *best = g_core[r->core].ready;
     if (g_core[r->core].running == r && best && best->prio <= r->prio) {
+        uint64_t mw = mw_begin();
         g_core[r->core].running = NULL;
         ready_insert_locked(r, false);
         dispatch_locked(r->core);
         wait_turn_locked(r);
+        mw_end(MW_SCHED, mw);
     }
     pthread_mutex_unlock(&g_sched_m);
 }
+
+/* Perf metrics (docs/specs/SPEC-perf-metrics.md 4.1, 4.3): the main game thread's waits here (svcSleepThread,
+ * the address arbiter, WaitSynchronization, scheduler turns), each timed from the point it can block
+ * (release, block, reacquire: a wait that returns at once costs no clock read) on that thread only. Only the outermost timed wait adds its time (a wait inside another is not
+ * counted twice). The main game thread is identified by its SchedRec (no new thread-local variable: the TLS
+ * layout stays as it is); with ALBW_SCHED=parallel there is none and nothing is counted. Single writer and
+ * single reader (the main thread: plat_end_frame's present hook), so plain uint64_t ns totals. Durations on
+ * CLOCK_MONOTONIC (monotonic_now); never timestamps. */
+static SchedRec *g_main_sched;
+static uint64_t g_mw_ns[3];
+static int g_mw_depth;
+static inline bool mw_is_main(void) { return g_main_sched && t_sched == g_main_sched; }
+static uint64_t mw_now(void) {
+    struct timespec ts;
+    monotonic_now(&ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+static uint64_t mw_begin(void) {
+    if (!mw_is_main() || g_mw_depth++) return 0;
+    uint64_t t = mw_now();
+    return t ? t : 1;
+}
+static void mw_end(int kind, uint64_t t0) {
+    if (!mw_is_main()) return;
+    if (g_mw_depth > 0) g_mw_depth--;
+    if (!t0) return;
+    uint64_t t = mw_now();
+    if (t > t0) g_mw_ns[kind] += t - t0;
+}
+/* fs.c: a RomFS read on the main game thread; perf.c: the totals (wait_sync, sleep, sched), at each present */
+int albw_os_is_main_thread(void) { return mw_is_main(); }
+void albw_os_main_waits(uint64_t out[3]) { memcpy(out, g_mw_ns, sizeof g_mw_ns); }
 
 /* debug (the Windows watchdog calls this when a window stops responding): who holds each core's token, the ready
  * lists, and every game thread's state. Takes no lock that could be the cause of the hang (try-lock). */
@@ -319,6 +361,7 @@ void albw_sched_main_thread(void) {
     SchedRec *r = sched_new(DEFAULT_PRIORITY, 0, current_thread_id());
     pthread_mutex_lock(&g_sched_m);
     t_sched = r;
+    g_main_sched = r;   /* perf metrics: the main game thread's waits */
     ready_insert_locked(r, false);
     dispatch_locked(0);
     wait_turn_locked(r);
@@ -380,6 +423,7 @@ static uint32_t arb_wait(_Atomic int32_t *addr, int32_t value, bool decrement, i
     pthread_mutex_lock(&g_park[b].m);
     int32_t v = atomic_load(addr);
     if (v >= value) { pthread_mutex_unlock(&g_park[b].m); return RES_OK; }
+    uint64_t mw = mw_begin();   /* perf: the main game thread waits from here to the core's return */
     if (decrement) atomic_fetch_sub(addr, 1);
     w->addr = (const void *)addr;
     w->sched = t_sched;
@@ -405,6 +449,7 @@ static uint32_t arb_wait(_Atomic int32_t *addr, int32_t value, bool decrement, i
     }
     pthread_mutex_unlock(&g_park[b].m);
     sched_acquire();   /* a waker queued us already; a timeout queues here */
+    mw_end(MW_SYNC, mw);
     return res;
 }
 
@@ -566,6 +611,7 @@ static uint32_t wait_objects(int32_t *out_index, const uint32_t *handles, int32_
     }
     uint32_t res = RES_OK;
     bool released = false;
+    uint64_t mw = 0;   /* perf: the main game thread's wait, from the release to the core's return */
     for (;;) {
         int32_t hit = -1;
         if (wait_all) {
@@ -581,7 +627,7 @@ static uint32_t wait_objects(int32_t *out_index, const uint32_t *handles, int32_
         }
         if (hit >= 0) { if (out_index) *out_index = hit; break; }
         if (ns == 0) { res = RES_TIMEOUT; break; }
-        if (!released) { sched_release(); released = true; }  /* obj -> sched lock order */
+        if (!released) { mw = mw_begin(); sched_release(); released = true; }  /* obj -> sched lock order */
         if (atomic_load(&g_ss_phase)) { ss_park(&g_obj_lock); continue; }
         if (ns < 0) pthread_cond_wait(&g_obj_cv, &g_obj_lock);
         else if (pthread_cond_timedwait(&g_obj_cv, &g_obj_lock, &dl) == ETIMEDOUT) {
@@ -592,7 +638,7 @@ static uint32_t wait_objects(int32_t *out_index, const uint32_t *handles, int32_
     if (res == RES_TIMEOUT && out_index) *out_index = -1;
     for (int32_t i = 0; i < count; i++) obj_release_locked(objs[i]);
     obj_unlock();
-    if (released) sched_acquire();
+    if (released) { sched_acquire(); mw_end(MW_SYNC, mw); }
     return res;
 }
 

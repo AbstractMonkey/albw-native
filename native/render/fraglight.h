@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fraglight_lut.h"
 #include "render.h"
 
 /* ROP_FL kinds (op.u.fl.kind) */

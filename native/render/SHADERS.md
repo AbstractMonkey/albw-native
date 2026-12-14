@@ -183,7 +183,8 @@ their colour from the 3DS fragment-lighting unit (combiner sources fragment prim
   LUT input abs / selector / scale, LUT bindings (ids 0 D0, 1 D1, 3 FR, 4 RB, 5 RG, 6 RR, 8+i
   SP, 16+i DA).
 - **LUTs:** BCH LUT sections (e.g. the boot's Lut_Jack in EU/RegionBoot.szs) are decoded when the
-  file is set up (sdk/h3d.c: 256 entries of value + delta) and referenced by sampler blob
+  file is set up (sdk/h3d.c via render/fraglight_lut.h: 256 entries of value 0.12 + delta to the next entry,
+  sign-magnitude 1.11, not two's complement) and referenced by sampler blob
   address; the GL side keeps one 256 x 24 RG32F texture (row = LUT id).
 - **Producers replaced (sdk/light.c):** 005626C0, 00562930, 00562978, 00562A88, 003CBC1C,
   0056497C, 00565A10, 00565904, 005655D0, 00564C14, 00565B8C, 003FC2F8, 00567734, 00567904,

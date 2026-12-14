@@ -922,6 +922,35 @@ class MatchedAbiSnapshotMode(unittest.TestCase):
         code, out, rep = self.run_main(lv)
         self.assertEqual((code, rep["flagged"]), (0, {}), out)
 
+    def test_multiline_ghidra_prototype_still_checked(self):
+        # 00263D84 -> 004FBA18 (Ice Hinox death, PR #90): Ghidra wraps the callee's definition over
+        # two lines, with its floats last. The matched caller declares them fifth and sixth (the same
+        # ARM s0 / s1), so on i386 the callee read 0.4f as its int duration. The line break made
+        # ghidra_kinds() give up, and the call went unchecked
+        G = "ghidra_fallback/g/004/"
+        self.src(G + "func_00400700.c",
+                 "undefined4 func_00400700(int param_1,undefined1 param_2,undefined1 param_3,int param_4,int param_5,\n"
+                 "                  undefined1 param_6,ushort param_7,float fparam_0,float fparam_1)\n"
+                 "{\n  return 0;\n}\n")
+        self.src("src/m/00400704.cpp",
+                 'extern "C" void func_00400700(void*, int, int, int, float, float, int, int, int);\n'
+                 'extern "C" void func_00400704(void *s) { func_00400700(s, 9, 10, -1, 0.4f, 0.0f, 16, 1, 0x7fff); }\n')
+        rows = [[G + "func_00400700.c", ["00400700"]], ["src/m/00400704.cpp", ["00400704"]]]
+        self.jobs(rows)
+        sigs = matched_abi.snapshot_sigs(self.snap)
+        self.assertEqual(matched_abi.ghidra_kinds(sigs["func_00400700"]), list("iiiiiiiff"))
+        lv = {"00400700": ["r0", "r1", "r2", "r3", "s0", "s1"], "00400704": ["r0"]}
+        code, out, rep = self.run_main(lv)
+        self.assertEqual(code, 1, out)
+        self.assertTrue(any(r.startswith("layout: call func_00400700") for r in rep["flagged"].get("00400704", [])),
+                        rep["flagged"])
+        # control: the same call with the floats where the Ghidra definition has them
+        self.src("src/m/00400704.cpp",
+                 'extern "C" void func_00400700(void*, int, int, int, int, int, int, float, float);\n'
+                 'extern "C" void func_00400704(void *s) { func_00400700(s, 9, 10, -1, 16, 1, 0x7fff, 0.4f, 0.0f); }\n')
+        code, out, rep = self.run_main(lv)
+        self.assertEqual((code, rep["flagged"]), (0, {}), out)
+
     def test_albw_v4_parity_and_object_owner_cross_check(self):
         # row 1 defines func_00400700 only under ALBW_V4 (ghidra_types.h's round-3 switch); build_decomp
         # --snapshot always compiles with it, so row 1 owns the address in the link
@@ -974,6 +1003,52 @@ class MatchedAbiSnapshotMode(unittest.TestCase):
         self.assertEqual((rep["binding_mismatch"], rep["owner_mismatch"]),
                          ({}, {"00400710": ["src/m/func_00400710.c", "src/m/w_00400710.c"]}), out)
         self.assertEqual(code, 1, out)
+
+
+class MatchedAbiShippedCallLayouts(unittest.TestCase):
+    """The snapshot's matched sources whose calls into a Ghidra callee with a wrapped (multi-line)
+    prototype were never layout-checked (PR #90): each must pass the call into the linked Ghidra
+    definition in that definition's i386 order. 00263D84 (Ice Hinox death reaction -> 004FBA18)
+    passed 0.4f where 004FBA18 reads its int duration, so a killed Ice Hinox froze until the 180-frame
+    fallback; 002AE550 -> 002AFEF0 swapped its param_4 / param_5."""
+
+    SHIPPED = {"00263D84": "src/work8/lead/matched_1020/00263D84.cpp",
+               "002AE550": "src/work8/lead/matched_1020/002AE550.c"}
+
+    def test_calls_match_the_ghidra_definitions(self):
+        snap = os.path.join(ROOT, "decomp")
+        with tempfile.TemporaryDirectory() as d:
+            probe = os.path.join(d, "probe")
+            write(os.path.join(probe, "src", "p.c"), "int p(void) { return 0; }\n")
+            if not matched_abi.make_ir("src/p.c", probe, os.path.join(d, "pir")):
+                self.skipTest("clang cannot emit i686 IR here")
+            sigs = matched_abi.snapshot_sigs(snap)
+            with mock.patch.dict(os.environ, {"ALBW_CONVERT_V4": "1"}):
+                flagged, st = matched_abi.check(self.SHIPPED, os.path.join(snap, "src"), os.path.join(d, "ir"), sigs,
+                                                args=False, abi=True, jobs=1, livein={}, log=lambda *_: None,
+                                                inc_dir=os.path.join(snap, "include"))
+        self.assertEqual(st["ir_failed"], 0)
+        self.assertEqual(flagged, {})
+
+    def test_call_values_in_ghidra_order(self):
+        # the layout check above sees types, not values: pin the values each slot carries, checked
+        # against the ARM call (r0-r3, s0/s1, stack) the matched source was proved on
+        want = {"00263D84": ["func_004FBA18(self, 9, 10, -1, 16, 1, 0x7fff, 0.4f, 0.0f);",
+                             "func_004FBA18(self, 11, 12, -1, 16, 0, 0x7fff, 0.4f, 0.0f);"],
+                "002AE550": ["func_002AFEF0(p,0,w,1,0,0.0f);"]}
+        for a, calls in want.items():
+            text = open(os.path.join(ROOT, "decomp", "src", self.SHIPPED[a])).read()
+            for c in calls:
+                self.assertIn(c, text, a)
+
+
+class MatchedAbiGhidraPrototypeParsing(unittest.TestCase):
+    """Comments inside a Ghidra parameter list do not change a parameter's kind or register."""
+
+    def test_comment_inside_parameter(self):
+        sig = "void func_00400700(int param_1,float /* scale */ fparam_0,\n    int /* n */ param_2)"
+        self.assertEqual(matched_abi.ghidra_kinds(sig), ["i", "f", "i"])
+        self.assertEqual(matched_abi.ghidra_regs(sig), {"r0", "s0", "r1"})
 
 
 class MatchedAbiAllowlist(unittest.TestCase):

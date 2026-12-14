@@ -6,6 +6,14 @@
 #   ALBW_ROM=/path/to/game.3ds ./ALBW-native-x86_64.AppImage
 # The ROM path is remembered in ~/.config/albw-port/rom_path (the same file build.sh writes).
 HERE="$(dirname "$(readlink -f "$0")")"
+# the arguments and environment as started: an update starts the new version with them; and the identity of
+# the AppImage file now, before anything can wait (albw-update.sh upd_save_env)
+UPD_ORIG_ARGS=("$@")
+UPD_LIB=0
+if [[ -f "$HERE/albw-update.sh" ]]; then
+    # shellcheck source=albw-update.sh
+    source "$HERE/albw-update.sh" && upd_save_env && UPD_LIB=1
+fi
 CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
 # ALBW_DATA_DIR (portable mode, a launcher such as RecompLauncher): the game puts config / state under it
 # (runtime/entry.c albw_portable_dirs), so the remembered ROM path and the log go there too
@@ -140,132 +148,92 @@ fi
 # version (packaging/VERSION is copied next to AppRun by make_appimage.sh)
 [[ -f "$HERE/VERSION" ]] && export ALBW_VERSION="$(cat "$HERE/VERSION")"
 
-# Update check (GitHub issue 38): once a day (or at once after the version changed) ask GitHub for the
-# latest release in a detached background job and leave the answer in <config>/update.cache, which the
-# game reads (native/platform/update_ui.h has the format; windows/update_check.h does the same on
-# Windows). The game itself never goes online. Off with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" in
-# layout.cfg (Esc > About > Check for updates). Never delays the start; every failure is silent.
-upd_cfg_dir() {   # the config folder the game will use (runtime/entry.c albw_portable_dirs, layout.c)
-    local pd=""
-    [[ -n ${APPIMAGE:-} ]] && pd="$(dirname "$APPIMAGE")/albw-data"
-    if [[ -n ${ALBW_DATA_DIR:-} ]]; then printf '%s\n' "$ALBW_DATA_DIR/config/albw-port"
-    elif [[ -n $pd && -d $pd ]]; then printf '%s\n' "$pd/config/albw-port"
-    else printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"; fi
-}
-upd_enabled() {   # $1 = layout.cfg: "update_check 0" / "off" turns it off (the last such line wins)
-    local on=1 k v _
-    [[ -r $1 ]] || return 0
-    while read -r k v _ || [[ -n $k ]]; do
-        [[ $k == update_check ]] || continue
-        v=${v%%#*}; v=${v%$'\r'}
-        case $v in 0|off) on=0 ;; 1|on) on=1 ;; esac
-    done < "$1"
-    [[ $on == 1 ]]
-}
-upd_check() {   # $1 = config folder, $2 = running version; runs in the background
-    local LC_ALL=C dir=$1 ver=$2 cache="$1/update.cache"
-    local api=https://api.github.com/repos/spacestate1/albw-native/releases/latest
-    local rel_re='^https://github\.com/spacestate1/albw-native/releases/[A-Za-z0-9._~/%?=&+#:-]*$'
-    local ver_re='^[vV]?(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){0,3}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z.-]+)?$'
-    local last="" etag="" lver="" url="" cver="" line k v now status hdr body tag rurl sz new_etag="" rc=0
-    if [[ -f $cache && $(wc -c < "$cache") -le 4096 ]]; then   # same checks as update_ui.h albw_upd_cache_line
-        while IFS= read -r line || [[ -n $line ]]; do
-            line=${line%$'\r'}
-            (( ${#line} < 512 )) || continue
-            [[ $line == *=* && $line != \#* ]] || continue
-            k=${line%%=*} v=${line#*=}
-            [[ $v =~ ^[[:print:]]*$ ]] || continue
-            case $k in
-                last_check_epoch) [[ $v =~ ^(0|[1-9][0-9]{0,11})$ ]] && last=$v ;;
-                etag) (( ${#v} < 200 )) && etag=$v ;;
-                latest_ver) [[ ${#v} -lt 64 && $v =~ $ver_re ]] && lver=$v ;;
-                release_url) [[ ${#v} -lt 300 && $v =~ $rel_re && $v != *..* ]] && url=$v ;;
-                checked_ver) (( ${#v} < 64 )) && cver=$v ;;
-            esac
-        done < "$cache"
-    fi
-    now=$(date +%s) || return
-    [[ $now =~ ^[0-9]+$ ]] || return
-    now=$((10#$now))
-    if [[ -n $last && $cver == "$ver" ]] && (( now - 10#$last < 86400 && 10#$last - now <= 86400 )); then return; fi
-    hdr=$(mktemp) || return
-    body=$(mktemp) || { rm -f "$hdr"; return; }
-    trap "rm -f $(printf '%q %q' "$hdr" "$body")" EXIT
-    local inm=()
-    [[ -n $etag && $cver == "$ver" ]] && inm=(-H "If-None-Match: $etag")
-    if command -v curl >/dev/null; then
-        status=$(curl -sS --proto =https --max-redirs 0 --connect-timeout 3 --max-time 5 \
-                 --max-filesize 524288 -A "albw-native/${ver:-unknown}" -H 'Accept: application/vnd.github+json' \
-                 -H 'X-GitHub-Api-Version: 2022-11-28' "${inm[@]}" -D "$hdr" -o "$body" -w '%{http_code}' "$api" 2>/dev/null) || return
-        [[ $status =~ ^[1-5][0-9][0-9]$ ]] || return   # no answer: try again next start
-        new_etag=$(grep -i '^etag:' "$hdr" | tail -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-    elif command -v wget >/dev/null; then
-        local to=()
-        command -v timeout >/dev/null && to=(timeout 6)
-        [[ ${#inm[@]} -gt 0 ]] && inm=(--header="If-None-Match: $etag")
-        "${to[@]}" wget -q -S -T 3 -t 1 --max-redirect=0 --https-only -U "albw-native/${ver:-unknown}" \
-            --header='Accept: application/vnd.github+json' --header='X-GitHub-Api-Version: 2022-11-28' "${inm[@]}" \
-            -O - "$api" 2> "$hdr" | head -c 524289 > "$body"
-        rc=${PIPESTATUS[0]}
-        status=$(grep -E '^[[:space:]]*HTTP/[0-9.]+ [0-9]{3}' "$hdr" | tail -n 1 | sed -E 's/^[[:space:]]*HTTP\/[0-9.]+ ([0-9]{3}).*/\1/')
-        [[ $status =~ ^[1-5][0-9][0-9]$ ]] || return
-        (( rc == 0 || (rc == 8 && status != 200) )) || return
-        new_etag=$(grep -i '^[[:space:]]*etag:' "$hdr" | tail -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-    else
-        return
-    fi
-    [[ ${#new_etag} -lt 200 && $new_etag =~ ^[[:print:]]*$ ]] || new_etag=""
-    last=$now cver=$ver  # an answer (304, 200, 403 rate limit, 5xx): ask again after the cooldown
-    if [[ $status == 200 ]]; then   # same rules as update_ui.h albw_upd_apply_response
-        sz=$(wc -c < "$body")
-        tag="" rurl=""
-        local jtail=""
-        jtail=$(tr -d ' \t\r\n' < "$body" | tail -c 1)
-        if (( sz <= 524288 )) && [[ $jtail == "}" ]]; then
-            # only the release object has tag_name / prerelease / draft; html_url: the first one under .../releases/
-            tag=$(tr -d '\r\n' < "$body" | grep -o '"tag_name"[[:space:]]*:[[:space:]]*"[^"\\]*"' | head -n 1 | sed 's/.*:[[:space:]]*"//;s/"$//')
-            rurl=$(tr -d '\r\n' < "$body" | grep -o '"html_url"[[:space:]]*:[[:space:]]*"[^"\\]*"' | sed 's/.*:[[:space:]]*"//;s/"$//' \
-                   | grep -E "$rel_re" | grep -v '\.\.' | head -n 1)
-            tr -d '\r\n' < "$body" | grep -Eq '"(prerelease|draft)"[[:space:]]*:[[:space:]]*true' && tag=""
+# Update check and one-click update (GitHub issue 38; docs/specs/SPEC-update-flow.md): albw-update.sh has
+# the code. The check runs in a detached background job on every launch (at most once a minute) and never
+# delays the start; the game reads its answer from <config>/update.cache and never goes online itself. Off
+# with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" in layout.cfg (in game: Esc > Support > Auto check for
+# updates). When this AppImage can replace itself (a writable folder, curl or wget, sha256sum), the game
+# offers "Update to vX now" and exits with 42 to ask for it; upd_after_exit42 below does the rest.
+UPD_SELF=0
+if [[ $UPD_LIB == 1 ]] && ! upd_env_off; then
+    UPD_CFG=$(upd_cfg_dir)
+    if upd_enabled "${ALBW_LAYOUT_CFG:-$UPD_CFG/layout.cfg}"; then
+        # double fork: the job's parent exits at once, so it is reparented (never a zombie of the game) and
+        # the game starts without waiting
+        ( upd_check "$UPD_CFG" "${ALBW_VERSION:-}" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+        if [[ -n ${UPD_START_ID:-} ]] && upd_install_possible && UPD_REQDIR=$(mktemp -d 2>/dev/null); then
+            UPD_SELF=1
+            export ALBW_CAN_SELF_UPDATE=1 ALBW_UPD_REQ_TOKEN="$(upd_token)" ALBW_UPD_REQ_FILE="$UPD_REQDIR/request"
         fi
-        if [[ -n $tag && ${#tag} -lt 64 && $tag =~ $ver_re ]]; then
-            lver=$tag etag=$new_etag
-            if [[ -n $rurl && ${#rurl} -lt 300 ]]; then url=$rurl; else url=https://github.com/spacestate1/albw-native/releases/latest; fi
-        else
-            etag=""   # pre-release, draft or unreadable: the release fields stay, ask in full next time
-        fi
-    fi   # 304 and error answers (403 rate limit, 404, 5xx) keep the ETag and the release fields
-    mkdir -p "$dir" || return
-    local stmp="$cache.tmp.${BASHPID:-$$}.$RANDOM"
-    {
-        printf '# albw-native update check (written by the launcher, read by the game)\n'
-        printf 'last_check_epoch=%s\n' "$last"
-        [[ -n $etag ]] && printf 'etag=%s\n' "$etag"
-        [[ -n $lver ]] && printf 'latest_ver=%s\n' "$lver"
-        [[ -n $url ]] && printf 'release_url=%s\n' "$url"
-        [[ -n $cver ]] && printf 'checked_ver=%s\n' "$cver"
-    } > "$stmp" && mv -f "$stmp" "$cache" || rm -f "$stmp"
-}
-UPD_CFG=$(upd_cfg_dir)
-if [[ -z ${ALBW_NO_UPDATE_CHECK:-} || ${ALBW_NO_UPDATE_CHECK} == 0 ]] && upd_enabled "${ALBW_LAYOUT_CFG:-$UPD_CFG/layout.cfg}"; then
-    # double fork: the job's parent exits at once, so it is reparented (never a zombie of the game) and the
-    # game starts without waiting
-    ( upd_check "$UPD_CFG" "${ALBW_VERSION:-}" </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+    fi
 fi
+[[ $UPD_SELF == 1 ]] || unset ALBW_CAN_SELF_UPDATE ALBW_UPD_REQ_TOKEN ALBW_UPD_REQ_FILE
+upd_note() {   # a line for the terminal or the log
+    if [[ -n ${UPD_LOG:-} ]]; then printf 'update: %s\n' "$*" >> "$UPD_LOG"; else printf 'update: %s\n' "$*" >&2; fi
+}
+upd_start_old() {   # $1 = the status the game shows: this version again, from the still-mounted image
+    upd_note "$1"
+    rm -rf "${UPD_REQDIR:-/nonexistent}"
+    unset ALBW_CAN_SELF_UPDATE ALBW_UPD_REQ_TOKEN ALBW_UPD_REQ_FILE
+    export ALBW_UPDATE_STATUS="$1"
+    if [[ -n ${UPD_LOG:-} ]]; then exec "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}" >> "$UPD_LOG" 2>&1; fi
+    exec "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}"
+}
+upd_after_exit42() {   # the game exited with 42: install the release it asked for (SPEC 5.4.4); never returns
+    local cur=${ALBW_VERSION:-} rc
+    upd_req_parse "$ALBW_UPD_REQ_FILE" "$ALBW_UPD_REQ_TOKEN" "$cur"
+    rc=$?
+    if [[ $rc == 2 ]]; then rm -rf "$UPD_REQDIR"; exit 42; fi   # not the game's request: exit 42 as before
+    [[ $rc == 0 ]] || upd_start_old "Update failed: $UPD_ERR"
+    upd_note "installing $R_VER over $UPD_TARGET"
+    upd_install_file "$UPD_TARGET" "$R_VER" "$R_SHA" "$R_SIZE" "$cur"
+    case $UPD_OUTCOME in
+        new)
+            upd_note "$R_VER started; the previous version is kept as $UPD_TARGET.backup"
+            rm -rf "$UPD_REQDIR"
+            [[ -n $UPD_CHILD ]] || exit "${UPD_CHILD_RC:-0}"
+            # the new version runs in its own session with SIGINT ignored (an asynchronous command of this
+            # script): Ctrl+C or a closed terminal reach only this script, which passes them on as TERM
+            trap 'kill -TERM -- "-$UPD_CHILD" 2>/dev/null || kill -TERM "$UPD_CHILD" 2>/dev/null' INT TERM HUP
+            rc=0
+            while kill -0 "$UPD_CHILD" 2>/dev/null; do wait "$UPD_CHILD"; rc=$?; done
+            wait "$UPD_CHILD" 2>/dev/null
+            r2=$?
+            [[ $r2 == 127 ]] || rc=$r2
+            exit "$rc" ;;
+        restored)
+            # through the restored file's own AppRun: the trial run rebuilt the shared fallback-library folder
+            # with links into its own image
+            upd_note "$UPD_ERR; went back to v${cur#v}"
+            rm -rf "$UPD_REQDIR"
+            upd_env_cmd
+            exec "${UPD_ENVCMD[@]}" ALBW_UPDATE_STATUS="Update to $R_VER failed to start - went back to v${cur#v}" \
+                "$UPD_TARGET" "${UPD_ORIG_ARGS[@]+"${UPD_ORIG_ARGS[@]}"}" ;;
+        stuck)
+            upd_note "$UPD_ERR"
+            msg "The update to $R_VER failed: $UPD_ERR"
+            exit 1 ;;
+        *)
+            upd_start_old "Update failed: $UPD_ERR" ;;
+    esac
+}
 # no terminal (Steam Game Mode, desktop launchers): keep the output in a log file, there is nowhere else to read it.
-# The game's Help menu (Esc) copies it to the clipboard (ALBW_LOG_FILE). If the game stops with an error before
+# Esc > Support > Copy diagnostic log in the game puts it on the clipboard (ALBW_LOG_FILE). If the game stops with an error before
 # a window exists, show the end of the log and put it on the clipboard where a tool for that exists.
 if [[ ! -t 2 ]]; then
     LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
     [[ -n ${ALBW_DATA_DIR:-} ]] && LOGDIR="$ALBW_DATA_DIR/state/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
+        UPD_LOG=$ALBW_LOG_FILE
         [[ -f $ALBW_LOG_FILE ]] && mv -f "$ALBW_LOG_FILE" "$ALBW_LOG_FILE.1" 2>/dev/null || true   # the previous run's log (bug reports)
         { echo "== ALBW native ${ALBW_VERSION:-(unknown version)} $(date) game mode=$GAMESCOPE steam container=$PV LD_LIBRARY_PATH=$LD_LIBRARY_PATH SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-} DISPLAY=${DISPLAY:-} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-} borrowed:${BORROWED:- none}"
           echo "   x11 sockets: $(ls /tmp/.X11-unix 2>&1 | tr '\n' ' ') XAUTHORITY=${XAUTHORITY:-} GAMESCOPE_WAYLAND_DISPLAY=${GAMESCOPE_WAYLAND_DISPLAY:-} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}"
           echo "   system 32-bit libX11: $(lib32_has libX11.so.6 && echo yes || echo no)  fallback dir: $(ls "${FBDIR:-/nonexistent}" 2>/dev/null | tr '\n' ' ')"; } >> "$ALBW_LOG_FILE"
         "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}" >> "$ALBW_LOG_FILE" 2>&1
         rc=$?
+        [[ $rc == 42 && $UPD_SELF == 1 ]] && upd_after_exit42
+        [[ $UPD_SELF == 1 ]] && rm -rf "$UPD_REQDIR"
         # 3: a game file the game cannot use; the game has already said so in its own popup (sdk/fs.c rom_reject)
         if [[ $rc != 0 && $rc != 3 && $GAMESCOPE == 0 ]]; then
             tail -c 60000 "$ALBW_LOG_FILE" > "$LOGDIR/report.txt"
@@ -281,5 +249,12 @@ When reporting a problem, attach that file (or paste it from the clipboard if yo
         fi
         exit $rc
     fi
+fi
+if [[ $UPD_SELF == 1 ]]; then   # a child, not exec: the update needs this script after the game exits
+    "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}"
+    rc=$?
+    [[ $rc == 42 ]] && upd_after_exit42
+    rm -rf "$UPD_REQDIR"
+    exit $rc
 fi
 exec "$HERE/usr/bin/albw" "${ARGS[@]+"${ARGS[@]}"}"

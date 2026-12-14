@@ -61,7 +61,12 @@ matched address one disposition (checked, native override, flagged, unbound, no 
 the last three; an address several `jobs.json` rows list is checked in the row whose object the
 link takes (the first that exports it), a call into a Ghidra-built callee is judged by the
 prototype of the definition that row exports, and with a build present every IR binding and every
-such owner row must agree with the objects'. These gates are compile-, link- and calling-convention checks:
+such owner row must agree with the objects'. Ghidra prototypes wrapped over two lines are read as one
+(before, the call check skipped every callee whose definition Ghidra wrapped): that exposed two kept
+`10a229df` matches declaring a float before integer parameters, corrected in place to the linked
+Ghidra order (same ARM call): `00263D84` (Ice Hinox death reaction -> `004FBA18`; i386 read 0.4f as
+the int duration, so a killed Ice Hinox froze ~3 s) and `002AE550` (-> `002AFEF0`, param_4 / param_5
+swapped). These gates are compile-, link- and calling-convention checks:
 they do not prove a match behaves like the game, and no snapshot function was run against the
 original.
 

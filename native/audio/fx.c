@@ -50,7 +50,7 @@ static uint32_t ms_to_samples(uint32_t ms) {
     return (uint32_t)n;
 }
 
-static float clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
+static float clamp01(float x) { return x > 0 ? (x > 1 ? 1 : x) : 0; }   /* NaN -> 0 */
 
 AudFx *aud_fx_create(const AudFxConfig *cfg) {
     AudFx *fx = calloc(1, sizeof *fx);
@@ -108,6 +108,7 @@ static inline float line_read(const Line *l, uint32_t back) {   /* back in [1, l
 }
 
 static int32_t sat(float x) {
+    if (x != x) return 0;
     if (x > 2.0e9f) return 2000000000;
     if (x < -2.0e9f) return -2000000000;
     return (int32_t)lrintf(x);

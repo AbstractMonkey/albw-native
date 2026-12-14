@@ -890,7 +890,9 @@ static void write_body(SsBuf *b) {
     size_t n = render_pool_export(&p);
     put_blob(b, TAG('P', 'O', 'O', 'L'), p, n);
     n = fraglight_export(&p);
-    put_blob(b, TAG('F', 'L', 'R', 'G'), p, n);
+    /* FLR2: sign-magnitude LUT deltas (render/fraglight_lut.h). A new tag, so that builds before them refuse the
+       state at the section check rather than fail fraglight_import after the game state is replaced */
+    put_blob(b, TAG('F', 'L', 'R', '2'), p, n);
     n = light_ss_export(&p);
     put_blob(b, TAG('L', 'S', 'I', 'D'), p, n);
     albw_fs_ss_write(b);
@@ -1035,7 +1037,13 @@ static void do_load(int slot) {
     const void *h3 = ss_get_section(b, TAG('H', '3', 'D', 'R'), &hn);
     size_t pn, fn, ln;
     const void *pool = ss_get_section(b, TAG('P', 'O', 'O', 'L'), &pn);
-    const void *flr = ss_get_section(b, TAG('F', 'L', 'R', 'G'), &fn);
+    size_t flr_at = b->rd;
+    const void *flr = ss_get_section(b, TAG('F', 'L', 'R', '2'), &fn);
+    if (!flr && b->rd == flr_at + 8) {   /* not FLR2 (and not past the end): an older build's FLRG (fraglight_import repairs it) */
+        b->rd = flr_at;
+        b->err = 0;
+        flr = ss_get_section(b, TAG('F', 'L', 'R', 'G'), &fn);
+    }
     const void *lsd = ss_get_section(b, TAG('L', 'S', 'I', 'D'), &ln);
     if (!vram || !arena || !h3 || !pool || !flr || !lsd || b->err) FAIL("damaged state");
     if (hn != h3d_ss_state(NULL, 0, 0)) FAIL("damaged state (models)");

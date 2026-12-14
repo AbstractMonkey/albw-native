@@ -1,4 +1,4 @@
-/* Update notifier (GitHub issue 38, phase 1).
+/* Update notifier (GitHub issue 38; docs/specs/SPEC-update-flow.md).
  *
  * The game never touches the network. A launcher looks for a newer release in the background and
  * leaves what it found in <config dir>/update.cache; the game only reads that file:
@@ -15,9 +15,19 @@
  *   latest_ver=v0.2.29            tag of the newest release (pre-releases and drafts are skipped)
  *   release_url=https://github.com/spacestate1/albw-native/releases/tag/v0.2.29
  *   checked_ver=0.2.28            the version that asked; a different running version asks at once
- * A launcher asks at most once per ALBW_UPD_COOLDOWN seconds, unless the version changed. It is off
- * with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" (or "off") in layout.cfg (Esc > About > Check for
- * updates). Nothing is sent but the request itself (User-Agent "albw-native/<version>").
+ *   retry_after_epoch=1764810000  after an error answer (403 / 429 / 5xx): no new request before this
+ * A launcher asks on every launch (albw_upd_due: at most once per ALBW_UPD_MIN_INTERVAL, and not during
+ * a back-off). It is off with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" (or "off") in layout.cfg
+ * (Esc > Support > Auto check for updates). Nothing is sent but the request itself (User-Agent
+ * "albw-native/<version>", If-None-Match).
+ *
+ * update.prefs (written by the game only, same line format, at most ALBW_UPD_PREFS_MAX bytes): the
+ * player's dismissal of the title notice, per version:
+ *   skip_ver=v0.6.0               Skip this version: no notice while the latest release is <= v0.6.0
+ *   later_ver=v0.6.0              Remind me later: no notice for that version ...
+ *   later_until=1765086400        ... until then (at most ALBW_UPD_LATER_SECONDS ahead)
+ * update.release.json (Linux AppImage only): the last 200 answer's body, written by AppRun, read by the
+ * game for the AppImage asset's URL / digest / size (albw_upd_parse_github_json).
  *
  * The first part of this header (ALBW_UPD_*, albw_upd_*) is the shared schema: pure functions with
  * no I/O and no C library calls beyond the basics, `static inline` so a file that includes this
@@ -32,7 +42,12 @@ extern "C" {
 
 /* ================================================================ shared schema */
 
-#define ALBW_UPD_COOLDOWN 86400                /* seconds between two checks */
+#define ALBW_UPD_MIN_INTERVAL 60               /* seconds: every launch, but not twice a minute (launch loops) */
+#define ALBW_UPD_BACKOFF_RATE 3600             /* seconds without a request after 403 / 429 (rate limit) */
+#define ALBW_UPD_BACKOFF_ERR 600               /* ... after another error status (5xx, 404, ...) */
+#define ALBW_UPD_LATER_SECONDS 86400           /* Remind me later */
+#define ALBW_UPD_PREFS_MAX 1024                /* bytes: a bigger update.prefs is ignored */
+#define ALBW_UPD_AI_MAX_BYTES (256u * 1024u * 1024u)
 #define ALBW_UPD_CACHE_MAX 4096                /* bytes: a bigger update.cache is ignored */
 #define ALBW_UPD_LINE_MAX 512                  /* bytes per line, the newline included */
 #define ALBW_UPD_VER_MAX 64                    /* version / tag, the terminating 0 included */
@@ -64,6 +79,7 @@ typedef struct {
     char win_zip_url[ALBW_UPD_URL_MAX];
     char win_zip_sha256[ALBW_UPD_SHA256_LEN + 1]; /* 64 lowercase hex digits + NUL */
     unsigned long long win_zip_size;          /* bytes; valid when > 0 && <= ALBW_UPD_ZIP_MAX_BYTES */
+    long long retry_after_epoch;              /* 0 = no back-off */
 } AlbwUpdCache;
 
 typedef struct {
@@ -74,7 +90,20 @@ typedef struct {
     char win_zip_url[ALBW_UPD_URL_MAX];
     char win_zip_sha256[ALBW_UPD_SHA256_LEN + 1];
     unsigned long long win_zip_size;
+    char ai_url[ALBW_UPD_URL_MAX];            /* Linux AppImage asset: ALBW-native-<tag>-x86_64.AppImage */
+    char ai_sha256[ALBW_UPD_SHA256_LEN + 1];
+    unsigned long long ai_size;
 } AlbwUpdRelease;
+
+/* the player's dismissal of the title notice (update.prefs) */
+typedef struct {
+    char skip_ver[ALBW_UPD_VER_MAX];
+    char later_ver[ALBW_UPD_VER_MAX];
+    long long later_until;
+} AlbwUpdPrefs;
+
+enum { ALBW_UPD_NOTICE_NONE, ALBW_UPD_NOTICE_SHOW, ALBW_UPD_NOTICE_SKIPPED, ALBW_UPD_NOTICE_LATER };
+enum { ALBW_UPD_PLAT_NONE, ALBW_UPD_PLAT_WINDOWS, ALBW_UPD_PLAT_APPIMAGE };
 
 /* A parsed version: v?N[.N[.N[.N]]][-prerelease][+build], numbers up to 9 digits. */
 typedef struct {
@@ -279,6 +308,17 @@ static inline int albw_upd_win_asset_name_ok(const char *aname, const char *tag)
     return albw_upd_streq(r, "-experimental.zip") || albw_upd_streq(r, ".zip");
 }
 
+/* exact Linux release asset filename for <tag>: ALBW-native-<tag>-x86_64.AppImage (tools/release.sh) */
+static inline int albw_upd_appimage_asset_name_ok(const char *aname, const char *tag) {
+    if (!aname || !tag || !tag[0]) return 0;
+    static const char pfx[] = "ALBW-native-";
+    if (!albw_upd_starts(aname, pfx)) return 0;
+    const char *r = aname + sizeof(pfx) - 1;
+    if (!albw_upd_starts(r, tag)) return 0;
+    r += albw_upd_strlen(tag);
+    return albw_upd_streq(r, "-x86_64.AppImage");
+}
+
 /* strict allowlist for manual HTTPS redirect hops during Windows release zip download */
 static inline int albw_upd_cdn_host_ok(const char *host) {
     if (!host || !*host) return 0;
@@ -373,6 +413,28 @@ static inline void albw_upd_cache_clear(AlbwUpdCache *c) {
     c->etag[0] = c->latest_ver[0] = c->release_url[0] = c->checked_ver[0] = 0;
     c->win_zip_url[0] = c->win_zip_sha256[0] = 0;
     c->win_zip_size = 0;
+    c->retry_after_epoch = 0;
+}
+
+/* "0".."999999999999" (at most 12 digits) into *t; 0 = ok */
+static inline int albw_upd_epoch_parse(const char *val, size_t m, long long *t) {
+    long long v = 0;
+    if (!m || m > 12) return -1;
+    for (size_t j = 0; j < m; j++) {
+        if (!albw_upd_is_digit(val[j])) return -1;
+        v = v * 10 + (val[j] - '0');
+    }
+    *t = v;
+    return 0;
+}
+/* a non-negative number as decimal text into out (at least 24 bytes) */
+static inline void albw_upd_epoch_text(long long t, char *out) {
+    char rev[24];
+    int k = 0;
+    if (t < 0) t = 0;
+    do { rev[k++] = (char)('0' + t % 10); t /= 10; } while (t && k < 20);
+    for (int j = 0; j < k; j++) out[j] = rev[k - 1 - j];
+    out[k] = 0;
 }
 
 /* one "key=value" line (no newline) into the cache; 1 = a known key with a valid value */
@@ -398,6 +460,12 @@ static inline int albw_upd_cache_line(AlbwUpdCache *c, const char *line, size_t 
             t = t * 10 + (val[j] - '0');
         }
         c->last_check_epoch = t;
+        return 1;
+    }
+    if (albw_upd_streq(key, "retry_after_epoch")) {
+        long long t = 0;
+        if (albw_upd_epoch_parse(val, m, &t)) return 0;
+        c->retry_after_epoch = t;
         return 1;
     }
     if (albw_upd_streq(key, "etag")) {
@@ -462,9 +530,9 @@ static inline int albw_upd_cache_parse(const char *buf, size_t n, AlbwUpdCache *
 
 /* the cache as file text into out; returns its length, or -1 if out is too small */
 static inline int albw_upd_cache_format(const AlbwUpdCache *c, char *out, size_t n) {
-    static const char *const keys[8] = {"last_check_epoch", "etag", "latest_ver", "release_url", "checked_ver",
-                                        "win_zip_url", "win_zip_sha256", "win_zip_size"};
-    char num[24], zsz[24];
+    static const char *const keys[9] = {"last_check_epoch", "etag", "latest_ver", "release_url", "checked_ver",
+                                        "win_zip_url", "win_zip_sha256", "win_zip_size", "retry_after_epoch"};
+    char num[24], zsz[24], retry[24];
     {
         long long t = c->last_check_epoch < 0 ? 0 : c->last_check_epoch;
         char rev[24];
@@ -482,12 +550,14 @@ static inline int albw_upd_cache_format(const AlbwUpdCache *c, char *out, size_t
         for (int j = 0; j < k; j++) zsz[j] = rev[k - 1 - j];
         zsz[k] = 0;
     }
-    const char *vals[8] = {num, c->etag, c->latest_ver, c->release_url, c->checked_ver,
-                           c->win_zip_url, c->win_zip_sha256, zsz};
+    retry[0] = 0;
+    if (c->retry_after_epoch > 0) albw_upd_epoch_text(c->retry_after_epoch, retry);
+    const char *vals[9] = {num, c->etag, c->latest_ver, c->release_url, c->checked_ver,
+                           c->win_zip_url, c->win_zip_sha256, zsz, retry};
     static const char head[] = "# albw-native update check (written by the launcher, read by the game)\n";
     size_t o = 0;
     for (const char *p = head; *p; p++) { if (o + 1 >= n) return -1; out[o++] = *p; }
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         if (i > 0 && !vals[i][0]) continue;   /* empty fields are left out */
         if (!albw_upd_printable(vals[i], ALBW_UPD_LINE_MAX)) continue;
         for (const char *p = keys[i]; *p; p++) { if (o + 1 >= n) return -1; out[o++] = *p; }
@@ -501,14 +571,16 @@ static inline int albw_upd_cache_format(const AlbwUpdCache *c, char *out, size_t
     return (int)o;
 }
 
-/* should a launcher ask now? (never asked, another version asked, a day has passed, or the clock
- * went back more than a day) */
+/* should a launcher ask now? On every launch (SPEC-update-flow 5.1): yes when it never asked or
+ * another version asked; no during a back-off after an error answer (one further away than the
+ * longest back-off is a broken clock and ignored) or within ALBW_UPD_MIN_INTERVAL of the last answer
+ * (launch loops); yes otherwise, also when the clock went back. */
 static inline int albw_upd_due(const AlbwUpdCache *c, long long now, const char *cur_ver) {
     if (!c->last_check_epoch) return 1;
     if (!albw_upd_streq(c->checked_ver, cur_ver ? cur_ver : "")) return 1;
-    if (now - c->last_check_epoch >= ALBW_UPD_COOLDOWN) return 1;
-    if (c->last_check_epoch - now > ALBW_UPD_COOLDOWN) return 1;
-    return 0;
+    if (c->retry_after_epoch > now && c->retry_after_epoch - now <= ALBW_UPD_BACKOFF_RATE) return 0;
+    if (now >= c->last_check_epoch && now - c->last_check_epoch < ALBW_UPD_MIN_INTERVAL) return 0;
+    return 1;
 }
 /* send If-None-Match? (only for the version that stored the ETag) */
 static inline int albw_upd_use_etag(const AlbwUpdCache *c, const char *cur_ver) {
@@ -678,6 +750,13 @@ static inline const char *albw_upd_json_assets(const char *p, const char *e, con
                     if (p >= e || *p == '}') return NULL;   /* trailing comma */
                 }
             }
+            if (name_ok && albw_upd_appimage_asset_name_ok(aname, tag) && !out->ai_url[0]) {
+                out->ai_url[0] = out->ai_sha256[0] = 0;
+                out->ai_size = 0;
+                if (url_ok) albw_upd_copy(out->ai_url, sizeof out->ai_url, aurl);
+                if (sha_ok) albw_upd_copy(out->ai_sha256, sizeof out->ai_sha256, asha);
+                if (size_ok && asize <= ALBW_UPD_AI_MAX_BYTES) out->ai_size = asize;
+            }
             if (name_ok && albw_upd_win_asset_name_ok(aname, tag)) {
                 int no_sep = 1;
                 for (const char *q = aname; *q; q++) if (*q == '/' || *q == '\\') { no_sep = 0; break; }
@@ -707,8 +786,9 @@ static inline const char *albw_upd_json_assets(const char *p, const char *e, con
 static inline int albw_upd_parse_github_json(const char *body, size_t n, AlbwUpdRelease *out) {
     if (!body || !out) return -1;
     out->tag[0] = out->release_url[0] = out->win_zip_url[0] = out->win_zip_sha256[0] = 0;
+    out->ai_url[0] = out->ai_sha256[0] = 0;
     out->prerelease = out->draft = 0;
-    out->win_zip_size = 0;
+    out->win_zip_size = out->ai_size = 0;
     const char *p = body, *e = body + n;
     const char *assets_p = NULL;
     int have_tag = 0;
@@ -776,20 +856,25 @@ static inline int albw_upd_json_release(const char *body, size_t n, char *tag, s
     return 0;
 }
 
-/* A launcher's answer into the cache (status 0 = no answer: nothing to write). Returns 1 if the cache
- * changed and should be written.
+/* A launcher's answer into the cache (status 0 = no answer: nothing to write, the next launch asks
+ * again). Returns 1 if the cache changed and should be written.
  *   304            the release fields stay; the time (and the version that asked) is refreshed
  *   200 + release  latest_ver / release_url / etag / win_zip_* from it
  *   200 otherwise  (pre-release, draft, unreadable) the release fields stay, the ETag is dropped
- *   other status   (403 rate limit, 404, 5xx) the fields stay: asked again after the cooldown */
+ *   403 / 429      (rate limit) the fields stay; no request for ALBW_UPD_BACKOFF_RATE seconds
+ *   other status   (404, 5xx) the fields stay; no request for ALBW_UPD_BACKOFF_ERR seconds */
 static inline int albw_upd_apply_response(AlbwUpdCache *c, int status, const char *etag, const char *body, size_t n,
                                           long long now, const char *cur_ver) {
     if (status <= 0) return 0;
     c->last_check_epoch = now > 0 ? now : 1;
     albw_upd_copy(c->checked_ver, sizeof c->checked_ver,
                   cur_ver && albw_upd_printable(cur_ver, ALBW_UPD_VER_MAX) ? cur_ver : "");
+    c->retry_after_epoch = 0;
     if (status == 304) return 1;
-    if (status != 200) return 1;
+    if (status != 200) {
+        c->retry_after_epoch = c->last_check_epoch + (status == 403 || status == 429 ? ALBW_UPD_BACKOFF_RATE : ALBW_UPD_BACKOFF_ERR);
+        return 1;
+    }
     AlbwUpdRelease rel;
     if (body && albw_upd_parse_github_json(body, n, &rel) == 0 && !rel.prerelease && !rel.draft) {
         albw_upd_copy(c->latest_ver, sizeof c->latest_ver, rel.tag);
@@ -805,11 +890,86 @@ static inline int albw_upd_apply_response(AlbwUpdCache *c, int status, const cha
     return 1;
 }
 
+/* ---- update.prefs: the player's dismissal of the title notice */
+static inline void albw_upd_prefs_clear(AlbwUpdPrefs *p) {
+    p->skip_ver[0] = p->later_ver[0] = 0;
+    p->later_until = 0;
+}
+/* the whole file into p (cleared first): the number of valid keys, or -1 when it is too big */
+static inline int albw_upd_prefs_parse(const char *buf, size_t n, AlbwUpdPrefs *p) {
+    albw_upd_prefs_clear(p);
+    if (n > ALBW_UPD_PREFS_MAX) return -1;
+    int good = 0;
+    size_t i = 0;
+    while (i < n) {
+        size_t s = i;
+        while (i < n && buf[i] != '\n' && buf[i] != 0) i++;
+        size_t e = i;
+        if (i < n) i++;
+        while (s < e && (buf[s] == ' ' || buf[s] == '\t')) s++;
+        if (s >= e || buf[s] == '#' || e - s >= ALBW_UPD_LINE_MAX) continue;
+        char key[24], val[ALBW_UPD_LINE_MAX];
+        size_t k = 0, m = 0, j = s;
+        while (j < e && buf[j] != '=' && k + 1 < sizeof key) key[k++] = buf[j++];
+        key[k] = 0;
+        if (j >= e || buf[j] != '=') continue;
+        for (j++; j < e && m + 1 < sizeof val; j++) val[m++] = buf[j];
+        while (m && (val[m - 1] == ' ' || val[m - 1] == '\t' || val[m - 1] == '\r')) m--;
+        val[m] = 0;
+        if (!albw_upd_printable(val, sizeof val)) continue;
+        if ((albw_upd_streq(key, "skip_ver") || albw_upd_streq(key, "later_ver")) && albw_upd_tag_ok(val)) {
+            albw_upd_copy(key[0] == 's' ? p->skip_ver : p->later_ver, ALBW_UPD_VER_MAX, val);
+            good++;
+        } else if (albw_upd_streq(key, "later_until") && albw_upd_epoch_parse(val, m, &p->later_until) == 0) {
+            good++;
+        }
+    }
+    return good;
+}
+/* p as file text; its length, or -1 when out is too small */
+static inline int albw_upd_prefs_format(const AlbwUpdPrefs *p, char *out, size_t n) {
+    static const char head[] = "# albw-native update notice choices (written by the game)\n";
+    char until[24];
+    until[0] = 0;
+    if (p->later_ver[0] && p->later_until > 0) albw_upd_epoch_text(p->later_until, until);
+    const char *keys[3] = {"skip_ver", "later_ver", "later_until"};
+    const char *vals[3] = {p->skip_ver, until[0] ? p->later_ver : "", until};
+    size_t o = 0;
+    for (const char *q = head; *q; q++) { if (o + 1 >= n) return -1; out[o++] = *q; }
+    for (int i = 0; i < 3; i++) {
+        if (!vals[i][0] || !albw_upd_printable(vals[i], ALBW_UPD_VER_MAX)) continue;
+        for (const char *q = keys[i]; *q; q++) { if (o + 1 >= n) return -1; out[o++] = *q; }
+        if (o + 1 >= n) return -1;
+        out[o++] = '=';
+        for (const char *q = vals[i]; *q; q++) { if (o + 1 >= n) return -1; out[o++] = *q; }
+        if (o + 1 >= n) return -1;
+        out[o++] = '\n';
+    }
+    out[o] = 0;
+    return (int)o;
+}
+/* the title notice for `latest` while `cur` runs (SPEC-update-flow 5.2): NONE (nothing newer, or a dev
+ * build whose version does not parse), SKIPPED (latest <= skip_ver), LATER (latest <= later_ver and the
+ * snooze has not run out; one further away than ALBW_UPD_LATER_SECONDS is a broken clock), else SHOW */
+static inline int albw_upd_notice_state(const char *latest, const char *cur, const AlbwUpdPrefs *p, long long now) {
+    int cmp;
+    if (!latest || !latest[0] || !cur || albw_upd_compare(latest, cur, &cmp) || cmp <= 0) return ALBW_UPD_NOTICE_NONE;
+    if (!p) return ALBW_UPD_NOTICE_SHOW;
+    if (p->skip_ver[0] && albw_upd_compare(latest, p->skip_ver, &cmp) == 0 && cmp <= 0) return ALBW_UPD_NOTICE_SKIPPED;
+    if (p->later_ver[0] && albw_upd_compare(latest, p->later_ver, &cmp) == 0 && cmp <= 0 && now < p->later_until &&
+        p->later_until - now <= ALBW_UPD_LATER_SECONDS)
+        return ALBW_UPD_NOTICE_LATER;
+    return ALBW_UPD_NOTICE_SHOW;
+}
+
 /* ================================================================ game side (update_ui.c) */
 
 /* All of these are cheap and never block on the network: they read update.cache at most every
  * UPDATE_UI_POLL_SECONDS (a stat, and a read when it changed). */
 #define UPDATE_UI_POLL_SECONDS 2
+/* the title toast's life per launch and version, in drawn frames: 12 s at the game's 60 Hz (SPEC D1). Frames,
+ * not seconds, so a slow boot or a loading stall does not use it up before the title shows */
+#define ALBW_UPD_TOAST_FRAMES 720
 
 /* Where to look and which version is running. NULLs: the config dir from XDG_CONFIG_HOME / HOME,
  * the version from ALBW_VERSION. Optional: the first poll does it with the NULL defaults. */
@@ -821,18 +981,40 @@ int update_ui_enabled(void);
 int update_ui_poll(void);
 /* 1 and "v0.2.29" when the cached latest release is newer than the running version */
 int update_ui_available(char *ver_buf, size_t n);
-/* 1 when opt-in in-app download & install is available (ALBW_CAN_SELF_UPDATE=1 + valid asset) */
+/* 1 when the in-app download & install is available: ALBW_CAN_SELF_UPDATE=1 from the launcher and
+ * valid asset data for the cached latest release (Windows: win_zip_* in update.cache; AppImage: the
+ * asset in update.release.json) */
 int update_ui_can_install(void);
+/* which installer the launcher has: ALBW_UPD_PLAT_* (default from the build; tests set it) */
+void update_ui_set_platform(int plat);
+/* tests: the clock (default time()) */
+void update_ui_set_clock(long long (*now)(void));
+/* ALBW_UPD_NOTICE_* for the cached latest release (0 = NONE when off) */
+int update_ui_notice_state(void);
+/* Remind me later (24 h) / Skip this version (on = 0: undo) for the cached latest release, written to
+ * update.prefs: 0 ok, -1 nothing to dismiss or the file could not be written */
+int update_ui_later(void);
+int update_ui_skip(int on);
+/* the menu opened while the toast was up: no more toast for this version this launch */
+void update_ui_toast_end(void);
+/* 0 none, 1 good news (green), 2 a failure or rollback (red) for update_ui_startup_status() */
+int update_ui_startup_status_kind(void);
 /* positive first-frame boot-ok handshake: writes ALBW_UPD_BOOT_TOKEN to ALBW_UPD_BOOT_MARKER once */
 void update_ui_confirm_boot(void);
 /* one-shot install request token: writes ALBW_UPD_REQ_TOKEN to ALBW_UPD_REQ_FILE before exit 42; 0 = ok */
 int update_ui_write_install_request(void);
 /* optional status message passed by the launcher in ALBW_UPDATE_STATUS (e.g. after update or rollback) */
 const char *update_ui_startup_status(void);
-/* one line for the About tab: "Update available: v0.2.29 (Enter: open)", "Up to date (v0.2.28)", ... */
+/* the value of Esc > Support > Update status: "v0.2.29 available (Enter: release notes)",
+ * "Up to date (latest 0.2.28)", "Not checked yet (Enter: releases)", ... */
 void update_ui_status_text(char *buf, size_t n);
-/* 1 and "Update available: v0.2.29  (Esc > About)" when a notice should be shown (title screen) */
+/* the title toast; call once per drawn frame, only while the title screen shows: 1 and "Update v0.2.29 is out
+ * - open the menu (Esc / L3) > Support" for the first ALBW_UPD_TOAST_FRAMES calls per launch and version,
+ * while the notice state is SHOW; 0 otherwise */
 int update_ui_banner_text(char *buf, size_t n);
+/* 1 while update_ui_banner_text would still show the toast, without using up a frame of it: the game holds
+ * the toast until the top screen shows a picture, and looks at the screen only while this is 1 */
+int update_ui_banner_due(void);
 /* open the release page (the cached URL, else .../releases/latest) after checking it starts with
  * ALBW_UPD_REPO_URL: 0 opened, -1 refused (bad URL), -2 the system could not open it */
 int update_ui_open_releases(void);

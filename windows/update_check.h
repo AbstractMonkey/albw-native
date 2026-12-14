@@ -1,10 +1,10 @@
 /* Background update check of ALBW.exe (GitHub issue 38, phase 1 & 2). #included by windows/loader.c.
  *
- * Once per day (ALBW_UPD_COOLDOWN, or at once when the running version changed) a low-priority thread
+ * On every launch (at most once a minute, longer after an error answer: albw_upd_due) a low-priority thread
  * asks GitHub for the latest release and writes what it learns (tag, release URL, ETag, and Windows
  * zip asset URL / SHA-256 digest / byte size) to <config dir>/update.cache; the game
- * (native/platform/update_ui.c) reads that file and shows "Update available" at the title and in
- * Esc > About (and opt-in "Download and install" when ALBW_CAN_SELF_UPDATE=1). The game program
+ * (native/platform/update_ui.c) reads that file, shows a short notice at the title and the update rows in
+ * Esc > Support ("Update to vX now" when ALBW_CAN_SELF_UPDATE=1). The game program
  * itself has no network code.
  *
  *   - WinHTTP is loaded at run time from the system folder (LoadLibrary + GetProcAddress): ALBW.exe
@@ -12,7 +12,8 @@
  *   - HTTPS GET https://api.github.com/repos/spacestate1/albw-native/releases/latest, User-Agent
  *     "albw-native/<version>", If-None-Match with the stored ETag (304: only the time is refreshed),
  *     short timeouts (3 s resolve / connect / send, 4 s receive), at most ALBW_UPD_BODY_MAX bytes.
- *   - Off with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" / "off" in layout.cfg (Esc > About).
+ *   - Off with ALBW_NO_UPDATE_CHECK=1 or "update_check 0" / "off" in layout.cfg (Esc > Support >
+ *     Auto check for updates).
  *   - Every failure is silent (offline, timeout, proxy, odd answer): the game starts as before.
  *   - update.cache is written as update.cache.tmp and moved over the old one (MoveFileEx), so the game
  *     never reads half a file. Its format, the JSON reading and the URL checks are shared with the

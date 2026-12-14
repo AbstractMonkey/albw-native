@@ -3,7 +3,9 @@
  * buffer serials + stopped-dispatcher semantics, verifying:
  *   - frame 0 boot gate, slot 0..2 ordering, +0x189 draw gate + fresh-write serial check,
  *   - func_00601600 stopped dispatcher after early run so prepare-thread DMA waits for main thread,
- *   - multi-tick 3-slot rotation across 30 Hz +0x189 / +0x18A gate transitions (no stale k-2 read).
+ *   - multi-tick 3-slot rotation across 30 Hz +0x189 / +0x18A gate transitions (no stale k-2 read),
+ *   - the frame interpolation producer bracket: albw_gfx_interp_begin right before the early 00601390, _end
+ *     after the swap with its id, never on a pass-through path.
  *
  *   clang -std=gnu11 -O1 -Wall -Wextra -Werror native/sdk/render_early.c \
  *         native/sdk/test/render_early_test.c -o render_early_test && ./render_early_test */
@@ -20,7 +22,7 @@ void func_00601658(uint32_t display);
 
 /* ------------------------------------------------------------------ mocks & state models */
 
-enum { C_DECOMP = 1, C_FLUSH, C_RUN, C_STOP, C_ACTIVE, C_BIND, C_SWAP, C_MARK };
+enum { C_DECOMP = 1, C_FLUSH, C_RUN, C_STOP, C_ACTIVE, C_BIND, C_SWAP, C_MARK, C_IBEGIN, C_IEND };
 typedef struct { int kind; uint32_t a, b; } Call;
 static Call g_log[64];
 static int g_n;
@@ -177,6 +179,20 @@ void albw_gfx_mark_early_submission(uint32_t top, uint32_t bot) {
     if (g_sim.active)
         g_sim.early_cb_fired = g_sim.list.req_run > 0 && g_sim.list.irq_on_done && g_sim.list.callback;
 }
+/* interpolation producer bracket: counted always, logged only while g_interp_log (the other tests' exact call
+   sequences stay as they are) */
+static int g_interp_log, g_ibegin_calls, g_iend_calls;
+static uint32_t g_ibegin_ret = 0x51u, g_iend_sub, g_iend_top, g_iend_bot;
+uint32_t albw_gfx_interp_begin(uint32_t top_dbuf_id) {
+    g_ibegin_calls++;
+    if (g_interp_log) log_call(C_IBEGIN, top_dbuf_id, 0);
+    return g_ibegin_ret;
+}
+void albw_gfx_interp_end(uint32_t sub, uint32_t top_dbuf_id, uint32_t bot_dbuf_id) {
+    g_iend_calls++;
+    g_iend_sub = sub, g_iend_top = top_dbuf_id, g_iend_bot = bot_dbuf_id;
+    if (g_interp_log) log_call(C_IEND, sub, top_dbuf_id);
+}
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -194,6 +210,9 @@ static void reset(void) {
     g_decomp_self = NULL;
     g_pending_top_slot = g_pending_bot_slot = -1;
     g_next_ser = 0;
+    g_interp_log = g_ibegin_calls = g_iend_calls = 0;
+    g_ibegin_ret = 0x51u;
+    g_iend_sub = g_iend_top = g_iend_bot = 0;
     memset(g_self, 0, sizeof g_self);
     for (int i = 0; i < 3; i++) {
         g_self[0x4C + i] = 0x100 + i;   /* top */
@@ -531,6 +550,57 @@ static void test_callback_set_during_wait(void) {
     }
 }
 
+/* the producer bracket (SPEC-frame-interpolation section 5.1): exactly the early 00601390, ids passed through */
+static void test_interp_bracket(void) {
+    for (uint32_t i = 0; i < 3; i++) {
+        reset();
+        g_interp_log = 1;
+        g_self[0x49] = (int32_t)i;
+        g_pending_top_slot = (int)i;
+        g_pending_bot_slot = (int)i;
+        g_ibegin_ret = 0x77u + i;
+        func_0032259C(g_self, 0x11, 0x22);
+        CHECK(g_n == 14);
+        CHECK(is(0, C_DECOMP, 0x11, 0x22));
+        CHECK(is(1, C_FLUSH, 1, sizeof g_devmem));
+        CHECK(is(2, C_IBEGIN, 0x100 + i, 0));   /* right before the kick: the capture sees all of it */
+        CHECK(is(3, C_RUN, 0, 0));
+        CHECK(is(11, C_SWAP, 0x402, 0));
+        CHECK(is(12, C_MARK, 0x100 + i, 0x200 + i));
+        CHECK(is(13, C_IEND, 0x77u + i, 0x100 + i));   /* after the swap, with begin's id */
+        CHECK(g_iend_bot == 0x200 + i);
+    }
+    /* bottom gated: end reports no bottom buffer */
+    reset();
+    g_pending_top_slot = 0;
+    set_draw_gate(1);
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 1 && g_iend_calls == 1 && g_iend_top == 0x100 && g_iend_bot == 0);
+    /* begin returning 0 (interpolation off): end still runs once, with 0 (it then does nothing) */
+    reset();
+    g_ibegin_ret = 0;
+    g_pending_top_slot = 0;
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 1 && g_iend_calls == 1 && g_iend_sub == 0);
+    /* no bracket on any pass-through path: frame 0, drained list, ALBW_RENDER_EARLY=0, bad slot */
+    reset();
+    g_self[0x53] = 0;
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 0 && g_iend_calls == 0);
+    reset();
+    g_pending = 0;
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 0 && g_iend_calls == 0);
+    reset();
+    g_enabled = 0;
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 0 && g_iend_calls == 0);
+    reset();
+    g_self[0x49] = 3;
+    func_0032259C(g_self, 0x11, 0x22);
+    CHECK(g_ibegin_calls == 0 && g_iend_calls == 0);
+}
+
 int main(void) {
     test_boot_frame();
     test_normal_tick();
@@ -543,6 +613,7 @@ int main(void) {
     test_loader_append_stopped();
     test_irq_enabled_during_wait();
     test_callback_set_during_wait();
+    test_interp_bracket();
     if (g_fail) {
         fprintf(stderr, "render_early_test: %d failure(s)\n", g_fail);
         return 1;

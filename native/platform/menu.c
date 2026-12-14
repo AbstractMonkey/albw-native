@@ -41,6 +41,7 @@ enum {
     MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_UI_SCALE,
     MI_CVD, MI_VOLUME, MI_AUDIO_DEV, MI_WALK_SPEED, MI_LED,
     MI_BG_PAUSE, MI_BG_MUTE, MI_BG_INPUT,
+    MI_UPD_GET, MI_UPD_LATER, MI_UPD_SKIP,
     MI_COUNT
 };
 
@@ -52,6 +53,7 @@ static UiRect g_search_pill;   /* header pill, set by menu_draw (0 size: not dra
 static int g_menu_walk_pct;    /* slider mirror of input.cfg walk_speed */
 static int menu_find_item(int mi, int *sec, int *row);
 static MENU_NOINLINE void menu_search_open(int on);
+static MENU_NOINLINE void menu_sync_scroll(void);
 /* the save-state slot card (qol_plat.c): shown in place of the live preview while a slot row is selected */
 static int g_slot_preview_shown;
 static void plat_qol_slot_preview(const UiWorkspaceLayout *wl, int slot, int row);
@@ -187,9 +189,9 @@ static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "update");
     if (menu_upd_install_armed())
-        snprintf(buf, n, "Install %s (confirm)", v);
+        snprintf(buf, n, "Quit & install %s? (unsaved progress is lost)", v);
     else
-        snprintf(buf, n, "Download & install %s", v);
+        snprintf(buf, n, "Update to %s now", v);
 }
 
 static MENU_NOINLINE void menu_upd_install_exit(void) {
@@ -198,7 +200,7 @@ static MENU_NOINLINE void menu_upd_install_exit(void) {
         menu_set_note("Cannot initiate update handoff (token write failed)");
         return;
     }
-    fprintf(stderr, "update: handoff to Windows launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
+    fprintf(stderr, "update: handoff to the launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
     fflush(NULL);
     plat_shutdown();
     fflush(NULL);
@@ -830,9 +832,12 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_ABOUT_VER: return "Application build version.";
     case MI_ABOUT_BUILD: return "Compilation timestamp.";
     case MI_ABOUT_SITE: return "Open the ALBW native port repository on GitHub.";
-    case MI_UPD_INSTALL: return "Download, verify SHA-256 checksum, back up current binaries, and install the update.";
-    case MI_UPD_STATUS: return "Current release update check result; click to open GitHub Releases.";
-    case MI_UPD_CHECK: return "Check GitHub Releases once daily on launcher startup.";
+    case MI_UPD_INSTALL: return "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start.";
+    case MI_UPD_GET: return "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to).";
+    case MI_UPD_LATER: return "Hide the title-screen update notice for 24 hours. The update stays here in Support.";
+    case MI_UPD_SKIP: return "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support.";
+    case MI_UPD_STATUS: return "Result of the last update check; Enter opens the release notes on GitHub.";
+    case MI_UPD_CHECK: return "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address.";
     case MI_WARP_COURSE: return "Developer tool: choose destination course area.";
     case MI_WARP_ROOM: return "Developer tool: choose destination room index.";
     case MI_WARP_GO: return "Developer tool: warp immediately to the selected area and room.";
@@ -1103,6 +1108,29 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = menu_upd_install_armed();
         break;
+    case MI_UPD_GET: {
+        char v[ALBW_UPD_VER_MAX + 2];
+        if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "the update");
+        snprintf(lbl, ln, "Get %s from GitHub", v);
+        snprintf(val, vn, "Open");
+        break;
+    }
+    case MI_UPD_LATER:
+        snprintf(lbl, ln, "Remind me later");
+        snprintf(val, vn, "24 h");
+        break;
+    case MI_UPD_SKIP: {
+        char v[ALBW_UPD_VER_MAX + 2];
+        if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "this version");
+        if (update_ui_notice_state() == ALBW_UPD_NOTICE_SKIPPED) {
+            snprintf(lbl, ln, "Skipped %s (no notice)", v);
+            snprintf(val, vn, "Undo");
+        } else {
+            snprintf(lbl, ln, "Skip %s", v);
+            snprintf(val, vn, "Skip");
+        }
+        break;
+    }
     case MI_UPD_STATUS:
         snprintf(lbl, ln, "Update status");
         update_ui_status_text(val, vn);
@@ -1110,7 +1138,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     case MI_UPD_CHECK:
         snprintf(lbl, ln, "Auto check for updates");
         snprintf(val, vn, "%s", !g_layout_cfg.update_check ? "Off"
-                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Env Off" : "Daily");
+                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Env Off" : "Every launch");
         spec->kind = UI_ROW_TOGGLE;
         break;
     case MI_LOG_COPY: snprintf(lbl, ln, "Copy diagnostic log"); snprintf(val, vn, "Copy"); break;
@@ -1259,6 +1287,21 @@ static int menu_find_item(int mi, int *sec, int *row) {
     return 0;
 }
 
+/* select row `mi` in the current list if it is there (1); rows come and go after Later / Skip (review R7) */
+static int menu_select_mi(int mi) {
+    int ids[UI_MAX_VISIBLE_ROWS];
+    int k = menu_collect_items(g_menu_cur, ids, UI_MAX_VISIBLE_ROWS);
+    for (int j = 0; j < k; j++)
+        if (ids[j] == mi) { g_menu_sel = j; menu_sync_scroll(); return 1; }
+    return 0;
+}
+static void menu_upd_reselect(void) {
+    if (!menu_select_mi(MI_UPD_SKIP) && !menu_select_mi(MI_UPD_INSTALL)) menu_select_mi(MI_UPD_GET);
+    /* the rows moved: clicks are ignored until they are drawn again, so a queued second click on the row that
+       went away cannot land on the one now in its place (code review N5) */
+    g_menu_wl_valid = 0;
+}
+
 static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
     int n = 0;
 #define ADD(id) do { if (n < max_n) out[n++] = (id); } while (0)
@@ -1297,7 +1340,14 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
         for (int a = 0; a < IN_ACTION_COUNT; a++) ADD(MI_BIND_BASE + a);
         break;
     case UI_SEC_SUPPORT:
-        if (update_ui_can_install()) ADD(MI_UPD_INSTALL);
+        /* SPEC-update-flow 5.2: the update first (install, or the release page), then the notice choices */
+        if (update_ui_available(NULL, 0)) {
+            int ns = update_ui_notice_state();
+            if (update_ui_can_install()) ADD(MI_UPD_INSTALL);
+            else ADD(MI_UPD_GET);
+            if (ns == ALBW_UPD_NOTICE_SHOW) ADD(MI_UPD_LATER);
+            if (ns != ALBW_UPD_NOTICE_NONE) ADD(MI_UPD_SKIP);   /* also while "later" runs (review R8) */
+        }
         ADD(MI_UPD_STATUS); ADD(MI_UPD_CHECK);
         ADD(MI_LOG_COPY); ADD(MI_LOG_FOLDER); ADD(MI_REPORT); ADD(MI_LOG_PATH);
         ADD(MI_ABOUT_VER); ADD(MI_ABOUT_BUILD); ADD(MI_ABOUT_SITE);
@@ -1508,10 +1558,25 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         }
         break;
     case MI_UPD_STATUS:
+    case MI_UPD_GET:
         menu_update_sync();
         if (update_ui_open_releases() == 0) menu_set_note("Opened GitHub Releases");
         else menu_set_note("%s", update_ui_last_error());
         break;
+    case MI_UPD_LATER:
+        if (update_ui_later() == 0) menu_set_note("The update notice is hidden for 24 hours");
+        else menu_set_note("Cannot save the reminder");
+        menu_upd_reselect();
+        break;
+    case MI_UPD_SKIP: {
+        int skipped = update_ui_notice_state() == ALBW_UPD_NOTICE_SKIPPED;
+        if (update_ui_skip(!skipped) != 0) menu_set_note("Cannot save the choice");
+        else if (!skipped) menu_set_note("No notice for this version; a newer one shows it again");
+        else if (update_ui_notice_state() == ALBW_UPD_NOTICE_LATER) menu_set_note("Skip undone; Remind me later still hides the notice");
+        else menu_set_note("The update notice is back");
+        menu_upd_reselect();
+        break;
+    }
     case MI_UPD_CHECK:
         g_layout_cfg.update_check ^= 1;
         update_ui_set_enabled(g_layout_cfg.update_check);
@@ -1521,7 +1586,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         else if (g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")))
             menu_set_note("Saved; ALBW_NO_UPDATE_CHECK overrides this run");
         else
-            menu_set_note(g_layout_cfg.update_check ? "Daily startup update checks enabled" : "Update checks disabled");
+            menu_set_note(g_layout_cfg.update_check ? "Update check on every launch enabled" : "Update checks disabled");
         break;
     case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
     case MI_SS_SLOT: g_ss_slot = (g_ss_slot + (dir < 0 ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI; break;
@@ -1656,6 +1721,7 @@ static MENU_NOINLINE void menu_wheel_scroll(int by) {
 }
 
 static MENU_NOINLINE void menu_search_open(int on);
+static MENU_NOINLINE void menu_sync_scroll(void);
 static MENU_NOINLINE void menu_search_jump(int mi);
 static MENU_NOINLINE void menu_search_pad(void);
 
@@ -2524,9 +2590,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 /* menu_run is inlined into plat_end_frame (a fixed stack frame): its entry / exit work stays out of line */
 static MENU_NOINLINE void menu_run_begin(void) {
     g_menu_opened_ns = plat_ticks_ns();
+    interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }
 
 static MENU_NOINLINE void menu_run_end(void) {
+    interp_note_cfg_event(INTERP_CFG_PAUSE);
     g_slider_drag_mi = -1;   /* a drag the close cut short (L3 / B mid-drag) must not keep the cursor shown */
     g_scroll_drag = 0;
     input_require_fresh_press();   /* MENU still held from closing / bind capture: no instant re-open */
@@ -2654,13 +2722,82 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     ui_end();
 }
 
+/* the title toast was drawn this recently (ns): opening the menu then lands on Support (menu_update_opened) */
+static uint64_t g_upd_toast_drawn_ns;
+
+/* the menu just opened (platform.c): while the update toast is up, start at Support, on the update row */
+static void menu_update_opened(void) {
+    if (!g_upd_toast_drawn_ns || plat_ticks_ns() - g_upd_toast_drawn_ns > 500000000ull) return;
+    g_upd_toast_drawn_ns = 0;
+    g_menu_cur = UI_SEC_SUPPORT;
+    g_menu_sel = 0;
+    update_ui_toast_end();
+}
+
+/* 1 once the top screen shows a picture, not the black of the boot: three rows of its target (at 1/4, 1/2 and
+ * 3/4 of its height) read through a readback ring (no pipeline stall; the answer 1-3 frames late) every 6th
+ * frame, judged lit when 2 % of the pixels have a channel above 32. Called only while a toast is due and no
+ * picture has been seen, so a launch without an update reads nothing. -1: only a synchronous readback is
+ * available here (ALBW_NO_ASYNC_READBACK, no fences or PBOs), which would stall the frame: the toast does not
+ * wait for a picture then (code review N2). */
+static int menu_upd_top_picture(void) {
+    static unsigned frame;
+    Readback *rb = &g_rb[RB_UPD];
+    const Target *t = &screens[SCREEN_TOP];
+    int w = t->w, h = t->h;
+    rb_mode_init();
+    if (rb->sync) return -1;
+    if (w <= 0 || h <= 0 || !t->fbo) return 0;
+    if (frame++ % 6 == 0 && rb_begin(rb, (size_t)w * 3 * 4, 0)) {
+        if (rb->sync) { rb_end(rb); return -1; }   /* rb_begin fell back to synchronous: read nothing */
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, t->fbo);
+        for (int r = 0; r < 3; r++) rb_px(rb, (size_t)r * w * 4, 0, h * (r + 1) / 4, w, 1);
+        glBindFramebuffer(0x8CA8 /* GL_READ_FRAMEBUFFER */, 0);
+        rb_end(rb);
+    }
+    const uint8_t *px = rb_poll(rb, NULL);
+    if (!px) return 0;
+    int lit = 0;
+    for (int k = 0; k < w * 3; k++) {
+        const uint8_t *p = px + (size_t)k * 4;
+        lit += p[0] > 32 || p[1] > 32 || p[2] > 32;
+    }
+    return lit * 50 >= w * 3;
+}
+
 static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
     char txt[96];
+    static int status_shown;
+    static uint64_t status_until_ns;   /* the startup status toast is up until then: the update toast waits */
+    static int pic_seen, pic_wait;     /* the game has shown a picture / frames the toast has waited for one */
     if (fbo != 0) return;
     update_ui_confirm_boot();
+    if (!status_shown) {   /* after an update or a rollback: what the launcher did (SPEC-update-flow 5.2) */
+        status_shown = 1;
+        int kind = update_ui_startup_status_kind();
+        if (kind) {
+            ui_osd_toast(kind == 1 ? "Update" : "Update problem", update_ui_startup_status(), kind == 1 ? 1 : 2, 8000);
+            fprintf(stderr, "update: %s\n", update_ui_startup_status());
+            status_until_ns = plat_ticks_ns() + 8000000000ull;
+        }
+    }
     if (g_menu_open || !l->visible[SCREEN_TOP]) return;
     menu_update_sync();
-    if (!update_ui_banner_text(txt, sizeof txt) || !at_title()) return;
+    if (status_until_ns && plat_ticks_ns() < status_until_ns) return;   /* the same place on screen */
+    if (!at_title()) return;
+    /* the toast and its 720 frames wait for the game's first picture: they ran out over the black boot before
+       the title otherwise (the headless run). A readback that never answers lets it start after 1800 frames. */
+    if (!pic_seen) {
+        if (!update_ui_banner_due()) return;
+        int pic = menu_upd_top_picture();
+        if (!pic && ++pic_wait < 1800) return;
+        pic_seen = 1;
+        rb_cancel(&g_rb[RB_UPD]);
+        fprintf(stderr, "update: the title toast starts (%s)\n", pic > 0 ? "the game shows a picture"
+                : pic < 0 ? "no stall-free readback: not waiting for a picture" : "no picture seen in 1800 frames");
+    }
+    if (!update_ui_banner_text(txt, sizeof txt)) return;
+    g_upd_toast_drawn_ns = plat_ticks_ns();
     menu_gl_init();
     UiMetrics m;
     ui_get_window_metrics(win, l->ww, l->wh, &m);

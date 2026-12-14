@@ -83,6 +83,10 @@ static void ss_free(void *p) { if (pmem_free) pmem_free(p); else free(p); }
 #include "../render/render.h"
 #include "../render/texdecode.h"
 
+/* The debug switches checked per draw / per pass are read once (getenv walks the whole environment: called per
+   draw it cost about 1 % of the main thread on a Pixel 6) through render_env (render.h), which keeps them on the
+   host side: a static of this file would be restored by a save-state load with the saving process's value. */
+
 volatile uint32_t *g_mat_watch; /* ALBW_MAT_TRAP (debug) */
 extern long g_plat_frames;
 /* ------------------------------------------------------------------ game memory access */
@@ -393,14 +397,9 @@ static void dec_write(Dec *d, uint32_t reg, uint32_t v, uint32_t mask) {
     } else if (reg >= 0x2C1 && reg <= 0x2C8) {
         uniform_word(d, v);
     } else if (reg >= 0x1C8 && reg <= 0x1CF) {
-        /* LUT entry: value 0.12 unsigned (bits 0-11), delta to the next entry signed 1.11
-           (bits 12-23) */
-        if (d->nlut < 256) {
-            int32_t diff = (int32_t)(v << 8) >> 20;
-            d->lut[d->nlut][0] = (float)(v & 0xFFF) / 4095.0f;
-            d->lut[d->nlut][1] = (float)diff / 2047.0f;
-            d->nlut++;
-        }
+        /* LUT entry: value 0.12 unsigned (bits 0-11), delta to the next entry sign-magnitude 1.11
+           (bits 12-23; render/fraglight_lut.h) */
+        if (d->nlut < 256) fraglight_lut_word(v, d->lut[d->nlut++]);
     } else if (reg == 0x2B0) {
         flush_uniforms(d);
         ROp op = op_new(ROP_VS_BOOL);
@@ -426,9 +425,7 @@ static void dec_write(Dec *d, uint32_t reg, uint32_t v, uint32_t mask) {
            indices), count 0x228, primitive 0x25E bits 8-9 */
         flush_uniforms(d);
         {   /* debug: ALBW_EFT_LAYOUT_TRACE=1: the vertex state at every live draw kick (primitive emitters, BOOT_LOG) */
-            static int lt = -1;
-            if (lt < 0) lt = getenv("ALBW_EFT_LAYOUT_TRACE") != NULL;
-            if (lt && d->live) {
+            if (render_env(RENV_EFT_LAYOUT_TRACE) && d->live) {
                 fprintf(stderr, "eft-layout: kick count %u idx %#x vtx_done %d layout_written %d written201/2 %d%d base %#x fmt %08x %08x buf0 %08x %08x %08x written203 %d map %08x %08x\n",
                         (unsigned)d->reg[0x228], (unsigned)d->reg[0x227], d->vtx_done, layout_written(d), d->written[0x201], d->written[0x202],
                         (unsigned)(d->reg[0x200] << 3), (unsigned)d->reg[0x201], (unsigned)d->reg[0x202], (unsigned)d->reg[0x203], (unsigned)d->reg[0x204],
@@ -678,11 +675,11 @@ static void dec_finish(Dec *d) {
         ol_push(&d->ops, &op);
     }
     /* fragment operations */
-    if (getenv("ALBW_H3D_FRAGTRACE") && (d->written[0x100] || d->written[0x104] || d->written[0xF8]))
+    if (render_env(RENV_H3D_FRAGTRACE) && (d->written[0x100] || d->written[0x104] || d->written[0xF8]))
         fprintf(stderr, "h3d: frag blob %#x: 100 %08x 101 %08x 102 %08x 103 %08x 104 %08x 107 %08x | F8 %08x F9 %08x FA %08x FB %08x\n",
                 d->word_addr, d->reg[0x100], d->reg[0x101], d->reg[0x102], d->reg[0x103], d->reg[0x104], d->reg[0x107],
                 d->reg[0xF8], d->reg[0xF9], d->reg[0xFA], d->reg[0xFB]);
-    if (getenv("ALBW_H3D_FRAGTRACE") && (d->written[0x4D] || d->written[0x4E] || d->written[0x6D]))
+    if (render_env(RENV_H3D_FRAGTRACE) && (d->written[0x4D] || d->written[0x4E] || d->written[0x6D]))
         fprintf(stderr, "h3d: depthmap blob %#x: 4D %08x 4E %08x 6D %08x (written %d %d %d)\n", d->word_addr, d->reg[0x4D],
                 d->reg[0x4E], d->reg[0x6D], d->written[0x4D], d->written[0x4E], d->written[0x6D]);
     if (d->written[0x100] || d->written[0x101] || d->written[0x103]) {
@@ -893,7 +890,7 @@ int h3d_translate_live(uint32_t start, uint32_t end) {
                 if (r == 0x22E) { g_live_dropped++; continue; }   /* draw-arrays: not used by eft */
                 static int abs_try = -1;
                 if (abs_try < 0) abs_try = getenv("ALBW_EFT_PRIM_SKIP") == NULL;   /* on by default; ALBW_EFT_PRIM_SKIP=1: the old behaviour */
-                if (!d->reg[0x200] && getenv("ALBW_EFT_LAYOUT_TRACE"))
+                if (!d->reg[0x200] && render_env(RENV_EFT_LAYOUT_TRACE))
                     fprintf(stderr, "eft-layout: no-base kick count %u idx %08x fmt %08x %08x buf0 %08x %08x %08x written203 %d written201/2 %d%d fx %x\n",
                             (unsigned)d->reg[0x228], (unsigned)d->reg[0x227], (unsigned)d->reg[0x201], (unsigned)d->reg[0x202],
                             (unsigned)d->reg[0x203], (unsigned)d->reg[0x204], (unsigned)d->reg[0x205], d->written[0x203], d->written[0x201], d->written[0x202], d->fx_set);
@@ -1036,7 +1033,7 @@ int h3d_translate_fog(uint32_t start, uint32_t end) {
         free(d->ops.v);
         free(d);
     }
-    if (k && getenv("ALBW_FOG_TRACE") != NULL) {   /* debug: ALBW_FOG_TRACE=1: the first fog runs found in draw callbacks */
+    if (k && render_env(RENV_FOG_TRACE) != NULL) {   /* debug: ALBW_FOG_TRACE=1: the first fog runs found in draw callbacks */
         static unsigned told;
         if (told < 64) {
             told++;
@@ -1451,7 +1448,7 @@ void h3d_mem_written(uintptr_t addr, size_t size) {
         }
     }
     pthread_mutex_unlock(&g_plut_mx);
-    if (n && getenv("ALBW_H3D_TRACE")) fprintf(stderr, "h3d: %d LUTs decoded after their VRAM copy\n", n);
+    if (n && render_env(RENV_H3D_TRACE)) fprintf(stderr, "h3d: %d LUTs decoded after their VRAM copy\n", n);
 }
 
 /* LUT samplers of a file (contents section 4: LUT {samplers ptr, count}, sampler 0x10 bytes
@@ -1573,7 +1570,7 @@ static void h3d_register_file_body(uint32_t resfile) {
             }
         }
         uint32_t meshes = G32(m, 0x40), nmesh = G32(m, 0x44);
-        if (getenv("ALBW_H3D_MODELMAP")) {
+        if (render_env(RENV_H3D_MODELMAP)) {
             fprintf(stderr, "h3d-map: file %#x model %u %#x: %u materials, %u meshes\n", (unsigned)hdr, (unsigned)i, (unsigned)m,
                     (unsigned)nmat, (unsigned)nmesh);
             for (uint32_t k = 0; k < nmat && k < 64; k++) {
@@ -1603,7 +1600,7 @@ static void h3d_register_file_body(uint32_t resfile) {
     for (uint32_t i = 0; i < tcnt && i < 65536; i++) {
         uint32_t t = G32(ttbl, 4 * i);
         if (!t) continue;
-        if (getenv("ALBW_H3D_MODELMAP")) { /* texture: unit-0 blob address register, name (+0x18) */
+        if (render_env(RENV_H3D_MODELMAP)) { /* texture: unit-0 blob address register, name (+0x18) */
             uint32_t np = G32(t, 0x1C);   /* name (bch.c: texture +0x1C) */
             const char *nm = (np > hdr && np - hdr < 0x1000000u) ? (const char *)GA(np) : "?";
             fprintf(stderr, "h3d-map: file %#x texture %u addr %#x %.48s\n", (unsigned)hdr, (unsigned)i,
@@ -1613,10 +1610,10 @@ static void h3d_register_file_body(uint32_t resfile) {
     }
     int nluts = register_luts(cont);
     g_stage_src = 0;
-    if (getenv("ALBW_H3D_MODELS"))
+    if (render_env(RENV_H3D_MODELS))
         for (uint32_t i = 0; i < mcnt && i < 64; i++)
             fprintf(stderr, "h3d-models: file %#x model %u = %#x\n", (unsigned)hdr, (unsigned)i, (unsigned)G32(mtbl, 4 * i));
-    if (getenv("ALBW_H3D_TRACE")) {
+    if (render_env(RENV_H3D_TRACE)) {
         uint32_t m0 = mcnt ? G32(mtbl, 0) : 0;
         if (m0 && G32(m0, 0x38)) {
             uint32_t mat = G32(m0, 0x34), par = G32(mat, 0);
@@ -1625,7 +1622,7 @@ static void h3d_register_file_body(uint32_t resfile) {
         }
         if (m0 && G32(m0, 0x44)) fprintf(stderr, "h3d:   first mesh blob %#x/%u\n", G32(G32(m0, 0x40), 8), G32(G32(m0, 0x40), 12));
     }
-    if (getenv("ALBW_H3D_TRACE"))
+    if (render_env(RENV_H3D_TRACE))
         fprintf(stderr, "h3d: file %#x (v%#x): %u models, %u shaders, %u textures, %d LUTs, %d blobs converted (%d bad)\n",
                 (unsigned)hdr, version, (unsigned)mcnt, (unsigned)scnt, (unsigned)tcnt, nluts, g_blobs - blobs0, g_blob_errors);
 }
@@ -1652,7 +1649,7 @@ uint32_t func_003FCCF8(uint32_t *out, uint32_t *hdr, uint32_t *sec) {
     b0[1] = sec[6] + hdr[0xE];
     b1[0] = sec[9] ? sec[9] : sec[7];
     b1[1] = b1[0] + hdr[0xF];
-    if (getenv("ALBW_H3D_TRACE"))
+    if (render_env(RENV_H3D_TRACE))
         fprintf(stderr, "h3d: setup hdr %#x sec %#x %#x %#x %#x %#x %#x %#x %#x %#x %#x\n", GPTR_OF(hdr), sec[0], sec[1], sec[2],
                 sec[3], sec[4], sec[5], sec[6], sec[7], sec[8], sec[9]);
     idx_reloc_scan(sec, sec[5], hdr[0xD] >> 2);
@@ -1699,13 +1696,13 @@ static void ctx_call(uint32_t *ctx, uint32_t target, uint32_t bytes) {
 }
 uint32_t *func_00130C1C(uint32_t rnd, const float *view, const float *proj, uint32_t *ctx) {
     uint32_t env = G32(data_00712F70, 0x1B8);
-    if (getenv("ALBW_H3D_CAMTRACE")) {
+    if (render_env(RENV_H3D_CAMTRACE)) {
         static unsigned n;
         if (n++ % 150 == 0)
             fprintf(stderr, "h3d-cam: pass %u from %p view %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f proj00 %.3f %.3f\n", n,
                     __builtin_return_address(0), view[0], view[1], view[2], view[3], view[4], view[5], view[6], view[7], view[8], view[9],
                     view[10], view[11], proj[1], proj[4]);
-        if (getenv("ALBW_H3D_CAMTRACE") && n % 150 == 1) {
+        if (render_env(RENV_H3D_CAMTRACE) && n % 150 == 1) {
             const float *cam = view - 1; /* camera object: +4 view Mtx34 */
             uint32_t cw = GPTR_OF(cam);
             fprintf(stderr, "h3d-cam:   cam %#x vt %#x words:", cw, G32(cw, 0));
@@ -1713,13 +1710,13 @@ uint32_t *func_00130C1C(uint32_t rnd, const float *view, const float *proj, uint
             fprintf(stderr, "\n");
         }
     }
-    if (getenv("ALBW_H3D_SCENE")) { /* debug: the scene's model list (env +0x5C count, +0x64 array):
+    if (render_env(RENV_H3D_SCENE)) { /* debug: the scene's model list (env +0x5C count, +0x64 array):
                                       * instance, flags +0x164, vis index +0x13C, shown +0x168 / +0x169,
                                       * element count +0x5C (004D033C) */
         static unsigned n;
         static int trapped;
         extern uint32_t data_0070B960;
-        int trap = !trapped && getenv("ALBW_H3D_SCENE_TRAP") && G32(data_0070B960, 0x5C) >= 10;
+        int trap = !trapped && render_env(RENV_H3D_SCENE_TRAP) && G32(data_0070B960, 0x5C) >= 10;
         if (n++ % 300 == 0 || trap) {
             uint32_t sb = data_0070B960, cnt = G32(sb, 0x5C), arr = G32(sb, 0x64);
             fprintf(stderr, "h3d-scene: pass %u env %#x models %u:", n, sb, cnt);
@@ -1734,7 +1731,7 @@ uint32_t *func_00130C1C(uint32_t rnd, const float *view, const float *proj, uint
                                                         * scene has models (set watchpoints) */
         }
     }
-    if (getenv("ALBW_H3D_TRACE")) { /* every 120 passes: is the 3D path being fed? */
+    if (render_env(RENV_H3D_TRACE)) { /* every 120 passes: is the 3D path being fed? */
         static unsigned n;
         if (n++ % 97 == 0) {
             H3dStats s = h3d_stats();
@@ -1897,9 +1894,7 @@ static uint32_t *element_list(uint32_t elem, uint32_t model) {
 /* ALBW_H3D_MODELS=1: once every 300 element draws, the distinct ResModels (and their files)
  * drawn since the last report (debug) */
 static void model_trace(uint32_t elem) {
-    static int on = -1;
-    if (on < 0) on = getenv("ALBW_H3D_MODELS") != NULL;
-    if (!on) return;
+    if (!render_env(RENV_H3D_MODELS)) return;
     static uint32_t seen[256], cnt[256];
     static int nseen;
     static unsigned calls;
@@ -1995,7 +1990,7 @@ void func_00170558(uint32_t elem, uint32_t *ctx, uint32_t x, uint32_t y) {
             fprintf(stderr, "skel: frame %ld model %#x skel %#x bones %u\n", g_plat_frames, model, skel, nb);
             { /* ALBW_SKEL_TRAP=1: once, SIGTRAP with g_skel_watch = &world.z of the instance (gdb watchpoint) */
                 static int trapped;
-                if (!trapped && getenv("ALBW_SKEL_TRAP")) { trapped = 1; g_skel_watch = (volatile float *)GA(model + 0x80 + 11 * 4); raise(SIGTRAP); }
+                if (!trapped && render_env(RENV_SKEL_TRAP)) { trapped = 1; g_skel_watch = (volatile float *)GA(model + 0x80 + 11 * 4); raise(SIGTRAP); }
             }
             {
                 const float *b8 = (const float *)GA(model + 0x80), *rr = (const float *)GA(model + 0xE0);
@@ -2164,14 +2159,14 @@ int32_t func_002C3870(uint32_t obj, uint32_t *ctx, uint32_t loc, uint32_t res) {
 void func_00565204(uint32_t *mat, uint32_t *ctx, uint16_t *state, uint32_t *lut) {
     uint32_t st = GPTR_OF(state);
     uint16_t flags = state[0];
-    if (getenv("ALBW_H3D_TRACE")) {
+    if (render_env(RENV_H3D_TRACE)) {
         static unsigned n;
-        static long want = -2;
-        if (want == -2) { const char *e = getenv("ALBW_H3D_MATSEL"); want = e ? strtol(e, NULL, 16) : -1; }
+        const char *sel = render_env(RENV_H3D_MATSEL);   /* debug only: parsed each call, nothing cached here */
+        long want = sel ? strtol(sel, NULL, 16) : -1;
         if (want >= 0 ? (G32(st, 8) == (uint32_t)want && n++ % 30 == 0) : n++ % 600 == 0)
             fprintf(stderr, "h3d: 00565204 #%u st %#x mat %#x flags %#x sel %#x pal %08x %08x %08x %08x %08x %08x\n", n, st, GPTR_OF(mat), flags,
                     G32(st, 8), G32(st, 0x24), G32(st, 0x28), G32(st, 0x2C), G32(st, 0x30), G32(st, 0x34), G32(st, 0x38));
-        if (n == 1 && getenv("ALBW_H3D_MATSEL")) {
+        if (n == 1 && render_env(RENV_H3D_MATSEL)) {
             uint32_t par = mat[0];
             for (uint32_t o = 0; o < 0x110; o += 16)
                 fprintf(stderr, "h3d:   params+%03x: %08x %08x %08x %08x\n", o, G32(par, o), G32(par, o + 4), G32(par, o + 8), G32(par, o + 12));

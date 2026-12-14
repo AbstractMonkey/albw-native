@@ -180,12 +180,10 @@ static void test_due(void) {
     CHECK(albw_upd_due(&c, 1000000, "0.2.28"));                       /* never asked */
     c.last_check_epoch = 1000000;
     snprintf(c.checked_ver, sizeof c.checked_ver, "0.2.28");
-    CHECK(!albw_upd_due(&c, 1000000 + 3600, "0.2.28"));               /* an hour later */
-    CHECK(!albw_upd_due(&c, 1000000 + ALBW_UPD_COOLDOWN - 1, "0.2.28"));
-    CHECK(albw_upd_due(&c, 1000000 + ALBW_UPD_COOLDOWN, "0.2.28"));   /* a day later */
-    CHECK(albw_upd_due(&c, 1000000 + 60, "0.2.29"));                  /* another version */
-    CHECK(albw_upd_due(&c, 1000000 - ALBW_UPD_COOLDOWN - 1, "0.2.28"));   /* clock went back a lot */
-    CHECK(!albw_upd_due(&c, 1000000 - 60, "0.2.28"));
+    CHECK(!albw_upd_due(&c, 1000000 + 30, "0.2.28"));                 /* the same minute (launch loop) */
+    CHECK(albw_upd_due(&c, 1000000 + 3600, "0.2.28"));                /* every launch (SPEC-update-flow 5.1) */
+    CHECK(albw_upd_due(&c, 1000000 + 30, "0.2.29"));                  /* another version */
+    CHECK(albw_upd_due(&c, 1000000 - 60, "0.2.28"));                  /* the clock went back */
     snprintf(c.etag, sizeof c.etag, "\"x\"");
     CHECK(albw_upd_use_etag(&c, "0.2.28") && !albw_upd_use_etag(&c, "0.2.29"));
 }
@@ -348,7 +346,7 @@ static void test_ui(void) {
     CHECK(update_ui_poll() == 0);
     CHECK(!update_ui_available(v, sizeof v) && !v[0]);
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Updates: not checked yet (Enter: releases)");
+    CHECK_STR(s, "Not checked yet (Enter: releases)");
     CHECK(update_ui_open_releases() == 0);
     CHECK_STR(g_opened, ALBW_UPD_RELEASES_LATEST);
 
@@ -361,9 +359,9 @@ static void test_ui(void) {
     CHECK(update_ui_available(v, sizeof v) == 1);
     CHECK_STR(v, "v0.2.29");
     CHECK(update_ui_banner_text(s, sizeof s) == 1);
-    CHECK_STR(s, "Update available: v0.2.29  (Esc > About)");
+    CHECK_STR(s, "Update v0.2.29 is out - open the menu (Esc / L3) > Support");
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Update available: v0.2.29 (Enter: open)");
+    CHECK_STR(s, "v0.2.29 available (Enter: release notes)");
     CHECK(update_ui_open_releases() == 0);
     CHECK_STR(g_opened, "https://github.com/spacestate1/albw-native/releases/tag/v0.2.29");
     force_poll();
@@ -656,18 +654,19 @@ static void test_phase2_validators_and_json(void) {
     unsetenv(ALBW_UPD_CAN_INSTALL_ENV);
     unsetenv(ALBW_UPD_STATUS_ENV);
     write_file("update.cache", text);
+    update_ui_set_platform(ALBW_UPD_PLAT_WINDOWS);
     update_ui_init(g_dir, "0.2.31");
     update_ui_set_enabled(1);
     update_ui_poll();
     CHECK(update_ui_available(NULL, 0) == 1);
     CHECK(update_ui_can_install() == 0);   /* off without ALBW_CAN_SELF_UPDATE=1 */
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Update available: v0.2.32 (Enter: open)");
+    CHECK_STR(s, "v0.2.32 available (Enter: release notes)");
 
     setenv(ALBW_UPD_CAN_INSTALL_ENV, "1", 1);
     CHECK(update_ui_can_install() == 1);
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Open releases page (v0.2.32)");
+    CHECK_STR(s, "v0.2.32 available (Enter: release notes)");
 
     update_ui_set_enabled(0);
     CHECK(update_ui_can_install() == 0);

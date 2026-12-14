@@ -157,6 +157,87 @@ static void test_soft(void) {
     CHECK(ev == PACE_SOFT_WAIT && t4 - t3 == PACE_PERIOD_NS, "a period after the re-phase (%llu)", (unsigned long long)(t4 - t3));
 }
 
+/* ALBW_PACE_LATE_NOW (platform.c pace_soft, the Android default since #126): pace_soft_step, then
+ * pace_soft_late_now. The game's next frame starts when the pacer returns (gfx.c wait_vblank_paced: on the GL
+ * thread the wait ends with the present). Returns the frame's start. */
+static uint64_t sim_frame_late_now(Sim *s, uint64_t work, int speed, int late_now, int *ev) {
+    s->now += work;
+    uint64_t t = pace_soft_step(&s->c, &s->frame, s->now, speed, ev);
+    if (late_now) t = pace_soft_late_now(&s->c, &s->frame, s->now, *ev, t);
+    if (t) {
+        CHECK(t > s->now, "target in the future");
+        s->now = t;
+    }
+    return s->now;
+}
+
+static void test_late_now(void) {
+    int ev;
+    /* frames that make the deadline: exactly as without it (on the grid, same starts) */
+    Sim a = {{0, 0, 100}, 0, 0}, b = {{0, 0, 100}, 0, 0};
+    for (uint64_t f = 0; f < 5000; f++) {
+        uint64_t w = 4000000 + (f % 7) * 1000000;   /* 4..10 ms */
+        uint64_t ta = sim_frame_late_now(&a, w, 100, 0, &ev);
+        int eva = ev;
+        uint64_t tb = sim_frame_late_now(&b, w, 100, 1, &ev);
+        if (ta != tb || eva != ev || a.frame != b.frame) {
+            CHECK(0, "on-time frame %llu differs with late-now (%llu / %llu, event %d / %d)", (unsigned long long)f,
+                  (unsigned long long)ta, (unsigned long long)tb, eva, ev);
+            break;
+        }
+    }
+    CHECK(a.c.epoch_ns == b.c.epoch_ns && a.c.base == b.c.base, "same grid");
+
+    /* alternating slow (20 ms) and fast (5 ms) frames. Without late-now the slow frame waits for the vblank
+       after next: 3 periods a pair. With it the slow frame is shown at once (20 ms after its start) and the fast
+       one lands on the next grid vblank: 2 periods a pair, the grid's phase unchanged, nothing re-phased */
+    for (int late_now = 0; late_now <= 1; late_now++) {
+        Sim s = {{0, 0, 100}, 0, 0};
+        uint64_t start = sim_frame_late_now(&s, 1000, 100, late_now, &ev);   /* onto the grid */
+        uint64_t epoch = s.c.epoch_ns, base = s.c.base, prev = start;
+        int ok = 1;
+        for (int p = 0; p < 600 && ok; p++) {
+            uint64_t t1 = sim_frame_late_now(&s, 20000000, 100, late_now, &ev);
+            if (ev != PACE_SOFT_LATE) { CHECK(0, "pair %d: slow frame event %d (late-now %d)", p, ev, late_now); ok = 0; }
+            if (late_now) {
+                if (t1 != prev + 20000000) { CHECK(0, "pair %d: a late frame waited (%llu)", p, (unsigned long long)(t1 - prev)); ok = 0; }
+                if (s.frame != pace_clock_count(&s.c, t1)) { CHECK(0, "pair %d: the late frame's vblank is not the one that passed", p); ok = 0; }
+            } else if (t1 != pace_clock_time(&s.c, s.frame) || u64abs_diff(t1 - prev, 2 * PACE_PERIOD_NS) > 1) {
+                CHECK(0, "pair %d: a late frame takes two vblanks without late-now (%llu)", p, (unsigned long long)(t1 - prev));
+                ok = 0;
+            }
+            uint64_t t2 = sim_frame_late_now(&s, 5000000, 100, late_now, &ev);
+            if (ev != PACE_SOFT_WAIT) { CHECK(0, "pair %d: fast frame event %d (late-now %d)", p, ev, late_now); ok = 0; }
+            if (t2 != pace_clock_time(&s.c, s.frame)) { CHECK(0, "pair %d: the fast frame is off the grid", p); ok = 0; }
+            if (t2 <= t1) { CHECK(0, "pair %d: time went back", p); ok = 0; }
+            prev = t2;
+        }
+        uint64_t periods = late_now ? 1200 : 1800;
+        CHECK(s.now - start == pace_grid_ns(periods, 100), "late-now %d: 600 slow/fast pairs take %llu periods (%llu ns)", late_now,
+              (unsigned long long)periods, (unsigned long long)(s.now - start));
+        CHECK(s.c.epoch_ns == epoch && s.c.base == base, "late-now %d: the grid kept its phase", late_now);
+    }
+
+    /* every frame late (20 ms of work): never a sleep, 50 fps instead of a locked 30; the vblank count still
+       advances with the clock and nothing is re-phased */
+    Sim s = {{0, 0, 100}, 0, 0};
+    uint64_t start = sim_frame_late_now(&s, 1000, 100, 1, &ev);
+    uint64_t epoch = s.c.epoch_ns, last = s.frame;
+    for (int f = 0; f < 3000; f++) {
+        uint64_t t = sim_frame_late_now(&s, 20000000, 100, 1, &ev);
+        if (ev != PACE_SOFT_LATE || s.frame <= last || s.frame != pace_clock_count(&s.c, t)) {
+            CHECK(0, "late frame %d: event %d frame %llu", f, ev, (unsigned long long)s.frame);
+            break;
+        }
+        last = s.frame;
+    }
+    CHECK(s.now - start == 3000ull * 20000000ull, "always-late frames never wait (%llu)", (unsigned long long)(s.now - start));
+    CHECK(s.c.epoch_ns == epoch, "always late: the grid kept its phase");
+    /* far too late is still a re-phase (late-now leaves every event but LATE alone) */
+    sim_frame_late_now(&s, 250000000, 100, 1, &ev);
+    CHECK(ev == PACE_SOFT_REPHASE && s.c.epoch_ns == s.now, "re-phase with late-now (event %d)", ev);
+}
+
 static void test_speed(void) {
     static const int speeds[] = {25, 50, 100, 200};
     Sim s = {{0, 0, 100}, 0, 0};
@@ -693,6 +774,7 @@ int main(void) {
     test_clock();
     test_soft();
     test_speed();
+    test_late_now();
     test_restart();
     test_vsync_multiple();
     test_lock_machine();

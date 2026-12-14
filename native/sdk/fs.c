@@ -1227,6 +1227,32 @@ static struct {
  * (raw ROM for an H_ROM handle, or the virtual override image for an H_VROM handle):
  * runtime/savestate.c repairs the game's cached metadata tables after albw_fs_ss_load() so a
  * stock save loaded while overrides are enabled is never rewritten with virtual offsets. 0 = ok. */
+/* Perf metrics (docs/specs/SPEC-perf-metrics.md 4.3): RomFS reads (ROM / VROM handles, any thread) as 32-bit
+ * relaxed atomic counters - reads, bytes (wrapping: perf.c takes unsigned deltas per present), microseconds,
+ * and microseconds on the main game thread (os.c) - polled by perf.c through albw_fs_romfs_stats. No hook is
+ * called from here. Durations on CLOCK_MONOTONIC, never timestamps. */
+static uint32_t g_rfs_n, g_rfs_bytes, g_rfs_us, g_rfs_main_us;
+int albw_os_is_main_thread(void);   /* sdk/os.c */
+static uint64_t rfs_now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000u;
+}
+static void rfs_note(uint64_t t0_us, uint64_t bytes) {
+    uint64_t t = rfs_now_us();
+    uint32_t us = t > t0_us ? (uint32_t)(t - t0_us) : 0;
+    __atomic_fetch_add(&g_rfs_n, 1u, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_rfs_bytes, (uint32_t)bytes, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_rfs_us, us, __ATOMIC_RELAXED);
+    if (albw_os_is_main_thread()) __atomic_fetch_add(&g_rfs_main_us, us, __ATOMIC_RELAXED);
+}
+void albw_fs_romfs_stats(uint32_t out[4]) {   /* reads, bytes, us, main-thread us */
+    out[0] = __atomic_load_n(&g_rfs_n, __ATOMIC_RELAXED);
+    out[1] = __atomic_load_n(&g_rfs_bytes, __ATOMIC_RELAXED);
+    out[2] = __atomic_load_n(&g_rfs_us, __ATOMIC_RELAXED);
+    out[3] = __atomic_load_n(&g_rfs_main_us, __ATOMIC_RELAXED);
+}
+
 int albw_fs_romfs_read(uint64_t off, void *buf, size_t n) {
     pthread_mutex_lock(&fs_lock);
     rom_open_locked();
@@ -1246,9 +1272,15 @@ int albw_fs_romfs_read(uint64_t off, void *buf, size_t n) {
     int use_vrom = has_vrom;
     uint64_t lim = use_vrom ? vtotal : rsize;
     if (off > lim || n > lim - off) return -1;
-    if (!use_vrom) return read_exact(rom.fd, buf, n, roff + off);
-    uint64_t done = 0;
-    return vrom_read(off, buf, n, &done) != 0 || done != n ? -1 : 0;
+    uint64_t t0 = rfs_now_us();
+    int rc;
+    if (!use_vrom) rc = read_exact(rom.fd, buf, n, roff + off);
+    else {
+        uint64_t done = 0;
+        rc = vrom_read(off, buf, n, &done) != 0 || done != n ? -1 : 0;
+    }
+    rfs_note(t0, n);
+    return rc;
 }
 
 /* fs_lock held; returns the handle value or 0 */
@@ -1743,6 +1775,8 @@ int32_t func_003C9A84(const uint32_t *handle, uint32_t *out_read, uint32_t offse
         want = off >= lim ? 0 : (lim - off < want ? lim - off : want);
     /* ALBW_FS_DELAY_US=<n>: sleep n microseconds per RomFS read (debug aid: reproduces the
      * timing of a cold file cache, which exposed load-order races at boot) */
+    int romfs = kind == H_ROM || kind == H_VROM;
+    uint64_t rfs_t0 = romfs ? rfs_now_us() : 0;   /* perf: the RomFS read's time, the debug delay included */
     static long delay_us = -1;
     if (delay_us < 0) {
         const char *e = getenv("ALBW_FS_DELAY_US");
@@ -1769,6 +1803,7 @@ int32_t func_003C9A84(const uint32_t *handle, uint32_t *out_read, uint32_t offse
             break; /* end of file */
         done += (uint64_t)n;
     }
+    if (romfs) rfs_note(rfs_t0, done);
     if (out_read)
         *out_read = (uint32_t)done;
     fs_log("Read handle 0x%08x off 0x%llx size 0x%x -> 0x%llx", handle ? *handle : 0,

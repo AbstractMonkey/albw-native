@@ -67,6 +67,34 @@ a forced start after 100 frames, gated by `0015B650`; with Link standing still a
 did not fire in testing.) So he moves along the walls as the player moves around. The camera is the room's top-down view: his painting on the
 north wall is cut off at the top of the screen in the reference video too.
 
+## Yuga Ganon (final battle)
+
+Same scheme, set up by `002F36B4` and updated each frame by `002F08B0`: his flat model
+(`FlatMediumGanon` / `FlatMediumGanonSide`, object +0xDBC) is drawn into a 256x256 render texture
+(+0xDC0), and the display model `EnemyFrescoBase` (+0xDC4) shows that texture on the wall strip.
+
+### Render textures in main memory
+
+A render texture (class `0030022C`, created by `002FF8A4`) has a colour and a depth buffer. The
+render-texture manager owns one shared 128x128 16-bit depth buffer in VRAM; a texture uses it
+unless its creator passes its own. Yuga Ganon's texture is 256x256, so `002F36B4` passes a depth
+buffer from the main heap. Flags at texture +0x188: 0x10000000 colour in VRAM, 0x08000000 depth
+in VRAM. The clear (virtual +0x10, `002FF4C0`) has two passes, each run for every registered
+render texture and gated separately:
+
+| Pass | Caller | When | Clears |
+|---|---|---|---|
+| GPU (`cpu` = 0) | render-texture pass `002C30E8` | from `0014C108`, skipped while TaskRender +0x210 is nonzero or bit 0 of +0x218 is set | the VRAM buffers, by MemoryFill (`003CB5F0`) |
+| CPU (`cpu` = 1) | TaskRender `0014B370` -> `002C2FFC` | every TaskRender run, whatever +0x210 holds | the buffers outside VRAM, by memset: depth 0xFF bytes (far), colour 0 |
+
+The port keeps render-target contents in GL, so the CPU memset never reached the GL depth surface:
+it kept the depth of the first frame drawn, every later draw of the flat model failed the depth test
+(LESS), and the painting stayed empty (only the hit sparks showed). `native/game/func_002FF4C0.c`
+applies each CPU clear to the GL surface too (`gfx_cpu_fill`, sdk/gfx.c). Link's and Eastern Palace
+Yuga's paintings (128x128, shared VRAM depth) never took that path. Check: `ALBW_RENDER_DUMP=<frame>`
+lists `FILL` and the draws into the texture with the pixels each changed; `ALBW_RENDER_TRACE=1` prints
+`new depth surface <addr> 256x256` with a heap address for his texture.
+
 ## Port bugs fixed here (BOOT_LOG 160aw)
 
 - `001EA96C`, four sites: a segment is kept when start - end is beyond +/-2^-23 (ARM: bit test of the

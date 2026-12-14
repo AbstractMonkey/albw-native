@@ -56,7 +56,7 @@ fi
 mkdir -p "$CFG" && printf '%s\n' "$(readlink -f "$ALBW_ROM")" > "$CFG/rom_path"
 export ALBW_ROM
 # no terminal (Steam Game Mode, desktop launchers): the output goes to a log file, as
-# packaging/appimage/AppRun does. The game's Help menu (Esc) copies it (ALBW_LOG_FILE).
+# packaging/appimage/AppRun does. Esc > Support > Copy diagnostic log copies it (ALBW_LOG_FILE).
 if [ ! -t 2 ]; then
     LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then

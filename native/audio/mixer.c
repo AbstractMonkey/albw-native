@@ -241,8 +241,20 @@ int aud_voice_get_state(int v) { return valid(v) ? g_v[v].state : AUD_STATE_STOP
 SETTER(aud_voice_set_format, int, fmt)
 SETTER(aud_voice_set_channels, int, channels)
 SETTER(aud_voice_set_rate, int32_t, rate)
-SETTER(aud_voice_set_volume, float, volume)
 SETTER(aud_voice_set_interp, int, interp)
+
+/* A non-finite gain from game code counts as 0 (silent). The game sometimes hands nn::snd a NaN
+ * volume (x86 default NaN 0xFFC00000 from decompiled float code; user crackle report 2026-12-10):
+ * one NaN voice turned the whole mix into NaN, and on the aux bus to_i32(NaN) = INT_MIN entered
+ * the reverb feedback and rang out at full scale for seconds. */
+static float gain_or_0(float g) { return isfinite(g) ? g : 0.0f; }
+
+void aud_voice_set_volume(int v, float vol) {
+    if (!valid(v)) return;
+    aud_lock();
+    g_v[v].volume = gain_or_0(vol);
+    aud_unlock();
+}
 
 void aud_voice_set_pitch(int v, float pitch) {
     if (!valid(v)) return;
@@ -255,7 +267,7 @@ void aud_voice_set_pitch(int v, float pitch) {
 void aud_voice_set_mix(int v, const float mix[12]) {
     if (!valid(v)) return;
     aud_lock();
-    memcpy(g_v[v].mix, mix, sizeof g_v[v].mix);
+    for (int i = 0; i < 12; i++) g_v[v].mix[i] = gain_or_0(mix[i]);
     aud_unlock();
 }
 
@@ -330,7 +342,7 @@ bool aud_voice_busy(int v) { return valid(v) && g_v[v].qcount > 0; }
 /* ------------------------------------------------------------------ global */
 void aud_set_master_volume(float vol) {
     aud_lock();
-    g_master = vol >= 0.0f ? vol : 0.0f;
+    g_master = vol >= 0.0f && isfinite(vol) ? vol : 0.0f;
     aud_unlock();
 }
 float aud_get_master_volume(void) { return g_master; }
@@ -338,7 +350,7 @@ float aud_get_master_volume(void) { return g_master; }
 void aud_set_aux_return(int bus, float vol) {
     if (bus < 0 || bus >= AUD_AUX_BUSES) return;
     aud_lock();
-    g_aux[bus].ret = vol;
+    g_aux[bus].ret = gain_or_0(vol);
     aud_unlock();
 }
 float aud_get_aux_return(int bus) {
@@ -412,8 +424,13 @@ static void mix_voice(Voice *v, float *main_l, float *main_r, float aux[2][4][AU
     double step = (double)v->rate / (double)AUD_RATE_EXACT * (double)v->pitch;
     if (step > 64.0) step = 64.0;
     if (!(step >= 0.0)) step = 0.0;
-    float gl = v->volume * (v->mix[0] + v->mix[2]);
-    float gr = v->volume * (v->mix[1] + v->mix[3]);
+    /* sanitised again here: a save state restores the voice bytes without the setters */
+    /* and the products: finite gains can overflow to inf, and 0 * inf = NaN (review of PR #107) */
+    float vol = gain_or_0(v->volume), ag[2][4];
+    for (int b = 0; b < 2; b++)
+        for (int c = 0; c < 4; c++) ag[b][c] = gain_or_0(vol * gain_or_0(v->mix[4 + 4 * b + c]));
+    float gl = gain_or_0(vol * (gain_or_0(v->mix[0]) + gain_or_0(v->mix[2])));
+    float gr = gain_or_0(vol * (gain_or_0(v->mix[1]) + gain_or_0(v->mix[3])));
     for (int i = 0; i < AUD_FRAME; i++) {
         float s = interp(v, (float)v->frac);
         v->frac += step;
@@ -425,6 +442,7 @@ static void mix_voice(Voice *v, float *main_l, float *main_r, float aux[2][4][AU
             v->h[3] = fetch(v);
         }
         if (v->mono_en) {
+            if (!isfinite(v->mono_y)) v->mono_y = 0.0f;   /* history restored by a save state */
             v->mono_y = (1.0f - v->mono_a) * s + v->mono_a * v->mono_y;
             s = v->mono_y;
         }
@@ -443,13 +461,13 @@ static void mix_voice(Voice *v, float *main_l, float *main_r, float aux[2][4][AU
         main_r[i] += s * gr;
         for (int b = 0; b < 2; b++) {
             if (!aux_on[b]) continue;
-            const float *g = &v->mix[4 + 4 * b];
-            for (int c = 0; c < 4; c++) aux[b][c][i] += s * v->volume * g[c];
+            for (int c = 0; c < 4; c++) aux[b][c][i] += s * ag[b][c];
         }
     }
 }
 
 static int32_t to_i32(float x) {
+    if (x != x) return 0;   /* NaN: lrintf gives INT_MIN on i386, which the reverb then rings out */
     if (x > 2.0e9f) return 2000000000;
     if (x < -2.0e9f) return -2000000000;
     return (int32_t)lrintf(x);

@@ -6,8 +6,24 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# Prefer the newer LLVM toolchain recorded by build.sh when present.
-[[ -f build/llvm_bin && -d $(cat build/llvm_bin) ]] && export PATH="$(cat build/llvm_bin):$PATH"
+# The LLVM toolchain: ALBW_LLVM=<N> (CI sets it from tools/llvm_version), else the one build.sh recorded
+# (build/llvm_bin: the compiler that built the game), else tools/llvm_version's pin when it is installed.
+# CI tests with the pinned major: a warning only a newer clang raises (-Werror) or a float result that
+# differs between majors must fail the same way everywhere, so the runner names its clang and warns off-pin.
+LLVM_PIN=$(tr -dc 0-9 < tools/llvm_version 2>/dev/null)
+if [[ -n ${ALBW_LLVM:-} ]]; then
+    [[ -x /usr/lib/llvm-$ALBW_LLVM/bin/clang ]] || { echo "ALBW_LLVM=$ALBW_LLVM: no /usr/lib/llvm-$ALBW_LLVM/bin/clang" >&2; exit 1; }
+    export PATH="/usr/lib/llvm-$ALBW_LLVM/bin:$PATH"
+elif [[ -f build/llvm_bin && -x $(cat build/llvm_bin)/clang ]]; then
+    export PATH="$(cat build/llvm_bin):$PATH"
+elif [[ -n $LLVM_PIN && -x /usr/lib/llvm-$LLVM_PIN/bin/clang ]]; then
+    export PATH="/usr/lib/llvm-$LLVM_PIN/bin:$PATH"
+fi
+CLANG_MAJOR=$(clang --version 2>/dev/null | sed -nE 's/.*clang version ([0-9]+).*/\1/p' | head -1)
+echo "host tests: clang ${CLANG_MAJOR:-?} ($(command -v clang || echo 'not found'))"
+if [[ -n $LLVM_PIN && ${CLANG_MAJOR:-} != "$LLVM_PIN" ]]; then
+    echo "host tests: WARNING: CI tests with clang $LLVM_PIN (tools/llvm_version); results may differ" >&2
+fi
 export PYTHONDONTWRITEBYTECODE=1
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/albw_host_tests.XXXXXX")
@@ -85,9 +101,31 @@ EOF
 # --- 2. Script syntax, gen_ssmap cap test (T6-1), AndroidManifest template + rewrite check (T6-5) ---
 suite_scripts_and_metadata() {
     local sh
-    for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun; do
+    for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun \
+              packaging/appimage/albw-update.sh tools/tests/appimage_update_test.sh; do
         bash -n "$sh" || return 1
     done
+    # platform.c (and the files it #includes) builds without the renderer (native/assets/build.sh's viewer): every
+    # render/interp.c entry point it calls needs a weak default body there (AGENTS.md section 1), not a bare declaration
+    local fn missing=0
+    for fn in $(grep -ohE '\binterp_[a-z_]+\(' native/platform/platform.c native/platform/menu.c native/platform/qol_plat.c \
+                | sort -u | tr -d '('); do
+        grep -qE "^__attribute__\(\(weak\)\) [a-zA-Z_ ]+\*? ?${fn}\([^;]*\{" native/platform/platform.c \
+            || { echo "platform.c calls ${fn} without a weak default body" >&2; missing=1; }
+    done
+    [[ $missing == 0 ]] || return 1
+    # Executable bit: tools/release.sh runs some scripts directly (not through bash), so they must stay
+    # mode 100755 in git; an edit made from Windows can silently drop the bit. Reads the git index;
+    # skipped when there is none (an unpacked tarball).
+    if [ -n "$(git ls-files tools/release.sh 2>/dev/null)" ]; then
+        local x mode n=0
+        for x in tools/release.sh $(sed -nE 's#^[[:space:]]*(tools/[A-Za-z0-9_]+\.sh).*#\1#p' tools/release.sh | sort -u); do
+            mode=$(git ls-files -s -- "$x" | cut -d' ' -f1)
+            [ "$mode" = 100755 ] || { echo "exec bit: $x is mode ${mode:-untracked} in git but tools/release.sh runs it directly (git update-index --chmod=+x $x)" >&2; return 1; }
+            n=$((n + 1))
+        done
+        [ "$n" -ge 3 ] || { echo "exec bit: found only $n direct exec(s) in tools/release.sh (parse broke?)" >&2; return 1; }
+    fi
     # LF tripwire (F11): no tracked text file may contain a CR byte (.gitattributes: eol=lf). Reads the
     # git index; a tree git cannot read or lists nothing for (an unpacked tarball, a Windows-made
     # worktree opened from WSL) falls back to walking the tree on disk (root build/ gen/ screenshots/,
@@ -469,6 +507,9 @@ suite_render_standalone() {
         "$TMP/interp_test$m" || return 1
         interp_math_imports "$m" "${fpm[@]}" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/render/test/fraglight_lut_test.c -lm -o "$TMP/fraglight_lut_test$m" || return 1
+        "$TMP/fraglight_lut_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/texpack.c native/render/cityhash.c native/render/test/texpack_async_test.c \
             -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
         "$TMP/texpack_async_test$m" || return 1
@@ -496,11 +537,13 @@ suite_render_standalone() {
     done
 }
 
-# --- 4. Standalone platform tests (pacing, update_ui, update_install, qol, rumble, readback) ---
+# --- 4. Standalone platform tests (pacing, update_ui, update_flow, update_install, qol, rumble, readback) ---
 suite_platform_standalone() {
     local m
     local -a SDL_CFLAGS=()
     sed -n '/ALBW_RB_BLOCK_BEGIN/,/ALBW_RB_BLOCK_END/p' native/platform/platform.c > "$TMP/rb_block.inc" || return 1
+    # perf metrics: hook placement around the swap, the core and the event pump; smoke summary wait (SPEC 4.3)
+    python3 native/platform/test/perf_wiring_check.py || return 1
     for m in "${ARCHES[@]}"; do
         # render-then-present wrapper of 0032259C (sdk/render_early.c; SPEC-frame-interpolation section 4)
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
@@ -509,9 +552,16 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/test/pacing_test.c -o "$TMP/pacing_test$m" || return 1
         "$TMP/pacing_test$m" || return 1
+        # perf metrics: window statistics, attribution, state machine, output strings (SPEC-perf-metrics 6)
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/perfstats_test.c -lm -o "$TMP/perfstats_test$m" || return 1
+        "$TMP/perfstats_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
         "$TMP/update_ui_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/platform/test/update_flow_test.c -o "$TMP/update_flow_test$m" || return 1
+        "$TMP/update_flow_test$m" || return 1
         clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror \
             native/platform/test/update_install_test.c -lz -o "$TMP/update_install_test$m" || return 1
         "$TMP/update_install_test$m" || return 1
@@ -528,7 +578,7 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DRUMBLE_TEST_NO_GAME "${SDL_CFLAGS[@]}" \
             native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test_nogame$m" || return 1
         "$TMP/rumble_test_nogame$m" || return 1
-        if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+        if [[ "${SDL_CFLAGS[0]:-}" != -I"$TMP/sdl_stub" ]]; then
             clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
                 native/platform/qol.c native/platform/test/input_test.c -lm -lpthread -o "$TMP/input_test$m" || return 1
             "$TMP/input_test$m" || return 1
@@ -611,6 +661,8 @@ suite_linux_launch() {
     apprun_case "x11|overlay.so" SDL_VIDEO_DRIVER=x11 WAYLAND_DISPLAY=w DISPLAY=:0 LIBS32="$wl" || return 1  # user's
     apprun_case "unset|overlay.so" SDL_VIDEODRIVER=wayland WAYLAND_DISPLAY=w DISPLAY=:0 LIBS32="$wl" || return 1
     echo "  AppRun driver choice: 10 cases ok"
+    # AppImage update check and one-click update (SPEC-update-flow 5.4): stubbed requests, local "downloads"
+    bash tools/tests/appimage_update_test.sh || return 1
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fPIC -shared \
             native/platform/test/gl_interpose_probe.c -ldl -o "$TMP/gl_probe$m.so" || return 1
@@ -683,7 +735,7 @@ EOF
     clang -std=gnu11 -O2 -Wall -Wextra -Werror -Inative/platform "${SDL_CFLAGS[@]}" \
         "$TMP/rumble_weak_link.c" -o "$TMP/rumble_weak_link" || return 1
     "$TMP/rumble_weak_link" || return 1
-    if [[ "${SDL_CFLAGS[0]}" != -I"$TMP/sdl_stub" ]]; then
+    if [[ "${SDL_CFLAGS[0]:-}" != -I"$TMP/sdl_stub" ]]; then
         clang -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
             -c native/platform/input.c -o "$TMP/input_no_rumble.o" || return 1
         if nm -u "$TMP/input_no_rumble.o" | grep -E '^[[:space:]]*U[[:space:]]+rumble_' >/dev/null; then
@@ -729,6 +781,13 @@ suite_snapshot_hygiene() {
     [[ ${PIPESTATUS[0]} -eq 0 ]] || return 1
     python3 tools/tests/snapshot_hygiene.py || return 1
     python3 tools/tests/stack_arg_hazard.py || return 1
+    # save-stated sdk objects hold no cached environment switch (#126 review, finding 5)
+    local m
+    local -a SDL_CFLAGS=()
+    for m in "${ARCHES[@]}"; do
+        resolve_sdl_cflags "$m"
+        bash tools/tests/sdk_env_statics_test.sh -m"$m" "${SDL_CFLAGS[@]}" || return 1
+    done
 }
 
 # --- 5c. GitHub #64: export_snapshot --ghidra-alt, build_decomp --snapshot fallback selection ---
@@ -845,6 +904,9 @@ suite_gameplay() {
         SRC+=(-I"$(dirname "$f")" "$P/$(basename "$f")")
     done
     run_gp64 indirect_args -Idecomp/include -include native/include/gptr.h "$G/test/indirect_args_test.c" "${SRC[@]}" || return 1
+    python3 tools/ptr32.py --native native/game/func_002FF4C0.c "$P/func_002FF4C0.c" || return 1
+    run_gp64 rtclear -Idecomp/include -include native/include/gptr.h -Inative/game "$G/test/rtclear_test.c" \
+        "$P/func_002FF4C0.c" || return 1
 }
 
 # --- 9. native/hot tests ---
@@ -873,6 +935,17 @@ suite_hot() {
         "$H/func_002973C4.c" "$H/func_0048F288.c" || return 1
 }
 
+# --- native/audio: mixer guards (no SDL; mixer.c + fx.c) ---
+suite_audio() {
+    local A=native/audio arch
+    for arch in "${ARCHES[@]}"; do
+        clang -m"$arch" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -Werror \
+            "$A/test/mixer_nonfinite_test.c" "$A/mixer.c" "$A/fx.c" -lm -lpthread \
+            -o "$TMP/mixer_nonfinite$arch" || return 1
+        "$TMP/mixer_nonfinite$arch" || return 1
+    done
+}
+
 # --- 10. native/refs/lms tests ---
 suite_lms() {
     if [[ "$NO_32BIT" != 1 ]]; then
@@ -893,13 +966,13 @@ suite_lms() {
 
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
-run_suite "render_standalone (spec_key, prog_cache, fogcmd, interp, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
-run_suite "platform_standalone (render_early, pacing, update_ui, update_install, rumble, readback)" suite_platform_standalone
-run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81)" suite_linux_launch
+run_suite "render_standalone (spec_key, prog_cache, fogcmd, interp, fraglight_lut, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
+run_suite "platform_standalone (render_early, pacing, perfstats, update_ui, update_flow, update_install, rumble, readback)" suite_platform_standalone
+run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81, AppImage update)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
 run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79, Elf32_Sym cast check)" suite_runtime_ss_compile
-run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args)" suite_snapshot_hygiene
+run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args, sdk env statics)" suite_snapshot_hygiene
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
 run_suite "decomp_tools (operator new size, gen_data not-functions, matched_abi sret calls)" suite_decomp_tools
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
@@ -909,6 +982,7 @@ run_suite "native/framework" suite_framework
 run_suite "native/gameplay" suite_gameplay
 run_suite "native/hot" suite_hot
 run_suite "native/refs/lms" suite_lms
+run_suite "native/audio (mixer_nonfinite: NaN voice volume / gains, user crackle 2026-12-10)" suite_audio
 
 # Optional differential tests requiring build/decomp/shared/include and git history at fed0c5f3.
 if [[ "$NO_32BIT" != 1 && -d build/decomp/shared/include ]] && \

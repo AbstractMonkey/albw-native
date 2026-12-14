@@ -1,12 +1,14 @@
 # Where the port stands
 
-Last updated 2026-12-08 (release **v0.4.1**). Details of every fix:
+Last updated 2026-12-12 (release **v0.6.1**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Releases
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.6.1](https://github.com/spacestate1/albw-native/releases/tag/v0.6.1) | 2026-12-12 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | **Friendlier update flow**: a dismissible 12 s notice, Remind me later / Skip this version, a background check on every launch, and one-click updates on Windows and the Linux AppImage (PR #115); **Android speed-up**: busy scenes hold 59–60 fps on a Pixel 6 instead of 30–48 (persistent-mapped vertex streaming, late frames shown at once; PR #126, with its review fixes in PR #130); **Yuga Ganon visible as a wall painting** in the final battle (PR #116); **banding on rupees, weather vanes and water fixed** (fragment-lighting LUT sign, PR #112); single-screen controller: dungeon map floor arrows (issue #67), Hyrule/Lorule map switch (issue #72) and two-floor dungeon maps (issue #92) (PR #127); texture-pack start-up log (issue #121); `perf:` frame-time summary in albw.log (PR #114); pinned LLVM 23 and release tooling (PRs #109, #111, #128) (232) |
+| [v0.5.0](https://github.com/spacestate1/albw-native/releases/tag/v0.5.0) | 2026-12-11 | Linux AppImage, Windows zip (experimental) | **Breaks save-state compatibility with v0.4.x** (refreshed decomp snapshot & render-then-present; cross-build save states now best-effort, PR #96); **final post-boss cutscene crash fixed** (issue #69, PR #89); **room-transition crackle fixed** (NaN voice volume, PR #107); **Mother Maiamai stays visible during upgrades** & 51 NPC walk-enter handlers (PR #94); **cursor auto-hide on controller input** (issue #84) & **L3 opens/closes the pause menu** (PR #86); render-then-present at 60 Hz (`ALBW_RENDER_EARLY`, PR #96) and frame interpolation Phase 0 groundwork (PRs #95, #97); decomp refresh to albw-decomp-ai 10a229df with dungeon crash & Ice Hinox freeze fixes (PRs #90, #93, #105); save-state alias sizing (issue #79, PR #88) and `003AB344` fix (PR #87) (229) |
 | [v0.4.1](https://github.com/spacestate1/albw-native/releases/tag/v0.4.1) | 2026-12-08 | Linux AppImage, Windows zip (experimental) | Linux launch hotfix (PR #83): **Wayland desktops start again**, with the AppImage's SDL3 carrying its Wayland backend and an automatic fallback to X11 that works (issue #81); **Steam Deck / Steam Desktop Mode crash at start** (Steam overlay vs exported GL pointers, issue #82) (227) |
 | [v0.4.0](https://github.com/spacestate1/albw-native/releases/tag/v0.4.0) | 2026-12-08 | Linux AppImage, Windows zip (experimental) | **Rebuilt MTSDF pause workspace** (responsive desktop/handheld/compact layouts, live preview & zoom guide, Lorule-violet modified/reset indicators, crimson conflict highlights, OSD toasts, Show FPS pill, Startup Shader Prewarm card, floating two-tone ALBW title prompt; PR #71); **dual-screen save-state preview thumbnails** verified by payload fingerprint in Esc > File & search (PR #77); **10-feature QoL pack** (settings search, master volume & audio device switcher, background pause/mute/input, colour-vision filters, Left Shift walk & hold-to-toggle, RGB controller LED cues, input record/replay, redacted local bug-report bundles, durable atomic writes; PR #76); **Lorule Castle 5F** per-element PICA fog fix removing the flat-red abyss rectangle (PR #73, BOOT_LOG 225); **lifted boulder Maiamai** primary-symbol binding fix (`func_00513400`; PR #78); **cross-build save-state RomFS metadata protection & automatic repair** fixing area-transition crashes (PR #80); zero-binary-change readability pass 2 (PR #66) (BOOT_LOG 225–226) |
 | [v0.3.0](https://github.com/spacestate1/albw-native/releases/tag/v0.3.0) | 2026-12-06 | Linux AppImage, Windows zip (experimental) | **Dual-motor controller rumble** (20 cues, gameplay & SFX observers, Esc > Controls settings); single-clock 60 Hz frame pacing, high-refresh/VRR wake & adaptive late start; update notifications (Windows, AppImage) and opt-in Windows one-click updater with SHA-256 verification & rollback; async HD texture-pack loading, PBO readbacks & renderer optimizations; Windows 1 kHz profiler; Ice Rod lava platform collider fix & legacy state repair; opaque-model fade black-frame fix (PR 49, 224) |
@@ -57,9 +59,9 @@ differing functions and every address in `native/`).
   AppImage ships SDL3 with both Wayland and X11 backends, falls back automatically from Wayland to
   X11 (issue #81), and keeps GL function pointers hidden from `.dynsym` so Steam's overlay works in
   Steam Deck Game Mode and Desktop Mode (issue #82).
-- **Windows (`ALBW-windows-v<version>-experimental.zip`):** Essentially fully playable on Windows
-  10 / 11 hardware (NVIDIA and AMD GPUs verified), with one known crash issue remaining in the final
-  post-boss cutscenes (issue #69; the credits and post-credits scene still play). Still distributed
+- **Windows (`ALBW-windows-v<version>-experimental.zip`):** Fully playable on Windows
+  10 / 11 hardware (NVIDIA and AMD GPUs verified); the final post-boss cutscene crash (issue #69)
+  was fixed in v0.5.0. Still distributed
   under the `-experimental.zip` package name. Earlier Windows boot/thread/save-state/pread/memory-reservation
   issues are all resolved; includes opt-in one-click updates (`Esc > Support`), dual-motor rumble,
   HD texture packs, RecompLauncher support, and a Mesa software fallback for systems without OpenGL
@@ -67,16 +69,16 @@ differing functions and every address in `native/`).
 - **ARM Linux (32-bit `armhf`, AYN Thor):** Source build and bundle (`tools/make_armhf_bundle.sh`),
   including gamescope DRM-lease bottom-panel support on the Thor.
 - **Android (32-bit `armeabi-v7a`, experimental):** Source build (`packaging/android/build_apk.sh`);
-  no prebuilt APK was included in v0.3.0–v0.4.1 (last prebuilt APK: v0.2.32).
+  prebuilt APK again since v0.6.1 (none in v0.3.0–v0.5.0).
 
 ## What works
 
 - Boot, title (authentic two-tone floating ALBW prompt), file select (including Rename), in-game
-  saving and loading, atomic writes, and cross-build save states (`F6` / `F7`) with dual-screen
+  saving and loading, atomic writes, and save states (`F6` / `F7`; same-build guaranteed, cross-build best-effort since v0.5.0) with dual-screen
   preview thumbnails and automatic RomFS metadata repair on load.
 - Full story playthrough: Hyrule and Lorule overworlds, houses, items (all 12 Y/X items, rods,
   bottles, Pegasus Boots, bell, hint glasses), enemies, combat, wall merging ([native/PAINTING.md](native/PAINTING.md)),
-  and dungeons through the final boss (with the remaining post-boss cutscene crash tracked in #69).
+  dungeons, the final boss and the post-boss cutscenes (issue #69 fixed in v0.5.0).
 - **Rebuilt MTSDF pause menu (v0.4.0):** 6 sections (`File`, `Display`, `Screens`, `Controls`,
   `Support`, `Advanced`), responsive Desktop / Handheld / Compact layouts, live preview & zoom
   guide, settings search (`/` / `Ctrl+F`), modified/reset indicators, binding conflict highlights,
@@ -133,26 +135,22 @@ memory budget for the full 4K pack.
 
 ## Open issues
 
-See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active bugs as of v0.4.1:
+See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active bugs as of v0.6.1:
 
 | Ref | Issue | Notes |
 |---|---|---|
-| #69 | Crashes in the final post-boss cutscenes (two spots) | The credits and post-credits scene still play; known remaining endgame crash |
 | #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
-| #67 | Can't scroll dungeon map floors with controller | Highlight skips up/down scroll arrows beyond adjacent floors |
-| #72 | Unable to switch between Hyrule and Lorule maps with controller in single-screen mode | Toggle button not reachable by controller cursor |
 | #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
 | #63 | Water entry / exit splash sound effects cut off short | Audio / SFX |
 | #70 | Misc graphical bugs | Buzz Blobs visible underground before pop-out; cut signs/scarecrow vanish abruptly; intermittent Item/Gear button rupee-digit glitch; corner merge split; Lorule fissure invert effect; cracks not shown on the map |
 | #74 | PICA fog follow-ups from PR #73 | `003CBF44` init-time default `gr` block raw fog-off pair & multi-LUT save-state registry |
-| #79 | Unsized `--defsym` aliases from `native/names.txt` can block cross-build save-state loads | Padding shifts change alias size (`sead_Framework_Run` etc.) |
 | – | **Paused:** merged (painting) camera looks from behind on Tower of Hera floating block `+x` face (6F) | Camera yaw ~`0xC0000000` vs expected ~`0x40000000`; suspects `0034D780`, `0066FA50`, `0034F96C` |
 | – | Fire Rod ball still dark olive instead of orange (Tornado Rod fixed in v0.2.24, BOOT_LOG 202) | Needs a Fire Rod save state |
 | – | Misc older visual/scene items | Dust effect leaving Link's house, graveyard gravestone occlusion, rods on bushes, sage pink aura, slot 4 close-up, dream nebula / stripe PTCL programs (see [MISSING.md](MISSING.md)) |
 
 Open feature requests: stereoscopic 3D (#1), ARM64 Linux / iOS (#2, #64), 120+ FPS (#3), launcher
 window (#6), ultrawide 21:9 / 32:9 (#22), cheats (#28), compressed ROMs (#32), saturation slider
-(#40), hide HUD hearts/energy for OLED (#65), auto-hide mouse cursor on controller use (#84).
+(#40), hide HUD hearts/energy for OLED (#65).
 
 Not bugs, but old save states: states saved by much older builds can carry stale data; playing from
 an in-game save fixes it.
@@ -183,9 +181,8 @@ an in-game save fixes it.
   `ALBW_FCONV_INTERIM=0 ALBW_JOBS=2 tools/link.sh`.
 - **Experiments go to a separate binary:** `ALBW_LINK_OUT=build/albw-dbg tools/link.sh` so an active
   play session's `build/albw` is not overwritten mid-session.
-- **Save-state compatibility:** avoid changing functions that threads park in (thread start
-  `0067628C`, `sdk/h3d.c` `dec_finish` / `dec_write`, `sdk/gfx.c` `wait_vblank` / `present_maybe`,
-  `platform.c` `plat_end_frame`, `savestate.c` `albw_ss_frame_point` / `do_save`). See [AGENTS.md](AGENTS.md).
+- **Save-state compatibility:** same-build save / load is required; loading a state made by another
+  build is best-effort since v0.5.0 (PR #96). See [AGENTS.md](AGENTS.md) and [native/SAVESTATES.md](native/SAVESTATES.md).
 - **Test harness:** `ALBW_ROUTE="at 60;load N;..."` (`load` is 0-based: user slot N = `load N-1`),
   `SDL_VIDEO_DRIVER=offscreen`, `ALBW_SHOT=<frames>` + `ALBW_SHOT_DIR`, `ALBW_KEEP_AFTER_SCANOUT=1`,
   `ALBW_RECORD` / `ALBW_REPLAY`.
@@ -200,11 +197,9 @@ an in-game save fixes it.
 
 ## Next steps
 
-1. Fix the final post-boss cutscene crashes (issue #69).
-2. Fix open gameplay, controller-UI, audio, and render bugs (#75 blank floor labels, #67 / #72
-   controller dungeon/overworld map navigation, #68 fairy-revive blackout, #63 splash SFX, #70 misc
-   graphical bugs, #74 PICA fog follow-ups, #79 unsized `--defsym` save-state aliases).
+1. Fix open gameplay, controller-UI, audio, and render bugs (#75 blank floor labels, #68 fairy-revive blackout, #63 splash SFX, #70 misc
+   graphical bugs, #74 PICA fog follow-ups).
 3. Resume the paused Tower of Hera floating-block merge camera and remaining lost-stack-store /
    visual polish items.
-4. Evaluate top open feature requests (#84 auto-hide mouse cursor, #65 HUD hide, #40 saturation,
+4. Evaluate top open feature requests (#65 HUD hide, #40 saturation,
    #22 ultrawide, #3 120+ FPS, #2 / #64 ARM64).

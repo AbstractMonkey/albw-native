@@ -155,6 +155,16 @@ static inline uint64_t pace_soft_step(PaceClock *c, uint64_t *frame, uint64_t no
     return t;
 }
 
+/* ALBW_PACE_LATE_NOW (platform.c pace_soft; on by default on Android): a LATE frame is shown at once instead of
+ * waiting for the vblank after now - the vblank that just passed is this frame's. Applied to pace_soft_step's
+ * result: for a LATE event *frame becomes the vblank count at now and there is no sleep (0); every other event
+ * keeps its target, so frames that make the deadline stay on the grid and the grid keeps its phase. */
+static inline uint64_t pace_soft_late_now(const PaceClock *c, uint64_t *frame, uint64_t now, int ev, uint64_t target) {
+    if (ev != PACE_SOFT_LATE) return target;
+    *frame = pace_clock_count(c, now);
+    return 0;
+}
+
 /* two-stage wake: the coarse sleep that ends spin_ns before target (all of it with spin_ns 0) */
 static inline uint64_t pace_coarse_ns(uint64_t now, uint64_t target, uint64_t spin_ns) {
     if (target <= now) return 0;

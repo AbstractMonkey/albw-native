@@ -26,6 +26,10 @@ static const SelTarget SEL_MAP[] = {
     {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
     {22, 142, 36, 40, 0},                       /* pin counter */
     {288, 135, 46, 46, 0},                      /* Y item slot */
+    /* Hyrule / Lorule switch (GitHub #72; Gm_FieldMap L_MapSwitch_00). Offered before Lorule too (the game has an
+       "Invalid" look for it): the tap point is right of the map's own touch area (B_AreaMap_00, x 53..237), so a
+       tap there does nothing to the map */
+    {247, 178, 40, 40, 0},
     {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0}, /* Gear / Items tabs */
 };
 /* the map page once Link has the bell (Irene's weather-vane warp): a bell button bottom left, the
@@ -35,18 +39,50 @@ static const SelTarget SEL_MAP_BELL[] = {
     {22, 72, 40, 40, 0},                        /* Maiamai Map icon (once Link has the map; Mother Maiamai asks for a tap) */
     {22, 142, 36, 40, 0},                       /* pin counter */
     {288, 135, 46, 46, 0},                      /* Y item slot */
+    {247, 178, 40, 40, 0},                      /* Hyrule / Lorule switch (GitHub #72) */
     {28, 226, 52, 26, 0},                       /* bell */
     {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0}, /* Gear / Items tabs */
 };
-/* a dungeon's map: floor buttons on the left instead of the pins; wide Gear / Items tabs */
+/* a dungeon's map: floor buttons on the left instead of the pins, with the scroll arrows above and below
+   them (greyed, and a tap does nothing, when there are no more floors that way); wide Gear / Items tabs */
 static const SelTarget SEL_DUNGEON[] = {
+    {35, 20, 44, 26, 0},                                         /* floor scroll up (GitHub #67) */
     {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {35, 180, 44, 26, 0},                                        /* floor scroll down (GitHub #67) */
     {288, 138, 46, 46, 0},                                       /* Y item slot */
     {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0},                  /* Gear / Items tabs */
 };
 /* a dungeon's map once Link has the bell: the same bell button and narrower tabs as the world map (GitHub #43) */
 static const SelTarget SEL_DUNGEON_BELL[] = {
+    {35, 20, 44, 26, 0},                                         /* floor scroll up (GitHub #67) */
     {35, 54, 62, 34, 0}, {35, 97, 62, 34, 0}, {35, 139, 62, 34, 0},   /* floors */
+    {35, 180, 44, 26, 0},                                        /* floor scroll down (GitHub #67) */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {28, 226, 52, 26, 0},                                        /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0},                 /* Gear / Items tabs */
+};
+/* a dungeon with two floors (Swamp Palace...): two buttons, no scroll arrows. The game centres its floor buttons
+   (43 px apart) on the slide area at y 100 of Gm_MainSystemDungeonMapB, so two sit half a step either side of
+   the three-floor middle one (GitHub #92) */
+static const SelTarget SEL_DUNGEON2[] = {
+    {35, 76, 62, 34, 0}, {35, 118, 62, 34, 0},                    /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0},                  /* Gear / Items tabs */
+};
+static const SelTarget SEL_DUNGEON2_BELL[] = {
+    {35, 76, 62, 34, 0}, {35, 118, 62, 34, 0},                    /* floors */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {28, 226, 52, 26, 0},                                        /* bell */
+    {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0},                 /* Gear / Items tabs */
+};
+/* a dungeon map with a single floor button, centred on the slide area */
+static const SelTarget SEL_DUNGEON1[] = {
+    {35, 97, 62, 34, 0},                                         /* floor */
+    {288, 138, 46, 46, 0},                                       /* Y item slot */
+    {80, 226, 156, 26, 0}, {240, 226, 156, 26, 0},                  /* Gear / Items tabs */
+};
+static const SelTarget SEL_DUNGEON1_BELL[] = {
+    {35, 97, 62, 34, 0},                                         /* floor */
     {288, 138, 46, 46, 0},                                       /* Y item slot */
     {28, 226, 52, 26, 0},                                        /* bell */
     {124, 226, 124, 26, 0}, {255, 226, 128, 26, 0},                 /* Gear / Items tabs */
@@ -76,8 +112,9 @@ static const SelTarget SEL_MAIAMAI[] = {
     {22, 72, 40, 40, 0},
 };
 enum { SEL_PAGE_MAP, SEL_PAGE_ITEMS, SEL_PAGE_GEAR, SEL_PAGE_MAP_BELL, SEL_PAGE_DUNGEON, SEL_PAGE_MAIAMAI, SEL_PAGE_DUNGEON_BELL,
+       SEL_PAGE_DUNGEON2, SEL_PAGE_DUNGEON2_BELL, SEL_PAGE_DUNGEON1, SEL_PAGE_DUNGEON1_BELL,
        SEL_PAGE_OTHER /* a page with controls of its own (the bell's warp menu): input passes through */ };
-static const struct { const SelTarget *t; int n; } SEL_PAGES[7] = {
+static const struct { const SelTarget *t; int n; } SEL_PAGES[SEL_PAGE_OTHER] = {
     {SEL_MAP, (int)(sizeof SEL_MAP / sizeof *SEL_MAP)},
     {SEL_ITEMS, (int)(sizeof SEL_ITEMS / sizeof *SEL_ITEMS)},
     {SEL_GEAR, (int)(sizeof SEL_GEAR / sizeof *SEL_GEAR)},
@@ -85,7 +122,16 @@ static const struct { const SelTarget *t; int n; } SEL_PAGES[7] = {
     {SEL_DUNGEON, (int)(sizeof SEL_DUNGEON / sizeof *SEL_DUNGEON)},
     {SEL_MAIAMAI, (int)(sizeof SEL_MAIAMAI / sizeof *SEL_MAIAMAI)},
     {SEL_DUNGEON_BELL, (int)(sizeof SEL_DUNGEON_BELL / sizeof *SEL_DUNGEON_BELL)},
+    {SEL_DUNGEON2, (int)(sizeof SEL_DUNGEON2 / sizeof *SEL_DUNGEON2)},
+    {SEL_DUNGEON2_BELL, (int)(sizeof SEL_DUNGEON2_BELL / sizeof *SEL_DUNGEON2_BELL)},
+    {SEL_DUNGEON1, (int)(sizeof SEL_DUNGEON1 / sizeof *SEL_DUNGEON1)},
+    {SEL_DUNGEON1_BELL, (int)(sizeof SEL_DUNGEON1_BELL / sizeof *SEL_DUNGEON1_BELL)},
 };
+/* the dungeon map's floor layout (3 = three or more floors with scroll arrows, 2, 1): the reading that is used,
+   and a new one waiting to be seen on SEL_FLOORS_HOLD readings in a row before it replaces it (the page fading
+   in has little contrast anywhere, which reads as fewer floors for a frame or two) */
+#define SEL_FLOORS_HOLD 3
+static int g_sel_floors = 3, g_sel_floors_new, g_sel_floors_seen;
 
 static int g_sel_page, g_sel_idx, g_sel_on;
 static int g_sel_warp, g_sel_warp_ok;      /* the bell's warp map is up / its "A OK" button is offered */
@@ -112,6 +158,8 @@ static void sel_ss_loaded(void) {
     g_sel_cell_lit = 0;
     g_sel_bell = 0;
     g_sel_wood_frames = 0;
+    g_sel_floors = 3;
+    g_sel_floors_new = g_sel_floors_seen = 0;
 }
 
 static int sel_active(void) { return plat_single_screen_active() && g_layout_cfg.show_bottom && !g_ss_front; }
@@ -198,7 +246,7 @@ static void sel_input(PlatInput *pin) {
         static int lp = -1, li = -1, la;
         int tap = (held & KEY_A) != 0;
         if ((lp != g_sel_page || li != g_sel_idx || la != tap) && getenv("ALBW_SEL_TRACE"))
-            fprintf(stderr, "selector: page %s target %d at %d,%d%s\n", g_sel_page == SEL_PAGE_GEAR ? "gear" : g_sel_page == SEL_PAGE_ITEMS ? "items" : g_sel_page == SEL_PAGE_DUNGEON ? "dungeon" : g_sel_page == SEL_PAGE_DUNGEON_BELL ? "dungeon+bell" : g_sel_page == SEL_PAGE_MAP_BELL ? "map+bell" : g_sel_page == SEL_PAGE_MAIAMAI ? "maiamai" : "map",
+            fprintf(stderr, "selector: page %s target %d at %d,%d%s\n", g_sel_page == SEL_PAGE_GEAR ? "gear" : g_sel_page == SEL_PAGE_ITEMS ? "items" : g_sel_page == SEL_PAGE_DUNGEON ? "dungeon" : g_sel_page == SEL_PAGE_DUNGEON_BELL ? "dungeon+bell" : g_sel_page == SEL_PAGE_DUNGEON2 ? "dungeon2" : g_sel_page == SEL_PAGE_DUNGEON2_BELL ? "dungeon2+bell" : g_sel_page == SEL_PAGE_DUNGEON1 ? "dungeon1" : g_sel_page == SEL_PAGE_DUNGEON1_BELL ? "dungeon1+bell" : g_sel_page == SEL_PAGE_MAP_BELL ? "map+bell" : g_sel_page == SEL_PAGE_MAIAMAI ? "maiamai" : "map",
                     g_sel_idx, t->x, t->y, tap ? " TAP" : "");
         lp = g_sel_page; li = g_sel_idx; la = tap;
     }
@@ -232,7 +280,13 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
            screen). The pixels are read into a Readback (platform.c) and judged when they arrive, 1-3 frames
            later: [0] a, [4..12] b, [16] c, [20] d, [24] mi, [28] ws[0], [32] ws[1], [36] wood_ref,
            two bell-gap rows, the "A OK" block, then the selected Items cell's bracket corner (tagged with that cell) */
-        enum { SEL_P_A = 0, SEL_P_B = 1, SEL_P_C = 4, SEL_P_D = 5, SEL_P_MI = 6, SEL_P_WS = 7, SEL_P_WD = 9, SEL_P_N = 10 };
+        /* FL: a column of the dungeon map's floor strip above the first floor button (x 35, y 12..48 every 4): the
+           up arrow and a button frame (three or more floors), or plain panel (two floors). Contrast, not colour:
+           texture packs repaint both (the 4K pack's panel reads about 103..131 there, Tower of Hera's 74..206) */
+        /* FL2: the same column at y 56..72, where the two-floor layout's first button begins (its frame's dark top
+           edge at about y 62) and the one-floor layout has plain panel down to its button at y 80 */
+        enum { SEL_P_A = 0, SEL_P_B = 1, SEL_P_C = 4, SEL_P_D = 5, SEL_P_MI = 6, SEL_P_WS = 7, SEL_P_WD = 9, SEL_P_FL = 10,
+               SEL_P_FL_N = 10, SEL_P_FL2 = SEL_P_FL + SEL_P_FL_N, SEL_P_FL2_N = 5, SEL_P_N = SEL_P_FL2 + SEL_P_FL2_N };
         int gx0 = 57 * w / 320, gw = 61 * w / 320 - gx0;
         if (gw < 1) gw = 1;
         if (gw > 64) gw = 64;
@@ -260,6 +314,8 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
             rb_px(rb, SEL_P_WS * 4, 40 * w / 320, h - 1 - 120 * h / 240, 1, 1);
             rb_px(rb, (SEL_P_WS + 1) * 4, 25 * w / 320, h - 1 - 120 * h / 240, 1, 1);
             rb_px(rb, SEL_P_WD * 4, 75 * w / 320, h - 1 - 238 * h / 240, 1, 1);
+            for (int i = 0; i < SEL_P_FL_N; i++) rb_px(rb, (SEL_P_FL + i) * 4, 35 * w / 320, h - 1 - (12 + 4 * i) * h / 240, 1, 1);
+            for (int i = 0; i < SEL_P_FL2_N; i++) rb_px(rb, (SEL_P_FL2 + i) * 4, 35 * w / 320, h - 1 - (56 + 4 * i) * h / 240, 1, 1);
             rb_px(rb, gap0_off, gx0, h - 1 - 216 * h / 240, gw, 1);
             rb_px(rb, gap1_off, gx0, h - 1 - 238 * h / 240, gw, 1);
             rb_px(rb, blk_off, bx, by, bw, bh);
@@ -299,6 +355,27 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
                 for (int i = 0; i < bw * bh; i++) ok_dark += px[blk_off + (size_t)i * 4] < 120;
             int world_map = d[0] > 200 && d[1] > 140 && d[2] < 110;   /* the orange scroll top left */
             int dungeon = d[2] > 140 && d[2] > d[0] + 10;              /* the blue-grey dungeon frame */
+            int floors = g_sel_floors;
+            /* contrast in each column (plain panel = no arrow / button there), read only with the page at full
+               brightness (the Gear tab's wood, as for the bell below: about 170 lit, the 4K pack included) */
+            if (dungeon && wood_ref > 130) {
+                int r[2];
+                for (int c = 0; c < 2; c++) {
+                    int lo = 255 * 3, hi = 0, base = c ? SEL_P_FL2 : SEL_P_FL, nn = c ? SEL_P_FL2_N : SEL_P_FL_N;
+                    for (int i = 0; i < nn; i++) {
+                        const uint8_t *q = px + (base + i) * 4;
+                        int v = q[0] + q[1] + q[2];
+                        if (v < lo) lo = v;
+                        if (v > hi) hi = v;
+                    }
+                    r[c] = hi - lo;
+                }
+                int now = r[0] >= 3 * 45 ? 3 : r[1] >= 3 * 45 ? 2 : 1;
+                if (now == g_sel_floors) g_sel_floors_seen = 0;
+                else if (now != g_sel_floors_new) g_sel_floors_new = now, g_sel_floors_seen = 1;
+                else if (++g_sel_floors_seen >= SEL_FLOORS_HOLD) g_sel_floors = now, g_sel_floors_seen = 0;
+                floors = g_sel_floors;
+            }
             int map_page = world_map || dungeon;                       /* both have the bell button once Link has it */
             /* the map's bell button: its yellow icon (original textures) or the gap left of the Gear tab means it is there.
                It is taken to be gone only when the Gear tab's wood stays in its place for half a second; anything else
@@ -311,7 +388,9 @@ static __attribute__((noinline)) void sel_composite(const Layout *l, GLuint rest
             else if (++g_sel_wood_frames >= 30) g_sel_bell = 0;
             int page = (a[0] > 90 && a[1] < 45) ? SEL_PAGE_GEAR
                      : rim >= 2 ? SEL_PAGE_ITEMS
-                     : dungeon ? (g_sel_bell ? SEL_PAGE_DUNGEON_BELL : SEL_PAGE_DUNGEON)
+                     : dungeon ? (floors == 1 ? (g_sel_bell ? SEL_PAGE_DUNGEON1_BELL : SEL_PAGE_DUNGEON1)
+                                  : floors == 2 ? (g_sel_bell ? SEL_PAGE_DUNGEON2_BELL : SEL_PAGE_DUNGEON2)
+                                                : (g_sel_bell ? SEL_PAGE_DUNGEON_BELL : SEL_PAGE_DUNGEON))
                      : !world_map && d[0] > 70 && d[0] < 170 && d[1] > 45 && d[1] < 125 && d[2] < 60 &&
                        mi[0] > 190 && mi[1] > 100 && mi[1] < 185 && mi[2] < 50 ? SEL_PAGE_MAIAMAI   /* dimmed map scroll (about 108, 82, 29), icon lit */
                      : !world_map ? SEL_PAGE_OTHER                                    /* no orange map scroll: warp menu */

@@ -21,6 +21,13 @@ The game's log is albw.log, next to ALBW.exe - attach it when reporting a proble
 Controls: keyboard or any controller (Xbox, PlayStation, Switch Pro ...).
 Esc opens the menu (controls, screen layout, save states, reset).
 
+Updates: each start, ALBW.exe asks GitHub in the background whether a newer version is out. If so,
+the title screen says so for a few seconds; press Esc while it shows. Esc > Support then has
+"Update to vX now" (downloads, checks and installs it, keeps the old files in a backup-... folder,
+and goes back to them if the new version does not start), "Remind me later" and "Skip vX".
+To turn the check off: Esc > Support > Auto check for updates. It sends nothing about you; GitHub
+sees your IP address, as with any download.
+
 If the window stays black or the game says OpenGL is missing: your PC has no OpenGL 3.3
 driver (common in virtual machines or over Remote Desktop). Install your graphics driver,
 or start ALBW.exe with the environment variable ALBW_SOFTWARE_GL=1 to use the bundled
@@ -42,7 +49,7 @@ Trouble starting?
     --system-gl (graphics driver) or --console (show the log in a window) after its path.
   - If antivirus software complains that ALBW.exe starts a copy of itself: that is how the game
     reserves its memory reliably. Set the environment variable ALBW_NO_LAUNCHER=1 to skip it.
-  - When something goes wrong: press Esc in the game > Help > "Copy log to clipboard", then paste
+  - When something goes wrong: press Esc in the game > Support > "Copy diagnostic log", then paste
     it (Ctrl+V) into a new issue at github.com/spacestate1/albw-native/issues. If the game stops with
     an error, the log is already on the clipboard. The file is albw.log (see above).
   - If the window shows "Not Responding" and stays black: wait 2 minutes, then send albw.log. It lists

@@ -70,8 +70,8 @@ with `./build.sh`.
 The Windows build is essentially fully playable on Windows 10 / 11 hardware, with one known crash
 issue remaining in the final post-boss cutscenes (issue #69; the credits and post-credits scene
 still play; it still ships under the `-experimental.zip` package name). It includes dual-motor
-controller rumble, HD texture-pack support, RecompLauncher metadata (`recomplauncher.json`), an
-opt-in one-click updater in `Esc > Support`, and a bundled Mesa software OpenGL fallback for systems
+controller rumble, HD texture-pack support, RecompLauncher metadata (`recomplauncher.json`), a
+one-click updater in `Esc > Support` ([Updates](#updates)), and a bundled Mesa software OpenGL fallback for systems
 without an OpenGL 3.3 driver.
 
 To cross-build it from Linux after `./build.sh`: `bash windows/build_windows.sh` produces
@@ -142,7 +142,7 @@ are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-H
 | F9 | single-screen mode on / off |
 | F10 | widescreen top screen (16:9 wider view, not stretched) |
 | F11 / Alt+Enter | toggle fullscreen |
-| PageDown / PageUp | zoom out / back in (100–200 %): the top screen shows more of the world (also `Ctrl` + mouse wheel, and `Esc > Display > Zoom` with live preview via `P`); on the overworld the neighbouring areas' landscape is drawn past the area's edge ([how](native/NEIGHBOUR_TERRAIN.md)) |
+| PageDown / PageUp | zoom out / back in (100–200 %): the top screen shows more of the world (also `Ctrl` + mouse wheel, and `Esc > Display > Camera zoom out` with live preview via `P`); on the overworld the neighbouring areas' landscape is drawn past the area's edge ([how](native/NEIGHBOUR_TERRAIN.md)) |
 | F12 | screenshot |
 
 ### Pause menu sections
@@ -162,7 +162,8 @@ Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six s
   Controller), Reload `input.cfg`, Rumble strength / sustain / low-HP heartbeat, Controller light,
   Walk speed, Reset bindings, and per-action rebinding with crimson conflict highlights and
   hold-to-toggle.
-- **Support**: Update status / check (and opt-in one-click install on Windows), Copy diagnostic log,
+- **Support**: Update now / Get from GitHub, Remind me later, Skip (while an update is out), Update
+  status, Auto check for updates ([Updates](#updates)), Copy diagnostic log,
   Open log folder, Create bug report (local redacted bundle), Version / build info.
 - **Advanced**: Background pause / mute / controller input, Prewarm shaders (`At startup | In game`),
   Show FPS (`Off | Overlay | Title`), Emulation speed, Logging, Particles, Fog, and Warp / Spawn
@@ -201,6 +202,15 @@ everything – saves, save states, settings, screenshots, logs – is kept in it
 
 **Input recording and replay:** `ALBW_RECORD=<file>` records frame-by-frame input (with periodic
 position checkpoints); `ALBW_REPLAY=<file>` plays it back to reproduce runs or bugs.
+
+**Performance numbers in the log:** `albw.log` gets a `perf:` line with frame-time statistics from 10 s
+windows (fps, p50 / p95 / p99 frame time, 1% low, the worst frame and its cause, slow and late frames). It
+is printed for the first window, after a pause, when frames ran late or the fps changed, and at least once a
+minute; on exit a `perf: total` line covers the whole session. `ALBW_PERF=2` prints every window,
+`ALBW_PERF=0` none; `ALBW_PERF_INTERVAL=<seconds>` changes the window. `ALBW_FRAME_MS=<ms>` prints a
+`frame-ms:` breakdown of every frame longer than that (shader builds, texture uploads, texture-pack loads,
+waits, swap, pacing). While either is on, each area change prints a
+`perf: area <course:scene>-><course:scene> f=<frame>` marker. Details: [docs/specs/SPEC-perf-metrics.md](docs/specs/SPEC-perf-metrics.md).
 
 **Laptops with NVIDIA + Intel / AMD graphics:** the game picks the NVIDIA GPU by itself (it needs the
 32-bit NVIDIA OpenGL library: Arch `lib32-nvidia-utils`, Ubuntu / Debian `libnvidia-gl-<version>:i386`).
@@ -248,6 +258,31 @@ the same files.
 
 Warping and spawning can leave the story in an odd state: make a save state (F6) first, and do not
 save the game afterwards on a file you care about.
+
+## Updates
+
+The AppImage and `ALBW.exe` ask GitHub for the latest release each time the game starts, in the
+background: it never delays the start, and offline nothing happens. When a newer version is out, a
+notice shows at the title screen for 12 seconds; open the menu while it shows (`Esc`, or L3 / Guide
+on a controller) and you land on `Support`, which has:
+
+- **Update to vX now** (asks once more before it quits the game): downloads the release, checks its
+  SHA-256 against the one GitHub publishes for it, replaces the game (the old version is kept as
+  `<AppImage name>.backup`, or `backup-<version>\` next to `ALBW.exe`) and starts the new version. If
+  that does not start, the old one is put back and started. Offered when the game's folder is
+  writable (not `Program Files`) and, on Linux, when the game runs from the AppImage file itself.
+  In Steam Game Mode there is no progress window while it downloads (about 17 MB).
+- **Get vX from GitHub** otherwise: opens the release page.
+- **Remind me later** (the notice comes back after 24 hours) and **Skip vX** (no notice until a newer
+  version is out; select it again to undo).
+
+To turn the check off: `Esc > Support > Auto check for updates`, or the environment variable
+`ALBW_NO_UPDATE_CHECK=1`. The request goes to `api.github.com` with the user agent
+`albw-native/<version>` and, when the launcher can reuse GitHub's last answer (same game version; on
+Linux also its saved release list), that answer's `ETag`, so an unchanged answer is not sent again;
+nothing else from your computer. GitHub sees your IP
+address, as with any download. The answer is kept in `update.cache` in the config folder, and on
+Linux also in `update.release.json` (the release's download list, used to install it).
 
 ## Reporting a problem
 

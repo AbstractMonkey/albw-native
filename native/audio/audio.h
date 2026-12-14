@@ -119,6 +119,8 @@ void aud_out_close(void);
 /* blocks until the host needs another sound frame (keeps ~latency queued) */
 void aud_out_wait(void);
 void aud_out_push(const float *frame, int samples);
+/* env ALBW_AUDIO_STATS=1: the sound thread's per-frame timing (ns); prints a line a second */
+void aud_out_stats_frame(uint64_t enter_ns, uint64_t frame_ns);
 /* env ALBW_AUDIO_WAV=path: every pushed frame is also written to that WAV (32728 Hz) */
 /* master volume (amplitude 0..1) and mute, applied to what the device plays (any thread) */
 void aud_out_set_volume(float gain);

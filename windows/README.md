@@ -98,9 +98,13 @@ Command-line flags handled by `ALBW.exe` (and matching environment variables):
 - **Texture packs:** place a Citra/Azahar new-hash pack in `texture-pack\` next to `ALBW.exe` (or
   set `ALBW_TEXTURE_PACK`).
 - **RecompLauncher:** `recomplauncher.json` is shipped at the root of the zip.
-- **Updates:** `ALBW.exe` checks for new releases (opt-out in `Esc > Support`) and supports opt-in
-  one-click download and installation with SHA-256 verification and automatic rollback (`VERSION`
-  next to `ALBW.exe`).
+- **Updates:** `ALBW.exe` checks for a new release on every start, in the background (off:
+  `Esc > Support > Auto check for updates`, or `ALBW_NO_UPDATE_CHECK=1`). When one is out, the title
+  screen says so for 12 seconds and `Esc > Support` offers `Update to vX now` (download, SHA-256
+  check against GitHub's digest, swap with the old files kept in `backup-<version>\`, automatic
+  rollback if the new version does not start; `VERSION` next to `ALBW.exe`), `Remind me later`
+  and `Skip vX`. In a folder the game cannot write (`Program Files`) it offers `Get vX from
+  GitHub` instead. More: [README Updates](../README.md#updates).
 - **Log & crashes:** `albw.log` next to `ALBW.exe` (or `%USERPROFILE%\.local\share\albw-port\albw.log`
   if that folder is not writable), not written when started from a console (`--console`). On a crash
   or fatal error, the loader logs the faulting address and game stack frames and copies the log to

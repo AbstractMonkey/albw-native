@@ -10,7 +10,8 @@
  *
  * env: ALBW_AUDIO=0            no device
  *      ALBW_AUDIO_LATENCY_MS   ring target (default 40 ms)
- *      ALBW_AUDIO_WAV=path      also write everything pushed to a 32728 Hz WAV (debugging) */
+ *      ALBW_AUDIO_WAV=path      also write everything pushed to a 32728 Hz WAV (debugging)
+ *      ALBW_AUDIO_STATS=1       once a second: device underruns, lowest ring level, sound-thread timing */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <math.h>
@@ -39,6 +40,12 @@ static uint64_t g_underruns;
 static struct timespec g_next;    /* wall-clock pacing */
 static FILE *g_wav;
 static uint32_t g_wav_frames;
+/* ALBW_AUDIO_STATS (under g_mu): per-period counters, printed and reset by aud_out_stats_tick */
+static int g_stats = -1;
+static uint64_t g_st_underrun_ev, g_st_silent, g_st_cb;
+static size_t g_st_min_level = (size_t)-1;
+static uint64_t g_st_last_push_ns, g_st_max_gap_ns, g_st_max_enter_ns, g_st_max_frame_ns, g_st_frames;
+static uint64_t g_st_t0_ns;
 /* Master volume and background mute (layout.cfg volume / background_mute, set by the platform's
  * Esc menu): applied in the stream callback to every sample the device pulls. Plain atomics: the
  * callback never takes a game lock or waits for the sound thread, so neither can deadlock against
@@ -77,6 +84,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
     int gm = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_gain_milli, __ATOMIC_RELAXED);
     float gain = (float)gm / 1000.0f;
     pthread_mutex_lock(&g_mu);
+    g_st_cb++;
+    if (g_count < g_st_min_level) g_st_min_level = g_count;
     while (need > 0) {
         int n = need > 512 ? 512 : need;
         int have = (int)(g_count < (size_t)n ? g_count : (size_t)n);
@@ -89,6 +98,8 @@ static void SDLCALL stream_cb(void *user, SDL_AudioStream *s, int additional, in
         if (have < n) {
             memset(tmp + 2 * have, 0, (size_t)(n - have) * 2 * sizeof(float));
             g_underruns++;
+            g_st_underrun_ev++;
+            g_st_silent += (uint64_t)(n - have);
         }
         if (gm != 1000)
             for (int i = 0; i < 2 * n; i++) tmp[i] *= gain;
@@ -384,6 +395,47 @@ void aud_out_wait(void) {
     if (now.tv_sec - g_next.tv_sec > 1) g_next = now;   /* stalled: do not catch up */
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &g_next, NULL) == EINTR) {
     }
+}
+
+static uint64_t mono_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+/* ALBW_AUDIO_STATS: the sound thread reports how long it waited to enter game code (save-state
+ * hold) and how long the game's sound frame took; every ~1 s one line goes to stderr. */
+void aud_out_stats_frame(uint64_t enter_ns, uint64_t frame_ns) {
+    if (g_stats < 0) {
+        const char *e = getenv("ALBW_AUDIO_STATS");
+        g_stats = e && *e && strcmp(e, "0") != 0;
+    }
+    if (!g_stats) return;
+    uint64_t now = mono_ns();
+    char line[320];
+    line[0] = 0;
+    pthread_mutex_lock(&g_mu);   /* the device callback takes g_mu: format here, print after unlock */
+    if (!g_st_t0_ns) g_st_t0_ns = now;
+    if (g_st_last_push_ns && now - g_st_last_push_ns > g_st_max_gap_ns) g_st_max_gap_ns = now - g_st_last_push_ns;
+    g_st_last_push_ns = now;
+    if (enter_ns > g_st_max_enter_ns) g_st_max_enter_ns = enter_ns;
+    if (frame_ns > g_st_max_frame_ns) g_st_max_frame_ns = frame_ns;
+    g_st_frames++;
+    if (now - g_st_t0_ns >= 1000000000ull) {
+        snprintf(line, sizeof line,
+                 "audio-stats: %.2f s %llu frames, %llu callbacks, %llu underruns (%llu silent samples), "
+                 "min level %lld, level %zu, max push gap %.1f ms, max enter %.1f ms, max frame %.1f ms\n",
+                 (double)(now - g_st_t0_ns) / 1e9, (unsigned long long)g_st_frames, (unsigned long long)g_st_cb,
+                 (unsigned long long)g_st_underrun_ev, (unsigned long long)g_st_silent,
+                 g_st_min_level == (size_t)-1 ? -1LL : (long long)g_st_min_level, g_count,
+                 (double)g_st_max_gap_ns / 1e6, (double)g_st_max_enter_ns / 1e6, (double)g_st_max_frame_ns / 1e6);
+        g_st_t0_ns = now;
+        g_st_frames = g_st_cb = g_st_underrun_ev = g_st_silent = 0;
+        g_st_min_level = (size_t)-1;
+        g_st_max_gap_ns = g_st_max_enter_ns = g_st_max_frame_ns = 0;
+    }
+    pthread_mutex_unlock(&g_mu);
+    if (line[0]) fwrite(line, 1, strlen(line), stderr);   /* not fputs (clang turns fprintf "%s" into it): the Windows loader lacks it */
 }
 
 void aud_out_push(const float *frame, int samples) {
