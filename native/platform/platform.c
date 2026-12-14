@@ -9,11 +9,12 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 /* the same for the renderer (native/render/render.c: internal resolution) and the profiler
  * (native/runtime/prof.c), which builds without them (asset viewer, render tests) lack */
 #include "../render/render.h"
-#include "../render/interp.h"   /* render_cfg_gen bumps (interp_note_cfg_event): resize, zoom, pause, display */
+#include "../render/interp.h"   /* render_cfg_gen bumps (interp_note_cfg_event): resize, zoom, pause, display; debug present */
 #include "../render/prog_cache.h"
 /* render/interp.c's render_cfg_gen bumps: no-ops in builds without the renderer (asset viewer) */
 __attribute__((weak)) void interp_note_cfg_event(InterpCfgEvent ev) { (void)ev; }
 __attribute__((weak)) int interp_note_present_geom(const int *sig, int n) { (void)sig; (void)n; return 0; }
+__attribute__((weak)) unsigned interp_present_take(void) { return 0; }   /* no renderer: the canonical top target */
 __attribute__((weak)) int render_ready(void) { return 0; }
 __attribute__((weak)) int render_get_scale(void) { return 1; }
 __attribute__((weak)) void render_set_scale(int scale) { (void)scale; }
@@ -483,6 +484,11 @@ static int g_title_dirty;   /* " - 59.9 fps" while Debug > Show FPS is on, + a s
  * composite calls glTexParameteri only when the Filter setting changes (target_filter) */
 typedef struct { GLuint fbo, color, depth; int w, h; GLint filt; } Target;
 static Target screens[2];
+/* frame interpolation's debug present (ALBW_INTERP_ALPHA, render/interp.h): the texture plat_end_frame's composites show
+   in place of the top screen target this present, 0 for the canonical target. Taken once per plat_end_frame, cleared
+   after its composites (the Esc menu's composites inside plat_end_frame show the canonical targets). screens[] are never
+   written by it: ALBW_SHOT and save thumbnails read the canonical targets */
+static GLuint g_present_top;
 static GLuint blit_prog, blit_vao;
 static GLint blit_rect_loc = -1, blit_pic_loc = -1;   /* looked up once, at plat_init */
 static const char *BLIT_VS =
@@ -3032,8 +3038,14 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         float rect[4];
         layout_rect_ndc(l, i, rect);
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, screens[i].color);
-        target_filter(&screens[i], filter);   /* a GL call only when the Filter setting changed */
+        if (i == SCREEN_TOP && g_present_top) {   /* debug present: the replay's scan-out, same size and rotation */
+            glBindTexture(GL_TEXTURE_2D, g_present_top);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, screens[i].color);
+            target_filter(&screens[i], filter);   /* a GL call only when the Filter setting changed */
+        }
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
@@ -3437,6 +3449,7 @@ void plat_end_frame(void) {
     s2_apply();   /* a second display's Surface came or went */
 #endif
     plat_interp_geom();   /* after s2_apply: the second display's surface as this frame presents it */
+    g_present_top = interp_present_take();   /* 0 unless ALBW_INTERP_ALPHA's replay succeeded this present */
     if (!g_separate) {
         plat_layout_update();
 #ifdef ALBW_DRM_LEASE
@@ -3476,6 +3489,7 @@ void plat_end_frame(void) {
             } else last = plat_window_of(s);
         }
     }
+    g_present_top = 0;   /* this present's composites are done: never shown again (stale) */
     /* swap + pacing block the calling thread; when that is a game thread (os.c app-core
      * scheduling) the other game threads run meanwhile, as during a 3DS vblank wait */
     if (last) perf_present_snap();   /* perf metrics: counters and area while the core is still held */

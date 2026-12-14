@@ -368,7 +368,7 @@ static void pump(bool force) {
 /* GL thread, lock NOT held (plat_end_frame sleeps for the 60 Hz pacing) */
 static void present_now(float shown[2][4], const void *const shown_mem[2]) {
     /* frame interpolation debug probes (render/interp.h): a sealed producer frame waits for this present. 0 unless
-       ALBW_INTERP_VERIFY / _PERF / _HASH; VERIFY / HASH then read the screen targets back as the scan-out left them
+       ALBW_INTERP_VERIFY / _PERF / _HASH / _ALPHA; VERIFY / HASH then read the screen targets back as the scan-out left them
        (inside the scan-out perf scope: the target is still bound), and the probes (a forced replay) run after that
        scope, before plat_end_frame: this frame's untimed work, never the next frame's (perf_wiring_check M104) */
     int probe = interp_producer_probe_due();

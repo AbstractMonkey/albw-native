@@ -87,6 +87,8 @@
  *      a paired alpha 0.5 B is identical to C without B (fork, with test 3).
  *  28. retirement stamps: a frame keeps its stamp through the rotation to previous; a paired replay stamps the previous
  *      frame with its own fence, a snapped one does not.
+ *  29. ALBW_INTERP_ALPHA's debug present (interp_present_take): handed to the composite once per present, 0 after a failed
+ *      replay or another top buffer; screens[0..1] and canonical textures untouched; VERIFY compares first.
  */
 #define _GNU_SOURCE
 #include "../render.h"
@@ -4148,6 +4150,8 @@ static void test_perf(void) {
 static GLuint g_scr_fbo[2], g_scr_tex[2];
 static int g_scr_perturb = -1;   /* debug: this screen target changes after its scan-out (a scan-out-stage difference) */
 static int g_scr_unbound = -1;   /* debug: this screen is scanned out with no screen target bound (framebuffer 0) */
+static void (*g_prod_pre_probe)(void);   /* debug: runs after the scan-out / readback, before interp_producer_present */
+static void *g_prod_shown_top;           /* debug: the top buffer present_now reports shown (NULL: g_disp_top) */
 static void prod_corrupt_replay_screen(void) {   /* a wrong B in the presented replay target only */
     GLuint t = render_replay_screen_tex(0);
     if (t && t < MAXN) g_tex[t].sym ^= 0xBADull;
@@ -4178,8 +4182,9 @@ static void prod_present(void) {   /* sdk/gfx.c present_now: scan-out, the scree
         }
         if (g_scr_unbound != s) CHECK(render_scanout(s, s ? (void *)g_disp_bot : (void *)g_disp_top) == 1);
         if (g_scr_perturb == s) g_tex[g_scr_tex[s]].sym ^= 0x5CA7ull;
-        if (probe) interp_producer_screen(s, s ? (void *)g_disp_bot : (void *)g_disp_top);
+        if (probe) interp_producer_screen(s, s ? (void *)g_disp_bot : g_prod_shown_top ? g_prod_shown_top : (void *)g_disp_top);
     }
+    if (g_prod_pre_probe) g_prod_pre_probe();
     if (probe) interp_producer_present();
     mk_glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
@@ -4696,6 +4701,128 @@ static void run_child(void (*fn)(void)) {
     waitpid(pid, &st, 0);
     CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }
+/* 29. ALBW_INTERP_ALPHA, the debug present: after an eligible seal the present replays the frame at that alpha and hands
+   replay_screen[0] to plat_end_frame's composite (interp_present_take) - consumed once, cleared at the frame's end, 0
+   after a failed replay or a present of another top buffer (the canonical target is composited). The canonical screen
+   targets and every canonical texture are exactly as the canonical scan-out left them. With VERIFY too: the alpha 1
+   compare first, the present after it. */
+static uint64_t g_pp_scr[2], g_pp_canon;
+static void pp_snapshot(void) {
+    for (int s = 0; s < 2; s++) g_pp_scr[s] = tex_content(g_scr_tex[s]);
+    g_pp_canon = canonical_textures_hash();
+}
+static void pp_bump_inval(void) { bump_from_thread(0); }
+static void present_alpha_child(void) {
+    InterpProducerStats s0, s1;
+    InterpPerf q0, q1;
+    float a = 0.0f;
+    /* ALBW_INTERP_ALPHA's parser */
+    CHECK(interp_parse_alpha("0.5", &a) && a == 0.5f);
+    CHECK(interp_parse_alpha("1", &a) && a == 1.0f);
+    CHECK(interp_parse_alpha("1e-3", &a) && a > 0.0f && a < 0.01f);
+    static const char *const bad[] = {"0", "-0", "-0.5", "1.5", "1.0001", "nan", "NaN", "inf", "-inf", "", "abc", "0.5x",
+                                      "0.5 ", "1e-60"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        a = 0.25f;
+        CHECK(!interp_parse_alpha(bad[i], &a) && a == 0.25f);
+    }
+    CHECK(!interp_parse_alpha(NULL, &a));
+
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(0, 0, "");
+    interp_debug_set_present_alpha(0.5f);
+    CHECK(interp_producer_wanted());
+    (void)interp_present_take();
+    /* the first frame (an id gap from the suite's frames: snapped) is presented */
+    interp_producer_stats(&s0);
+    uint32_t id1 = prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays + 1 && s1.presented == s0.presented + 1);
+    unsigned t1 = interp_present_take();
+    CHECK(t1 != 0 && t1 < MAXN && t1 == interp_replay_output_tex() && g_tex[t1].replay);
+    CHECK(t1 && t1 < MAXN && tex_content(t1) == tex_content(g_scr_tex[0]));   /* B's scan-out == the canonical target */
+    CHECK(interp_present_take() == 0);   /* consumed */
+    render_frame_end();
+    /* the next one is paired; the canonical screen targets and textures stay as the canonical scan-out left them */
+    g_prod_pre_probe = pp_snapshot;
+    uint32_t id2 = prod_frame(0, 1);
+    g_prod_pre_probe = NULL;
+    CHECK(id2 == id1 + 1 && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(tex_content(g_scr_tex[0]) == g_pp_scr[0] && tex_content(g_scr_tex[1]) == g_pp_scr[1]);
+    CHECK(canonical_textures_hash() == g_pp_canon);
+    unsigned t2 = interp_present_take();
+    CHECK(t2 != 0 && t2 < MAXN && tex_content(t2) == tex_content(g_scr_tex[0]));
+    interp_producer_stats(&s1);
+    CHECK(s1.present_admit[INTERP_ADMIT_PAIRED] >= 1);
+    render_frame_end();
+    /* not taken by a composite: gone at the frame's end, never shown by a later present */
+    prod_frame(0, 1);
+    render_frame_end();
+    CHECK(interp_present_take() == 0);
+    /* a failed replay (invalidated between the seal and the present): output 0, the canonical target is composited */
+    interp_producer_stats(&s0);
+    g_prod_pre_probe = pp_bump_inval;
+    prod_frame(0, 1);
+    g_prod_pre_probe = NULL;
+    interp_producer_stats(&s1);
+    CHECK(interp_replay_output_tex() == 0);
+    CHECK(interp_present_take() == 0);
+    CHECK(s1.present_replays == s0.present_replays + 1 && s1.presented == s0.presented);
+    CHECK(s1.present_fallbacks == s0.present_fallbacks + 1);
+    CHECK(s1.fallback[INTERP_FB_INVAL_GEN] == s0.fallback[INTERP_FB_INVAL_GEN] + 1);
+    render_frame_end();
+    /* the next frame: the previous one fails its generation check - snapped, still presented */
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(interp_last_admit() == INTERP_ADMIT_SNAP_PREV_GENS);
+    CHECK(s1.present_admit[INTERP_ADMIT_SNAP_PREV_GENS] == s0.present_admit[INTERP_ADMIT_SNAP_PREV_GENS] + 1);
+    CHECK(interp_present_take() != 0);
+    render_frame_end();
+    /* this present shows another top buffer than the sealed frame's: the canonical target */
+    interp_producer_stats(&s0);
+    g_prod_shown_top = g_disp_bot;
+    prod_frame(0, 1);
+    g_prod_shown_top = NULL;
+    interp_producer_stats(&s1);
+    CHECK(interp_present_take() == 0);
+    CHECK(s1.present_other_top == s0.present_other_top + 1 && s1.presented == s0.presented);
+    render_frame_end();
+    /* VERIFY and the debug present: the alpha 1 compare first, then the present */
+    interp_debug_set_producer_modes(1, 0, NULL);
+    prod_frame(0, 1);   /* a frame for the next one to pair with */
+    render_frame_end();
+    (void)interp_present_take();
+    interp_producer_stats(&s0);
+    interp_perf_get(&q0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    interp_perf_get(&q1);
+    CHECK(s1.identical == s0.identical + 1 && s1.mismatched == s0.mismatched);
+    CHECK(q1.admit[INTERP_ADMIT_IDENTITY] == q0.admit[INTERP_ADMIT_IDENTITY] + 1);
+    CHECK(q1.admit[INTERP_ADMIT_PAIRED] == q0.admit[INTERP_ADMIT_PAIRED] + 1);
+    CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED);   /* the present ran after the compare */
+    CHECK(interp_present_take() != 0);
+    CHECK(report_has("debug present: replays"));
+    render_frame_end();
+    /* off: nothing presented */
+    interp_debug_set_producer_modes(0, 0, NULL);
+    interp_debug_set_present_alpha(0.0f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
+    render_frame_end();
+    /* ALBW_INTERP off: the alpha alone brackets nothing */
+    interp_set_enabled(0);
+    interp_debug_set_present_alpha(0.5f);
+    CHECK(!interp_producer_wanted());
+    CHECK(interp_producer_begin((uintptr_t)g_disp_top) == 0 && interp_present_take() == 0);
+    interp_debug_set_present_alpha(-1.0f);
+    interp_set_enabled(1);
+}
+static void test_present_alpha(void) { run_child(present_alpha_child); }
+
 static void test_final_canon_read_fallback(void) { run_child(final_canon_read_child); }
 static void test_final_pending_unpresented(void) { run_child(final_pending_child); }
 static void test_final_abandon_hash_line(void) { run_child(final_abandon_child); }
@@ -4822,6 +4949,7 @@ static int run_suite(void) {
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
     test_producer_wiring();
+    test_present_alpha();
     test_final_canon_read_fallback();
     test_final_pending_unpresented();
     test_final_abandon_hash_line();

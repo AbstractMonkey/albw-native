@@ -259,7 +259,16 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  *                         writes stop the file; each is an "interp-hash-fail:" line, and the "hash-summary" line says
  *                         status=INCOMPLETE. B at frame N can only reach the canonical output of frame N + 1 onward,
  *                         which the next lines hash: two runs with the same ALBW_REPLAY input, ALBW_INTERP=0 and
- *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical, complete files (C unaffected). */
+ *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical, complete files (C unaffected).
+ *   ALBW_INTERP_ALPHA=<a> the debug present (needs ALBW_INTERP=1; a number in (0, 1]; off on Android, where the second
+ *                         display's size can change under a present - PR #104 F3). After each eligible seal the frame
+ *                         is replayed at alpha a (admitted or snapped, InterpAdmit) into replay_screen[0], and
+ *                         plat_end_frame's composite shows that texture in place of the top screen target
+ *                         (interp_present_take: the top screen only - with two windows, the top window). Canonical
+ *                         screens[0..1] are never written, so ALBW_SHOT, save thumbnails and ALBW_INTERP_HASH stay
+ *                         canonical by construction. A failed replay, a present of another top buffer or a frame
+ *                         without an eligible seal shows the canonical target (counted, "interp-present:" lines).
+ *                         With ALBW_INTERP_VERIFY=1 too, the alpha 1 compare runs first and the present after it. */
 
 typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
 /* pure policy: what to do with a bracketed kick. `id` 0: nothing was opened. `top_fresh`: the kick wrote the top
@@ -283,8 +292,16 @@ int interp_producer_probe_due(void);
 /* present_now, right after screen `screen`'s scan-out (or clear) with its target still bound: read it back when a
    probe of the waiting frame uses its pixels (HASH: both screens; VERIFY: the top screen; PERF alone: neither) */
 void interp_producer_screen(int screen, const void *shown_mem);
-/* present_now, after both screens: the probes of the waiting frame (VERIFY / PERF replay, HASH line) */
+/* present_now, after both screens: the probes of the waiting frame (VERIFY / PERF replay, HASH line, debug present) */
 void interp_producer_present(void);
+/* platform.c plat_end_frame, once per present before its composites: the texture to show in place of the top screen
+   target (the debug present's replay_screen[0]), or 0 for the canonical target. Consumes it (a second call returns 0);
+   never valid past this present (also cleared by interp_frame_maintenance, the next probe, any replay, interp_reset) */
+unsigned interp_present_take(void);
+/* pure: `s` is a whole number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything else (NaN, infinities, <= 0, > 1, junk) */
+int interp_parse_alpha(const char *s, float *out);
+/* debug / tests: the debug present's alpha (< 0 keeps ALBW_INTERP_ALPHA's, 0 off) */
+void interp_debug_set_present_alpha(float alpha);
 
 /* render_cfg_gen bumps by cause (one interp_notify_cfg_change each, counted for ALBW_INTERP_PERF / tests) */
 typedef enum {
@@ -318,6 +335,9 @@ typedef struct {
     uint64_t unpresented;                             /* ALBW_INTERP_VERIFY: sealed frames never presented */
     uint64_t hashed;                                  /* ALBW_INTERP_HASH complete lines */
     uint64_t hash_read_failed, hash_write_failed, hash_unpresented;
+    uint64_t present_replays, presented;              /* ALBW_INTERP_ALPHA: debug present replays / shown */
+    uint64_t present_fallbacks, present_other_top;    /* ... canonical shown: a failed replay / another top buffer */
+    uint64_t present_admit[INTERP_ADMIT_COUNT];       /* ... shown, by admission (paired, snapped by reason) */
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
     uint32_t last_id;
