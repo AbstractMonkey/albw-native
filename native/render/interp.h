@@ -97,7 +97,8 @@ const char *interp_fallback_name(InterpFallback why);
 
 /* Alpha admission of a replay (interp_replay_frame). alpha == 1 replays the current frame alone (IDENTITY). An alpha in
    (0, 1) blends the previous sealed frame towards the current one, so it needs both: the previous frame sealed and
-   eligible, the current one's submission id exactly the previous id + 1, the same render_cfg_gen at both captures, and
+   eligible (or eligible at its seal and demoted since only by an in-place texture write, INTERP_FB_TEX_MUTATED with
+   its capture not failed: pairing takes no texture from it, InterpPerf.paired_prev_tex), the current one's submission id exactly the previous id + 1, the same render_cfg_gen at both captures, and
    both frames passing the generation check now. Otherwise the replay SNAPS: it shows the current frame exactly as at
    alpha 1 and counts the reason (never a silent fallback). Phase 0 has no interpolation scopes yet (Phase 1 adds them):
    a PAIRED replay also shows the current frame verbatim, so its output equals the alpha 1 output. */
@@ -201,6 +202,8 @@ typedef struct {
     uint64_t replays, replayed, fallbacks;
     uint64_t fallback[INTERP_FB_COUNT];   /* by reason (ineligible seals count under their reason too) */
     uint64_t paired, snapped;             /* replayed at alpha < 1: admitted with the previous frame / snapped */
+    uint64_t paired_prev_tex;             /* ... paired with a previous frame demoted after its seal by an in-place texture
+                                             write (INTERP_FB_TEX_MUTATED): admitted, it lends no texture */
     uint64_t admit[INTERP_ADMIT_COUNT];   /* replayed frames by admission (IDENTITY: alpha 1; SNAP_*: the reason) */
     uint64_t submit_ns, submit_ns_max;    /* CPU: begin .. seal (canonical execution + capture) */
     uint64_t seal_ns, seal_ns_max;        /* CPU: closure + staging upload */

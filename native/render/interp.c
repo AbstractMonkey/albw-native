@@ -909,7 +909,11 @@ static InterpAdmit ip_admit(const Frame *c, float alpha) {
     if (alpha == 1.0f) return INTERP_ADMIT_IDENTITY;
     const Frame *p = g_prev >= 0 ? &g_fr[g_prev] : NULL;
     if (!p || p->state != FR_SEALED) return INTERP_ADMIT_SNAP_NO_PREV;
-    if (!p->eligible) return INTERP_ADMIT_SNAP_PREV_INELIGIBLE;
+    /* the one ineligible previous frame still paired: sealed eligible (complete capture, closure, uploaded vertices),
+       then demoted by an in-place texture write (interp_texture_mutated). Pairing takes no texture from it (Phase 1:
+       host metadata and its retained vertex buffers). A capture failed by a same-submission write (failed, also
+       TEX_MUTATED) is truncated: snapped like every other reason */
+    if (!p->eligible && (p->failed || p->why != INTERP_FB_TEX_MUTATED)) return INTERP_ADMIT_SNAP_PREV_INELIGIBLE;
     if (c->submission_id != p->submission_id + 1u) return INTERP_ADMIT_SNAP_ID_GAP;
     if (c->cfg_gen != p->cfg_gen) return INTERP_ADMIT_SNAP_CFG_GEN;
     if (ip_gens_check(p) != INTERP_FB_NONE) return INTERP_ADMIT_SNAP_PREV_GENS;
@@ -1022,7 +1026,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
        is dropped (ip_frame_clear) */
     uint64_t fence = ip_fence_mark();
     f->last_replay_fence = fence;
-    if (pf) pf->last_replay_fence = fence;   /* a paired replay uses the previous frame too (Phase 1 samples it) */
+    if (pf) pf->last_replay_fence = fence;   /* a paired replay uses the previous frame too (Phase 1: its vertex buffers) */
     ip_retire_stamp(NULL, fence);
     /* a loader / configuration change while the replay ran (after the per-node checks, during the scan-out
        or the fence): the output may mix old and new data - discard it */
@@ -1038,7 +1042,10 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
     g_perf.replayed++;
     g_perf.draws_replayed += draws;
     g_perf.admit[admit]++;
-    if (admit == INTERP_ADMIT_PAIRED) g_perf.paired++;
+    if (admit == INTERP_ADMIT_PAIRED) {
+        g_perf.paired++;
+        if (!pf->eligible) g_perf.paired_prev_tex++;
+    }
     else if (admit != INTERP_ADMIT_IDENTITY) g_perf.snapped++;
     g_last_admit = admit;
     return INTERP_REPLAYED;
@@ -1139,6 +1146,7 @@ void interp_perf_report(FILE *fp) {
         if (p->fallback[i]) fprintf(fp, " %s %llu", FB_NAME[i], (unsigned long long)p->fallback[i]);
     fprintf(fp, " | admission: identity %llu paired %llu snapped %llu", (unsigned long long)p->admit[INTERP_ADMIT_IDENTITY],
             (unsigned long long)p->paired, (unsigned long long)p->snapped);
+    if (p->paired_prev_tex) fprintf(fp, " paired-prev-textures-changed %llu", (unsigned long long)p->paired_prev_tex);
     for (int i = INTERP_ADMIT_SNAP_NO_PREV; i < INTERP_ADMIT_COUNT; i++)
         if (p->admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)p->admit[i]);
     fputc('\n', fp);

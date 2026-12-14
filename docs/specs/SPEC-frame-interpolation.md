@@ -51,8 +51,8 @@ determinism, audio sync, input record/replay, and same-build save / load 100% in
    - **Lock-free invalidation generations:** Loader/background hooks bump an atomic generation
      counter (zero lock inversion with `gfx g_lock -> render g_lock -> h3d g_mx`); retirement of
      replay-owned GL resources is deferred while a replay frame references them. Canonical textures
-     change in place, only at the tick boundary, and a frame that samples a changed texture is made
-     ineligible (5.3.2).
+     change in place, never between the sub-frames of a pair, and a frame that samples a changed
+     texture is made ineligible for replay as the current frame (5.3.2).
    - **Submission-owned semantic metadata & full math:** Keeps changing pose floats out of
      `render_rec()`'s op pool (avoiding `BOOT_LOG 208` pool-GC hitches), tracks pass / model /
      mesh-submesh / material-light-set scopes independently, reconstructs full parent-local
@@ -328,25 +328,36 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `g_interp_inval_gen` and `render_cfg_gen` before issuing draws, and holds **zero registry
      locks across swaps, sleeps, or Core-0 token reacquisition**.
 2. **Immutable resource versions & deferred retirement (W2-M3):**
-   - **Canonical textures change in place, at the tick boundary only (decided 2026-12-14).** A game
-     re-upload (`tex_upload_body`), a texture-pack replacement (`tp_drain`) or mip growth writes the
-     entry's own GL object. Before the write, `interp_texture_mutated` makes every retained or building
-     frame that samples that object ineligible (fallback `INTERP_FB_TEX_MUTATED`). No new texture object
-     is published; the earlier publish-new design is dropped.
+   - **Canonical textures change in place, outside the sub-frames of a pair (decided 2026-12-14).** A
+     game re-upload (`tex_upload_body`, including the draw-time upload of a dirty texture in
+     `bind_unit` during a submission), a texture-pack replacement (`tp_drain`), `tex_prewarm` or mip
+     growth writes the entry's own GL object. Before the write, `interp_texture_mutated` makes every
+     retained frame that samples that object ineligible (fallback `INTERP_FB_TEX_MUTATED`) and fails a
+     capture in progress that already sampled it. No new texture object is published; the earlier
+     publish-new design is dropped.
    - Why this costs no in-between frames in practice: replay draws only `curr`'s captured draws, so an
-     in-between frame samples `curr`'s textures and never `prev`'s, and replay never reads
-     `prev->eligible`. The next tick's uploads happen after every sub-frame of the `(prev, curr)` pair is
-     presented. Only a texture that is sampled and then overwritten within the same submission (a
-     mid-submission DMA or block copy) loses that tick. Measured on 2026-12-14 (Linux headless, p103
+     in-between frame samples `curr`'s textures and never `prev`'s. Pairing never requires `prev`'s
+     textures: a previous frame that sealed eligible and was demoted afterwards by an in-place texture
+     write (`INTERP_FB_TEX_MUTATED`, capture not failed) is still paired (counted as
+     `paired_prev_tex`, "paired-prev-textures-changed"), because Phase 1 takes only host metadata
+     (matrices, skeletons, lights, `TexMtx`) and the retained vertex buffers from it. Every other
+     ineligibility reason still snaps. All in-place writes, including the draw-time uploads of the next
+     submission, happen after every sub-frame of the `(prev, curr)` pair is presented. Only a texture
+     that is sampled and then overwritten within the same submission (a mid-submission DMA, block copy
+     or draw-time re-upload) fails that capture: that frame cannot be replayed, so the pair ending in it
+     shows the canonical frame, and the next pair snaps (its previous frame failed): two ticks without
+     in-betweens. Measured on 2026-12-14 (Linux headless, p103
      build, about 30,800 ticks across Link's house, the castle, field areas, area boundaries and menus):
      0 changed-bytes re-uploads without a pack and 0 same-submission losses. With the 4K pack, 119
      replacements landed only in load bursts. Grass and flower sway is a per-instance model matrix,
      texture-pattern animation binds a different texture, and UV scroll is `TexMtx`: none of them
      re-uploads.
-   - Invariants that keep this true: (a) no replay or scheduler path may require `prev->eligible`;
-     (b) `tp_drain`, `tex_prewarm` and any other in-place texture write run only at the tick boundary,
-     after the last sub-frame of the pair and before the next submission (7.2); (c) all sub-frames of a
-     pair are presented before that tick's `render_frame_end` (7.1).
+   - Invariants that keep this true: (a) no replay or scheduler path may require `prev->eligible`
+     beyond the `INTERP_FB_TEX_MUTATED` exception above (`ip_admit`: a previous frame is admitted when
+     eligible, or when its only fault is a post-seal texture write); (b) no in-place texture write
+     between the sub-frames of a pair: `tp_drain` and `tex_prewarm` run at the tick boundary, and
+     `bind_unit`'s draw-time uploads inside the next submission, after the last sub-frame of the pair
+     (7.2); (c) all sub-frames of a pair are presented before that tick's `render_frame_end` (7.1).
    - Retire replay-owned GL textures, buffers and VAOs only once no retained frame and no pending GPU
      fence references them.
    - During replay (`R.replaying == 1`), strict **no-validate / no-upload** binds retained GL
@@ -568,7 +579,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      `ALBW_RENDER_EARLY=0` has no producer.
    - **Alpha admission & debug present (Wave 2C):** `interp_replay_frame` takes any finite alpha in `(0, 1]` (NaN,
      infinities, `<= 0`, `> 1`: `INTERP_FB_ALPHA`, canonical). Below 1 the current frame is paired with the previous one
-     only when the previous is sealed and eligible, `submission_id == prev + 1` (ids number canonical display kicks only:
+     only when the previous is sealed and eligible (or eligible at its seal and demoted since only by an in-place texture
+     write, `INTERP_FB_TEX_MUTATED`, 5.3.2), `submission_id == prev + 1` (ids number canonical display kicks only:
      an aborted utility kick returns its id, so only a display kick in between that was not sealed is an id gap), both
      carry the same `render_cfg_gen` and both pass the generation check; otherwise the replay snaps (the current frame exactly as at `alpha = 1.0`) and counts
      the reason (`InterpAdmit`: no-prev, prev-ineligible, id-gap, cfg-gen, prev-gens; `ALBW_INTERP_PERF` "admission:"

@@ -1997,9 +1997,35 @@ static void test_texture_retirement(void) {
     g_tp.active = 0;
     CHECK(captured_frame(41, 0) == 1);   /* a fresh capture names the mutated object and replays it */
     uint64_t top = tex_content(render_debug_display_tex((uintptr_t)g_disp_top, NULL));
+    /* GPT 6.3 Astra review of #136, F4: the previous frame (40) sealed eligible and lost eligibility only to an in-place
+       texture write after its seal. Pairing takes no texture from it (Phase 1: host metadata and its retained vertex
+       buffers only): paired, counted apart */
+    InterpPerf q0, q1;
+    interp_perf_get(&q0);
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+    interp_perf_get(&q1);
+    CHECK(q1.paired_prev_tex == q0.paired_prev_tex + 1);
+    CHECK(tex_content(render_replay_disp_tex(0)) == top);
     CHECK(run_b(&why) == INTERP_REPLAYED);
     CHECK(tex_content(render_replay_disp_tex(0)) == top);
     render_frame_end();
+    /* ... but a texture sampled and then written in place within the same submission fails that capture (truncated: no
+       closure, no uploaded vertices) even though its reason is TEX_MUTATED too: never paired with */
+    {
+        GLuint tx = render_debug_tex_gl(idx);
+        interp_submission_begin(42);
+        game_frame(0);
+        interp_texture_mutated(tx);
+        CHECK(interp_submission_seal((uintptr_t)g_disp_top) == 0);
+        CHECK(interp_debug_frame_info(0, &fi) && !fi.eligible && fi.why == INTERP_FB_TEX_MUTATED);
+        render_frame_end();
+        CHECK(captured_frame(43, 0) == 1);
+        interp_perf_get(&q0);
+        CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_SNAP_PREV_INELIGIBLE);
+        interp_perf_get(&q1);
+        CHECK(q1.paired_prev_tex == q0.paired_prev_tex);
+        render_frame_end();
+    }
     g_fence_signaled = 0;
     g_fence_upto = g_fences;
 
