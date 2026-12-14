@@ -4160,6 +4160,8 @@ static int g_scr_perturb = -1;   /* debug: this screen target changes after its 
 static int g_scr_unbound = -1;   /* debug: this screen is scanned out with no screen target bound (framebuffer 0) */
 static void (*g_prod_pre_probe)(void);   /* debug: runs after the scan-out / readback, before interp_producer_present */
 static void *g_prod_shown_top;           /* debug: the top buffer present_now reports shown (NULL: g_disp_top) */
+static int g_scr_may_clear;              /* debug: a failed scan-out is cleared as present_now does, not a CHECK failure */
+static int g_scr_scanned[2];             /* the last prod_present's render_scanout results */
 static void prod_corrupt_replay_screen(void) {   /* a wrong B in the presented replay target only */
     GLuint t = render_replay_screen_tex(0);
     if (t && t < MAXN) g_tex[t].sym ^= 0xBADull;
@@ -4188,7 +4190,17 @@ static void prod_present(void) {   /* sdk/gfx.c present_now: scan-out, the scree
             G.cmask = cm;
             G.cap_scissor = sc;
         }
-        if (g_scr_unbound != s) CHECK(render_scanout(s, s ? (void *)g_disp_bot : (void *)g_disp_top) == 1);
+        if (g_scr_unbound != s) {
+            g_scr_scanned[s] = render_scanout(s, s ? (void *)g_disp_bot : (void *)g_disp_top);
+            if (!g_scr_may_clear) CHECK(g_scr_scanned[s] == 1);
+            else if (!g_scr_scanned[s]) {   /* present_now: the screen is cleared instead */
+                static const float clr[4] = {0, 0, 0, 1};
+                GLuint cm = G.cmask;
+                G.cmask = 15;
+                mk_ClearBufferfv(0x1800 /* GL_COLOR */, 0, clr);
+                G.cmask = cm;
+            }
+        }
         if (g_scr_perturb == s) g_tex[g_scr_tex[s]].sym ^= 0x5CA7ull;
         if (probe) interp_producer_screen(s, s ? (void *)g_disp_bot : g_prod_shown_top ? g_prod_shown_top : (void *)g_disp_top);
     }
@@ -4894,6 +4906,47 @@ static void present_alpha_child(void) {
 }
 static void test_present_alpha(void) { run_child(present_alpha_child); }
 
+/* 29 (GPT 6.3 Astra review of #136, F3): the kick's top transfer succeeds, then a whole-surface block copy of another
+   size into the top display re-creates its image, whose framebuffer cannot be made. Canonical skips that copy, the
+   display is not shown and present_now clears the top screen: the capture must not stand for it (ineligible), and the
+   debug present shows the canonical clear, never the earlier transfer's replay */
+static void present_failed_copy_child(void) {
+    InterpProducerStats s0, s1;
+    InterpFrameInfo fi;
+    interp_set_enabled(1);
+    interp_debug_set_producer_modes(0, 0, "");
+    interp_debug_set_present_alpha(0.5f);
+    prod_frame(0, 1);   /* a frame before: the next one is paired */
+    render_frame_end();
+    (void)interp_present_take();
+    interp_producer_stats(&s0);
+    uint32_t id = interp_producer_begin((uintptr_t)g_disp_top);
+    CHECK(id != 0);
+    game_frame(0);
+    CHECK(render_display_shown(g_disp_top));   /* the top transfer was copied */
+    g_inject_canon_incomplete = 0;   /* the re-created display image's framebuffer */
+    g_injected_incomplete = 0;
+    render_block_copy(g_rtt, g_disp_top, sizeof g_rtt);
+    CHECK(g_inject_canon_incomplete == -1 && g_injected_incomplete != 0);
+    g_inject_canon_incomplete = -1;
+    (void)mk_glGetError();
+    CHECK(!render_display_shown(g_disp_top));
+    InterpProducerKick k = prod_kick(1);
+    interp_producer_end(id, &k);
+    CHECK(interp_debug_frame_info(0, &fi) && fi.submission_id == id && fi.sealed);
+    CHECK(!fi.eligible && fi.why == INTERP_FB_MISSING_RESOURCE);
+    g_scr_may_clear = 1;
+    prod_present();
+    g_scr_may_clear = 0;
+    interp_producer_stats(&s1);
+    CHECK(g_scr_scanned[0] == 0);              /* canonical cleared the top screen */
+    CHECK(interp_present_take() == 0);         /* and the debug present shows that clear */
+    CHECK(s1.presented == s0.presented);
+    render_frame_end();
+    interp_debug_set_present_alpha(-1.0f);
+}
+static void test_present_failed_copy(void) { run_child(present_failed_copy_child); }
+
 /* issue #102 (1) on the internal-scale and widescreen paths (GPT 6.3 Astra review of #136, F2): a shown display whose
    image is re-created by render_set_scale / render_set_widescreen and gets no framebuffer. Its picture was not carried
    across: not shown, not scanned out, until a copy into a working image succeeds. A later rescale that succeeds does
@@ -5075,6 +5128,7 @@ static int run_suite(void) {
     test_rc2_dump_no_fbo();
     test_producer_wiring();
     test_present_alpha();
+    test_present_failed_copy();
     test_final_canon_read_fallback();
     test_final_pending_unpresented();
     test_final_abandon_hash_line();

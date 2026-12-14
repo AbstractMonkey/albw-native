@@ -1199,6 +1199,7 @@ static struct {
     uintptr_t top_mem;
     int out_w, out_h;
     uintptr_t shown[2];
+    int top_scanned;   /* the canonical scan-out drew the top display (0: present_now cleared the top screen) */
     int rd[2], w[2], h[2];
     uint8_t *px[2];
 } g_pend;
@@ -1434,6 +1435,14 @@ static __attribute__((noinline)) void ip_present_replay(float alpha, int counted
         return;
     }
     InterpFallback why = INTERP_FB_NONE;
+    if (!g_pend.top_scanned) {   /* canonical cleared the top screen (its display image holds no copy): shown as is */
+        why = INTERP_FB_NO_OUTPUT;
+        if (!counted) g_prod.fallback[why]++;
+        g_prod.present_fallbacks++;
+        if (ip_log_due(g_prod.present_fallbacks))
+            fprintf(stderr, "interp-present: submission %u: canonical frame shown (top screen cleared)\n", (unsigned)id);
+        return;
+    }
     InterpStatus st = interp_replay_frame(alpha, g_pend.out_w, g_pend.out_h, &why);
     unsigned tex = st == INTERP_REPLAYED ? interp_replay_output_tex() : 0;
     if (!tex) {
@@ -1562,6 +1571,7 @@ void interp_producer_screen(int screen, const void *shown_mem) {
     free(g_pend.px[screen]);
     g_pend.px[screen] = NULL;
     g_pend.shown[screen] = (uintptr_t)shown_mem;
+    if (screen == 0) g_pend.top_scanned = render_display_shown(shown_mem);   /* render_scanout's own test */
     /* only the pixels a probe uses: both screens for the hash line, the top screen for VERIFY's compare. A PERF-only
        probe reads nothing back (two synchronous glReadPixels per present would stall the loop it is timing) */
     int need = g_pend.hash || (screen == 0 && g_pend.probe && ip_verify());

@@ -2758,18 +2758,22 @@ void render_block_copy(const void *src, void *dst, uint32_t size) {
     if (s && s->addr == (uintptr_t)src && size >= s->bytes / 2) {
         Display *d = display_at((uintptr_t)dst);
         Surface *t = d ? display_image(d, s->w, s->h, s->fmt) : surface_get((uintptr_t)dst, s->w, s->h, s->fmt, false);
+        /* captured before the framebuffer test, as render_transfer: a copy canonical skips (a surface without a
+           framebuffer) fails the capture in rcap_touch. A display image display_image re-created for this copy (the old
+           one, and what it showed, gone) whose framebuffer could not be made must not leave an earlier transfer's
+           capture standing for a top screen present_now clears (GPT 6.3 Astra review of #136, F3) */
+        if (t && t != s && interp_capturing()) {
+            InterpBlit b;
+            memset(&b, 0, sizeof b);
+            b.kind = INTERP_BLIT_COPY;
+            b.s[2] = s->w * R.scale; b.s[3] = sph(s) * R.scale;
+            b.d[2] = t->w * R.scale; b.d[3] = sph(t) * R.scale;
+            b.full_dst = 1;
+            b.src = rcap_touch(s, 0, INTERP_TOUCH_READ);
+            b.dst = rcap_touch(t, d != NULL, INTERP_TOUCH_FULL);
+            interp_cap_blit(&b);
+        }
         if (t && t != s && s->fbo && t->fbo) {   /* framebuffer 0 is the window's (surface_alloc failed) */
-            if (interp_capturing()) {
-                InterpBlit b;
-                memset(&b, 0, sizeof b);
-                b.kind = INTERP_BLIT_COPY;
-                b.s[2] = s->w * R.scale; b.s[3] = sph(s) * R.scale;
-                b.d[2] = t->w * R.scale; b.d[3] = sph(t) * R.scale;
-                b.full_dst = 1;
-                b.src = rcap_touch(s, 0, INTERP_TOUCH_READ);
-                b.dst = rcap_touch(t, d != NULL, INTERP_TOUCH_FULL);
-                interp_cap_blit(&b);
-            }
             glDisable(GL_SCISSOR_TEST);
             rglColorMask(1, 1, 1, 1);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, s->fbo);

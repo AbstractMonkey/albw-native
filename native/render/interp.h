@@ -362,6 +362,8 @@ void interp_debug_set_producer_modes(int verify, int perf_probe, const char *has
 
 /* render.c: the successful-write sequence of display `mem` (0: none / unknown); moves on every GL copy into it */
 uint64_t render_display_write_seq(uintptr_t mem);
+/* render.c (render.h): 1 when render_scanout would draw display `mem` (a copy into its current image succeeded) */
+int render_display_shown(const void *mem);
 /* render.c (debug readback, GL thread): RGBA8 rows, bottom row first. which 0: the currently bound draw framebuffer
    (a screen target; never framebuffer 0) at plat_screen_size(screen); 1: the replay's replay_screen[screen]. Waits for
    the render lock; restores the read framebuffer binding; refuses with a pixel-pack buffer bound or non-default pack
