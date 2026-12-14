@@ -822,6 +822,54 @@ static void test_cut_alpha_independent(void)
     for (int k = 0; k < 3; k++) CHECK(interp_texmtx(t0, t1, 0, 0, al[k], o) == INTERP_CUT_UV_WRAP);
 }
 
+/* in-range endpoints do not bound a mid-alpha result: the classification passes (it takes no alpha), the
+ * endpoints come back exactly, and only the sub-frame whose result leaves the 1e12 range is
+ * INTERP_CUT_NONFINITE with out = curr. Far outside game data (bone scales ~1, coordinates ~1e4). */
+#define CHAIN 20
+static void test_mid_alpha_overflow(void)
+{
+    /* 20 consecutive bones, locals Rz(+90) diag(4, 0.25, 1) in prev and Rz(-90) diag(4, 0.25, 1) in curr:
+     * pairs of locals cancel to a half turn, so every world entry stays <= 4 at both ends, but at alpha 0.5
+     * the rotations slerp to identity and the x scale compounds to 4^20 ~ 1.1e12 */
+    static float w0[CHAIN * 12], w1[CHAIN * 12], out[CHAIN * 12];
+    uint16_t par[CHAIN];
+    InterpBone bones[CHAIN];
+    const double s[3] = {4, 0.25, 1};
+    float l0[12], l1[12];
+    mk(l0, 0, 0, 1, 90, s, ZERO);
+    mk(l1, 0, 0, 1, -90, s, ZERO);
+    for (int b = 0; b < CHAIN; b++) {
+        par[b] = b == 0 ? 0xFFFF : (uint16_t)(b - 1);
+        if (b == 0) {
+            memcpy(w0, l0, 48);
+            memcpy(w1, l1, 48);
+        } else {
+            interp_mtx34_mul(w0 + (b - 1) * 12, l0, w0 + b * 12);
+            interp_mtx34_mul(w1 + (b - 1) * 12, l1, w1 + b * 12);
+        }
+    }
+    double big = 0;
+    for (int i = 0; i < CHAIN * 12; i++) {
+        if (fabs(w0[i]) > big) big = fabs(w0[i]);
+        if (fabs(w1[i]) > big) big = fabs(w1[i]);
+    }
+    CHECK(big <= 4.0 + 1e-3);
+    CHECK(interp_skel_prepare(CHAIN, par, w0, w1, bones) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 0.0f, out) == 0 && memcmp(out, w0, sizeof out) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 1.0f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 0.5f, out) == INTERP_CUT_NONFINITE);
+    CHECK(memcmp(out, w1, sizeof out) == 0);
+    /* a rigid matrix with entries 8.98e11 (in range) at both ends: Rz(+/-45) diag(1.27e12, 1, 1) */
+    float m0[12], m1[12], o[12];
+    const double sx[3] = {1.27e12, 1, 1};
+    mk(m0, 0, 0, 1, 45, sx, ZERO);
+    mk(m1, 0, 0, 1, -45, sx, ZERO);
+    CHECK(interp_rigid(m0, m1, 0.0f, o) == 0 && memcmp(o, m0, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 1.0f, o) == 0 && memcmp(o, m1, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 0.5f, o) == INTERP_CUT_NONFINITE && memcmp(o, m1, sizeof o) == 0);
+}
+#undef CHAIN
+
 /* interp_trs_lerp at alpha 0 / 1 returns the endpoint TRS exactly (1e8 -> 1 would give 0 at alpha 1) */
 static void test_trs_lerp_endpoints(void)
 {
@@ -855,6 +903,7 @@ int main(void)
     test_nonfinite_rigid();
     test_cut_alpha_independent();
     test_trs_lerp_endpoints();
+    test_mid_alpha_overflow();
     if (fails) { fprintf(stderr, "interp_test: %d of %d checks failed\n", fails, checks); return 1; }
     printf("interp_test: ok (%d checks)\n", checks);
     return 0;

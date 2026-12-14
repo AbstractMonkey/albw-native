@@ -15,7 +15,8 @@ static float clamp01(float a) { return a > 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f; 
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 /* A value counts as valid only when finite and |v| <= INTERP_MAX_ABS. Game coordinates, matrix entries and light
  * vectors are orders of magnitude smaller; the bound keeps every intermediate (products of up to three inputs,
- * sums of squares) finite, so overflow can never turn a classification alpha-dependent or a result non-finite. */
+ * sums of squares) finite, so overflow can never turn a classification alpha-dependent. A mid-alpha result can
+ * still leave the range (interp_math.h): each evaluator checks it. */
 #define INTERP_MAX_ABS 1e12f
 static int finite_n(const float *v, int n)
 {

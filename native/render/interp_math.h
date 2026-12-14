@@ -17,14 +17,20 @@
  *                       non-TRS matrix, ...). The caller shows canonical curr at every sub-frame.
  * alpha is clamped to [0, 1] (no extrapolation, §9).
  *
- * The cut classification depends only on the endpoints (and, for lights, the replay view), never on
- * alpha: a pair that cuts at alpha 0.5 also cuts at alpha 0 and 1. Only then do alpha 0 / 1 short-cut.
+ * The guards (interp_view_cut, interp_skel_prepare and the guard phase of each evaluator) depend only on
+ * the endpoints (and, for lights, the replay view), never on alpha: a pair the guards cut at alpha 0.5 is
+ * cut at alpha 0 and 1 too. Only then do alpha 0 / 1 short-cut. Separately, each evaluator checks its
+ * result: when the value at some alpha in (0, 1) leaves the 1e12 range it returns INTERP_CUT_NONFINITE
+ * with output == curr for that sub-frame only (alpha 0 / 1 never do, they return an endpoint). In-range
+ * endpoints do not bound a mid-alpha result: an anisotropically scaled bone chain whose rotations cancel
+ * grows by the product of its local scales. Game data is far from this; the caller shows curr for that
+ * sub-frame and may latch it for the rest of the tick.
  *
  * Non-finite data. A NaN / inf, or a magnitude above 1e12 (out of range for any game value; it keeps every
- * intermediate finite, so classification never depends on alpha through overflow), anywhere in an input (either endpoint, a projection, a producing or replay
- * view), in an intermediate the classification computes (an eye, a world-space light, a wrapped UV
- * delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical NaN
- * endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
+ * intermediate of the classification finite), anywhere in an input (either endpoint, a projection, a
+ * producing or replay view), in an intermediate the classification computes (an eye, a world-space light,
+ * a wrapped UV delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical
+ * NaN endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
  * non-finite the output is non-finite too: the caller must treat any INTERP_CUT_NONFINITE result as
  * "no valid interpolated value" and validate curr itself if it is to be shown.
  *
