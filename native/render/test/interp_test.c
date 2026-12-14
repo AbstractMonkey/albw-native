@@ -552,6 +552,10 @@ static void test_view_and_cuts(void)
     memcpy(bad, r1, sizeof bad);
     bad[0] *= 1.1f;
     CHECK(interp_view(id, bad, 0.5f, o) == INTERP_CUT_SHEAR && memcmp(o, bad, sizeof o) == 0);
+    /* the bit-identity fast path precedes the shape guards (spec 6.2.1): a bit-identical non-orthonormal pair
+     * is SAME (output curr, as a cut would be); interp_view_cut has no SAME path and reports the shear */
+    CHECK(interp_view(bad, bad, 0.5f, o) == INTERP_SAME && memcmp(o, bad, sizeof o) == 0);
+    CHECK(interp_view_cut(bad, bad, NULL, NULL, 0) == INTERP_CUT_SHEAR);
     /* non-finite views: never SAME, never success, out = curr */
     memcpy(bad, id, sizeof bad);
     bad[7] = NAN;

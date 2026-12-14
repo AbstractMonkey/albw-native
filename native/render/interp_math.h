@@ -16,6 +16,13 @@
  *   any INTERP_CUT_*    do not interpolate: output == curr (a camera cut, a teleport, a degenerate or
  *                       non-TRS matrix, ...). The caller shows canonical curr at every sub-frame.
  * alpha is clamped to [0, 1] (no extrapolation, §9).
+ * INTERP_SAME is tested right after the INTERP_CUT_NONFINITE check and before every shape guard (shear,
+ * degenerate, handedness, ...; spec §6.2.1 puts the bit-identity fast path first): bit-identical endpoints
+ * return INTERP_SAME even when they would fail a guard, and the output is curr either way.
+ * interp_view_cut has no SAME path and reports the guard.
+ * out must not overlap any input (prev / curr, w0 / w1, v0 / v1 / view_a, pv / dv): the endpoints are
+ * reused for every sub-frame of the tick, and the INTERP_CUT_NONFINITE fallback copies curr into out.
+ * Only interp_mtx34_mul allows out == a or b.
  *
  * The guards (interp_view_cut, interp_skel_prepare and the guard phase of each evaluator) depend only on
  * the endpoints (and, for lights, the replay view), never on alpha: a pair the guards cut at alpha 0.5 is
@@ -118,7 +125,7 @@ InterpResult interp_rigid(const float prev[12], const float curr[12], float alph
  * for all its sub-frames. latch = the caller's INTERP_CUT_PENDING / INTERP_CUT_NONCONSEC bits;
  * proj0 / proj1 are the 4x4 row-major ProjMtx (c0..c3) or NULL to skip that check.
  * interp_view: E = -R^T t, slerp R, lerp E, t(alpha) = -R(alpha) E(alpha). Calls interp_view_cut with
- * no latch / projection itself (a non-orthonormal view is INTERP_CUT_SHEAR). */
+ * no latch / projection itself (a non-orthonormal, non-identical view is INTERP_CUT_SHEAR). */
 InterpResult interp_view_cut(const float prev[12], const float curr[12], const float *proj0, const float *proj1,
                              InterpResult latch);
 InterpResult interp_view(const float prev[12], const float curr[12], float alpha, float out[12]);
