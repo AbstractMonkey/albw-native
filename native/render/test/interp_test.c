@@ -616,6 +616,19 @@ static void test_light_replay_view(void)
     CHECK(dist3(o, want) < EPS);
     CHECK(interp_light_dir(id, d, id, d, rv, 1.0f, o) == 0 && dist3(o, want) < EPS);
     CHECK(interp_light_dir(id, d, id, d, id, 0.5f, o) == INTERP_SAME && memcmp(o, d, sizeof o) == 0);
+    /* alpha 0 / 1 under a replay view that is not the producing one: the recovered endpoint itself, not a
+     * magnitude lerp (1e8 + (1 - 1e8) * 1 is 0 in single precision) */
+    float rz[12];
+    mk(rz, 0, 0, 1, 90, ONE, ZERO);
+    const float big[3] = {1e8f, 0, 0};
+    CHECK(interp_light_dir(id, big, id, d, rz, 1.0f, o) == 0);
+    CHECK_NEAR(o[0], 0.0, EPS);
+    CHECK_NEAR(o[1], 1.0, EPS);
+    CHECK_NEAR(o[2], 0.0, EPS);
+    CHECK(interp_light_dir(id, d, id, big, rz, 0.0f, o) == 0);
+    CHECK_NEAR(o[1], 1.0, EPS);
+    CHECK(interp_light_dir(id, big, id, d, rz, 0.0f, o) == 0);
+    CHECK_NEAR(o[1] / 1e8, 1.0, 1e-6);
 }
 
 /* non-finite light data: INTERP_CUT_NONFINITE with out = curr; overflow-safe norms */
