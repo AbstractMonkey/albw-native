@@ -33,9 +33,10 @@
  * wrap a local round-half-away-from-zero identical to roundf.
  *
  * Known limitation (hierarchy). Children decompose as parent-local TRS L = W[parent]^-1 W. That is exact
- * for H3D scale modes 0 (Standard) and 2 (Softimage) and for mode 1 (Maya segment-scale-compensation)
- * under a uniformly scaled parent; under a NON-uniformly scaled parent, Maya SSC yields a sheared L,
- * which is INTERP_CUT_SHEAR and snaps the whole skeleton for that tick. Shear is not interpolated.
+ * for H3D scale mode 0 (Standard), and for modes 1 (Maya segment-scale-compensation) and 2 (Softimage,
+ * func_00677B90: unscaled world times the accumulated componentwise scale) only under a uniformly scaled
+ * parent (for mode 2, a uniform accumulated parent scale). Under a NON-uniformly scaled parent both yield a
+ * sheared L, which is INTERP_CUT_SHEAR and snaps the whole skeleton for that tick. Shear is not interpolated.
  */
 #ifndef ALBW_RENDER_INTERP_MATH_H
 #define ALBW_RENDER_INTERP_MATH_H

@@ -411,6 +411,31 @@ static void test_hierarchy_ssc_limitation(void)
     CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
 }
 
+/* known limitation: H3D scale mode 2 (Softimage, func_00677B90) under a NON-uniformly scaled parent is not
+ * exact either. It composes the unscaled world Wu[c] = Wu[p] * [R_c | diag(S_p) T_c], accumulates
+ * S[c] = S[p] * s_c componentwise and applies W = Wu * diag(S) last, so W[p]^-1 W[c] = diag(1 / S_p) R_c
+ * diag(S_p) diag(s_c): sheared whenever S_p is non-uniform and R_c is not axis-aligned. Mode 0 (Standard,
+ * W[c] = W[p] * L_c) of the same pose interpolates. */
+static void test_hierarchy_softimage_limitation(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double sp[3] = {2, 1, 1}, tc[3] = {1, 0.5, 0}, tcs[3] = {2 * 1, 1 * 0.5, 0}; /* diag(S_p) T_c */
+    float w0[24], w1[24], l[12];
+    InterpBone bones[2];
+    mk(w0, 0, 0, 1, 0, sp, ZERO); /* root: Wu = I, S = (2, 1, 1) */
+    memcpy(w1, w0, 48);
+    /* mode 2, child rotating 40 -> 45 degrees about z with s_c = 1: W[c] = [Rz * diag(S_p) | diag(S_p) T_c] */
+    mk(w0 + 12, 0, 0, 1, 40, sp, tcs);
+    mk(w1 + 12, 0, 0, 1, 45, sp, tcs);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
+    /* the control, mode 0: W[c] = W[p] * [Rz | T_c] */
+    mk(l, 0, 0, 1, 40, ONE, tc);
+    interp_mtx34_mul(w0, l, w0 + 12);
+    mk(l, 0, 0, 1, 45, ONE, tc);
+    interp_mtx34_mul(w1, l, w1 + 12);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == 0);
+}
+
 /* non-finite bones: never SAME, never success */
 static void test_hierarchy_nonfinite(void)
 {
@@ -805,6 +830,7 @@ int main(void)
     test_hierarchy_guards();
     test_hierarchy_child_jump();
     test_hierarchy_ssc_limitation();
+    test_hierarchy_softimage_limitation();
     test_hierarchy_nonfinite();
     test_view_and_cuts();
     test_light_orbit();
