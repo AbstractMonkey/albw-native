@@ -79,6 +79,8 @@
  *      an incomplete combined framebuffer is never cached; a transfer to a display image without a framebuffer clears
  *      nothing, marks nothing shown and is made again; no write through texture 0 for an RTT surface without its
  *      texture; the ALBW_RENDER_DUMP readers never read framebuffer 0.
+ *  26. issue #102, on the scan-out path: a shown display whose resized image gets no framebuffer is not shown any more;
+ *      an incomplete display-image framebuffer keeps no name (the transfer into it is no copy and clears nothing).
  */
 #define _GNU_SOURCE
 #include "../render.h"
@@ -144,7 +146,7 @@ typedef struct {
     int deleted;
     int bound_once;          /* bound at least once (a fresh name's first bind is the rejectable one) */
 } MTex;
-typedef struct { int alive, replay; GLuint color, depth; int draw_none, read_none; int bound_once; } MFbo;
+typedef struct { int alive, replay; GLuint color, depth; int draw_none, read_none; int bound_once; int incomplete; } MFbo;
 typedef struct {
     int alive, replay; uint8_t *b; size_t n; int bound_once;
     int immutable;   /* glBufferStorageEXT: the store cannot be re-specified (glBufferData: GL_INVALID_OPERATION) */
@@ -803,6 +805,7 @@ static GLenum mk_glCheckFramebufferStatus(GLenum t) {
     }
     if (g_inject_canon_incomplete >= 0 && f && f < MAXN && !g_fbo[f].replay && g_inject_canon_incomplete-- == 0) {
         g_injected_incomplete = f;
+        g_fbo[f].incomplete = 1;   /* a blit through it is rejected (GL_INVALID_FRAMEBUFFER_OPERATION) */
         return 0x8CD6;   /* GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT (injected: not a violation) */
     }
     if (st != 0x8CD5 && !(g_inject_fbo_incomplete && f && f < MAXN && g_fbo[f].replay)) g_incomplete++;
@@ -880,6 +883,7 @@ static void mk_BlitFramebuffer(GLint a, GLint b, GLint c, GLint d, GLint e, GLin
     GLuint rf = G.read_fbo, df = G.draw_fbo;
     if (!rf || !df) g_default_fb_touch++;   /* the window's framebuffer read or written */
     if (!rf || !df || rf >= MAXN || df >= MAXN) return;
+    if (g_fbo[rf].incomplete || g_fbo[df].incomplete) { g_gl_error = 0x0506; return; }   /* incomplete: nothing copied */
     if (m & 0x4000) blit_one(g_fbo[rf].color, g_fbo[df].color, r, fl);
     if (m & 0x0100) blit_one(g_fbo[rf].depth, g_fbo[df].depth, r, fl);
 }
@@ -3657,6 +3661,55 @@ static void test_rc2_display_no_fbo(void) {
     render_display_unregister(g_rc2_disp);
 }
 
+/* issue #102 (1): a display that was shown, resized, whose replacement image gets no framebuffer. The old image (and
+   what it showed) is gone: the display is not shown until a copy into the new image succeeds (present_now clears the
+   screen instead of scanning out an image nothing was copied into) */
+static uint8_t g_i102_disp[TOP_W * TOP_H * 4], g_i102_disp2[TOP_W * TOP_H * 4];
+static void test_i102_resize_no_fbo(void) {
+    render_display_register(g_i102_disp, sizeof g_i102_disp, TOP_W, TOP_H, RFMT_RGBA8);
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 1);
+    CHECK(render_display_shown(g_i102_disp));
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    g_inject_fresh_fbo_bind = 0;   /* the resized image's framebuffer */
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_disp, TOP_W / 2, TOP_H / 2, RFMT_RGBA8, 0, 0) == 0);
+    CHECK(g_inject_fresh_fbo_bind == -1);
+    g_inject_fresh_fbo_bind = -1;
+    (void)mk_glGetError();
+    CHECK(!render_display_shown(g_i102_disp));
+    /* the next copy makes the image again and shows it */
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_disp, TOP_W / 2, TOP_H / 2, RFMT_RGBA8, 0, 0) == 1);
+    CHECK(render_display_shown(g_i102_disp));
+    render_frame_end();
+    render_display_unregister(g_i102_disp);
+}
+
+/* issue #102 (2): a display image whose framebuffer is incomplete keeps no framebuffer name. The transfer into it is
+   not a copy: it reports failure, does not clear the source, does not mark the display shown, and the next transfer
+   makes the image again */
+static void test_i102_incomplete_display_fbo(void) {
+    render_display_register(g_i102_disp2, sizeof g_i102_disp2, TOP_W, TOP_H, RFMT_RGBA8);
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    unsigned mt = 0, fb = 0;
+    render_debug_surface_fbo((uintptr_t)g_main, 0, &mt);
+    uint64_t c0 = tex_content(mt);
+    g_inject_canon_incomplete = 0;   /* the display image's framebuffer (surface_alloc's completeness check) */
+    g_injected_incomplete = 0;
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_disp2, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+    CHECK(g_inject_canon_incomplete == -1 && g_injected_incomplete != 0);
+    g_inject_canon_incomplete = -1;
+    GLuint bad = g_injected_incomplete;
+    (void)mk_glGetError();
+    CHECK(bad && !g_fbo[bad].alive);   /* the incomplete framebuffer was deleted, its name not kept */
+    CHECK(tex_content(mt) == c0);      /* nothing was copied out of the source: not cleared */
+    CHECK(!render_display_shown(g_i102_disp2));
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_i102_disp2, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 1);
+    CHECK(render_debug_display_tex((uintptr_t)g_i102_disp2, &fb) != 0 && fb != 0 && fb != bad);   /* made again */
+    CHECK(render_display_shown(g_i102_disp2));
+    render_frame_end();
+    render_display_unregister(g_i102_disp2);
+}
+
 /* closure re-check #2 (IMPORTANT 5): a render-to-texture surface whose texture could not be made, sampled: no sampler
    parameter is written through texture 0 */
 static void test_rc2_rtt_no_tex(void) {
@@ -4622,6 +4675,8 @@ static int run_suite(void) {
     test_rc2_attrib_snapshot();
     test_rc2_incomplete_fbo();
     test_rc2_display_no_fbo();
+    test_i102_resize_no_fbo();
+    test_i102_incomplete_display_fbo();
     test_rc2_rtt_no_tex();
     test_rc2_dump_no_fbo();
     test_producer_wiring();

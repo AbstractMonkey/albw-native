@@ -2322,8 +2322,16 @@ static int surface_alloc(Surface *s) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, s->tex, 0);
     }
     int complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    if (!complete)
+    if (!complete) {
         rlog("surface %#lx (%dx%d %s) FBO incomplete", (unsigned long)s->addr, s->w, s->h, s->depth ? "depth" : "colour");
+        /* no framebuffer name is kept for it (issue #102): every user tests s->fbo, so an incomplete one would pass as
+           a copy target (render_transfer: a rejected blit reported as a copy, the source cleared, the display marked
+           shown). Without one the surface is treated like any surface whose framebuffer could not be made: a display
+           image is made again at its next copy (display_image) */
+        rglDeleteFramebuffers(1, &s->fbo);   /* it is bound: GL falls back to framebuffer 0, re-bound below */
+        s->fbo = 0;
+        invalidate_fbo();
+    }
     bind_fbo(R.cur_fbo);
     R.st.surfaces++;
     return complete;
@@ -2581,7 +2589,15 @@ void render_display_unregister(const void *mem) {
 
 static Surface *display_image(Display *d, int w, int h, int fmt) {
     /* a size change, or an image whose framebuffer could not be made (surface_alloc): allocated again, never kept */
-    if (d->img && (d->img->w != w || d->img->h != h || !d->img->fbo)) { surface_free(d->img); free(d->img); d->img = NULL; }
+    if (d->img && (d->img->w != w || d->img->h != h || !d->img->fbo)) {
+        surface_free(d->img);
+        free(d->img);
+        d->img = NULL;
+        /* what the display showed is gone with its image: not shown again until a copy into the new image succeeds
+           (render_transfer / render_block_copy set it), so a replacement that gets no framebuffer is never scanned out
+           (issue #102) */
+        d->valid = false;
+    }
     if (!d->img) {
         d->img = calloc(1, sizeof *d->img);
         if (!d->img) abort();
