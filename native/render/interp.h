@@ -271,10 +271,10 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  *                         plat_end_frame's composite shows that texture in place of the top screen target
  *                         (interp_present_take: the top screen only - with two windows, the top window). Canonical
  *                         screens[0..1] are never written, so ALBW_SHOT, save thumbnails and ALBW_INTERP_HASH stay
- *                         canonical by construction. A failed replay or a present of another top buffer shows the
- *                         canonical target (the "debug present:" counts, "interp-present:" lines); a frame without an
- *                         eligible seal is not replayed and shows it too (counted under the producer's ineligible-seal
- *                         fallback reasons, no "interp-present:" line).
+ *                         canonical by construction. A failed replay, a present of another top buffer or a cleared
+ *                         canonical top screen shows the canonical target (the "debug present:" counts, "interp-present:"
+ *                         lines); a frame without an eligible seal is not replayed and shows it too (counted under the
+ *                         producer's ineligible-seal fallback reasons, no "interp-present:" line).
  *                         With ALBW_INTERP_VERIFY=1 too, the alpha 1 compare runs first and the present after it. */
 
 typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
@@ -305,10 +305,13 @@ void interp_producer_screen(int screen, const void *shown_mem);
 void interp_producer_present(void);
 /* platform.c plat_end_frame, once per present before its composites: the texture to show in place of the top screen
    target (the debug present's replay_screen[0]), or 0 for the canonical target. Consumes it (a second call returns 0);
-   never valid past this present (also cleared by interp_frame_maintenance, the next probe, any replay, interp_reset) */
+   never valid past this present (also cleared by interp_frame_maintenance, the next probe, any replay, interp_reset).
+   It does not re-check generations: a state load or geometry change between the publish and the take leaves the
+   canonical screens[] it replaces scanned out from the same earlier state in the same present */
 unsigned interp_present_take(void);
-/* pure: `s`, the whole string, is a number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything else (NaN, infinities, <= 0,
-   > 1 even where it rounds to 1.0f, an underflow to 0, leading white space, trailing junk) */
+/* pure: `s`, the whole string, parses (strtod, as a double) to a number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything
+   else (NaN, infinities, <= 0, a double > 1 even where it rounds to 1.0f, an underflow to 0, leading white space,
+   trailing junk). A decimal above 1 that is 1.0 as a double ("1.0000000000000001") is accepted as 1 */
 int interp_parse_alpha(const char *s, float *out);
 /* debug / tests: the debug present's alpha (< 0 keeps ALBW_INTERP_ALPHA's, 0 off) */
 void interp_debug_set_present_alpha(float alpha);
@@ -345,7 +348,8 @@ typedef struct {
     uint64_t unpresented;                             /* ALBW_INTERP_VERIFY: sealed frames never presented */
     uint64_t hashed;                                  /* ALBW_INTERP_HASH complete lines */
     uint64_t hash_read_failed, hash_write_failed, hash_unpresented;
-    uint64_t present_replays, presented;              /* ALBW_INTERP_ALPHA: debug present replays / shown */
+    uint64_t present_replays, presented;              /* ALBW_INTERP_ALPHA: debug present replays / published for the
+                                                         composite (on screen only where the layout shows the top screen) */
     uint64_t present_fallbacks, present_other_top;    /* ... canonical shown: a failed replay / another top buffer */
     uint64_t present_admit[INTERP_ADMIT_COUNT];       /* ... shown, by admission (paired, snapped by reason) */
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */

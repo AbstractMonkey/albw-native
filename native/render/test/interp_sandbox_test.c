@@ -4767,6 +4767,7 @@ static void present_alpha_child(void) {
     CHECK(interp_parse_alpha("0.5", &a) && a == 0.5f);
     CHECK(interp_parse_alpha("1", &a) && a == 1.0f);
     CHECK(interp_parse_alpha("1e-3", &a) && a > 0.0f && a < 0.01f);
+    CHECK(interp_parse_alpha("1.0000000000000001", &a) && a == 1.0f);   /* 1.0 as a double: accepted as 1 (review F6) */
     static const char *const bad[] = {"0", "-0", "-0.5", "1.5", "1.0001", "nan", "NaN", "inf", "-inf", "", "abc", "0.5x",
                                       "0.5 ", "1e-60",
                                       " 0.5", "\t1", "1.00000001"};   /* review: leading space; > 1 rounding to 1.0f */
@@ -4851,7 +4852,7 @@ static void present_alpha_child(void) {
     CHECK(q1.admit[INTERP_ADMIT_PAIRED] == q0.admit[INTERP_ADMIT_PAIRED] + 1);
     CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED);   /* the present ran after the compare */
     CHECK(interp_present_take() != 0);
-    CHECK(report_has("debug present: replays"));
+    CHECK(report_has("debug present: replays") && report_has(" published "));   /* handed to the composite (review F5) */
     render_frame_end();
     /* review: VERIFY and the debug present, the replay falls back - the identity probe and the present replay the same
        frame, and the fallback reason is counted once for it (the present's in present_fallbacks) */

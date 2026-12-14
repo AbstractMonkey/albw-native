@@ -588,8 +588,9 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      so a paired replay shows the current frame verbatim (its output equals the `alpha = 1.0` output). A paired replay
      stamps the previous frame with its fence too. `ALBW_INTERP_ALPHA=<a>` (needs `ALBW_INTERP=1`; off on Android) makes
      the present replay every eligible sealed frame at `a` and composite `replay_screen[0]` for the top screen (5.2.3);
-     a failed replay or a present of another top buffer composites the canonical target (the "debug present:" counts,
-     `interp-present:` lines); an ineligible seal is not replayed and composites it too (counted under the producer's
+     a failed replay, a present of another top buffer, or a present whose canonical scan-out cleared the top screen
+     composites the canonical target (the "debug present:" counts, `interp-present:` lines; "published" counts replays
+     handed to the composite, which reach the screen only where the layout shows the top screen); an ineligible seal is not replayed and composites it too (counted under the producer's
      ineligible-seal fallback reasons, no `interp-present:` line). With `ALBW_INTERP_VERIFY=1` as well, the `alpha = 1.0` compare runs first and the present
      after it. **Gate (3) is met under the debug present:** `ALBW_SHOT` and save thumbnails read canonical
      `screens[0..1]`, which the debug present never writes; the real-game check is an `ALBW_SHOT` / `ALBW_INTERP_HASH`

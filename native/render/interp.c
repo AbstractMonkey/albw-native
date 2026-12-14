@@ -1646,7 +1646,7 @@ void interp_producer_report(FILE *fp) {
     for (int i = 1; i < INTERP_FB_COUNT; i++)
         if (s.fallback[i]) fprintf(fp, " %s %llu", FB_NAME[i], (unsigned long long)s.fallback[i]);
     if (s.present_replays) {
-        fprintf(fp, " | debug present: replays %llu shown %llu fallbacks %llu other-top %llu |", (unsigned long long)s.present_replays,
+        fprintf(fp, " | debug present: replays %llu published %llu fallbacks %llu other-top %llu |", (unsigned long long)s.present_replays,
                 (unsigned long long)s.presented, (unsigned long long)s.present_fallbacks, (unsigned long long)s.present_other_top);
         for (int i = 0; i < INTERP_ADMIT_COUNT; i++)
             if (s.present_admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)s.present_admit[i]);
