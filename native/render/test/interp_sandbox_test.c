@@ -4973,6 +4973,47 @@ static void present_failed_copy_child(void) {
 }
 static void test_present_failed_copy(void) { run_child(present_failed_copy_child); }
 
+/* 29 (GPT 6.3 Astra review of #136, F7): ALBW_INTERP_ALPHA itself, read from the environment as at process start (the
+   rest of test 29 uses the debug setter): with ALBW_INTERP=1 the present replays at that alpha (paired: below 1);
+   without ALBW_INTERP, or with an alpha outside (0, 1], nothing is presented */
+static void present_alpha_env_run(const char *interp, const char *alpha, int expect) {
+    InterpProducerStats s0, s1;
+    if (interp) setenv("ALBW_INTERP", interp, 1); else unsetenv("ALBW_INTERP");
+    setenv("ALBW_INTERP_ALPHA", alpha, 1);
+    interp_debug_cfg_reload();
+    interp_debug_set_present_alpha(-1.0f);   /* ALBW_INTERP_ALPHA's */
+    interp_debug_set_producer_modes(0, 0, NULL);
+    CHECK(interp_enabled() == (interp != NULL));
+    if (!interp) {
+        CHECK(!interp_producer_wanted());
+        return;
+    }
+    prod_frame(0, 1);   /* a frame for the next one to pair with */
+    render_frame_end();
+    (void)interp_present_take();
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    unsigned t = interp_present_take();
+    if (expect) {
+        CHECK(s1.present_replays == s0.present_replays + 1 && s1.presented == s0.presented + 1);
+        CHECK(s1.present_admit[INTERP_ADMIT_PAIRED] == s0.present_admit[INTERP_ADMIT_PAIRED] + 1);   /* alpha < 1 */
+        CHECK(t != 0);
+    } else {
+        CHECK(s1.present_replays == s0.present_replays && t == 0);
+    }
+    render_frame_end();
+}
+static void present_alpha_env_child(void) {
+    unsetenv("ALBW_INTERP_HASH");
+    unsetenv("ALBW_INTERP_VERIFY");
+    present_alpha_env_run("1", "0.5", 1);
+    present_alpha_env_run(NULL, "0.5", 0);   /* needs ALBW_INTERP=1 */
+    present_alpha_env_run("1", "1.5", 0);    /* not in (0, 1] */
+    present_alpha_env_run("1", "0.5", 1);
+}
+static void test_present_alpha_env(void) { run_child(present_alpha_env_child); }
+
 /* issue #102 (1) on the internal-scale and widescreen paths (GPT 6.3 Astra review of #136, F2): a shown display whose
    image is re-created by render_set_scale / render_set_widescreen and gets no framebuffer. Its picture was not carried
    across: not shown, not scanned out, until a copy into a working image succeeds. A later rescale that succeeds does
@@ -5155,6 +5196,7 @@ static int run_suite(void) {
     test_producer_wiring();
     test_present_alpha();
     test_present_failed_copy();
+    test_present_alpha_env();
     test_final_canon_read_fallback();
     test_final_pending_unpresented();
     test_final_abandon_hash_line();

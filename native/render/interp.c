@@ -126,6 +126,15 @@ static void ip_cfg_load(void) {
     g_stage_max = (size_t)mb << 20;
 }
 
+#ifdef ALBW_TEST_HOOKS
+void interp_debug_cfg_reload(void) {   /* as at process start: the next ip_cfg_load reads the environment again */
+    g_enabled = g_perf_on = -1;
+    g_seed_on = 1;
+#ifndef ALBW_ANDROID
+    g_present_alpha = 0.0f;
+#endif
+}
+#endif
 void interp_set_enabled(int on) { ip_cfg_load(); g_enabled = on != 0; }
 int interp_enabled(void) { ip_cfg_load(); return g_enabled; }
 int interp_perf_enabled(void) { ip_cfg_load(); return g_perf_on; }

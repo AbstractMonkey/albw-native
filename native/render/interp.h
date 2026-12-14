@@ -398,6 +398,8 @@ void interp_debug_set_post_hook(void (*fn)(void));
 void interp_debug_set_cfg_hook(void (*fn)(void));
 /* 0: behave as if glFenceSync were unavailable (the INTERP_NULL_FENCE_GRACE path) */
 void interp_debug_set_fences(int on);
+/* the ALBW_INTERP* environment read again on the next call, as at process start (a forked child's own environment) */
+void interp_debug_cfg_reload(void);
 /* 1: the render lock was free (taken and released), 0: another thread holds it (render.c) */
 int render_debug_trylock(void);
 /* ALBW_RENDER_DUMP's frame range (-1: off), set after init (render.c) */
