@@ -15,7 +15,8 @@ static float clamp01(float a) { return a > 0.0f ? (a < 1.0f ? a : 1.0f) : 0.0f; 
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 /* A value counts as valid only when finite and |v| <= INTERP_MAX_ABS. Game coordinates, matrix entries and light
  * vectors are orders of magnitude smaller; the bound keeps every intermediate (products of up to three inputs,
- * sums of squares) finite, so overflow can never turn a classification alpha-dependent or a result non-finite. */
+ * sums of squares) finite, so overflow can never turn a classification alpha-dependent. A mid-alpha result can
+ * still leave the range (interp_math.h): each evaluator checks it. */
 #define INTERP_MAX_ABS 1e12f
 static int finite_n(const float *v, int n)
 {
@@ -606,20 +607,27 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
     alpha = clamp01(alpha);
     if (light_endpoint(v0, dv0, v1, dv1, view_a, alpha, out))
         return 0;
-    if (d > INTERP_NLERP_DOT) {
-        k0 = 1.0f - alpha;
-        k1 = alpha;
-    } else { /* theta from its sine |w0 x w1| and cosine d */
-        float c[3] = {w0[1] * w1[2] - w0[2] * w1[1], w0[2] * w1[0] - w0[0] * w1[2], w0[0] * w1[1] - w0[1] * w1[0]};
-        float th = angle_sc(len3(c), d), s = sinf(th);
-        k0 = sinf((1.0f - alpha) * th) / s;
-        k1 = sinf(alpha * th) / s;
+    if (alpha == 0.0f || alpha == 1.0f) { /* the recovered endpoint (lerpf(l0, l1, 1) need not be l1) */
+        const float *we = alpha == 0.0f ? w0 : w1;
+        float le = alpha == 0.0f ? l0 : l1;
+        for (int i = 0; i < 3; i++)
+            w[i] = we[i] * le;
+    } else {
+        if (d > INTERP_NLERP_DOT) {
+            k0 = 1.0f - alpha;
+            k1 = alpha;
+        } else { /* theta from its sine |w0 x w1| and cosine d */
+            float c[3] = {w0[1] * w1[2] - w0[2] * w1[1], w0[2] * w1[0] - w0[0] * w1[2], w0[0] * w1[1] - w0[1] * w1[0]};
+            float th = angle_sc(len3(c), d), s = sinf(th);
+            k0 = sinf((1.0f - alpha) * th) / s;
+            k1 = sinf(alpha * th) / s;
+        }
+        for (int i = 0; i < 3; i++)
+            w[i] = k0 * w0[i] + k1 * w1[i];
+        float lw = len3(w), mag = lerpf(l0, l1, alpha) / lw;
+        for (int i = 0; i < 3; i++)
+            w[i] *= mag;
     }
-    for (int i = 0; i < 3; i++)
-        w[i] = k0 * w0[i] + k1 * w1[i];
-    float lw = len3(w), mag = lerpf(l0, l1, alpha) / lw;
-    for (int i = 0; i < 3; i++)
-        w[i] *= mag;
     for (int i = 0; i < 3; i++) /* back to view space: d = -R w */
         out[i] = -dot3(view_a + i * 4, w);
     return light_out(0, dv1, out);

@@ -469,12 +469,18 @@ interp_math_imports() {
     fi
     clang "${tgt[@]}" -std=gnu11 -O2 -Wall -Wextra -Werror -fno-strict-aliasing -fno-stack-protector \
         -c native/render/interp_math.c -o "$TMP/interp_math_imports$m.o" || return 1
+    # fail closed: an nm that fails or is missing must not read as "no imports"
+    local raw imports
+    raw=$(nm -u "$TMP/interp_math_imports$m.o") || { echo "interp_math imports: nm -u failed"; return 1; }
+    imports=$(awk '{print $NF}' <<<"$raw")
+    # Mach-O prefixes C symbols with an underscore; ELF does not (an ELF "_sinf" is not sinf)
+    [[ $(uname -s) == Darwin ]] && imports=$(sed 's/^_//' <<<"$imports")
     # linker-provided, not library imports: the PIC base (_GLOBAL_OFFSET_TABLE_) and i386 pc thunks
-    local imports
-    imports=$(nm -u "$TMP/interp_math_imports$m.o" | awk '{print $NF}' | sed 's/^_//' \
-        | grep -vE '^(GLOBAL_OFFSET_TABLE_|_?_x86\.get_pc_thunk\..*)$')
+    imports=$(grep -vE '^_*(GLOBAL_OFFSET_TABLE_|x86\.get_pc_thunk\..*)$' <<<"$imports")
     bad=$(grep -vxF -f <(tr ' ' '\n' <<<"$allowed") <<<"$imports")
     [[ -z $bad ]] || { echo "interp_math.c ($m-bit) imports functions outside [$allowed]:"; echo "$bad" | sed 's/^/    /'; return 1; }
+    # positive control: interp_skel_eval's variable-size copy is a memcpy call on every target
+    grep -qx memcpy <<<"$imports" || { echo "interp_math imports: memcpy missing from the nm -u list (unreadable output?)"; return 1; }
     echo "  interp_math.c ($m-bit) imports: $(tr '\n' ' ' <<<"$imports")"
 }
 

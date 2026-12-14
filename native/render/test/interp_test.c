@@ -101,6 +101,36 @@ static double rot_angle(const float a[12], const float b[12])
 
 static double quat_angle(InterpQuat q) { double w = fabs((double)q.w); return 2.0 * acos(w > 1 ? 1 : w) / DEG; }
 
+/* o = a * b (affine 3x4) in double precision, rounded once: the reference for interp_mtx34_mul */
+static void mul_ref(const float a[12], const float b[12], float o[12])
+{
+    double r[12];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 4; j++)
+            r[i * 4 + j] = (double)a[i * 4] * b[j] + (double)a[i * 4 + 1] * b[4 + j] + (double)a[i * 4 + 2] * b[8 + j] +
+                           (j == 3 ? (double)a[i * 4 + 3] : 0.0);
+    for (int i = 0; i < 12; i++) o[i] = (float)r[i];
+}
+
+/* ---- primitives: product and inverse against double-precision references (a general axis, so every
+ * off-diagonal term matters) ---- */
+
+static void test_mtx_primitives(void)
+{
+    float a[12], b[12], o[12], ref[12], inv[12];
+    mk(a, 1, 2, 3, 37, (const double[]){1.5, 0.7, 2.2}, (const double[]){0.4, -1.3, 2.1});
+    mk(b, -2, 0.5, 1, 71, (const double[]){0.8, 1.9, 1.1}, (const double[]){-0.6, 0.9, 1.7});
+    interp_mtx34_mul(a, b, o);
+    mul_ref(a, b, ref);
+    CHECK(max_diff(o, ref, 12) < 4 * EPS);
+    CHECK_NEAR(interp_mtx34_inverse(a, inv), det3d(a), 1e-5);
+    mul_ref(a, inv, o); /* A * A^-1 = I, computed independently of interp_mtx34_mul */
+    const float id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    CHECK(max_diff(o, id, 12) < 4 * EPS);
+    mul_ref(inv, a, o);
+    CHECK(max_diff(o, id, 12) < 4 * EPS);
+}
+
 /* ---- SLERP ---- */
 
 static void test_slerp(void)
@@ -277,13 +307,15 @@ static void skel_pose(float *w, double arm_deg, double elbow_deg, double root_x)
     const double s[3] = {1.5, 1.5, 1.5}, troot[3] = {root_x, 0, 0}, tsh[3] = {0, 1, 0}, tel[3] = {2, 0, 0},
                  tprop[3] = {0, 0, 1}, t4[3] = {7, 7, 7};
     float l[12];
-    mk(w + 0 * 12, 0, 1, 0, 0, s, troot);
+    /* the root is tilted about a general axis, so the parent inverse and the product use every term; the
+     * reference composes with mul_ref, not the multiply under test */
+    mk(w + 0 * 12, 1, 2, 0.5, 25, s, troot);
     mk(l, 0, 0, 1, arm_deg, ONE, tsh); /* shoulder: the 60 degree swing */
-    interp_mtx34_mul(w + 0 * 12, l, w + 3 * 12);
+    mul_ref(w + 0 * 12, l, w + 3 * 12);
     mk(l, 0, 0, 1, elbow_deg, ONE, tel); /* elbow at 2 units along the upper arm */
-    interp_mtx34_mul(w + 3 * 12, l, w + 1 * 12);
+    mul_ref(w + 3 * 12, l, w + 1 * 12);
     mk(l, 1, 0, 0, 20, ONE, tprop);
-    interp_mtx34_mul(w + 0 * 12, l, w + 2 * 12);
+    mul_ref(w + 0 * 12, l, w + 2 * 12);
     mk(w + 4 * 12, 1, 1, 0, 33, ONE, t4);
 }
 
@@ -411,6 +443,31 @@ static void test_hierarchy_ssc_limitation(void)
     CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
 }
 
+/* known limitation: H3D scale mode 2 (Softimage, func_00677B90) under a NON-uniformly scaled parent is not
+ * exact either. It composes the unscaled world Wu[c] = Wu[p] * [R_c | diag(S_p) T_c], accumulates
+ * S[c] = S[p] * s_c componentwise and applies W = Wu * diag(S) last, so W[p]^-1 W[c] = diag(1 / S_p) R_c
+ * diag(S_p) diag(s_c): sheared whenever S_p is non-uniform and R_c is not axis-aligned. Mode 0 (Standard,
+ * W[c] = W[p] * L_c) of the same pose interpolates. */
+static void test_hierarchy_softimage_limitation(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double sp[3] = {2, 1, 1}, tc[3] = {1, 0.5, 0}, tcs[3] = {2 * 1, 1 * 0.5, 0}; /* diag(S_p) T_c */
+    float w0[24], w1[24], l[12];
+    InterpBone bones[2];
+    mk(w0, 0, 0, 1, 0, sp, ZERO); /* root: Wu = I, S = (2, 1, 1) */
+    memcpy(w1, w0, 48);
+    /* mode 2, child rotating 40 -> 45 degrees about z with s_c = 1: W[c] = [Rz * diag(S_p) | diag(S_p) T_c] */
+    mk(w0 + 12, 0, 0, 1, 40, sp, tcs);
+    mk(w1 + 12, 0, 0, 1, 45, sp, tcs);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
+    /* the control, mode 0: W[c] = W[p] * [Rz | T_c] */
+    mk(l, 0, 0, 1, 40, ONE, tc);
+    interp_mtx34_mul(w0, l, w0 + 12);
+    mk(l, 0, 0, 1, 45, ONE, tc);
+    interp_mtx34_mul(w1, l, w1 + 12);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == 0);
+}
+
 /* non-finite bones: never SAME, never success */
 static void test_hierarchy_nonfinite(void)
 {
@@ -467,6 +524,12 @@ static void test_view_and_cuts(void)
     float p2[16], ortho[16] = {0, 0.01f, 0, 0, -0.02f, 0, 0, 0, 0, 0, -0.01f, -1, 0, 0, 0, 1};
     CHECK(interp_view_cut(id, r1, persp, persp, 0) == 0);
     CHECK(interp_view_cut(id, r1, persp, ortho, 0) == INTERP_CUT_PROJ);
+    /* the type flip alone: an ortho with the perspective's xy focal entries */
+    memcpy(p2, persp, sizeof p2);
+    p2[14] = 0; p2[15] = 1;
+    CHECK(interp_view_cut(id, r1, persp, p2, 0) == INTERP_CUT_PROJ);
+    CHECK(interp_view_cut(id, r1, p2, persp, 0) == INTERP_CUT_PROJ);
+    CHECK(interp_view_cut(id, r1, p2, p2, 0) == 0);
     memcpy(p2, persp, sizeof p2);
     p2[1] *= 1.2f; p2[4] *= 1.2f; /* 20 % zoom: interpolate */
     CHECK(interp_view_cut(id, r1, persp, p2, 0) == 0);
@@ -489,6 +552,10 @@ static void test_view_and_cuts(void)
     memcpy(bad, r1, sizeof bad);
     bad[0] *= 1.1f;
     CHECK(interp_view(id, bad, 0.5f, o) == INTERP_CUT_SHEAR && memcmp(o, bad, sizeof o) == 0);
+    /* the bit-identity fast path precedes the shape guards (spec 6.2.1): a bit-identical non-orthonormal pair
+     * is SAME (output curr, as a cut would be); interp_view_cut has no SAME path and reports the shear */
+    CHECK(interp_view(bad, bad, 0.5f, o) == INTERP_SAME && memcmp(o, bad, sizeof o) == 0);
+    CHECK(interp_view_cut(bad, bad, NULL, NULL, 0) == INTERP_CUT_SHEAR);
     /* non-finite views: never SAME, never success, out = curr */
     memcpy(bad, id, sizeof bad);
     bad[7] = NAN;
@@ -591,6 +658,19 @@ static void test_light_replay_view(void)
     CHECK(dist3(o, want) < EPS);
     CHECK(interp_light_dir(id, d, id, d, rv, 1.0f, o) == 0 && dist3(o, want) < EPS);
     CHECK(interp_light_dir(id, d, id, d, id, 0.5f, o) == INTERP_SAME && memcmp(o, d, sizeof o) == 0);
+    /* alpha 0 / 1 under a replay view that is not the producing one: the recovered endpoint itself, not a
+     * magnitude lerp (1e8 + (1 - 1e8) * 1 is 0 in single precision) */
+    float rz[12];
+    mk(rz, 0, 0, 1, 90, ONE, ZERO);
+    const float big[3] = {1e8f, 0, 0};
+    CHECK(interp_light_dir(id, big, id, d, rz, 1.0f, o) == 0);
+    CHECK_NEAR(o[0], 0.0, EPS);
+    CHECK_NEAR(o[1], 1.0, EPS);
+    CHECK_NEAR(o[2], 0.0, EPS);
+    CHECK(interp_light_dir(id, d, id, big, rz, 0.0f, o) == 0);
+    CHECK_NEAR(o[1], 1.0, EPS);
+    CHECK(interp_light_dir(id, big, id, d, rz, 0.0f, o) == 0);
+    CHECK_NEAR(o[1] / 1e8, 1.0, 1e-6);
 }
 
 /* non-finite light data: INTERP_CUT_NONFINITE with out = curr; overflow-safe norms */
@@ -669,6 +749,22 @@ static void test_light_dir(void)
     CHECK(interp_light_dir(id, d0, id, d1, id, 0.5f, o) == 0);
     CHECK_NEAR(o[0], sqrt(0.5), EPS);
     CHECK_NEAR(o[2], sqrt(0.5), EPS);
+    /* off the midpoint (where nlerp and slerp agree by symmetry): constant angular velocity, the angle
+     * from d0 is 90 a degrees (nlerp gives 18.4 at a = 0.25) */
+    for (int k = 1; k < 4; k += 2) {
+        float a = k / 4.0f;
+        CHECK(interp_light_dir(id, d0, id, d1, id, a, o) == 0);
+        CHECK_NEAR(o[0], cos(90.0 * a * DEG), EPS);
+        CHECK_NEAR(o[1], 0.0, EPS);
+        CHECK_NEAR(o[2], sin(90.0 * a * DEG), EPS);
+    }
+    /* the magnitude lerps while the direction slerps: |d| 1 -> 3 is 2 at a = 0.5 */
+    const float d3[3] = {0, 0, 3};
+    CHECK(interp_light_dir(id, d0, id, d3, id, 0.5f, o) == 0);
+    CHECK_NEAR(o[0], 2.0 * sqrt(0.5), 2 * EPS);
+    CHECK_NEAR(o[2], 2.0 * sqrt(0.5), 2 * EPS);
+    CHECK(interp_light_dir(id, d0, id, d3, id, 0.25f, o) == 0);
+    CHECK_NEAR(sqrt((double)o[0] * o[0] + (double)o[1] * o[1] + (double)o[2] * o[2]), 1.5, 2 * EPS);
     /* antipodal guard: a direction flipping (dot < -0.999) has no shortest arc -> snap to curr */
     float n0[3] = {-1, 0, 0}, n1[3] = {0.9999f, 0.01f, 0};
     CHECK(interp_light_dir(id, d0, id, n0, id, 0.5f, o) == INTERP_CUT_ANTIPODAL && memcmp(o, n0, sizeof o) == 0);
@@ -749,6 +845,11 @@ static void test_uv_wrap(void)
     a[0] = 3e38f; b[0] = -3e38f;
     CHECK(interp_texmtx(a, b, 0, 0, 0.0f, o) == INTERP_CUT_NONFINITE);
     CHECK(interp_texmtx(a, b, 0, 0, 0.5f, o) == INTERP_CUT_NONFINITE);
+    /* in-range endpoints (9e11) whose delta (1.8e12) leaves the range: the delta guard, not the input check,
+     * cuts at every alpha */
+    a[0] = -9e11f; b[0] = 9e11f;
+    for (int k = 0; k < 3; k++)
+        CHECK(interp_texmtx(a, b, 0, 0, 0.5f * (float)k, o) == INTERP_CUT_NONFINITE && memcmp(o, b, sizeof o) == 0);
 }
 
 /* rigid / TRS non-finite and alpha-independence */
@@ -784,6 +885,54 @@ static void test_cut_alpha_independent(void)
     for (int k = 0; k < 3; k++) CHECK(interp_texmtx(t0, t1, 0, 0, al[k], o) == INTERP_CUT_UV_WRAP);
 }
 
+/* in-range endpoints do not bound a mid-alpha result: the classification passes (it takes no alpha), the
+ * endpoints come back exactly, and only the sub-frame whose result leaves the 1e12 range is
+ * INTERP_CUT_NONFINITE with out = curr. Far outside game data (bone scales ~1, coordinates ~1e4). */
+#define CHAIN 20
+static void test_mid_alpha_overflow(void)
+{
+    /* 20 consecutive bones, locals Rz(+90) diag(4, 0.25, 1) in prev and Rz(-90) diag(4, 0.25, 1) in curr:
+     * pairs of locals cancel to a half turn, so every world entry stays <= 4 at both ends, but at alpha 0.5
+     * the rotations slerp to identity and the x scale compounds to 4^20 ~ 1.1e12 */
+    static float w0[CHAIN * 12], w1[CHAIN * 12], out[CHAIN * 12];
+    uint16_t par[CHAIN];
+    InterpBone bones[CHAIN];
+    const double s[3] = {4, 0.25, 1};
+    float l0[12], l1[12];
+    mk(l0, 0, 0, 1, 90, s, ZERO);
+    mk(l1, 0, 0, 1, -90, s, ZERO);
+    for (int b = 0; b < CHAIN; b++) {
+        par[b] = b == 0 ? 0xFFFF : (uint16_t)(b - 1);
+        if (b == 0) {
+            memcpy(w0, l0, 48);
+            memcpy(w1, l1, 48);
+        } else {
+            interp_mtx34_mul(w0 + (b - 1) * 12, l0, w0 + b * 12);
+            interp_mtx34_mul(w1 + (b - 1) * 12, l1, w1 + b * 12);
+        }
+    }
+    double big = 0;
+    for (int i = 0; i < CHAIN * 12; i++) {
+        if (fabs(w0[i]) > big) big = fabs(w0[i]);
+        if (fabs(w1[i]) > big) big = fabs(w1[i]);
+    }
+    CHECK(big <= 4.0 + 1e-3);
+    CHECK(interp_skel_prepare(CHAIN, par, w0, w1, bones) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 0.0f, out) == 0 && memcmp(out, w0, sizeof out) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 1.0f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+    CHECK(interp_skel_eval(CHAIN, bones, w0, w1, 0.5f, out) == INTERP_CUT_NONFINITE);
+    CHECK(memcmp(out, w1, sizeof out) == 0);
+    /* a rigid matrix with entries 8.98e11 (in range) at both ends: Rz(+/-45) diag(1.27e12, 1, 1) */
+    float m0[12], m1[12], o[12];
+    const double sx[3] = {1.27e12, 1, 1};
+    mk(m0, 0, 0, 1, 45, sx, ZERO);
+    mk(m1, 0, 0, 1, -45, sx, ZERO);
+    CHECK(interp_rigid(m0, m1, 0.0f, o) == 0 && memcmp(o, m0, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 1.0f, o) == 0 && memcmp(o, m1, sizeof o) == 0);
+    CHECK(interp_rigid(m0, m1, 0.5f, o) == INTERP_CUT_NONFINITE && memcmp(o, m1, sizeof o) == 0);
+}
+#undef CHAIN
+
 /* interp_trs_lerp at alpha 0 / 1 returns the endpoint TRS exactly (1e8 -> 1 would give 0 at alpha 1) */
 static void test_trs_lerp_endpoints(void)
 {
@@ -798,6 +947,7 @@ int main(void)
 {
     test_slerp();
     test_slerp_shortest_arc();
+    test_mtx_primitives();
     test_trs_roundtrip();
     test_rigid_mirrored();
     test_rigid_guards();
@@ -805,6 +955,7 @@ int main(void)
     test_hierarchy_guards();
     test_hierarchy_child_jump();
     test_hierarchy_ssc_limitation();
+    test_hierarchy_softimage_limitation();
     test_hierarchy_nonfinite();
     test_view_and_cuts();
     test_light_orbit();
@@ -816,6 +967,7 @@ int main(void)
     test_nonfinite_rigid();
     test_cut_alpha_independent();
     test_trs_lerp_endpoints();
+    test_mid_alpha_overflow();
     if (fails) { fprintf(stderr, "interp_test: %d of %d checks failed\n", fails, checks); return 1; }
     printf("interp_test: ok (%d checks)\n", checks);
     return 0;

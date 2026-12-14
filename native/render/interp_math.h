@@ -16,15 +16,28 @@
  *   any INTERP_CUT_*    do not interpolate: output == curr (a camera cut, a teleport, a degenerate or
  *                       non-TRS matrix, ...). The caller shows canonical curr at every sub-frame.
  * alpha is clamped to [0, 1] (no extrapolation, §9).
+ * INTERP_SAME is tested right after the INTERP_CUT_NONFINITE check and before every shape guard (shear,
+ * degenerate, handedness, ...; spec §6.2.1 puts the bit-identity fast path first): bit-identical endpoints
+ * return INTERP_SAME even when they would fail a guard, and the output is curr either way.
+ * interp_view_cut has no SAME path and reports the guard.
+ * out must not overlap any input (prev / curr, w0 / w1, v0 / v1 / view_a, pv / dv): the endpoints are
+ * reused for every sub-frame of the tick, and the INTERP_CUT_NONFINITE fallback copies curr into out.
+ * Only interp_mtx34_mul allows out == a or b.
  *
- * The cut classification depends only on the endpoints (and, for lights, the replay view), never on
- * alpha: a pair that cuts at alpha 0.5 also cuts at alpha 0 and 1. Only then do alpha 0 / 1 short-cut.
+ * The guards (interp_view_cut, interp_skel_prepare and the guard phase of each evaluator) depend only on
+ * the endpoints (and, for lights, the replay view), never on alpha: a pair the guards cut at alpha 0.5 is
+ * cut at alpha 0 and 1 too. Only then do alpha 0 / 1 short-cut. Separately, each evaluator checks its
+ * result: when the value at some alpha in (0, 1) leaves the 1e12 range it returns INTERP_CUT_NONFINITE
+ * with output == curr for that sub-frame only (alpha 0 / 1 never do, they return an endpoint). In-range
+ * endpoints do not bound a mid-alpha result: an anisotropically scaled bone chain whose rotations cancel
+ * grows by the product of its local scales. Game data is far from this; the caller shows curr for that
+ * sub-frame and may latch it for the rest of the tick.
  *
  * Non-finite data. A NaN / inf, or a magnitude above 1e12 (out of range for any game value; it keeps every
- * intermediate finite, so classification never depends on alpha through overflow), anywhere in an input (either endpoint, a projection, a producing or replay
- * view), in an intermediate the classification computes (an eye, a world-space light, a wrapped UV
- * delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical NaN
- * endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
+ * intermediate of the classification finite), anywhere in an input (either endpoint, a projection, a
+ * producing or replay view), in an intermediate the classification computes (an eye, a world-space light,
+ * a wrapped UV delta), or in the result is INTERP_CUT_NONFINITE, checked before INTERP_SAME (bit-identical
+ * NaN endpoints are not "same"). The output is then still a verbatim copy of curr, so when curr itself is
  * non-finite the output is non-finite too: the caller must treat any INTERP_CUT_NONFINITE result as
  * "no valid interpolated value" and validate curr itself if it is to be shown.
  *
@@ -33,9 +46,10 @@
  * wrap a local round-half-away-from-zero identical to roundf.
  *
  * Known limitation (hierarchy). Children decompose as parent-local TRS L = W[parent]^-1 W. That is exact
- * for H3D scale modes 0 (Standard) and 2 (Softimage) and for mode 1 (Maya segment-scale-compensation)
- * under a uniformly scaled parent; under a NON-uniformly scaled parent, Maya SSC yields a sheared L,
- * which is INTERP_CUT_SHEAR and snaps the whole skeleton for that tick. Shear is not interpolated.
+ * for H3D scale mode 0 (Standard), and for modes 1 (Maya segment-scale-compensation) and 2 (Softimage,
+ * func_00677B90: unscaled world times the accumulated componentwise scale) only under a uniformly scaled
+ * parent (for mode 2, a uniform accumulated parent scale). Under a NON-uniformly scaled parent both yield a
+ * sheared L, which is INTERP_CUT_SHEAR and snaps the whole skeleton for that tick. Shear is not interpolated.
  */
 #ifndef ALBW_RENDER_INTERP_MATH_H
 #define ALBW_RENDER_INTERP_MATH_H
@@ -111,7 +125,7 @@ InterpResult interp_rigid(const float prev[12], const float curr[12], float alph
  * for all its sub-frames. latch = the caller's INTERP_CUT_PENDING / INTERP_CUT_NONCONSEC bits;
  * proj0 / proj1 are the 4x4 row-major ProjMtx (c0..c3) or NULL to skip that check.
  * interp_view: E = -R^T t, slerp R, lerp E, t(alpha) = -R(alpha) E(alpha). Calls interp_view_cut with
- * no latch / projection itself (a non-orthonormal view is INTERP_CUT_SHEAR). */
+ * no latch / projection itself (a non-orthonormal, non-identical view is INTERP_CUT_SHEAR). */
 InterpResult interp_view_cut(const float prev[12], const float curr[12], const float *proj0, const float *proj1,
                              InterpResult latch);
 InterpResult interp_view(const float prev[12], const float curr[12], float alpha, float out[12]);
@@ -157,7 +171,10 @@ InterpResult interp_light_dir(const float v0[12], const float dv0[3], const floa
  * TexMtx rows 0 / 1 produce s / t; their translations m[3] / m[7] interpolate across the wrap
  * (d = b - a; d -= round-half-away(d), i.e. roundf) only when that axis wraps Repeat (PICA wrap mode 2). A translation
  * change on a non-Repeat axis (clamp, border, mirrored repeat) is INTERP_CUT_UV_WRAP. Every other
- * element lerps linearly. */
+ * element lerps linearly. prev / curr / out are 3-row (12-float) buffers: TexMtx2 has only two rows
+ * (c17..c18, and c19 is the independently owned TexTran), so the caller pads it into a 12-float temp and
+ * never passes a contiguous register pointer. The Repeat wrap fits only the UV-attribute paths; projective
+ * texgen (m[3] divided by q) and TexTran need their own handling in the runtime wiring. */
 #define INTERP_WRAP_REPEAT 2
 InterpResult interp_texmtx(const float prev[12], const float curr[12], int wrap_s, int wrap_t, float alpha,
                            float out[12]);
