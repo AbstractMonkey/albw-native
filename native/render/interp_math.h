@@ -128,11 +128,14 @@ InterpResult interp_rigid(const float prev[12], const float curr[12], float alph
  * render/effects.c) or NULL to skip that check.
  * interp_view: E = -R^T t, slerp R, lerp E, t(alpha) = -R(alpha) E(alpha). Calls interp_view_cut with
  * no latch / projection itself (a non-orthonormal, non-identical view is INTERP_CUT_SHEAR).
- * interp_view_eye: E = -R^T t, the eye interp_view lerps (no check: any 12 floats). */
+ * interp_view_eye: E = -R^T t, the eye interp_view lerps (no check: any 12 floats).
+ * interp_view_motion: what interp_view_cut's TELEPORT / TURN guards measure, for telemetry: the eye distance
+ * |E1 - E0| and the angle (degrees, [0, 180]) between the two forward axes (row 2). NaN for non-finite input. */
 InterpResult interp_view_cut(const float prev[12], const float curr[12], const float *proj0, const float *proj1,
                              InterpResult latch);
 InterpResult interp_view(const float prev[12], const float curr[12], float alpha, float out[12]);
 void interp_view_eye(const float v[12], float e[3]);
+void interp_view_motion(const float prev[12], const float curr[12], float *eye_dist, float *fwd_deg);
 
 /* ---- parent-local hierarchy skinning (§6.2.4, func_00676BF4 layout) ----
  * w0 / w1 = nbones world matrices (12 floats each) of prev / curr; parent[b] >= nbones marks a root.

@@ -7097,16 +7097,20 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
     if ((d->surf_c >= 0 && !c) || (surf_d >= 0 && !z) || (!c && !z)) return 0;
     if (!d->blk[INTERP_BLK_STATE] || !d->blk[INTERP_BLK_VSF]) return 0;
     /* the Phase 1 scopes' patch (interp.c, interp.h InterpPatch): validated whole before anything (the state block too) is
-       applied, never partly applied (a refusal fails the whole replay: INTERP_FB_MISSING_RESOURCE). Each applied block is
-       cached with the key of the patch it was applied under (0: verbatim) */
+       applied, never partly applied (a refusal fails the whole replay: INTERP_FB_PATCH). Each applied block is cached with
+       the key of the patch it was applied under (0: verbatim) */
     uint32_t vkey = patch ? patch->vsf_key : 0, fkey = patch ? patch->fl_key : 0;
     if (patch) {
         if (patch->nspan > INTERP_PATCH_SPANS || patch->nfl > INTERP_PATCH_LIGHTS || !patch->nspan != !vkey || !patch->nfl != !fkey)
-            return 0;
-        if (patch->nfl) return 0;   /* no fragment-light override hook yet (the light scope adds it to fraglight_replay_apply) */
+            return INTERP_REPLAY_PATCH_REFUSED;
+        if (patch->nfl && !d->blk[INTERP_BLK_FL]) return INTERP_REPLAY_PATCH_REFUSED;   /* overrides of no snapshot */
+        for (int i = 0; i < patch->nfl; i++) {
+            const InterpFlLight *l = &patch->fl[i];
+            if (l->id >= 8 || !l->fields || (l->fields & ~(INTERP_FL_POS | INTERP_FL_SPOT))) return INTERP_REPLAY_PATCH_REFUSED;
+        }
         for (int i = 0; i < patch->nspan; i++) {
             const InterpRegSpan *s = &patch->span[i];
-            if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return 0;
+            if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return INTERP_REPLAY_PATCH_REFUSED;
         }
     }
     if (d->blk[INTERP_BLK_STATE] != g_rrp_blk[INTERP_BLK_STATE]) {
@@ -7126,7 +7130,8 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
         g_rrp_key[INTERP_BLK_VSF] = vkey;
     }
     if (d->blk[INTERP_BLK_FL] && (d->blk[INTERP_BLK_FL] != g_rrp_blk[INTERP_BLK_FL] || fkey != g_rrp_key[INTERP_BLK_FL])) {
-        if (!fraglight_replay_apply(arena + d->blk[INTERP_BLK_FL], arena)) return 0;
+        if (!fraglight_replay_apply(arena + d->blk[INTERP_BLK_FL], arena, patch ? patch->fl : NULL, patch ? patch->nfl : 0))
+            return 0;
         g_rrp_blk[INTERP_BLK_FL] = d->blk[INTERP_BLK_FL];
         g_rrp_key[INTERP_BLK_FL] = fkey;
     }

@@ -725,6 +725,21 @@ static void test_view_eye(void)
     mk(id, 0, 1, 0, 0, ONE, (const double[]){-1, -2, -3});
     interp_view_eye(id, e);
     CHECK(e[0] == 1.0f && e[1] == 2.0f && e[2] == 3.0f);
+    /* interp_view_motion: the quantities the TELEPORT / TURN guards threshold (telemetry, E11) */
+    float a[12], b[12], de, dth;
+    look_at(a, 0, 2, 6);
+    look_at(b, 6 * sin(30 * DEG), 2, 6 * cos(30 * DEG));
+    interp_view_motion(a, b, &de, &dth);
+    double e0[3] = {0, 2, 6}, e1[3] = {6 * sin(30 * DEG), 2, 6 * cos(30 * DEG)}, n0 = 0, n1 = 0, dd = 0, dot = 0;
+    for (int i = 0; i < 3; i++) { n0 += e0[i] * e0[i]; n1 += e1[i] * e1[i]; dd += (e1[i] - e0[i]) * (e1[i] - e0[i]); dot += e0[i] * e1[i]; }
+    CHECK_NEAR(de, sqrt(dd), 1e-5);
+    CHECK_NEAR(dth, acos(dot / sqrt(n0 * n1)) / DEG, 1e-3);
+    interp_view_motion(a, a, &de, &dth);
+    CHECK(de == 0.0f && dth == 0.0f);
+    memcpy(b, a, sizeof b);
+    b[3] = NAN;
+    interp_view_motion(a, b, &de, &dth);
+    CHECK(de != de && dth != dth);
 }
 
 /* non-finite light data: INTERP_CUT_NONFINITE with out = curr; overflow-safe norms */
