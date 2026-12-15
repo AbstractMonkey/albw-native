@@ -881,6 +881,33 @@ static void test_sub_state(void) {
         int shown = pace_sub_show(&f, 1, (uint64_t)i + 1, 1);
         CHECK(pace_sub_end(&f, shown, 50000000) != PACE_SUB_EV_LOST, "forced: never lost");
     }
+    /* a restart (the schedule active again after a display / eligibility change) forgets the late ticks from before:
+       two late ticks, the restart, one more late tick is a drop - not the third of three that lose the schedule */
+    PaceSub r;
+    pace_sub_reset(&r, 1, 0);
+    uint64_t rc = 1;
+    for (int i = 0; i < 2; i++) {
+        CHECK(pace_sub_show(&r, 1, rc++, 1) == 1, "restart: shown %d", i);
+        CHECK(pace_sub_end(&r, 1, 6000000) == PACE_SUB_EV_DROP, "restart: drop %d", i);
+        pace_sub_show(&r, 0, rc++, 1);
+        pace_sub_end(&r, 0, 0);
+    }
+    pace_sub_restart(&r);
+    CHECK(!r.drop_next && !r.have_last && r.drops == 2, "restart keeps the counts, drops the window");
+    CHECK(pace_sub_show(&r, 1, 500, 1) == 1, "after a restart: no gap to the last present before it");
+    CHECK(pace_sub_end(&r, 1, 6000000) == PACE_SUB_EV_DROP && !r.lost, "after a restart one late tick is a drop, not a loss");
+    /* without the restart the same third late tick within the window loses it */
+    PaceSub nr;
+    pace_sub_reset(&nr, 1, 0);
+    rc = 1;
+    for (int i = 0; i < 2; i++) {
+        pace_sub_show(&nr, 1, rc++, 1);
+        pace_sub_end(&nr, 1, 6000000);
+        pace_sub_show(&nr, 0, rc++, 1);
+        pace_sub_end(&nr, 0, 0);
+    }
+    pace_sub_show(&nr, 1, rc++, 1);
+    CHECK(pace_sub_end(&nr, 1, 6000000) == PACE_SUB_EV_LOST, "the third late tick in the window loses it");
     /* inactive: nothing is shown or wanted, and nothing is counted as a tick of the schedule */
     PaceSub z;
     pace_sub_reset(&z, 0, 0);
@@ -946,15 +973,16 @@ static void disp_retire(SimDisp *d, uint64_t t) {
         d->npend -= k;
     }
 }
-/* the swap's return */
-static uint64_t disp_swap(SimDisp *d, uint64_t t, uint32_t tag) {
+/* the swap's return; interval: refreshes the frame waits after the previous one (swap interval 1, or 2: the 60 Hz path's
+ * auto interval on a 120 Hz panel) */
+static uint64_t disp_swap_n(SimDisp *d, uint64_t t, uint32_t tag, int interval) {
     disp_retire(d, t);
     if (d->npend >= d->Q) {   /* blocks until the oldest waiting frame latches */
         t = d->pend[0] + 20000;
         disp_retire(d, t);
     }
     uint64_t at = disp_vblank_after(d, t);
-    if (d->nl && at <= d->last_latch) at = d->last_latch + d->R;
+    if (d->nl && at < d->last_latch + (uint64_t)interval * d->R) at = d->last_latch + (uint64_t)interval * d->R;
     d->last_latch = at;
     d->pend[d->npend++] = at;
     if (d->npend > d->qmax) d->qmax = d->npend;
@@ -967,6 +995,7 @@ static uint64_t disp_swap(SimDisp *d, uint64_t t, uint32_t tag) {
     d->tag[d->nl++] = tag;
     return t + 50000;   /* the swap call itself */
 }
+static uint64_t disp_swap(SimDisp *d, uint64_t t, uint32_t tag) { return disp_swap_n(d, t, tag, 1); }
 
 typedef struct {
     PaceClock c;
@@ -975,7 +1004,9 @@ typedef struct {
     SimDisp d;
     uint64_t ticks, maint, epoch0, base0, max_step, max_late, rephases, lost_ticks;
     uint64_t prev_count;
-    int sixty;   /* lost: the 60 Hz path (one present a tick) until TRY */
+    /* guest clock re-anchors (epoch / base changed) by a tick of the schedule, and by a lost tick (the 60 Hz path's
+       vsync lock, which follows the swap: allowed there) */
+    uint64_t anchors_sub, anchors_lost;
 } Sim120;
 
 static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
@@ -993,28 +1024,41 @@ static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
 
 /* one guest tick: the game's work, the presents (sub-frame then canonical, or canonical alone), the pacer (the
  * software grid with late-now, never re-anchored by a present), the scheduler's end of tick, then render_frame_end's
- * maintenance (one step a tick). replay_ok: the replay of this tick succeeded (0: snapped / failed) */
+ * maintenance (one step a tick). replay_ok: the replay of this tick succeeded (0: snapped / failed). A lost schedule
+ * runs platform.c's normal 60 Hz path until its retry: one present at swap interval 2 (plat_apply_vsync's auto on a
+ * 120 Hz panel) and pace_to's vsync lock, which re-anchors the clock at the swap's return (pace_clock_lock) */
 static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall) {
-    int want = pace_sub_want_next(&m->s);
+    int want = pace_sub_want_next(&m->s), lost = m->s.lost;
+    uint64_t e0 = m->c.epoch_ns, b0 = m->c.base;
     m->now += work;
     uint64_t count = pace_clock_count(&m->c, m->now);
     if (m->ticks && count - m->prev_count > m->max_step) m->max_step = count - m->prev_count;
     m->prev_count = count;
     int shown = pace_sub_show(&m->s, want && replay_ok, count, 1);
     uint32_t tk = (uint32_t)(m->ticks << 1);
-    if (shown) {
+    if (lost) {
+        m->now = disp_swap_n(&m->d, m->now + 300000, tk | 1, 2) + stall;
+        pace_clock_lock(&m->c, &m->frame, m->now);
+    } else if (shown) {
         m->now = disp_swap(&m->d, m->now + 300000, tk) + stall;
         m->now = disp_swap(&m->d, m->now + 300000, tk | 1);
     } else {
         m->now = disp_swap(&m->d, m->now + 300000, tk | 1) + stall;
     }
-    uint64_t late = pace_sub_late(&m->c, m->frame, m->now);
-    if (late > m->max_late) m->max_late = late;
-    int ev;
-    uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
-    t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
+    uint64_t late = 0;
+    int ev = PACE_SOFT_WAIT;
+    if (!lost) {
+        late = pace_sub_late(&m->c, m->frame, m->now);
+        if (late > m->max_late) m->max_late = late;
+        uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
+        t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
+        if (t) m->now = t;
+    }
     if (ev == PACE_SOFT_REPHASE) m->rephases++;
-    if (t) m->now = t;
+    if (m->c.epoch_ns != e0 || m->c.base != b0) {
+        if (lost) m->anchors_lost++;
+        else m->anchors_sub++;
+    }
     int sev = pace_sub_end(&m->s, shown, late);
     if (m->s.lost) m->lost_ticks++;
     (void)sev;
@@ -1127,7 +1171,12 @@ static void test_sub_sim_heavy(void) {
         if (m.s.losses && !lost_at) lost_at = (uint64_t)t + 1;
     }
     CHECK(lost_at > 0 && lost_at <= 60, "lost after %llu ticks", (unsigned long long)lost_at);
-    CHECK(m.c.epoch_ns == m.epoch0 && m.rephases == 0, "the guest clock kept its anchor");
+    /* no tick of the schedule moved the guest clock - also not the first ones after each retry, which hand over from
+       the 60 Hz lock's last anchor to the software grid; only the lost ticks' vsync lock did */
+    CHECK(m.anchors_sub == 0 && m.rephases == 0, "a tick of the schedule re-anchored the clock (%llu, rephases %llu)",
+          (unsigned long long)m.anchors_sub, (unsigned long long)m.rephases);
+    CHECK(m.anchors_lost > 0 && m.s.losses >= 2, "the lost ticks ran the 60 Hz lock (%llu anchors, %llu losses)",
+          (unsigned long long)m.anchors_lost, (unsigned long long)m.s.losses);
     CHECK(m.lost_ticks > 400, "most of it at 60 Hz (%llu ticks)", (unsigned long long)m.lost_ticks);
     CHECK(m.maint == 600, "maintenance went on every tick");
     sim120_free(&m);

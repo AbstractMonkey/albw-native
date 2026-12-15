@@ -452,6 +452,15 @@ static inline void pace_sub_reset(PaceSub *s, int active, int force) {
     s->force = force != 0;
 }
 
+/* the schedule runs again after a pause in it (inactive: another display, vsync, the setting): no previous present to
+ * measure a gap from, nothing to drop, and the late ticks from before do not count toward a loss. The backoff state
+ * (lost, wait, fails) and the counts stay */
+static inline void pace_sub_restart(PaceSub *s) {
+    s->have_last = 0;
+    s->drop_next = 0;
+    s->drops_win = 0;
+}
+
 /* the next tick should replay its in-between picture (render/interp.h: the sub-frame alpha, 0 otherwise) */
 static inline int pace_sub_want_next(const PaceSub *s) {
     return s->active && !s->lost && !s->drop_next;

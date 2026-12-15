@@ -3141,9 +3141,11 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
 }
 
 static void plat_composite(const Layout *l) {
-    albw_perf_scope_begin(PS_COMPOSITE);   /* perf metrics: render component */
+    /* perf metrics: render component. Not frame_rate 120's second composite (plat_sub_present): it runs after
+       perf_present_begin stamped the present, so its time is the present's (perf_wiring_check P2-1) */
+    if (!g_comp_repeat) albw_perf_scope_begin(PS_COMPOSITE);
     plat_composite_to(0, l);
-    albw_perf_scope_end(PS_COMPOSITE);
+    if (!g_comp_repeat) albw_perf_scope_end(PS_COMPOSITE);
 }
 
 
@@ -3268,6 +3270,7 @@ static int g_sub_force;                   /* ALBW_FPS_FORCE=1 (debug, the headle
 static int g_fps_env;                     /* ALBW_FPS=60|120 for this run (0: layout.cfg frame_rate) */
 static int g_sub_ever;                    /* the schedule ran in this process (the final report) */
 static int g_sub_tick;                    /* this tick showed its in-between picture (plat_end_frame -> frame_pace) */
+static int g_sub_dropped;                 /* ... its in-between slot was given back (a drop; telemetry) */
 static uint64_t g_sub_a_call, g_sub_a_ret, g_sub_b_call;   /* this tick's in-between swap, the canonical swap's call */
 /* swap-timing histograms (SPEC 8.4 gate (2): swap returns, no platform gives presentation times): consecutive primary
    swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past the next guest
@@ -3436,9 +3439,10 @@ static __attribute__((noinline)) void pace_frame_after(void) {
  * previous tick and this one at alpha 0.5, the top screen only - with two windows, the top window), then the canonical
  * picture, at swap interval 1. The guest clock is the software grid (plat_sub_pace): no present moves it. A tick that
  * may not show an in-between picture, a snapped or failed replay, a gap or a drop shows the canonical picture alone;
- * the display rate, vsync off, Debug > Speed, legacy pacing, the DRM lease and a hidden top window fall back to the
- * normal 60 Hz pacing (plat_apply_vsync, pace_to) - as does a lost schedule until its retry. With frame_rate 60 none
- * of this runs: g_sub.active stays 0. */
+ * the display rate, vsync off, legacy pacing, the DRM lease and a hidden top window fall back to the normal 60 Hz
+ * pacing (plat_apply_vsync, pace_to) - as does a lost schedule until its retry. Debug > Speed other than 100 % shows
+ * no in-between pictures and paces with pace_to (the swap interval stays 1). With frame_rate 60 none of this runs:
+ * g_sub.active stays 0. */
 
 static int plat_frame_rate(void) { return g_fps_env ? g_fps_env : g_layout_cfg.frame_rate == 120 ? 120 : 60; }
 static int plat_sub_lost(void) { return g_sub.lost; }
@@ -3468,9 +3472,9 @@ static __attribute__((noinline)) void plat_sub_apply(int mode, float hz, int got
     int was = g_sub.active;
     g_sub.active = r == PACE_SUB_OK;
     g_sub.force = g_sub_force;
-    if (g_sub.active && !was) {   /* (re)started: no previous present to measure a gap from, nothing to drop */
-        g_sub.have_last = 0;
-        g_sub.drop_next = 0;
+    if (g_sub.active && !was) {   /* (re)started: no gap to measure, nothing to drop, no late ticks from before */
+        pace_sub_restart(&g_sub);
+        g_swap_prev = 0;   /* (no swap noted while it was off) */
         g_sub_ever = 1;
     }
     if (r != g_sub_reason && plat_frame_rate() == 120) {
@@ -3508,11 +3512,12 @@ static __attribute__((noinline)) void plat_frame_rate_init(void) {
     g_sub_force = pace_env_flag(getenv("ALBW_FPS_FORCE"), 0);
     plat_frame_rate_apply(0);   /* the windows set their swap intervals later (plat_set_windows) */
 }
-/* a primary swap returned at t: the swap-to-swap histogram (the interp_perf "present" series too) */
-static void plat_swap_note(uint64_t t, uint32_t missed, uint64_t late) {
+/* a primary swap returned at t: the swap-to-swap histogram. tick_end: the tick's last swap, also the interp_perf
+ * "present" series once per tick (its slot missed by a drop, its guest tick's lateness) */
+static void plat_swap_note(uint64_t t, int tick_end, uint32_t missed, uint64_t late) {
     if (g_swap_prev && t > g_swap_prev) {
         pace_hist_add(&g_swap_hist, t - g_swap_prev);
-        interp_perf_note_present(t - g_swap_prev, 0, missed, late);   /* queue depth: unknown (no presentation feedback) */
+        if (tick_end) interp_perf_note_present(t - g_swap_prev, 0, missed, late);   /* queue depth: unknown (no feedback) */
     }
     g_swap_prev = t;
 }
@@ -3525,7 +3530,9 @@ static __attribute__((noinline)) int plat_sub_show(void) {
     /* the guest vblank of this present: one past the last one's when the grid is not real time (ALBW_FPS_FORCE at
        another speed: the headless gates run unlimited, where the clock steps at every tick's pacing) */
     uint64_t count = g_dbg_speed == 100 ? pace_clock_count(&g_clk, plat_ticks_ns()) : g_sub.last_count + 1;
+    uint64_t drops = g_sub.drops;
     int s = pace_sub_show(&g_sub, g_present_top != 0, count, ok);
+    g_sub_dropped = g_sub.drops != drops;   /* this tick's in-between slot was given back (telemetry) */
     if (!s) g_present_top = 0;
     return s;
 }
@@ -3537,7 +3544,7 @@ static __attribute__((noinline)) void plat_sub_present(SDL_Window *w) {
     SDL_GL_SwapWindow(w);
     g_sub_a_ret = plat_ticks_ns();
     pace_hist_add(&g_swapa_hist, g_sub_a_ret - g_sub_a_call);
-    plat_swap_note(g_sub_a_ret, 0, 0);
+    plat_swap_note(g_sub_a_ret, 0, 0, 0);
     g_comp_repeat = 1;
     if (g_separate) {
         Layout l;
@@ -3572,10 +3579,12 @@ static void plat_sub_final_report(void) {
  * pacing (pace_to) while the retry counts down. now: as frame_pace's; g_swap_ret: the canonical swap's return */
 static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
     int ev, sub = g_sub_tick && g_swap_ret;   /* (no primary window presented: nothing was shown) */
-    uint64_t drops = g_sub.drops;
-    if (g_sub.lost) {
+    if (g_sub.lost || (g_dbg_speed != 100 && !g_sub_force)) {
+        /* lost, or Debug > Speed (no in-between pictures): the normal pacer, as with frame_rate 60 (the swap interval
+           stays 1 at another speed: plat_apply_vsync does not follow Debug > Speed). No swap noted meanwhile */
         pace_to(now, g_dbg_speed);
         ev = pace_sub_end(&g_sub, 0, 0);
+        g_swap_prev = 0;
     } else {
         if (!g_pcfg.init) pace_cfg_load();
         uint64_t late = g_dbg_speed == 100 ? pace_sub_late(&g_clk, g_clk_frame, now) : 0;
@@ -3584,7 +3593,7 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
         g_late_prev_delay = 0;
         if (g_swap_ret) {
             if (sub) pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
-            plat_swap_note(g_swap_ret, (uint32_t)(g_sub.drops - drops), late);
+            plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late);
         }
         if (sub) pace_hist_add(&g_late_hist, late);
         pace_soft(g_dbg_speed, 1);

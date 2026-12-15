@@ -116,6 +116,28 @@ else:
         fails.append("M104: present_now must run interp_producer_present() between the end of the PS_SCANOUT "
                      "scope and plat_end_frame()")
 
+# P2-1 (frame interpolation Phase 2, frame_rate 120): plat_sub_present draws the tick's second (canonical) composite
+# after perf_present_begin stamped the present, so that composite's time is the present's (swap_ms): plat_composite
+# must not open the PS_COMPOSITE scope for it (g_comp_repeat), or frame n's render time would count work after its
+# own end, twice
+pc = body(plat, "static void plat_composite(const Layout *l)")
+if not pc or not re.search(r"if \(!g_comp_repeat\) albw_perf_scope_begin\(PS_COMPOSITE\);", pc) \
+        or not re.search(r"if \(!g_comp_repeat\) albw_perf_scope_end\(PS_COMPOSITE\);", pc):
+    fails.append("P2-1: plat_composite must leave the PS_COMPOSITE scope out for the repeat composite (g_comp_repeat)")
+psp = body(plat, "static __attribute__((noinline)) void plat_sub_present(")
+if not psp or "g_comp_repeat = 1;" not in psp:
+    fails.append("P2-1: plat_sub_present must draw its composite with g_comp_repeat set")
+if not re.search(r"perf_present_begin\(\);\s*if \(g_sub_tick\) plat_sub_present\(last\);[^\n]*\n\s*SDL_GL_SwapWindow\(last\);", pef):
+    fails.append("P2-1: plat_end_frame must run plat_sub_present between perf_present_begin and the primary swap")
+# P2-2: the repeat composite draws what the tick's first composite decided, calling nothing that counts per call:
+# update_ui_banner_text spends the title toast's frame budget (update_ui.c toast_frames), so twice a tick would end it
+# early. The repeat branch of menu_update_banner draws the text the first composite kept
+mc = read("native/platform/menu.c")
+mub = body(mc, "static MENU_NOINLINE void menu_update_banner(")
+rep = re.search(r"if \(g_comp_repeat\) \{(.*?)\n    \}", mub or "", re.S)
+if not rep or "update_ui_banner_text" in rep.group(1) or "goto draw" not in rep.group(1):
+    fails.append("P2-2: menu_update_banner's g_comp_repeat branch must draw the kept text without update_ui_banner_text")
+
 # R4-6: both smoke scripts ask for a 1 s summary window and wait for the summary as well as the screenshot
 sh = read("tools/smoke_release.sh")
 ps = read("tools/smoke_release_windows.ps1")

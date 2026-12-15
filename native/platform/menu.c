@@ -2850,14 +2850,15 @@ static int menu_upd_top_picture(void) {
 }
 
 static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
-    char txt[96];
+    /* static: frame_rate 120's second composite (g_comp_repeat) draws the text the tick's first one got */
+    static char txt[96];
     static int status_shown;
     static uint64_t status_until_ns;   /* the startup status toast is up until then: the update toast waits */
     static int pic_seen, pic_wait;     /* the game has shown a picture / frames the toast has waited for one */
     static int drawn;                  /* the tick's first composite drew the toast (frame_rate 120: g_comp_repeat) */
     if (fbo != 0) return;
-    if (g_comp_repeat) {   /* the tick's second composite: what the first one drew, no readback, no game memory */
-        if (!drawn || g_menu_open || !l->visible[SCREEN_TOP] || !update_ui_banner_text(txt, sizeof txt)) return;
+    if (g_comp_repeat) {   /* the second composite: what the first one drew - nothing read or counted again */
+        if (!drawn || g_menu_open || !l->visible[SCREEN_TOP]) return;
         goto draw;
     }
     drawn = 0;
