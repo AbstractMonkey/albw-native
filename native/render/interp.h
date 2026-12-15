@@ -101,18 +101,20 @@
  *   order of first appearance on the target. The main instance is ordinal 0 on the target with the most kept H3D draws.
  *   A paired replay pairs the targets of the two frames, and on a target with as many instances in both the instances
  *   by ordinal (another count snaps the whole target: INTERP_CAM_COUNT_CHANGED; a target new in the current frame:
- *   INTERP_CAM_NO_PREV). A pair is cut by interp_view_cut (with both projections; held for the pair). A paired, uncut,
+ *   INTERP_CAM_NO_PREV). A pair is cut by interp_view_cut (with both projections; held for the pair; a still view's
+ *   projection change is judged on its own, so a view the cut rejects first cannot hide it). A paired, uncut,
  *   changed instance's draws take interp_view(previous, current, alpha) in c90..c92; the projection stays the current
  *   one (counted when it differs). A cut of the main instance is a shot change: the whole replay is the current frame
  *   (no patch at all, model scope included); any other instance's cut only keeps its own draws' camera.
- *   NormMtx (c3..c5): the rotation rows of a camera's view (within 1e-4): the draw's own camera, else another instance
- *   (own target, main target, then the rest, in ordinal order; several that interpolate differently are ambiguous).
- *   The matched camera's interpolated rotation replaces them (the whole rows when they were its view bit for bit, else
- *   the rotation with the translation column kept); otherwise the current NormMtx (counted).
+ *   NormMtx (c3..c5): the rotation rows of a camera's view (within 1e-4; a NaN never matches): the draw's own camera,
+ *   else another instance (own target, main target, then the rest, in ordinal order; several that interpolate
+ *   differently, or more than 8, are ambiguous). The matched camera's interpolated rotation replaces them (the whole
+ *   rows when they were its view bit for bit, else the rotation with the translation column kept); otherwise the current
+ *   NormMtx (counted) - also when the draw's own camera is cut or unpaired (its pass is drawn as the current frame).
  *   Effects draws (RPROG_EFT, passes 0 / 1 copy the preceding layer's camera, 003EF0F8): a draw whose c86..c92 equal an
  *   instance of its target bit for bit takes that instance's interpolated view; its eye c85 (camera 0's eye, also in
- *   pass 1) moves by the eye delta of the instance whose current eye it is (within 1e-4). Others stay verbatim (the
- *   fixed UI camera of passes 2 / 3).
+ *   pass 1) moves by the eye delta of the instance whose current eye it is (within 1e-4), unless the instance it copied
+ *   is cut or unpaired. Others stay verbatim (the fixed UI camera of passes 2 / 3).
  *   Fragment lights (D6, render-side). A lit H3D draw's pass is its camera instance; a light value is the tuple
  *   (directional, position, spot direction) of an active slot's light id, and its ordinal the order of first appearance
  *   of that value in the (pass, id) group. Values pair by (paired pass, id, ordinal) when both groups have as many values.
@@ -121,7 +123,9 @@
  *   attached or stale). An unpaired value (another count, a pass not paired, point vs directional) that appears in the
  *   previous pass's group unchanged stays too; any other, and a pair the light math cuts (a world-space jump), holds its
  *   current world position under the replay's view (world-hold: never a view-space value riding the interpolated
- *   camera). The producing view is approximated by the pass's view (exact for layer 0, counted otherwise).
+ *   camera; so does a vector zero at either end, the other one interpolating). The producing view is approximated by
+ *   the pass's view (exact for layer 0, counted otherwise).
+ *   Two scopes that would patch the same registers of a draw refuse the replay (INTERP_FB_PATCH): never a partial patch.
  * Snapped reasons are counted in InterpPerf (cam, nrm, eft, light; ALBW_INTERP_PERF "camera scope" lines).
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
@@ -221,8 +225,10 @@ typedef enum {
     INTERP_NRM_OWN = 0,         /* its own camera's view (bit for bit, or near: the rotation rows only) */
     INTERP_NRM_NEAR,            /* ... of them, not bit for bit (the rotation is patched, the translation column kept) */
     INTERP_NRM_OTHER,           /* another camera's view (002FF5D0: the main camera under a render-texture view) */
-    INTERP_NRM_OTHER_CUT,       /* ... whose camera is not interpolated (cut, unpaired): the current NormMtx */
-    INTERP_NRM_AMBIGUOUS,       /* several cameras match and interpolate differently: the current NormMtx */
+    INTERP_NRM_OTHER_CUT,       /* ... whose camera, or the draw's own one, is not interpolated (cut, unpaired): the
+                                   current NormMtx */
+    INTERP_NRM_AMBIGUOUS,       /* several cameras match and interpolate differently, or more than 8 match: the current
+                                   NormMtx */
     INTERP_NRM_UNMATCHED,       /* no camera: the current NormMtx */
     INTERP_NRM_UNMATCHED_AFTER_NONH3D,   /* ... a value another program's draw left there (effects / font c3..c5) */
     INTERP_NRM_COUNT
@@ -250,7 +256,8 @@ typedef enum {
     INTERP_LIGHT_HOLD_ANTIPODAL,      /* ... opposite directions */
     INTERP_LIGHT_HOLD_SHEAR,          /* ... a producing view that is not a rotation */
     INTERP_LIGHT_HOLD_NONFINITE,      /* ... out-of-range values */
-    INTERP_LIGHT_KEEP_DEGENERATE,     /* a zero direction / spot vector: the current value */
+    INTERP_LIGHT_KEEP_DEGENERATE,     /* a direction / spot vector zero at either end: its current value, held in world
+                                         space (a zero current one stays as it is); the other vector interpolates */
     INTERP_LIGHT_COUNT
 } InterpLightResult;
 const char *interp_light_result_name(InterpLightResult r);
@@ -585,6 +592,7 @@ typedef struct {
     int32_t cam_main;                     /* the main instance (-1: no H3D draw) */
     uint32_t cam_h3d_draws, cam_eft_draws, lit_draws;
     uint32_t light_groups, light_values;  /* (pass, light id) groups, the distinct light values in them */
+    uint32_t nrm_cands;                   /* NormMtx OTHER candidate cameras stored for the frame's draws */
     size_t arena_bytes, vtx_bytes, idx_bytes;
     uint64_t last_replay_fence;           /* fence point after the last replay that used this frame (0 none) */
 } InterpFrameInfo;
@@ -741,7 +749,8 @@ int render_replay_clear(uintptr_t twin, const InterpClear *c);
  * view c90..c92, NormMtx c3..c5, an effects draw's view and eye c85; palette spans later) and applied by
  * render_replay_draw before the uniform upload:
  *   span[i]   registers c[reg .. reg + count - 1] take v[0 .. 4 * count - 1], over the draw's captured float registers
- *             (spans never overlap; v is read during the render_replay_draw call only);
+ *             (spans never overlap - two scopes claiming one register refuse the replay; v is read during the
+ *             render_replay_draw call only);
  *   fl[i]     fragment-light overrides of light[id] (INTERP_FL_* fields, view space as ROP_FL FL_POS carries them),
  *             applied by fraglight_replay_apply over the draw's captured fragment-lighting snapshot (a draw with
  *             overrides must have one);
@@ -750,8 +759,8 @@ int render_replay_clear(uintptr_t twin, const InterpClear *c);
  *             against the previous block, so patched and unpatched draws can share an offset - the cache must tell them
  *             apart (a patched register set never leaks into another draw).
  * render_replay_draw returns 1 (drawn), 0 (a resource is missing: INTERP_FB_MISSING_RESOURCE) or
- * INTERP_REPLAY_PATCH_REFUSED: a malformed patch (counts, keys, span range, light id / fields, overrides without a
- * snapshot), validated whole before anything of the draw is applied (INTERP_FB_PATCH; never a partial patch). */
+ * INTERP_REPLAY_PATCH_REFUSED: a malformed patch (counts, keys, span range or overlap, light id / fields, overrides
+ * without a snapshot), validated whole before anything of the draw is applied (INTERP_FB_PATCH; never a partial patch). */
 #define INTERP_REPLAY_PATCH_REFUSED (-1)
 #define INTERP_PATCH_SPANS 8
 #define INTERP_PATCH_LIGHTS 8
