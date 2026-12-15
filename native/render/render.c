@@ -6979,14 +6979,9 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
     Surface *z = surf_d >= 0 ? (Surface *)twins[surf_d] : NULL;
     if ((d->surf_c >= 0 && !c) || (surf_d >= 0 && !z) || (!c && !z)) return 0;
     if (!d->blk[INTERP_BLK_STATE] || !d->blk[INTERP_BLK_VSF]) return 0;
-    if (d->blk[INTERP_BLK_STATE] != g_rrp_blk[INTERP_BLK_STATE]) {
-        RRState st;
-        memcpy(&st, arena + d->blk[INTERP_BLK_STATE], sizeof st);
-        rrp_state_apply(&st);
-        g_rrp_blk[INTERP_BLK_STATE] = d->blk[INTERP_BLK_STATE];
-    }
-    /* the Phase 1 scopes' patch (interp.c, interp.h InterpPatch): validated whole before anything is applied, never
-       partly. Each applied block is cached with the key of the patch it was applied under (0: verbatim) */
+    /* the Phase 1 scopes' patch (interp.c, interp.h InterpPatch): validated whole before anything (the state block too) is
+       applied, never partly applied (a refusal fails the whole replay: INTERP_FB_MISSING_RESOURCE). Each applied block is
+       cached with the key of the patch it was applied under (0: verbatim) */
     uint32_t vkey = patch ? patch->vsf_key : 0, fkey = patch ? patch->fl_key : 0;
     if (patch) {
         if (patch->nspan > INTERP_PATCH_SPANS || patch->nfl > INTERP_PATCH_LIGHTS || !patch->nspan != !vkey || !patch->nfl != !fkey)
@@ -6996,6 +6991,12 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
             const InterpRegSpan *s = &patch->span[i];
             if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return 0;
         }
+    }
+    if (d->blk[INTERP_BLK_STATE] != g_rrp_blk[INTERP_BLK_STATE]) {
+        RRState st;
+        memcpy(&st, arena + d->blk[INTERP_BLK_STATE], sizeof st);
+        rrp_state_apply(&st);
+        g_rrp_blk[INTERP_BLK_STATE] = d->blk[INTERP_BLK_STATE];
     }
     if (d->blk[INTERP_BLK_VSF] != g_rrp_blk[INTERP_BLK_VSF] || vkey != g_rrp_key[INTERP_BLK_VSF]) {
         memcpy(R.vsf, arena + d->blk[INTERP_BLK_VSF], sizeof R.vsf);

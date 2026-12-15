@@ -68,8 +68,10 @@
  * pair and evaluates them at the replay's alpha; each kept draw then gets one InterpPatch (register spans, later also
  * fragment-light overrides) applied by render_replay_draw before the uniform upload. Tag-claimed scopes read the
  * ownership walk over the frame's captured ops in stream order: a pre-write tag claims the registers the very next op, a
- * ROP_VS_FLOAT, writes; a post-write tag (H3D_TAG_POST) the ones the ROP_VS_FLOAT ops right before it wrote (else the tag
- * is an orphan); any other float write ends the claim of each register it writes. Per draw a scope takes its latest
+ * ROP_VS_FLOAT, writes; a post-write tag (H3D_TAG_POST) the ones the ROP_VS_FLOAT ops right before it wrote - the latest
+ * writer of each, among the last 8 float writes with no other op or record in between (a command-range boundary ends that
+ * run too, so a post-write tag must be recorded in the same command list as its writes) - else the tag is an orphan; any
+ * other float write ends the claim of each register it writes. Per draw a scope takes its latest
  * claim when the claim is intact, the draw runs the scope's program, and the draw's captured registers there equal the
  * claimed writes bit for bit (else "stale": a writer the op stream does not show). No pose data is copied: values are
  * read from the frame's own captured ops and blocks.
@@ -443,7 +445,8 @@ typedef struct {
     uint32_t ext_draws, kept_ext_draws;   /* extension (render/h3d.c) draws captured / in the closure */
     uint32_t replayed_ext_draws;          /* extension draws the last replay of this frame drew (0 after a fallback) */
     int scoped;                           /* the Phase 1 scopes were built (at its first paired replay; 0 until then) */
-    uint32_t model_keys, model_values;    /* model scope: (model, register) keys, their distinct matrices */
+    uint32_t model_keys, model_values;    /* model scope (0 until scoped): (model, register) keys, the distinct matrices
+                                             their draws had */
     uint32_t model_draws;                 /* ... draws that belong to a model (all, kept or pruned) */
     size_t arena_bytes, vtx_bytes, idx_bytes;
     uint64_t last_replay_fence;           /* fence point after the last replay that used this frame (0 none) */

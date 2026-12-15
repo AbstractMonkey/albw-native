@@ -1596,8 +1596,11 @@ void interp_perf_report(FILE *fp) {
     for (int i = INTERP_ADMIT_SNAP_NO_PREV; i < INTERP_ADMIT_COUNT; i++)
         if (p->admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)p->admit[i]);
     fputc('\n', fp);
-    /* model scope: the eligible seals' tags and model draws; the paired replays' model draws by result, and the share of
-       them that took the previous frame into account (interpolated, or bit-identical endpoints) */
+    /* Phase 1 scopes: CPU totals of the walks (frames built at their first paired replay) and of the paired replays'
+       pairing + evaluation (their percentiles are the scope-walk / scope-eval series above). Model scope: the walked frames'
+       tags and model draws; the paired replays' model draws by result, and the share of them that took the previous frame
+       into account (interpolated, or bit-identical endpoints) */
+    fprintf(fp, "interp-perf: scopes: walk %.3f ms eval %.3f ms (totals)\n", (double)p->walk_ns / 1e6, (double)p->scope_ns / 1e6);
     uint64_t mt = 0;
     for (int i = 0; i < INTERP_MODEL_COUNT; i++) mt += p->model[i];
     fprintf(fp, "interp-perf: model scope: tags %llu orphans %llu | draws %llu stale %llu | paired replays' model draws %llu:",

@@ -5377,6 +5377,8 @@ static void test_model_scope(void) {
         const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
         const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
         TM_PAIR(p, c, NULL, INTERP_ADMIT_SNAP_ID_GAP, r);
+        InterpFrameInfo fs;   /* a snapped (and an alpha 1) replay builds no scope */
+        CHECK(interp_debug_frame_info(0, &fs) && !fs.scoped && interp_debug_frame_info(1, &fs) && !fs.scoped);
         CHECK(tm_only(r, INTERP_MODEL_LERPED, 0));
     }
     /* reported */
@@ -5477,6 +5479,62 @@ static void test_model_scope_seam(void) {
         const TStep w[] = {{TS_VSF, 0, 0, TM_REG, a1}, S_EFT, {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
         TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
         CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* a post-write claim ends like any other: an untagged write of one of its registers, of the value it held */
+    {
+        const TStep p[] = {{TS_VSF, 0, 0, TM_REG, a0}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW,
+                           {TS_VSF, 0, 1, TM_REG + 2, a0 + 8}, S_DRAW, S_END};
+        const TStep c[] = {{TS_VSF, 0, 0, TM_REG, a1}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW,
+                           {TS_VSF, 0, 1, TM_REG + 2, a1 + 8}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* the run a post-write tag reads is bounded (the last 8 float writes): a write pushed out of it is not found */
+    {
+        InterpPerf q0, q1;
+        interp_perf_get(&q0);
+        TStep p[16], c[16];
+        int n = 0;
+        p[n] = (TStep){TS_VSF, 0, 0, TM_REG, a0}; c[n++] = (TStep){TS_VSF, 0, 0, TM_REG, a1};
+        for (int k = 0; k < 8; k++) { p[n] = c[n] = (TStep){TS_VSF, 0, 1, 10, y}; n++; }
+        p[n] = c[n] = (TStep){TS_TAG_POST, TA, TRA, TM_REG, NULL}; n++;
+        p[n] = c[n] = (TStep)S_DRAW; n++;
+        p[n] = c[n] = (TStep)S_END;
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 0));
+        interp_perf_get(&q1);
+        CHECK(q1.model_orphans == q0.model_orphans + 2);
+    }
+    /* many patches in one replay (the patch-key table grows past its first size) and, after them, two models with the
+       same current matrix (one VSF block) and different previous ones: still two keys */
+    {
+        enum { NM = 140 };
+        float (*m)[3][12] = calloc(NM + 2, sizeof *m);   /* previous, current, expected */
+        TStep *p = calloc(3 * (NM + 2) + 1, sizeof *p), *c = calloc(3 * (NM + 2) + 1, sizeof *c), *w = calloc(2 * (NM + 2) + 1, sizeof *w);
+        CHECK(m && p && c && w);
+        if (m && p && c && w) {
+            int np = 0, nw = 0;
+            for (int k = 0; k < NM + 2; k++) {
+                tm_mtx(m[k][0], 0.01f * (float)k, 0.02f * (float)k, 0.0f, 0.0f);
+                if (k < NM) tm_mtx(m[k][1], 0.01f * (float)k + 0.2f, 0.02f * (float)k + 0.5f, 0.25f, 0.0f);
+                else memcpy(m[k][1], a1, sizeof a1);   /* the last two: one current matrix */
+                CHECK(interp_rigid(m[k][0], m[k][1], 0.5f, m[k][2]) == 0);
+                uint32_t id = 0x00E00000u + (uint32_t)k * 0x100u;
+                p[np] = (TStep){TS_TAG, id, TRA, TM_REG, NULL};
+                c[np++] = (TStep){TS_TAG, id, TRA, TM_REG, NULL};
+                p[np] = (TStep){TS_VSF, 0, 0, TM_REG, m[k][0]};
+                c[np++] = (TStep){TS_VSF, 0, 0, TM_REG, m[k][1]};
+                p[np] = c[np] = (TStep)S_DRAW; np++;
+                w[nw++] = (TStep){TS_VSF, 0, 0, TM_REG, m[k][2]};
+                w[nw++] = (TStep)S_DRAW;
+            }
+            p[np] = c[np] = (TStep)S_END;
+            w[nw] = (TStep)S_END;
+            TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+            CHECK(tm_only(r, INTERP_MODEL_LERPED, NM + 2));
+        }
+        free(m); free(p); free(c); free(w);
     }
     /* lazy: alpha 1 and snapped replays build nothing; the first paired replay builds both frames, once */
     {
