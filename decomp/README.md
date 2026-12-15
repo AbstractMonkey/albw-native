@@ -82,6 +82,25 @@ Also from `10a229df`:
   them can be converted;
 - `eu_usa_map.json` is kept as it was: upstream no longer publishes the map.
 
+Checked against upstream `c84a86aa` (2026-12-13). It withdrew 13 matches that never really matched:
+armlink had replaced a `bl` with the callee's single instruction, and upstream's byte comparison
+masks `bl` words. Three of them still ship here, and each behaves like the EU ARM on i386:
+- `001064D0`: its TU-local `set()` is exactly the `str r1, [r0, #0x18]` that the ARM has in place
+  of the call;
+- `0054F3AC`: its TU-local getter is the inlined `ldr r0, [r0, #0x51C]`, and its `s8` result is
+  sign-extended by its `boolret.txt` adapter, as the ARM's `ldrsb` does;
+- `0046420C`: its `func_getInfo51C` call is `native/game/func_getInfo51C.c`, the same inlined load.
+
+The other 10 are built from their Ghidra versions (`00104418` is also overridden in `native/sdk`),
+and no other row includes their sources.
+
+Upstream also replaced the sources of 90 of our matched rows. Compared with the EU ARM, one of them
+behaves differently. `00161178` falls off the end of a non-void function when the low byte of the u16
+at +0x2E is 0. There armcc left r0 = `this`, but i386 returned the caller's `%esi`.
+`native/compilefix/func_00161178.c` replaces it. 86 of the 90 replacements move the RTTI casts to
+`sead` function-local statics, which on i386 would be private objects rather than the game's
+`data_` typeinfo objects, so the replacements are not taken.
+
 ## 64-bit layout (`ghidra_alt/`, GitHub #64)
 
 `ghidra_alt/<ADDR>.c` (`tools/export_snapshot.py --ghidra-alt`): Ghidra versions, already
