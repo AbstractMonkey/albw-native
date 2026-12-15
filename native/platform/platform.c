@@ -1420,8 +1420,9 @@ static void plat_apply_vsync(void) {
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
     float hz = plat_refresh_hz(primary);
     /* frame_rate 120 on a ~120 Hz display: one refresh per present (two presents per 60 Hz tick), whatever the mode
-     * (auto would wait two); not while the schedule is lost (the normal 60 Hz pacing, vsync lock included) */
-    int sub = plat_sub_check(mode, hz, -1) == PACE_SUB_OK && !plat_sub_lost();
+     * (auto would wait two); also while the schedule is lost (one present a tick on the same grid: never auto's
+     * interval 2 and the vsync lock, pace_sub_asks_interval1) */
+    int sub = pace_sub_asks_interval1(plat_sub_check(mode, hz, -1) == PACE_SUB_OK, plat_sub_lost());
     int try_adaptive;
     int want = pace_vsync_ask(mode == LAYOUT_VSYNC_OFF, mode == LAYOUT_VSYNC_ON, sub, hz, &try_adaptive);
     int got = 0, adaptive = 0;
@@ -3394,7 +3395,7 @@ static __attribute__((noinline)) void pace_trace(uint64_t d, int missed, int loc
     if (t - g_ptrace.t0 < 1000000000ull) return;
     const char *mode = g_pcfg.legacy ? (locked ? "legacy-vsync-lock" : "legacy")
                      : speed <= 0 ? "unlimited" : speed != 100 ? "speed" : locked ? "vsync-lock"
-                     : g_sub.active && !g_sub.lost ? "120-subframes" : g_vsync_k ? "soft+vsync" : "soft";
+                     : g_sub.active ? (g_sub.lost ? "120-lost" : "120-subframes") : g_vsync_k ? "soft+vsync" : "soft";
     double avg = g_ptrace.n ? (double)g_ptrace.dsum / g_ptrace.n / 1e6 : 0;
     double jit = g_ptrace.n ? (double)(g_ptrace.dmax - g_ptrace.dmin) / 1e6 : 0;
     fprintf(stderr, "pace: mode=%s speed=%d hz=%.2f k=%d work_ms=%.2f late_delay_ms=%.2f (avg %.2f) dt_ms=%.3f "
@@ -3482,7 +3483,7 @@ static void plat_sub_alpha(void) {
 /* after plat_apply_vsync set the swap intervals (got: what the driver runs for the primary window) */
 static __attribute__((noinline)) void plat_sub_apply(int mode, float hz, int got) {
     int pre = plat_sub_check(mode, hz, -1);
-    int r = pre != PACE_SUB_OK || g_sub.lost ? pre : plat_sub_check(mode, hz, got);
+    int r = pre != PACE_SUB_OK ? pre : plat_sub_check(mode, hz, got);   /* (lost too: it runs interval 1 as well) */
     int was = g_sub.active;
     g_sub.active = r == PACE_SUB_OK;
     g_sub.force = g_sub_force;
@@ -3586,13 +3587,16 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
     uint64_t canon = g_sub.snaps + g_sub.gaps + g_sub.drops;
     char p[9][16];
     fprintf(f, "pace-sub: %sframe rate 120 %s | ticks %llu: in-between %llu, canonical only %llu (snapped %llu, gap %llu, "
-            "dropped %llu) | late ticks %llu, losses %llu | swaps %llu: interval p50 %s p95 %s p99 %s ms (min %.3f "
+            "dropped %llu) | late ticks %llu (%llu from the presents), losses %llu (%llu ticks lost) | swaps %llu: "
+            "interval p50 %s p95 %s p99 %s ms (min %.3f "
             "max %.3f) | swap wait in-between p50 %s p99 %s, canonical p50 %s p99 %s ms | late p50 %s p99 %s "
             "max %.3f ms\n", tag,
-            g_sub.active ? (g_sub.lost ? "lost (60 Hz pacing until the retry)" : "on") : pace_sub_reason_name(g_sub_reason),
+            g_sub.active ? (g_sub.lost ? "lost (the canonical picture alone until the retry)" : "on")
+                         : pace_sub_reason_name(g_sub_reason),
             (unsigned long long)g_sub.ticks, (unsigned long long)g_sub.subs, (unsigned long long)canon,
             (unsigned long long)g_sub.snaps, (unsigned long long)g_sub.gaps, (unsigned long long)g_sub.drops,
-            (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.losses, (unsigned long long)h->n,
+            (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.present_late, (unsigned long long)g_sub.losses,
+            (unsigned long long)g_sub.lost_ticks, (unsigned long long)h->n,
             plat_pct_ms(p[0], 16, h, 50), plat_pct_ms(p[1], 16, h, 95), plat_pct_ms(p[2], 16, h, 99), h->min / 1e6,
             h->max / 1e6, plat_pct_ms(p[3], 16, a, 50), plat_pct_ms(p[4], 16, a, 99), plat_pct_ms(p[5], 16, b, 50),
             plat_pct_ms(p[6], 16, b, 99), plat_pct_ms(p[7], 16, lt, 50), plat_pct_ms(p[8], 16, lt, 99), lt->max / 1e6);
@@ -3601,38 +3605,47 @@ static void plat_sub_final_report(void) {
     if (g_sub_ever) plat_sub_report(stderr, "final ");
 }
 /* frame_rate 120, plat_end_frame's pacing: the software grid, a late tick starting at once (pace_soft_late_now) and
- * never the vsync lock, so no present moves the guest clock; then the schedule's end of tick. Lost: the normal 60 Hz
- * pacing (pace_to) while the retry counts down. now: as frame_pace's; g_swap_ret: the canonical swap's return */
+ * never the vsync lock, so no present moves the guest clock; then the schedule's end of tick. Lost: the same grid at the
+ * same swap interval 1 (pace_sub_asks_interval1), the canonical picture alone, while the retry counts down - a loss or a
+ * retry changes neither the interval nor the clock. Debug > Speed other than 100 %: pace_to (the software pacer: interval
+ * 1 at ~120 Hz never locks). now: as frame_pace's; g_swap_ret: the canonical swap's return; g_work.end: the tick's
+ * submit (its last composite before the swaps) */
 static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
     int ev, sub = g_sub_tick && g_swap_ret;   /* (no primary window presented: nothing was shown) */
-    if (g_sub.lost || (g_dbg_speed != 100 && !g_sub_force)) {
-        /* lost, or Debug > Speed (no in-between pictures): the normal pacer, as with frame_rate 60 (the swap interval
-           stays 1 at another speed: plat_apply_vsync does not follow Debug > Speed). No swap noted meanwhile */
+    if (g_dbg_speed != 100 && !g_sub_force) {
+        /* Debug > Speed (no in-between pictures): the normal pacer, as with frame_rate 60 (the swap interval stays 1 at
+           another speed: plat_apply_vsync does not follow Debug > Speed). No swap noted meanwhile */
         pace_to(now, g_dbg_speed);
-        ev = pace_sub_end(&g_sub, 0, 0);
+        ev = pace_sub_end(&g_sub, 0, 0, 0);
         pace_series_stop(&g_swap_series);
     } else {
         if (!g_pcfg.init) pace_cfg_load();
-        uint64_t late = g_dbg_speed == 100 ? pace_sub_late(&g_clk, g_clk_frame, now) : 0;
+        uint64_t late = 0, late_present = 0;
+        if (g_dbg_speed == 100) {
+            late = pace_sub_late(&g_clk, g_clk_frame, now);
+            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, now);
+        }
         g_pace.locked = 0;   /* as pace_to without the lock */
         g_pace.last = 0;
         g_late_prev_delay = 0;
-        if (g_swap_ret) {
-            if (sub) pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
-            plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late);
+        if (g_sub.lost) {
+            pace_series_stop(&g_swap_series);   /* (the schedule's swap series: none noted while lost) */
+        } else {
+            if (g_swap_ret) {
+                if (sub) pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
+                plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late);
+            }
+            if (sub) pace_hist_add(&g_late_hist, late);
         }
-        if (sub) pace_hist_add(&g_late_hist, late);
         pace_soft(g_dbg_speed, 1);
-        ev = pace_sub_end(&g_sub, sub, late);
+        ev = pace_sub_end(&g_sub, sub, late, late_present);
     }
-    if (ev == PACE_SUB_EV_LOST) {
-        fprintf(stderr, "platform: frame rate 120: %d ticks within %d came back late after their in-between picture: "
-                "60 Hz pacing, retry in %ld ticks\n", PACE_SUB_LOST_DROPS, PACE_SUB_LOST_WINDOW, g_sub.wait);
-        plat_apply_vsync();   /* the normal interval (auto: the vsync lock) */
-    } else if (ev == PACE_SUB_EV_TRY) {
+    if (ev == PACE_SUB_EV_LOST)
+        fprintf(stderr, "platform: frame rate 120: %d ticks within %d came back late from their presents after their "
+                "in-between picture: the canonical picture alone (60 Hz, swap interval 1), retry in %ld ticks\n",
+                PACE_SUB_LOST_DROPS, PACE_SUB_LOST_WINDOW, g_sub.wait);
+    else if (ev == PACE_SUB_EV_TRY)
         fprintf(stderr, "platform: frame rate 120: in-between pictures again\n");
-        plat_apply_vsync();
-    }
     plat_sub_alpha();
     if (g_pcfg.trace && ++g_sub_report_n % 600 == 0) plat_sub_report(stderr, "");
 }

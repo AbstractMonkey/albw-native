@@ -372,10 +372,14 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * (one present: a slot is given back). The drop is decided at the end of a tick for the next one, so the tick that came
  * back late is late by up to about a refresh (the 119.88 Hz simulation in pacing_test bounds it below half a tick);
  * the guest never steps twice, and the driver's queue does not grow. A faster display shows the canonical picture for
- * an extra refresh now and then. PACE_SUB_LOST_DROPS drops within PACE_SUB_LOST_WINDOW ticks (frames too slow for two
- * presents a tick) lose the schedule: the caller goes back to the normal 60 Hz pacing (vsync lock included) for
- * 60 << fails ticks (at most 60 << PACE_SUB_RETRY_MAX), the last of which tries again; PACE_SUB_FORGIVE ticks in the
- * schedule forgive the failures.
+ * an extra refresh now and then. PACE_SUB_LOST_DROPS such ticks within PACE_SUB_LOST_WINDOW ticks whose presents made
+ * them late (pace_sub_late_present: frames too slow for two presents a tick - not a tick whose own work already ran past
+ * the vblank, an area load, which is late with or without an in-between picture) lose the schedule for 60 << fails
+ * ticks (at most 60 << PACE_SUB_RETRY_MAX), the last of which tries again; PACE_SUB_FORGIVE ticks in the schedule
+ * forgive the failures. While lost, every tick presents the canonical picture alone at the same swap interval 1 on the
+ * same software grid (pace_sub_asks_interval1): no loss or retry changes the swap interval or re-anchors the guest
+ * clock, and the 60 Hz vsync lock never runs for it (on a VRR panel its interval 2 waits for the panel's minimum rate,
+ * 48 Hz on a 48-120 Hz panel, and the lock only drops swaps that are too fast: PR #157's 48 fps).
  *
  * A tick shows the canonical picture alone when the replay snapped or failed (no in-between picture: counted as a
  * snap), when its present is not exactly one guest vblank after the previous one (a 30 Hz scene, a slow tick: an
@@ -439,9 +443,20 @@ static inline int pace_sub_window_ok(int separate, int top_waits, int shared_int
     return top_waits && !shared_interval;   /* shared: the other window's interval 0 is the top one's too */
 }
 
+/* plat_apply_vsync's `sub` for pace_vsync_ask: frame_rate 120 keeps plain swap interval 1 whenever its schedule may run
+ * (eligible), lost or not. A lost schedule presents one picture a tick on the same software grid, so a loss or a retry
+ * never changes the interval. (It used to ask vsync auto's interval 2 and run the 60 Hz vsync lock while lost: on a VRR
+ * panel an interval-2 swap waits for the panel's own refresh at its minimum rate, 20.83 ms on a 48-120 Hz panel, a slow
+ * swap pace_lock_step does not drop, and the guest clock followed it - 48 ticks a second, PR #157.) */
+static inline int pace_sub_asks_interval1(int eligible, int lost) {
+    (void)lost;
+    return eligible;
+}
+
 /* plat_apply_vsync: the swap interval asked for the primary window (0: none) and, in *adaptive, whether an adaptive
  * one (-interval: a late swap tears instead of waiting) is tried first. off: vsync off (layout.cfg, --no-vsync); on:
- * vsync on (else auto); sub: frame_rate 120's 2:1 schedule may run; hz: the primary window's display (0: unknown).
+ * vsync on (else auto); sub: frame_rate 120's 2:1 schedule may run, also while lost (pace_sub_asks_interval1); hz: the
+ * primary window's display (0: unknown).
  * The 2:1 schedule asks for plain interval 1: an adaptive swap that misses its refresh tears and returns at once, so a
  * late in-between picture would never make its tick come back late - no drop, no loss (pace_sub_end), and a torn
  * picture every tick while frames are too slow for two presents. A missed refresh waits instead (SPEC 7.1: the display
@@ -492,10 +507,10 @@ typedef struct PaceSub {
     int drop_next;         /* the next tick presents the canonical picture alone */
     int have_last;         /* last_count holds the guest vblank of the previous present */
     uint64_t last_count;
-    uint64_t drops_win;    /* bit i: the tick i ticks ago came back late after a sub-frame */
+    uint64_t drops_win;    /* bit i: the tick i ticks ago came back late after a sub-frame, because of its presents */
     /* counts: ticks of the schedule (not lost, may show one), in-between pictures shown, ticks without one (by reason),
-       late sub-frame ticks, losses */
-    uint64_t ticks, subs, snaps, gaps, drops, late_ticks, losses;
+       late sub-frame ticks, those of them late because of their presents, losses, ticks while lost */
+    uint64_t ticks, subs, snaps, gaps, drops, late_ticks, present_late, losses, lost_ticks;
 } PaceSub;
 
 static inline void pace_sub_reset(PaceSub *s, int active, int force) {
@@ -546,12 +561,15 @@ static inline int pace_sub_show(PaceSub *s, int have_sub, uint64_t count, int ti
 }
 
 /* at the end of a tick (after its presents, at the pacer): late = how far past the next guest vblank the tick came
- * back (pace_sub_late); showed_sub: it showed an in-between picture. Returns PACE_SUB_EV_DROP (the next tick shows the
- * canonical picture alone), _LOST (the caller goes back to the normal 60 Hz pacing), _TRY (the backoff ran out: the
- * caller tries the schedule again) or _NONE */
-static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late) {
+ * back (pace_sub_late), late_present = the part of it its presents added (pace_sub_late_present); showed_sub: it showed
+ * an in-between picture. A late sub-frame tick drops the next tick's in-between picture whatever made it late; only one
+ * its presents made late counts toward a loss. Returns PACE_SUB_EV_DROP (the next tick shows the canonical picture
+ * alone), _LOST (the canonical picture alone until the retry), _TRY (the backoff ran out: the schedule again from the
+ * next tick) or _NONE */
+static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64_t late_present) {
     if (!s->active) return PACE_SUB_EV_NONE;
-    if (s->lost) {   /* `wait` ticks of the normal pacing: the last of them tries again */
+    if (s->lost) {   /* `wait` ticks of the canonical picture alone: the last of them tries again */
+        s->lost_ticks++;
         if (--s->wait > 0) return PACE_SUB_EV_NONE;
         s->lost = 0;
         s->ok = 0;
@@ -563,9 +581,12 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late) {
     int ev = PACE_SUB_EV_NONE;
     if (showed_sub && late > PACE_SUB_LATE_DROP_NS) {
         s->late_ticks++;
-        s->drops_win |= 1;
+        if (late_present > PACE_SUB_LATE_DROP_NS) {
+            s->present_late++;
+            s->drops_win |= 1;
+        }
         uint64_t win = s->drops_win & ((1ull << PACE_SUB_LOST_WINDOW) - 1);
-        if (!s->force && __builtin_popcountll(win) >= PACE_SUB_LOST_DROPS) {
+        if (!s->force && (s->drops_win & 1) && __builtin_popcountll(win) >= PACE_SUB_LOST_DROPS) {
             s->lost = 1;
             s->losses++;
             s->wait = 60l << (s->fails < PACE_SUB_RETRY_MAX ? s->fails : PACE_SUB_RETRY_MAX);
@@ -588,6 +609,17 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late) {
 /* how far `now` is past the guest vblank after `frame` (the pacer's last frame): 0 in time */
 static inline uint64_t pace_sub_late(const PaceClock *c, uint64_t frame, uint64_t now) {
     uint64_t t = pace_clock_time(c, frame + 1);
+    return now > t ? now - t : 0;
+}
+
+/* the part of that lateness the tick's presents added (pace_sub_end's loss window): how far `now` is past both the guest
+ * vblank after `frame` and the tick's submit (work_end: its last composite before the swaps, platform.c g_work.end; 0 or
+ * stale: unknown, all of it counts). A tick whose own work already ran past the vblank (an area load, a texture decode, a
+ * shader compile) is late with or without an in-between picture; only what its swaps (and the pacer's own path after
+ * them) added counts. A display too slow for two presents a tick makes the swaps wait, which counts in full */
+static inline uint64_t pace_sub_late_present(const PaceClock *c, uint64_t frame, uint64_t work_end, uint64_t now) {
+    uint64_t t = pace_clock_time(c, frame + 1);
+    if (work_end > t && work_end <= now) t = work_end;
     return now > t ? now - t : 0;
 }
 
