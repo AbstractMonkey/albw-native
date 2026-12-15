@@ -141,8 +141,10 @@ static void tap(int mouse,int overlay,int hold)
 }
 
 /* B while A still holds the synthetic touch on a tab: the overlay closes, and the
- * press must be cancelled rather than released on the tab (which activates it). */
-static int cancelled(void)
+ * press must be cancelled rather than released on the tab (which activates it).
+ * one_read: plat_poll can run more than once per game read (pump while waiting for
+ * vblank), so B and the release of A can both come before the next read. */
+static int cancelled(int one_read)
 {
     memset(pad,0,sizeof pad);
     for (int i=0; i<4; ++i) {
@@ -160,7 +162,15 @@ static int cancelled(void)
     assert(albw_menu_input(&input,MENU_FIELD) && seq[34]);
     frame(1,0,1);
     frame(1,0,1);
-    for (int i=0; i<4; ++i) {
+    if (one_read) {
+        input = (PlatInput){.held = KEY_A | KEY_B};
+        albw_menu_input(&input,MENU_FIELD);
+        input = (PlatInput){0};
+        albw_menu_input(&input,MENU_FIELD);
+        func_0048D210(controllers);
+        func_004AB57C(0);
+        if (tab[0x5f] || tab[0x5e]) return 0; /* released on the tab */
+    } else for (int i=0; i<4; ++i) {
         input = (PlatInput){.held = KEY_A | (i == 0 ? KEY_B : 0)};
         albw_menu_input(&input,MENU_FIELD);
         func_0048D210(controllers);
@@ -204,7 +214,8 @@ int main(void)
     F(pane,60)=130; F(pane,64)=44; F(pane,72)=F(pane,92)=1;
     F(pane,84)=94; F(pane,100)=-97;
     tap(1,0,1);
-    if (!cancelled()) { fprintf(stderr, "menu_frame: B with A held released the touch on the tab\n"); return 1; }
+    if (!cancelled(0)) { fprintf(stderr, "menu_frame: B with A held released the touch on the tab\n"); return 1; }
+    if (!cancelled(1)) { fprintf(stderr, "menu_frame: B, then A let go before one read, released the touch on the tab\n"); return 1; }
     tap(0,1,1);
     tap(1,1,1);
     /* Second reported tab centre, one sampled frame per tap. */

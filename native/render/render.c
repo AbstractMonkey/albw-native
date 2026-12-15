@@ -2799,18 +2799,22 @@ void render_block_copy(const void *src, void *dst, uint32_t size) {
     if (s && s->addr == (uintptr_t)src && size >= s->bytes / 2) {
         Display *d = display_at((uintptr_t)dst);
         Surface *t = d ? display_image(d, s->w, s->h, s->fmt) : surface_get((uintptr_t)dst, s->w, s->h, s->fmt, false);
+        /* captured before the framebuffer test, as render_transfer: a copy canonical skips (a surface without a
+           framebuffer) fails the capture in rcap_touch. A display image display_image re-created for this copy (the old
+           one, and what it showed, gone) whose framebuffer could not be made must not leave an earlier transfer's
+           capture standing for a top screen present_now clears (GPT 6.3 Astra review of #136, F3) */
+        if (t && t != s && interp_capturing()) {
+            InterpBlit b;
+            memset(&b, 0, sizeof b);
+            b.kind = INTERP_BLIT_COPY;
+            b.s[2] = s->w * R.scale; b.s[3] = sph(s) * R.scale;
+            b.d[2] = t->w * R.scale; b.d[3] = sph(t) * R.scale;
+            b.full_dst = 1;
+            b.src = rcap_touch(s, 0, INTERP_TOUCH_READ);
+            b.dst = rcap_touch(t, d != NULL, INTERP_TOUCH_FULL);
+            interp_cap_blit(&b);
+        }
         if (t && t != s && s->fbo && t->fbo) {   /* framebuffer 0 is the window's (surface_alloc failed) */
-            if (interp_capturing()) {
-                InterpBlit b;
-                memset(&b, 0, sizeof b);
-                b.kind = INTERP_BLIT_COPY;
-                b.s[2] = s->w * R.scale; b.s[3] = sph(s) * R.scale;
-                b.d[2] = t->w * R.scale; b.d[3] = sph(t) * R.scale;
-                b.full_dst = 1;
-                b.src = rcap_touch(s, 0, INTERP_TOUCH_READ);
-                b.dst = rcap_touch(t, d != NULL, INTERP_TOUCH_FULL);
-                interp_cap_blit(&b);
-            }
             glDisable(GL_SCISSOR_TEST);
             rglColorMask(1, 1, 1, 1);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, s->fbo);
@@ -2845,7 +2849,7 @@ int render_scanout(int screen, const void *mem) {
     lock();
     Display *d = display_at((uintptr_t)mem);
     int ok = 0;
-    if (d && d->valid && d->img) {
+    if (d && d->valid && d->img && d->img->fbo) {   /* no framebuffer: nothing can have been copied into it */
         int sw, sh;
         plat_screen_size(screen, &sw, &sh);
         glViewport(0, 0, sw, sh);
@@ -2888,7 +2892,7 @@ int render_display_shown(const void *mem) {
     if (!mem || !render_ready()) return 0;
     lock();
     Display *d = display_at((uintptr_t)mem);
-    int ok = d && d->valid && d->img;
+    int ok = d && d->valid && d->img && d->img->fbo;
     unlock();
     return ok;
 }
@@ -4000,9 +4004,10 @@ static __attribute__((noinline)) void apply_frag(void) { apply_frag_ex(0); }
 
 /* Re-create one surface at the current scale, its old contents stretched into the new texture
  * (render targets the game reuses across frames, such as the screen capture behind the pause
- * menus, keep their picture). `old` = the scale the surface was made with. */
-static void surface_rescale(Surface *s, int old) {
-    if (!s->tex) return;
+ * menus, keep their picture). `old` = the scale the surface was made with. 1: the contents were
+ * carried across (both framebuffers usable); 0: the new texture holds none of them. */
+static int surface_rescale(Surface *s, int old) {
+    if (!s->tex) return 0;
     int oph = sph(s);
     GLuint otex = s->tex, ofbo = s->fbo;
     s->tex = s->fbo = 0;
@@ -4010,7 +4015,8 @@ static void surface_rescale(Surface *s, int old) {
     R.st.surfaces--;
     glDisable(GL_SCISSOR_TEST);
     rglColorMask(1, 1, 1, 1);
-    if (ofbo && s->fbo) {   /* framebuffer 0 is the window's: never read from or written to here */
+    int carried = ofbo && s->fbo;
+    if (carried) {   /* framebuffer 0 is the window's: never read from or written to here */
         glBindFramebuffer(GL_READ_FRAMEBUFFER, ofbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fbo);
         invalidate_fbo();
@@ -4029,6 +4035,14 @@ static void surface_rescale(Surface *s, int old) {
     invalidate_tex_id(otex);
     glDeleteTextures(1, &otex);
     invalidate_frag_gl();
+    return carried;
+}
+
+/* a display image re-created at a new scale or widescreen size: what the display showed is gone unless it was carried
+   into the new image. Not shown again until a copy into a working image succeeds (issue #102; display_image's resize
+   does the same) */
+static void display_rescale(Display *d, int old) {
+    if (!surface_rescale(d->img, old)) d->valid = false;
 }
 
 int render_get_scale(void) { return R.scale; }
@@ -4047,7 +4061,7 @@ void render_set_scale(int scale) {
         invalidate_fbo();
         for (size_t i = 0; i < R.nsurf; i++) surface_rescale(R.surf[i], old);
         for (size_t i = 0; i < R.ndisp; i++)
-            if (R.disp[i].img) surface_rescale(R.disp[i].img, old);
+            if (R.disp[i].img) display_rescale(&R.disp[i], old);
         R.cur_fbo = fbo_for(R.cur_c, R.cur_d);
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
@@ -4074,7 +4088,7 @@ void render_set_widescreen(int rows) {
         for (size_t i = 0; i < R.nsurf; i++)
             if (surf_wide_shape(R.surf[i])) surface_rescale(R.surf[i], R.scale);
         for (size_t i = 0; i < R.ndisp; i++)
-            if (R.disp[i].img && surf_wide_shape(R.disp[i].img)) surface_rescale(R.disp[i].img, R.scale);
+            if (R.disp[i].img && surf_wide_shape(R.disp[i].img)) display_rescale(&R.disp[i], R.scale);
         R.cur_fbo = fbo_for(R.cur_c, R.cur_d);
         bind_fbo(R.cur_fbo);
         invalidate_frag_gl();
@@ -6449,6 +6463,7 @@ static void rcap_draw_state(Program *p, uint32_t kind) {
     if (p->fl) rcap_fl_block(&g_cap_d);
     g_cap_d.prog = (uintptr_t)p;
     g_cap_d.prog_name = p->prog;
+    g_cap_d.prog_id = R.prog_id;
     memcpy(g_cap_d.unit, g_cap_unit, sizeof g_cap_d.unit);
     /* One object on several units (the same texture entry, or the same render target): bind_unit writes each unit's
        sampler state into the OBJECT, so at the draw every such unit samples with the parameters the LAST of them set
@@ -6784,6 +6799,8 @@ static struct {
     uint32_t fill_seq;
 } g_rrp_saved;
 static uint32_t g_rrp_blk[INTERP_BLK_COUNT];   /* blocks applied last in this replay */
+static uint32_t g_rrp_key[INTERP_BLK_COUNT];   /* ... and the patch key each was applied under (InterpPatch vsf_key /
+                                                  fl_key; 0: verbatim): the cache key is (block, patch key) */
 static RGLPhys g_rrp_phys;                      /* the canonical physical GL state at render_replay_begin */
 static bool g_rrp_attr_saved;                   /* g_rrp_attr holds every generic attribute's current value */
 static GLfloat g_rrp_attr[RENDER_MAX_ATTRIBS][4];   /* ... as found at render_replay_begin, before any replay draw */
@@ -6831,6 +6848,7 @@ __attribute__((noinline)) int render_replay_begin(void) {
     g_replay_violation = false;
     g_cap_pending = false;
     memset(g_rrp_blk, 0, sizeof g_rrp_blk);
+    memset(g_rrp_key, 0, sizeof g_rrp_key);
     rgl_phys_save(&g_rrp_phys);   /* put back exactly at render_replay_end */
     /* units the replay samples beyond 0-3 (the LUTs: FL_LUT_UNIT, FOG_LUT_UNIT, and the rest up to RGL_UNITS): a
        sampler another GL user left bound there (a mipmapped one makes the single-level LUT incomplete) is replaced
@@ -7062,7 +7080,8 @@ static __attribute__((noinline)) int rrp_bind_unit(int i, const InterpUnit *cu, 
     }
 }
 
-__attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint8_t *arena, const uintptr_t *twins, unsigned vbo, unsigned ibo) {
+__attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint8_t *arena, const uintptr_t *twins, unsigned vbo, unsigned ibo,
+                                                 const InterpPatch *patch) {
     if (!R.replaying || !d || !arena) return 0;
     Program *p = (Program *)d->prog;
     if (!p || !d->prog_name || p->prog != d->prog_name) return 0;   /* validated, never rebuilt */
@@ -7077,22 +7096,39 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
     Surface *z = surf_d >= 0 ? (Surface *)twins[surf_d] : NULL;
     if ((d->surf_c >= 0 && !c) || (surf_d >= 0 && !z) || (!c && !z)) return 0;
     if (!d->blk[INTERP_BLK_STATE] || !d->blk[INTERP_BLK_VSF]) return 0;
+    /* the Phase 1 scopes' patch (interp.c, interp.h InterpPatch): validated whole before anything (the state block too) is
+       applied, never partly applied (a refusal fails the whole replay: INTERP_FB_MISSING_RESOURCE). Each applied block is
+       cached with the key of the patch it was applied under (0: verbatim) */
+    uint32_t vkey = patch ? patch->vsf_key : 0, fkey = patch ? patch->fl_key : 0;
+    if (patch) {
+        if (patch->nspan > INTERP_PATCH_SPANS || patch->nfl > INTERP_PATCH_LIGHTS || !patch->nspan != !vkey || !patch->nfl != !fkey)
+            return 0;
+        if (patch->nfl) return 0;   /* no fragment-light override hook yet (the light scope adds it to fraglight_replay_apply) */
+        for (int i = 0; i < patch->nspan; i++) {
+            const InterpRegSpan *s = &patch->span[i];
+            if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return 0;
+        }
+    }
     if (d->blk[INTERP_BLK_STATE] != g_rrp_blk[INTERP_BLK_STATE]) {
         RRState st;
         memcpy(&st, arena + d->blk[INTERP_BLK_STATE], sizeof st);
         rrp_state_apply(&st);
         g_rrp_blk[INTERP_BLK_STATE] = d->blk[INTERP_BLK_STATE];
     }
-    if (d->blk[INTERP_BLK_VSF] != g_rrp_blk[INTERP_BLK_VSF]) {
+    if (d->blk[INTERP_BLK_VSF] != g_rrp_blk[INTERP_BLK_VSF] || vkey != g_rrp_key[INTERP_BLK_VSF]) {
         memcpy(R.vsf, arena + d->blk[INTERP_BLK_VSF], sizeof R.vsf);
         uint32_t vsb;
         memcpy(&vsb, arena + d->blk[INTERP_BLK_VSF] + offsetof(RRVsf, vsb), sizeof vsb);
         R.vsb = (uint16_t)vsb;
+        for (int i = 0; patch && i < patch->nspan; i++)
+            memcpy(&R.vsf[patch->span[i].reg * 4], patch->span[i].v, (size_t)patch->span[i].count * 4 * sizeof(float));
         g_rrp_blk[INTERP_BLK_VSF] = d->blk[INTERP_BLK_VSF];
+        g_rrp_key[INTERP_BLK_VSF] = vkey;
     }
-    if (d->blk[INTERP_BLK_FL] && d->blk[INTERP_BLK_FL] != g_rrp_blk[INTERP_BLK_FL]) {
+    if (d->blk[INTERP_BLK_FL] && (d->blk[INTERP_BLK_FL] != g_rrp_blk[INTERP_BLK_FL] || fkey != g_rrp_key[INTERP_BLK_FL])) {
         if (!fraglight_replay_apply(arena + d->blk[INTERP_BLK_FL], arena)) return 0;
         g_rrp_blk[INTERP_BLK_FL] = d->blk[INTERP_BLK_FL];
+        g_rrp_key[INTERP_BLK_FL] = fkey;
     }
     R.cur_c = c;
     R.cur_d = z;

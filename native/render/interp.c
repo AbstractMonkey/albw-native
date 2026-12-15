@@ -21,6 +21,8 @@
 #include <string.h>
 
 #include "../platform/gl.h"
+#include "h3d.h"           /* H3D_INTERP_TAG (model scope) */
+#include "interp_math.h"  /* interp_rigid */
 
 /* ================================================================== GL entry points beyond gl.h
  * static (internal linkage, never in .dynsym: GitHub #82) with the GLPCS convention of platform/gl.h */
@@ -71,12 +73,28 @@ static void ip_gl_load(void) {
 /* ================================================================== configuration */
 
 static int g_enabled = -1;     /* -1: ALBW_INTERP not read yet */
+static int g_tags = -1;        /* interp_tags_wanted (any thread, __atomic): -1 not decided yet */
 static int g_perf_on = -1;
 static int g_seed_on = 1;
 static size_t g_arena_max, g_stage_max;
 static int g_verify_on;            /* ALBW_INTERP_VERIFY (producer probe + readback compare) */
 static const char *g_hash_path;    /* ALBW_INTERP_HASH (canonical display hashes, also without ALBW_INTERP) */
 static const char *g_verify_dump;  /* ALBW_INTERP_VERIFY_DUMP (mismatch PPMs) */
+#ifndef ALBW_ANDROID   /* no debug present on Android (PR #104 F3) */
+static float g_present_alpha;      /* ALBW_INTERP_ALPHA: the debug present's alpha (0: off) */
+#endif
+
+int interp_parse_alpha(const char *s, float *out) {
+    if (!s || (unsigned char)*s <= ' ') return 0;   /* empty, or leading white space (strtod would skip it) */
+    char *end = NULL;
+    double v = strtod(s, &end);   /* (strtod: in the Windows loader's import table; strtof is not) */
+    if (end == s || *end) return 0;
+    if (!(v > 0.0 && v <= 1.0)) return 0;   /* NaN, infinities, <= 0, > 1 - before narrowing: 1.00000001 is > 1 */
+    float a = (float)v;
+    if (!(a > 0.0f)) return 0;   /* an underflow to 0 */
+    if (out) *out = a;
+    return 1;
+}
 
 static void ip_cfg_load(void) {
     if (g_enabled >= 0) return;
@@ -91,6 +109,17 @@ static void ip_cfg_load(void) {
     e = getenv("ALBW_INTERP_VERIFY_DUMP");
     g_verify_dump = e && *e ? e : NULL;
     if (g_verify_on && !g_enabled) fprintf(stderr, "interp: ALBW_INTERP_VERIFY needs ALBW_INTERP=1 (ignored)\n");
+    e = getenv("ALBW_INTERP_ALPHA");
+    if (e && *e) {
+        float a = 0.0f;
+        if (!g_enabled) fprintf(stderr, "interp: ALBW_INTERP_ALPHA needs ALBW_INTERP=1 (ignored)\n");
+        else if (!interp_parse_alpha(e, &a)) fprintf(stderr, "interp: ALBW_INTERP_ALPHA=%s is not a number in (0, 1] (ignored)\n", e);
+#ifdef ALBW_ANDROID   /* the second display's size can change under a present (PR #104 F3): no debug present there */
+        else fprintf(stderr, "interp: ALBW_INTERP_ALPHA: the debug present is off on Android (ignored)\n");
+#else
+        else g_present_alpha = a;
+#endif
+    }
     e = getenv("ALBW_INTERP_SEED");
     if (e && !strcmp(e, "0")) g_seed_on = 0;
     e = getenv("ALBW_INTERP_ARENA_MB");
@@ -100,7 +129,34 @@ static void ip_cfg_load(void) {
     g_stage_max = (size_t)mb << 20;
 }
 
-void interp_set_enabled(int on) { ip_cfg_load(); g_enabled = on != 0; }
+#ifdef ALBW_TEST_HOOKS
+void interp_debug_cfg_reload(void) {   /* as at process start: the next ip_cfg_load reads the environment again */
+    g_enabled = g_perf_on = -1;
+    __atomic_store_n(&g_tags, -1, __ATOMIC_RELEASE);
+    g_seed_on = 1;
+#ifndef ALBW_ANDROID
+    g_present_alpha = 0.0f;
+#endif
+}
+#endif
+/* sdk/h3d.c's model tags (any thread: the game records commands where it runs; one getenv when not decided yet) */
+int interp_tags_wanted(void) {
+    int on = __atomic_load_n(&g_tags, __ATOMIC_ACQUIRE);
+    if (on < 0) {
+        const char *e = getenv("ALBW_INTERP");   /* as ip_cfg_load reads it */
+        int env = e && *e && strcmp(e, "0") != 0;
+        /* only over "not decided": an interp_set_enabled racing this first read wins (on: its value then) */
+        on = env;
+        int undecided = -1;
+        if (!__atomic_compare_exchange_n(&g_tags, &undecided, env, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) on = undecided;
+    }
+    return on;
+}
+void interp_set_enabled(int on) {
+    ip_cfg_load();
+    g_enabled = on != 0;
+    __atomic_store_n(&g_tags, g_enabled, __ATOMIC_RELEASE);
+}
 int interp_enabled(void) { ip_cfg_load(); return g_enabled; }
 int interp_perf_enabled(void) { ip_cfg_load(); return g_perf_on; }
 void interp_debug_set_seeding(int on) { ip_cfg_load(); g_seed_on = on != 0; }
@@ -118,6 +174,15 @@ static const char *const FB_NAME[INTERP_FB_COUNT] = {
 const char *interp_fallback_name(InterpFallback why) {
     return (unsigned)why < INTERP_FB_COUNT ? FB_NAME[why] : "?";
 }
+static const char *const ADMIT_NAME[INTERP_ADMIT_COUNT] = {
+    "identity", "paired", "no-prev", "prev-ineligible", "id-gap", "cfg-gen", "prev-gens",
+};
+const char *interp_admit_name(InterpAdmit a) { return (unsigned)a < INTERP_ADMIT_COUNT ? ADMIT_NAME[a] : "?"; }
+static const char *const MODEL_NAME[INTERP_MODEL_COUNT] = {"lerped", "same", "unmatched", "count", "collision", "cut",
+                                                            "ambiguous"};
+const char *interp_model_result_name(InterpModelResult r) { return (unsigned)r < INTERP_MODEL_COUNT ? MODEL_NAME[r] : "?"; }
+static InterpAdmit g_last_admit;
+InterpAdmit interp_last_admit(void) { return g_last_admit; }
 
 /* ================================================================== generations (lock-free) */
 
@@ -167,6 +232,45 @@ typedef struct {
 
 enum { FR_EMPTY = 0, FR_BUILDING, FR_SEALED };
 
+/* ---------------------------------------------------------------- Phase 1 scopes (interp.h; SPEC 6.1, 6.2)
+ * The generic seam the scopes share. Per frame, built lazily by ip_scope_build at the first paired replay that needs the
+ * frame (nothing at all when interpolation never pairs): the ownership walk over the captured ops gives tag claims
+ * (IpClaim: a scope's identity over registers its tag claimed, with the arena offsets of the floats written there) and,
+ * per node and scope, the scope's entry for that node's draw (nsc). Per replay each scope evaluates its entries and the
+ * replay assembles one InterpPatch per draw. Scopes: the model scope (2D); the camera / NormMtx / EFT eye / light scopes
+ * (value-claimed, no tags) and the palette scope (post-write tags) join here. */
+enum { IP_SCOPE_MODEL = 0, IP_SCOPE_COUNT };
+#define IP_RUN_MAX 8          /* the VS_FLOAT ops right before a post-write tag the walk remembers */
+#define IP_CLAIM_SEGS 8       /* register segments (written by different ops) one claim may span */
+
+typedef struct {
+    uint8_t reg, count;       /* c[reg .. reg + count - 1] */
+    uint8_t pad[2];
+    uint32_t voff;            /* arena offset of their floats (inside the writing ROP_VS_FLOAT record) */
+} IpSeg;
+typedef struct {
+    uint8_t scope, post;      /* IP_SCOPE_*; post: claimed by a post-write tag */
+    uint8_t reg, count;       /* the registers it claims */
+    uint32_t a, b;            /* the tag's identity (model scope: matrix owner, resource) */
+    int32_t key;              /* the scope's key for it (model scope: MKey index) */
+    uint32_t seg0, nseg;      /* its segments in Frame.seg */
+} IpClaim;
+
+/* model scope: a frame's (model, register) keys and their distinct matrices in order of first appearance (a per-key
+   list). A matrix is one the model was drawn with: its 12 floats are read in the first such draw's captured VSF block
+   (voff), which the walk checked equals the tagged write - no pose data is copied */
+typedef struct {
+    uint32_t model, res;
+    uint8_t reg, collided;    /* collided: tagged under two resources in this frame */
+    uint8_t pad[2];
+    int32_t first;            /* its first value (index in mval), -1 none */
+    uint32_t nval;
+} MKey;
+typedef struct {
+    uint32_t key, voff;
+    int32_t next;             /* the key's next value, -1 none */
+} MVal;
+
 typedef struct {
     int state;
     uint32_t submission_id, cfg_gen, inval_gen;
@@ -186,6 +290,21 @@ typedef struct {
     uint32_t ext_draws, kept_ext_draws, replayed_ext_draws;   /* extension (H3D) draws; replayed: by the last replay */
     uint64_t t_begin;
     uint64_t last_replay_fence;   /* fence point after the last replay of this frame (0 none) */
+    /* Phase 1 scopes (ip_scope_build, lazily at the first paired replay that needs this frame) */
+    int scoped;
+    IpClaim *claim; uint32_t nclaim, capclaim;
+    IpSeg *seg; uint32_t nseg, capseg;
+    int32_t *nsc; uint32_t capnsc;     /* per node x IP_SCOPE_COUNT: the scope's entry for the node's draw (-1: none) */
+    /* model scope */
+    MKey *mkey; uint32_t nmkey, capmkey;
+    uint32_t *mkh; uint32_t capmkh;    /* (model, register) -> key index + 1 (open addressing) */
+    MVal *mval; uint32_t nmval, capmval;
+    uint32_t mdraws;                   /* draws that belong to a model */
+    /* ... paired with the previous frame (ip_model_pair, cached for that frame's submission id): per value, the
+       previous frame's value of the same (model, register) it pairs with, or -1 - InterpModelResult (the snap reason) */
+    int32_t *mpair; uint32_t capmpair;
+    uint32_t mpair_sid;
+    int mpair_ok;
 } Frame;
 
 static Frame g_fr[3];
@@ -193,6 +312,7 @@ static int g_curr = -1, g_prev = -1, g_build = -1;
 static int g_cap_on;        /* a submission is open (g_build) */
 static int g_replaying;
 static unsigned g_out_tex;  /* replay_screen[0] after the last successful replay */
+static unsigned g_present_tex;   /* this present's debug-present output for the composite (interp_present_take) */
 #ifdef ALBW_TEST_HOOKS
 static void (*g_node_hook)(int node);
 static void (*g_post_hook)(void);
@@ -421,6 +541,12 @@ static void ip_frame_clear(Frame *f) {
     f->draws = f->kept = f->kept_draws = f->seeds_needed = f->ops = 0;
     f->ext_draws = f->kept_ext_draws = f->replayed_ext_draws = 0;
     f->last_replay_fence = 0;
+    f->scoped = 0;
+    f->nclaim = f->nseg = 0;
+    f->nmkey = f->nmval = f->mdraws = 0;
+    if (f->mkh) memset(f->mkh, 0, f->capmkh * sizeof *f->mkh);
+    f->mpair_ok = 0;
+    f->mpair_sid = 0;
 }
 
 /* ================================================================== capture */
@@ -776,6 +902,380 @@ static __attribute__((noinline)) void ip_closure(Frame *f, uintptr_t top_display
     }
 }
 
+/* ================================================================== Phase 1 scopes (interp.h; SPEC 6.1, 6.2) */
+
+static uint32_t ip_mkey_slot(uint32_t model, uint8_t reg, uint32_t mask) {
+    return (uint32_t)((((uint64_t)model << 8) | reg) * 0x9E3779B97F4A7C15ull >> 32) & mask;
+}
+static int32_t ip_mkey_find(const Frame *f, uint32_t model, uint8_t reg) {
+    if (!f->capmkh) return -1;
+    uint32_t m = f->capmkh - 1;
+    for (uint32_t j = ip_mkey_slot(model, reg, m);; j = (j + 1) & m) {
+        uint32_t k = f->mkh[j];
+        if (!k) return -1;
+        if (f->mkey[k - 1].model == model && f->mkey[k - 1].reg == reg) return (int32_t)(k - 1);
+    }
+}
+static int32_t ip_mkey_add(Frame *f, uint32_t model, uint32_t res, uint8_t reg) {
+    if ((f->nmkey + 1) * 2 > f->capmkh) {   /* rebuilt at twice the size, at most half full */
+        f->capmkh = f->capmkh ? f->capmkh * 2 : 64;
+        f->mkh = xrealloc(f->mkh, f->capmkh * sizeof *f->mkh);
+        memset(f->mkh, 0, f->capmkh * sizeof *f->mkh);
+        for (uint32_t k = 0; k < f->nmkey; k++) {
+            uint32_t j = ip_mkey_slot(f->mkey[k].model, f->mkey[k].reg, f->capmkh - 1);
+            while (f->mkh[j]) j = (j + 1) & (f->capmkh - 1);
+            f->mkh[j] = k + 1;
+        }
+    }
+    if (f->nmkey == f->capmkey) {
+        f->capmkey = f->capmkey ? f->capmkey * 2 : 64;
+        f->mkey = xrealloc(f->mkey, f->capmkey * sizeof *f->mkey);
+    }
+    uint32_t k = f->nmkey++;
+    f->mkey[k] = (MKey){model, res, reg, 0, {0, 0}, -1, 0};
+    uint32_t j = ip_mkey_slot(model, reg, f->capmkh - 1);
+    while (f->mkh[j]) j = (j + 1) & (f->capmkh - 1);
+    f->mkh[j] = k + 1;
+    return (int32_t)k;
+}
+/* the key's value equal (bit for bit) to the 12 floats at arena offset voff, appended to its list if new */
+static int32_t ip_mval_get(Frame *f, int32_t key, uint32_t voff) {
+    MKey *k = &f->mkey[key];
+    int32_t last = -1;
+    for (int32_t v = k->first; v >= 0; last = v, v = f->mval[v].next)
+        if (!memcmp(f->arena + f->mval[v].voff, f->arena + voff, 12 * sizeof(float))) return v;
+    if (f->nmval == f->capmval) {
+        f->capmval = f->capmval ? f->capmval * 2 : 64;
+        f->mval = xrealloc(f->mval, f->capmval * sizeof *f->mval);
+    }
+    int32_t v = (int32_t)f->nmval++;
+    f->mval[v] = (MVal){(uint32_t)key, voff, -1};
+    if (last >= 0) f->mval[last].next = v;
+    else k->first = v;
+    k->nval++;
+    return v;
+}
+
+/* the registers a scope's tag claims */
+static int ip_scope_span(int scope) { return scope == IP_SCOPE_MODEL ? 3 : 0; }
+
+/* a claim of `scope` over c[reg .. reg + count - 1] written by the given segments (their floats in the arena) */
+static __attribute__((noinline)) int32_t ip_claim_new(Frame *f, int scope, int post, uint8_t reg, uint8_t count, uint32_t a,
+                                                      uint32_t b, const IpSeg *segs, uint32_t nseg) {
+    if (f->nclaim == f->capclaim) {
+        f->capclaim = f->capclaim ? f->capclaim * 2 : 64;
+        f->claim = xrealloc(f->claim, f->capclaim * sizeof *f->claim);
+    }
+    if (f->nseg + nseg > f->capseg) {
+        while (f->nseg + nseg > f->capseg) f->capseg = f->capseg ? f->capseg * 2 : 64;
+        f->seg = xrealloc(f->seg, f->capseg * sizeof *f->seg);
+    }
+    memcpy(f->seg + f->nseg, segs, nseg * sizeof *segs);
+    int32_t key = -1;
+    if (scope == IP_SCOPE_MODEL) {
+        key = ip_mkey_find(f, a, reg);
+        if (key < 0) key = ip_mkey_add(f, a, b, reg);
+        else if (f->mkey[key].res != b) f->mkey[key].collided = 1;
+    }
+    f->claim[f->nclaim] = (IpClaim){(uint8_t)scope, (uint8_t)(post != 0), reg, count, a, b, key, f->nseg, nseg};
+    f->nseg += nseg;
+    return (int32_t)f->nclaim++;
+}
+
+/* The ownership walk over the captured ops in stream order (every leaf op is a REC_OP before it executes, then a draw's
+ * blocks and its REC_DRAW). A tag claims registers for its scope:
+ *   pre-write (2D's model tag): the very next op is the ROP_VS_FLOAT that writes them (from its first register);
+ *   post-write (H3D_TAG_POST): the ROP_VS_FLOAT ops right before the tag wrote them (the latest writer of each).
+ * Any other float write clears the ownership of each register it writes, so a claim is intact while every register of it
+ * is still its own. A tag that does not find its write is an orphan. Per draw, each scope takes its latest claim when
+ * intact, the draw runs the scope's program and the draw's captured registers equal the claimed write bit for bit - else
+ * the draw is not the scope's (a mismatch: "stale", a writer the op stream does not show, e.g. the immediate API) */
+static __attribute__((noinline)) void ip_scope_build(Frame *f) {
+    uint64_t t0 = ip_now_ns();
+    f->scoped = 1;
+    size_t need = (size_t)f->nnode * IP_SCOPE_COUNT;
+    if (f->capnsc < need) {
+        f->capnsc = (uint32_t)need;
+        f->nsc = xrealloc(f->nsc, need * sizeof *f->nsc);
+    }
+    for (size_t i = 0; i < need; i++) f->nsc[i] = -1;
+    int32_t own[RENDER_VS_FLOATS];
+    for (int r = 0; r < RENDER_VS_FLOATS; r++) own[r] = -1;
+    int32_t act[IP_SCOPE_COUNT];
+    for (int s = 0; s < IP_SCOPE_COUNT; s++) act[s] = -1;
+    IpSeg run[IP_RUN_MAX];                /* the consecutive VS_FLOAT ops right before here, oldest first */
+    int nrun = 0;
+    int pend = 0;                         /* a pre-write tag waiting for its write */
+    uint8_t pscope = 0, preg = 0, pcount = 0;
+    uint32_t pa = 0, pb = 0;
+    uint32_t ni = 0;                      /* the next node (nodes are made in arena order) */
+    for (size_t at = 8; at + sizeof(RecHdr) <= f->alen;) {
+        RecHdr h;
+        memcpy(&h, f->arena + at, sizeof h);
+        uint32_t off = (uint32_t)(at + sizeof h);
+        at = off + ip_align8(h.len);
+        const uint8_t *p = f->arena + off;
+        if (h.type != REC_OP) {
+            if (pend) { pend = 0; g_perf.model_orphans++; }
+            nrun = 0;
+            if (h.type != REC_DRAW) continue;
+            while (ni < f->nnode && f->node[ni].rec < off) ni++;
+            if (ni >= f->nnode || f->node[ni].rec != off) continue;
+            uint32_t n = ni++;
+            if (h.len < sizeof(InterpDraw)) continue;
+            int32_t prog;
+            uint32_t vsf;
+            memcpy(&prog, p + offsetof(InterpDraw, prog_id), sizeof prog);
+            memcpy(&vsf, p + offsetof(InterpDraw, blk) + INTERP_BLK_VSF * sizeof(uint32_t), sizeof vsf);
+            /* model scope: the model program only (an EFT particle block's c1..c80 overlap UnivReg c25..c84) */
+            int32_t c = act[IP_SCOPE_MODEL];
+            if (c < 0 || prog != RPROG_H3D_DEFAULT) continue;
+            const IpClaim *cl = &f->claim[c];
+            bool intact = true;
+            for (int r = cl->reg; r < cl->reg + cl->count && intact; r++) intact = own[r] == c;
+            if (!intact) continue;
+            bool same = vsf != 0;
+            for (uint32_t s = 0; s < cl->nseg && same; s++) {
+                const IpSeg *sg = &f->seg[cl->seg0 + s];
+                same = !memcmp(f->arena + vsf + (size_t)sg->reg * 4 * sizeof(float), f->arena + sg->voff,
+                               (size_t)sg->count * 4 * sizeof(float));
+            }
+            if (!same) { g_perf.model_stale++; continue; }
+            f->nsc[(size_t)n * IP_SCOPE_COUNT + IP_SCOPE_MODEL] =
+                ip_mval_get(f, cl->key, vsf + (uint32_t)cl->reg * 4 * (uint32_t)sizeof(float));
+            f->mdraws++;
+            g_perf.model_owned++;
+            continue;
+        }
+        uint8_t unit, flags;
+        memcpy(&unit, p + offsetof(ROp, unit), 1);
+        memcpy(&flags, p + offsetof(ROp, flags), 1);
+        if (h.kind == ROP_VS_FLOAT && h.len >= offsetof(ROp, u.vsf.v)) {
+            uint8_t reg;
+            memcpy(&reg, p + offsetof(ROp, u.vsf.reg), 1);
+            unsigned cnt = unit > 16 ? 16 : unit;
+            if (h.len < offsetof(ROp, u.vsf.v) + (size_t)cnt * 4 * sizeof(float)) cnt = 0;   /* (never: op_len) */
+            uint32_t voff = off + (uint32_t)offsetof(ROp, u.vsf.v);
+            int32_t c = -1;
+            if (pend) {
+                pend = 0;
+                if (reg == preg && cnt >= pcount) {
+                    IpSeg sg = {reg, pcount, {0, 0}, voff};
+                    c = ip_claim_new(f, pscope, 0, preg, pcount, pa, pb, &sg, 1);
+                    act[pscope] = c;
+                    g_perf.model_tags++;
+                } else {
+                    g_perf.model_orphans++;   /* ... and this write is any other one */
+                }
+            }
+            for (unsigned r = reg; r < reg + cnt && r < RENDER_VS_FLOATS; r++)
+                own[r] = c >= 0 && r < (unsigned)preg + pcount ? c : -1;
+            if (nrun == IP_RUN_MAX) { memmove(run, run + 1, sizeof run - sizeof run[0]); nrun--; }
+            run[nrun++] = (IpSeg){reg, (uint8_t)cnt, {0, 0}, voff};
+            continue;
+        }
+        if (pend) { pend = 0; g_perf.model_orphans++; }
+        int was_run = nrun;
+        nrun = 0;   /* any other op ends the run */
+        if (h.kind != ROP_EXT || h.len < offsetof(ROp, u.ext.c)) continue;
+        uint16_t kind;
+        memcpy(&kind, p + offsetof(ROp, u.ext.kind), sizeof kind);
+        if (kind != H3D_INTERP_TAG) continue;
+        int scope = (flags & H3D_TAG_SCOPE) == H3D_TAG_MODEL ? IP_SCOPE_MODEL : -1;
+        if (scope < 0) continue;   /* a scope this build does not know */
+        uint8_t count = (uint8_t)ip_scope_span(scope);
+        uint32_t a, b;
+        memcpy(&a, p + offsetof(ROp, u.ext.a), sizeof a);
+        memcpy(&b, p + offsetof(ROp, u.ext.b), sizeof b);
+        if (unit + count > RENDER_VS_FLOATS) { g_perf.model_orphans++; continue; }
+        if (!(flags & H3D_TAG_POST)) {
+            pend = 1;
+            pscope = (uint8_t)scope;
+            preg = unit;
+            pcount = count;
+            pa = a;
+            pb = b;
+            continue;
+        }
+        /* post-write: each claimed register from the latest op of the run that wrote it, merged into segments */
+        IpSeg segs[IP_CLAIM_SEGS];
+        uint32_t nseg = 0;
+        bool ok = was_run > 0;
+        for (unsigned r = unit; r < (unsigned)unit + count && ok; r++) {
+            int k = was_run - 1;
+            while (k >= 0 && !(r >= run[k].reg && r < (unsigned)run[k].reg + run[k].count)) k--;
+            if (k < 0) { ok = false; break; }
+            uint32_t v = run[k].voff + (r - run[k].reg) * 4 * (uint32_t)sizeof(float);
+            if (nseg && segs[nseg - 1].reg + segs[nseg - 1].count == r &&
+                segs[nseg - 1].voff + segs[nseg - 1].count * 4 * (uint32_t)sizeof(float) == v)
+                segs[nseg - 1].count++;
+            else if (nseg < IP_CLAIM_SEGS)
+                segs[nseg++] = (IpSeg){(uint8_t)r, 1, {0, 0}, v};
+            else
+                ok = false;
+        }
+        if (!ok) { g_perf.model_orphans++; continue; }
+        int32_t c = ip_claim_new(f, scope, 1, unit, count, a, b, segs, nseg);
+        for (unsigned r = unit; r < (unsigned)unit + count; r++) own[r] = c;
+        act[scope] = c;
+        g_perf.model_tags++;
+    }
+    if (pend) g_perf.model_orphans++;
+    uint64_t dt = ip_now_ns() - t0;
+    g_perf.walk_ns += dt;
+    ip_ring_put(INTERP_PCT_WALK, dt);
+}
+
+/* match the current frame's model keys with the previous frame's: (model, register), then the matrices of a matched key -
+   bit-identical ones with each other (a key's matrices are distinct, so at most one each), then the one left on each side
+   if exactly one is (a single matrix per frame always pairs so); several left are ambiguous (their order of first
+   appearance can change between frames: never blended into each other) and snap. Cached for the previous frame's
+   submission id (several sub-frames replay one pair) */
+static __attribute__((noinline)) void ip_model_pair(Frame *c, const Frame *p) {
+    if (c->mpair_ok && c->mpair_sid == p->submission_id) return;
+    if (c->capmpair < c->nmval) {
+        c->capmpair = c->nmval;
+        c->mpair = xrealloc(c->mpair, c->capmpair * sizeof *c->mpair);
+    }
+    for (uint32_t k = 0; k < c->nmkey; k++) {
+        const MKey *ck = &c->mkey[k];
+        int32_t pk = ip_mkey_find(p, ck->model, ck->reg);
+        InterpModelResult why = INTERP_MODEL_LERPED;   /* matched */
+        if (pk < 0) why = INTERP_MODEL_SNAP_UNMATCHED;
+        else if (ck->collided || p->mkey[pk].collided || p->mkey[pk].res != ck->res) why = INTERP_MODEL_SNAP_COLLISION;
+        else if (p->mkey[pk].nval != ck->nval) why = INTERP_MODEL_SNAP_COUNT;
+        if (why != INTERP_MODEL_LERPED) {
+            for (int32_t v = ck->first; v >= 0; v = c->mval[v].next) c->mpair[v] = -1 - (int32_t)why;
+            continue;
+        }
+        const MKey *pkey = &p->mkey[pk];
+        int32_t left = -1;
+        uint32_t nleft = 0;
+        for (int32_t v = ck->first; v >= 0; v = c->mval[v].next) {
+            int32_t m = -1;
+            for (int32_t pv = pkey->first; pv >= 0 && m < 0; pv = p->mval[pv].next)
+                if (!memcmp(p->arena + p->mval[pv].voff, c->arena + c->mval[v].voff, 12 * sizeof(float))) m = pv;
+            c->mpair[v] = m;
+            if (m < 0) { left = v; nleft++; }
+        }
+        if (nleft == 1) {   /* equal counts, one-to-one matches: exactly one previous matrix is left too */
+            int32_t pleft = -1;
+            for (int32_t pv = pkey->first; pv >= 0 && pleft < 0; pv = p->mval[pv].next) {
+                bool taken = false;
+                for (int32_t v = ck->first; v >= 0 && !taken; v = c->mval[v].next) taken = c->mpair[v] == pv;
+                if (!taken) pleft = pv;
+            }
+            c->mpair[left] = pleft >= 0 ? pleft : -1 - (int32_t)INTERP_MODEL_SNAP_AMBIGUOUS;
+        } else if (nleft > 1) {
+            for (int32_t v = ck->first; v >= 0; v = c->mval[v].next)
+                if (c->mpair[v] < 0) c->mpair[v] = -1 - (int32_t)INTERP_MODEL_SNAP_AMBIGUOUS;
+        }
+    }
+    c->mpair_sid = p->submission_id;
+    c->mpair_ok = 1;
+}
+
+/* one replay's model scope: per value of the current frame, its result and (LERPED) its interpolated matrix */
+static float (*g_mout)[12];
+static uint8_t *g_mres;
+static uint32_t g_capmo;
+static __attribute__((noinline)) void ip_model_eval(const Frame *c, const Frame *p, float alpha) {
+    if (g_capmo < c->nmval) {
+        g_capmo = c->nmval;
+        g_mout = xrealloc(g_mout, g_capmo * sizeof *g_mout);
+        g_mres = xrealloc(g_mres, g_capmo);
+    }
+    for (uint32_t v = 0; v < c->nmval; v++) {
+        int32_t pv = c->mpair[v];
+        if (pv < 0) { g_mres[v] = (uint8_t)(-1 - pv); continue; }
+        float a[12], b[12];
+        memcpy(a, p->arena + p->mval[pv].voff, sizeof a);
+        memcpy(b, c->arena + c->mval[v].voff, sizeof b);
+        InterpResult r = interp_rigid(a, b, alpha, g_mout[v]);
+        g_mres[v] = r & INTERP_SAME ? INTERP_MODEL_SAME : INTERP_IS_CUT(r) ? INTERP_MODEL_SNAP_CUT : INTERP_MODEL_LERPED;
+    }
+}
+
+/* per replay: the patch key of a draw's tuple of scope entries (S2: equal tuples share a key, unequal ones never do).
+   Open addressing, emptied per replay by an epoch */
+static struct { uint32_t epoch, key; int32_t t[IP_SCOPE_COUNT]; } *g_pk;
+static uint32_t g_capk, g_npk, g_pk_epoch;
+#ifdef ALBW_TEST_HOOKS
+static uint64_t g_pk_probes;   /* slots the lookups examined (interp_debug_patch_key_probes) */
+uint64_t interp_debug_patch_key_probes(void) { return g_pk_probes; }
+#define IP_PK_PROBE() (g_pk_probes++)
+#else
+#define IP_PK_PROBE() ((void)0)
+#endif
+/* a tuple's slot: FNV over its entries, then MurmurHash3's fmix64. Without the finalizer the multiply leaves small
+   consecutive value indices (the usual entries) in one slot, and the lookups probed linearly from it (quadratic) */
+static uint32_t ip_pk_slot(const int32_t t[IP_SCOPE_COUNT], uint32_t mask) {
+    uint64_t h = 0;
+    for (int s = 0; s < IP_SCOPE_COUNT; s++) h = (h ^ (uint32_t)t[s]) * 0x100000001b3ull;
+    h ^= h >> 33; h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33; h *= 0xc4ceb9fe1a85ec53ull;
+    h ^= h >> 33;
+    return (uint32_t)h & mask;
+}
+static void ip_patch_keys_reset(void) {
+    g_npk = 0;
+    if (++g_pk_epoch == 0) {   /* wrapped: every slot is stale again */
+        for (uint32_t i = 0; i < g_capk; i++) g_pk[i].epoch = 0;
+        g_pk_epoch = 1;
+    }
+}
+static uint32_t ip_patch_key(const int32_t t[IP_SCOPE_COUNT]) {
+    if ((g_npk + 1) * 2 > g_capk) {   /* grown: the live entries move over */
+        uint32_t ocap = g_capk, ncap = ocap ? ocap * 2 : 256;
+        __typeof__(g_pk) old = g_pk;
+        g_pk = calloc(ncap, sizeof *g_pk);
+        if (!g_pk) abort();
+        g_capk = ncap;
+        for (uint32_t i = 0; i < ocap; i++) {
+            if (old[i].epoch != g_pk_epoch) continue;
+            uint32_t j = ip_pk_slot(old[i].t, ncap - 1);
+            while (g_pk[j].epoch == g_pk_epoch) j = (j + 1) & (ncap - 1);
+            g_pk[j] = old[i];
+        }
+        free(old);
+    }
+    uint32_t m = g_capk - 1;
+    for (uint32_t j = ip_pk_slot(t, m);; j = (j + 1) & m) {
+        IP_PK_PROBE();
+        if (g_pk[j].epoch != g_pk_epoch) {
+            g_pk[j].epoch = g_pk_epoch;
+            memcpy(g_pk[j].t, t, sizeof g_pk[j].t);
+            g_pk[j].key = ++g_npk;
+            return g_pk[j].key;
+        }
+        if (!memcmp(g_pk[j].t, t, sizeof g_pk[j].t)) return g_pk[j].key;
+    }
+}
+
+/* the patch of node i's draw in this paired replay (NULL: verbatim); counts its model-scope result */
+static __attribute__((noinline)) const InterpPatch *ip_patch_for(const Frame *f, uint32_t i, uint32_t mres[INTERP_MODEL_COUNT],
+                                                                 uint32_t *mmulti) {
+    static InterpPatch pt;
+    int32_t t[IP_SCOPE_COUNT];
+    int any = 0;
+    pt.nspan = pt.nfl = 0;
+    pt.fl_key = 0;
+    int32_t mv = f->nsc[(size_t)i * IP_SCOPE_COUNT + IP_SCOPE_MODEL];
+    t[IP_SCOPE_MODEL] = -1;
+    if (mv >= 0) {
+        mres[g_mres[mv]]++;
+        if (f->mkey[f->mval[mv].key].nval > 1) (*mmulti)++;
+        if (g_mres[mv] == INTERP_MODEL_LERPED) {
+            t[IP_SCOPE_MODEL] = mv;
+            pt.span[pt.nspan++] = (InterpRegSpan){g_mout[mv], f->mkey[f->mval[mv].key].reg, 3, {0, 0}};
+            any = 1;
+        }
+    }
+    if (!any) return NULL;
+    pt.vsf_key = ip_patch_key(t);
+    return &pt;
+}
+
 __attribute__((noinline)) int interp_submission_seal(uintptr_t top_display) {
     Frame *f = ip_building();
     if (!f) return 0;
@@ -839,6 +1339,7 @@ void interp_reset(void) {
     }
     g_curr = g_prev = g_build = -1;
     g_out_tex = 0;
+    g_present_tex = 0;
     ip_retire_process();
 }
 
@@ -877,20 +1378,57 @@ static InterpFallback ip_gens_check(const Frame *f) {
     return INTERP_FB_NONE;
 }
 
+/* alpha admission (interp.h InterpAdmit), for a replay of `c` (the current frame, sealed and eligible). The current
+   frame's own generations are the replay's checks (a whole-frame fallback). A paired replay needs nothing re-checked for
+   the previous frame after the scan-out: admitted, both frames carry the generations current at admission, so the
+   replay's final check of the current frame fails exactly when the previous frame's would. */
+static InterpAdmit ip_admit(const Frame *c, float alpha) {
+    if (alpha == 1.0f) return INTERP_ADMIT_IDENTITY;
+    const Frame *p = g_prev >= 0 ? &g_fr[g_prev] : NULL;
+    if (!p || p->state != FR_SEALED) return INTERP_ADMIT_SNAP_NO_PREV;
+    /* the one ineligible previous frame still paired: sealed eligible (complete capture, closure, uploaded vertices),
+       then demoted by an in-place texture write (interp_texture_mutated). Pairing takes no texture from it (Phase 1:
+       host metadata and its retained vertex buffers). A capture failed by a same-submission write (failed, also
+       TEX_MUTATED) is truncated: snapped like every other reason */
+    if (!p->eligible && (p->failed || p->why != INTERP_FB_TEX_MUTATED)) return INTERP_ADMIT_SNAP_PREV_INELIGIBLE;
+    if (c->submission_id != p->submission_id + 1u) return INTERP_ADMIT_SNAP_ID_GAP;
+    if (c->cfg_gen != p->cfg_gen) return INTERP_ADMIT_SNAP_CFG_GEN;
+    if (ip_gens_check(p) != INTERP_FB_NONE) return INTERP_ADMIT_SNAP_PREV_GENS;
+    return INTERP_ADMIT_PAIRED;
+}
+
 __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_w, int out_h, InterpFallback *why) {
     ip_cfg_load();
     uint64_t t0 = ip_now_ns();
     g_perf.replays++;
     g_out_tex = 0;   /* nothing is published until the final check below */
+    g_present_tex = 0;   /* a debug present names replay_screen[0], which this replay rewrites */
     if (why) *why = INTERP_FB_NONE;
     if (!g_enabled) return ip_replay_fail(INTERP_FB_DISABLED, why);
     if (g_replaying || g_cap_on) return ip_replay_fail(INTERP_FB_REENTRANT, why);
-    if (!(alpha == 1.0f)) return ip_replay_fail(INTERP_FB_ALPHA, why);
+    /* finite and in (0, 1]: NaN, infinities, <= 0 and > 1 are refused (the comparisons are false for NaN) */
+    if (!(alpha > 0.0f && alpha <= 1.0f)) return ip_replay_fail(INTERP_FB_ALPHA, why);
     Frame *f = g_curr >= 0 ? &g_fr[g_curr] : NULL;
     if (!f || f->state != FR_SEALED) return ip_replay_fail(INTERP_FB_NO_FRAME, why);
     if (!f->eligible) return ip_replay_fail(f->why ? f->why : INTERP_FB_NO_FRAME, why);
     InterpFallback g = ip_gens_check(f);
     if (g) return ip_replay_fail(g, why);
+    /* below 1: paired with the previous frame, or snapped (the current frame as at alpha 1, the reason counted). A paired
+       replay interpolates the model scope (its matched model draws take interp_rigid's matrices); everything else, and
+       every snapped replay, is the current frame verbatim */
+    InterpAdmit admit = ip_admit(f, alpha);
+    Frame *pf = admit == INTERP_ADMIT_PAIRED ? &g_fr[g_prev] : NULL;
+    if (pf) {   /* the scopes: built lazily for both frames (once each), paired once per pair, evaluated per replay */
+        if (!f->scoped) ip_scope_build(f);
+        if (!pf->scoped) ip_scope_build(pf);
+        uint64_t ts = ip_now_ns();
+        ip_model_pair(f, pf);
+        ip_model_eval(f, pf, alpha);
+        ip_patch_keys_reset();
+        uint64_t dt = ip_now_ns() - ts;
+        g_perf.scope_ns += dt;
+        ip_ring_put(INTERP_PCT_SCOPE, dt);
+    }
     if (!render_replay_begin()) return ip_replay_fail(INTERP_FB_NO_GL, why);
     g_replaying = 1;
     ip_gl_load();
@@ -915,6 +1453,8 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
         if (!g_twins[s]) r = INTERP_FB_MISSING_RESOURCE;
     }
     uint32_t draws = 0, ext_draws = 0;
+    uint32_t mres[INTERP_MODEL_COUNT] = {0};   /* this replay's model-scope draws, by result */
+    uint32_t mmulti = 0;                       /* ... of a model with more than one matrix in this frame */
     for (uint32_t i = 0; i < f->nnode && !r; i++) {
         const Node *n = &f->node[i];
         if (!n->keep) continue;
@@ -926,7 +1466,8 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
         case REC_DRAW: {
             InterpDraw d;
             memcpy(&d, f->arena + n->rec, sizeof d);
-            ok = render_replay_draw(&d, f->arena, g_twins, f->vbo, f->ibo);
+            const InterpPatch *patch = pf ? ip_patch_for(f, i, mres, &mmulti) : NULL;
+            ok = render_replay_draw(&d, f->arena, g_twins, f->vbo, f->ibo, patch);
             draws++;
             if (ok && d.kind == INTERP_DRAW_EXT) ext_draws++;
             break;
@@ -977,6 +1518,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
        is dropped (ip_frame_clear) */
     uint64_t fence = ip_fence_mark();
     f->last_replay_fence = fence;
+    if (pf) pf->last_replay_fence = fence;   /* a paired replay uses the previous frame too (Phase 1: its vertex buffers) */
     ip_retire_stamp(NULL, fence);
     /* a loader / configuration change while the replay ran (after the per-node checks, during the scan-out
        or the fence): the output may mix old and new data - discard it */
@@ -991,6 +1533,15 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
     g_out_tex = out_w > 0 && out_h > 0 ? render_replay_screen_tex(0) : 0;
     g_perf.replayed++;
     g_perf.draws_replayed += draws;
+    g_perf.admit[admit]++;
+    if (admit == INTERP_ADMIT_PAIRED) {
+        g_perf.paired++;
+        if (!pf->eligible) g_perf.paired_prev_tex++;
+        for (int k = 0; k < INTERP_MODEL_COUNT; k++) g_perf.model[k] += mres[k];
+        g_perf.model_multi += mmulti;
+    }
+    else if (admit != INTERP_ADMIT_IDENTITY) g_perf.snapped++;
+    g_last_admit = admit;
     return INTERP_REPLAYED;
 }
 
@@ -1002,6 +1553,7 @@ static int ip_verify(void);
 
 __attribute__((noinline)) void interp_frame_maintenance(void) {
     g_maint_tick++;
+    g_present_tex = 0;   /* the debug present is valid for its own present only */
     if (interp_retire_pending() || g_nfq) ip_retire_process();
     if (g_enabled > 0) ip_gpu_timer_poll();
     if (g_perf_on > 0 || (g_enabled > 0 && ip_verify()) || g_hash_path) {
@@ -1075,7 +1627,8 @@ void interp_perf_report(FILE *fp) {
             (unsigned long long)(p->idx_bytes_max >> 10), (unsigned long long)p->seeds_taken,
             (unsigned long long)p->tex_retired, (unsigned long long)p->tex_deleted, (unsigned long long)p->retire_deferred,
             (unsigned long long)p->fences, (unsigned long long)p->null_fence_grace);
-    static const char *const PCT_NAME[INTERP_PCT_COUNT] = {"submit", "seal", "replay", "gpu", "present", "guest-delay"};
+    static const char *const PCT_NAME[INTERP_PCT_COUNT] = {"submit", "seal", "replay", "gpu", "present", "guest-delay",
+                                                           "scope-walk", "scope-eval"};
     fprintf(fp, "interp-perf: p50 / p95 / p99 (ms):");
     for (int i = 0; i < INTERP_PCT_COUNT; i++)
         if (p->pct_samples[i])
@@ -1086,7 +1639,26 @@ void interp_perf_report(FILE *fp) {
     fprintf(fp, "interp-perf: fallback reasons:");
     for (int i = 1; i < INTERP_FB_COUNT; i++)
         if (p->fallback[i]) fprintf(fp, " %s %llu", FB_NAME[i], (unsigned long long)p->fallback[i]);
+    fprintf(fp, " | admission: identity %llu paired %llu snapped %llu", (unsigned long long)p->admit[INTERP_ADMIT_IDENTITY],
+            (unsigned long long)p->paired, (unsigned long long)p->snapped);
+    if (p->paired_prev_tex) fprintf(fp, " paired-prev-textures-changed %llu", (unsigned long long)p->paired_prev_tex);
+    for (int i = INTERP_ADMIT_SNAP_NO_PREV; i < INTERP_ADMIT_COUNT; i++)
+        if (p->admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)p->admit[i]);
     fputc('\n', fp);
+    /* Phase 1 scopes: CPU totals of the walks (frames built at their first paired replay) and of the paired replays'
+       pairing + evaluation (their percentiles are the scope-walk / scope-eval series above). Model scope: the walked frames'
+       tags and model draws; the paired replays' model draws by result, and the share of them that took the previous frame
+       into account (interpolated, or bit-identical endpoints) */
+    fprintf(fp, "interp-perf: scopes: walk %.3f ms eval %.3f ms (totals)\n", (double)p->walk_ns / 1e6, (double)p->scope_ns / 1e6);
+    uint64_t mt = 0;
+    for (int i = 0; i < INTERP_MODEL_COUNT; i++) mt += p->model[i];
+    fprintf(fp, "interp-perf: model scope: tags %llu orphans %llu | draws %llu stale %llu | paired replays' model draws %llu:",
+            (unsigned long long)p->model_tags, (unsigned long long)p->model_orphans, (unsigned long long)p->model_owned,
+            (unsigned long long)p->model_stale, (unsigned long long)mt);
+    for (int i = 0; i < INTERP_MODEL_COUNT; i++) fprintf(fp, " %s %llu", MODEL_NAME[i], (unsigned long long)p->model[i]);
+    fprintf(fp, " (several matrices %llu)", (unsigned long long)p->model_multi);
+    if (mt) fprintf(fp, " | match %.2f%%\n", 100.0 * (double)(p->model[INTERP_MODEL_LERPED] + p->model[INTERP_MODEL_SAME]) / (double)mt);
+    else fprintf(fp, " | match -\n");
 }
 
 int interp_debug_frame_info(int which, InterpFrameInfo *out) {
@@ -1115,6 +1687,11 @@ int interp_debug_frame_info(int which, InterpFrameInfo *out) {
     out->arena_bytes = f->alen;
     out->vtx_bytes = f->vlen;
     out->idx_bytes = f->ilen;
+    out->last_replay_fence = f->last_replay_fence;
+    out->scoped = f->scoped;
+    out->model_keys = f->nmkey;
+    out->model_values = f->nmval;
+    out->model_draws = f->mdraws;
     return 1;
 }
 
@@ -1130,6 +1707,7 @@ static uint32_t g_cfg_ev[INTERP_CFG_EVENT_COUNT];   /* any thread: __atomic (a d
    Windows loader does not provide wherever the compiler does not inline it) */
 _Static_assert(sizeof g_cfg_ev[0] == 4, "g_cfg_ev: 32-bit atomics only");
 static int g_force_verify = -1, g_force_probe = -1;
+static float g_force_alpha = -1.0f;   /* interp_debug_set_present_alpha (< 0: ALBW_INTERP_ALPHA's) */
 static FILE *g_hash_fp;
 static int g_hash_failed;
 static unsigned g_dumps;
@@ -1142,6 +1720,7 @@ static struct {
     uintptr_t top_mem;
     int out_w, out_h;
     uintptr_t shown[2];
+    int top_scanned;   /* the canonical scan-out drew the top display (0: present_now cleared the top screen) */
     int rd[2], w[2], h[2];
     uint8_t *px[2];
     unsigned fb[2];   /* the framebuffer each screen's readback read (0: none) */
@@ -1176,7 +1755,26 @@ InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t 
 }
 
 static int ip_verify(void) { return g_force_verify >= 0 ? g_force_verify : g_verify_on; }
-static int ip_probe(void) { return ip_verify() || (g_force_probe >= 0 ? g_force_probe : g_perf_on > 0); }
+static float ip_present_alpha(void) {
+#ifdef ALBW_ANDROID
+    (void)g_force_alpha;   /* set by interp_debug_set_present_alpha, never used here */
+    return 0.0f;   /* no debug present on Android (PR #104 F3) */
+#else
+    return g_force_alpha >= 0.0f ? g_force_alpha : g_present_alpha;
+#endif
+}
+static int ip_probe(void) {
+    return ip_verify() || ip_present_alpha() > 0.0f || (g_force_probe >= 0 ? g_force_probe : g_perf_on > 0);
+}
+void interp_debug_set_present_alpha(float alpha) {
+    ip_cfg_load();
+    g_force_alpha = alpha < 0.0f ? -1.0f : alpha > 0.0f && alpha <= 1.0f ? alpha : 0.0f;
+}
+unsigned interp_present_take(void) {
+    unsigned t = g_present_tex;
+    g_present_tex = 0;
+    return t;
+}
 static void ip_pend_drop(void) {
     free(g_pend.px[0]);
     free(g_pend.px[1]);
@@ -1294,8 +1892,9 @@ static void ip_verify_fail(uint64_t *ctr, uint32_t id, const char *what) {
 }
 
 /* the A -> B gate on the presented output: B (the forced alpha = 1.0 replay's scan-out, replay_screen[0], at the top
-   screen's size) against A (the top screen target as canonical render_scanout left it this present) */
-static __attribute__((noinline)) void ip_probe_replay(void) {
+   screen's size) against A (the top screen target as canonical render_scanout left it this present). Returns 1 when
+   the replay fell back (its reason counted in g_prod.fallback) */
+static __attribute__((noinline)) int ip_probe_identity(void) {
     uint32_t id = g_pend.id;
     InterpFallback why = INTERP_FB_NONE;
     g_prod.probes++;
@@ -1307,14 +1906,14 @@ static __attribute__((noinline)) void ip_probe_replay(void) {
         if ((unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
         if (ip_verify() && ip_log_due(g_prod.probes - g_prod.probe_replayed))
             fprintf(stderr, "interp-verify: submission %u: replay fell back (%s)\n", (unsigned)id, interp_fallback_name(why));
-        return;
+        return 1;
     }
     g_prod.probe_replayed++;
-    if (!ip_verify() || !canon_ok) return;
-    if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return; }
+    if (!ip_verify() || !canon_ok) return 0;
+    if (g_pend.shown[0] != g_pend.top_mem) { ip_verify_fail(&g_prod.unpresented, id, "presented another top buffer"); return 0; }
     uint8_t *b = NULL;
     int bw = 0, bh = 0;
-    if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return; }
+    if (!render_debug_read_screen(1, 0, &b, &bw, &bh)) { ip_verify_fail(&g_prod.read_errors, id, "replay screen readback failed"); return 0; }
     const uint8_t *a = g_pend.px[0];
     int aw = g_pend.w[0], ah = g_pend.h[0];
     if (aw != bw || ah != bh) {
@@ -1340,6 +1939,58 @@ static __attribute__((noinline)) void ip_probe_replay(void) {
         }
     }
     free(b);
+    return 0;
+}
+
+/* ALBW_INTERP_ALPHA, the debug present: the waiting frame replayed at `alpha` (admitted or snapped) into
+   replay_screen[0], handed to plat_end_frame's composite in place of the top screen target. Only when this present
+   shows the sealed frame's top buffer and the replay succeeded; anything else leaves the canonical target (counted).
+   `counted`: this frame's identity probe already counted a fallback reason (VERIFY) - a frame's reason is counted once
+   in g_prod.fallback, the present's own in present_fallbacks */
+static __attribute__((noinline)) void ip_present_replay(float alpha, int counted) {
+    uint32_t id = g_pend.id;
+    g_prod.present_replays++;
+    if (g_pend.shown[0] != g_pend.top_mem) {   /* the replay would show another frame than the one on screen */
+        g_prod.present_other_top++;
+        if (ip_log_due(g_prod.present_other_top))
+            fprintf(stderr, "interp-present: submission %u: another top buffer is shown (canonical frame)\n", (unsigned)id);
+        return;
+    }
+    InterpFallback why = INTERP_FB_NONE;
+    if (!g_pend.top_scanned) {   /* canonical cleared the top screen (its display image holds no copy): shown as is */
+        why = INTERP_FB_NO_OUTPUT;
+        if (!counted) g_prod.fallback[why]++;
+        g_prod.present_fallbacks++;
+        if (ip_log_due(g_prod.present_fallbacks))
+            fprintf(stderr, "interp-present: submission %u: canonical frame shown (top screen cleared)\n", (unsigned)id);
+        return;
+    }
+    InterpStatus st = interp_replay_frame(alpha, g_pend.out_w, g_pend.out_h, &why);
+    unsigned tex = st == INTERP_REPLAYED ? interp_replay_output_tex() : 0;
+    if (!tex) {
+        if (st == INTERP_REPLAYED) why = INTERP_FB_NO_OUTPUT;   /* replayed without a scan-out size */
+        if (!counted && (unsigned)why < INTERP_FB_COUNT) g_prod.fallback[why]++;
+        g_prod.present_fallbacks++;
+        if (ip_log_due(g_prod.present_fallbacks))
+            fprintf(stderr, "interp-present: submission %u: canonical frame shown (%s)\n", (unsigned)id, interp_fallback_name(why));
+        return;
+    }
+    InterpAdmit ad = interp_last_admit();
+    g_prod.present_admit[ad]++;
+    g_prod.presented++;
+    if (ad >= INTERP_ADMIT_SNAP_NO_PREV && ip_log_due(g_prod.present_admit[ad]))
+        fprintf(stderr, "interp-present: submission %u: snapped at alpha %.3f (%s)\n", (unsigned)id, (double)alpha,
+                interp_admit_name(ad));
+    g_present_tex = tex;
+}
+
+/* the probes' replays: VERIFY's (or PERF's) alpha 1 replay first, then the debug present's (which is PERF's probe when
+   it runs without VERIFY) */
+static __attribute__((noinline)) void ip_probe_replay(void) {
+    float pa = ip_present_alpha();
+    int counted = 0;
+    if (ip_verify() || !(pa > 0.0f)) counted = ip_probe_identity();
+    if (pa > 0.0f) ip_present_replay(pa, counted);
 }
 
 static uint64_t ip_fnv(const uint8_t *px, int w, int h) {
@@ -1417,6 +2068,11 @@ __attribute__((noinline)) void interp_producer_end(uint32_t id, const InterpProd
     } else if (a == INTERP_PROD_ABORT) {
         g_prod.not_display++;
     }
+    /* an aborted kick is no canonical submission: its id goes back, so submission ids number canonical display kicks
+       only (SPEC 5.1) and a utility kick between two sealed frames is no id gap for alpha admission. Off or on, so the
+       ALBW_INTERP_HASH files of both number their lines alike. A display kick that was not captured keeps its id: a
+       canonical frame in between */
+    if (a == INTERP_PROD_ABORT && g_prod.last_id == id) g_prod.last_id = id - 1u;
     if (a == INTERP_PROD_SEAL && (probe || g_hash_path)) {
         ip_pend_drop();
         g_pend.on = 1;
@@ -1437,6 +2093,7 @@ void interp_producer_screen(int screen, const void *shown_mem) {
     free(g_pend.px[screen]);
     g_pend.px[screen] = NULL;
     g_pend.shown[screen] = (uintptr_t)shown_mem;
+    if (screen == 0) g_pend.top_scanned = render_display_shown(shown_mem);   /* render_scanout's own test */
     /* only the pixels a probe uses: both screens for the hash line, the top screen for VERIFY's compare. A PERF-only
        probe reads nothing back (two synchronous glReadPixels per present would stall the loop it is timing) */
     int need = g_pend.hash || (screen == 0 && g_pend.probe && ip_verify());
@@ -1454,6 +2111,7 @@ void interp_producer_screen(int screen, const void *shown_mem) {
 }
 
 __attribute__((noinline)) void interp_producer_present(void) {
+    g_present_tex = 0;
     if (!g_pend.on) return;
     if (g_pend.probe) ip_probe_replay();
     if (g_pend.hash) ip_hash_line();
@@ -1502,6 +2160,12 @@ void interp_producer_report(FILE *fp) {
     fprintf(fp, "interp-producer: fallbacks (ineligible seals + probe fallbacks):");
     for (int i = 1; i < INTERP_FB_COUNT; i++)
         if (s.fallback[i]) fprintf(fp, " %s %llu", FB_NAME[i], (unsigned long long)s.fallback[i]);
+    if (s.present_replays) {
+        fprintf(fp, " | debug present: replays %llu published %llu fallbacks %llu other-top %llu |", (unsigned long long)s.present_replays,
+                (unsigned long long)s.presented, (unsigned long long)s.present_fallbacks, (unsigned long long)s.present_other_top);
+        for (int i = 0; i < INTERP_ADMIT_COUNT; i++)
+            if (s.present_admit[i]) fprintf(fp, " %s %llu", ADMIT_NAME[i], (unsigned long long)s.present_admit[i]);
+    }
     fprintf(fp, " | cfg events:");
     for (int i = 0; i < INTERP_CFG_EVENT_COUNT; i++) fprintf(fp, " %s %llu", CFG_EV_NAME[i], (unsigned long long)s.cfg_events[i]);
     fputc('\n', fp);

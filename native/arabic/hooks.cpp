@@ -495,7 +495,7 @@ static bool looks_like_prose(const u16* s, u32 len) {
     u32 last = 0, before_last = 0, third = 0;
     for (u32 i = 0; i < len && s[i]; ++i) {
         u32 c = s[i];
-        if (c == 0x0E) { i += 3 + (s[i + 3] >> 1); continue; }
+        if (c == 0x0E) { if (i + 3 >= len) break; i += 3 + (s[i + 3] >> 1); continue; }
         if (c == 0x0F) { i += 2; continue; }
         bool space = c == ' ' || c == '\n' || c == '\r' || c == 0x3000;
         if (!space && c >= 0x20) {

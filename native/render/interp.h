@@ -57,9 +57,42 @@
  * replay re-checks both generations after the scan-out: a reader can never observe new data under an
  * old generation and still publish.
  *
- * Phase 0 replays alpha == 1.0 only (exact identity, the sandbox-leak gate); the real game's producer is wired
- * through sdk/gfx.c (see "producer wiring" below), where only debug probes replay. Phase 1 adds the
- * submission-scoped interpolation, Phase 2 the display scheduling (plat_end_frame integration).
+ * Phase 0 replays the current frame exactly (the sandbox-leak gate): alpha 1, or an alpha in (0, 1) admitted with the
+ * previous frame or snapped (InterpAdmit). The real game's producer is wired through sdk/gfx.c (see "producer wiring"
+ * below), where only debug probes replay (and, with ALBW_INTERP_ALPHA, the debug present). Phase 1 adds the
+ * submission-scoped interpolation (the model scope below is its first scope; every other value still replays verbatim),
+ * Phase 2 the display scheduling (plat_end_frame integration).
+ *
+ * Phase 1 scopes (SPEC 6.1, 6.2). A paired replay (never an alpha 1 or snapped one) builds, for its two frames, what
+ * each scope knows about them - lazily, once per frame, at the first paired replay that needs it - pairs them once per
+ * pair and evaluates them at the replay's alpha; each kept draw then gets one InterpPatch (register spans, later also
+ * fragment-light overrides) applied by render_replay_draw before the uniform upload. Tag-claimed scopes read the
+ * ownership walk over the frame's captured ops in stream order: a pre-write tag claims the registers the very next op, a
+ * ROP_VS_FLOAT, writes; a post-write tag (H3D_TAG_POST) the ones the ROP_VS_FLOAT ops right before it wrote - the latest
+ * writer of each, among the last 8 float writes with no other op or record in between (a top-level command range's
+ * boundary ends that run too; nested CALLs and decoded blobs record no boundary, so the walk cannot tell a callee's
+ * writes from its caller's: the producer must record a post-write tag in the same command list as its writes) - else the
+ * tag is an orphan; any other float write ends the claim of each register it writes. Per draw a scope takes its latest
+ * claim when the claim is intact, the draw runs the scope's program, and the draw's captured registers there equal the
+ * claimed writes bit for bit (else "stale": a writer the op stream does not show). No pose data is copied: values are
+ * read from the frame's own captured ops and blocks.
+ *
+ * Model scope (Wave 2D; SPEC 6.1.2, 6.2.3), the first scope. sdk/h3d.c records an H3D_INTERP_TAG op (render/h3d.h: a
+ * static identity, matrix owner + resource + register, 2 command words) right before each world-matrix write of an
+ * unskinned model (00170558, 00387E58, 002C3870; not 00171510's wall strip, which writes through h3d_rec_matrix34
+ * untagged and so replays the current frame, SPEC 6.2.7), only while interp_tags_wanted(). The claim covers the draws
+ * after it, also across 00170558's skip of a repeated model, and only RPROG_H3D_DEFAULT draws (an effects particle block
+ * overlaps UnivReg). Per frame each (model, register) key keeps the distinct matrices its draws had. A paired replay
+ * matches the current frame's key with the previous frame's (model, register) and pairs their matrices: bit-identical
+ * ones with each other, then the one matrix left on each side, if exactly one is (a single matrix per frame, the usual
+ * case, always pairs so). Several left on each side cannot be told apart (the order of first appearance can change between
+ * frames) and snap. A paired matrix gives the model's draws interp_rigid(previous, current, alpha) in its registers;
+ * everything else of the draw is the current frame's. A mismatch never blends: the draw shows the current matrix and the
+ * reason is counted (InterpModelResult: no such key before, a different matrix count, an identity naming another
+ * resource, interp_rigid's guards, several unpaired matrices). Known limits: the identity has no lifetime generation (an
+ * address reused between two frames by an object of the same resource pairs with the old one; interp_rigid's teleport
+ * guard catches only a jump), and with the op pool full (render.c POOL_MAX live ops, where the renderer already drops
+ * ops with a warning) a tag can take the slot the canonical op after it would have had.
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
 #include <stddef.h>
@@ -74,7 +107,7 @@ typedef enum {
     INTERP_FB_NONE = 0,         /* replayed */
     INTERP_FB_DISABLED,         /* interpolation off (ALBW_INTERP=1 / interp_set_enabled) */
     INTERP_FB_NO_FRAME,         /* no sealed frame */
-    INTERP_FB_ALPHA,            /* alpha other than 1.0 (Phase 0 replays the identity only) */
+    INTERP_FB_ALPHA,            /* alpha refused: not finite, or outside (0, 1] */
     INTERP_FB_CFG_GEN,          /* render configuration changed since the capture (scale, widescreen, display, state load) */
     INTERP_FB_INVAL_GEN,        /* loader / memory invalidation since the capture began */
     INTERP_FB_NO_OUTPUT,        /* no transfer / copy into the top display buffer */
@@ -92,6 +125,49 @@ typedef enum {
 typedef enum { INTERP_CANONICAL = 0, INTERP_REPLAYED = 1 } InterpStatus;
 
 const char *interp_fallback_name(InterpFallback why);
+
+/* Alpha admission of a replay (interp_replay_frame). alpha == 1 replays the current frame alone (IDENTITY). An alpha in
+   (0, 1) blends the previous sealed frame towards the current one, so it needs both: the previous frame sealed and
+   eligible (or eligible at its seal and demoted since only by an in-place texture write, INTERP_FB_TEX_MUTATED with
+   its capture not failed: pairing takes no texture from it, InterpPerf.paired_prev_tex), the current one's submission id exactly the previous id + 1, the same render_cfg_gen at both captures, and
+   both frames passing the generation check now. Otherwise the replay SNAPS: it shows the current frame exactly as at
+   alpha 1 and counts the reason (never a silent fallback). A PAIRED replay interpolates the model scope (see the top of
+   this file); every other value of it is the current frame's, so without model-scope draws its output equals the
+   alpha 1 output. */
+typedef enum {
+    INTERP_ADMIT_IDENTITY = 0,           /* alpha == 1: the current frame alone */
+    INTERP_ADMIT_PAIRED,                 /* alpha < 1: previous + current admitted */
+    INTERP_ADMIT_SNAP_NO_PREV,           /* snapped: no sealed previous frame */
+    INTERP_ADMIT_SNAP_PREV_INELIGIBLE,   /* snapped: the previous frame is not eligible for replay */
+    INTERP_ADMIT_SNAP_ID_GAP,            /* snapped: submission id is not the previous id + 1 (a canonical display kick
+                                            in between that was not sealed; aborted utility kicks take no id) */
+    INTERP_ADMIT_SNAP_CFG_GEN,           /* snapped: the two frames were captured under different render_cfg_gen */
+    INTERP_ADMIT_SNAP_PREV_GENS,         /* snapped: the previous frame fails the generation check (invalidated since) */
+    INTERP_ADMIT_COUNT
+} InterpAdmit;
+const char *interp_admit_name(InterpAdmit a);
+/* the admission of the last interp_replay_frame that returned INTERP_REPLAYED */
+InterpAdmit interp_last_admit(void);
+
+/* Model scope (Phase 1, see the top of this file): what a paired replay did with one model-scope draw */
+typedef enum {
+    INTERP_MODEL_LERPED = 0,       /* interpolated: interp_rigid(previous, current, alpha) */
+    INTERP_MODEL_SAME,             /* the two matrices are bit-identical: the current one (nothing to patch) */
+    INTERP_MODEL_SNAP_UNMATCHED,   /* snapped: the previous frame has no such (model, register) */
+    INTERP_MODEL_SNAP_COUNT,       /* snapped: the model has a different number of distinct matrices in the two frames */
+    INTERP_MODEL_SNAP_COLLISION,   /* snapped: the identity names another resource (an address reused between the frames
+                                      by an object of another resource,
+                                      or two resources under one (model, register) in one frame) */
+    INTERP_MODEL_SNAP_CUT,         /* snapped: interp_rigid's guards (teleport, scale jump, handedness, shear, degenerate,
+                                      non-finite) */
+    INTERP_MODEL_SNAP_AMBIGUOUS,   /* snapped: one of several matrices of the model in both frames that pair neither
+                                      bit for bit nor as the only one left (which is which is unknown) */
+    INTERP_MODEL_COUNT
+} InterpModelResult;
+const char *interp_model_result_name(InterpModelResult r);
+/* any thread: 1 when sdk/h3d.c records model tags (ALBW_INTERP=1, or interp_set_enabled). Off, the command stream is
+   exactly what it is without frame interpolation */
+int interp_tags_wanted(void);
 
 /* ------------------------------------------------------------------ lifecycle (GL thread) */
 
@@ -111,9 +187,10 @@ void interp_submission_abort(void);
 
 /* Replay the current frame at `alpha` into the sandbox and scan its top screen out into
  * replay_screen[0] (out_w x out_h; 0: no scan-out). INTERP_CANONICAL: show the canonical frame
- * (`why`). Phase 0: alpha == 1.0f only. Both generations are checked again after the scan-out (a
+ * (`why`). alpha must be finite and in (0, 1] (else INTERP_FB_ALPHA); below 1 it is admitted or
+ * snapped (InterpAdmit, interp_last_admit). Both generations are checked again after the scan-out (a
  * bump while the replay ran discards its output); a fence after the replay's commands covers every
- * object it sampled (deferred retirement). */
+ * object it sampled - the previous frame's too when the replay paired it (deferred retirement). */
 InterpStatus interp_replay_frame(float alpha, int out_w, int out_h, InterpFallback *why);
 /* replay_screen[0]'s texture after INTERP_REPLAYED (0 after a fallback) */
 unsigned interp_replay_output_tex(void);
@@ -168,6 +245,8 @@ enum {
     INTERP_PCT_GPU,            /* GL_TIME_ELAPSED of a replay */
     INTERP_PCT_PRESENT,        /* Phase 2: presentation delta (interp_perf_note_present) */
     INTERP_PCT_GUEST_DELAY,    /* Phase 2: guest-tick delay of a presented frame */
+    INTERP_PCT_WALK,           /* Phase 1: a frame's scope build (the ownership walk), at its first paired replay */
+    INTERP_PCT_SCOPE,          /* Phase 1: a paired replay's scope pairing + evaluation */
     INTERP_PCT_COUNT
 };
 #define INTERP_PERF_RING 512
@@ -176,6 +255,10 @@ typedef struct {
     uint64_t submissions, sealed, eligible, aborted;
     uint64_t replays, replayed, fallbacks;
     uint64_t fallback[INTERP_FB_COUNT];   /* by reason (ineligible seals count under their reason too) */
+    uint64_t paired, snapped;             /* replayed at alpha < 1: admitted with the previous frame / snapped */
+    uint64_t paired_prev_tex;             /* ... paired with a previous frame demoted after its seal by an in-place texture
+                                             write (INTERP_FB_TEX_MUTATED): admitted, it lends no texture */
+    uint64_t admit[INTERP_ADMIT_COUNT];   /* replayed frames by admission (IDENTITY: alpha 1; SNAP_*: the reason) */
     uint64_t submit_ns, submit_ns_max;    /* CPU: begin .. seal (canonical execution + capture) */
     uint64_t seal_ns, seal_ns_max;        /* CPU: closure + staging upload */
     uint64_t replay_ns, replay_ns_max;    /* CPU: interp_replay_frame */
@@ -190,6 +273,15 @@ typedef struct {
     /* Phase 2 presentation slots (interp_perf_note_present; zero until Phase 2 reports) */
     uint64_t presents, missed_slots;
     uint64_t queue_depth, queue_depth_max;
+    /* Phase 1 scopes: CPU time of the scope builds (walks) and of the paired replays' scope pairing + evaluation */
+    uint64_t walk_ns, scope_ns;
+    /* model scope. Frames walked (lazily, at their first paired replay): tagged matrix writes, tags without their write
+       (orphans), draws that belong to a model, and draws under a model whose captured registers differ from its write
+       (stale: not the model's) */
+    uint64_t model_tags, model_orphans, model_owned, model_stale;
+    uint64_t model[INTERP_MODEL_COUNT];   /* paired replays: the model-scope draws replayed, by result */
+    uint64_t model_multi;                 /* ... of them, the draws of a model with more than one matrix in its frame (any
+                                             result: paired bit for bit or as the only one left, else ambiguous) */
 } InterpPerf;
 int interp_perf_enabled(void);
 void interp_perf_get(InterpPerf *out);
@@ -211,7 +303,8 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  * swap. Nothing else is a submission: keepalive presents, the post-wait 00601390 (it finds nothing left), the HOME /
  * sleep / keyboard paths (00322BF0), loader lists (006013F0) and ALBW_RENDER_EARLY=0 never open one. A bracketed kick
  * is sealed only when it really wrote the top display image (render_display_write_seq moved: a GL copy into it
- * succeeded); anything else (a utility kick, a zero-size transfer, a skipped copy) is aborted.
+ * succeeded); anything else (a utility kick, a zero-size transfer, a skipped copy) is aborted, and its id goes back
+ * (interp_producer_end): submission ids number the canonical display kicks only, consecutively.
  *
  * The debug probes do not run in the bracket: a sealed submission waits for its present. present_now (gfx.c, GL
  * thread, after the game released its display critical section) scans the screens out as always, reads back the
@@ -234,7 +327,18 @@ void interp_perf_note_present(uint64_t present_delta_ns, uint32_t queue_depth, u
  *                         writes stop the file; each is an "interp-hash-fail:" line, and the "hash-summary" line says
  *                         status=INCOMPLETE. B at frame N can only reach the canonical output of frame N + 1 onward,
  *                         which the next lines hash: two runs with the same ALBW_REPLAY input, ALBW_INTERP=0 and
- *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical, complete files (C unaffected). */
+ *                         ALBW_INTERP=1 ALBW_INTERP_VERIFY=1, must write identical, complete files (C unaffected).
+ *   ALBW_INTERP_ALPHA=<a> the debug present (needs ALBW_INTERP=1; a number in (0, 1]; off on Android, where the second
+ *                         display's size can change under a present - PR #104 F3). After each eligible seal the frame
+ *                         is replayed at alpha a (admitted or snapped, InterpAdmit) into replay_screen[0], and
+ *                         plat_end_frame's composite shows that texture in place of the top screen target
+ *                         (interp_present_take: the top screen only - with two windows, the top window). Canonical
+ *                         screens[0..1] are never written, so ALBW_SHOT, save thumbnails and ALBW_INTERP_HASH stay
+ *                         canonical by construction. A failed replay, a present of another top buffer or a cleared
+ *                         canonical top screen shows the canonical target (the "debug present:" counts, "interp-present:"
+ *                         lines); a frame without an eligible seal is not replayed and shows it too (counted under the
+ *                         producer's ineligible-seal fallback reasons, no "interp-present:" line).
+ *                         With ALBW_INTERP_VERIFY=1 too, the alpha 1 compare runs first and the present after it. */
 
 typedef enum { INTERP_PROD_SKIP = 0, INTERP_PROD_SEAL, INTERP_PROD_ABORT } InterpProdAction;
 /* pure policy: what to do with a bracketed kick. `id` 0: nothing was opened. `top_fresh`: the kick wrote the top
@@ -244,22 +348,36 @@ InterpProdAction interp_producer_classify(uint32_t id, int top_fresh, uintptr_t 
 /* 1 when the producer brackets anything (ALBW_INTERP or ALBW_INTERP_HASH); 0: the hooks do nothing at all */
 int interp_producer_wanted(void);
 /* before the early 00601390: a new monotonic submission id (0: nothing wanted), and the capture opened under it
-   when ALBW_INTERP is on. top_mem: the top display buffer the kick is expected to write. */
+   when ALBW_INTERP is on. top_mem: the top display buffer the kick is expected to write. An aborted kick's id is
+   handed out again by the next call (interp_producer_end): ids number canonical display kicks only. */
 uint32_t interp_producer_begin(uintptr_t top_mem);
 typedef struct {
     uintptr_t top_mem, bot_mem;   /* display buffer storage (0: unknown) */
     uint8_t top_fresh, bot_fresh; /* the GFX transfer serial says this kick wrote it */
     int out_w, out_h;             /* top screen target size: the probe replay's scan-out (0: none) */
 } InterpProducerKick;
-/* after the swap: seal or abort; a sealed frame with a probe / hash wanted waits for its present */
+/* after the swap: seal or abort (an aborted kick returns its id); a sealed frame with a probe / hash wanted waits for
+   its present */
 void interp_producer_end(uint32_t id, const InterpProducerKick *k);
 /* present_now: 1 while a sealed frame waits for its probes (no environment read, no GL) */
 int interp_producer_probe_due(void);
 /* present_now, right after screen `screen`'s scan-out (or clear) with its target still bound: read it back when a
    probe of the waiting frame uses its pixels (HASH: both screens; VERIFY: the top screen; PERF alone: neither) */
 void interp_producer_screen(int screen, const void *shown_mem);
-/* present_now, after both screens: the probes of the waiting frame (VERIFY / PERF replay, HASH line) */
+/* present_now, after both screens: the probes of the waiting frame (VERIFY / PERF replay, HASH line, debug present) */
 void interp_producer_present(void);
+/* platform.c plat_end_frame, once per present before its composites: the texture to show in place of the top screen
+   target (the debug present's replay_screen[0]), or 0 for the canonical target. Consumes it (a second call returns 0);
+   never valid past this present (also cleared by interp_frame_maintenance, the next probe, any replay, interp_reset).
+   It does not re-check generations: a state load or geometry change between the publish and the take leaves the
+   canonical screens[] it replaces scanned out from the same earlier state in the same present */
+unsigned interp_present_take(void);
+/* pure: `s`, the whole string, parses (strtod, as a double) to a number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything
+   else (NaN, infinities, <= 0, a double > 1 even where it rounds to 1.0f, an underflow to 0, leading white space,
+   trailing junk). A decimal above 1 that is 1.0 as a double ("1.0000000000000001") is accepted as 1 */
+int interp_parse_alpha(const char *s, float *out);
+/* debug / tests: the debug present's alpha (< 0 keeps ALBW_INTERP_ALPHA's, 0 off) */
+void interp_debug_set_present_alpha(float alpha);
 
 /* render_cfg_gen bumps by cause (one interp_notify_cfg_change each, counted for ALBW_INTERP_PERF / tests) */
 typedef enum {
@@ -293,7 +411,11 @@ typedef struct {
     uint64_t unpresented;                             /* ALBW_INTERP_VERIFY: sealed frames never presented */
     uint64_t hashed;                                  /* ALBW_INTERP_HASH complete lines */
     uint64_t hash_read_failed, hash_write_failed, hash_unpresented;
-    uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason */
+    uint64_t present_replays, presented;              /* ALBW_INTERP_ALPHA: debug present replays / published for the
+                                                         composite (on screen only where the layout shows the top screen) */
+    uint64_t present_fallbacks, present_other_top;    /* ... canonical shown: a failed replay / another top buffer */
+    uint64_t present_admit[INTERP_ADMIT_COUNT];       /* ... shown, by admission (paired, snapped by reason) */
+    uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
     uint32_t last_id;
 } InterpProducerStats;
@@ -310,6 +432,8 @@ void interp_debug_set_producer_modes(int verify, int perf_probe, const char *has
 
 /* render.c: the successful-write sequence of display `mem` (0: none / unknown); moves on every GL copy into it */
 uint64_t render_display_write_seq(uintptr_t mem);
+/* render.c (render.h): 1 when render_scanout would draw display `mem` (a copy into its current image succeeded) */
+int render_display_shown(const void *mem);
 /* render.c (debug readback, GL thread): RGBA8 rows, bottom row first. which 0: the currently bound draw framebuffer
    (a screen target; never framebuffer 0) at plat_screen_size(screen); 1: the replay's replay_screen[screen]. Waits for
    the render lock; restores the read framebuffer binding; refuses with a pixel-pack buffer bound or non-default pack
@@ -326,7 +450,12 @@ typedef struct {
     uint32_t nodes, kept, draws, kept_draws, surfaces, seeds_needed, texrefs, ops;
     uint32_t ext_draws, kept_ext_draws;   /* extension (render/h3d.c) draws captured / in the closure */
     uint32_t replayed_ext_draws;          /* extension draws the last replay of this frame drew (0 after a fallback) */
+    int scoped;                           /* the Phase 1 scopes were built (at its first paired replay; 0 until then) */
+    uint32_t model_keys, model_values;    /* model scope (0 until scoped): (model, register) keys, the distinct matrices
+                                             their draws had */
+    uint32_t model_draws;                 /* ... draws that belong to a model (all, kept or pruned) */
     size_t arena_bytes, vtx_bytes, idx_bytes;
+    uint64_t last_replay_fence;           /* fence point after the last replay that used this frame (0 none) */
 } InterpFrameInfo;
 /* which: 0 current, 1 previous, 2 building */
 int interp_debug_frame_info(int which, InterpFrameInfo *out);
@@ -341,6 +470,10 @@ void interp_debug_set_post_hook(void (*fn)(void));
 void interp_debug_set_cfg_hook(void (*fn)(void));
 /* 0: behave as if glFenceSync were unavailable (the INTERP_NULL_FENCE_GRACE path) */
 void interp_debug_set_fences(int on);
+/* the ALBW_INTERP* environment read again on the next call, as at process start (a forked child's own environment) */
+void interp_debug_cfg_reload(void);
+/* table slots the paired replays' patch-key lookups have examined so far (the patch-key hash's spread) */
+uint64_t interp_debug_patch_key_probes(void);
 /* 1: the render lock was free (taken and released), 0: another thread holds it (render.c) */
 int render_debug_trylock(void);
 /* ALBW_RENDER_DUMP's frame range (-1: off), set after init (render.c) */
@@ -363,6 +496,7 @@ enum { INTERP_TOUCH_READ = 1, INTERP_TOUCH_LOAD, INTERP_TOUCH_FULL };
 /* dependency-graph node kinds (a transfer's post-transfer clear of its source is its own CLEAR node,
  * separate from the BLIT, so needing the cleared source never pulls in the blit and its target) */
 enum { INTERP_NODE_DRAW = 1, INTERP_NODE_FILL, INTERP_NODE_BLIT, INTERP_NODE_CLEAR };
+/* INTERP_BLK_VSF: the float registers c0..c95 (4 floats each, RENDER_VS_FLOATS * 4) first, then the bool mask */
 enum { INTERP_BLK_STATE = 0, INTERP_BLK_VSF, INTERP_BLK_FL, INTERP_BLK_COUNT };
 enum { INTERP_UNIT_NONE = 0, INTERP_UNIT_TEX2D, INTERP_UNIT_CUBE, INTERP_UNIT_RTT };
 enum { INTERP_DRAW_ARRAYS = 1, INTERP_DRAW_INDEXED, INTERP_DRAW_EXT };
@@ -402,6 +536,7 @@ typedef struct {
     uint32_t blk[INTERP_BLK_COUNT];      /* arena offsets of the deduplicated state blocks (0 none) */
     uintptr_t prog;                      /* render.c Program * (resolved / specialised) */
     uint32_t prog_name;                  /* its GL program at capture (validated, never rebuilt) */
+    int32_t prog_id;                     /* RPROG_* at the draw (the model scope takes RPROG_H3D_DEFAULT draws only) */
     uint8_t prim, index_type, behind, rw;    /* index_type 0 none, 1 u8, 2 u16; rw: INTERP_RW_* */
     float behind_units;                  /* render_draw_behind */
     uint32_t count;
@@ -466,7 +601,41 @@ uintptr_t render_replay_twin(const InterpSurfDesc *d, uintptr_t seed);
 int render_replay_fill(uintptr_t twin, const InterpFill *f);
 int render_replay_blit(const InterpBlit *b, const uintptr_t *twins);   /* the blit only */
 int render_replay_clear(uintptr_t twin, const InterpClear *c);
-int render_replay_draw(const InterpDraw *d, const uint8_t *arena, const uintptr_t *twins, unsigned vbo, unsigned ibo);
+/* What a Phase 1 replay changes in one draw (InterpPatch; NULL = the draw exactly as captured). Built by interp.c per
+ * kept draw from every scope that claims it (model scope: one span over the model's world matrix; later scopes add
+ * camera / NormMtx / EFT eye / palette spans and fragment-light overrides) and applied by render_replay_draw before the
+ * uniform upload:
+ *   span[i]   registers c[reg .. reg + count - 1] take v[0 .. 4 * count - 1], over the draw's captured float registers
+ *             (spans never overlap; v stays valid for the replay);
+ *   fl[i]     fragment-light overrides of light[id] (INTERP_FL_* fields, view space as ROP_FL FL_POS carries them). Not
+ *             wired yet: the fraglight.c hook that applies them arrives with the light scope, so render_replay_draw
+ *             refuses nfl > 0 (a whole-frame fallback, never a partial patch);
+ *   vsf_key / fl_key   0 when nspan / nfl is 0, else nonzero and unique per distinct span / override set within one replay:
+ *             with the block's arena offset, the key of the replay's applied-block caches. Blocks are deduplicated only
+ *             against the previous block, so patched and unpatched draws can share an offset - the cache must tell them
+ *             apart (a patched register set never leaks into another draw). */
+#define INTERP_PATCH_SPANS 8
+#define INTERP_PATCH_LIGHTS 8
+typedef struct {
+    const float *v;
+    uint8_t reg, count;
+    uint8_t pad[2];
+} InterpRegSpan;
+enum { INTERP_FL_POS = 1, INTERP_FL_SPOT = 2 };
+typedef struct {
+    uint8_t id, fields;      /* light[id]; fields: INTERP_FL_* */
+    uint8_t pad[2];
+    float pos[3], spot[3];
+} InterpFlLight;
+typedef struct {
+    uint32_t vsf_key, fl_key;
+    uint8_t nspan, nfl;
+    uint8_t pad[2];
+    InterpRegSpan span[INTERP_PATCH_SPANS];
+    InterpFlLight fl[INTERP_PATCH_LIGHTS];
+} InterpPatch;
+int render_replay_draw(const InterpDraw *d, const uint8_t *arena, const uintptr_t *twins, unsigned vbo, unsigned ibo,
+                       const InterpPatch *patch);
 void render_replay_set_output(int screen, uintptr_t twin);       /* R.replay_disp[screen] */
 int render_replay_scanout(int screen, int w, int h);            /* R.replay_disp[screen] -> replay_screen[screen] */
 unsigned render_replay_screen_tex(int screen);

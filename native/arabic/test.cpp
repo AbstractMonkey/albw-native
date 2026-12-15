@@ -2,6 +2,8 @@
 #include "hooks.cpp"
 #include <assert.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 int albw_arabic = 1, albw_arabic_trace;
 static int passes;
@@ -62,7 +64,23 @@ static DispBuf* layout(const char16_t (&text)[N], float width, float x = 0) {
     return w.buf;
 }
 
+// A tag cut off by the end of the text (0x0E without its size word) is not read past
+// the end, like gap_scan and shape_string. The page ends right after the terminator.
+static void truncated_tag() {
+    long page = sysconf(_SC_PAGESIZE);
+    char* m = (char*)mmap(0, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(m != MAP_FAILED && !mprotect(m + page, page, PROT_NONE));
+    u16* s = (u16*)(m + page) - 3;
+    s[0] = 'a'; s[1] = 0x0E; s[2] = 0;
+    assert(!looks_like_prose(s, 2));
+    const u16* volatile from = s + 1;   // opaque, as the reader's pointers are
+    const u16* volatile to = s + 2;
+    assert(!only_tags(from, to));
+    munmap(m, 2 * page);
+}
+
 int main() {
+    truncated_tag();
     albw_arabic = 0;
     auto b = layout(u"مرحبا", 300);
     assert(b->attrs[0].color0 == 0x645 && b->attrs[4].x4 == 160 && passes == 1);
