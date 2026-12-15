@@ -2,9 +2,12 @@
  * (docs/specs/SPEC-frame-interpolation.md §6.2, §8.3 gates): SLERP, mirrored TRS, the 60 degree
  * parent-local bone hierarchy (zero joint opening, zero length contraction), the V_prod^-1 30 degree
  * orbital point light (zero chord drift, no snap), the antipodal guards, repeat-only UV wrap, the cut
- * latches, and alpha 0 / 1 reproducing the endpoints bit-exactly. Built 32- and 64-bit, -Werror,
- * -ffp-contract=off (tools/run_host_tests.sh, native/render/test/build.sh). Reference values are
- * built independently of the code under test (Rodrigues rotations in double precision). */
+ * latches, and alpha 0 / 1 reproducing the endpoints bit-exactly. Wave 2F.1: H3D scale mode 1 (Maya SSC)
+ * against the game's own composition (the spin attack's stretch), zero-scale subtrees and rebuilt
+ * unscaled frames, the model matrix as a virtual root, and the light jump guard. Built 32- and 64-bit,
+ * -Werror, -ffp-contract=off (tools/run_host_tests.sh, native/render/test/build.sh). Reference values are
+ * built independently of the code under test (Rodrigues rotations and the game's skeleton composition in
+ * double precision). */
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -421,26 +424,657 @@ static void test_hierarchy_child_jump(void)
     CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_TELEPORT);
 }
 
-/* known limitation: Maya segment-scale-compensation under a NON-uniformly scaled parent gives a sheared
- * parent-local transform, which is a cut (the skeleton snaps), not interpolated */
+/* ---- H3D scale modes: the game's own skeleton composition, independent of interp_math ----
+ * func_00676BF4 (mode 0) / func_006772EC (mode 1), from the runtime bone records (flags, local scale S, local
+ * [R | t]) and the model matrix, in double precision and rounded once:
+ *   root           U = model * [R | t]   ([R | t] = I with both 0x0C000000 bits; no model: U = [R | t])
+ *   plain child    U = W[p] * [R | t]
+ *   SSC child      U = U[p] * [R | S[p] (.) t]   (mode 1, child 0x400000, parent not both 0x2800000 bits)
+ *   every bone     W = U * diag(S), or W = U with both 0x2800000 bits */
+#define MAXB 8
+static InterpBoneRec brec(uint32_t flags, const double s[3], double ax, double ay, double az, double deg,
+                          const double t[3])
+{
+    InterpBoneRec r;
+    r.flags = flags;
+    for (int j = 0; j < 3; j++) r.s[j] = (float)s[j];
+    mk(r.local, ax, ay, az, deg, ONE, t);
+    return r;
+}
+
+static void dmul(const double a[12], const double b[12], double o[12])
+{
+    double r[12];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 4; j++)
+            r[i * 4 + j] = a[i * 4] * b[j] + a[i * 4 + 1] * b[4 + j] + a[i * 4 + 2] * b[8 + j] +
+                           (j == 3 ? a[i * 4 + 3] : 0.0);
+    memcpy(o, r, sizeof r);
+}
+
+static void game_pose(int n, const uint16_t *par, int mode, const InterpBoneRec *rec, const float *model, float *w)
+{
+    double U[MAXB][12], W[MAXB][12];
+    for (int b = 0; b < n; b++) {
+        int p = par[b], root = p >= n;
+        double loc[12], one = 1;
+        for (int i = 0; i < 12; i++) loc[i] = rec[b].local[i];
+        if (root && (rec[b].flags & INTERP_BONEREC_LOCAL_ONE) == INTERP_BONEREC_LOCAL_ONE)
+            for (int i = 0; i < 12; i++) loc[i] = i % 5 == 0 ? one : 0.0;
+        if (!root && p >= b) { fprintf(stderr, "game_pose: parent after child\n"); fails++; return; }
+        if (root) {
+            if (model) {
+                double m[12];
+                for (int i = 0; i < 12; i++) m[i] = model[i];
+                dmul(m, loc, U[b]);
+            } else
+                memcpy(U[b], loc, sizeof loc);
+        } else if (mode == 1 && (rec[b].flags & INTERP_BONEREC_SSC) &&
+                   (rec[p].flags & INTERP_BONEREC_SCALE_ONE) != INTERP_BONEREC_SCALE_ONE) {
+            for (int k = 0; k < 3; k++) loc[k * 4 + 3] *= rec[p].s[k];
+            dmul(U[p], loc, U[b]);
+        } else
+            dmul(W[p], loc, U[b]);
+        int ident = (rec[b].flags & INTERP_BONEREC_SCALE_ONE) == INTERP_BONEREC_SCALE_ONE;
+        for (int r = 0; r < 3; r++) {
+            for (int j = 0; j < 3; j++) W[b][r * 4 + j] = U[b][r * 4 + j] * (ident ? 1.0 : rec[b].s[j]);
+            W[b][r * 4 + 3] = U[b][r * 4 + 3];
+        }
+        for (int i = 0; i < 12; i++) w[b * 12 + i] = (float)W[b][i];
+    }
+}
+
+static double lerpd(double a, double b, double t) { return a + (b - a) * t; }
+
+/* the largest |cos| between two columns of the 3x3 part: 0 for a clean R * diag(s) (no shear) */
+static double shear_of(const float m[12])
+{
+    double c[3][3], worst = 0;
+    for (int j = 0; j < 3; j++) {
+        double n = col_len(m, j);
+        for (int r = 0; r < 3; r++) c[j][r] = m[r * 4 + j] / n;
+    }
+    for (int i = 0; i < 3; i++)
+        for (int j = i + 1; j < 3; j++) {
+            double d = fabs(c[i][0] * c[j][0] + c[i][1] * c[j][1] + c[i][2] * c[j][2]);
+            if (d > worst) worst = d;
+        }
+    return worst;
+}
+
+static InterpSkel skel_in(int n, const uint16_t *par, int mode, const float *w0, const float *w1,
+                          const InterpBoneRec *r0, const InterpBoneRec *r1, const float *m0, const float *m1)
+{
+    InterpSkel s = {n, mode, par, w0, w1, r0, r1, m0, m1};
+    return s;
+}
+
+#define SSC INTERP_BONEREC_SSC
+#define SONE INTERP_BONEREC_SCALE_ONE
+
+/* the plain path (no bone records) cannot represent Maya segment-scale-compensation under a NON-uniformly
+ * scaled parent: the parent-local transform is sheared, a cut (the skeleton snaps), not interpolated. The
+ * game's mode-1 SSC child is W[c] = W[p] * diag(1 / S_p) * [R_c | S_p (.) t_c] (func_006772EC.c:115-167: the
+ * child translation is scaled by the parent's record scale); with the records, interp_skel_prepare_ex
+ * decomposes the same pose exactly */
 static void test_hierarchy_ssc_limitation(void)
 {
     const uint16_t par[2] = {0xFFFF, 0};
     float w0[24], w1[24], l[12];
     InterpBone bones[2];
-    const double sp[3] = {2, 1, 1}, inv[3] = {0.5, 1, 1};
+    InterpSkelInfo info;
+    const double sp[3] = {2, 1, 1}, inv[3] = {0.5, 1, 1}, tc[3] = {1, 0, 0}, tcs[3] = {2 * 1, 1 * 0, 1 * 0};
     mk(w0, 0, 1, 0, 0, sp, ZERO);
     memcpy(w1, w0, 48);
-    /* SSC: W[child] = W[parent] * S_parent^-1 * L_child, with L_child rotating 30 -> 40 degrees about z */
+    /* SSC: W[child] = W[parent] * S_parent^-1 * [R_child | S_parent (.) t_child], R_child 30 -> 40 degrees about z */
     float comp[12];
     mk(comp, 0, 0, 1, 0, inv, ZERO);
-    mk(l, 0, 0, 1, 30, ONE, (const double[]){1, 0, 0});
+    mk(l, 0, 0, 1, 30, ONE, tcs);
     interp_mtx34_mul(comp, l, l);
     interp_mtx34_mul(w0, l, w0 + 12);
-    mk(l, 0, 0, 1, 40, ONE, (const double[]){1, 0, 0});
+    mk(l, 0, 0, 1, 40, ONE, tcs);
     interp_mtx34_mul(comp, l, l);
     interp_mtx34_mul(w1, l, w1 + 12);
     CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR);
+    InterpBoneRec r0[2], r1[2];
+    r0[0] = r1[0] = brec(0, sp, 0, 1, 0, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, tc);
+    InterpSkel s = skel_in(2, par, 1, w0, w1, NULL, NULL, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SHEAR); /* no records: the plain path */
+    s.rec0 = r0; s.rec1 = r1;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 1);
+}
+
+/* 4.9 #1: the game's SSC formula under S_p = (1.6, 1, 1), the child turning 30 -> 40 degrees about z: no cut,
+ * endpoints exact, every sub-frame equals the closed form U_p * [Rz(30 + 10 a) diag(S_c) | S_p (.) t_c] */
+static void test_hierarchy_ssc_exact(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double sp[3] = {1.6, 1, 1}, sc[3] = {0.9, 1.1, 1.0}, tp[3] = {0.3, -0.2, 0.5}, tc[3] = {1, 0.5, 0};
+    InterpBoneRec r0[2], r1[2], ra[2];
+    float w0[24], w1[24], out[24], ref[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    r0[0] = r1[0] = brec(0, sp, 1, 2, 0.5, 25, tp); /* an animated scale: the 0x2800000 bits are clear */
+    r0[1] = brec(SSC, sc, 0, 0, 1, 30, tc);
+    r1[1] = brec(SSC, sc, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR); /* the control: the plain path cuts */
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    CHECK(info.ssc == 1 && info.ssc_uframe == 0 && info.collapsed == 0 && info.cut_bone == -1);
+    CHECK(bones[bones[1].slot].attach == INTERP_ATTACH_SSC);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.0f, out) == 0 && memcmp(out, w0, sizeof out) == 0);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 1.0f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+    double worst = 0;
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f;
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        ra[0] = r1[0];
+        ra[1] = brec(SSC, sc, 0, 0, 1, 30 + 10.0 * a, tc);
+        game_pose(2, par, 1, ra, NULL, ref);
+        double d = max_diff(out, ref, 24);
+        if (d > worst) worst = d;
+        CHECK(memcmp(out, w1, 48) == 0);  /* the static parent is copied */
+        CHECK(shear_of(out + 12) < 1e-5); /* the child is a clean TRS: the parent's scale does not shear it */
+    }
+    CHECK(worst < 2 * EPS);
+}
+
+/* 4.9 #2: Link_CutTurn (the spin attack, sheared on 100 % of its frames under the plain path): LarmA's record
+ * scale (1, 1, 1) -> (1.615, 1, 1) while its SSC child LarmB turns -0.265 -> -0.654 rad about z, the body spins
+ * 45 degrees about y, the hand (SSC under LarmB) follows. No cut, no joint opening (LarmB's origin is where
+ * LarmA's interpolated frame puts it, W_A(a) t_B), no shear, finite, and the whole pose equals the game's own
+ * composition of the interpolated records at every sub-frame */
+static void test_hierarchy_ssc_animated_stretch(void)
+{
+    const uint16_t par[4] = {0xFFFF, 0, 1, 2};
+    const double one[3] = {1, 1, 1}, sa1[3] = {1.615, 1, 1}, tb[3] = {0, 1, 0}, ta[3] = {0.3, 0.2, 0},
+                 tl[3] = {0.25, 0, 0}, th[3] = {0.2, 0, 0};
+    const double z0 = -0.265 / DEG, z1 = -0.654 / DEG;
+    InterpBoneRec r0[4], r1[4], ra[4];
+    float w0[48], w1[48], out[48], ref[48];
+    InterpBone bones[4];
+    InterpSkelInfo info;
+    r0[0] = brec(SONE, one, 0, 1, 0, 0, tb); /* the body: bind scale (both identity bits) */
+    r1[0] = brec(SONE, one, 0, 1, 0, 45, tb);
+    r0[1] = brec(SSC, one, 0, 0, 1, -20, ta); /* LarmA: animated scale */
+    r1[1] = brec(SSC, sa1, 0, 0, 1, -20, ta);
+    r0[2] = brec(SSC, one, 0, 0, 1, z0, tl); /* LarmB */
+    r1[2] = brec(SSC, one, 0, 0, 1, z1, tl);
+    r0[3] = r1[3] = brec(SSC, one, 1, 0, 0, 10, th); /* hand */
+    game_pose(4, par, 1, r0, NULL, w0);
+    game_pose(4, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare(4, par, w0, w1, bones) == INTERP_CUT_SHEAR); /* the merged math snaps the spin attack */
+    InterpSkel s = skel_in(4, par, 1, w0, w1, r0, r1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    CHECK(info.ssc == 2); /* LarmB and the hand; LarmA hangs off a scale-identity body: the plain link */
+    CHECK(bones[bones[1].slot].attach == INTERP_ATTACH_PARENT && bones[bones[2].slot].attach == INTERP_ATTACH_SSC);
+    double worst = 0, worst_open = 0, worst_shear = 0;
+    for (int k = 1; k < 16; k++) {
+        float a = k / 16.0f;
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        CHECK(max_diff(out, out, 48) == 0); /* finite (a NaN is an infinite difference) */
+        double sa[3] = {lerpd(1, 1.615, a), 1, 1};
+        ra[0] = brec(SONE, one, 0, 1, 0, 45.0 * a, tb);
+        ra[1] = brec(SSC, sa, 0, 0, 1, -20, ta);
+        ra[2] = brec(SSC, one, 0, 0, 1, lerpd(z0, z1, a), tl);
+        ra[3] = r1[3];
+        game_pose(4, par, 1, ra, NULL, ref);
+        double d = max_diff(out, ref, 48);
+        if (d > worst) worst = d;
+        float joint[3], origin[3] = {0, 0, 0}, lb[3], tlf[3] = {0.25f, 0, 0};
+        xform(out + 12, tlf, joint);
+        xform(out + 24, origin, lb);
+        if (dist3(joint, lb) > worst_open) worst_open = dist3(joint, lb);
+        for (int b = 2; b < 4; b++)
+            if (shear_of(out + b * 12) > worst_shear) worst_shear = shear_of(out + b * 12);
+    }
+    printf("  spin attack (SSC): worst pose error %.3g, worst joint opening %.3g, worst shear %.3g\n", worst,
+           worst_open, worst_shear);
+    CHECK(worst < 4 * EPS);
+    CHECK(worst_open < 1e-5);
+    CHECK(worst_shear < 1e-5);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.0f, out) == 0 && memcmp(out, w0, sizeof out) == 0);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 1.0f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+}
+
+/* 4.9 #3: an SSC child's local offset lives in the parent's UNSCALED frame, so its jump guard measures
+ * through U_p1 = W_p1 diag(1 / S_p1): no false cut under S_p = (1.6, 1, 1) for a 3-unit move (4.8 through the
+ * scaled W_p1), a cut for a real 5-unit jump under S_p = 0.034 (0.17 through W_p1) */
+static void test_hierarchy_ssc_guard_scale(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double s16[3] = {1.6, 1, 1}, s034[3] = {0.034, 0.034, 0.034};
+    InterpBoneRec r0[2], r1[2];
+    float w0[24], w1[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    r0[0] = r1[0] = brec(0, s16, 0, 0, 1, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 10, ZERO);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 10, (const double[]){3.0 / 1.6, 0, 0}); /* S_p (.) t: 3.0 world units */
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    r0[0] = r1[0] = brec(0, s034, 0, 0, 1, 0, ZERO); /* Zora damage squash */
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 10, (const double[]){5.0 / 0.034, 0, 0}); /* 5.0 world units */
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == 1);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 10, (const double[]){3.9 / 0.034, 0, 0}); /* 3.9: interpolates */
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+}
+
+/* 4.9 #4: an SSC child whose SSC classification, or the sign of a parent scale axis, differs between the ends
+ * cuts INTERP_CUT_SSC_FLIP (the lerp of S_p would cross zero). A parent that is scale-identity (both
+ * 0x2800000 bits) at one end only is no flip: the game reads S_p = (1, 1, 1) there, and the result is exact */
+static void test_hierarchy_ssc_flip(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double s16[3] = {1.6, 1, 1}, s15[3] = {1.5, 1, 1}, sneg[3] = {-1.6, -1, 1}, s13[3] = {1.3, 1, 1},
+                 tc[3] = {1, 0.5, 0};
+    InterpBoneRec r0[2], r1[2], ra[2];
+    float w0[24], w1[24], out[24], ref[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    /* the control: S_p 1.6 -> 1.5 */
+    r0[0] = brec(0, s16, 0, 0, 1, 0, ZERO);
+    r1[0] = brec(0, s15, 0, 0, 1, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 1);
+    /* the child's SSC bit only in prev: the two ends compose differently */
+    r1[1].flags = 0;
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SSC_FLIP && info.cut_bone == 1);
+    /* S_p (1.6, 1, 1) -> (-1.6, -1, 1): det(W_p) keeps its sign (no handedness cut), two axes flip */
+    r1[0] = brec(0, sneg, 0, 0, 1, 0, ZERO);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SSC_FLIP && info.cut_bone == 1);
+    /* the parent scale-identity in prev (bind pose), animated (1.3, 1, 1) in curr: exact, no flip */
+    r0[0] = brec(SONE, ONE, 0, 0, 1, 0, ZERO);
+    r1[0] = brec(0, s13, 0, 0, 1, 0, ZERO);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare(2, par, w0, w1, bones) == INTERP_CUT_SHEAR); /* the plain path cannot */
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 1);
+    double worst = 0;
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f;
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        double sa[3] = {lerpd(1, 1.3, a), 1, 1};
+        ra[0] = brec(0, sa, 0, 0, 1, 0, ZERO);
+        ra[1] = brec(SSC, ONE, 0, 0, 1, 30 + 10.0 * a, tc);
+        game_pose(2, par, 1, ra, NULL, ref);
+        double d = max_diff(out, ref, 24);
+        if (d > worst) worst = d;
+    }
+    CHECK(worst < 2 * EPS);
+    /* scale-identity at both ends: the plain link (bit-identical to the plain path) */
+    r1[0] = r0[0];
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
+    CHECK(bones[bones[1].slot].attach == INTERP_ATTACH_PARENT);
+}
+
+/* a parent with only one of the 0x2800000 bits (bit 23 alone marks a uniform non-unit scale) is NOT scale-
+ * identity: its SSC child takes the compensated frame (the game tests "not both bits", func_006772EC.c:80).
+ * Under a uniformly animated parent scale the plain path decomposes too, but its sub-frames scale the child */
+static void test_hierarchy_ssc_one_identity_bit(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double s12[3] = {1.2, 1.2, 1.2}, s16[3] = {1.6, 1.6, 1.6}, tc[3] = {1, 0.5, 0};
+    InterpBoneRec r0[2], r1[2], ra[2];
+    float w0[24], w1[24], out[24], ref[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    r0[0] = brec(0x00800000u, s12, 0, 1, 0, 0, ZERO);
+    r1[0] = brec(0x00800000u, s16, 0, 1, 0, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 1);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+    double sa[3] = {1.4, 1.4, 1.4};
+    ra[0] = brec(0x00800000u, sa, 0, 1, 0, 0, ZERO);
+    ra[1] = brec(SSC, ONE, 0, 0, 1, 35, tc);
+    game_pose(2, par, 1, ra, NULL, ref);
+    CHECK(max_diff(out, ref, 24) < 2 * EPS);
+    CHECK_NEAR(col_len(out + 12, 0), 1.0, EPS); /* the child keeps its own unit scale */
+}
+
+/* 4.9 #5: a record one tick ahead of the world matrices (S_p 1.3 in the record, 1.6 in W) gives a sheared L':
+ * INTERP_CUT_SSC_MISMATCH, the capture-timing self-check */
+static void test_hierarchy_ssc_mismatch(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double s16[3] = {1.6, 1, 1}, s13[3] = {1.3, 1, 1}, tc[3] = {1, 0.5, 0};
+    InterpBoneRec r0[2], r1[2];
+    float w0[24], w1[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    r0[0] = r1[0] = brec(0, s16, 0, 0, 1, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0); /* the control */
+    r1[0] = brec(0, s13, 0, 0, 1, 0, ZERO);                /* the record ran ahead */
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SSC_MISMATCH && info.cut_bone == 1);
+}
+
+/* 4.9 #6: animations hide parts with a zero scale. A zero-scale bone and its non-SSC subtree are collapsed
+ * (copied from w1) while siblings interpolate: no skeleton cut. An SSC child of the zero-scale bone is visible
+ * in the game and interpolates exactly against the parent's unscaled frame rebuilt from its record local */
+static void test_degenerate_subtree(void)
+{
+    /* 0 root, 1 hidden (S (0, 1, 0)), 2 plain child of 1 (collapsed with it), 3 sibling of 1, 4 SSC child of 1
+     * (visible), 5 plain child of 4 (visible) */
+    enum { N = 6 };
+    const uint16_t par[N] = {0xFFFF, 0, 1, 0, 1, 4};
+    const double one[3] = {1, 1, 1}, hid[3] = {0, 1, 0}, s8[3] = {0.8, 0.8, 0.8}, t1[3] = {0.5, 0, 0},
+                 t2[3] = {0, 0.3, 0}, t3[3] = {0, 0.5, 0}, t4[3] = {0.2, 0.4, 0}, t5[3] = {0.1, 0, 0};
+    InterpBoneRec r0[N], r1[N], ra[N];
+    float w0[N * 12], w1[N * 12], out[N * 12], ref[N * 12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    for (int pass = 0; pass < 2; pass++) { /* pass 1: the part appears (S (0, 1, 0) -> (1, 1, 1)) */
+        r0[0] = brec(SONE, one, 0, 1, 0, 0, ZERO);
+        r1[0] = brec(SONE, one, 0, 1, 0, 30, ZERO);
+        r0[1] = brec(0, hid, 0, 0, 1, 10, t1);
+        r1[1] = brec(0, pass ? one : hid, 0, 0, 1, 30, t1);
+        r0[2] = brec(0, one, 1, 0, 0, 0, t2);
+        r1[2] = brec(0, one, 1, 0, 0, 20, t2);
+        r0[3] = brec(0, one, 0, 0, 1, 0, t3);
+        r1[3] = brec(0, one, 0, 0, 1, 40, t3);
+        r0[4] = brec(SSC, one, 0, 0, 1, 5, t4);
+        r1[4] = brec(SSC, one, 0, 0, 1, 25, t4);
+        r0[5] = brec(0, s8, 1, 0, 0, 0, t5);
+        r1[5] = brec(0, s8, 1, 0, 0, 30, t5);
+        game_pose(N, par, 1, r0, NULL, w0);
+        game_pose(N, par, 1, r1, NULL, w1);
+        CHECK(INTERP_IS_CUT(interp_skel_prepare(N, par, w0, w1, bones))); /* the plain path snaps */
+        InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+        CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+        CHECK(info.collapsed == 2 && info.ssc == 1 && info.ssc_uframe == 1);
+        CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_UFRAME);
+        CHECK(bones[bones[2].slot].collapse == INTERP_COLLAPSE_W1);
+        CHECK(bones[bones[4].slot].collapse == INTERP_COLLAPSE_NONE);
+        CHECK(bones[bones[4].slot].attach == INTERP_ATTACH_SSC);
+        double worst = 0;
+        for (int k = 1; k < 8; k++) {
+            float a = k / 8.0f;
+            CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+            CHECK(memcmp(out + 12, w1 + 12, 48) == 0 && memcmp(out + 24, w1 + 24, 48) == 0); /* collapsed: w1 */
+            double s1a[3] = {lerpd(hid[0], pass ? 1 : hid[0], a), 1, lerpd(hid[2], pass ? 1 : hid[2], a)};
+            ra[0] = brec(SONE, one, 0, 1, 0, 30.0 * a, ZERO);
+            ra[1] = brec(0, s1a, 0, 0, 1, 10 + 20.0 * a, t1);
+            ra[2] = r1[2];
+            ra[3] = brec(0, one, 0, 0, 1, 40.0 * a, t3);
+            ra[4] = brec(SSC, one, 0, 0, 1, 5 + 20.0 * a, t4);
+            ra[5] = brec(0, s8, 1, 0, 0, 30.0 * a, t5);
+            game_pose(N, par, 1, ra, NULL, ref);
+            const int vis[4] = {0, 3, 4, 5};
+            for (int v = 0; v < 4; v++) {
+                double d = max_diff(out + vis[v] * 12, ref + vis[v] * 12, 12);
+                if (d > worst) worst = d;
+            }
+        }
+        CHECK(worst < 4 * EPS);
+    }
+    /* a zero-scale ROOT with a visible SSC child: its unscaled frame is model * [R | t], so without the model it
+     * cannot be rebuilt (INTERP_CUT_DEGENERATE_SSC); with the model it is exact */
+    const uint16_t par2[2] = {0xFFFF, 0};
+    const double zero3[3] = {0, 0, 0};
+    float m[12], v0[24], v1[24], o2[24], rf2[24];
+    InterpBone b2[2];
+    InterpBoneRec q0[2], q1[2], qa[2];
+    mk(m, 0, 1, 0, 15, ONE, (const double[]){1, 0, 2});
+    q0[0] = brec(0, zero3, 0, 0, 1, 10, t1);
+    q1[0] = brec(0, zero3, 0, 0, 1, 30, t1);
+    q0[1] = brec(SSC, one, 0, 0, 1, 0, t4);
+    q1[1] = brec(SSC, one, 0, 0, 1, 20, t4);
+    game_pose(2, par2, 1, q0, m, v0);
+    game_pose(2, par2, 1, q1, m, v1);
+    InterpSkel s2 = skel_in(2, par2, 1, v0, v1, q0, q1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s2, b2, &info) == INTERP_CUT_DEGENERATE_SSC && info.cut_bone == 1);
+    s2.model0 = s2.model1 = m;
+    CHECK(interp_skel_prepare_ex(&s2, b2, &info) == 0 && info.ssc_uframe == 1);
+    CHECK(interp_skel_eval_ex(&s2, b2, &info, 0.5f, o2) == 0);
+    qa[0] = brec(0, zero3, 0, 0, 1, 20, t1);
+    qa[1] = brec(SSC, one, 0, 0, 1, 10, t4);
+    game_pose(2, par2, 1, qa, m, rf2);
+    CHECK(max_diff(o2 + 12, rf2 + 12, 12) < 2 * EPS);
+    CHECK(memcmp(o2, v1, 48) == 0);
+    /* a zero-scale root with only plain children needs no frame: collapsed, no cut, even without the model (the
+     * root moves: a zero scale hides its rotation, not its translation) */
+    q0[1].flags = q1[1].flags = 0;
+    q1[0] = brec(0, zero3, 0, 0, 1, 30, (const double[]){0.7, 0, 0});
+    game_pose(2, par2, 1, q0, m, v0);
+    game_pose(2, par2, 1, q1, m, v1);
+    s2.model0 = s2.model1 = NULL;
+    CHECK(interp_skel_prepare_ex(&s2, b2, &info) == 0 && info.collapsed == 2);
+    CHECK(interp_skel_eval_ex(&s2, b2, &info, 0.5f, o2) == 0 && memcmp(o2, v1, sizeof o2) == 0);
+}
+
+/* zero-scale SSC bones chained above a visible SSC child: the rebuilt frames compose recursively, U_A = U_root *
+ * [R_A | S_root (.) t_A], U_B = U_A * [R_B | S_A (.) t_B]. A hidden bone that keeps its translation is bit-
+ * identical (its W = [0 | T]) while its hidden rotation still turns its SSC child. A jump of a hidden bone's
+ * local offset cuts like any child offset. (Link_MMabsorb, the wall merge, hides hatA_jnt under a visible
+ * hatB_jnt on 48 % of its frames.) */
+static void test_degenerate_ssc_chain(void)
+{
+    enum { N = 4 };
+    const uint16_t par[N] = {0xFFFF, 0, 1, 2};
+    const double sr[3] = {1.3, 1, 0.8}, zero3[3] = {0, 0, 0}, zb[3] = {0, 1, 1}, s9[3] = {0.9, 1, 1},
+                 ta[3] = {0.4, 0.2, 0.1}, tb[3] = {0.3, 0.1, 0.2}, tc[3] = {0.2, 0.3, 0.1};
+    InterpBoneRec r0[N], r1[N], ra[N];
+    float w0[N * 12], w1[N * 12], out[N * 12], ref[N * 12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+    r0[0] = brec(0, sr, 0, 1, 0, 0, ZERO);
+    r1[0] = brec(0, sr, 0, 1, 0, 20, ZERO);
+    r0[1] = brec(SSC, zero3, 0, 0, 1, 10, ta); /* A: hidden */
+    r1[1] = brec(SSC, zero3, 0, 0, 1, 30, ta);
+    r0[2] = brec(SSC, zb, 1, 0, 0, 0, tb); /* B: hidden (x collapsed) */
+    r1[2] = brec(SSC, zb, 1, 0, 0, 25, tb);
+    r0[3] = brec(SSC, s9, 0, 1, 0, 5, tc); /* C: visible */
+    r1[3] = brec(SSC, s9, 0, 1, 0, 15, tc);
+    game_pose(N, par, 1, r0, NULL, w0);
+    game_pose(N, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    CHECK(info.ssc == 1 && info.ssc_uframe == 1 && info.collapsed == 2);
+    CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_UFRAME);
+    CHECK(bones[bones[2].slot].collapse == INTERP_COLLAPSE_UFRAME);
+    double worst = 0;
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f;
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        CHECK(memcmp(out + 12, w1 + 12, 96) == 0); /* the hidden bones show curr */
+        ra[0] = brec(0, sr, 0, 1, 0, 20.0 * a, ZERO);
+        ra[1] = brec(SSC, zero3, 0, 0, 1, 10 + 20.0 * a, ta);
+        ra[2] = brec(SSC, zb, 1, 0, 0, 25.0 * a, tb);
+        ra[3] = brec(SSC, s9, 0, 1, 0, 5 + 10.0 * a, tc);
+        game_pose(N, par, 1, ra, NULL, ref);
+        double d = fmax(max_diff(out, ref, 12), max_diff(out + 36, ref + 36, 12));
+        if (d > worst) worst = d;
+    }
+    CHECK(worst < 4 * EPS);
+    /* a static root and a hidden A that keeps its translation: W_A is bit-identical ([0 | T]), A still turns C */
+    const uint16_t par3[3] = {0xFFFF, 0, 1};
+    InterpSkel s3 = skel_in(3, par3, 1, w0, w1, r0, r1, NULL, NULL);
+    r1[0] = r0[0];
+    r0[2] = brec(SSC, s9, 0, 1, 0, 5, tc); /* C directly under A */
+    r1[2] = brec(SSC, s9, 0, 1, 0, 15, tc);
+    game_pose(3, par3, 1, r0, NULL, w0);
+    game_pose(3, par3, 1, r1, NULL, w1);
+    CHECK(memcmp(w0 + 12, w1 + 12, 48) == 0);
+    CHECK(interp_skel_prepare_ex(&s3, bones, &info) == 0 && info.ssc_uframe == 1 && bones[bones[1].slot].same == 1);
+    CHECK(interp_skel_eval_ex(&s3, bones, &info, 0.5f, out) == 0);
+    ra[0] = r0[0];
+    ra[1] = brec(SSC, zero3, 0, 0, 1, 20, ta);
+    ra[2] = brec(SSC, s9, 0, 1, 0, 10, tc);
+    game_pose(3, par3, 1, ra, NULL, ref);
+    CHECK(max_diff(out + 24, ref + 24, 12) < 2 * EPS);
+    CHECK(memcmp(out + 12, w1 + 12, 48) == 0);
+    /* the hidden A's local offset jumps 5 units: C, which hangs off A's frame, cuts */
+    r1[1] = brec(SSC, zero3, 0, 0, 1, 30, (const double[]){ta[0] + 5.0 / 1.3, ta[1], ta[2]});
+    game_pose(3, par3, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s3, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == 2);
+    CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_NOFRAME);
+}
+
+/* 4.9 #7: the model matrix as a virtual root. A root rotated under a non-uniform model scale (1, 1.5, 1) is
+ * sheared in world space (a cut on the world TRS) but a clean TRS model-locally: exact with the model
+ * prepended. A second root that does not hang off the model (the 00676F18 callback variant) falls back to its
+ * world TRS on its own. The model pair takes the rigid guards */
+static void test_virtual_root(void)
+{
+    enum { N = 3 };
+    const uint16_t par[N] = {0xFFFF, 0, 0xFFFF};
+    const double ms[3] = {1, 1.5, 1}, t0[3] = {0, 0.5, 0}, t1[3] = {0.4, 0, 0}, t2[3] = {2, 0, 0};
+    float m0[12], m1[12], w0[N * 12], w1[N * 12], out[N * 12], ref[N * 12], l[12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+#define VR_POSE(w, mm, a)                                                                               \
+    do {                                                                                                \
+        mk(l, 1, 0.3, 0.2, 10 + 30.0 * (a), ONE, t0); mul_ref(mm, l, (w));                               \
+        mk(l, 0, 0, 1, 30.0 * (a), ONE, t1); mul_ref((w), l, (w) + 12);                                  \
+        mk((w) + 24, 0, 1, 1, 20 + 15.0 * (a), ONE, t2);                                                 \
+    } while (0)
+    mk(m0, 0, 1, 0, 0, ms, ZERO);
+    mk(m1, 0, 1, 0, 20, ms, (const double[]){1, 0, 0});
+    VR_POSE(w0, m0, 0.0);
+    VR_POSE(w1, m1, 1.0);
+    InterpSkel s = skel_in(N, par, 0, w0, w1, NULL, NULL, NULL, NULL);
+    CHECK(interp_skel_prepare(N, par, w0, w1, bones) == INTERP_CUT_SHEAR); /* the world TRS of root 0 shears */
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SHEAR && info.cut_bone == 0);
+    s.model0 = m0; s.model1 = m1;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    CHECK(info.vroot == 1 && info.vroot_fallback == 1 && info.model_same == 0);
+    CHECK(bones[bones[0].slot].attach == INTERP_ATTACH_MODEL && bones[bones[2].slot].attach == INTERP_ATTACH_WORLD);
+    double worst = 0;
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f, ma[12];
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        mk(ma, 0, 1, 0, 20.0 * a, ms, (const double[]){a, 0, 0});
+        VR_POSE(ref, ma, a);
+        double d = max_diff(out, ref, N * 12);
+        if (d > worst) worst = d;
+    }
+    CHECK(worst < 4 * EPS);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.0f, out) == 0 && memcmp(out, w0, sizeof out) == 0);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 1.0f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+    /* a static model: model(a) is model1 itself */
+    VR_POSE(w0, m1, 0.0);
+    s.model0 = m1;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.model_same == 1 && info.vroot == 1);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+    VR_POSE(ref, m1, 0.5);
+    CHECK(max_diff(out, ref, N * 12) < 4 * EPS);
+    /* a bit-identical root under a moving model is static: it need not hang off the model at all, and under a
+     * uniformly scaled model its model-local L is a clean TRS, so the shear fallback could not tell */
+    float mu0[12], mu1[12];
+    const double mu[3] = {1.2, 1.2, 1.2};
+    mk(mu0, 0, 1, 0, 0, mu, ZERO);
+    mk(mu1, 0, 1, 0, 25, mu, (const double[]){1, 0, 0});
+    VR_POSE(w0, mu0, 0.0);
+    VR_POSE(w1, mu1, 1.0);
+    memcpy(w1 + 24, w0 + 24, 48);
+    s.model0 = mu0; s.model1 = mu1;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.vroot_fallback == 0 && bones[bones[2].slot].same == 1);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0 && memcmp(out + 24, w1 + 24, 48) == 0);
+    /* the model teleports 5 units: the model pair's guard cuts the skeleton */
+    float mt[12];
+    mk(mt, 0, 1, 0, 20, ms, (const double[]){5, 0, 0});
+    VR_POSE(w1, mt, 1.0);
+    s.model0 = m0; s.model1 = mt;
+    VR_POSE(w0, m0, 0.0);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == INTERP_SKEL_CUT_MODEL);
+    /* the root's model-local offset jumps 5 units under a static model: the root's own guard */
+    s.model0 = s.model1 = m1;
+    VR_POSE(w0, m1, 0.0);
+    VR_POSE(w1, m1, 1.0);
+    mk(l, 1, 0.3, 0.2, 40, ONE, (const double[]){5, 0.5, 0});
+    mul_ref(m1, l, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == 0);
+#undef VR_POSE
+}
+
+/* regression: mode 2 (Softimage) keeps the plain path with records too: it still cuts a non-uniform
+ * accumulated parent scale (counted MODE2_CUT by the caller; no ALBW model uses mode 2), and mode 0's control
+ * interpolates */
+static void test_hierarchy_mode2_counted(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double sp[3] = {2, 1, 1}, tcs[3] = {2 * 1, 1 * 0.5, 0};
+    float w0[24], w1[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    InterpBoneRec r0[2], r1[2];
+    mk(w0, 0, 0, 1, 0, sp, ZERO);
+    memcpy(w1, w0, 48);
+    mk(w0 + 12, 0, 0, 1, 40, sp, tcs);
+    mk(w1 + 12, 0, 0, 1, 45, sp, tcs);
+    r0[0] = r1[0] = brec(0, sp, 0, 0, 1, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 40, (const double[]){1, 0.5, 0});
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 45, (const double[]){1, 0.5, 0});
+    InterpSkel s = skel_in(2, par, 2, w0, w1, r0, r1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SHEAR && info.ssc == 0);
+    s.mode = 0; /* mode 0 never compensates: the same records give the standard pose, which interpolates */
+    game_pose(2, par, 0, r0, NULL, w0);
+    game_pose(2, par, 0, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
+}
+
+/* regression: the plain path of _ex (no records, no model), and _ex with consistent mode-0 records of a
+ * skeleton without degenerate scales, are bit-identical to the merged interp_skel_prepare / _eval */
+static void test_hierarchy_ex_plain_equivalence(void)
+{
+    float w0[NB * 12], w1[NB * 12], o1[NB * 12], o2[NB * 12];
+    InterpBone b1[NB], b2[NB];
+    InterpSkelInfo info;
+    InterpBoneRec r0[NB], r1[NB];
+    skel_pose(w0, 0, 0, 0);
+    skel_pose(w1, 60, 20, 1);
+    InterpSkel s = skel_in(NB, PARENT, 0, w0, w1, NULL, NULL, NULL, NULL);
+    CHECK(interp_skel_prepare(NB, PARENT, w0, w1, b1) == 0);
+    CHECK(interp_skel_prepare_ex(&s, b2, &info) == 0);
+    for (int b = 0; b < NB; b++) {
+        r0[b].flags = r1[b].flags = 0;
+        for (int j = 0; j < 3; j++) r0[b].s[j] = r1[b].s[j] = b == 0 ? 1.5f : 1.0f;
+        memset(r0[b].local, 0, sizeof r0[b].local); /* unused by non-degenerate bones */
+        memset(r1[b].local, 0, sizeof r1[b].local);
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            s.rec0 = r0; s.rec1 = r1;
+            CHECK(interp_skel_prepare_ex(&s, b2, &info) == 0 && info.collapsed == 0 && info.ssc == 0);
+        }
+        for (int i = 0; i < NB; i++) {
+            CHECK(b1[i].bone == b2[i].bone && b1[i].slot == b2[i].slot && b1[i].same == b2[i].same);
+            if (!b1[i].same) /* a same bone's TRS is never written */
+                CHECK(memcmp(&b1[i].a, &b2[i].a, sizeof b1[i].a) == 0 &&
+                      memcmp(&b1[i].b, &b2[i].b, sizeof b1[i].b) == 0);
+        }
+        for (int k = 1; k < 8; k++) {
+            CHECK(interp_skel_eval(NB, b1, w0, w1, k / 8.0f, o1) == 0);
+            CHECK(interp_skel_eval_ex(&s, b2, &info, k / 8.0f, o2) == 0);
+            CHECK(memcmp(o1, o2, sizeof o1) == 0);
+        }
+    }
 }
 
 /* known limitation: H3D scale mode 2 (Softimage, func_00677B90) under a NON-uniformly scaled parent is not
@@ -706,6 +1340,46 @@ static void test_light_nonfinite(void)
     CHECK_NEAR(o[2] / 1e9, sqrt(0.5), 1e-5);
 }
 
+/* plan 3.8 #1 (E6): a positional light whose world-space endpoints lie more than INTERP_RIGID_MAX_DIST apart
+ * jumped (a respawn, a set switch); it is INTERP_CUT_TELEPORT with out = curr at every alpha, which the caller
+ * world-holds. The guard is in world space: a large view-space change from the camera alone interpolates, a
+ * world jump the camera follows (identical view-space values) still cuts. Directions keep their own guards */
+static void test_light_pos_jump_guard(void)
+{
+    float id[12], v0[12], v1[12], va[12], o[3], want[3], pv0[3], pv1[3];
+    mk(id, 0, 1, 0, 0, ONE, ZERO);
+    const float p0[3] = {1, 0, -5}, far[3] = {11, 0, -5}, near[3] = {4.9f, 0, -5};
+    const float al[3] = {0.0f, 0.5f, 1.0f};
+    for (int k = 0; k < 3; k++) {
+        memset(o, 0, sizeof o);
+        CHECK(interp_light_pos(id, p0, id, far, id, al[k], o) == INTERP_CUT_TELEPORT);
+        CHECK(memcmp(o, far, sizeof o) == 0);
+    }
+    CHECK(interp_light_pos(id, p0, id, near, id, 0.5f, o) == 0); /* 3.9 units: motion */
+    CHECK_NEAR(o[0], 2.95, EPS);
+    /* a light fixed in the world, 20 units ahead of a camera turning 30 degrees: 10.4 units of view-space change */
+    mk(v0, 0, 1, 0, 0, ONE, ZERO);
+    mk(v1, 0, 1, 0, 30, ONE, ZERO);
+    const float pw[3] = {0, 0, -20};
+    xform(v0, pw, pv0);
+    xform(v1, pw, pv1);
+    CHECK(dist3(pv0, pv1) > 2 * INTERP_RIGID_MAX_DIST);
+    CHECK(interp_view(v0, v1, 0.5f, va) == 0);
+    CHECK(interp_light_pos(v0, pv0, v1, pv1, va, 0.5f, o) == 0);
+    xform(va, pw, want);
+    CHECK(dist3(o, want) < 4 * EPS * 20);
+    /* a 10-unit world jump that the camera follows: the view-space values are identical, the light still jumped */
+    const float pv[3] = {0, 0, -5};
+    mk(v1, 0, 1, 0, 0, ONE, (const double[]){-10, 0, 0});
+    CHECK(interp_light_pos(id, pv, v1, pv, v1, 0.5f, o) == INTERP_CUT_TELEPORT && memcmp(o, pv, sizeof o) == 0);
+    /* the caller's world-hold fallback (both endpoints = curr) never cuts on distance */
+    CHECK(interp_light_pos(v1, pv, v1, pv, id, 0.5f, o) == 0);
+    CHECK_NEAR(o[0], 10.0, EPS);
+    /* directions have no distance guard: (10, 0, 0) -> (0, 0, 10) slerps */
+    const float d0[3] = {10, 0, 0}, d1[3] = {0, 0, 10};
+    CHECK(interp_light_dir(id, d0, id, d1, id, 0.5f, o) == 0);
+}
+
 /* final verification: overflow in an intermediate (decompose scale, focal norm, camera eye) is out of range */
 static void test_out_of_range(void)
 {
@@ -957,10 +1631,22 @@ int main(void)
     test_hierarchy_ssc_limitation();
     test_hierarchy_softimage_limitation();
     test_hierarchy_nonfinite();
+    test_hierarchy_ssc_exact();
+    test_hierarchy_ssc_animated_stretch();
+    test_hierarchy_ssc_guard_scale();
+    test_hierarchy_ssc_flip();
+    test_hierarchy_ssc_one_identity_bit();
+    test_hierarchy_ssc_mismatch();
+    test_degenerate_subtree();
+    test_degenerate_ssc_chain();
+    test_virtual_root();
+    test_hierarchy_mode2_counted();
+    test_hierarchy_ex_plain_equivalence();
     test_view_and_cuts();
     test_light_orbit();
     test_light_replay_view();
     test_light_nonfinite();
+    test_light_pos_jump_guard();
     test_out_of_range();
     test_light_dir();
     test_uv_wrap();

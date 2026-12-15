@@ -667,6 +667,16 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      camera, enemies, shadows, water, speculars, camera-locked particles, wall-merge; bounded
      `ops_pooled`. The visual check also looks for camera cuts that get through the geometric guards
      and `INTERP_CUT_NONCONSEC`: one that does is the trigger for a pending-cut game hook (D7).
+   - *Status (Wave 2F.1, math only, no runtime caller yet):* `interp_math` gains
+     `interp_skel_prepare_ex` / `_eval_ex`. H3D scale mode 1 (Maya SSC, `func_006772EC`) is exact from the
+     runtime bone records (`skel + 0x0C`): an SSC child decomposes against its parent's unscaled frame. A
+     zero-scale bone and its non-SSC subtree are copied from curr; an SSC child of a zero-scale parent stays
+     exact through the parent's unscaled frame rebuilt from its record. The model matrix (`model + 0x104`)
+     is a virtual root with a per-root world fallback. `interp_light_pos` cuts a world-space jump over 4.0
+     units (`INTERP_CUT_TELEPORT`). The merged `interp_skel_prepare` / `_eval` remain as the plain path;
+     mode 2 stays cut and counted (no model uses it). Census of the EU RomFS (3.72 M sampled animation
+     frames): a zero bone scale in 0.31 %, a visible SSC child of a zero-scale parent in 0.086 % (mostly
+     `Link_MMabsorb`, the wall merge).
 4. **Phase 2 PR — Independent Guest/Display Scheduling (Locked 120 Hz) & Menu UI:**
    - Deliverables (D8): decoupled 60 Hz guest clock + Locked 120 Hz (`2:1`) scheduler in
      `pacing.h` + `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only
