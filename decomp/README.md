@@ -26,9 +26,9 @@ callers), `tools/pmf_call_fix.py` and `tools/tests/stack_arg_hazard.py`, adds no
 keeps no game global in private native storage, defines no other global function that has an
 object of its own, and is not shadowed by an earlier decomp object. `native/` strong definitions
 continue to override weak matched symbols (`func_<ADDR>`) or `returns_this` (`func_<ADDR>__impl`)
-thunks: of the 1,835 accepted `10a229df` matches, 1,751 are selected in the final 32-bit link and
-84 (77 weak `func_<ADDR>` and 7 `returns_this` `__impl` definitions, including 28 in
-`native/compilefix/` and 9 in `native/game/`) are overridden by `native/`, just as 165 of the
+thunks: of the 1,835 accepted `10a229df` matches, 1,750 are selected in the final 32-bit link and
+85 (78 weak `func_<ADDR>` and 7 `returns_this` `__impl` definitions, including 28 in
+`native/compilefix/` and 10 in `native/game/`) are overridden by `native/`, just as 166 of the
 6,663 kept `9b615ded` matches are. 1,859 of 3,474 candidates passed (892 newer paths of a matched
 function, 10 `hack` matches made `honest`, 957 functions that were Ghidra versions); every other
 function keeps its previous source. 24 of the 957 were later returned to their Ghidra versions:
@@ -129,11 +129,14 @@ Upstream has 204 new single-file `honest` sources for such functions, and they w
   source passes; that fix waits until the import can be checked against the #133 wrapper.
 
 Both reviewers judged each of the 55 to behave like the ARM on i386, except that `0044B264`'s
-float-to-int conversion differs for NaN or out-of-range (|x| >= 2^31) positions. 27 of the 55 are
-layout-critical on x86-64, and their retired Ghidra texts are bundled in `ghidra_alt/`.
-`boolret.txt` gains an adapter for `0052E2B8`, which the link does not detect: `setne %al;
-orb 0x3(%esp), %al` leaves the upper bits of `%eax` from a call result, whereas the ARM returns 0
-or 1.
+float-to-int conversion differs for NaN or out-of-range (|x| >= 2^31) positions. A cross-family
+review found one more edge case: `0040C73C` tests its `bool` enable byte (+0x5E) for 1, where the
+ARM tests for nonzero; the game only stores 0 or 1 there (`0040C694`, `0040CA14`).
+
+27 of the 55 are layout-critical on x86-64, and their retired Ghidra texts are bundled in
+`ghidra_alt/`. `boolret.txt` gains an adapter for `0052E2B8`, which the link does not detect:
+`setne %al; orb 0x3(%esp), %al` leaves the upper bits of `%eax` from a call result, whereas the ARM
+returns 0 or 1.
 
 ## 64-bit layout (`ghidra_alt/`, GitHub #64)
 
