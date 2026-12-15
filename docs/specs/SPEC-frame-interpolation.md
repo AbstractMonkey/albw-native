@@ -701,16 +701,18 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      frame, keeps the current view: E1, E2) and cuts a pair by `interp_view_cut` with both projections (a projection-only cut
      under a still view included). A paired, uncut view is drawn as `interp_view(prev, curr, alpha)` in `c90..c92`; the
      projection stays the current one (E3). A cut of the main instance (ordinal 0 of the target with the most H3D draws) leaves
-     the whole replay canonical (E13); another instance's cut only its own draws. NormMtx takes the interpolated rotation of
-     the camera whose view rotation it is within 1e-4 (its own, else another instance's; ambiguous or unmatched: current; E4).
-     Effects draws whose `c86..c92` equal an instance of their target bit for bit take its view, and `c85` moves by the eye
-     delta of the instance whose current eye it is (camera 0's, also in pass 1; E9); others (the UI camera of passes 2 / 3)
-     stay verbatim. Fragment lights follow D6 render-side (E14): the pass is the draw's camera instance, the ordinal the order
+     the whole replay canonical (E13); another instance's cut only its own draws (a still view's projection is judged on its
+     own). NormMtx takes the interpolated rotation of the camera whose view rotation it is within 1e-4 (its own, else another
+     instance's; ambiguous, more than 8 candidates or unmatched: current; E4). Effects draws whose `c86..c92` equal an
+     instance of their target bit for bit take its view, and `c85` moves by the eye delta of the instance whose current eye it
+     is (camera 0's, also in pass 1; E9); others (the UI camera of passes 2 / 3) stay verbatim. A draw whose own camera is cut
+     or unpaired is drawn as the current frame: its NormMtx and effects eye too, also when they follow another camera. Two
+     scopes that would patch the same registers refuse the replay (`INTERP_FB_PATCH`). Fragment lights follow D6 render-side (E14): the pass is the draw's camera instance, the ordinal the order
      of first appearance of a `(directional, position, spot)` value per (pass, light id); a paired changed value is recovered
      in world space through its pass's views and taken back by the replay's (the spot direction always, E8; `interp_light_pos`
      cuts a world-space jump over 4 units, E6); bit-identical values, and unpaired ones the previous group had, stay verbatim;
-     any other unpaired or cut value is held at its current world position under the replay's view (E5), never a view-space
-     value riding the interpolated camera; a cut pass keeps its lights. `fraglight_replay_apply` takes the overrides (S3);
+     any other unpaired or cut value, and a vector zero at either end, is held at its current world position under the
+     replay's view (E5), never a view-space value riding the interpolated camera; a cut pass keeps its lights. `fraglight_replay_apply` takes the overrides (S3);
      `render_replay_draw` refuses a malformed patch as `INTERP_FB_PATCH`. `ALBW_INTERP_PERF_ALPHA=<a>` replays at `a` without
      compositing (the low-end probe; Android too). Camera-derived TexMtx (E10) and vertex lights stay current, counted.
      Real game (route to frame 7000, `ALBW_INTERP_ALPHA=0.5` + `ALBW_INTERP_VERIFY=1`, the alpha 1 compare running after each

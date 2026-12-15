@@ -7111,6 +7111,9 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
         for (int i = 0; i < patch->nspan; i++) {
             const InterpRegSpan *s = &patch->span[i];
             if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return INTERP_REPLAY_PATCH_REFUSED;
+            for (int j = 0; j < i; j++)   /* spans never overlap: two writes of one register are no patch */
+                if (s->reg < patch->span[j].reg + patch->span[j].count && patch->span[j].reg < s->reg + s->count)
+                    return INTERP_REPLAY_PATCH_REFUSED;
         }
     }
     if (d->blk[INTERP_BLK_STATE] != g_rrp_blk[INTERP_BLK_STATE]) {
