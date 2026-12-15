@@ -868,10 +868,11 @@ class JobCache:
     addresses and their static-constructor / returns-this classes, the switches that steer the
     in-place rewrites (ALBW_V4_STAGE, ALBW_PMF_THIS, ALBW_FCONV, ALBW_CONVERT_CF), this script,
     tools/pmf_call_fix.py and tools/ptr32.py, and the --version of clang and of the LLVM tools that
-    shape or read the object. A job without an entry (an object built before the cache existed) is
-    judged by the timestamps alone, as before, and gets one; an object that differs from its entry
-    (rebuilt by another run, an ALBW_BUILD_CACHE=0 build) is rebuilt: what it was built from is
-    unknown. The result kept is the one a run that does not rebuild the job derives from its object
+    shape or read the object. An object without an entry (built before the cache existed, by an
+    ALBW_BUILD_CACHE=0 build, or the entries lost) is rebuilt once and gets one: the timestamp test that
+    built it never looked at headers, so it may hold an older header's code. An object that differs from
+    its entry (rebuilt by another run, an ALBW_BUILD_CACHE=0 build) is rebuilt too: what it was built
+    from is unknown. The result kept is the one a run that does not rebuild the job derives from its object
     (as such a run did before the cache), not the build's own. ALBW_BUILD_CACHE=0: no cache (the
     timestamp test only)."""
     VERSION = 1
@@ -962,16 +963,14 @@ class JobCache:
     def lookup(self, path, addrs, src, fin, key, lay):
         """The cached result (a new dict) when the job's object is the one its entry describes and
         every input is unchanged; STALE when an input changed, the object is not the one the entry
-        describes, or the source's includes cannot be followed; None when there is no entry or no
-        object (the timestamps decide, as without the cache)."""
-        if key is None:
-            return self.STALE
-        ent = self.jobs.get(path)
-        if ent is None:
-            return None
+        describes, it has no entry (what it was built from is unknown), or the source's includes cannot
+        be followed; None when there is no object (it is built)."""
         fd = self.digests.digest(fin)
         if fd is None:
             return None
+        ent = self.jobs.get(path)
+        if key is None or ent is None:
+            return self.STALE
         if fd != ent["fin"] or ent["key"] != key or ent["src"] != self.digests.digest(src) or \
                 (self.digests.digest(lay) if lay else None) != ent["lay"]:
             return self.STALE

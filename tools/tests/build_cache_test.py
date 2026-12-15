@@ -611,6 +611,26 @@ class DecompJobs(unittest.TestCase):
         _, calls = self.build()
         self.assertNotRebuilt(calls)
 
+    def test_object_without_entry_rebuilt_once(self):
+        """an object the cache has no entry for (every object of a tree built before the cache, on its first
+        build with it) may have been built from older headers (the timestamp test kept such objects): it is
+        rebuilt once, then its entry is recorded and the next build reuses it (review F1)"""
+        os.environ["ALBW_BUILD_CACHE"] = "0"
+        self.build()
+        self.edit(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 2\n")
+        _, calls = self.build()
+        self.assertNotRebuilt(calls)   # the stale object a tree without the cache holds
+        os.environ.pop("ALBW_BUILD_CACHE")
+        self.assertFalse(os.path.exists(os.path.join(bd.OUT, ".cache", "jobs.json")))
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+        _, calls = self.build()
+        self.assertEqual(calls, [], "the entry was not recorded")
+        # a lost or unreadable jobs.json: every object is rebuilt once again
+        os.remove(os.path.join(bd.OUT, ".cache", "jobs.json"))
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
 
 class NmListing(unittest.TestCase):
     """build_decomp.nm() and gen_stubs' batched listing give what the per-object runs gave."""
