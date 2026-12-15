@@ -747,6 +747,37 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      outside load bursts, on a route that adds dialog text, a cutscene, a dungeon and effect-heavy
      combat (not covered by the 2026-12-14 measurement; dynamic font sheets are the likeliest
      CPU-written textures).
+   - **Status (2026-12-15): locked 120 Hz only, scoped by the owner to judging camera and rigid-model interpolation by
+     eye** (skinning 2F.2 and the material scope 2G on hold: skinned characters show the current frame). `frame_rate 60 |
+     120` (layout.cfg, Esc > Display > Frame rate, `ALBW_FPS` for one run; 60 by default; SDL desktop only, not Android).
+     At 120, on a display at about 120 Hz (`pace_vsync_multiple(hz) == 2`) with vsync and swap interval 1, each tick
+     presents a paired replay at alpha 0.5 (the top screen; the top window with `g_separate`), then the canonical
+     picture (`plat_sub_present`, inside the app-core block before the canonical swap). The guest clock is the software
+     grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the vsync lock is not used. `PaceSub`
+     (pacing.h) drops the next in-between picture when a sub-frame tick came back more than 4 ms past the next guest
+     vblank, loses the schedule after 3 such drops within 60 ticks (back to the normal 60 Hz pacing, vsync lock
+     included; retried after 60 << fails ticks), and a tick shows the canonical picture alone for a snapped or failed
+     replay, a present not exactly one guest vblank after the last (30 Hz content), Debug > Speed or the Esc menu. The
+     second composite draws the overlays the first one decided without their readbacks (those stay once per tick).
+     Maintenance stays where it was, at the tick boundary (`render_frame_end`, after both presents: progress every
+     tick, no texture write between the two pictures); running it in mid-tick idle slots (7.2) is not built. Not
+     built either: a driver-queue limiter (the schedule bounds its own presents and gives a slot back when late; the
+     driver's render-ahead depth is the platform's), `menu_run` at display rate. `pacing_test` simulates the loop on a
+     display model (120.000 / 119.88 / 120.1 Hz, driver queue depth 1-3, heavy frames, snaps, a 250 ms stall): no tick of
+     the schedule re-anchors the clock (only a lost schedule's 60 Hz lock does), one drop per refresh slip on a 119.88 Hz
+     panel (72 in 10 minutes), a repeated refresh instead on 120.1 Hz. Headless gates (Linux, software GL,
+     `ALBW_FPS=120 ALBW_FPS_FORCE=1` under `ALBW_SPEED=0`, `tools/overnight/route_press.txt` to frame 7000; the hash file
+     is `ALBW_INTERP_HASH`'s, the classes those of the route): with VERIFY, verified 7001 / 7001, 0 mismatches, 6998 of
+     7002 ticks with an in-between picture (4 snapped); every 120 run's hash file equals an off run's of its class (the
+     final head's 120 + VERIFY run = its off run, class B, bit for bit; on an earlier head also 120 alone = master's off
+     run, class B, and 120 + VERIFY = that head's off run, class A). Same-process save / load (save 5600, load 6000), off
+     and 120 + VERIFY: both in the known classes (A / B fingerprints), VERIFY 6400 / 6400. Fresh-process load at 300 to
+     1000: each mode's state gives the same 1000 lines off and with 120 + VERIFY (1000 / 1000). Gate (2), Windows
+     (`ALBW.exe`, RTX 3090): the owner's display runs at 143.96 Hz, where frame_rate 120 correctly stays inactive ("not a
+     120 Hz display"); a forced run there (`ALBW_FPS_FORCE`, 144 Hz is not the 2:1 mode) measured swap-to-swap p50 / p95 /
+     p99 8.73 / 16.87 / 18.29 ms, the canonical swap waiting up to a refresh for the in-between one (p99 6.83 ms), no
+     drop after the loading phase. The 120 Hz histogram itself, Linux X11 / Wayland / gamescope, Android, gate (1)
+     (record / replay, rumble, audio) and gate (3) are still open.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
