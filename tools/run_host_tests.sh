@@ -1016,6 +1016,7 @@ suite_gameplay() {
     run_gp64 selector383 -Idecomp/include "$G/test/selector383_test.c" native/compilefix/func_00383DF8.c || return 1
     run_gp64 argorder -Idecomp/include "$G/test/argorder_test.c" native/compilefix/func_002A52D8.c \
         native/compilefix/func_00109D78.c || return 1
+    run_gp64 selfret161 "$G/test/selfret161_test.c" native/compilefix/func_00161178.c || return 1
     # the decomp sources through tools/ptr32.py --native, as tools/link64.sh (run_tests.sh P32=1)
     local P=$TMP/p32 f SRC=()
     mkdir -p "$P"
