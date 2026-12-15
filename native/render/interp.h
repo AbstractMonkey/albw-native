@@ -81,15 +81,16 @@
  * unskinned model (00170558, 00387E58, 002C3870; not 00171510's wall strip, which writes through h3d_rec_matrix34
  * untagged and so replays the current frame, SPEC 6.2.7), only while interp_tags_wanted(). The claim covers the draws
  * after it, also across 00170558's skip of a repeated model, and only RPROG_H3D_DEFAULT draws (an effects particle block
- * overlaps UnivReg). Per frame each (model, register) key keeps the distinct matrices its draws had, in order of first
- * appearance. A paired replay matches the current frame's key with the previous frame's (model, register, ordinal of the
- * matrix) and gives the model's draws interp_rigid(previous, current, alpha) in its registers; everything else of the
- * draw is the current frame's. A mismatch never blends: the draw shows the current matrix and the reason is counted
- * (InterpModelResult: no such key before, a different matrix count, an identity naming another resource,
- * interp_rigid's guards). Known limits: the identity has no lifetime generation (an address reused between two frames by
- * an object of the same resource pairs with the old one; interp_rigid's teleport guard catches only a jump), and a model
- * drawn with several matrices in one frame pairs them by order of first appearance (InterpPerf.model_multi counts those
- * draws).
+ * overlaps UnivReg). Per frame each (model, register) key keeps the distinct matrices its draws had. A paired replay
+ * matches the current frame's key with the previous frame's (model, register) and pairs their matrices: bit-identical
+ * ones with each other, then the one matrix left on each side, if exactly one is (a single matrix per frame, the usual
+ * case, always pairs so). Several left on each side cannot be told apart (the order of first appearance can change between
+ * frames) and snap. A paired matrix gives the model's draws interp_rigid(previous, current, alpha) in its registers;
+ * everything else of the draw is the current frame's. A mismatch never blends: the draw shows the current matrix and the
+ * reason is counted (InterpModelResult: no such key before, a different matrix count, an identity naming another
+ * resource, interp_rigid's guards, several unpaired matrices). Known limits: the identity has no lifetime generation (an
+ * address reused between two frames by an object of the same resource pairs with the old one; interp_rigid's teleport
+ * guard catches only a jump).
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
 #include <stddef.h>
@@ -157,6 +158,8 @@ typedef enum {
                                       or two resources under one (model, register) in one frame) */
     INTERP_MODEL_SNAP_CUT,         /* snapped: interp_rigid's guards (teleport, scale jump, handedness, shear, degenerate,
                                       non-finite) */
+    INTERP_MODEL_SNAP_AMBIGUOUS,   /* snapped: one of several matrices of the model in both frames that pair neither
+                                      bit for bit nor as the only one left (which is which is unknown) */
     INTERP_MODEL_COUNT
 } InterpModelResult;
 const char *interp_model_result_name(InterpModelResult r);
@@ -276,7 +279,7 @@ typedef struct {
     uint64_t model_tags, model_orphans, model_owned, model_stale;
     uint64_t model[INTERP_MODEL_COUNT];   /* paired replays: the model-scope draws replayed, by result */
     uint64_t model_multi;                 /* ... of them, the draws of a model with more than one matrix in its frame (any
-                                             result: matched by the ordinal of the matrix when the counts agree) */
+                                             result: paired bit for bit or as the only one left, else ambiguous) */
 } InterpPerf;
 int interp_perf_enabled(void);
 void interp_perf_get(InterpPerf *out);

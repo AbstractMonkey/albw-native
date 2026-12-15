@@ -617,10 +617,11 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      stays untagged and replays the current frame (6.2.7). At the first paired replay that needs a frame, the ownership
      walk over its captured ops (pre-write tags; post-write tags for later scopes; per-register ownership ended by any
      other float write) gives each `RPROG_H3D_DEFAULT` draw its model when its captured registers still equal the tagged
-     write; a paired replay matches (model, register, ordinal of the distinct matrix) with the previous frame and patches
+     write; a paired replay matches (model, register) with the previous frame, pairs its distinct matrices (bit-identical
+     ones, then the one left on each side; several left are ambiguous and snap) and patches
      `interp_rigid(prev, curr, alpha)` into the draw's registers before the uniform upload (`InterpPatch`; the replay's
      block caches key on (block, patch key)). Mismatches show the current matrix and are counted: unmatched, count,
-     collision (the identity names another resource), cut (interp_rigid's guards). No pose data is copied. The seam
+     collision (the identity names another resource), cut (interp_rigid's guards), ambiguous. No pose data is copied. The seam
      (`InterpPatch` spans + fragment-light overrides, lazy per-frame scope tables, post-write tags) is the one the camera /
      NormMtx / light (2E) and palette (2F) scopes plug into; fragment-light overrides are refused until 2E adds the
      `fraglight_replay_apply` hook. Real game (route to frame 7000, `ALBW_INTERP_ALPHA=0.5`, d766b84d): 6597 paired /

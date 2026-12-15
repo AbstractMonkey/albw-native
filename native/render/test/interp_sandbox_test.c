@@ -5286,21 +5286,38 @@ static void test_model_scope(void) {
         CHECK(tm_only(r, INTERP_MODEL_SNAP_COUNT, 2));
         CHECK(g_tm_multi == 2);
     }
-    /* the same number of distinct matrices: matched by ordinal (order of first appearance); a repeat of a known matrix
-       (the model drawn again after another one) is the same value, not a new ordinal */
+    /* the same number of distinct matrices, all of them moved: which pairs with which is unknown (the order of first
+       appearance can change between frames), so none blends; a repeat of a known matrix (the model drawn again after
+       another one) is the same value, not a new one */
     {
         const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
                            {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0b}, S_DRAW, S_END};
         const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
                            {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW,
                            {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
-        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, ahb}, S_DRAW,
-                           {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
-        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
-        CHECK(tm_only(r, INTERP_MODEL_LERPED, 3));
-        CHECK(g_tm_multi == 3);   /* paired by ordinal: counted (interp.h: a known limit) */
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SNAP_AMBIGUOUS, 3));
+        CHECK(g_tm_multi == 3);
         InterpFrameInfo fi;
         CHECK(interp_debug_frame_info(0, &fi) && fi.model_keys == 1 && fi.model_values == 2 && fi.model_draws == 3);
+    }
+    /* several matrices whose order of first appearance flips between the frames (Codex F3, PR #147): two stationary
+       instances keep their matrices - never blended into each other */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0b}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0b}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SAME, 2));
+        CHECK(g_tm_multi == 2);
+        /* ... one stationary, one moving, flipped: the stationary one is its own match, the moving one the only value
+           left on both sides */
+        const TStep c2[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW,
+                            {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep w2[] = {{TS_VSF, 0, 0, TM_REG, ahb}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        TM_PAIR(p, c2, w2, INTERP_ADMIT_PAIRED, r);
+        CHECK(r[INTERP_MODEL_SAME] == 1 && r[INTERP_MODEL_LERPED] == 1);
     }
     /* interp_rigid's guards (a teleport): the current matrix */
     {
@@ -5392,6 +5409,7 @@ static void test_model_scope(void) {
             CHECK(fread(buf, 1, (size_t)n, f) == (size_t)n);
             CHECK(strstr(buf, "interp-perf: model scope:") != NULL);
             CHECK(strstr(buf, " lerped ") != NULL && strstr(buf, " collision ") != NULL && strstr(buf, " match ") != NULL);
+            CHECK(strstr(buf, " ambiguous ") != NULL);
             free(buf);
         }
         fclose(f);

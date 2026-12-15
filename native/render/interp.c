@@ -178,7 +178,8 @@ static const char *const ADMIT_NAME[INTERP_ADMIT_COUNT] = {
     "identity", "paired", "no-prev", "prev-ineligible", "id-gap", "cfg-gen", "prev-gens",
 };
 const char *interp_admit_name(InterpAdmit a) { return (unsigned)a < INTERP_ADMIT_COUNT ? ADMIT_NAME[a] : "?"; }
-static const char *const MODEL_NAME[INTERP_MODEL_COUNT] = {"lerped", "same", "unmatched", "count", "collision", "cut"};
+static const char *const MODEL_NAME[INTERP_MODEL_COUNT] = {"lerped", "same", "unmatched", "count", "collision", "cut",
+                                                            "ambiguous"};
 const char *interp_model_result_name(InterpModelResult r) { return (unsigned)r < INTERP_MODEL_COUNT ? MODEL_NAME[r] : "?"; }
 static InterpAdmit g_last_admit;
 InterpAdmit interp_last_admit(void) { return g_last_admit; }
@@ -256,8 +257,8 @@ typedef struct {
 } IpClaim;
 
 /* model scope: a frame's (model, register) keys and their distinct matrices in order of first appearance (a per-key
-   list: the ordinal is the position in it). A matrix is one the model was drawn with: its 12 floats are read in the
-   first such draw's captured VSF block (voff), which the walk checked equals the tagged write - no pose data is copied */
+   list). A matrix is one the model was drawn with: its 12 floats are read in the first such draw's captured VSF block
+   (voff), which the walk checked equals the tagged write - no pose data is copied */
 typedef struct {
     uint32_t model, res;
     uint8_t reg, collided;    /* collided: tagged under two resources in this frame */
@@ -300,7 +301,7 @@ typedef struct {
     MVal *mval; uint32_t nmval, capmval;
     uint32_t mdraws;                   /* draws that belong to a model */
     /* ... paired with the previous frame (ip_model_pair, cached for that frame's submission id): per value, the
-       previous frame's value of the same (model, register, ordinal), or -1 - InterpModelResult (the snap reason) */
+       previous frame's value of the same (model, register) it pairs with, or -1 - InterpModelResult (the snap reason) */
     int32_t *mpair; uint32_t capmpair;
     uint32_t mpair_sid;
     int mpair_ok;
@@ -927,7 +928,7 @@ static int32_t ip_mkey_add(Frame *f, uint32_t model, uint32_t res, uint8_t reg) 
     f->mkh[j] = k + 1;
     return (int32_t)k;
 }
-/* the key's value equal (bit for bit) to the 12 floats at arena offset voff, appended as its next ordinal if new */
+/* the key's value equal (bit for bit) to the 12 floats at arena offset voff, appended to its list if new */
 static int32_t ip_mval_get(Frame *f, int32_t key, uint32_t voff) {
     MKey *k = &f->mkey[key];
     int32_t last = -1;
@@ -1115,8 +1116,11 @@ static __attribute__((noinline)) void ip_scope_build(Frame *f) {
     ip_ring_put(INTERP_PCT_WALK, dt);
 }
 
-/* match the current frame's model keys with the previous frame's: (model, register), then the ordinal of the matrix.
-   Cached for the previous frame's submission id (several sub-frames replay one pair) */
+/* match the current frame's model keys with the previous frame's: (model, register), then the matrices of a matched key -
+   bit-identical ones with each other (a key's matrices are distinct, so at most one each), then the one left on each side
+   if exactly one is (a single matrix per frame always pairs so); several left are ambiguous (their order of first
+   appearance can change between frames: never blended into each other) and snap. Cached for the previous frame's
+   submission id (several sub-frames replay one pair) */
 static __attribute__((noinline)) void ip_model_pair(Frame *c, const Frame *p) {
     if (c->mpair_ok && c->mpair_sid == p->submission_id) return;
     if (c->capmpair < c->nmval) {
@@ -1130,10 +1134,31 @@ static __attribute__((noinline)) void ip_model_pair(Frame *c, const Frame *p) {
         if (pk < 0) why = INTERP_MODEL_SNAP_UNMATCHED;
         else if (ck->collided || p->mkey[pk].collided || p->mkey[pk].res != ck->res) why = INTERP_MODEL_SNAP_COLLISION;
         else if (p->mkey[pk].nval != ck->nval) why = INTERP_MODEL_SNAP_COUNT;
-        int32_t pv = why == INTERP_MODEL_LERPED ? p->mkey[pk].first : -1;
+        if (why != INTERP_MODEL_LERPED) {
+            for (int32_t v = ck->first; v >= 0; v = c->mval[v].next) c->mpair[v] = -1 - (int32_t)why;
+            continue;
+        }
+        const MKey *pkey = &p->mkey[pk];
+        int32_t left = -1;
+        uint32_t nleft = 0;
         for (int32_t v = ck->first; v >= 0; v = c->mval[v].next) {
-            c->mpair[v] = why == INTERP_MODEL_LERPED ? pv : -1 - (int32_t)why;
-            if (pv >= 0) pv = p->mval[pv].next;
+            int32_t m = -1;
+            for (int32_t pv = pkey->first; pv >= 0 && m < 0; pv = p->mval[pv].next)
+                if (!memcmp(p->arena + p->mval[pv].voff, c->arena + c->mval[v].voff, 12 * sizeof(float))) m = pv;
+            c->mpair[v] = m;
+            if (m < 0) { left = v; nleft++; }
+        }
+        if (nleft == 1) {   /* equal counts, one-to-one matches: exactly one previous matrix is left too */
+            int32_t pleft = -1;
+            for (int32_t pv = pkey->first; pv >= 0 && pleft < 0; pv = p->mval[pv].next) {
+                bool taken = false;
+                for (int32_t v = ck->first; v >= 0 && !taken; v = c->mval[v].next) taken = c->mpair[v] == pv;
+                if (!taken) pleft = pv;
+            }
+            c->mpair[left] = pleft >= 0 ? pleft : -1 - (int32_t)INTERP_MODEL_SNAP_AMBIGUOUS;
+        } else if (nleft > 1) {
+            for (int32_t v = ck->first; v >= 0; v = c->mval[v].next)
+                if (c->mpair[v] < 0) c->mpair[v] = -1 - (int32_t)INTERP_MODEL_SNAP_AMBIGUOUS;
         }
     }
     c->mpair_sid = p->submission_id;
