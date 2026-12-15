@@ -312,11 +312,33 @@ static void blocked_cancel(void)
     assert(!visible && !freezes);
 }
 
+/* B with A held cancels the press, and A is let go before the game reads: the contact
+ * stays off the button until one read has seen it. Once that read is done, the press is
+ * over: an A pressed again right after it closes the menu instead of being taken for
+ * the original A and holding it open. */
+extern uint32_t albw_input_reads;
+static void cancel_repress(void)
+{
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_A,0,0,1);
+    poll(KEY_A|KEY_B,0,0,1);
+    assert(input.touch && input.held == KEY_TOUCH);
+    poll(0,0,0,1);
+    assert(input.touch && input.held == KEY_TOUCH); /* not read yet */
+    ++albw_input_reads;
+    poll(KEY_A,0,0,0);
+    assert(!visible && !freezes && !input.touch);
+    poll(0,0,0,0);
+    poll(KEY_A,0,0,0);
+    assert(input.held == KEY_A && !input.touch);
+    poll(0,0,0,0);
+}
+
 /* SCREEN closes a native child page (Gear here) by handing it B. The game reads input
  * once per frame and sees only the last poll before each read (plat_poll also runs while
  * it waits for vblank). Whatever the polls per read and wherever SCREEN falls among
  * them, one of the game's reads must see that B. */
-extern uint32_t albw_input_reads;
 static int seen_b;
 static void frame_poll(int per, int *t, int screen)
 {
@@ -572,6 +594,7 @@ int main(void)
     assert(!albw_menu_input(&input,1) && !visible && !freezes);
     assert(input.held == (KEY_START | KEY_SELECT));
     blocked_cancel();
+    cancel_repress();
     prompts();
     poll(0,1,0,1);
     W(manager,24) = 2;

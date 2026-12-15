@@ -27,7 +27,7 @@ enum { DIRS = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT |
 static struct {
     uint32_t prompt_ui, page, root, freeze, pane, press, warp, previous, suppress, alias;
     int channel, scripted, added_flag, mouse, shown, child, closing, x, y, idle;
-    int drag, drag_x, drag_y; /* a cancelled press: contact held off its button */
+    int drag, drag_x, drag_y; /* a cancelled press: contact held off its button (2: A let go) */
     uint32_t drag_read;       /* albw_input_reads when it moved off */
     uint32_t closing_read;    /* albw_input_reads when the last closing B began */
     uint32_t stick;
@@ -343,16 +343,20 @@ int albw_menu_input(PlatInput *p, int context)
      * (the game sets 0x20 and drops the press) until A is let go, then close. The
      * page keeps its freeze and channel meanwhile, so the hit dispatch sees it.
      * The game must read that position at least once: A let go on the next poll
-     * before a read would otherwise still be a release on the button. */
+     * before a read would otherwise still be a release on the button. Once A has
+     * been let go the press is over, and only that read is waited for. */
     if (menu.press && (raw & KEY_A) && !p->touch && ((edge & KEY_B) || p->screen)) {
-        if (!menu.drag) menu.drag_read = albw_input_reads;
-        menu.drag = 1;
+        if (!menu.drag) {
+            menu.drag_read = albw_input_reads;
+            menu.drag = 1;
+        }
         menu.drag_x = menu.x < 160 ? 319 : 0;
         menu.drag_y = menu.y < 120 ? 239 : 0;
         menu.suppress |= raw & (KEY_A | KEY_B);
     }
     if (menu.drag) {
-        if (((raw & KEY_A) || albw_input_reads == menu.drag_read) && !p->touch) {
+        if (!(raw & KEY_A)) menu.drag = 2;
+        if ((menu.drag == 1 || albw_input_reads == menu.drag_read) && !p->touch) {
             p->held &= ~(DIRS | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
             p->cpad_x = p->cpad_y = 0;
             p->screen = 0;
