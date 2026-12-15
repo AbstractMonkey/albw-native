@@ -237,7 +237,9 @@ typedef struct {
 #define INTERP_COLLAPSE_NOFRAME 3 /* like UFRAME, but the frame cannot be rebuilt or failed a guard (ucut) */
 #define INTERP_UFRAME_DEPTH   32 /* zero-scale SSC parents chained above one visible SSC child */
 
-/* The runtime bone record, skel + 0x0C + 0x40 * b (func_00676BF4 / func_006772EC), captured by value. */
+/* The runtime bone record, captured by value: entry b of the array skel + 0x0C points to, *(u32 *)(skel + 0x0C) +
+ * 0x40 * b (func_006772EC.c:59, 68; func_00676BF4 alike). The world matrices are the array at *(skel + 0x14), stride
+ * 0x30, the parent indices the u16 array at *(skel + 4). */
 #define INTERP_BONEREC_SSC        0x00400000u /* segment scale compensation (mode 1) */
 #define INTERP_BONEREC_SCALE_ONE  0x02800000u /* both bits: scale identity, S is not applied */
 #define INTERP_BONEREC_LOCAL_ONE  0x0C000000u /* both bits on a root: [R | t] is the identity */
@@ -253,7 +255,8 @@ typedef struct {
     int mode;                         /* H3D scale mode (skel + 1): 0 Standard, 1 Maya SSC, 2 Softimage */
     const uint16_t *parent;           /* parent[b] >= nbones: a root */
     const float *w0, *w1;             /* nbones world matrices of prev / curr */
-    const InterpBoneRec *rec0, *rec1; /* the bone records of prev / curr, or NULL (both): the plain path */
+    const InterpBoneRec *rec0, *rec1; /* the bone records (*(skel + 0x0C)) of prev / curr, or NULL (both): the
+                                         plain path */
     const float *model0, *model1;     /* the model world matrix (model + 0x104) of prev / curr, or NULL
                                          (both): no virtual root */
 } InterpSkel;

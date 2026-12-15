@@ -669,9 +669,10 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      and `INTERP_CUT_NONCONSEC`: one that does is the trigger for a pending-cut game hook (D7).
    - *Status (Wave 2F.1, math only, no runtime caller yet):* `interp_math` gains
      `interp_skel_prepare_ex` / `_eval_ex`. H3D scale mode 1 (Maya SSC, `func_006772EC`) is exact from the
-     runtime bone records (`skel + 0x0C`): an SSC child decomposes against its parent's unscaled frame. A
-     zero-scale bone and its non-SSC subtree keep their curr pose, carried by the motion of the frame they
-     hang off (no cut, no detaching part); an SSC child of a zero-scale parent stays exact through the
+     runtime bone records (the 0x40-byte array `*(skel + 0x0C)` points to): an SSC child decomposes against
+     its parent's unscaled frame. A zero-scale bone and its non-SSC subtree keep their curr pose, carried by
+     the motion of the frame they hang off (no detaching part; a part visible at curr whose moving frame cannot
+     carry it cuts); an SSC child of a zero-scale parent stays exact through the
      parent's unscaled frame rebuilt from its record. The model matrix (`model + 0x104`)
      is a virtual root with a per-root world fallback. `interp_light_pos` cuts a world-space jump over 4.0
      units (`INTERP_CUT_TELEPORT`). The merged `interp_skel_prepare` / `_eval` remain as the plain path;
