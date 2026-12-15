@@ -522,7 +522,7 @@ suite_render_standalone() {
         resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
             -Inative/include "${SDL_CFLAGS[@]}" \
-            native/render/render.c native/render/interp.c native/render/spec_key.c native/render/prog_cache.c \
+            native/render/render.c native/render/interp.c native/render/interp_math.c native/render/spec_key.c native/render/prog_cache.c \
             native/render/fraglight.c native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/test/render_shadow_test.c -lm -lpthread -no-pie -o "$TMP/render_shadow_test$m" || return 1
         "$TMP/render_shadow_test$m" || return 1
@@ -536,7 +536,7 @@ suite_render_standalone() {
         # render_debug_trylock) exist only in this build, never in the game's
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions \
             -DALBW_TEST_HOOKS -Inative/include -I"$TMP/progbin" "${SDL_CFLAGS[@]}" \
-            native/render/render.c native/render/interp.c native/render/spec_key.c native/render/prog_cache.c \
+            native/render/render.c native/render/interp.c native/render/interp_math.c native/render/spec_key.c native/render/prog_cache.c \
             native/render/fraglight.c native/render/prim.c native/render/effects.c native/render/font.c native/render/texdecode.c \
             native/render/h3d.c native/render/test/interp_sandbox_test.c -lm -lpthread -o "$TMP/interp_sandbox_test$m" || return 1
         "$TMP/interp_sandbox_test$m" || return 1

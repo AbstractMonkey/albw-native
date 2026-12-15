@@ -89,6 +89,11 @@
  *      frame with its own fence, a snapped one does not.
  *  29. ALBW_INTERP_ALPHA's debug present (interp_present_take): handed to the composite once per present, 0 after a failed
  *      replay or another top buffer; screens[0..1] and canonical textures untouched; VERIFY compares first.
+ *  30. model scope (Phase 1): a paired replay renders exactly a canonical frame drawn with interp_rigid's matrices for the
+ *      tagged models' draws (regular, H3D extension, inherited across a repeated model) and exactly the current frame for
+ *      everything else; mismatches snap with their reason (unmatched, count, collision, guard cut); orphan / stale tags,
+ *      overlapping writes and other programs own nothing; the replay's uniform cache is keyed by the patch; C after a
+ *      patched B is unchanged; tag ops are inert canonically, recorded only while interpolation is on, and pooled once.
  */
 #define _GNU_SOURCE
 #include "../render.h"
@@ -96,6 +101,7 @@
 #include "../fraglight.h"
 #include "../h3d.h"
 #include "../interp.h"
+#include "../interp_math.h"
 #include "../prog_cache.h"
 #include "../../platform/gl.h"
 
@@ -5087,6 +5093,387 @@ static void test_producer_wiring(void) {
     CHECK(pid > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }
 
+/* ================================================================== 30. model scope (Phase 1, Wave 2D)
+ * sdk/h3d.c records an H3D_INTERP_TAG (render/h3d.h) right before an unskinned model's world-matrix write. The seal
+ * gives the model the float write that follows its tag, and the model's draws until another write overlaps those
+ * registers; a paired replay draws them with interp_rigid(previous, current, alpha) in the registers. The mock's draw
+ * digests hash every uniform value, so a paired replay must render exactly what a canonical frame drawing the
+ * interpolated matrices renders, and every mismatch exactly what the current frame rendered (its reason counted). */
+#define TM_REG 25   /* UnivReg[0]: an unskinned model's world matrix (render/h3d.c's DefaultShader layout) */
+enum { TS_END = 0, TS_TAG, TS_VSF, TS_VSF_DIRECT, TS_DRAW, TS_DRAW_GR, TS_H3D };
+typedef struct { int k; uint32_t model, res; int reg; const float *m; } TStep;
+#define S_DRAW {TS_DRAW, 0, 0, 0, NULL}   /* a draw of the model program (RPROG_H3D_DEFAULT) */
+#define S_GR {TS_DRAW_GR, 0, 0, 0, NULL}   /* a draw of another program */
+#define S_H3D {TS_H3D, 0, 0, 0, NULL}      /* a model mesh through the render/h3d.c extension */
+#define S_END {TS_END, 0, 0, 0, NULL}
+static void tm_tag_op(ROp *op, uint32_t model, uint32_t res, int reg) {
+    memset(op, 0, sizeof *op);
+    op->type = ROP_EXT;
+    op->flags = H3D_TAG_MODEL;
+    op->unit = (uint8_t)reg;
+    op->u.ext.kind = H3D_INTERP_TAG;
+    op->u.ext.a = model;
+    op->u.ext.b = res;
+}
+static void tm_vsf(int reg, const float *v, int count) {   /* a recorded float write (an op, as sdk/h3d.c records one) */
+    ROp op;
+    memset(&op, 0, sizeof op);
+    op.type = ROP_VS_FLOAT;
+    op.unit = (uint8_t)count;
+    op.u.vsf.reg = (uint8_t)reg;
+    memcpy(op.u.vsf.v, v, (size_t)count * 16);
+    render_exec_op(&op);
+}
+static void tm_steps(const TStep *s) {
+    for (; s->k != TS_END; s++) {
+        switch (s->k) {
+        case TS_TAG: { ROp op; tm_tag_op(&op, s->model, s->res, s->reg); render_exec_op(&op); break; }
+        case TS_VSF: tm_vsf(s->reg, s->m, 3); break;
+        case TS_VSF_DIRECT: render_set_vs_float(s->reg, s->m, 3); break;   /* the immediate API: no op recorded */
+        case TS_DRAW: render_set_program_variant(RPROG_H3D_DEFAULT, 0); render_draw(RPRIM_STRIP, 0, 4); break;
+        case TS_DRAW_GR: render_set_program(RPROG_GR_DEFAULT); render_draw(RPRIM_STRIP, 0, 4); break;
+        case TS_H3D: render_set_program_variant(RPROG_H3D_DEFAULT, 0); h3d_call(); geometry(); break;
+        default: break;
+        }
+    }
+}
+static void tm_body(const TStep *s) {   /* one frame: clear, the steps, the top transfer */
+    render_fill(g_main, sizeof g_main, 0x101010FFu, 32);
+    render_fill(g_depth, sizeof g_depth, 0x00FFFFFFu, 32);
+    render_set_target((uintptr_t)g_main, RFMT_RGBA8, (uintptr_t)g_depth, RDEPTH_D24S8, TOP_W, TOP_H);
+    render_set_viewport(0, 0, TOP_W, TOP_H);
+    RFragState *f = render_frag_state();
+    f->depth_test = 1; f->depth_func = 1; f->depth_write = 1; f->blend_enable = 0;
+    render_frag_dirty();
+    render_set_texconfig(0, 0);
+    geometry();
+    static const float zero[24 * 4];
+    render_set_vs_float(8, zero, 24);   /* every frame starts from the same registers (c8 .. c31: all the cases write) */
+    tm_steps(s);
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, TOP_W, TOP_H, RFMT_RGBA8, 0, 0);
+}
+static int tm_frame(uint32_t id, const TStep *s) {   /* a captured frame */
+    interp_submission_begin(id);
+    tm_body(s);
+    int ok = interp_submission_seal((uintptr_t)g_disp_top);
+    render_frame_end();
+    return ok;
+}
+static uint64_t tm_canonical(const TStep *s) {   /* what canonical renders for these steps (not captured) */
+    tm_body(s);
+    uint64_t t = top_now();
+    render_frame_end();
+    return t;
+}
+static void tm_mtx(float m[12], float yaw, float tx, float ty, float tz) {
+    float c = cosf(yaw), s = sinf(yaw);
+    const float r[12] = {c, 0, s, tx, 0, 1, 0, ty, -s, 0, c, tz};
+    memcpy(m, r, sizeof r);
+}
+static uint32_t g_tm_id = 3000;
+/* prev, curr: the two captured frames; want: the steps canonical renders for the expected alpha 0.5 output (NULL: curr's).
+   Checks the paired replay's output and returns the model-scope results it counted */
+static void tm_pair(const TStep *prev, const TStep *curr, const TStep *want, InterpAdmit admit, uint64_t out[INTERP_MODEL_COUNT],
+                    int line) {
+    uint64_t want_top = tm_canonical(want ? want : curr);
+    uint64_t curr_top = tm_canonical(curr);
+    CHECK(tm_frame(g_tm_id++, prev) == 1);
+    if (admit != INTERP_ADMIT_PAIRED) g_tm_id++;   /* the id gap case */
+    CHECK(tm_frame(g_tm_id++, curr) == 1);
+    CHECK(top_now() == curr_top);   /* tags change nothing canonical renders */
+    InterpPerf p0, p1;
+    interp_perf_get(&p0);
+    InterpFallback why = INTERP_FB_NONE;
+    CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && why == INTERP_FB_NONE);
+    CHECK(interp_last_admit() == admit);
+    if (tex_content(render_replay_disp_tex(0)) != want_top) {
+        fprintf(stderr, "FAIL %s:%d: the alpha 0.5 replay is not the expected frame\n", __FILE__, line);
+        g_failures++;
+    }
+    interp_perf_get(&p1);
+    for (int r = 0; r < INTERP_MODEL_COUNT; r++) out[r] = p1.model[r] - p0.model[r];
+    /* alpha 1: the current frame exactly, nothing interpolated or counted */
+    CHECK(run_b_at(1.0f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_IDENTITY);
+    CHECK(tex_content(render_replay_disp_tex(0)) == curr_top);
+    InterpPerf p2;
+    interp_perf_get(&p2);
+    CHECK(!memcmp(p2.model, p1.model, sizeof p1.model));
+    render_frame_end();
+}
+#define TM_PAIR(p, c, w, ad, out) tm_pair((p), (c), (w), (ad), (out), __LINE__)
+static int tm_only(const uint64_t r[INTERP_MODEL_COUNT], int which, uint64_t n) {   /* n draws of `which`, nothing else */
+    for (int k = 0; k < INTERP_MODEL_COUNT; k++)
+        if (r[k] != (k == which ? n : 0)) return 0;
+    return 1;
+}
+
+#define TA 0x00A0A000u   /* model instances / resources (game addresses: identity only) */
+#define TB 0x00B0B000u
+#define TRA 0x00C0C000u
+#define TRB 0x00D0D000u
+static void test_model_scope(void) {
+    float a0[12], a1[12], ah[12], b1[12], a0b[12], a1b[12], ahb[12], tele[12], y[12];
+    tm_mtx(a0, 0.0f, 0.0f, 0.0f, 0.0f);
+    tm_mtx(a1, 0.3f, 1.0f, 0.25f, 0.5f);
+    CHECK(interp_rigid(a0, a1, 0.5f, ah) == 0);
+    CHECK(memcmp(ah, a0, sizeof ah) && memcmp(ah, a1, sizeof ah));
+    tm_mtx(b1, -0.2f, -1.0f, 0.0f, 2.0f);
+    tm_mtx(a0b, 0.1f, 0.0f, 1.0f, 0.0f);
+    tm_mtx(a1b, 0.2f, 0.5f, 1.0f, 0.0f);
+    CHECK(interp_rigid(a0b, a1b, 0.5f, ahb) == 0);
+    tm_mtx(tele, 0.0f, 10.0f, 0.0f, 0.0f);   /* 10 units away: interp_rigid's teleport guard */
+    float th[12];
+    CHECK(INTERP_IS_CUT(interp_rigid(a0, tele, 0.5f, th)));
+    tm_mtx(y, 1.0f, 3.0f, 3.0f, 3.0f);
+    uint64_t r[INTERP_MODEL_COUNT];
+    interp_reset();
+    render_frame_end();
+
+    /* paired: the model's draws (a regular one, an H3D extension draw, and one after 00170558's skip of the repeated
+       model - no tag, no write: the inherited identity) take the interpolated matrix */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_H3D, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_H3D, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_H3D, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, g_h3d_on ? 3 : 2));
+        InterpFrameInfo fi;
+        CHECK(interp_debug_frame_info(0, &fi) && fi.model_keys == 1 && fi.model_values == 1);
+        CHECK(fi.model_draws == (g_h3d_on ? 3u : 2u));
+    }
+    /* bit-identical matrices: nothing to patch */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        TM_PAIR(p, p, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SAME, 1));
+    }
+    /* a model the previous frame did not draw: its draws show the current matrix; the matched one still interpolates */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_TAG, TB, TRB, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, b1}, S_DRAW, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, b1}, S_DRAW, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(r[INTERP_MODEL_LERPED] == 1 && r[INTERP_MODEL_SNAP_UNMATCHED] == 2);
+        CHECK(r[INTERP_MODEL_SAME] == 0 && r[INTERP_MODEL_SNAP_COUNT] == 0 && r[INTERP_MODEL_SNAP_COLLISION] == 0);
+    }
+    /* identity collision: the same model address names another resource (an object freed and another made there) */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRB, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SNAP_COLLISION, 1));
+        /* ... or two resources under one (model, register) inside one frame: ambiguous, never paired */
+        const TStep c2[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                            {TS_TAG, TA, TRB, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW, S_END};
+        TM_PAIR(p, c2, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SNAP_COLLISION, 2));
+    }
+    /* count change: the model drawn with one matrix, then with two distinct ones - which pairs with which is unknown */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SNAP_COUNT, 2));
+    }
+    /* the same number of distinct matrices: matched by ordinal (order of first appearance); a repeat of a known matrix
+       (the model drawn again after another one) is the same value, not a new ordinal */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0b}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, ahb}, S_DRAW,
+                           {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 3));
+        InterpFrameInfo fi;
+        CHECK(interp_debug_frame_info(0, &fi) && fi.model_keys == 1 && fi.model_values == 2 && fi.model_draws == 3);
+    }
+    /* interp_rigid's guards (a teleport): the current matrix */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, tele}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_SNAP_CUT, 1));
+    }
+    /* any other float write overlapping the model's registers ends its ownership: the later draws are not the model's
+       and keep exactly their captured registers */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                           {TS_VSF, 0, 0, TM_REG + 2, y}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_VSF, 0, 0, TM_REG + 2, y}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a1}, {TS_VSF, 0, 0, TM_REG + 2, y},
+                           S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+        /* a write that does not overlap them keeps it */
+        const TStep p2[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                            {TS_VSF, 0, 0, TM_REG + 3, y}, S_DRAW, S_END};
+        const TStep c2[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                            {TS_VSF, 0, 0, TM_REG + 3, y}, S_DRAW, S_END};
+        const TStep w2[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG + 3, y}, S_DRAW, S_END};
+        TM_PAIR(p2, c2, w2, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 2));
+    }
+    /* a tag whose write does not follow it (orphan), and a model write a writer the op stream does not show changed
+       before the draw (stale): neither is the model's */
+    {
+        InterpPerf q0, q1;
+        interp_perf_get(&q0);
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, 10, y}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, {TS_VSF_DIRECT, 0, 0, TM_REG, y},
+                           S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 0));
+        interp_perf_get(&q1);
+        CHECK(q1.model_orphans >= q0.model_orphans + 1);
+        CHECK(q1.model_stale >= q0.model_stale + 1);
+        InterpFrameInfo fi;
+        CHECK(interp_debug_frame_info(0, &fi) && fi.model_draws == 0);
+    }
+    /* only the model's own program: a draw of another program under the model's registers is not the model's */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_GR, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_GR, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a1}, S_GR, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* the replay's applied-uniforms cache is keyed by the patch too: two draws with the same captured registers (one
+       VSF block), one the model's and one not - in both orders */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                           {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+        const TStep p2[] = {{TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0},
+                            S_DRAW, S_END};
+        const TStep c2[] = {{TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1},
+                            S_DRAW, S_END};
+        const TStep w2[] = {{TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
+        TM_PAIR(p2, c2, w2, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* a snapped replay (a submission id gap) patches nothing and counts no model-scope draw */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_SNAP_ID_GAP, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 0));
+    }
+    /* reported */
+    FILE *f = tmpfile();
+    if (f) {
+        interp_perf_report(f);
+        long n = ftell(f);
+        char *buf = n > 0 ? calloc(1, (size_t)n + 1) : NULL;
+        if (buf) {
+            rewind(f);
+            CHECK(fread(buf, 1, (size_t)n, f) == (size_t)n);
+            CHECK(strstr(buf, "interp-perf: model scope:") != NULL);
+            CHECK(strstr(buf, " lerped ") != NULL && strstr(buf, " collision ") != NULL && strstr(buf, " match ") != NULL);
+            free(buf);
+        }
+        fclose(f);
+    }
+    interp_reset();
+    render_frame_end();
+}
+
+/* C after a paired, patched B is identical to C without B (the replay's patched registers stay in the replay) */
+static const float g_tm_c0[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+static const float g_tm_c1[12] = {0.9800666f, 0, 0.19866933f, 0.5f, 0, 1, 0, 0.25f, -0.19866933f, 0, 0.9800666f, 0};
+static void scen_model_c(int with_b) {
+    const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, g_tm_c0}, S_DRAW, S_H3D, S_END};
+    const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, g_tm_c1}, S_DRAW, S_H3D, S_END};
+    CHECK(tm_frame(3900, p) == 1);
+    interp_submission_begin(3901);
+    tm_body(c);
+    CHECK(interp_submission_seal((uintptr_t)g_disp_top) == 1);
+    if (with_b) {
+        InterpFallback why;
+        InterpPerf q0, q1;
+        GState b0, b1;
+        interp_perf_get(&q0);
+        gstate_get(&b0);
+        CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+        gstate_get(&b1);
+        CHECK(gstate_eq(&b0, &b1));   /* the GL state exactly as found (test 19) */
+        CHECK(no_replay_bound());
+        interp_perf_get(&q1);
+        CHECK(q1.model[INTERP_MODEL_LERPED] > q0.model[INTERP_MODEL_LERPED]);
+        CHECK(g_live_writes == 0);
+    }
+    /* C: no render_frame_end, no register re-emitted - the next draw inherits what canonical left */
+    g_canon_trace = 0;
+    g_canon_draws = 0;
+    render_set_program_variant(RPROG_H3D_DEFAULT, 0);
+    render_draw(RPRIM_STRIP, 0, 4);
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, TOP_W, TOP_H, RFMT_RGBA8, 0, 0);
+    render_frame_end();
+}
+static void test_model_scope_c(void) {
+    DResult r[2];
+    diff_run(scen_model_c, 2, r);
+    /* what C rendered and every canonical texture. The GL state is compared around B itself: after any replay the
+       renderer re-applies its invalidated shadows, and C then ends on another active texture unit (the one difference,
+       with or without the model scope) */
+    CHECK(r[1].trace == r[0].trace && r[1].result == r[0].result && r[1].objs == r[0].objs && r[1].draws == r[0].draws);
+}
+
+/* tags are recorded only while interpolation is on (sdk/h3d.c asks interp_tags_wanted), and a tag op changes nothing
+   canonical renders or leaves in GL / the renderer; equal tags share one op-pool entry (no pool growth per frame) */
+static void tags_wanted_child(void) {
+    unsetenv("ALBW_INTERP");
+    interp_debug_cfg_reload();
+    CHECK(interp_tags_wanted() == 0);
+    setenv("ALBW_INTERP", "1", 1);
+    interp_debug_cfg_reload();
+    CHECK(interp_tags_wanted() == 1);
+    interp_set_enabled(0);
+    CHECK(interp_tags_wanted() == 0);
+    interp_set_enabled(1);
+    CHECK(interp_tags_wanted() == 1);
+    setenv("ALBW_INTERP", "0", 1);
+    interp_debug_cfg_reload();
+    CHECK(interp_tags_wanted() == 0);
+    setenv("ALBW_INTERP", "1", 1);
+    interp_debug_cfg_reload();
+}
+static void scen_tag_inert(int tags) {
+    float m[12];
+    tm_mtx(m, 0.4f, 1.0f, 2.0f, 3.0f);
+    const TStep with[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, m}, S_DRAW, {TS_TAG, TB, TRB, 40, NULL},
+                          S_H3D, S_GR, S_END};
+    const TStep without[] = {{TS_VSF, 0, 0, TM_REG, m}, S_DRAW, S_H3D, S_GR, S_END};
+    interp_set_enabled(tags >= 2);   /* 2: inside a capture too */
+    if (tags >= 2) interp_submission_begin(3950);
+    tm_body(tags ? with : without);
+    if (tags >= 2) CHECK(interp_submission_seal((uintptr_t)g_disp_top) == 1);
+    render_frame_end();
+}
+static void test_model_tags(void) {
+    run_child(tags_wanted_child);
+    DResult r[3];
+    diff_run(scen_tag_inert, 3, r);
+    diff_same(r, 3, "model scope: tag ops are inert");
+    RStats s0 = render_stats();
+    uint32_t words[8];
+    ROp op;
+    tm_tag_op(&op, TA, TRA, TM_REG);
+    for (int i = 0; i < 4; i++) CHECK(render_rec(words + 2 * i, &op) == words + 2 * i + 2);
+    RStats s1 = render_stats();
+    CHECK(s1.ops_pooled <= s0.ops_pooled + 1);
+}
+
 static char g_cache_paths[2][128];
 static void ps_case(void (*fn)(void), const char *name);
 static void oversized_index_case(void);
@@ -5203,6 +5590,9 @@ static int run_suite(void) {
     test_final_abandon_hash_line();
     test_final_s2_geom();
     test_final_first_frame_verify();
+    test_model_scope();
+    test_model_scope_c();   /* forks */
+    test_model_tags();      /* forks */
     test_perf();
     ps_case(oversized_index_case, "oversized indexed draw");   /* forks */
     ps_case(midraw_wrap_case, "stream wrap inside a draw");

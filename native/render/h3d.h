@@ -34,7 +34,13 @@ enum {
     H3D_FRAGLIGHT_UNUSED, /* (was the fragment-lighting stand-in; see render/fraglight.h) */
     H3D_BLENDCOLOR,  /* a: blend constant colour RGBA (R low byte), rest of the blend state kept */
     H3D_TEXBORDER,   /* unit; a: border colour RGBA (R low byte) */
+    H3D_INTERP_TAG,  /* frame interpolation provenance (render/interp.c), ignored by ext_op: flags = H3D_TAG_* scope.
+                        H3D_TAG_MODEL: the very next op is the ROP_VS_FLOAT that writes the world matrix of model
+                        instance a (game address; b: its resource, the ResModel) into registers unit .. unit + 2.
+                        A static identity only (equal tags share one op-pool entry); recorded by sdk/h3d.c only while
+                        interp_tags_wanted() */
 };
+enum { H3D_TAG_MODEL = 1 };
 
 /* DefaultShader variant number = skin | light << 3 | program << 5 */
 enum { H3D_SKIN_ANY = 0, H3D_SKIN_RS = 1, H3D_SKIN_SS = 2, H3D_SKIN_S2 = 3, H3D_SKIN_U2 = 4 };
