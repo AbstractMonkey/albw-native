@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7) |
+| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7). Owner decisions 2026-12-14 (D5–D10, section 9): Pre-Phase runtime gates recorded after the fact on `0701b6f7` (section 8.1), latency A/B moved to SPEC-perf-metrics Phase 2; light pairing key; no pending-cut game hook; Phase 2 ships 120 Hz, locked 144 Hz cut, VRR later; SDL frontend only |
 | Base | `origin/master` @ `2939443d` |
 | Related | [ISSUES_TRIAGE.md](../../ISSUES_TRIAGE.md) Issue #3 ("120+ FPS"), PR #49 (unified 60 Hz pacing & dual-motor rumble), PR #71 (MTSDF pause UI & OSD), PR #80/#88 (`ss_convert` & RomFS protection), v0.4.1 (`GL_HIDDEN` `.dynsym` & `video_driver.h`), `qol_plat.c` (`ALBW_RECORD` / `ALBW_REPLAY`) |
 | Decision owner | Sean |
@@ -10,14 +10,16 @@
 All paths are relative to the repository root; links are written relative to this file. Line numbers
 were verified against `2939443d` and may drift: prefer the named symbol when they disagree.
 *(verified)* facts were checked directly in source; *(unmeasured)* timings/budgets require Linux /
-Windows / Android runtime instrumentation in the Pre-Phase and Phase 0 PRs before locking shipping
-refresh ceilings.
+Windows / Android runtime instrumentation before locking shipping refresh ceilings (Phase 0 telemetry;
+input-to-present latency in [SPEC-perf-metrics](SPEC-perf-metrics.md) Phase 2, decision D5).
 
 **North Star Goal:** Buttery-smooth, responsive high-refresh gameplay (**120 Hz, 144 Hz, 165/240 Hz,
 and VRR**) with **minimal input-to-photon latency** (equal to or *lower* than today's 60 Hz port)
 and **microscopic, rock-steady frame times**, while keeping ALBW's fixed **60 Hz** simulation
 determinism, audio sync, input record/replay, and same-build save / load 100% intact
-(cross-build save-state loading is best-effort since 2026-12-10, AGENTS.md section 2).
+(cross-build save-state loading is best-effort since 2026-12-10, AGENTS.md section 2). Scope decided
+2026-12-14 (D8): Phase 2 ships locked 120 Hz (2:1); locked 144 Hz (`5:12`) is cut; VRR is a later
+best-effort item.
 
 ---
 
@@ -59,11 +61,11 @@ determinism, audio sync, input record/replay, and same-build save / load 100% in
      skeleton hierarchies (`func_00676BF4` layout, zero joint opening and zero 13.4% sword-swing
      shrinkage), and recovers world-space fragment lights via the exact producing `ViewMtx`
      inverse (`V_prod^-1`, zero `sdk/light.c` hooks and zero view-space chord error).
-   - **Independent guest 60 Hz clock + presentation-feedback scheduling:** Keeps the guest 60 Hz
-     vblank clock cleanly decoupled from uneven `2/3` sub-frame swap counts, requires measured
-     presentation feedback (with bounded queue & explicit fallback) for Locked modes, wakes before
-     replay+composite in Free mode, and makes maintenance resumable with a guaranteed progress
-     rule.
+   - **Independent guest 60 Hz clock + display scheduling:** Keeps the guest 60 Hz vblank clock
+     cleanly decoupled from display swaps, ships locked 120 Hz (`2:1`), and makes maintenance
+     resumable with a guaranteed progress rule. Locked 144 Hz (`5:12`) needs measured presentation
+     feedback that no platform provides and is cut; Free mode (VRR, waking before replay+composite)
+     is a later best-effort item (D8).
 
 ---
 
@@ -204,23 +206,31 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `param_1[0x49] = (i + 1) % 3`.
 
 ### 4.3 Latency Impact & Pre-Phase Verification Gates
-| Pipeline *(illustrated: `W = 4 ms`, `2.5 ms` headroom; measure on hardware in Pre-Phase)* | First visible response | Full response |
+| Pipeline *(illustrated: `W = 4 ms`, `2.5 ms` headroom; unmeasured: SPEC-perf-metrics Phase 2 measures it, D5)* | First visible response | Full response |
 |---|---|---|
 | Today: 60 Hz VSync lock + late start | ≈ 23 ms | ≈ 23 ms |
 | Today: 60 Hz software pacing | ≈ 21 ms | ≈ 21 ms |
 | **Pre-Phase: Render-then-present, 60 Hz (lock + late start)** | **≈ 6.5 ms** | **≈ 6.5 ms** |
 | **Pre-Phase + Interp: Render-then-present, 120 Hz** | **≈ 7.5 ms** | **≈ 16 ms** |
 
-**Mandatory Pre-Phase Verification Gates:**
-1. Measure end-to-end input sampling -> swap -> display latency (`ALBW_RENDER_EARLY=0` vs `=1`).
-2. Audit `func_0049AD24` (`vtbl+0x8C`, GPU-done tick callback) firing ~16 ms earlier and verify
-   `0032259C` never parks a saved thread on desktop (same-build save / load safety); verify
-   `render_frame_end()`'s `albw_view_refresh()` / `plat_frame_end_hook()` (widescreen/zoom toggle)
-   applies cleanly between ticks.
+**Mandatory Pre-Phase Verification Gates** (the Pre-Phase shipped as PR #96, merged 2026-12-10 with
+`ALBW_RENDER_EARLY` on by default; its runtime gates were recorded after the fact, decision D5, results
+in section 8.1):
+1. End-to-end input latency (`ALBW_RENDER_EARLY=0` vs default): moved to
+   [SPEC-perf-metrics](SPEC-perf-metrics.md) Phase 2 (input-to-present latency, its section 4.5), since
+   no latency instrumentation exists yet (D5). The table above stays an estimate until then.
+2. Audit `func_0049AD24` (`vtbl+0x8C`, GPU-done tick callback) firing ~16 ms earlier and the
+   save-state parking of `0032259C` (same-build save / load safety: PR #96 found that it can park a
+   saved thread, during player-name keyboard entry `00458E18 -> 0032274C -> 00322BF0 -> vtbl+0x7C`, so
+   it stays out of `never_blocks[]` and its wrapper keeps no state); verify `render_frame_end()`'s
+   `albw_view_refresh()` / `plat_frame_end_hook()` (widescreen/zoom toggle) applies cleanly between ticks.
 3. Verify first boot (`[0x53] < 1`), alternate framework loops (`004960AC`/`0049A944`/`00322BF0`
    untouched), `RQ_COPY` followed by a draw consuming its destination (`0014C108`), early/fallback
-   toggle transitions, bottom-screen 30 Hz cadence (`0x18a`), `albw_gfx_screens_shown()`, 1-frame
-   `ALBW_SHOT` baseline shift, and **legacy + same-process + fresh-process save/load**.
+   transitions, bottom-screen 30 Hz cadence (`0x18a`), `albw_gfx_screens_shown()`, 1-frame
+   `ALBW_SHOT` baseline shift, and **same-process + fresh-process save/load** (the legacy-release
+   state test was dropped on 2026-12-10, section 2.3). `ALBW_RENDER_EARLY` is read once per process,
+   so the transition gate runs as two separate processes (D5): the same input with the switch on and
+   off, and a state saved in one mode loaded in a fresh process of the other.
 
 ---
 
@@ -395,8 +405,11 @@ from `c79..c84` down to `c37..c42` overlap bone palettes and straddle 16-registe
      skeleton snapshot into the submission host arena — completely immune to `c79`-down vertex
      light overlap and 16-reg chunk boundaries!
   4. **Material / Light-Set scope:** Tracked independently on `func_00565204` (`TexMtx`/`TexTran`)
-     and `ROP_FL(FL_POS)` (`(light_set_or_owner, light_id, pass_key)` — emitted at
-     [sdk/light.c:204](../../native/sdk/light.c), zero hooks in `sdk/light.c`!).
+     and `ROP_FL(FL_POS)` (emitted at [sdk/light.c:204](../../native/sdk/light.c)). Lights pair
+     between `prev` and `curr` by the render-side key `(pass, light id, ordinal in draw order)`
+     (decision D6, 2026-12-14), read from the captured op stream: no hook in `sdk/light.c`. When the
+     light count differs between `prev` and `curr`, the lights snap (replay `curr`) and the reason is
+     counted.
   `RPROG_EFT` particle pass camera `c85..c92` is matched by value against the captured 3D camera
   (zero hooks in `sdk/eft.c`; particles step at 60 Hz while camera-locked until Phase 3).
 
@@ -409,9 +422,13 @@ in `native/render/test/interp_test.c`:
 2. **Camera `ViewMtx` (`3x4` `[R | t]`):**
    - Extract orthonormal $R$ and world eye $E = -R^T t$; Shepperd $R \to q$; shortest-arc SLERP
      (`nlerp` when $\text{dot} > 0.9995$); LERP $E$; rebuild $t(\alpha) = -R(\alpha) E(\alpha)$.
-   - Pending-cut latch (`func_00120FBC` blend frames `== 0`) + geometric guards
-     ($\|E_1 - E_0\|_2 > 3.5$, forward dot $< 0.82$, `ProjMtx` ortho/persp flip or $>25\%$ focal
-     jump, non-consecutive submissions). On a cut, display canonical `curr` at every sub-frame.
+   - Geometric guards ($\|E_1 - E_0\|_2 > 3.5$, forward dot $< 0.82$, `ProjMtx` ortho/persp flip or
+     $>25\%$ focal jump) + the consecutive-submission latch (`INTERP_CUT_NONCONSEC`). On a cut,
+     display canonical `curr` at every sub-frame. No pending-cut game hook for now (decision D7,
+     2026-12-14): `INTERP_CUT_PENDING` (`func_00120FBC` blend frames `== 0`) stays defined in
+     `interp_math.h` (exercised by `interp_test`) but the producer does not set it. A hook is
+     added only if Phase 1's visual gate shows a cut that gets through these guards, since it would
+     touch the save-state layout.
    - `NormMtx` (`c3..c5`): verify equality with active `ViewMtx` upper 3×3 at capture (`1e-4`);
      derive from `View(α)` if matched, else rigid-interp on its own key. Audit env blocks CALLed
      at [sdk/h3d.c:2239](../../native/sdk/h3d.c) and leave ambiguous values current.
@@ -443,7 +460,8 @@ in `native/render/test/interp_test.c`:
    - **Result:** Watertight joints AND rigid, zero-shrinkage 60° sword swings / spin attacks!
 5. **World-Recovered Fragment Lights (W2-M7 — Zero `sdk/light.c` Hooks, Zero Chord Error):**
    - For each `FL_POS` light recorded under pass `p` with known orthonormal producing view
-     $V_{\text{prod}} = [R_p \mid t_p]$:
+     $V_{\text{prod}} = [R_p \mid t_p]$, paired with its `prev` light by `(pass, light id, ordinal
+     in draw order)` (D6; a light count that differs between `prev` and `curr` snaps, 6.1):
      - Recover exact world-space endpoints at capture: directional $d_w = -R_p^T d_v$; positional
        $p_w = R_p^T (p_v - t_p)$; spot direction (only when spot enabled!) $s_w = -R_p^T s_v$.
      - At replay: interpolate in world space (LERP $p_w$; shortest-arc SLERP / normalized LERP
@@ -469,6 +487,10 @@ Wave 2 proved that feeding uneven `2, 2, 3, 2, 3` physical swaps directly into `
 `SDL_GL_SwapWindow` return timestamps do not equal physical scanout on Wayland FIFO/mailbox, DWM,
 GLX, or gamescope.
 
+**Phase 2 scope (decision D8, 2026-12-14):** locked 120 Hz (`2:1`) ships. Locked 144 Hz (`5:12`) is
+cut: it needs measured presentation feedback, which no platform provides. Free mode (VRR) is a later
+best-effort item, not part of Phase 2. The 144 Hz and Free-mode text below is kept as design record.
+
 **Two-Clock Independence Contract:**
 1. **Guest 60 Hz Master Clock (`PaceClock`):** Remains smooth and monotonic for `plat_vblank_count()`
    / `plat_vblank_until()`, audio sync, `00322880` vblank deltas, and `ALBW_RECORD`/`ALBW_REPLAY`
@@ -477,23 +499,23 @@ GLX, or gamescope.
    - **Locked Mode (Physically Locked VSync):**
      - **Integer multiples (`n * 60 Hz`: 120 / 180 / 240 Hz):** Clean `n` display intervals per
        guest tick (`alpha = 1/n .. n/n = 1.0`, with `n/n` scanning out canonical `screens[0]`).
-     - **Locked 144 Hz (`5:12` phase schedule):** Display slots fire on the 144 Hz crystal while
-       guest ticks advance smoothly on the rational `5/12` average clock (e.g., 59.940 Hz on a
-       143.855 Hz panel — zero 6.9 s slip!), with phase-specific expected intervals in the lock
+       Phase 2 ships `n = 2` (120 Hz, D8).
+     - **Locked 144 Hz (`5:12` phase schedule) — cut (D8):** Display slots would fire on the 144 Hz
+       crystal while guest ticks advance on the rational `5/12` average clock (e.g., 59.940 Hz on a
+       143.855 Hz panel — zero 6.9 s slip), with phase-specific expected intervals in the lock
        guard and **measured presentation feedback** required before advertising physical lock
        (`wp_presentation_time` on Wayland, GLX `OML_sync_control` on X11, `DwmGetCompositionTimingInfo`
-       on Windows — all verified against [windows/build_windows.sh:66](../../windows/build_windows.sh)
-       import gate! — with bounded queue depth `<= 1` and explicit clock fallback when feedback is
-       unavailable or under nested gamescope).
+       on Windows, with bounded queue depth `<= 1` and explicit clock fallback when feedback is
+       unavailable or under nested gamescope). No platform provides that feedback, so it is not built.
      - Advance display phase over missed slots without advancing guest time; if a compositor swap
        stalls, drop remaining sub-frames of the tick immediately to protect 60 Hz audio/sim.
-   - **Free Mode (VRR / G-Sync / FreeSync or VSync OFF):**
+   - **Free Mode (VRR / G-Sync / FreeSync or VSync OFF) — later, best effort (D8):**
      - `swap_interval = 0`. Software-paced at an **integer multiple of 60 Hz** inside the VRR
        panel's range (e.g., 120 FPS on 144/165 Hz VRR -> `alpha = [0.5, 1.0]`, 1 replay/tick) or
        user-selected cap (`120`, `144`, `Unlocked`).
      - *Fixed 165 Hz note (W2-M9):* A 120 FPS Free cap on a fixed non-VRR 165 Hz panel still has
-       uneven physical frame durations; document explicitly that judder-free output requires VRR,
-       an integer multiple (`120 / 180 / 240`), or 144 Hz `5:12`.
+       uneven physical frame durations; document explicitly that judder-free output requires VRR
+       or an integer multiple (`120 / 180 / 240`).
      - **Early wake before work (W2-M9):** In Free mode, wake ahead of the target presentation
        slot by `replay_est_ns + composite_est_ns` (NOT right before swap!), and cap sub-frame spin
        tails (`<= 300 us`) while leaving `pace_mark_work_end()` ([platform.c:3087](../../native/platform/platform.c))
@@ -501,7 +523,8 @@ GLX, or gamescope.
 
 ### 7.2 Full Budget Accounting & Resumable Maintenance (W2-M9, C5)
 - **Honest replay workload:** 120 Hz runs 1 replay + 1 canonical render/tick (`60 replays/s + 60
-  canonical/s`); 144 Hz `5:12` runs **11 replays per 5 ticks** (`132 replays/s + 60 canonical/s`).
+  canonical/s`). (The cut 144 Hz `5:12` mode would have run 11 replays per 5 ticks, `132 replays/s +
+  60 canonical/s`.)
 - **Measure everything in Phase 0 (`ALBW_INTERP_PERF=1`):** Log p50/p95/p99 of CPU submit, GPU
   completion (timer queries where available), actual presentation delta, queue depth, missed
   display slots, and worst-case guest tick delay across `render_scale` 1×–4×.
@@ -522,9 +545,11 @@ GLX, or gamescope.
   title block ([platform.c:3534](../../native/platform/platform.c)) stays untouched.
 - **Input & UI:** `plat_poll_subframe()` pumps window/display events, queues hotkeys/save requests
   to the tick boundary, and tracks held state vs queued button edges without ever invoking
-  `plat_qol_input()`. Add `frame_rate 60 | 120 | 144 | match | unlocked` (default `60`; `ALBW_FPS`
-  override) in `layout.{h,c}` and `Esc -> Video -> Frame Rate` in `menu.c`, pacing `menu_run()`
-  ([menu.c:2603](../../native/platform/menu.c)) at display Hz when enabled.
+  `plat_qol_input()`. Add `frame_rate 60 | 120` (default `60`; `ALBW_FPS` override; no `144`, D8;
+  `match` and `unlocked` wait for the later modes) in `layout.{h,c}` and
+  `Esc -> Video -> Frame Rate` in `menu.c`, pacing `menu_run()`
+  ([menu.c:2603](../../native/platform/menu.c)) at display Hz when enabled. Interpolation stays opt-in
+  and costs nothing when off (D9).
 
 ---
 
@@ -537,11 +562,40 @@ fresh-process busy-3D save/load**. (Former gates on `never_blocks[]` additions, 
 prologue / callsite preservation and legacy-release state loading were dropped on 2026-12-10:
 cross-build save states are best-effort, AGENTS.md section 2.)
 
-1. **Pre-Phase PR — Unsplit Render-then-Present at 60 Hz (`func_0032259C` wrapper):**
-   - Gates: measured ~16.67 ms latency win (`ALBW_RENDER_EARLY=0` vs `=1`), first boot (`[0x53] < 1`),
-     `004960AC`/`0049A944`/`00322BF0` untouched, `0014C108` COPY-then-draw consumer, early/fallback
-     transitions, 30 Hz bottom cadence (`0x18a`), `func_0049AD24` (`vtbl+0x8C`) audit,
-     `albw_gfx_screens_shown()`, 1-frame `ALBW_SHOT` baseline update, and all 3 save/load tests.
+1. **Pre-Phase PR — Unsplit Render-then-Present at 60 Hz (`func_0032259C` wrapper):** shipped as PR #96,
+   merged 2026-12-10 (`9ff9f409`): `ALBW_RENDER_EARLY` on by default, `=0` off, read once per process. The merge
+   record (author and reviewer model families, gates run before and after the merge) is a comment on PR #96 (D10).
+   - Gates: first boot (`[0x53] < 1`), `004960AC`/`0049A944`/`00322BF0` untouched, `0014C108` COPY-then-draw
+     consumer, early/fallback transitions (two processes, D5), 30 Hz bottom cadence (`0x18a`), `func_0049AD24`
+     (`vtbl+0x8C`) audit, `albw_gfx_screens_shown()`, 1-frame `ALBW_SHOT` baseline update, and same-process +
+     fresh-process save/load. The latency A/B moved to SPEC-perf-metrics Phase 2 (D5).
+   - **Status: runtime gates recorded after the fact (D5)** on master `0701b6f7`, 2026-12-14: Linux x86 build,
+     headless (SDL offscreen, software GL), each run with its own HOME / XDG / data directories, input from
+     `tools/overnight/route_press.txt` (first 21 presses) with `ALBW_SPEED=0`. A frame's hash is the
+     `ALBW_INTERP_HASH` hash of both screen targets (FNV-1a over RGBA), recomputed from an `ALBW_SHOT` shot of every
+     frame, because `ALBW_RENDER_EARLY=0` has no producer and writes no `ALBW_INTERP_HASH` lines. On early-on runs
+     the recomputed hashes equal the run's own `ALBW_INTERP_HASH` lines (submission `i` is presented at frame
+     `i + 1`).
+
+     | Gate | Result |
+     |---|---|
+     | 1-frame `ALBW_SHOT` baseline: route to frame 7000, default vs `=0` | **Pass.** For every frame `N` = 1..7000, early on equals early off at `N + 1` on both screens (7000 / 7000; the off run changes between `N` and `N + 1` in 6327 top and 1402 bottom frames, all matched). Unshifted, 6336 frames differ. No other difference. An explicit `=1` run equals the default (7001 `ALBW_INTERP_HASH` lines, 70 shots). |
+     | First boot (`[0x53] < 1`) | **Pass.** Frame 1 is the same boot image in both modes; early off shows it again at frame 2 (the shift). |
+     | 30 Hz bottom cadence (`0x18a`) | **Pass**, from the baseline: all 1402 bottom-screen changes keep the one-frame shift, so the bottom screen updates on the same ticks in both modes. |
+     | Same-process save / load: save at 5600, load at 6000, early on and off | **Pass** in both modes. "Saved state 1" / "Loaded state 1", no stub or fatal. After the load, 97 of 100 frames equal the frames after the save (frame `6000 + k` = `5600 + k - 1`). The other three are the load frame, one cleared frame (6001) and a top-only frame (6002, bottom still cleared), the same in both modes. A second on / off pair of runs keeps the one-frame shift before the load and after it. |
+     | Fresh-process load of each mode's slot at frame 300 | **Pass** in both modes: 99 of 100 frames equal the same-process continuation (`300 + k` = `6000 + k`). The 100th is the load frame. |
+     | Early / fallback transition, two processes (D5) | **Pass.** Same input with the switch on and off: the baseline row (the route never fell back after boot: `ALBW_RENDER_EARLY_STATS` reports 0 of every 600 early submissions more than one present apart). One state file loaded in a fresh process of each mode, no unexplained frame either way: a state saved with early off and loaded with it on leads the off run by exactly one frame from the first frame after the load. A state saved with early on and loaded with it off equals the early-on load frame for frame for 700 frames, so the off process keeps the early phase. That is not explained here; it shows no wrong frame. |
+     | `albw_gfx_screens_shown()` | **Pass.** After a load, save-state pictures wait for it ("the loaded game has not drawn both screens yet") and resume once both screens show the loaded game. Same process: from frame 6002 with early on, 6003 with it off (the shift). Fresh process: from frame 303 in both modes. |
+     | `0014C108` COPY-then-draw consumer | **Pass.** On the route above, 0014C108 runs every frame but never issues its capture copies. Under gdb, all 17507 B2L calls through frame 7001 came from `func_004964F8`. A copy of a local game save (title -> file 1 -> Begin) followed by opening the item menu ("Equip your items.") fires them: 0014C108 issues one block-image copy at frame 3675, and the menu then draws the captured image behind it. Over frames 3300-4300 of that scene, every frame `N` with early on equals frame `N + 1` with it off (1001 / 1001 top, all bottom), including the capture frame. |
+     | `004960AC` / `0049A944` / `00322BF0` untouched | **Pass.** PR #96 changed none of them. Its code diff is `sdk/gfx.c`, `gfx_early.h`, `render_early.c`, `render_early_test.c` and the `func_0032259C` line of `native/wraps.txt`. |
+     | `func_0049AD24` (`vtbl+0x8C`) audit | **Pass.** The audit is in PR #96: `CmdList.early_cb_fired` makes the completion callback fire once per tick, `render_early_test` covers it, and it is saved with the list. At runtime the game's simulation is identical in both modes over 7000 frames (the baseline row), so the earlier callback changes no game state on this route. |
+     | Latency A/B | Not run: moved to SPEC-perf-metrics Phase 2 (D5). |
+
+     Run-to-run note: headless runs under heavy CPU load (load average 30 to 95 from other jobs) are not fully
+     deterministic, as PR #136 lists. One early-on save/load run fell one frame behind the baseline at submission 2668,
+     before any save. The repeated early-on runs (`=1`, and a second same-process run) and the early-off runs agree
+     with the baseline. The rows above therefore compare a load with its own run, or one state file across
+     modes.
 2. **Phase 0 PR (Standalone) — Resolved Capture, Complete Sandbox, Lock-Free Invalidation & Telemetry:**
    - Deliverables: `native/render/interp.{h,c}` (wired into `native/render/test/build.sh`,
      `tools/run_host_tests.sh`, `tools/link.sh` `interp_` tripwire), resolved draw packets +
@@ -564,8 +618,9 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      bumped by cause through `interp_note_cfg_event` (presentation geometry: every window's drawable
      pixel size, screen targets, window mode, single-screen flip, swap, preset; scale, widescreen,
      zoom, same-build state load, Esc-menu and background pause, display buffer or window display
-     change). All of it is inert unless `ALBW_INTERP=1` (or `ALBW_INTERP_HASH`). SDL frontend only
-     for now (the Qt frontend has no SDL GL context; `ALBW_INTERP=1` there logs one line).
+     change). All of it is inert unless `ALBW_INTERP=1` (or `ALBW_INTERP_HASH`). SDL frontend
+     only: the Qt frontend is out of scope (decision D9, 2026-12-14; it has no SDL GL context, and
+     `ALBW_INTERP=1` there logs one line and stays off).
      The real-game gate runs as debug probes at the present that shows the sealed frame (`present_now`,
      after the game's display critical section, right after the canonical scan-out):
      `ALBW_INTERP_VERIFY=1` compares the replay's scan-out (`replay_screen[0]`) with the top screen
@@ -602,14 +657,16 @@ cross-build save states are best-effort, AGENTS.md section 2.)
 3. **Phase 1 PR — Submission-Scoped Provenance & Hierarchy/World-Light Math:**
    - Deliverables: independent pass/model/palette/material scopes, submission-owned host metadata
      (zero op-pool growth), `func_00676BF4` parent-local hierarchy skinning, `V_prod^-1`
-     world-space light recovery, repeat-only `roundf` UV wrap, shader-blended (or Phase-1 snapped)
-     wall strip, and `native/render/test/interp_test.c`.
+     world-space light recovery (lights paired by `(pass, light id, ordinal in draw order)`, a
+     light-count change snaps and is counted, D6), repeat-only `roundf` UV wrap, shader-blended (or
+     Phase-1 snapped) wall strip, and `native/render/test/interp_test.c`. No pending-cut game hook (D7).
    - Gates: `interp_test` (32- & 64-bit, `-Werror`) covering SLERP, mirrored TRS, 60° parent-local
      bone hierarchy (zero joint opening & zero length contraction), `V_prod^-1` 30° orbital point
      light (zero chord drift / snap), antipodal direction guard, repeat-only UV wrap, and cut
      latches; visual `ALBW_INTERP_ALPHA=0.5` check across Link run/roll/spin-attack, orbiting
      camera, enemies, shadows, water, speculars, camera-locked particles, wall-merge; bounded
-     `ops_pooled`.
+     `ops_pooled`. The visual check also looks for camera cuts that get through the geometric guards
+     and `INTERP_CUT_NONCONSEC`: one that does is the trigger for a pending-cut game hook (D7).
    - **Model scope and the scopes' seam (Wave 2D, 2026-12-14):** `sdk/h3d.c` records an `H3D_INTERP_TAG` (`render/h3d.h`;
      2 command words of a static identity - matrix owner, ResModel, register - so one op-pool entry per identity) right
      before each unskinned world-matrix write: `00170558` (not on its skip of a repeated model), `00387E58`, `002C3870`;
@@ -637,16 +694,18 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      1000. Visual check: only an attached rigid prop (Link's shield in the intro) moves,
      half a frame behind the skinned hand holding it - expected until the palette scope (2F) lands; 2D alone is not the
      Phase 1 visual gate (no camera or skinning interpolation yet).
-4. **Phase 2 PR — Independent Guest/Display Scheduling, Presentation Feedback & Menu UI:**
-   - Deliverables: decoupled 60 Hz guest clock + Locked (`n` / `5:12` with presentation feedback
-     and bounded queue) / Free (VRR integer multiple with early wake) scheduler in `pacing.h` +
-     `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only `g_separate`
-     sub-frames, `layout.{h,c}` + `menu.c` UI.
+4. **Phase 2 PR — Independent Guest/Display Scheduling (Locked 120 Hz) & Menu UI:**
+   - Deliverables (D8): decoupled 60 Hz guest clock + Locked 120 Hz (`2:1`) scheduler in
+     `pacing.h` + `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only
+     `g_separate` sub-frames, `layout.{h,c}` + `menu.c` UI (`frame_rate 60 | 120`). Not in Phase 2:
+     locked 144 Hz `5:12` (cut: no platform provides the presentation feedback it needs) and Free /
+     VRR mode (a later best-effort item).
    - Gates (independent 60 Hz determinism + high-refresh qualification): (1) bit-exact 60 Hz
      `ALBW_RECORD`/`ALBW_REPLAY`, `00322880` vblank cadence, active controller rumble
      (`rumble_is_active_target() == 1`, `o->valid == 1`), and audio stability; (2) measured
-     presentation-timestamp histograms, missed display slots, queue depth, and worst-case guest
-     tick delay on Linux (X11/Wayland/gamescope), Windows (`ALBW.exe`), and Android.
+     swap-timing histograms (swap timestamps: no platform provides presentation timestamps, D8),
+     missed display slots, queue depth, and worst-case guest tick delay on Linux
+     (X11/Wayland/gamescope), Windows (`ALBW.exe`), and Android.
      (3) the `INTERP_FB_TEX_MUTATED` fallback count stays 0 with and without the 4K texture pack
      outside load bursts, on a route that adds dialog text, a cutscene, a dungeon and effect-heavy
      combat (not covered by the 2026-12-14 measurement; dynamic font sheets are the likeliest
@@ -666,6 +725,12 @@ cross-build save states are best-effort, AGENTS.md section 2.)
 - **No speculative extrapolation past `alpha = 1.0`** (collision overshoot & stop lag).
 - **No dedicated presenter thread in Phases 0–2** (adds `~T_d + worst-case W` latency; revisit only
   if Phase 0 telemetry shows $W$ cannot fit $T_d$ on target hardware).
+- **No locked 144 Hz (`5:12`) mode** (D8: it needs presentation feedback that no platform provides).
+  VRR / Free mode is not in Phase 2; it is a later best-effort item.
+- **No interpolation in the Qt frontend** (D9: SDL frontend only).
+- **No pending-cut game hook (`func_00120FBC`)** unless Phase 1's visual gate shows a cut that gets
+  through the geometric guards and `INTERP_CUT_NONCONSEC` (D7).
+- **No hook in `sdk/light.c`** for light identity (D6: render-side key).
 
 ### Multi-Wave Review Adjudication Log
 - **Wave 1 (Claude Fable 5.2 Max, rev 1 -> rev 2):** Accepted all 5 Critical (C1–C5), 10 Major
@@ -693,17 +758,38 @@ cross-build save states are best-effort, AGENTS.md section 2.)
     hierarchy skinning (eliminating 13.4% 60° limb shrinkage), and upgraded lights to `V_prod^-1`
     world-space recovery (zero `sdk/light.c` hooks, zero orbital chord error).
   - **W2-M8..M10 & Minor:** Decoupled guest 60 Hz clock from uneven `2/3` swap counts, required
-    measured presentation feedback for Locked modes, fixed Free-mode wake order + resumable
+    measured presentation feedback for Locked modes (locked 144 Hz, which needed it, was cut by
+    D8), fixed Free-mode wake order + resumable
     maintenance + 165 Hz documentation, separated canonical `screens[0..1]` from presentation
     `replay_screen[0]`, added `render_cfg_gen` + A->B->C sandbox-leak gate + `interp_` stub
     tripwire + `tools/run_host_tests.sh` wiring + normalized-instruction binary checks + all
     citation/platform/ABI corrections.
 
-### Adopted Decisions (D1–D4)
-- **D1 (Default mode):** Default `frame_rate` to `60` through all phases and at least one release;
-  `match` resolves to integer multiples of 60 Hz unless user picks 144 fixed (`5:12`).
+### Adopted Decisions (D1–D10)
+- **D1 (Default mode):** Default `frame_rate` to `60` through all phases and at least one release.
+  (The original `match` rule, integer multiples of 60 Hz unless the user picks 144 fixed `5:12`, is
+  superseded by D8.)
 - **D2 (PR slicing):** Pre-Phase -> Phase 0 -> Phase 1 -> Phase 2 -> Phase 3 as discrete PRs.
 - **D3 (Latency pipeline):** Ship unsplit Render-then-Present *first* (Pre-Phase); never ship the
   high-latency in-place interpolation pipeline.
 - **D4 (Bottom screen):** Prune bottom-screen work via exact top-output dependency closure on all
   sub-frames (and swap bottom window once/tick in `g_separate`) until Phase 3.
+
+Owner decisions of 2026-12-14:
+- **D5 (Pre-Phase gates after the fact):** PR #96 shipped `ALBW_RENDER_EARLY` on by default without
+  its runtime gates recorded. They are recorded after the fact on master `0701b6f7` (section 8.1).
+  The latency A/B moves to [SPEC-perf-metrics](SPEC-perf-metrics.md) Phase 2, since no latency
+  instrumentation exists. The early/fallback transition gate is redefined as two separate processes
+  (on vs off), since the switch is read once per process.
+- **D6 (Light identity):** Lights pair by the render-side key `(pass, light id, ordinal in draw
+  order)`. When the light count differs between `prev` and `curr`, snap (replay `curr`) and count
+  the reason. No hook in `sdk/light.c` (6.1, 6.2.5).
+- **D7 (Pending-cut latch):** No game hook for now. Cuts are caught by the geometric guards plus the
+  consecutive-submission check (`INTERP_CUT_NONCONSEC`). A hook is added only if Phase 1's visual gate
+  shows a cut that gets through; it would touch the save-state layout (6.2.2).
+- **D8 (Phase 2 target):** Locked 120 Hz (`2:1`) ships. Locked 144 Hz (`5:12`) is cut: it needs
+  presentation feedback that no platform provides. VRR is a later best-effort item (7.1, 8.4).
+- **D9 (Qt frontend):** Out of scope: interpolation is SDL-frontend only. Interpolation stays opt-in
+  and costs nothing when off.
+- **D10 (#96 merge record):** The merge record of PR #96 (author and reviewer model families, the gates
+  run before the merge and the ones recorded after it) is a comment on PR #96.

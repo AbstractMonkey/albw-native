@@ -28,6 +28,7 @@
 
 #ifdef ALBW_UPD_HOST_TEST
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #else
@@ -380,48 +381,154 @@ static int albw_upd_fs_rename(const char *src, const char *dst) {
 #endif
 }
 
-static int albw_upd_fs_rm_rf(const char *path) {
+/* Recursive delete anchored to open handles, not to a path checked and then reused (GitHub #135; the
+ * texture-pack SPEC's finding F2 and section 6.4): a folder swapped for a link between the parent's
+ * enumeration and the descent is removed as the link itself, and the link's target is never entered.
+ * A link or junction (also at the top) is removed itself. Missing: 0. */
+#define ALBW_UPD_RM_MAX_DEPTH 64
 #ifdef ALBW_UPD_HOST_TEST
+/* test hook: called with the parent folder's descriptor right before a child folder is opened */
+static void (*albw_upd_rm_race_hook)(int parent_fd, const char *name);
+
+static int albw_upd_rm_at(int pfd, const char *name, int depth) {
     struct stat st;
-    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
-    if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) return albw_upd_fs_unlink(path);
-    DIR *dp = opendir(path);
-    if (!dp) return -1;
-    struct dirent *de;
+    if (fstatat(pfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT ? 0 : -1;
+    if (!S_ISDIR(st.st_mode)) return unlinkat(pfd, name, 0) == 0 || errno == ENOENT ? 0 : -1;
+    if (depth >= ALBW_UPD_RM_MAX_DEPTH) return -1;
+    if (albw_upd_rm_race_hook) albw_upd_rm_race_hook(pfd, name);
+    int fd = openat(pfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) return 0;
+        /* no longer a folder (a link or a file took its place): remove that entry itself */
+        if (errno == ELOOP || errno == ENOTDIR) return unlinkat(pfd, name, 0) == 0 || errno == ENOENT ? 0 : -1;
+        return -1;
+    }
+    struct stat ds;
+    if (fstat(fd, &ds) != 0 || !S_ISDIR(ds.st_mode)) { close(fd); return -1; }
+    DIR *dp = fdopendir(fd);
+    if (!dp) { close(fd); return -1; }
     int rc = 0;
+    struct dirent *de;
     while ((de = readdir(dp)) != NULL) {
         if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-        char sub[1024];
-        int r = snprintf(sub, sizeof sub, "%s/%s", path, de->d_name);
-        if (r < 0 || (size_t)r >= sizeof sub || albw_upd_fs_rm_rf(sub) != 0) rc = -1;
+        if (albw_upd_rm_at(dirfd(dp), de->d_name, depth + 1) != 0) rc = -1;
     }
     closedir(dp);
-    return albw_upd_fs_rmdir(path) == 0 && rc == 0 ? 0 : -1;
+    if (unlinkat(pfd, name, AT_REMOVEDIR) != 0 && errno != ENOENT) rc = -1;
+    return rc;
+}
 #else
-    DWORD attr = GetFileAttributesA(path);
-    if (attr == INVALID_FILE_ATTRIBUTES) return 0;
-    /* F8: never recurse into junctions or symlinks — unlink/remove the reparse point itself */
-    if (attr & FILE_ATTRIBUTE_REPARSE_POINT) {
-        if (attr & FILE_ATTRIBUTE_DIRECTORY) return albw_upd_fs_rmdir(path);
-        return albw_upd_fs_unlink(path);
+static HANDLE albw_upd_win_open_nofollow(const char *path, DWORD access) {
+    for (int tries = 0; tries < 8; tries++) {
+        /* no FILE_SHARE_DELETE: while the handle is open, nobody can rename this entry or (for a folder)
+           any of its ancestors, so the paths built under it keep naming what was checked */
+        HANDLE h = CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (h != INVALID_HANDLE_VALUE) return h;
+        DWORD e = GetLastError();
+        if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+        Sleep(50);
     }
-    if (!(attr & FILE_ATTRIBUTE_DIRECTORY)) return albw_upd_fs_unlink(path);
-    char pat[1024];
-    int r = snprintf(pat, sizeof pat, "%s/*", path);
-    if (r < 0 || (size_t)r >= sizeof pat) return -1;
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
+    return INVALID_HANDLE_VALUE;
+}
+
+/* delete on close through the handle (classic FileDispositionInfo: every Windows 10 build, FAT32 / exFAT) */
+static int albw_upd_win_dispose(HANDLE h, DWORD attrs) {
+    if (attrs & FILE_ATTRIBUTE_READONLY) {
+        FILE_BASIC_INFO bi;
+        memset(&bi, 0, sizeof bi);   /* zero times: unchanged */
+        bi.FileAttributes = attrs & ~(DWORD)(FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT);
+        if (!bi.FileAttributes) bi.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+        SetFileInformationByHandle(h, FileBasicInfo, &bi, sizeof bi);
+    }
+    FILE_DISPOSITION_INFO di;
+    di.DeleteFile = TRUE;
+    for (int tries = 0; tries < 8; tries++) {
+        if (SetFileInformationByHandle(h, FileDispositionInfo, &di, sizeof di)) return 0;
+        DWORD e = GetLastError();
+        /* a child another process still holds open is deleted only when it closes it */
+        if (e != ERROR_DIR_NOT_EMPTY && e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) return -1;
+        Sleep(50);
+    }
+    return -1;
+}
+
+static int albw_upd_win_rm(const char *path, int depth) {
+    HANDLE h = albw_upd_win_open_nofollow(path, DELETE | FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES |
+                                                FILE_WRITE_ATTRIBUTES | SYNCHRONIZE);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? 0 : -1;
+    }
+    FILE_ATTRIBUTE_TAG_INFO ti;
+    if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &ti, sizeof ti)) { CloseHandle(h); return -1; }
     int rc = 0;
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
-            char sub[1024];
-            int sr = snprintf(sub, sizeof sub, "%s/%s", path, fd.cFileName);
-            if (sr < 0 || (size_t)sr >= sizeof sub || albw_upd_fs_rm_rf(sub) != 0) rc = -1;
-        } while (FindNextFileA(h, &fd));
-        FindClose(h);
+    /* checked on the handle: a junction or symlink is disposed of as the link itself, never entered */
+    if ((ti.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(ti.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        if (depth >= ALBW_UPD_RM_MAX_DEPTH) { CloseHandle(h); return -1; }
+        /* enumerate through the held handle (malloc: FILE_ID_BOTH_DIR_INFO records are 8-byte aligned) */
+        enum { RM_BUF = 16384 };
+        unsigned char *buf = malloc(RM_BUF);
+        if (!buf) { CloseHandle(h); return -1; }
+        FILE_INFO_BY_HANDLE_CLASS cls = FileIdBothDirectoryRestartInfo;
+        for (;;) {
+            if (!GetFileInformationByHandleEx(h, cls, buf, RM_BUF)) {
+                if (GetLastError() != ERROR_NO_MORE_FILES) rc = -1;
+                break;
+            }
+            cls = FileIdBothDirectoryInfo;
+            for (size_t off = 0;;) {
+                const FILE_ID_BOTH_DIR_INFO *e = (const FILE_ID_BOTH_DIR_INFO *)(buf + off);
+                char name[MAX_PATH * 3];
+                BOOL lossy = FALSE;
+                int nl = WideCharToMultiByte(CP_ACP, 0, e->FileName, (int)(e->FileNameLength / sizeof(WCHAR)),
+                                             name, (int)sizeof name - 1, NULL, &lossy);
+                /* a name the ANSI code page cannot spell would open as "not found" (counted as deleted): a failure */
+                if (nl <= 0 || lossy) rc = -1;
+                else {
+                    name[nl] = 0;
+                    if (strcmp(name, ".") && strcmp(name, "..")) {
+                        char sub[1024];
+                        int r = snprintf(sub, sizeof sub, "%s/%s", path, name);
+                        if (r < 0 || (size_t)r >= sizeof sub || albw_upd_win_rm(sub, depth + 1) != 0) rc = -1;
+                    }
+                }
+                if (!e->NextEntryOffset) break;
+                off += e->NextEntryOffset;
+            }
+        }
+        free(buf);
     }
-    return albw_upd_fs_rmdir(path) == 0 && rc == 0 ? 0 : -1;
+    if (albw_upd_win_dispose(h, ti.FileAttributes) != 0) rc = -1;
+    CloseHandle(h);   /* the delete happens here; every child handle is already closed */
+    return rc;
+}
+#endif
+
+static int albw_upd_fs_rm_rf(const char *path) {
+#ifdef ALBW_UPD_HOST_TEST
+    /* anchor at the parent folder: the caller's own path up to it is trusted, the last entry is not */
+    char parent[1024];
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    if (!n || n >= sizeof parent) return -1;
+    memcpy(parent, path, n);
+    parent[n] = 0;
+    char *slash = strrchr(parent, '/');
+    const char *base;
+    if (!slash) { base = parent; } else { *slash = 0; base = slash + 1; }
+    if (!*base || !strcmp(base, ".") || !strcmp(base, "..")) return -1;
+    char name[256];
+    if (strlen(base) >= sizeof name) return -1;
+    strcpy(name, base);
+    const char *dir = !slash ? "." : (slash == parent ? "/" : parent);
+    int pfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (pfd < 0) return errno == ENOENT ? 0 : -1;
+    int rc = albw_upd_rm_at(pfd, name, 0);
+    close(pfd);
+    return rc;
+#else
+    return albw_upd_win_rm(path, 0);
 #endif
 }
 

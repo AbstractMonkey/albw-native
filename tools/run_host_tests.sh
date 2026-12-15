@@ -135,7 +135,7 @@ import os, subprocess, sys
 
 TEXT_EXT = {".c", ".h", ".cpp", ".hpp", ".sh", ".py", ".yml", ".yaml", ".txt", ".md", ".html",
             ".json", ".xml", ".cfg", ".desktop", ".s", ".patch", ".java", ".svg"}
-TEXT_NAMES = {"VERSION", "AppRun", ".gitattributes", ".gitignore", "LICENSE"}
+TEXT_NAMES = {"VERSION", "AppRun", ".gitattributes", ".gitignore", "LICENSE", "LICENSE.MIT"}
 SHOW = 50
 
 def is_text(path):
@@ -313,6 +313,29 @@ if r_bad.returncode == 0:
     sys.stderr.write("gen_ssmap unexpectedly succeeded at 249 static ranges (should fail > 248)\n")
     sys.exit(1)
 
+# The Arabic text hooks (native/arabic/hooks.cpp) are a host-side cache in thread_local variables. With
+# -femulated-tls (Windows, Android) those become __emutls_v index slots in .data, filled lazily from a
+# per-process counter: restoring them in a fresh process makes two variables share one index (heap
+# overflow). They stay out of save states, as on Linux where they live in .tbss. So does the allocator's own
+# counter (runtime/emutls.o): restored, it would hand a variable first used after the load an index the
+# loading process already gave to another one.
+map_tls = os.path.join(tmp, "tls.map")
+with open(map_tls, "w") as f:
+    f.write("\n".join([
+        ".albw_rw 0x30100000 0x100",
+        "                0x30100000                albw_data",
+        ".data 0x09000000 0x1000",
+        " .data 0x09000000 0x10 build/nobj/native/sdk/menu_control.o",
+        " .data 0x09000100 0x50 build/nobj/native/arabic.o",
+        " .data 0x09000200 0x50 build/nobj-win/native/arabic.o",
+        " .bss 0x09000300 0x10 build/nobj-android/native/arabic_archive.o",
+        " .bss 0x09000400 0x24 build/nobj-win/native/runtime/emutls.o",
+    ]) + "\n")
+r_tls = subprocess.run(["python3", "tools/gen_ssmap.py", map_tls, "dummy"], capture_output=True, text=True)
+if r_tls.returncode != 0 or "menu_control.o" not in r_tls.stdout or "arabic" in r_tls.stdout or "emutls" in r_tls.stdout:
+    sys.stderr.write(f"gen_ssmap must save sdk objects but not native/arabic objects or runtime/emutls.o:\n{r_tls.stdout}{r_tls.stderr}\n")
+    sys.exit(1)
+
 # Verify checked-in AndroidManifest.xml template is valid XML with placeholders
 ns = "{http://schemas.android.com/apk/res/android}"
 tree = ET.parse("packaging/android/AndroidManifest.xml")
@@ -411,6 +434,8 @@ typedef uint32_t SDL_PropertiesID;
 typedef uint32_t SDL_InitFlags;
 typedef struct SDL_Gamepad SDL_Gamepad;
 typedef void (*SDL_FunctionPointer)(void);
+#define SDL_MESSAGEBOX_ERROR 0x10u
+extern bool SDL_ShowSimpleMessageBox(unsigned, const char *, const char *, void *);
 #define SDL_INIT_GAMEPAD 0x00002000u
 #define SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN "SDL.gamepad.cap.rumble"
 typedef enum {
@@ -520,6 +545,13 @@ suite_render_standalone() {
             -lm -lpthread -o "$TMP/texpack_async_test$m" || return 1
         "$TMP/texpack_async_test$m" || return 1
         resolve_sdl_cflags "$m"
+        # GitHub #137: clang 20 enables -Wtentative-definition-incomplete-type by default; force it on here
+        # (newer clang has it off) for both the desktop and the Android / GLES flavour of render.c
+        clang -m"$m" -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -fms-extensions \
+            -Wtentative-definition-incomplete-type -Inative/include "${SDL_CFLAGS[@]}" native/render/render.c || return 1
+        clang -m"$m" -std=gnu11 -fsyntax-only -Wall -Wextra -Werror -Wno-unused-parameter -fms-extensions \
+            -Wtentative-definition-incomplete-type -DALBW_ANDROID -DALBW_GLES -Inative/include "${SDL_CFLAGS[@]}" \
+            native/render/render.c || return 1
         # -ffp-contract=off here and in interp_sandbox_test: interp_math.c is built as tools/link.sh builds the game
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions -ffp-contract=off \
             -Inative/include "${SDL_CFLAGS[@]}" \
@@ -549,9 +581,43 @@ suite_platform_standalone() {
     local m
     local -a SDL_CFLAGS=()
     sed -n '/ALBW_RB_BLOCK_BEGIN/,/ALBW_RB_BLOCK_END/p' native/platform/platform.c > "$TMP/rb_block.inc" || return 1
+    # single-screen SCREEN flip decision (ALBW_SSFLIP_BLOCK: a bottom screen shown by hand goes back in the field)
+    sed -n '/ALBW_SSFLIP_BLOCK_BEGIN/,/ALBW_SSFLIP_BLOCK_END/p' native/platform/platform.c > "$TMP/ssflip_block.inc" || return 1
+    grep -q 'static int ss_screen_flips' "$TMP/ssflip_block.inc" || return 1
+    # Android: plat_poll hands the on-screen SCREEN button (vpad.c) to the SCREEN binding's path, after
+    # input_update (which rewrites in.screen) and before the single-screen flip decision (vpad_test below)
+    awk '/^int plat_poll\(void\)/,/^}/' native/platform/platform.c > "$TMP/plat_poll.c" || return 1
+    local upd_ln tap_ln flip_ln
+    upd_ln=$(grep -n 'input_update(&in' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    tap_ln=$(grep -n 'if (vpad_screen_tap()) in\.screen = 1;' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    flip_ln=$(grep -n 'ss_screen_flips(' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    [[ -n $upd_ln && -n $tap_ln && -n $flip_ln && $upd_ln -lt $tap_ln && $tap_ln -lt $flip_ln ]] || {
+        echo "plat_poll: 'if (vpad_screen_tap()) in.screen = 1;' must come after input_update and before ss_screen_flips" >&2
+        return 1
+    }
+    # ALBW_RECORD's item strip / bottom menu warning (PR #133 A1, qol_test): checked right after their
+    # handler, before the recorder takes the input
+    local menu_ln warn_ln rec_ln
+    menu_ln=$(grep -n 'g_menu_overlay = albw_menu_input(' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    warn_ln=$(grep -n 'plat_qol_rec_menu(g_menu_overlay || albw_strip_active());' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    rec_ln=$(grep -n 'plat_qol_input(&in);' "$TMP/plat_poll.c" | head -1 | cut -d: -f1)
+    [[ -n $menu_ln && -n $warn_ln && -n $rec_ln && $warn_ln -eq $((menu_ln + 1)) && $warn_ln -lt $rec_ln ]] || {
+        echo "plat_poll: plat_qol_rec_menu() must follow albw_menu_input() and come before plat_qol_input()" >&2
+        return 1
+    }
     # perf metrics: hook placement around the swap, the core and the event pump; smoke summary wait (SPEC 4.3)
     python3 native/platform/test/perf_wiring_check.py || return 1
+    # GitHub #102: a layout-editor drag bumps the render configuration generation on every move, not only at mouse-up
+    awk '/case SDL_EVENT_MOUSE_MOTION:/ { m = 1 } m && /layout_edit_update\(/ { u = 1 } m && u && /interp_note_cfg_event\(INTERP_CFG_RESIZE\)/ { ok = 1 }
+         m && /return 1;/ && u { exit } END { exit !ok }' native/platform/platform.c \
+        || { echo "platform.c: the layout drag (MOUSE_MOTION) must bump INTERP_CFG_RESIZE" >&2; return 1; }
     for m in "${ARCHES[@]}"; do
+        bash native/sdk/test/menu_control_test.sh "$m" || return 1
+        if [[ "$m" == 32 ]]; then
+            bash native/sdk/test/menu_handlers_test.sh || return 1
+            bash native/sdk/test/menu_frame_test.sh || return 1
+            bash native/sdk/test/item_strip_test.sh || return 1
+        fi
         # render-then-present wrapper of 0032259C (sdk/render_early.c; SPEC-frame-interpolation section 4)
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/sdk/render_early.c native/sdk/test/render_early_test.c -o "$TMP/render_early_test$m" || return 1
@@ -560,7 +626,7 @@ suite_platform_standalone() {
             native/platform/test/pacing_test.c -o "$TMP/pacing_test$m" || return 1
         "$TMP/pacing_test$m" || return 1
         # perf metrics: window statistics, attribution, state machine, output strings (SPEC-perf-metrics 6)
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+        clang -m"$m" -std=gnu11 -O1 -msse2 -mfpmath=sse -ffp-contract=off -Wall -Wextra -Werror \
             native/platform/test/perfstats_test.c -lm -o "$TMP/perfstats_test$m" || return 1
         "$TMP/perfstats_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
@@ -578,6 +644,14 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
             native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
         "$TMP/readback_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
+            native/platform/test/ss_flip_test.c -o "$TMP/ss_flip_test$m" || return 1
+        "$TMP/ss_flip_test$m" || return 1
+        # Android on-screen controls: the SCREEN button of single-screen landscape (PR #133 A3), run through
+        # the real vpad.c layout / hit / event code, layout.c and ss_screen_flips (no SDL needed)
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Inative/platform -I"$TMP" \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/test/vpad_test.c -lm -o "$TMP/vpad_test$m" || return 1
+        "$TMP/vpad_test$m" || return 1
         resolve_sdl_cflags "$m"
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror "${SDL_CFLAGS[@]}" \
             native/platform/test/rumble_test.c -lm -o "$TMP/rumble_test$m" || return 1
@@ -711,11 +785,30 @@ suite_linux_launch() {
 
 # --- 4b. Screen layout / layout.cfg (native/platform/layout.c & ui_layout.c) ---
 suite_layout() {
+    python3 native/arabic/check_recipes.py || return 1
+    if [[ "$NO_32BIT" != 1 ]]; then
+        clang -m32 -std=c++17 -O2 -fno-strict-aliasing -fno-exceptions -fno-rtti -Wall -Werror \
+            native/arabic/test.cpp -o "$TMP/arabic_test" || return 1
+        "$TMP/arabic_test" || return 1
+    fi
     local m
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
         "$TMP/layout_test$m" || return 1
+        # the game (services.c ALBW_CFGLANG_BLOCK) and the Esc menu (layout.c) agree on `language arabic`
+        sed -n '/ALBW_CFGLANG_BLOCK_BEGIN/,/ALBW_CFGLANG_BLOCK_END/p' native/sdk/services.c > "$TMP/cfgsvc_block.inc" || return 1
+        grep -q 'int cfg_language(void)' "$TMP/cfgsvc_block.inc" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            native/platform/layout.c native/sdk/test/cfg_language_test.c -o "$TMP/cfg_language_test$m" || return 1
+        local lc out
+        for lc in "ar 1" "AR 1" "arabic 1" "Arabic 1" '"ar" 0' "en 0" "french 0" "system 0"; do
+            # shellcheck disable=SC2086
+            out=$(env -u ALBW_LANGUAGE ALBW_LAYOUT_CFG="$TMP/cfg_language.cfg" LANG=de_DE.UTF-8 \
+                "$TMP/cfg_language_test$m" $lc 2>&1) || { echo "$out"; return 1; }
+        done
+        out=$(ALBW_LANGUAGE=arabic ALBW_LAYOUT_CFG="$TMP/cfg_language.cfg" LANG=de_DE.UTF-8 \
+            "$TMP/cfg_language_test$m" ar 1 2>&1) || { echo "$out"; return 1; }
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
             native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_layout_test.c \
             -lm -o "$TMP/ui_layout_test$m" || return 1
@@ -755,14 +848,35 @@ EOF
 
 # --- 5. Runtime savestate / ss_convert compile checks ---
 suite_runtime_ss_compile() {
+    local -a SDL_CFLAGS=()
     local m
     for m in "${ARCHES[@]}"; do
         local cf=(-m"$m" -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing
                   -msse2 -mfpmath=sse -ffp-contract=off -Inative/include)
         clang "${cf[@]}" -Werror -c native/runtime/ss_convert.c -o "$TMP/ss_convert_$m.o" || return 1
         clang "${cf[@]}" -c native/runtime/savestate.c -o "$TMP/savestate_$m.o" || return 1
+        # state byte streams: a huge section length cannot wrap the bounds checks (GitHub #119)
+        mkdir -p "$TMP/ssbuf" || return 1
+        sed -n '/ALBW_SSBUF_BLOCK_BEGIN/,/ALBW_SSBUF_BLOCK_END/p' native/runtime/pmem.c > "$TMP/ssbuf/ssbuf_block.inc" || return 1
+        grep -q 'const void \*ss_get_section' "$TMP/ssbuf/ssbuf_block.inc" || return 1
+        clang "${cf[@]}" -Werror -I"$TMP/ssbuf" native/runtime/test/ssbuf_test.c -o "$TMP/ssbuf_test_$m" || return 1
+        "$TMP/ssbuf_test_$m" || return 1
+        # the LSID section check (sdk/light.c), run before the game state is replaced (GitHub #119)
+        { echo '#include <stdlib.h>'
+          sed -n '/ALBW_LIGHT_SIDE_BEGIN/,/ALBW_LIGHT_SIDE_END/p' native/sdk/light.c
+          sed -n '/ALBW_LIGHT_SSCHECK_BEGIN/,/ALBW_LIGHT_SSCHECK_END/p' native/sdk/light.c; } > "$TMP/ssbuf/light_ss_block.inc" || return 1
+        grep -q 'int light_ss_check' "$TMP/ssbuf/light_ss_block.inc" || return 1
+        clang "${cf[@]}" -Werror -I"$TMP/ssbuf" native/sdk/test/light_ss_check_test.c -o "$TMP/light_ss_check_test_$m" || return 1
+        "$TMP/light_ss_check_test_$m" || return 1
+        # savestate.c refuses a damaged renderer section before the write-back (GitHub #119)
+        awk '/render_pool_check\(pool, pn\)/ { c = NR } /2\. write back/ { w = NR } END { exit !(c && w && c < w) }' \
+            native/runtime/savestate.c || { echo "savestate.c: renderer section checks must run before the write-back" >&2; return 1; }
         clang "${cf[@]}" -Werror native/runtime/test/ss_romfs_test.c -o "$TMP/ss_romfs_test_$m" || return 1
         "$TMP/ss_romfs_test_$m" || return 1
+        resolve_sdl_cflags "$m"
+        clang "${cf[@]}" "${SDL_CFLAGS[@]}" -fms-extensions -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            native/arabic/state_test.c native/sdk/fs.c native/runtime/pmem.c -o "$TMP/arabic_state_$m" || return 1
+        "$TMP/arabic_state_$m" || return 1
         # --defsym aliases take their function's size, not the padding span (GitHub #79); a
         # misaligned typed access traps (the SYMS trailer is unaligned)
         clang "${cf[@]}" -Werror -fsanitize=alignment -fsanitize-trap=alignment \

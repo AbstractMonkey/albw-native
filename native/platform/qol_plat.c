@@ -10,7 +10,9 @@
  *   record / replay ALBW_RECORD=<file> writes each frame's input as a step script; ALBW_REPLAY=<file>
  *                   plays one back, and a "mark X Y Z" checkpoint that misses Link's position by more
  *                   than ALBW_REPLAY_TOL (default 0.5) stops the run. ALBW_RECORD_MARK=N (default 60,
- *                   0 = none) writes a checkpoint every N frames.
+ *                   0 = none) writes a checkpoint every N frames. The controller's item strip and bottom
+ *                   menu are not recorded (qol.h QOL_REC_MENU_START): a warning when recording starts,
+ *                   and once more the first time either is used.
  *   controller light layout.cfg gamepad_led: red flash on damage, amber breathing at low health
  *   bug report      Esc > Support > Create bug report: bug-reports/albw-report-<time>/ next to the log
  *                   (report.txt, the logs, both screens as PNG); names of the user and the home
@@ -42,6 +44,7 @@ static struct {
     FILE *rec;                    /* ALBW_RECORD */
     QolRecorder recorder;
     long rec_mark_every, rec_frames, rec_last_frame;
+    int rec_menu_warned;          /* QOL_REC_MENU_USED printed (once per session) */
     char *rp_text;                /* ALBW_REPLAY script */
     QolReplay rp;
     int rp_on, rp_has_cur;
@@ -368,6 +371,13 @@ static __attribute__((noinline)) void plat_qol_input(PlatInput *pi) {
     }
 }
 
+/* plat_poll, after the controller's item strip / bottom menu handler (albw_menu_input): used = either is
+ * open. While recording, the first use is reported: what they do is not in the recording. */
+static __attribute__((noinline)) void plat_qol_rec_menu(int used) {
+    if (g_qol.rec && qol_rec_menu_used(&g_qol.rec_menu_warned, used))
+        fprintf(stderr, QOL_REC_MENU_USED "\n", g_qol.rec_frames);
+}
+
 static __attribute__((noinline)) void qol_record_replay_init(void) {
     const char *rp = getenv("ALBW_REPLAY"), *rec = getenv("ALBW_RECORD");
     if (rp && *rp) {
@@ -398,6 +408,7 @@ static __attribute__((noinline)) void qol_record_replay_init(void) {
         g_qol.rec_mark_every = me && *me ? atol(me) : 60;
         fprintf(g_qol.rec, "# ALBW input recording: play it back with ALBW_REPLAY=<this file>\n");
         fprintf(stderr, "record: %s (a mark every %ld frames)\n", rec, g_qol.rec_mark_every);
+        fprintf(stderr, QOL_REC_MENU_START "\n");
     }
 }
 

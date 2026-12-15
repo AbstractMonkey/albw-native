@@ -658,23 +658,41 @@ static int vtx_upload(H3dVtx *v, uint32_t verts) {
     int fresh_vao = !v->vao, fresh_vbo = !v->vbo;
     if (fresh_vao) glGenVertexArrays(1, &v->vao);
     if (fresh_vbo) glGenBuffers(1, &v->vbo);
-    if (!v->vao || !v->vbo) { v->dirty = 1; return 0; }
+    /* a fresh name that is given up here is never kept: kept, the retry would take it for a checked one and skip
+       its first-bind check (#102). The VAO name is dropped, not deleted (gl.h has no glDeleteVertexArrays) */
+#define H3D_VTX_FAIL() do { \
+        if (fresh_vbo && v->vbo) { glDeleteBuffers(1, &v->vbo); v->vbo = 0; } \
+        if (fresh_vao) v->vao = 0; \
+        v->dirty = 1; \
+        return 0; \
+    } while (0)
+    if (!v->vao || !v->vbo) H3D_VTX_FAIL();
     /* a fresh name's first bind is checked by a binding query before anything is written through it (GL keeps the
        previous binding when it rejects a bind: the data / attribute pointers would land in render.c's stream VBO or
        VAO). The buffer first: GL_ARRAY_BUFFER is not VAO state, so a rejected buffer leaves the bound VAO (and
        render.c's VAO shadow) as found; a rejected VAO bind leaves it too */
+    /* put back when a fresh VAO's bind is rejected: a dropped draw leaves GL_ARRAY_BUFFER as found (#102). Queried
+       only then (once per model): a glGet per upload can stall drivers with threaded dispatch */
+    GLint prev_ab = 0;
+    if (fresh_vao) glGetIntegerv(0x8894 /* GL_ARRAY_BUFFER_BINDING */, &prev_ab);
     glBindBuffer(GL_ARRAY_BUFFER, v->vbo);
     if (fresh_vbo) {
         GLint cur = 0;
         glGetIntegerv(0x8894 /* GL_ARRAY_BUFFER_BINDING */, &cur);
-        if ((GLuint)cur != v->vbo) { glDeleteBuffers(1, &v->vbo); v->vbo = 0; v->dirty = 1; return 0; }
+        if ((GLuint)cur != v->vbo) H3D_VTX_FAIL();   /* rejected: the previous binding is still there */
     }
     glBindVertexArray(v->vao);
     if (fresh_vao) {
         GLint cur = 0;
         glGetIntegerv(0x85B5 /* GL_VERTEX_ARRAY_BINDING */, &cur);
-        if ((GLuint)cur != v->vao) { v->vao = 0; v->dirty = 1; return 0; }   /* the name is dropped (gl.h has no glDeleteVertexArrays) and made again */
+        if ((GLuint)cur != v->vao) {   /* the VAO name is dropped and made again; the checked VBO is kept */
+            glBindBuffer(GL_ARRAY_BUFFER, (GLuint)prev_ab);
+            v->vao = 0;
+            v->dirty = 1;
+            return 0;
+        }
     }
+#undef H3D_VTX_FAIL
     /* the game's vertex buffers, one after the other in the GL buffer (usually just one) */
     int nb = h3d_vtx_ext(v) && v->nbuffers > 1 ? (v->nbuffers < H3D_MAX_VBUF ? v->nbuffers : H3D_MAX_VBUF) : 1;
     int dyn = h3d_vtx_ext(v) && v->dynamic;

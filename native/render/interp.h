@@ -439,6 +439,7 @@ int render_display_shown(const void *mem);
    the render lock; restores the read framebuffer binding; refuses with a pixel-pack buffer bound or non-default pack
    state; GL errors bracketed. Returns 1 and a malloc'd *px (caller frees), 0 when not readable. */
 int render_debug_read_screen(int which, int screen, uint8_t **px, int *w, int *h);
+unsigned render_debug_screen_fbo(void);   /* the framebuffer the last successful read above read */
 
 /* ------------------------------------------------------------------ test hooks (interp_sandbox_test) */
 

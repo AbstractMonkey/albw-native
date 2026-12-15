@@ -5,6 +5,7 @@
  * preview, Fable Lorule-violet modified dots + inline Confirm/Cancel + universal Reset,
  * and MTSDF proportional typography via ui_layout.c & ui_draw.c.
  */
+#include "../arabic/archive.h"
 #include <ctype.h>
 #include <sys/stat.h>
 
@@ -116,7 +117,7 @@ static const char *bind_action_label(int a) {
         "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
         "Circle Pad Up", "Circle Pad Down", "Circle Pad Left", "Circle Pad Right",
         "C-Stick Up", "C-Stick Down", "C-Stick Left", "C-Stick Right",
-        "Input Menu", "Esc Menu", "Other Screen", "Walk"
+        "Input Menu", "Esc Menu", "Bottom Menu", "Walk"
     };
     return (unsigned)a < IN_ACTION_COUNT ? L[a] : "?";
 }
@@ -708,6 +709,28 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
     return mod;
 }
 
+/* Keep the preview out of every unrelated layout save. Only MI_LANG being
+ * armed makes pending_language live. Moving away or cancelling discards it. */
+static const char *const language_names[] = {
+    "System", "English", "French", "German", "Italian", "Spanish", "Arabic"
+};
+static int pending_language;
+
+static int menu_language(void) {
+    return g_confirm_mi == MI_LANG ? pending_language : g_layout_cfg.language;
+}
+
+static void menu_preview_language(int choice) {
+    menu_disarm_confirm();
+    if (cfg_language_forced()) {
+        menu_set_note("Language locked by ALBW_LANGUAGE");
+        return;
+    }
+    if (choice == g_layout_cfg.language) return;
+    pending_language = choice;
+    menu_arm_confirm(MI_LANG);
+}
+
 static MENU_NOINLINE int menu_reset_item(int i) {
     LayoutConfig def;
     layout_defaults(&def);
@@ -723,7 +746,7 @@ static MENU_NOINLINE int menu_reset_item(int i) {
         return 1;
     }
     switch (i) {
-    case MI_LANG: g_layout_cfg.language = def.language; plat_layout_changed(); break;
+    case MI_LANG: menu_preview_language(def.language); return 1;
     case MI_FULLSCREEN: plat_fullscreen_set(def.fullscreen); break;
     case MI_RES: plat_apply_render_scale(def.render_scale); g_layout_cfg.render_scale = render_get_scale(); plat_layout_changed(); break;
     case MI_WIDE: plat_widescreen_set(def.widescreen); break;
@@ -788,7 +811,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_SS_LOAD: return "Restore the saved snapshot from the active slot (shortcut F7).";
     case MI_SET_SEL: return "Select a speedrun or practice save-set folder from save-sets/.";
     case MI_SET_LOAD: return "Back up current save files, apply the selected save set, and restart.";
-    case MI_LANG: return "Game text language. Saved immediately; takes effect after Reset game.";
+    case MI_LANG: return "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost.";
     case MI_CONTROLS: return "Reload input.cfg from disk after manual edits.";
     case MI_RESET: return "Restart the game cleanly from boot. Unsaved game progress is lost.";
     case MI_QUIT: return "Close the application safely.";
@@ -802,7 +825,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_WINDOWS: return "Use separate OS windows per 3DS screen or one joined window (shortcut F5).";
     case MI_FULLSCREEN: return "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).";
     case MI_RES: return "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.";
-    case MI_SINGLE: return "Focus on one 3DS screen at a time; Tab / Right-Stick flips screens (F9).";
+    case MI_SINGLE: return "Focus on one 3DS screen (F9). Tab / Right-Stick opens the bottom menu.";
     case MI_SS_ITEMS: return "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.";
     case MI_WIDE: return "Render top screen at true 16:9 widescreen field of view without stretching (F10).";
     case MI_ZOOM: return "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.";
@@ -929,10 +952,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->armed = set_armed();
         break;
     case MI_LANG: {
-        static const char *const nm[] = { "System", "English", "French", "German", "Italian", "Spanish" };
-        snprintf(lbl, ln, "Game language");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.language < 6 ? g_layout_cfg.language : 0]);
-        spec->kind = UI_ROW_CYCLE;
+        int lang = menu_language();
+        const char *name = language_names[(unsigned)lang < 7 ? lang : 0];
+        spec->armed = g_confirm_mi == MI_LANG;
+        snprintf(lbl, ln, "%s", spec->armed ? name : "Game language");
+        snprintf(val, vn, "%s", name);
+        spec->kind = UI_ROW_RESTART_CYCLE;
         spec->has_stepper = 1;
         break;
     }
@@ -1373,6 +1398,18 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
     menu_disarm_confirm();
     switch (i) {
     case MI_QUIT: g_quit_req = 1; g_menu_open = 0; break;
+    case MI_LANG: {
+        LayoutConfig next = g_layout_cfg;
+        next.language = pending_language;
+        if (layout_save(&next, NULL)) {
+            menu_set_note("Cannot save language. Game unchanged.");
+            break;
+        }
+        g_layout_cfg.language = next.language;
+        fprintf(stderr, "menu: restarting for language %s\n", language_names[next.language]);
+        plat_restart();
+        break;
+    }
     case MI_RESET: fprintf(stderr, "menu: reset game\n"); plat_restart(); break;
     case MI_SET_LOAD: set_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_SET_LOAD; set_load(); break;
     case MI_UPD_INSTALL: g_upd_install_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_UPD_INSTALL; menu_upd_install_press(); break;
@@ -1490,9 +1527,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     case MI_SINGLE: plat_single_screen_set(!g_layout_cfg.single_screen); break;
     case MI_SS_ITEMS: g_layout_cfg.ss_items ^= 1; plat_layout_changed(); break;
     case MI_LANG:
-        g_layout_cfg.language = (g_layout_cfg.language + (dir < 0 ? 5 : 1)) % 6;
-        if (layout_save(&g_layout_cfg, NULL) == 0) menu_set_note("Language saved: File > Reset game to apply");
-        else menu_set_note("Cannot save language setting");
+        menu_preview_language((menu_language() + (dir < 0 ? 6 : 1)) % 7);
         break;
     case MI_TOUCH:
         g_layout_cfg.touch_controls = (g_layout_cfg.touch_controls + (dir < 0 ? 2 : 1)) % 3;
@@ -1694,6 +1729,14 @@ static MENU_NOINLINE void menu_switch(int d) {
     g_menu_scroll_y = 0.0f;
 }
 
+static void menu_accept(int mi, int dir) {
+    if (mi == MI_LANG && g_confirm_mi == mi && dir > 0) {
+        if (menu_confirm_click_ready()) menu_exec_confirm(mi);
+    } else {
+        menu_activate(mi, dir);
+    }
+}
+
 static MENU_NOINLINE void menu_adjust(int dir) {
     int items[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
@@ -1708,7 +1751,7 @@ static MENU_NOINLINE void menu_adjust(int dir) {
     UiRowSpec sp;
     char lbl[96], val[96];
     menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
-    if (sp.kind == UI_ROW_TOGGLE || sp.kind == UI_ROW_CYCLE)
+    if (sp.kind == UI_ROW_TOGGLE || sp.kind == UI_ROW_CYCLE || sp.kind == UI_ROW_RESTART_CYCLE)
         menu_activate(mi, dir);
 }
 
@@ -2065,7 +2108,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         }
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n)
-                menu_activate(items[g_menu_sel], shift ? -1 : 1);
+                menu_accept(items[g_menu_sel], shift ? -1 : 1);
         }
         else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && !e->key.repeat) {
             menu_adjust(1);
@@ -2108,7 +2151,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: menu_switch(-1); break;
         case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: menu_switch(1); break;
         case SDL_GAMEPAD_BUTTON_SOUTH:
-            if (g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
+            if (g_menu_sel >= 0 && g_menu_sel < n) menu_accept(items[g_menu_sel], 1);
             break;
         case SDL_GAMEPAD_BUTTON_WEST:
             if (g_menu_sel >= 0 && g_menu_sel < n) menu_reset_item(items[g_menu_sel]);
@@ -2225,6 +2268,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
                     plat_single_screen_flip();
                 break;
             case UI_HIT_ROW_CONFIRM:
+                if (back && g_confirm_mi == MI_LANG) break;
                 if (hr.index >= 0 && hr.index < n && menu_confirm_click_ready()) menu_exec_confirm(items[hr.index]);
                 break;
             case UI_HIT_ROW_CANCEL:
@@ -2426,12 +2470,19 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
         /* Right-hand row controls */
         if (rl->spec.armed) {
+            float button_px = val_px;
+            if (mi == MI_LANG) {
+                float width = uid_maxf(ui_text_width("Restart", val_px), ui_text_width("Cancel", val_px));
+                if (width > rl->confirm_btn.w * 0.92f)
+                    button_px *= rl->confirm_btn.w * 0.92f / width;
+            }
             ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
-            ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, val_px, UI_COL_INK, "Confirm");
+            ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, mi == MI_LANG ? "Restart" : "Confirm");
             ui_round_rect(rl->cancel_btn, 6.0f * dp, UI_COL_SURFACE);
             ui_round_rect_outline(rl->cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER_HI);
-            ui_text_centered_y(rl->cancel_btn, 0, 4.0f * dp, val_px, UI_COL_INK_MUTED, "Cancel");
-        } else {
+            ui_text_centered_y(rl->cancel_btn, 0, 4.0f * dp, button_px, UI_COL_INK_MUTED, "Cancel");
+        }
+        if (!rl->spec.armed || rl->spec.has_stepper) {
             if (rl->spec.modified && rl->reset_btn.w > 0.0f) {
                 ui_round_rect(rl->reset_btn, 6.0f * dp, UI_COL_VIOLET_SOFT);
                 ui_round_rect_outline(rl->reset_btn, 6.0f * dp, 1.0f * dp, ui_col_alpha(UI_COL_VIOLET, 0.70f));
@@ -2564,7 +2615,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         UiRect fr = g_menu_wl.footer;
         ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
         UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
-        if (g_menu_wl.detail_card.w <= 0.0f && g_menu_note_live[0]) {
+        if (g_confirm_mi == MI_LANG) {
+            ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD,
+                g_input_hint_kind == 1 ? "Unsaved progress will be lost!   A Restart   B Cancel" :
+                                         "Unsaved progress will be lost!   Enter Restart   Esc Cancel");
+        } else if (g_menu_wl.detail_card.w <= 0.0f && g_menu_note_live[0]) {
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
         } else {
             const char *legend =

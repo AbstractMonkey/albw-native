@@ -95,6 +95,7 @@ ROp fraglight_op(int kind, const void *payload, size_t n);
 void fraglight_exec(const ROp *op);
 void fraglight_reset(void);
 size_t fraglight_export(void **out);           /* save states: LUT / material registries */
+int fraglight_check(const void *in, size_t n);   /* reads only: 0 = well formed */
 int fraglight_import(const void *in, size_t n);
 
 /* the hand-written GLSL (fragment program part, inside #if FL; see fraglight.c) */

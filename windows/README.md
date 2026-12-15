@@ -4,10 +4,9 @@
 and `build/ALBW-windows.zip`: a self-contained folder that runs on 64-bit and 32-bit Windows 10 / 11
 by double-clicking `ALBW.exe`.
 
-**Status (v0.4.1):** Essentially fully playable on real Windows 10 / 11 hardware (NVIDIA and AMD
-GPUs verified), with one known crash issue remaining in the final post-boss cutscenes (issue #69;
-the credits and post-credits scene still play). Release zips still carry the
-`ALBW-windows-v<version>-experimental.zip` filename.
+**Status:** Fully playable on real Windows 10 / 11 hardware (NVIDIA and AMD GPUs verified). Release
+zips are named `ALBW-windows-v<version>.zip` (`-experimental.zip` up to v0.6.1; the one-click updater
+accepts both names).
 
 ## How it works
 

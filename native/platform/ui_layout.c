@@ -591,6 +591,36 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         rl->row = (UiRect){ rx, ry, rw, wl->row_h };
         rl->active = (ry + wl->row_h >= wl->body_clip.y - 2.0f) && (ry <= wl->body_clip.y + wl->body_clip.h + 2.0f);
 
+        /* Keep arrows stationary while browsing. A second click on either
+         * arrow must never land on Restart, even after the debounce time. */
+        if (rl->spec.kind == UI_ROW_RESTART_CYCLE) {
+            float gap = 4.0f * dp;
+            float left = rx + 10.0f * dp, right = rx + rw - 10.0f * dp;
+            float cy = compact_rows ? ry + 32.0f * dp : ry + (wl->row_h - btn_h) * 0.5f;
+            float available = right - left;
+            if (!compact_rows) available -= ui_minf(96.0f * dp, available * 0.40f);
+            float step = ui_minf(step_sz, available * 0.16f);
+            float w = ui_minf(78.0f * dp, (available - 2 * step - 3 * gap) * 0.5f);
+            float x = right - step - gap - 2 * w - gap;
+            rl->inc_btn = (UiRect){ right - step, cy, step, btn_h };
+            rl->dec_btn = (UiRect){ x - gap - step, cy, step, btn_h };
+            if (rl->spec.armed) {
+                rl->confirm_btn = (UiRect){ x, cy, w, btn_h };
+                rl->cancel_btn = (UiRect){ x + w + gap, cy, w, btn_h };
+            } else {
+                float width = 2 * w + gap;
+                if (rl->spec.modified) {
+                    float reset = ui_minf(reset_w, width * 0.30f);
+                    width -= reset + gap;
+                    rl->reset_btn = (UiRect){ x + width + gap, cy, reset, btn_h };
+                }
+                rl->value_pill = (UiRect){ x, cy, width, btn_h };
+            }
+            rl->label = compact_rows ? (UiRect){ left, ry + 2 * dp, right - left, 28 * dp }
+                                     : (UiRect){ left, ry, rl->dec_btn.x - gap - left, wl->row_h };
+            continue;
+        }
+
         if (compact_rows) {
             float lx = rx + 10.0f * dp;
             float right_top = rx + rw - 8.0f * dp;

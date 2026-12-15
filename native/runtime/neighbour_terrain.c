@@ -2,7 +2,7 @@
  *
  * The problem. The game keeps ONE overworld area loaded (two while the screen scrolls from one
  * to the next). On the 3DS screen nothing else is ever visible. With the port's zoom-out
- * (Esc > Video > Zoom, up to 200 %) the camera sees past the area's edge, where nothing is
+ * (Esc > Display > Camera zoom out, up to 200 %) the camera sees past the area's edge, where nothing is
  * loaded: the clear colour (blue) shows. Culling is not the cause (ALBW_CULL_MARGIN=100 +
  * ALBW_NO_CULL_LISTS=1 give the same picture).
  *

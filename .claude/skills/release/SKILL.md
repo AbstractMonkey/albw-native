@@ -45,12 +45,12 @@ This takes ~15-20 min; run it in the background and wait on it.
 ## 4. Windows smoke test (real GPU)
 - First check that no ALBW is running (`Get-Process ALBW*`); never close Sean's game yourself, ask.
 - Copy the zip from WSL, then run:
-  `pwsh -NoProfile -File tools/smoke_release_windows.ps1 -Zip <ALBW-windows-vX.Y.Z-experimental.zip>`.
+  `pwsh -NoProfile -File tools/smoke_release_windows.ps1 -Zip <ALBW-windows-vX.Y.Z.zip>`.
 
 ## 5. Draft release
 ```
 gh release create vX.Y.Z -R spacestate1/albw-native --draft --target "$(cat CANDIDATE_SHA)" --title vX.Y.Z --notes-file notes.md
-gh release upload vX.Y.Z -R spacestate1/albw-native ALBW-native-vX.Y.Z-x86_64.AppImage ALBW-windows-vX.Y.Z-experimental.zip SHA256SUMS
+gh release upload vX.Y.Z -R spacestate1/albw-native ALBW-native-vX.Y.Z-x86_64.AppImage ALBW-windows-vX.Y.Z.zip SHA256SUMS
 ```
 `--target` needs the full SHA (`CANDIDATE_SHA` from `release.sh`); a short one is rejected. Stop here and report to Sean: the assets, checksums, the smoke verdicts (Linux scenarios plus Windows), and the draft issue replies.
 

@@ -1733,6 +1733,60 @@ static void test_fraglight_ss_count_overflow(void) {
     }
 }
 
+/* save states: the read-only section checks savestate.c runs before the game state is replaced (GitHub #119;
+ * LSID: native/sdk/test/light_ss_check_test.c).
+ * A damaged section is refused by the check, and a refused import leaves the live state as it was. */
+static void test_ss_section_checks(void) {
+    /* POOL */
+    void *cur = NULL;
+    size_t n = render_pool_export(&cur);
+    CHECK(cur && n >= 8);
+    CHECK(render_pool_check(cur, n) == 0);
+    CHECK(render_pool_check(cur, n - 1) == -1 || n == 8);   /* cut short (an empty pool is just the header) */
+    CHECK(render_pool_check(cur, 7) == -1);
+    CHECK(render_pool_check(NULL, 0) == -1);
+    {
+        uint8_t b[8 + 4 + 4];
+        uint32_t np = 1;
+        uint16_t len = 0xFFFF;   /* longer than an op */
+        memcpy(b, "POOL", 4); memcpy(b + 4, &np, 4);
+        b[8] = 0; b[9] = 1; memcpy(b + 10, &len, 2);
+        CHECK(render_pool_check(b, sizeof b) == -1);
+        len = 8;                 /* fits an op, but runs past the section */
+        memcpy(b + 10, &len, 2);
+        CHECK(render_pool_check(b, sizeof b) == -1);
+        np = 0xFFFFFFFFu;        /* more slots than the pool can hold */
+        memcpy(b + 4, &np, 4);
+        CHECK(render_pool_check(b, sizeof b) == -1);
+        memcpy(b, "POOX", 4);
+        np = 0; memcpy(b + 4, &np, 4);
+        CHECK(render_pool_check(b, 8) == -1);
+        /* a refused import keeps the pool */
+        np = 1; len = 0xFFFF;
+        memcpy(b, "POOL", 4); memcpy(b + 4, &np, 4); memcpy(b + 10, &len, 2);
+        CHECK(render_pool_import(b, sizeof b) == -1);
+        void *after = NULL;
+        CHECK(render_pool_export(&after) == n && after && !memcmp(after, cur, n));
+        free(after);
+    }
+    free(cur);
+    /* FLR2 */
+    cur = NULL;
+    n = fraglight_export(&cur);
+    CHECK(cur && n >= 12 && fraglight_check(cur, n) == 0);
+    if (n > 12) CHECK(fraglight_check(cur, n - 1) == -1);
+    CHECK(fraglight_check(cur, 11) == -1 && fraglight_check(NULL, 0) == -1);
+    {
+        uint8_t b[12];
+        uint32_t big = 0x40000000u, zero = 0;
+        memcpy(b, "FLR2", 4); memcpy(b + 4, &big, 4); memcpy(b + 8, &zero, 4);
+        CHECK(fraglight_check(b, sizeof b) == -1);
+        memcpy(b, "FLRX", 4); memcpy(b + 4, &zero, 4);
+        CHECK(fraglight_check(b, sizeof b) == -1);
+    }
+    free(cur);
+}
+
 int main(void) {
     /* Run ALBW_NO_GLSHADOW=1 kill-switch suite in an isolated forked child BEFORE init */
     test_no_glshadow_kill_switch();
@@ -1762,6 +1816,7 @@ int main(void) {
     test_fog_partial_and_ss_reset();
     test_fraglight_ss_lut_repair();
     test_fraglight_ss_count_overflow();
+    test_ss_section_checks();
 
     if (g_failures) {
         fprintf(stderr, "render_shadow_test (%zu-bit): %d FAILED\n", sizeof(void *) * 8, g_failures);

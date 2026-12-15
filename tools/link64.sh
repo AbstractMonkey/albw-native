@@ -36,7 +36,9 @@ if [[ "${ALBW_FCONV_INTERIM:-1}" == 1 ]] && ls -d $B/decomp64/ghidra_fallback/*_
    && [[ ! -f $B/fconv_interim64.stamp || $B/decomp64/report.json -nt $B/fconv_interim64.stamp ]]; then
     python3 tools/fconv_interim.py --arch x86_64 | tail -1
 fi
-NATIVE=()
+clang "${CFLAGS[@]}" -std=c++17 -fno-exceptions -fno-rtti -c native/arabic/hooks.cpp -o "$O/arabic.o"
+clang "${CFLAGS[@]}" -c native/arabic/archive.c -o "$O/arabic_archive.o"
+NATIVE=("$O/arabic.o" "$O/arabic_archive.o")
 # the decompiled-code directories (as link.sh): Ghidra-style C, pointer words of game memory
 # kept 4 bytes by tools/ptr32.py --native
 # (headers: the decomp build's shared/include, as link.sh's -I$DEC/shared/include, then decomp/include

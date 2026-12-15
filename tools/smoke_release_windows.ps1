@@ -2,7 +2,7 @@
 # to a temporary folder, start ALBW.exe with isolated HOME / save / state folders, and require the title
 # screen at a given frame. Live saves and settings are never touched (AGENTS.md section 7).
 #
-#   pwsh tools/smoke_release_windows.ps1 -Zip <ALBW-windows-vX.Y.Z-experimental.zip> [-Version X.Y.Z] [-Frame 900] [-TimeoutSec 180]
+#   pwsh tools/smoke_release_windows.ps1 -Zip <ALBW-windows-vX.Y.Z.zip> [-Version X.Y.Z] [-Frame 900] [-TimeoutSec 180]
 #
 # Exit status: 0 = pass, 1 = fail, 2 = usage / setup (ALBW already running, no ROM).
 param(

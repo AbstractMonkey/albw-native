@@ -1,4 +1,4 @@
-/* Debug tools (#included by platform.c): warp to a room and spawn an enemy, used by the Esc > Debug
+/* Debug tools (#included by platform.c): warp to a room and spawn an enemy, used by Esc > Advanced
  * menu (menu.c) and by the ALBW_ROUTE steps `scene` / `spawn`. These are the port's own tools; the
  * retail game has no debug menu.
  *
@@ -14,8 +14,10 @@
 
 int albw_debug_ready(const char *name);
 
-/* the order of the game's course name table (EU 0x120398); rooms = stage files on the ROM (from 1);
- * label NULL: not offered in the menu */
+/* the order of the game's course name table (EU 0x120398, built by 00120024; the strings are consecutive
+ * in code.bin, AttractionDark 001204BC then EnemyAttackS / M / L 001204CC / DC / EC); rooms = stage files
+ * on the ROM (from 1); label NULL: not offered in the menu. 0x1B..31 are dummies. The three EnemyAttack
+ * courses are the Treacherous Tower's 5 / 15 / 50 floors (docs/research/save-layout-notes.md, GitHub #135) */
 typedef struct { const char *name, *label; int rooms; } DbgCourse;
 static const DbgCourse dbg_courses[] = {
     {"FieldLight", "Hyrule field", 45}, {"FieldDark", "Lorule field", 40},   /* 41-43: not in the scene table */
@@ -29,7 +31,9 @@ static const DbgCourse dbg_courses[] = {
     {"DungeonIce", "Ice Ruins", 1}, {"DungeonSand", "Desert Palace", 3},
     {"DungeonKame", "Turtle Rock", 3}, {"DungeonGanon", "Lorule Castle", 1},
     {"DungeonBoss", "Final boss", 1}, {"AttractionLight", "Hyrule minigames", 5},
-    {"AttractionDark", "Lorule minigames", 3}};
+    {"AttractionDark", "Lorule minigames", 3}, {"EnemyAttackS", "Treacherous Tower (beginner)", 5},
+    {"EnemyAttackM", "Treacherous Tower (intermediate)", 15}, {"EnemyAttackL", "Treacherous Tower (advanced)", 50}};
+_Static_assert(sizeof dbg_courses / sizeof *dbg_courses == 0x1B, "dbg_courses: courses 0..0x1A of the game's table");
 #define DBG_COURSES ((int)(sizeof dbg_courses / sizeof *dbg_courses))
 
 /* the current course (0..) and room (from 1); 0 when there is no scene yet */
