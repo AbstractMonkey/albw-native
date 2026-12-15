@@ -130,13 +130,18 @@ Upstream has 204 new single-file `honest` sources for such functions, and they w
 
 Both reviewers judged each of the 55 to behave like the ARM on i386, except that `0044B264`'s
 float-to-int conversion differs for NaN or out-of-range (|x| >= 2^31) positions. A cross-family
-review found one more edge case: `0040C73C` tests its `bool` enable byte (+0x5E) for 1, where the
-ARM tests for nonzero; the game only stores 0 or 1 there (`0040C694`, `0040CA14`).
+review found two more edge cases:
+- `0040C73C` tests its `bool` enable byte (+0x5E) for 1, where the ARM tests for nonzero; the game
+  only stores 0 or 1 there (`0040C694`, `0040CA14`).
+- `0022E3B4` reads its callee `0058A8F0` as a word, and so did the Ghidra version it replaces.
 
 27 of the 55 are layout-critical on x86-64, and their retired Ghidra texts are bundled in
-`ghidra_alt/`. `boolret.txt` gains an adapter for `0052E2B8`, which the link does not detect:
-`setne %al; orb 0x3(%esp), %al` leaves the upper bits of `%eax` from a call result, whereas the ARM
-returns 0 or 1.
+`ghidra_alt/`. `boolret.txt` gains adapters for two functions the link does not detect, whereas the
+ARM returns 0 or 1:
+- `0052E2B8`: `setne %al; orb 0x3(%esp), %al` leaves the upper bits of `%eax` from a call result;
+- `0058A8F0` (for `0022E3B4` and its other callers): its `m10 < 0` path returns `setae %al` with a
+  game pointer in the upper bits of `%eax`, and its last path ends `andl $0x1, %eax`, which the
+  machine-code check does not accept.
 
 ## 64-bit layout (`ghidra_alt/`, GitHub #64)
 
