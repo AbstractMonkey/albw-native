@@ -85,10 +85,11 @@ Also from `10a229df`:
 Checked against upstream `c84a86aa` (2026-12-13). It withdrew 13 matches that never really matched:
 armlink had replaced a `bl` with the callee's single instruction, and upstream's byte comparison
 masks `bl` words. Three of them still ship here, and each behaves like the EU ARM on i386:
-- `001064D0`: its TU-local `set()` is exactly the `str r1, [r0, #0x18]` that the ARM has in place
-  of the call;
-- `0054F3AC`: its TU-local getter is the inlined `ldr r0, [r0, #0x51C]`, and its `s8` result is
-  sign-extended by its `boolret.txt` adapter, as the ARM's `ldrsb` does;
+- `001064D0`: its `set()` (weak in the source; `tools/build_decomp.py` makes every non-primary
+  symbol local to its object) is exactly the `str r1, [r0, #0x18]` that the ARM has in place of the
+  call;
+- `0054F3AC`: its getter (made local the same way) is the inlined `ldr r0, [r0, #0x51C]`, and its
+  `s8` result is sign-extended by its `boolret.txt` adapter, as the ARM's `ldrsb` does;
 - `0046420C`: its `func_getInfo51C` call is `native/game/func_getInfo51C.c`, the same inlined load.
 
 The other 10 are built from their Ghidra versions (`00104418` is also overridden in `native/sdk`),
@@ -97,9 +98,11 @@ and no other row includes their sources.
 Upstream also replaced the sources of 90 of our matched rows. Compared with the EU ARM, one of them
 behaves differently. `00161178` falls off the end of a non-void function when the low byte of the u16
 at +0x2E is 0. There armcc left r0 = `this`, but i386 returned the caller's `%esi`.
-`native/compilefix/func_00161178.c` replaces it. 86 of the 90 replacements move the RTTI casts to
-`sead` function-local statics, which on i386 would be private objects rather than the game's
-`data_` typeinfo objects, so the replacements are not taken.
+`native/compilefix/func_00161178.c` replaces it. None of the replacements is taken. 86 of them move
+the RTTI casts to `sead` function-local statics, which on i386 would be private objects rather than
+the game's `data_` typeinfo objects. Of the other four, `001683EC` and `004788FC` only change
+spelling, `00261694` moves the game's guard and buffer into a function-local static, and
+`002D455C` narrows a word argument to `s8`.
 
 The 62 `c84a86aa` matches replace the Ghidra versions of functions that had no matched source here.
 Upstream has 204 new single-file `honest` sources for such functions, and they were sorted as follows:
@@ -120,10 +123,14 @@ Upstream has 204 new single-file `honest` sources for such functions, and they w
   - one converts a float to `u32` without the ARM's saturation;
   - two are overridden in `native/` anyway.
 
-Both reviewers judged each of the 62 to behave like the ARM on i386, except that `0044B264` differs
-for NaN positions. The import also fixes `00405810`: its Ghidra version dropped the two float
-arguments (s0 / s1) of a virtual call. 34 of the 62 are layout-critical on x86-64, and their retired
-Ghidra texts are bundled in `ghidra_alt/`.
+Both reviewers judged each of the 62 to behave like the ARM on i386, except that `0044B264`'s
+float-to-int conversion differs for NaN or out-of-range (|x| >= 2^31) positions. On i386 the import
+also fixes `00405810`: its Ghidra version dropped the two float arguments (s0 / s1) of a virtual
+call. 34 of the 62 are layout-critical on x86-64, and their retired Ghidra texts are bundled in
+`ghidra_alt/`, so on x86-64 `00405810` still builds from that Ghidra text. `boolret.txt` gains
+adapters for `002C0174` and `002C020C`, which the link detects, and for `0052E2B8`, which it does
+not: `setne %al; orb 0x3(%esp), %al` leaves the upper bits of `%eax` from a call result, whereas
+the ARM returns 0 or 1.
 
 ## 64-bit layout (`ghidra_alt/`, GitHub #64)
 

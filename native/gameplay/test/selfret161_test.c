@@ -40,7 +40,8 @@ static int call(int self) {
         "mov $0x5A5A5A5A, %%ebx\n\tmov $0x5A5A5A5A, %%esi\n\tmov $0x5A5A5A5A, %%edi\n\t"
         "call *%%ecx\n\t"
         "mov %%ebp, %%esp\n\tpop %%ebp\n\tpop %%edi\n\tpop %%esi\n\tpop %%ebx"
-        : "=a"(r), "+c"(f), "+d"(self) : : "memory", "cc");
+        : "=a"(r), "+c"(f), "+d"(self)
+        : : "memory", "cc", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7");
     return r;
 #else
     return func_00161178(self);
@@ -64,10 +65,10 @@ int main(void) {
     CHECK(call((int)w(self)) == (int)w(self));
     CHECK(nlookup == 0 && nguard == 0 && ncheck == 0);
 
-    /* negative id: 0, no lookup */
+    /* negative id: 0, before the lookup and the typeinfo guard */
     self[0x2E] = 1; id = -1; memcpy(self + 0xDFC, &id, 4);
     CHECK(call((int)w(self)) == 0);
-    CHECK(nlookup == 0);
+    CHECK(nlookup == 0 && nguard == 0);
 
     /* lookup (mgr + 0x3DBBC, id, 0) returns 0: 0, the typeinfo is set up all the same */
     id = 7; memcpy(self + 0xDFC, &id, 4);
@@ -84,6 +85,14 @@ int main(void) {
     check_ret = 1;
     CHECK(call((int)w(self)) == (int)w(obj));
     CHECK(ncheck == 2);
+
+    /* id 0 is a valid id (the ARM tests < 0) */
+    id = 0; memcpy(self + 0xDFC, &id, 4);
+    CHECK(call((int)w(self)) == (int)w(obj));
+    CHECK(nlookup == 4 && lookup_args[1] == 0 && ncheck == 3);
+
+    /* the guard's bit 0 is tested before its acquire is called: one acquire in all */
+    CHECK(nguard == 1);
 
     printf("selfret161_test: %s (%d failures)\n", fails ? "FAILED" : "ok", fails);
     return fails != 0;

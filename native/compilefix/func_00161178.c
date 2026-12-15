@@ -4,9 +4,9 @@
  * self->m2E) { ... return ...; } }` and falls off the end when the low byte of the u16 at +0x2E is 0.
  * armcc left r0 = this on that path:
  *   0016117C push {r4, lr} ; ldrh r1, [r0, #46] ; tst r1, #255 ; beq 00161218 (pop {r4, pc})
- * so the ARM returns `this`, while the i386 build returned whatever the caller had in %esi. The 24
- * Ghidra callers use the result as an object pointer (func_0015ABE8 reads byte +0x8C0 of it and may
- * call 0065836C on +0x8BC).
+ * so the ARM returns `this`, while the i386 build returned whatever the caller had in %esi. Its
+ * callers (15 Ghidra texts, 5 native/compilefix rewrites, 3 matched sources) use the result as an
+ * object pointer (func_0015ABE8 reads byte +0x8C0 of it and may call 0065836C on +0x8BC).
  * The other paths, as the ARM:
  *   [this+0xDFC] < 0                                        -> 0 (movlt r0, #0)
  *   o = 0052FBDC(*data_00706E20 + 0x3DBBC, id, 0)           (bl EU 0052FBB4, r2 = 0)
