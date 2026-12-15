@@ -5549,8 +5549,15 @@ static void test_model_scope_seam(void) {
             }
             p[np] = c[np] = (TStep)S_END;
             w[nw] = (TStep)S_END;
+            uint64_t k0 = interp_debug_patch_key_probes();
             TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
             CHECK(tm_only(r, INTERP_MODEL_LERPED, NM + 2));
+            /* the patch-key hash spreads consecutive value indices (Codex F6, PR #147): with the table at most half full
+               a lookup examines a few slots, not one probe run from the same slot for every key */
+            uint64_t probes = interp_debug_patch_key_probes() - k0;
+            if (probes > 4u * (NM + 2)) fprintf(stderr, "FAIL patch-key lookups: %llu probes for %d keys\n",
+                                                 (unsigned long long)probes, NM + 2);
+            CHECK(probes <= 4u * (NM + 2));
         }
         free(m); free(p); free(c); free(w);
     }

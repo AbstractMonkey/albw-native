@@ -1190,6 +1190,23 @@ static __attribute__((noinline)) void ip_model_eval(const Frame *c, const Frame 
    Open addressing, emptied per replay by an epoch */
 static struct { uint32_t epoch, key; int32_t t[IP_SCOPE_COUNT]; } *g_pk;
 static uint32_t g_capk, g_npk, g_pk_epoch;
+#ifdef ALBW_TEST_HOOKS
+static uint64_t g_pk_probes;   /* slots the lookups examined (interp_debug_patch_key_probes) */
+uint64_t interp_debug_patch_key_probes(void) { return g_pk_probes; }
+#define IP_PK_PROBE() (g_pk_probes++)
+#else
+#define IP_PK_PROBE() ((void)0)
+#endif
+/* a tuple's slot: FNV over its entries, then MurmurHash3's fmix64. Without the finalizer the multiply leaves small
+   consecutive value indices (the usual entries) in one slot, and the lookups probed linearly from it (quadratic) */
+static uint32_t ip_pk_slot(const int32_t t[IP_SCOPE_COUNT], uint32_t mask) {
+    uint64_t h = 0;
+    for (int s = 0; s < IP_SCOPE_COUNT; s++) h = (h ^ (uint32_t)t[s]) * 0x100000001b3ull;
+    h ^= h >> 33; h *= 0xff51afd7ed558ccdull;
+    h ^= h >> 33; h *= 0xc4ceb9fe1a85ec53ull;
+    h ^= h >> 33;
+    return (uint32_t)h & mask;
+}
 static void ip_patch_keys_reset(void) {
     g_npk = 0;
     if (++g_pk_epoch == 0) {   /* wrapped: every slot is stale again */
@@ -1206,18 +1223,15 @@ static uint32_t ip_patch_key(const int32_t t[IP_SCOPE_COUNT]) {
         g_capk = ncap;
         for (uint32_t i = 0; i < ocap; i++) {
             if (old[i].epoch != g_pk_epoch) continue;
-            uint64_t hsh = 0;
-            for (int s = 0; s < IP_SCOPE_COUNT; s++) hsh = (hsh ^ (uint32_t)old[i].t[s]) * 0x100000001b3ull;
-            uint32_t j = (uint32_t)(hsh >> 20) & (ncap - 1);
+            uint32_t j = ip_pk_slot(old[i].t, ncap - 1);
             while (g_pk[j].epoch == g_pk_epoch) j = (j + 1) & (ncap - 1);
             g_pk[j] = old[i];
         }
         free(old);
     }
-    uint64_t hsh = 0;
-    for (int s = 0; s < IP_SCOPE_COUNT; s++) hsh = (hsh ^ (uint32_t)t[s]) * 0x100000001b3ull;
     uint32_t m = g_capk - 1;
-    for (uint32_t j = (uint32_t)(hsh >> 20) & m;; j = (j + 1) & m) {
+    for (uint32_t j = ip_pk_slot(t, m);; j = (j + 1) & m) {
+        IP_PK_PROBE();
         if (g_pk[j].epoch != g_pk_epoch) {
             g_pk[j].epoch = g_pk_epoch;
             memcpy(g_pk[j].t, t, sizeof g_pk[j].t);
