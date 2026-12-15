@@ -424,7 +424,8 @@ perf: t=120 n=600 fps=59.98 p50=16.67 p95=16.91 p99=17.42 low1=55.12 max=41.20(t
 Fields: `t` integer seconds since `plat_init`; `n`, `>20`, `>33`, `late`, `x` integers; `fps`,
 `low1` and every ms field 2 decimals; `hitch` 1 decimal plus `%`; `late` / `hitch` print `-` when
 speed is 0 or less. `mode` reuses the existing `pace:` names (`platform.c:3239-3241`): `soft`,
-`soft+vsync`, `vsync-lock`, `speed`, `unlimited`, `legacy`, `legacy-vsync-lock`. Suffixes appear only
+`soft+vsync`, `vsync-lock`, `speed`, `unlimited`, `legacy`, `legacy-vsync-lock`, and with frame_rate 120's schedule
+active `120-subframes` (in-between pictures) or `120-lost` (the canonical picture alone until the retry). Suffixes appear only
 when they apply: `speed=<pct>`; `lat50=<ms> lat95=<ms>` (Phase 2, at least 5 samples in the window);
 `gpu50=<ms> gpu99=<ms>` (Phase 3); `gpu=sw` when `GL_RENDERER` names llvmpipe or softpipe.
 

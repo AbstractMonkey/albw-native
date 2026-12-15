@@ -757,8 +757,17 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      `g_separate`), then the canonical picture (`plat_sub_present`, inside the app-core block before the canonical
      swap). The guest clock is the software grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the
      vsync lock is not used. `PaceSub` (pacing.h) drops the next in-between picture when a sub-frame tick came back more
-     than 4 ms past the next guest vblank, loses the schedule after 3 such drops within 60 ticks (back to the normal
-     60 Hz pacing, vsync lock included; retried after 60 << fails ticks), and a tick shows the canonical picture alone
+     than 4 ms past the next guest vblank, loses the schedule after 3 such ticks within 60 whose presents made them late
+     (`pace_sub_late_present`: lateness after both the next guest vblank and the tick's submit; a tick whose own work
+     already ran past the vblank, an area load, still drops but does not count), and while lost presents the canonical
+     picture alone at the same swap interval 1 on the same software grid (`pace_sub_asks_interval1`: no interval change,
+     no vsync lock, no clock re-anchor at a loss or a retry; retried after 60 << fails ticks). Until the 2026-12-15 fix
+     for the owner's 48 fps report (RTX 3090, a VRR panel at 120 Hz) a lost schedule went back to vsync auto, adaptive
+     interval 2 and the 60 Hz vsync lock: on that panel the interval-2 swap came back every 20.8 ms (1/48 s: the panel's
+     minimum rate, read from the numbers, not confirmed), `pace_lock_step` only drops swaps that are too fast, and the
+     guest clock followed the swap - 48 ticks a second, the game at 80 % speed; the losses themselves came after area
+     changes, on swaps that never waited (`pacing_test` `test_sub_sim_vrr_lost`, `test_sub_sim_load_bursts`). The lock's
+     one-sided rule is master's too (frame_rate 60 at 120 Hz); it is left for its own change. A tick shows the canonical picture alone
      for a snapped or failed replay, a present not exactly one guest vblank after the last (30 Hz content), Debug >
      Speed, the Esc menu or a minimized top window. The drop is decided at the end of a tick, so the tick that came back
      late is late by up to about a refresh. The second composite draws the overlays the first one decided without their
@@ -767,8 +776,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      running it in mid-tick idle slots (7.2) is not built. Not
      built either: a driver-queue limiter (the schedule bounds its own presents and gives a slot back when late; the
      driver's render-ahead depth is the platform's), `menu_run` at display rate. `pacing_test` simulates the loop on a
-     display model (120.000 / 119.88 / 120.1 Hz, driver queue depth 1-3, heavy frames, snaps, a 250 ms stall): no tick of
-     the schedule re-anchors the clock (only a lost schedule's 60 Hz lock does), one drop per refresh slip on a 119.88 Hz
+     display model (120.000 / 119.88 / 120.1 Hz, a 48-120 Hz VRR panel, driver queue depth 1-3, heavy frames, load
+     bursts, snaps, a 250 ms stall): no tick re-anchors the clock (lost ones neither), one drop per refresh slip on a 119.88 Hz
      panel (72 in 10 minutes), a repeated refresh instead on 120.1 Hz. Headless gates (Linux, software GL,
      `ALBW_FPS=120 ALBW_FPS_FORCE=1` under `ALBW_SPEED=0`, `tools/overnight/route_press.txt` to frame 7000; the hash file
      is `ALBW_INTERP_HASH`'s, the classes those of the route): with VERIFY, verified 7001 / 7001, 0 mismatches, 6998 of

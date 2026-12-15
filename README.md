@@ -202,8 +202,8 @@ What to expect:
 - **Needs** a display running at about 120 Hz (119.88 or 120) with VSync `Auto` or `On`, and the
   desktop (SDL) build; not on Android. Elsewhere (60, 144 or 240 Hz, VSync off, Debug > Speed other
   than 100 %, two windows on Wayland) the setting stays saved but the game paces at 60 Hz as usual; the menu shows
-  `120 Hz (inactive)`. If a frame takes too long to show two pictures in time, the game drops back to
-  60 Hz pacing for a while and tries again (`120 Hz (60 for now)`).
+  `120 Hz (inactive)`. If the display cannot show two pictures a frame in time, the game shows each frame
+  once (60 Hz) for a while and tries again (`120 Hz (60 for now)`); the game itself keeps its 60 frames a second.
 - It costs some CPU and GPU time per frame (the capture and one replay). The 60 Hz default costs nothing.
 
 For smoothing of the whole picture, including animated characters, external frame generation works
