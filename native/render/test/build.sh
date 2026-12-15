@@ -19,7 +19,8 @@ PSRC=(platform/platform.c sdk/gr.c sdk/prim.c render/render.c render/interp.c re
       render/texdecode.c assets/png.c render/test/prim_test.c)
 ESRC=(platform/platform.c render/render.c render/interp.c render/interp_math.c render/spec_key.c render/prog_cache.c render/fraglight.c render/prim.c render/effects.c render/font.c
       render/texdecode.c assets/png.c render/test/eft_test.c)
-CF=(-std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fms-extensions)
+# -ffp-contract=off: interp_math.c (linked into every test below) is built as tools/link.sh builds the game
+CF=(-std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -fno-strict-aliasing -fms-extensions -ffp-contract=off)
 # interp_sandbox_test runs platform.c's production gl_get_program_binary (its GL error bracket)
 sed -n '/ALBW_PROGBIN_BLOCK_BEGIN/,/ALBW_PROGBIN_BLOCK_END/p' platform/platform.c > "$OUT/progbin_block.inc"
 for m in 64 32; do
@@ -37,7 +38,7 @@ for m in 64 32; do
     FPM=(-ffp-contract=off); case $(clang -m$m -dumpmachine) in x86_64*|i?86*) FPM+=(-msse2 -mfpmath=sse) ;; esac
     clang -m$m -std=gnu11 -O1 -g -Wall -Wextra -Werror -fno-strict-aliasing "${FPM[@]}" render/interp_math.c render/test/interp_test.c \
         -lm -o "$OUT/interp_test$m"
-    clang -m$m -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions -Iinclude -I"$OUT" -DALBW_TEST_HOOKS \
+    clang -m$m -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -fms-extensions -ffp-contract=off -Iinclude -I"$OUT" -DALBW_TEST_HOOKS \
         $(PKG_CONFIG_PATH=$PC pkg-config --cflags sdl3) render/render.c render/interp.c render/interp_math.c render/spec_key.c render/prog_cache.c \
         render/fraglight.c render/prim.c render/effects.c render/font.c render/texdecode.c render/h3d.c render/test/interp_sandbox_test.c \
         -lm -lpthread -o "$OUT/interp_sandbox_test$m"
