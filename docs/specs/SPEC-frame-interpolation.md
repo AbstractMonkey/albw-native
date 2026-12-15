@@ -758,15 +758,21 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      swap). The guest clock is the software grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the
      vsync lock is not used. `PaceSub` (pacing.h) drops the next in-between picture when a sub-frame tick came back more
      than 4 ms past the next guest vblank, loses the schedule after 3 such ticks within 60 whose presents made them late
-     (`pace_sub_late_present`: lateness after both the next guest vblank and the tick's submit; a tick whose own work
-     already ran past the vblank, an area load, still drops but does not count), and while lost presents the canonical
-     picture alone at the same swap interval 1 on the same software grid (`pace_sub_asks_interval1`: no interval change,
-     no vsync lock, no clock re-anchor at a loss or a retry; retried after 60 << fails ticks). Until the 2026-12-15 fix
+     (`pace_sub_late_present`: how far the canonical swap's return is past both the next guest vblank and the tick's
+     submit; a tick whose own work already ran past the vblank, an area load, or whose work after the swap ran long, the
+     Esc menu or `plat_qol_frame`, still drops but does not count), and while lost presents the canonical picture alone
+     at the same swap interval 1 on the same software grid (`pace_sub_asks_interval1`: no interval change, no vsync
+     lock, no clock re-anchor at a loss or a retry; retried after 60 << fails ticks). Only ticks that may show an
+     in-between picture forgive the failures (not a minimized window's or Debug > Speed's), and the schedule active
+     again after a pause in it, or the primary window on another monitor, ends a loss from before (a new trial; a move
+     to another monitor also forgets the backoff). Until the 2026-12-15 fix
      for the owner's 48 fps report (RTX 3090, a VRR panel at 120 Hz) a lost schedule went back to vsync auto, adaptive
      interval 2 and the 60 Hz vsync lock: on that panel the interval-2 swap came back every 20.8 ms (1/48 s: the panel's
      minimum rate, read from the numbers, not confirmed), `pace_lock_step` only drops swaps that are too fast, and the
      guest clock followed the swap - 48 ticks a second, the game at 80 % speed; the losses themselves came after area
-     changes, on swaps that never waited (`pacing_test` `test_sub_sim_vrr_lost`, `test_sub_sim_load_bursts`). The lock's
+     changes, in a session whose swaps waited little (p99 1.27 ms; the loss ticks' own waits were not logged, so the
+     load-burst cause is inferred), and the VRR-floor model in `pacing_test` (`test_sub_sim_vrr_lost`) models that
+     explanation rather than confirming it (`test_sub_sim_load_bursts`, `test_sub_sim_post_swap`). The lock's
      one-sided rule is master's too (frame_rate 60 at 120 Hz); it is left for its own change. A tick shows the canonical picture alone
      for a snapped or failed replay, a present not exactly one guest vblank after the last (30 Hz content), Debug >
      Speed, the Esc menu or a minimized top window. The drop is decided at the end of a tick, so the tick that came back
