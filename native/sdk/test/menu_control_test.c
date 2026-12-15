@@ -285,6 +285,33 @@ static void prompts(void)
     context = MENU_FIELD;
 }
 
+/* B with A held cancels the press: the contact stays held off the button. When something
+ * else then closes the menu (the Esc menu, while A is still held), nothing of that press
+ * may outlive the menu: a later A in the field stays an A, and SCREEN still opens it. */
+static void blocked_cancel(void)
+{
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_A,0,0,1);
+    assert(input.touch && !(input.held & KEY_A));
+    int x = input.touch_x, y = input.touch_y;
+    poll(KEY_A|KEY_B,0,0,1);
+    assert(input.touch && (input.touch_x != x || input.touch_y != y) && input.held == KEY_TOUCH);
+    context = MENU_BLOCKED;
+    poll(KEY_A,0,0,0);
+    assert(!visible && !freezes && !input.touch && !input.held);
+    poll(0,0,0,0);
+    context = MENU_FIELD;
+    poll(0,0,0,0);
+    poll(KEY_A,0,0,0);
+    assert(input.held == KEY_A && !input.touch);
+    poll(0,0,0,0);
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_START,0,0,0);
+    assert(!visible && !freezes);
+}
+
 static void file_select(void)
 {
     /* Parked player, UI present, root absent, live file page. */
@@ -506,6 +533,7 @@ int main(void)
     input = (PlatInput){.held = KEY_START | KEY_SELECT};
     assert(!albw_menu_input(&input,1) && !visible && !freezes);
     assert(input.held == (KEY_START | KEY_SELECT));
+    blocked_cancel();
     prompts();
     poll(0,1,0,1);
     W(manager,24) = 2;

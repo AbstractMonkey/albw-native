@@ -352,7 +352,6 @@ int albw_menu_input(PlatInput *p, int context)
             p->held |= KEY_TOUCH;
             return 1;
         }
-        menu.drag = 0;
         goto close;
     }
 
@@ -435,6 +434,7 @@ prompt:
         menu.suppress |= raw & KEY_A;
     return 1;
 close:
+    menu.drag = 0; /* a cancelled press ends with the menu, however it closes */
     if (active) {
         if (menu.prompt_ui) menu.suppress |= raw & (KEY_A | KEY_B);
         else if (!menu.child) menu.suppress |= raw & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
