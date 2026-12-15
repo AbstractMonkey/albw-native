@@ -6692,8 +6692,8 @@ static struct {
     PendingFill pend[16]; unsigned pend_next;
 } g_rrp_saved;
 static uint32_t g_rrp_blk[INTERP_BLK_COUNT];   /* blocks applied last in this replay */
-static uint32_t g_rrp_vsf_patch;               /* ... and the patch applied over the VSF block (InterpVsfPatch.id, 0 none):
-                                                  one cache key with the block */
+static uint32_t g_rrp_key[INTERP_BLK_COUNT];   /* ... and the patch key each was applied under (InterpPatch vsf_key /
+                                                  fl_key; 0: verbatim): the cache key is (block, patch key) */
 static RGLPhys g_rrp_phys;                      /* the canonical physical GL state at render_replay_begin */
 static bool g_rrp_attr_saved;                   /* g_rrp_attr holds every generic attribute's current value */
 static GLfloat g_rrp_attr[RENDER_MAX_ATTRIBS][4];   /* ... as found at render_replay_begin, before any replay draw */
@@ -6738,7 +6738,7 @@ __attribute__((noinline)) int render_replay_begin(void) {
     g_replay_violation = false;
     g_cap_pending = false;
     memset(g_rrp_blk, 0, sizeof g_rrp_blk);
-    g_rrp_vsf_patch = 0;
+    memset(g_rrp_key, 0, sizeof g_rrp_key);
     rgl_phys_save(&g_rrp_phys);   /* put back exactly at render_replay_end */
     /* units the replay samples beyond 0-3 (the LUTs: FL_LUT_UNIT, FOG_LUT_UNIT, and the rest up to RGL_UNITS): a
        sampler another GL user left bound there (a mipmapped one makes the single-level LUT incomplete) is replaced
@@ -6968,7 +6968,7 @@ static __attribute__((noinline)) int rrp_bind_unit(int i, const InterpUnit *cu, 
 }
 
 __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint8_t *arena, const uintptr_t *twins, unsigned vbo, unsigned ibo,
-                                                 const InterpVsfPatch *patch) {
+                                                 const InterpPatch *patch) {
     if (!R.replaying || !d || !arena) return 0;
     Program *p = (Program *)d->prog;
     if (!p || !d->prog_name || p->prog != d->prog_name) return 0;   /* validated, never rebuilt */
@@ -6985,21 +6985,32 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
         rrp_state_apply(&st);
         g_rrp_blk[INTERP_BLK_STATE] = d->blk[INTERP_BLK_STATE];
     }
-    /* the model scope's interpolated registers over the captured ones (interp.c): validated, never partly applied */
-    uint32_t pid = patch ? patch->id : 0;
-    if (patch && (!pid || !patch->count || patch->count > 3 || patch->reg + patch->count > RENDER_VS_FLOATS)) return 0;
-    if (d->blk[INTERP_BLK_VSF] != g_rrp_blk[INTERP_BLK_VSF] || pid != g_rrp_vsf_patch) {
+    /* the Phase 1 scopes' patch (interp.c, interp.h InterpPatch): validated whole before anything is applied, never
+       partly. Each applied block is cached with the key of the patch it was applied under (0: verbatim) */
+    uint32_t vkey = patch ? patch->vsf_key : 0, fkey = patch ? patch->fl_key : 0;
+    if (patch) {
+        if (patch->nspan > INTERP_PATCH_SPANS || patch->nfl > INTERP_PATCH_LIGHTS || !patch->nspan != !vkey || !patch->nfl != !fkey)
+            return 0;
+        if (patch->nfl) return 0;   /* no fragment-light override hook yet (the light scope adds it to fraglight_replay_apply) */
+        for (int i = 0; i < patch->nspan; i++) {
+            const InterpRegSpan *s = &patch->span[i];
+            if (!s->v || !s->count || s->reg + s->count > RENDER_VS_FLOATS) return 0;
+        }
+    }
+    if (d->blk[INTERP_BLK_VSF] != g_rrp_blk[INTERP_BLK_VSF] || vkey != g_rrp_key[INTERP_BLK_VSF]) {
         memcpy(R.vsf, arena + d->blk[INTERP_BLK_VSF], sizeof R.vsf);
         uint32_t vsb;
         memcpy(&vsb, arena + d->blk[INTERP_BLK_VSF] + offsetof(RRVsf, vsb), sizeof vsb);
         R.vsb = (uint16_t)vsb;
-        if (patch) memcpy(&R.vsf[patch->reg * 4], patch->v, (size_t)patch->count * 4 * sizeof(float));
+        for (int i = 0; patch && i < patch->nspan; i++)
+            memcpy(&R.vsf[patch->span[i].reg * 4], patch->span[i].v, (size_t)patch->span[i].count * 4 * sizeof(float));
         g_rrp_blk[INTERP_BLK_VSF] = d->blk[INTERP_BLK_VSF];
-        g_rrp_vsf_patch = pid;
+        g_rrp_key[INTERP_BLK_VSF] = vkey;
     }
-    if (d->blk[INTERP_BLK_FL] && d->blk[INTERP_BLK_FL] != g_rrp_blk[INTERP_BLK_FL]) {
+    if (d->blk[INTERP_BLK_FL] && (d->blk[INTERP_BLK_FL] != g_rrp_blk[INTERP_BLK_FL] || fkey != g_rrp_key[INTERP_BLK_FL])) {
         if (!fraglight_replay_apply(arena + d->blk[INTERP_BLK_FL], arena)) return 0;
         g_rrp_blk[INTERP_BLK_FL] = d->blk[INTERP_BLK_FL];
+        g_rrp_key[INTERP_BLK_FL] = fkey;
     }
     R.cur_c = c;
     R.cur_d = z;

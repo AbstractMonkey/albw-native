@@ -5100,12 +5100,14 @@ static void test_producer_wiring(void) {
  * digests hash every uniform value, so a paired replay must render exactly what a canonical frame drawing the
  * interpolated matrices renders, and every mismatch exactly what the current frame rendered (its reason counted). */
 #define TM_REG 25   /* UnivReg[0]: an unskinned model's world matrix (render/h3d.c's DefaultShader layout) */
-enum { TS_END = 0, TS_TAG, TS_VSF, TS_VSF_DIRECT, TS_DRAW, TS_DRAW_GR, TS_H3D };
+enum { TS_END = 0, TS_TAG, TS_TAG_POST, TS_TAG_OTHER, TS_VSF, TS_VSF_DIRECT, TS_DRAW, TS_DRAW_GR, TS_DRAW_EFT, TS_H3D };
 typedef struct { int k; uint32_t model, res; int reg; const float *m; } TStep;
 #define S_DRAW {TS_DRAW, 0, 0, 0, NULL}   /* a draw of the model program (RPROG_H3D_DEFAULT) */
 #define S_GR {TS_DRAW_GR, 0, 0, 0, NULL}   /* a draw of another program */
 #define S_H3D {TS_H3D, 0, 0, 0, NULL}      /* a model mesh through the render/h3d.c extension */
 #define S_END {TS_END, 0, 0, 0, NULL}
+#define S_EFT {TS_DRAW_EFT, 0, 0, 0, NULL}   /* a draw of the effects program (its particle block c1..c80 overlaps UnivReg) */
+#define S_OTHER {TS_TAG_OTHER, 0, 0, 0, NULL} /* a tag of a scope this build does not know: an op that is no float write */
 static void tm_tag_op(ROp *op, uint32_t model, uint32_t res, int reg) {
     memset(op, 0, sizeof *op);
     op->type = ROP_EXT;
@@ -5128,10 +5130,13 @@ static void tm_steps(const TStep *s) {
     for (; s->k != TS_END; s++) {
         switch (s->k) {
         case TS_TAG: { ROp op; tm_tag_op(&op, s->model, s->res, s->reg); render_exec_op(&op); break; }
-        case TS_VSF: tm_vsf(s->reg, s->m, 3); break;
+        case TS_VSF: tm_vsf(s->reg, s->m, s->res ? (int)s->res : 3); break;   /* res: the register count (0: 3) */
+        case TS_TAG_POST: { ROp op; tm_tag_op(&op, s->model, s->res, s->reg); op.flags |= H3D_TAG_POST; render_exec_op(&op); break; }
+        case TS_TAG_OTHER: { ROp op; tm_tag_op(&op, 0x1234, 0, 0); op.flags = 0x05; render_exec_op(&op); break; }
         case TS_VSF_DIRECT: render_set_vs_float(s->reg, s->m, 3); break;   /* the immediate API: no op recorded */
         case TS_DRAW: render_set_program_variant(RPROG_H3D_DEFAULT, 0); render_draw(RPRIM_STRIP, 0, 4); break;
         case TS_DRAW_GR: render_set_program(RPROG_GR_DEFAULT); render_draw(RPRIM_STRIP, 0, 4); break;
+        case TS_DRAW_EFT: render_set_program(RPROG_EFT); render_draw(RPRIM_STRIP, 0, 4); break;
         case TS_H3D: render_set_program_variant(RPROG_H3D_DEFAULT, 0); h3d_call(); geometry(); break;
         default: break;
         }
@@ -5393,6 +5398,123 @@ static void test_model_scope(void) {
     render_frame_end();
 }
 
+/* the scopes' shared seam (2E / 2F plug in here): post-write tags, per-register ownership, the program guard against the
+   effects program, unknown scopes ignored, and the lazy build - nothing is walked until a paired replay needs the frame */
+static void test_model_scope_seam(void) {
+    float a0[12], a1[12], ah[12], y[12];
+    tm_mtx(a0, 0.0f, 0.0f, 0.0f, 0.0f);
+    tm_mtx(a1, 0.3f, 1.0f, 0.25f, 0.5f);
+    CHECK(interp_rigid(a0, a1, 0.5f, ah) == 0);
+    tm_mtx(y, 1.0f, 3.0f, 3.0f, 3.0f);
+    uint64_t r[INTERP_MODEL_COUNT];
+    InterpFrameInfo fc, fp;
+    interp_reset();
+    render_frame_end();
+    /* a post-write tag: the write right before it (one op), or the latest writers of its registers across the run of
+       float writes right before it (two ops) */
+    {
+        const TStep p[] = {{TS_VSF, 0, 0, TM_REG, a0}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep c[] = {{TS_VSF, 0, 0, TM_REG, a1}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+        const TStep p2[] = {{TS_VSF, 0, 2, TM_REG, a0}, {TS_VSF, 0, 1, TM_REG + 2, a0 + 8}, {TS_VSF, 0, 0, 10, y},
+                            {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep c2[] = {{TS_VSF, 0, 2, TM_REG, a1}, {TS_VSF, 0, 1, TM_REG + 2, a1 + 8}, {TS_VSF, 0, 0, 10, y},
+                            {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep w2[] = {{TS_VSF, 0, 0, TM_REG, ah}, {TS_VSF, 0, 0, 10, y}, S_DRAW, S_END};
+        TM_PAIR(p2, c2, w2, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+        /* ... the latest writer of each register: an earlier write of them in the run is not the claimed value */
+        const TStep p3[] = {{TS_VSF, 0, 0, TM_REG, y}, {TS_VSF, 0, 0, TM_REG, a0}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep c3[] = {{TS_VSF, 0, 0, TM_REG, y}, {TS_VSF, 0, 0, TM_REG, a1}, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep w3[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
+        TM_PAIR(p3, c3, w3, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* ... not right after its write (another op in between, here a tag of a scope this build does not know: ignored
+       itself): an orphan, nothing claimed */
+    {
+        InterpPerf q0, q1;
+        interp_perf_get(&q0);
+        const TStep p[] = {{TS_VSF, 0, 0, TM_REG, a0}, S_OTHER, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        const TStep c[] = {{TS_VSF, 0, 0, TM_REG, a1}, S_OTHER, {TS_TAG_POST, TA, TRA, TM_REG, NULL}, S_DRAW, S_END};
+        TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 0));
+        interp_perf_get(&q1);
+        CHECK(q1.model_orphans == q0.model_orphans + 2);   /* the previous and the current frame's tag */
+        CHECK(interp_debug_frame_info(0, &fc) && fc.model_keys == 0);
+    }
+    /* ownership is per register: an untagged write of one register of the model's ends the claim, even of the value it
+       already held (the draws after it keep their captured registers) */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, {TS_VSF, 0, 1, TM_REG + 1, a0 + 4},
+                           S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, {TS_VSF, 0, 1, TM_REG + 1, a1 + 4},
+                           S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* two models drawn with the same current matrix (one VSF block) but different previous ones: two patches, two keys -
+       the replay's (block, key) cache never reuses the first model's patch for the second */
+    {
+        float b0[12], bh[12];
+        tm_mtx(b0, -0.2f, 2.0f, 0.0f, 1.0f);
+        CHECK(interp_rigid(b0, a1, 0.5f, bh) == 0);
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW,
+                           {TS_TAG, TB, TRB, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, b0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW,
+                           {TS_TAG, TB, TRB, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, {TS_VSF, 0, 0, TM_REG, bh}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 2));
+    }
+    /* the program guard: an effects draw under the model's registers keeps them (EFT particle blocks overlap UnivReg) */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_EFT, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_EFT, S_DRAW, S_END};
+        const TStep w[] = {{TS_VSF, 0, 0, TM_REG, a1}, S_EFT, {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
+        TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
+        CHECK(tm_only(r, INTERP_MODEL_LERPED, 1));
+    }
+    /* lazy: alpha 1 and snapped replays build nothing; the first paired replay builds both frames, once */
+    {
+        const TStep p[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a0}, S_DRAW, S_END};
+        const TStep c[] = {{TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1}, S_DRAW, S_END};
+        InterpFallback why;
+        InterpPerf q0, q1, q2;
+        CHECK(tm_frame(g_tm_id++, p) == 1);
+        CHECK(tm_frame(g_tm_id++, c) == 1);
+        interp_perf_get(&q0);
+        CHECK(run_b_at(1.0f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_IDENTITY);
+        CHECK(interp_debug_frame_info(0, &fc) && !fc.scoped && fc.model_keys == 0);
+        CHECK(interp_debug_frame_info(1, &fp) && !fp.scoped);
+        interp_perf_get(&q1);
+        CHECK(q1.walk_ns == q0.walk_ns && q1.scope_ns == q0.scope_ns && q1.model_tags == q0.model_tags);
+        CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+        CHECK(interp_debug_frame_info(0, &fc) && fc.scoped && fc.model_keys == 1 && fc.model_draws == 1);
+        CHECK(interp_debug_frame_info(1, &fp) && fp.scoped && fp.model_keys == 1);
+        interp_perf_get(&q2);
+        CHECK(q2.model_tags == q1.model_tags + 2);   /* two frames walked */
+        CHECK(run_b_at(0.25f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+        InterpPerf q3;
+        interp_perf_get(&q3);
+        CHECK(q3.model_tags == q2.model_tags);   /* not walked again */
+        CHECK(q3.model[INTERP_MODEL_LERPED] == q2.model[INTERP_MODEL_LERPED] + 1);
+        render_frame_end();
+        /* the next pair: the previous frame (walked as the current one) is not walked again either */
+        CHECK(tm_frame(g_tm_id++, p) == 1);
+        CHECK(run_b_at(0.5f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_PAIRED);
+        InterpPerf q4;
+        interp_perf_get(&q4);
+        CHECK(q4.model_tags == q3.model_tags + 1);
+        render_frame_end();
+    }
+    interp_reset();
+    render_frame_end();
+}
+
 /* C after a paired, patched B is identical to C without B (the replay's patched registers stay in the replay) */
 static const float g_tm_c0[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 static const float g_tm_c1[12] = {0.9800666f, 0, 0.19866933f, 0.5f, 0, 1, 0, 0.25f, -0.19866933f, 0, 0.9800666f, 0};
@@ -5596,6 +5718,7 @@ static int run_suite(void) {
     test_final_s2_geom();
     test_final_first_frame_verify();
     test_model_scope();
+    test_model_scope_seam();
     test_model_scope_c();   /* forks */
     test_model_tags();      /* forks */
     test_perf();
