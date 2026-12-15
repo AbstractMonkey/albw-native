@@ -378,8 +378,8 @@ license, whose notice is kept in [LICENSE.MIT](LICENSE.MIT). The license does no
 its data. The decompiled sources in `decomp/` come from albw-decomp-ai (and Ghidra), so the port's
 license does not cover them. Upstream is MIT licensed (commit
 `74ea4a6a`), with acknowledgements (`cb02f2b5`) and fork credits (`2fd61a92`). The snapshot mixes
-matched sources from upstream `c84a86aa` and `10a229df` that pass the port's gates with sources kept
-from an earlier snapshot (`9b615ded`): see [decomp/README.md](decomp/README.md).
+matched sources from upstream `10a229df` that pass the port's gates with sources kept from the
+previous snapshot (`9b615ded`): see [decomp/README.md](decomp/README.md).
 
 ## Legal
 
