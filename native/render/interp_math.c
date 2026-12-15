@@ -539,9 +539,10 @@ static InterpResult ufr_prepare(const SkelCtx *c, InterpBone *e, InterpResult fl
 /* the head of a collapsed subtree (its parent visible, or a root): invert the frame it hangs off at curr into
  * e->cinv and return 1. 0 with *fail = 0 when the subtree is simply w1: the head is bit-identical (static even
  * under a moving model, refinement 2, and so is its subtree), or the frame is static (no motion to carry) or the
- * world (a root without the model). 0 with *fail = the reason when the frame moves but cannot carry it: a sign
- * flip of S~[p] on an SSC link, a model that failed its guard, a non-finite or singular frame. w1 would
- * then detach from the moving frame: the caller cuts when the subtree is visible at curr. */
+ * world (a root without the model). 0 with *fail = the reason when the frame moves but cannot carry it: a link
+ * that composes differently at the ends (its SSC bit, or a sign of S~[p] on an SSC link, flips), a model that failed
+ * its guard, a non-finite or singular frame. w1 would then detach from the moving frame: the caller cuts when a bone
+ * of the subtree is visible at curr. */
 static int carry_prepare(const SkelCtx *c, InterpBone *e, InterpResult flip, InterpResult mguard, InterpResult *fail)
 {
     const InterpSkel *s = c->s;
@@ -564,13 +565,13 @@ static int carry_prepare(const SkelCtx *c, InterpBone *e, InterpResult flip, Int
     const InterpBone *pe = &c->bones[c->bones[e->parent].slot];
     if (pe->same && (e->attach == INTERP_ATTACH_PARENT || memcmp(e->ps0, e->ps1, sizeof e->ps0) == 0))
         return 0; /* W[p] (and S~[p]) bit-identical: a static frame */
+    if (flip) { /* the link composes differently at the ends (an SSC bit or a sign of S~[p] flips): no one frame */
+        *fail = flip;
+        return 0;
+    }
     if (e->attach == INTERP_ATTACH_PARENT) {
         memcpy(f1, skel_w(s, 1, e->parent), M34_BYTES);
     } else { /* SSC: U[p]1 = W[p]1 diag(1 / S~[p]1) (the parent is visible) */
-        if (flip) {
-            *fail = flip;
-            return 0;
-        }
         if ((*fail = unscaled_frame(c, e->parent, 1, 0, f1)))
             return 0;
     }
@@ -653,6 +654,7 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
         e->attach = root ? INTERP_ATTACH_WORLD : INTERP_ATTACH_PARENT;
         e->collapse = INTERP_COLLAPSE_NONE;
         e->ucut = 0;
+        e->cfail = 0;
         e->carry = 0xFFFF;
         e->pad = 0;
         memset(e->ps0, 0, sizeof e->ps0);
@@ -720,16 +722,19 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
                 info->vroot = 1;
         }
         if (e->collapse != INTERP_COLLAPSE_NONE) {
-            InterpResult cfail = 0;
-            if (!root && pe->collapse != INTERP_COLLAPSE_NONE)
-                e->carry = pe->carry; /* inside a collapsed subtree: carried by its head */
-            else if (carry_prepare(&c, e, flip, mguard, &cfail))
+            if (!root && pe->collapse != INTERP_COLLAPSE_NONE) {
+                e->carry = pe->carry; /* inside a collapsed subtree: carried by its head, */
+                e->cfail = pe->cfail; /* or w1 with it */
+            } else if (carry_prepare(&c, e, flip, mguard, &e->cfail))
                 e->carry = (uint16_t)b; /* the head */
-            if (cfail) { /* a moving frame that cannot carry the subtree: cut when the head is visible at curr */
+            /* a moving frame that cannot carry the subtree: cut when a bone of it is visible at curr through its own
+             * frame, the head or a zero-scale bone hanging off an intact unscaled frame below it (an SSC descendant
+             * that appears); a CHAIN bone is visible at curr only through such a bone */
+            if (e->cfail && e->collapse != INTERP_COLLAPSE_CHAIN) {
                 float s1[3];
                 eff_scale(skel_rec(s, 1, b), s1);
                 if (!degenerate3(s1)) {
-                    r = cfail;
+                    r = e->cfail;
                     info->cut_bone = e->attach == INTERP_ATTACH_MODEL ? INTERP_SKEL_CUT_MODEL : b;
                 }
             }

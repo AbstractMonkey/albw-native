@@ -182,9 +182,10 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    root, or for an SSC link U[p] translated so that the subtree head's origin lands on the parent's joint
  *    W[p](alpha) t), so a part that appears or vanishes stays attached; it is w1 itself when the head is
  *    bit-identical (static even under a moving model) or F is static or the world. When F moves but cannot
- *    carry it (a sign flip of S~[p], not invertible (|det| < INTERP_MIN_PARENT_DET), not finite, a model
- *    that failed its guard) w1 would detach from it: the skeleton cuts with that reason when the head is
- *    visible at curr (a subtree hidden at curr is w1). An
+ *    carry it (its link composes differently at the ends: an SSC bit or a sign of S~[p] flips; not invertible
+ *    (|det| < INTERP_MIN_PARENT_DET), not finite, a model that failed its guard) w1 would detach from it: the
+ *    skeleton cuts with that reason when a bone of the subtree is visible at curr through its own frame (the head,
+ *    or a zero-scale SSC descendant that appears below a hidden head); a subtree hidden at curr is w1. An
  *    SSC child of a collapsed bone whose unscaled frame is intact is visible in the game: the collapsed
  *    parent's unscaled frame is rebuilt from its record local (U = W[pp] * [R | t], U[pp] * [R | S~[pp] (.) t]
  *    for an SSC parent, model * [R | t] for a root) and interpolated through its record locals; the child
@@ -208,7 +209,8 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    INTERP_MIN_SCALE, is not collapsed: under it a plain child can still cut SINGULAR or SCALE_JUMP like
  *    the plain path). (EU RomFS census, 3.72 M sampled animation frames: a zero record scale in 0.31 % of
  *    them, a visible SSC child of a zero-scale parent in 0.086 %, mostly Link_MMabsorb, the wall merge.)
- * Mode 2 (Softimage) and other modes ignore the records: the plain path. With model0 and model1 (model +
+ * Mode 2 (Softimage) and other modes ignore the records' scales and SSC bits: the plain path (only a root's
+ * callback flag is read, below). With model0 and model1 (model +
  * 0x104, the virtual root, plan F3), roots decompose model-locally, L = model^-1 W (a clean TRS under a
  * non-uniform model scale, where the world TRS of a rotated root shears), and evaluate W(alpha) =
  * model(alpha) * L(alpha); the model pair takes the rigid guards (teleport, handedness, scale ratio; a cut
@@ -236,6 +238,9 @@ typedef struct {
                              hangs off, at curr */
     InterpResult ucut;    /* INTERP_COLLAPSE_NOFRAME: why its unscaled frame is unusable (an SSC child that
                              needs it cuts with these bits) */
+    InterpResult cfail;   /* a collapsed bone: why the frame its collapsed subtree hangs off moves but cannot carry
+                             it (the subtree is then w1, carry 0xFFFF; a bone of it visible at curr cuts with these
+                             bits) */
     uint16_t bone;        /* the bone this entry evaluates (entries are in topological order) */
     uint16_t parent;      /* its parent, >= nbones for a root */
     uint16_t slot;        /* indexed by BONE (bones[b].slot): the position of bone b in the order */
@@ -254,7 +259,7 @@ typedef struct {
 #define INTERP_ATTACH_MODEL   3 /* root: model(alpha) * L(alpha) */
 #define INTERP_COLLAPSE_NONE    0
 #define INTERP_COLLAPSE_CHAIN   1 /* its unscaled frame is collapsed too (a degenerate scale above it on a
-                                     non-SSC link) */
+                                     non-SSC link), or it hangs off a zero-scale parent that appears (F2 (a)) */
 #define INTERP_COLLAPSE_UFRAME  2 /* a degenerate scale on it, its unscaled frame intact: its SSC children hang
                                      off its rebuilt U(alpha) */
 #define INTERP_COLLAPSE_NOFRAME 3 /* like UFRAME, but the frame cannot be rebuilt or failed a guard (ucut) */

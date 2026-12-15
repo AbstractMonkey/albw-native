@@ -1340,6 +1340,99 @@ static void test_degenerate_appear_ssc(void)
     CHECK(interp_skel_eval_ex(&s2r, b2, &info, 0.5f, o2) == 0 && memcmp(o2, v1, sizeof o2) == 0);
 }
 
+/* re-check F1 (GPT 6.3 Astra, of c6e1a805): a collapsed subtree whose head A is hidden at curr and whose moving frame
+ * cannot carry it (the root's record scale (1, 1, 1) -> (-1, -1, 1) flips two signs while it moves 3 units) is w1. A
+ * zero-scale bone deeper in it that appears (B, an SSC child of the always-hidden A), and B's visible SSC child C
+ * (carried with B, F2 (a)), would sit at curr, 1.5 units from the interpolated root at alpha 0.5. The skeleton cuts
+ * with the head's reason, INTERP_CUT_SSC_FLIP, as when the head itself is visible at curr, with or without C. A B that
+ * vanishes instead is hidden at curr, and so is a plain child of it (unit scale, but under B's zero): no cut. The
+ * control without the flip ((1, 1, 1) -> (1.2, 1, 1)): B and C are carried with A, on the root's joint (all offsets
+ * zero) */
+static void test_degenerate_carry_failed_member(void)
+{
+    enum { N = 4 };
+    const uint16_t par[N] = {0xFFFF, 0, 1, 2};
+    const double pneg[3] = {-1, -1, 1}, pst[3] = {1.2, 1, 1}, zero3[3] = {0, 0, 0};
+    InterpBoneRec r0[N], r1[N];
+    float w0[N * 12], w1[N * 12], out[N * 12], o0[3] = {0, 0, 0}, org[3], orgr[3];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+    for (int pass = 0; pass < 4; pass++) { /* 0: B and C; 1: B alone; 2: B vanishes, C plain; 3: the control */
+        s.nbones = pass == 1 ? 3 : N;
+        r0[0] = brec(0, ONE, 0, 0, 1, 0, ZERO);
+        r1[0] = brec(0, pass == 3 ? pst : pneg, 0, 0, 1, 0, (const double[]){3, 0, 0});
+        r0[1] = r1[1] = brec(SSC, zero3, 0, 0, 1, 0, ZERO);           /* A: hidden at both ends */
+        r0[2] = brec(SSC, pass == 2 ? ONE : zero3, 0, 0, 1, 0, ZERO); /* B appears (vanishes in pass 2) */
+        r1[2] = brec(SSC, pass == 2 ? zero3 : ONE, 0, 0, 1, 10, ZERO);
+        r0[3] = brec(pass == 2 ? 0 : SSC, ONE, 0, 0, 1, 0, ZERO); /* C: visible (plain under B in pass 2) */
+        r1[3] = brec(pass == 2 ? 0 : SSC, ONE, 0, 0, 1, 20, ZERO);
+        game_pose(s.nbones, par, 1, r0, NULL, w0);
+        game_pose(s.nbones, par, 1, r1, NULL, w1);
+        InterpResult r = interp_skel_prepare_ex(&s, bones, &info);
+        if (pass < 2) {
+            CHECK(r == INTERP_CUT_SSC_FLIP && info.cut_bone == 2);
+            if (!r && interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0) { /* the defect: B left at curr */
+                xform(out, o0, orgr);
+                xform(out + 24, o0, org);
+                CHECK_NEAR(dist3(org, orgr), 0, 4 * EPS);
+            }
+        } else if (pass == 2)
+            CHECK(r == 0 && bones[bones[3].slot].collapse == INTERP_COLLAPSE_CHAIN);
+        else {
+            CHECK(r == 0 && bones[bones[1].slot].carry == 1);
+            CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+            xform(out, o0, orgr);
+            for (int x = 2; x < N; x++) {
+                xform(out + x * 12, o0, org);
+                CHECK_NEAR(dist3(org, orgr), 0, 4 * EPS);
+            }
+        }
+    }
+}
+
+/* re-check F2 (GPT 6.3 Astra, of c6e1a805): the head of a collapsed subtree whose own link flips (B appears, plain at
+ * prev and SSC at curr, under a root stretching 1.5 -> 2 in x) has no one frame to be carried by. The scaled W_root
+ * put B's stretch-free curr pose under the root's interpolated stretch (x basis 1.75 / 2 = 0.875 at alpha 0.5, not 1).
+ * The skeleton cuts INTERP_CUT_SSC_FLIP when the subtree is visible at curr, with or without B's visible SSC child C
+ * (carried with B, F2 (a)). The controls: B SSC at both ends is carried by the root's unscaled frame, x basis 1; under
+ * a static root the flipped B has no motion to follow and is curr, no cut */
+static void test_degenerate_carry_flipped_link(void)
+{
+    enum { N = 3 };
+    const uint16_t par[N] = {0xFFFF, 0, 1};
+    const double sa[3] = {1.5, 1, 1}, sb[3] = {2, 1, 1}, zero3[3] = {0, 0, 0};
+    InterpBoneRec r0[N], r1[N];
+    float w0[N * 12], w1[N * 12], out[N * 12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+    for (int pass = 0; pass < 4; pass++) { /* 0: B and C; 1: B alone; 2: the control, B and C; 3: a static root */
+        s.nbones = pass == 1 ? 2 : N;
+        r0[0] = brec(0, sa, 0, 0, 1, 0, ZERO);
+        r1[0] = brec(0, pass == 3 ? sa : sb, 0, 0, 1, 0, ZERO);
+        r0[1] = brec(pass == 2 ? SSC : 0, zero3, 0, 0, 1, 0, ZERO);
+        r1[1] = brec(SSC, ONE, 0, 0, 1, 0, ZERO);
+        r0[2] = r1[2] = brec(SSC, ONE, 0, 0, 1, 0, ZERO);
+        game_pose(s.nbones, par, 1, r0, NULL, w0);
+        game_pose(s.nbones, par, 1, r1, NULL, w1);
+        InterpResult r = interp_skel_prepare_ex(&s, bones, &info);
+        if (pass < 2) {
+            CHECK(r == INTERP_CUT_SSC_FLIP && info.cut_bone == 1);
+            if (!r && interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0) /* the defect: B under the stretch */
+                CHECK_NEAR(col_len(out + 12, 0), 1.0, 4 * EPS);
+        } else if (pass == 2) {
+            CHECK(r == 0 && bones[bones[1].slot].attach == INTERP_ATTACH_SSC);
+            CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+            CHECK_NEAR(col_len(out + 12, 0), 1.0, 4 * EPS);
+            CHECK_NEAR(col_len(out + 24, 0), 1.0, 4 * EPS);
+        } else {
+            CHECK(r == 0 && bones[bones[0].slot].same == 1);
+            CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0 && memcmp(out, w1, sizeof out) == 0);
+        }
+    }
+}
+
 /* adjudication F7, Sean's option (b): a root whose bone record has the callback flag 0x10 never takes the model. The
  * callback variant (model + 0x16c set) hands such a bone to the model's callback after composing it, and the callback
  * may overwrite its world matrix (func_00676F18.c:96-100, 188-190; func_006776F8.c:264-266), so it need not hang off
@@ -2210,6 +2303,8 @@ int main(void)
     test_hierarchy_ssc_flip_collapsed_parent();
     test_degenerate_carry_unusable();
     test_degenerate_appear_ssc();
+    test_degenerate_carry_failed_member();
+    test_degenerate_carry_flipped_link();
     test_unscaled_frame_range();
     test_hierarchy_rec_nonfinite();
     test_virtual_root();
