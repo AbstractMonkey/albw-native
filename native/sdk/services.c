@@ -908,8 +908,10 @@ uint32_t func_003D3800(PadReader *r, PadStatus *out) {
  * -> bool (a sample was read). Native: bottom-screen touch from plat_input() (0..319, 0..239).
  * Confidence: high. */
 extern long g_plat_frames;
+extern uint32_t albw_input_reads;   /* menu_control.c: a contact is held until the game read it */
 uint32_t func_003D48F4(void *reader, TouchStatus *out) {
     const PlatInput *in = plat_input();
+    ++albw_input_reads;
     if (in->touch && !hid_input_blocked()) {
         out->x = (uint16_t)in->touch_x;
         out->y = (uint16_t)in->touch_y;

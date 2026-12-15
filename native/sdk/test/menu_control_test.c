@@ -285,6 +285,105 @@ static void prompts(void)
     context = MENU_FIELD;
 }
 
+/* B with A held cancels the press: the contact stays held off the button. When something
+ * else then closes the menu (the Esc menu, while A is still held), nothing of that press
+ * may outlive the menu: a later A in the field stays an A, and SCREEN still opens it. */
+static void blocked_cancel(void)
+{
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_A,0,0,1);
+    assert(input.touch && !(input.held & KEY_A));
+    int x = input.touch_x, y = input.touch_y;
+    poll(KEY_A|KEY_B,0,0,1);
+    assert(input.touch && (input.touch_x != x || input.touch_y != y) && input.held == KEY_TOUCH);
+    context = MENU_BLOCKED;
+    poll(KEY_A,0,0,0);
+    assert(!visible && !freezes && !input.touch && !input.held);
+    poll(0,0,0,0);
+    context = MENU_FIELD;
+    poll(0,0,0,0);
+    poll(KEY_A,0,0,0);
+    assert(input.held == KEY_A && !input.touch);
+    poll(0,0,0,0);
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_START,0,0,0);
+    assert(!visible && !freezes);
+}
+
+/* B with A held cancels the press, and A is let go before the game reads: the contact
+ * stays off the button until one read has seen it. Once that read is done, the press is
+ * over: an A pressed again right after it closes the menu instead of being taken for
+ * the original A and holding it open. */
+extern uint32_t albw_input_reads;
+static void cancel_repress(void)
+{
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1);
+    poll(KEY_A,0,0,1);
+    poll(KEY_A|KEY_B,0,0,1);
+    assert(input.touch && input.held == KEY_TOUCH);
+    poll(0,0,0,1);
+    assert(input.touch && input.held == KEY_TOUCH); /* not read yet */
+    ++albw_input_reads;
+    poll(KEY_A,0,0,0);
+    assert(!visible && !freezes && !input.touch);
+    poll(0,0,0,0);
+    poll(KEY_A,0,0,0);
+    assert(input.held == KEY_A && !input.touch);
+    poll(0,0,0,0);
+}
+
+/* SCREEN closes a native child page (Gear here) by handing it B, 8 times 15 of the
+ * game's reads apart in case an opening transition ignores one. The game reads input
+ * once per frame and sees only the last poll before each read (plat_poll also runs while
+ * it waits for vblank). Whatever the polls per read and wherever SCREEN falls among
+ * them, each of those Bs must reach the game as a new press: B in one read and not in
+ * the read before it. */
+static int read_b, presses;
+static uint32_t press_read[8];
+static void frame_poll(int per, int *t, int screen)
+{
+    poll(0,screen,0,1);
+    if (++*t % per == 0) { /* the game reads after this poll */
+        int b = !!(input.held & KEY_B);
+        if (b && !read_b && presses < 8) press_read[presses] = albw_input_reads;
+        presses += b && !read_b;
+        read_b = b;
+        ++albw_input_reads;
+    }
+}
+
+static void closing_run(int per, int phase)
+{
+    int t = 0;
+    root[120] = 0;
+    W(pages,0) = PTR(root);
+    poll(0,1,0,1);
+    assert(func_002BEEA8(PTR(root),1,2,3) == 6); /* a tab hands over to Gear */
+    root[120] = 3;
+    W(pages,0) = PTR(gear);
+    for (int i = 0; i <= phase; ++i) frame_poll(per,&t,0);
+    read_b = presses = 0;
+    frame_poll(per,&t,1);
+    for (int i = 0; i < 125 * per; ++i) frame_poll(per,&t,0);
+    if (presses != 8)
+        fprintf(stderr, "closing: %d polls per read, phase %d: %d presses of B\n", per, phase, presses);
+    assert(presses == 8);
+    for (int i = 1; i < 8; ++i) assert(press_read[i] - press_read[i-1] == 15);
+    root[120] = 0;
+    poll(0,0,0,0);
+    assert(!freezes && !visible);
+}
+
+static void closing_reads(void)
+{
+    for (int per = 1; per <= 16; ++per)
+        for (int phase = 0; phase < per; ++phase) closing_run(per, phase);
+    closing_run(122, 0); /* no read until after the 121st poll from SCREEN */
+}
+
 static void file_select(void)
 {
     /* Parked player, UI present, root absent, live file page. */
@@ -506,6 +605,8 @@ int main(void)
     input = (PlatInput){.held = KEY_START | KEY_SELECT};
     assert(!albw_menu_input(&input,1) && !visible && !freezes);
     assert(input.held == (KEY_START | KEY_SELECT));
+    blocked_cancel();
+    cancel_repress();
     prompts();
     poll(0,1,0,1);
     W(manager,24) = 2;
@@ -534,6 +635,7 @@ int main(void)
     assert(input.held == KEY_B);
     root[120] = 0;
     poll(0,0,0,0);
+    closing_reads();
     W(pages,0) = PTR(root);
     root[120] = 4;
     root[156] = 6;

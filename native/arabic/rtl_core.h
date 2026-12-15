@@ -83,8 +83,10 @@ inline u32 peek_next(const u16* p, const u16** at = 0) {
 inline bool only_tags(const u16* from, const u16* to) {
     if (from > to || to - from > 256) return false;
     while (from < to) {
-        if (*from == 0x0E) from += 4 + (from[3] >> 1);
-        else if (*from == 0x0F) from += 3;
+        if (*from == 0x0E) {
+            if (to - from < 4) return false;  // cut off before its size word
+            from += 4 + (from[3] >> 1);
+        } else if (*from == 0x0F) from += 3;
         else return false;
     }
     return from == to;
