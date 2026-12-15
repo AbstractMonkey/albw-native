@@ -5280,6 +5280,14 @@ static void subframes_child(void) {
     CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
     render_frame_end();
     interp_debug_set_present_alpha(-1.0f);
+    /* ... and so is ALBW_INTERP_PERF_ALPHA's non-presenting probe */
+    interp_debug_set_perf_alpha(0.5f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.perf_replays == s0.perf_replays && s1.probes == s0.probes && interp_present_take() == 0);
+    render_frame_end();
+    interp_debug_set_perf_alpha(-1.0f);
     /* alpha 1 is the canonical picture: no replay */
     interp_subframe_alpha(1.0f);
     interp_producer_stats(&s0);

@@ -3522,7 +3522,10 @@ static __attribute__((noinline)) int plat_sub_show(void) {
     int top = g_separate ? layout_separate_visible(&g_layout_cfg, SCREEN_TOP) : g_layout.visible[SCREEN_TOP];
     int ok = (g_dbg_speed == 100 || g_sub_force) && !g_menu_open && !g_menu_overlay && !g_layout_editing &&
              g_layout_edit.mode == LAYOUT_EDIT_NONE && top;
-    int s = pace_sub_show(&g_sub, g_present_top != 0, pace_clock_count(&g_clk, plat_ticks_ns()), ok);
+    /* the guest vblank of this present: one past the last one's when the grid is not real time (ALBW_FPS_FORCE at
+       another speed: the headless gates run unlimited, where the clock steps at every tick's pacing) */
+    uint64_t count = g_dbg_speed == 100 ? pace_clock_count(&g_clk, plat_ticks_ns()) : g_sub.last_count + 1;
+    int s = pace_sub_show(&g_sub, g_present_top != 0, count, ok);
     if (!s) g_present_top = 0;
     return s;
 }

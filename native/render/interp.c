@@ -98,10 +98,12 @@ int interp_parse_alpha(const char *s, float *out) {
     return 1;
 }
 
+static int g_sub_req;   /* interp_subframes_enable(1) came first: frame_rate 120 turns interpolation on */
 static void ip_cfg_load(void) {
     if (g_enabled >= 0) return;
     const char *e = getenv("ALBW_INTERP");
     g_enabled = e && *e && strcmp(e, "0") != 0;
+    int on = g_enabled || g_sub_req;   /* the debug switches below need interpolation on, either way */
     e = getenv("ALBW_INTERP_PERF");
     g_perf_on = e && *e && strcmp(e, "0") != 0;
     e = getenv("ALBW_INTERP_VERIFY");
@@ -110,11 +112,11 @@ static void ip_cfg_load(void) {
     g_hash_path = e && *e ? e : NULL;
     e = getenv("ALBW_INTERP_VERIFY_DUMP");
     g_verify_dump = e && *e ? e : NULL;
-    if (g_verify_on && !g_enabled) fprintf(stderr, "interp: ALBW_INTERP_VERIFY needs ALBW_INTERP=1 (ignored)\n");
+    if (g_verify_on && !on) fprintf(stderr, "interp: ALBW_INTERP_VERIFY needs ALBW_INTERP=1 (ignored)\n");
     e = getenv("ALBW_INTERP_ALPHA");
     if (e && *e) {
         float a = 0.0f;
-        if (!g_enabled) fprintf(stderr, "interp: ALBW_INTERP_ALPHA needs ALBW_INTERP=1 (ignored)\n");
+        if (!on) fprintf(stderr, "interp: ALBW_INTERP_ALPHA needs ALBW_INTERP=1 (ignored)\n");
         else if (!interp_parse_alpha(e, &a)) fprintf(stderr, "interp: ALBW_INTERP_ALPHA=%s is not a number in (0, 1] (ignored)\n", e);
 #ifdef ALBW_ANDROID   /* the second display's size can change under a present (PR #104 F3): no debug present there */
         else fprintf(stderr, "interp: ALBW_INTERP_ALPHA: the debug present is off on Android (ignored)\n");
@@ -125,7 +127,7 @@ static void ip_cfg_load(void) {
     e = getenv("ALBW_INTERP_PERF_ALPHA");
     if (e && *e) {
         float a = 0.0f;
-        if (!g_enabled) fprintf(stderr, "interp: ALBW_INTERP_PERF_ALPHA needs ALBW_INTERP=1 (ignored)\n");
+        if (!on) fprintf(stderr, "interp: ALBW_INTERP_PERF_ALPHA needs ALBW_INTERP=1 (ignored)\n");
         else if (!interp_parse_alpha(e, &a)) fprintf(stderr, "interp: ALBW_INTERP_PERF_ALPHA=%s is not a number in (0, 1] (ignored)\n", e);
         else g_perf_alpha = a;
 #ifndef ALBW_ANDROID
@@ -2566,6 +2568,7 @@ int interp_subframes_enable(int on) {
     (void)g_sub_enabled_here;
     return 0;
 #else
+    if (on) g_sub_req = 1;   /* (ip_cfg_load's first run: the debug switches are not "ignored") */
     ip_cfg_load();
     if (on && !g_sub_on) {
         g_sub_on = 1;
@@ -2589,7 +2592,8 @@ int interp_subframes_enable(int on) {
 }
 void interp_subframe_alpha(float a) { g_sub_alpha = a > 0.0f && a < 1.0f ? a : 0.0f; }
 static float g_force_perf_alpha = -1.0f;   /* interp_debug_set_perf_alpha (< 0: ALBW_INTERP_PERF_ALPHA's) */
-static float ip_perf_alpha(void) { return g_force_perf_alpha >= 0.0f ? g_force_perf_alpha : g_perf_alpha; }
+/* (not with frame_rate 120's schedule: it owns the present's replay) */
+static float ip_perf_alpha(void) { return g_sub_on ? 0.0f : g_force_perf_alpha >= 0.0f ? g_force_perf_alpha : g_perf_alpha; }
 static int ip_probe(void) {
     return ip_verify() || ip_present_alpha() > 0.0f || ip_perf_alpha() > 0.0f ||
            (g_force_probe >= 0 ? g_force_probe : g_perf_on > 0);
