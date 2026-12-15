@@ -5357,6 +5357,27 @@ static void subframes_child(void) {
     CHECK(interp_enabled() && interp_tags_wanted());
 }
 static void test_subframes(void) { run_child(subframes_child); }
+/* 32 (review): ALBW_INTERP_VERIFY without ALBW_INTERP is reported ignored at the first read - and stays off when
+   frame_rate 120 turns interpolation on later (the Esc menu), as the ignored ALPHA switches do */
+static void subframes_verify_ignored_child(void) {
+    InterpProducerStats s0, s1;
+    unsetenv("ALBW_INTERP");
+    unsetenv("ALBW_INTERP_ALPHA");
+    unsetenv("ALBW_INTERP_HASH");
+    setenv("ALBW_INTERP_VERIFY", "1", 1);
+    interp_debug_cfg_reload();
+    interp_debug_set_present_alpha(-1.0f);
+    interp_debug_set_producer_modes(-1, 0, NULL);   /* the environment's VERIFY (read now: "ignored") */
+    CHECK(!interp_producer_wanted());
+    CHECK(interp_subframes_enable(1) == 1 && interp_enabled());
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.probes == s0.probes && s1.identical == s0.identical && s1.mismatched == s0.mismatched);
+    render_frame_end();
+    unsetenv("ALBW_INTERP_VERIFY");
+}
+static void test_subframes_verify_ignored(void) { run_child(subframes_verify_ignored_child); }
 
 /* issue #102 (1) on the internal-scale and widescreen paths (GPT 6.3 Astra review of #136, F2): a shown display whose
    image is re-created by render_set_scale / render_set_widescreen and gets no framebuffer. Its picture was not carried
@@ -7372,6 +7393,7 @@ static int run_suite(void) {
     test_present_failed_copy();
     test_present_alpha_env();
     test_subframes();       /* forks */
+    test_subframes_verify_ignored();   /* forks */
     test_final_canon_read_fallback();
     test_final_pending_unpresented();
     test_final_abandon_hash_line();

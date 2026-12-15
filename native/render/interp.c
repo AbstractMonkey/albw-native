@@ -112,7 +112,10 @@ static void ip_cfg_load(void) {
     g_hash_path = e && *e ? e : NULL;
     e = getenv("ALBW_INTERP_VERIFY_DUMP");
     g_verify_dump = e && *e ? e : NULL;
-    if (g_verify_on && !on) fprintf(stderr, "interp: ALBW_INTERP_VERIFY needs ALBW_INTERP=1 (ignored)\n");
+    if (g_verify_on && !on) {   /* ignored for good, as said (frame_rate 120 turning interpolation on later keeps it off) */
+        fprintf(stderr, "interp: ALBW_INTERP_VERIFY needs ALBW_INTERP=1 (ignored)\n");
+        g_verify_on = 0;
+    }
     e = getenv("ALBW_INTERP_ALPHA");
     if (e && *e) {
         float a = 0.0f;
