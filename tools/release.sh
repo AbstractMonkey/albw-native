@@ -8,7 +8,7 @@
 #
 # Run in the Linux / WSL release checkout (AGENTS.md section 7), after the version-bump PR is merged.
 # Output: build/release/v<X.Y.Z>/ with ALBW-native-v<X.Y.Z>-x86_64.AppImage,
-# ALBW-windows-v<X.Y.Z>-experimental.zip, SHA256SUMS and smoke/ (the smoke report).
+# ALBW-windows-v<X.Y.Z>.zip, SHA256SUMS and smoke/ (the smoke report).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -67,7 +67,7 @@ bash windows/build_windows.sh
 
 OUT=build/release/v$VER
 rm -rf "$OUT" && mkdir -p "$OUT"
-AI=$OUT/ALBW-native-v$VER-x86_64.AppImage ZIP=$OUT/ALBW-windows-v$VER-experimental.zip
+AI=$OUT/ALBW-native-v$VER-x86_64.AppImage ZIP=$OUT/ALBW-windows-v$VER.zip
 cp build/release/ALBW-native-v$VER-x86_64.AppImage "$AI"
 cp build/ALBW-windows.zip "$ZIP"
 

@@ -99,6 +99,21 @@ static void test_record_replay_roundtrip(void) {
 }
 
 /* the ALBW_ROUTE words replay as the route would play them */
+/* ALBW_RECORD and the controller's item strip / bottom menu (PR #133, finding A1): their actions are not in a
+ * recording, so the log says so when recording starts, and once more the first time either is used */
+static void test_record_menu_warning(void) {
+    CHECK(strstr(QOL_REC_MENU_START, "warning") && strstr(QOL_REC_MENU_START, "item strip") &&
+          strstr(QOL_REC_MENU_START, "bottom menu") && strstr(QOL_REC_MENU_START, "not fully recorded"));
+    CHECK(strstr(QOL_REC_MENU_USED, "warning") && strstr(QOL_REC_MENU_USED, "%ld"));
+    int warned = 0;
+    CHECK(qol_rec_menu_used(&warned, 0) == 0);   /* not used yet: nothing */
+    CHECK(qol_rec_menu_used(&warned, 1) == 1);   /* first use: warn */
+    CHECK(qol_rec_menu_used(&warned, 1) == 0);   /* still open, or used again: once per session */
+    CHECK(qol_rec_menu_used(&warned, 0) == 0);
+    CHECK(qol_rec_menu_used(&warned, 1) == 0);
+    CHECK(warned == 1);
+}
+
 static void test_replay_route_words(void) {
     QolReplay rp;
     QolFrame f;
@@ -781,6 +796,7 @@ int main(void) {
     test_buttons();
     test_review_fixes();
     test_record_replay_roundtrip();
+    test_record_menu_warning();
     test_replay_route_words();
     test_mark_divergence();
     test_cvd();

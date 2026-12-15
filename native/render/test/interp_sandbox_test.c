@@ -598,6 +598,11 @@ static void note_write_buf(GLuint b) {
     if (in_replay()) { if (g_buf[b].replay) g_replay_writes++; else g_live_writes++; }
 }
 static unsigned g_immutable_respecs;   /* glBufferData on an immutable store (must stay 0) */
+/* GitHub #131: the stream stores (GL_ARRAY_BUFFER / GL_ELEMENT_ARRAY_BUFFER) */
+static int g_inject_stream_oom;   /* n: the n-th glBufferData on a stream target from now: GL_OUT_OF_MEMORY, no store */
+static int g_inject_map_null;     /* the next glMapBufferRange that is not persistent: NULL and GL_OUT_OF_MEMORY */
+static int g_inject_map_null_wrap;   /* ... the next one that invalidates the whole store (a stream wrap) */
+static unsigned g_stream_specs;   /* glBufferData calls on the stream targets */
 static void mk_glBufferData(GLenum t, GLsizeiptr s, const void *d, GLenum u) {
     U(u);
     GLuint *p = buf_binding(t);
@@ -605,6 +610,16 @@ static void mk_glBufferData(GLenum t, GLsizeiptr s, const void *d, GLenum u) {
     if (t == 0x8F37 && g_inject_upload_oom) { g_inject_upload_oom = 0; g_gl_error = 0x0505; return; }
     if (t == 0x8F37) g_copy_write_specs++;
     MBuf *m = &g_buf[*p];
+    if (t == 0x8892 || t == 0x8893) {
+        g_stream_specs++;
+        if (g_inject_stream_oom && !--g_inject_stream_oom) {   /* the old store is gone, no new one */
+            free(m->b);
+            m->b = calloc(1, 1);
+            m->n = 0;
+            g_gl_error = 0x0505;
+            return;
+        }
+    }
     if (m->immutable) { g_immutable_respecs++; g_gl_error = 0x0502; return; }
     note_write_buf(*p);
     free(m->b);
@@ -632,6 +647,7 @@ static void mk_glBufferSubData(GLenum t, GLintptr o, GLsizeiptr s, const void *d
     MBuf *m = &g_buf[*p];
     note_write_buf(*p);
     if ((size_t)o + (size_t)s <= m->n) memcpy(m->b + o, d, (size_t)s);
+    else g_gl_error = 0x0501;   /* GL_INVALID_VALUE: past the store (a store that could not be allocated has none) */
 }
 /* buffer mapping (the GLES stream path). Fault injection: the next glUnmapBuffer reports GL_FALSE (the data store
    became undefined while mapped: OpenGL ES 3.2 §6.3.1) - the store's whole content is garbage afterwards */
@@ -641,6 +657,8 @@ static unsigned g_unmaps;
 static void *mk_MapBufferRange(GLenum t, GLintptr o, GLsizeiptr n, GLbitfield a) {
     GLuint *b = buf_binding(t);
     if (!b || !*b || *b >= MAXN || g_map.p || (size_t)o + (size_t)n > g_buf[*b].n) { g_gl_error = 0x0502; return NULL; }
+    if (!(a & 0x0040) && g_inject_map_null) { g_inject_map_null = 0; g_gl_error = 0x0505; return NULL; }
+    if ((a & 0x0008) && g_inject_map_null_wrap) { g_inject_map_null_wrap = 0; g_gl_error = 0x0505; return NULL; }
     if (a & 0x0040) {   /* MAP_PERSISTENT: immutable stores only; the client writes the store itself until it unmaps */
         if (!g_buf[*b].immutable || g_buf[*b].pmap) { g_gl_error = 0x0502; return NULL; }
         g_buf[*b].pmap = 1;
@@ -783,7 +801,13 @@ static void mk_ReadBuffer(GLenum b) {
     if (f && f < MAXN) g_fbo[f].read_none = b == 0;
 }
 static void mk_DepthRangef(GLfloat n, GLfloat f) { G.dr[0] = n; G.dr[1] = f; }
+static GLuint g_inject_bind_color;   /* #102: the next bind of a framebuffer whose colour is this texture: rejected */
 static void mk_glBindFramebuffer(GLenum t, GLuint f) {
+    if (g_inject_bind_color && f && f < MAXN && g_fbo[f].color == g_inject_bind_color) {
+        g_inject_bind_color = 0;
+        g_gl_error = 0x0502;
+        return;
+    }
     if (g_inject_fresh_fbo_bind >= 0 && f && f < MAXN && !g_fbo[f].bound_once) {
         if (g_inject_fresh_fbo_bind-- == 0) { g_gl_error = 0x0502; return; }
     }
@@ -858,8 +882,10 @@ static uint64_t ff_state(void) {
     h = h_bytes(h, G.dr, sizeof G.dr);
     return h;
 }
+static unsigned g_clears;   /* glClearBufferfv / fi calls */
 static void mk_ClearBufferfv(GLenum b, GLint i, const GLfloat *v) {
     U(i);
+    g_clears++;
     GLuint f = G.draw_fbo;
     if (!f) g_default_fb_touch++;
     if (!f || f >= MAXN || b != 0x1800) return;
@@ -873,6 +899,7 @@ static void mk_ClearBufferfv(GLenum b, GLint i, const GLfloat *v) {
 }
 static void mk_ClearBufferfi(GLenum b, GLint i, GLfloat d, GLint s) {
     U(b); U(i);
+    g_clears++;
     GLuint f = G.draw_fbo;
     if (!f) g_default_fb_touch++;
     if (!f || f >= MAXN) return;
@@ -936,7 +963,9 @@ static uint64_t draw_digest(GLenum mode, GLsizei count, int indexed, GLenum ityp
     if (p && p->fog0 == 5) h = h_mix(h_mix(h, tex_content(G.t2d[6])), tex_eff_params(G.t2d[6], 6));
     if (p && p->set[LOC_FL_L]) h = h_mix(h_mix(h, tex_content(G.t2d[4])), tex_eff_params(G.t2d[4], 4));
     const MVao *v = &g_vao[G.vao];
-    if (p && p->noattr) return h;   /* no vertex input: nothing fetched, whatever arrays the VAO has on */
+    /* no vertex input: nothing fetched, whatever arrays the VAO has on. gl_VertexID still starts at `first` (#102:
+       SCAN_VS reads it, so a draw from another first vertex reads other corners) */
+    if (p && p->noattr) return h_mix(h_mix(h, 0xF125), (uint64_t)(int64_t)first);
     for (GLsizei k = 0; k < count; k++) {
         int64_t vtx = first + k;
         if (indexed) {
@@ -3754,7 +3783,7 @@ static void scen_h3d_fresh_binds(int v) {
     H3dStats st0 = h3d_stats();
     if (v == 0) g_inject_fresh_cw_bind = 1;
     if (v == 1) g_inject_fresh_vao_bind = 1;
-    if (v == 2) g_inject_fresh_ab_bind = 1;
+    if (v == 2 || v == 3) g_inject_fresh_ab_bind = 1;
     h3d_call();
     CHECK(!g_inject_fresh_cw_bind && !g_inject_fresh_vao_bind && !g_inject_fresh_ab_bind);   /* the H3D binds were hit */
     g_inject_fresh_cw_bind = g_inject_fresh_vao_bind = g_inject_fresh_ab_bind = 0;
@@ -3762,7 +3791,26 @@ static void scen_h3d_fresh_binds(int v) {
     CHECK(G.vao == rv);
     CHECK(!memcmp(&g_vao[rv], &vao0, offsetof(MVao, alive)));
     CHECK(g_buf[ab].n == abn && (abn ? h_bytes(1, g_buf[ab].b, abn) : 0) == abh);
+    CHECK(G.array_buf == ab);   /* #102: the dropped draw left GL_ARRAY_BUFFER as found (not the model's VBO) */
     (void)mk_glGetError();   /* the rejected bind's error (no capture open) */
+    if (v == 3) {
+        /* #102: the VBO's rejected first bind dropped the draw after the VAO name was made. That name never had a
+           first bind, so the retry must check it like a fresh one: its first bind rejected now writes nothing into
+           render.c's VAO (still bound) */
+        render_frame_end();
+        draw_quad((uintptr_t)g_main, 0, 0, 0);
+        rv = G.vao;
+        vao0 = g_vao[rv];
+        st0 = h3d_stats();
+        g_inject_fresh_vao_bind = 1;
+        h3d_call();
+        CHECK(!g_inject_fresh_vao_bind);
+        g_inject_fresh_vao_bind = 0;
+        CHECK(h3d_stats().dropped - st0.dropped == 1);
+        CHECK(G.vao == rv);
+        CHECK(!memcmp(&g_vao[rv], &vao0, offsetof(MVao, alive)));
+        (void)mk_glGetError();
+    }
     draw_quad((uintptr_t)g_main, 0, 0, 0);
     CHECK(G.vao == rv);   /* not left in VAO 0 / the model's VAO by a stale shadow */
     render_frame_end();
@@ -3773,8 +3821,8 @@ static void scen_h3d_fresh_binds(int v) {
 }
 static void test_rc2_h3d_fresh_binds(void) {
     if (!g_h3d_on) return;
-    DResult r[3];
-    diff_run(scen_h3d_fresh_binds, 3, r);   /* forked: each child's first H3D upload uses fresh names */
+    DResult r[4];
+    diff_run(scen_h3d_fresh_binds, 4, r);   /* forked: each child's first H3D upload uses fresh names */
 }
 
 /* closure re-check #2 (IMPORTANT 6): the canonical fog LUT texture's first bind rejected (the process's first fog
@@ -3833,6 +3881,121 @@ static void test_rc2_display_no_fbo(void) {
     render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0);
     CHECK(render_debug_display_tex((uintptr_t)g_rc2_disp, &fb) != 0 && fb != 0);   /* made again */
     CHECK(render_display_shown(g_rc2_disp));
+    /* #102: a display shown before, resized (a new image) whose framebuffer cannot be made: not shown any more */
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    g_inject_fresh_fbo_bind = 0;
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H - 8, RFMT_RGBA8, 0, 0);
+    CHECK(g_inject_fresh_fbo_bind == -1);
+    g_inject_fresh_fbo_bind = -1;
+    (void)mk_glGetError();
+    CHECK(!render_display_shown(g_rc2_disp));
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0);
+    CHECK(render_display_shown(g_rc2_disp));
+    /* #102: ... and one whose framebuffer is made but incomplete: not kept, so the transfer copies nothing, does not
+       clear its source and does not show the display */
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    c0 = tex_content(mt);
+    g_inject_canon_incomplete = 0;   /* the new image's framebuffer (the source's exists) */
+    g_injected_incomplete = 0;
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H - 8, RFMT_RGBA8, 0, 0);
+    CHECK(g_inject_canon_incomplete == -1 && g_injected_incomplete != 0);
+    g_inject_canon_incomplete = -1;
+    CHECK(!g_fbo[g_injected_incomplete].alive);
+    CHECK(tex_content(mt) == c0);
+    CHECK(!render_display_shown(g_rc2_disp));
+    (void)mk_glGetError();
+    render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H - 8, RFMT_RGBA8, 0, 0);
+    CHECK(render_display_shown(g_rc2_disp));   /* made again */
+    render_frame_end();
+    render_display_unregister(g_rc2_disp);
+}
+
+/* #102: with the producer on (run_suite sets ALBW_INTERP=1), a display copy GL rejects does not move the display's
+   write sequence (a frame that wrote nothing would seal, and HASH report the old image COMPLETE), reports nothing
+   copied and keeps its source */
+/* #120: a heap address reused for a render target of another size: the fill that cleared the old-shape surface
+   carries into the recreated one (its texture's content is undefined). A new surface inside an already-applied
+   fill's range still starts from the defined black / far (unchanged) */
+static uint8_t g_reuse_c[128 * 128 * 4], g_reuse_d[128 * 128 * 4], g_ref_c[64 * 64 * 4], g_ref_d[64 * 64 * 4];
+static uint8_t g_ref_c2[64 * 64 * 4], g_ref_d2[64 * 64 * 4], g_late_c[64 * 64 * 4];
+static void test_fill_reused_address(void) {
+    unsigned t = 0;
+    /* references: a 64x64 pair created after its fill (the pending path), and a pair with no fill at all */
+    render_fill(g_ref_c, sizeof g_ref_c, 0x336699FFu, 32);
+    render_fill(g_ref_d, sizeof g_ref_d, 0x00123456u, 32);
+    render_set_target((uintptr_t)g_ref_c, RFMT_RGBA8, (uintptr_t)g_ref_d, RDEPTH_D24S8, 64, 64);
+    render_debug_surface_fbo((uintptr_t)g_ref_c, 0, &t);
+    uint64_t want_c = tex_content(t);
+    render_debug_surface_fbo((uintptr_t)g_ref_d, 1, &t);
+    uint64_t want_d = tex_content(t);
+    render_set_target((uintptr_t)g_ref_c2, RFMT_RGBA8, (uintptr_t)g_ref_d2, RDEPTH_D24S8, 64, 64);
+    render_debug_surface_fbo((uintptr_t)g_ref_c2, 0, &t);
+    uint64_t black = tex_content(t);
+    render_debug_surface_fbo((uintptr_t)g_ref_d2, 1, &t);
+    uint64_t far = tex_content(t);
+    CHECK(want_c != black && want_d != far);
+
+    /* 128x128 at the address, filled while it exists (the fill clears it: applied), then 64x64 at the same address */
+    render_set_target((uintptr_t)g_reuse_c, RFMT_RGBA8, (uintptr_t)g_reuse_d, RDEPTH_D24S8, 128, 128);
+    CHECK(render_fill(g_reuse_c, sizeof g_reuse_c, 0x336699FFu, 32) == 1);
+    CHECK(render_fill(g_reuse_d, sizeof g_reuse_d, 0x00123456u, 32) == 1);
+    render_set_target((uintptr_t)g_reuse_c, RFMT_RGBA8, (uintptr_t)g_reuse_d, RDEPTH_D24S8, 64, 64);
+    render_debug_surface_fbo((uintptr_t)g_reuse_c, 0, &t);
+    CHECK(t && tex_content(t) == want_c);
+    render_debug_surface_fbo((uintptr_t)g_reuse_d, 1, &t);
+    CHECK(t && tex_content(t) == want_d);
+
+    /* a new surface inside the applied fills' ranges: the defined start, as before */
+    render_set_target((uintptr_t)(g_reuse_c + 64 * 64 * 4), RFMT_RGBA8, (uintptr_t)(g_reuse_d + 64 * 64 * 4), RDEPTH_D24S8, 64, 64);
+    render_debug_surface_fbo((uintptr_t)(g_reuse_c + 64 * 64 * 4), 0, &t);
+    CHECK(t && tex_content(t) == black);
+    render_debug_surface_fbo((uintptr_t)(g_reuse_d + 64 * 64 * 4), 1, &t);
+    CHECK(t && tex_content(t) == far);
+
+    /* the pending ring is as it always was: fills that cleared a cached surface (a game clearing its buffers every
+       frame) never push out a fill still waiting for its surface */
+    CHECK(render_fill(g_late_c, sizeof g_late_c, 0x336699FFu, 32) == 0);
+    for (int i = 0; i < 70; i++) CHECK(render_fill(g_reuse_c, 64 * 64 * 4, 0x11111111u * (unsigned)(i & 7), 32) == 1);
+    render_set_target((uintptr_t)g_late_c, RFMT_RGBA8, 0, RDEPTH_D24S8, 64, 64);
+    render_debug_surface_fbo((uintptr_t)g_late_c, 0, &t);
+    CHECK(t && tex_content(t) == want_c);
+
+    /* a reshaped surface with no fill covering it is left as it always was: no clear is added */
+    unsigned clears0 = g_clears;
+    render_set_target((uintptr_t)g_ref_c2, RFMT_RGBA8, 0, RDEPTH_D24S8, 32, 32);
+    CHECK(g_clears == clears0);
+    CHECK(g_gl_error == 0);
+    render_set_target((uintptr_t)g_main, RFMT_RGBA8, (uintptr_t)g_depth, RDEPTH_D24S8, TOP_W, TOP_H);
+    render_frame_end();
+}
+/* #102: the mock's digest of a draw without vertex inputs depends on `first` (gl_VertexID starts there) */
+static void test_mock_first_vertex(void) {
+    GLuint save = G.prog;
+    for (GLuint i = 50000; i < g_next_prog; i++)
+        if (g_prog[i - 50000].noattr) { G.prog = i; break; }
+    CHECK(G.prog >= 50000 && g_prog[G.prog - 50000].noattr);
+    if (G.prog >= 50000) CHECK(draw_digest(GL_TRIANGLE_STRIP, 4, 0, 0, 0, 0, 0) != draw_digest(GL_TRIANGLE_STRIP, 4, 0, 0, 0, 0, 1));
+    G.prog = save;
+}
+static void test_rejected_transfer_seq(void) {
+    CHECK(interp_producer_wanted());
+    render_display_register(g_rc2_disp, sizeof g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8);
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 1);
+    uint64_t seq = render_display_write_seq((uintptr_t)g_rc2_disp);
+    CHECK(seq != 0);
+    draw_quad((uintptr_t)g_main, 0, 0, 0);
+    unsigned mt = 0;
+    render_debug_surface_fbo((uintptr_t)g_main, 0, &mt);
+    uint64_t c0 = tex_content(mt);
+    g_inject_blit_err = 1;
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 0);
+    CHECK(g_inject_blit_err == 0);
+    CHECK(render_display_write_seq((uintptr_t)g_rc2_disp) == seq);
+    CHECK(tex_content(mt) == c0);   /* not cleared: nothing was copied out of it */
+    CHECK(render_transfer(g_main, TOP_W, TOP_H, RFMT_RGBA8, g_rc2_disp, TOP_W, TOP_H, RFMT_RGBA8, 0, 0) == 1);
+    CHECK(render_display_write_seq((uintptr_t)g_rc2_disp) > seq);
+    CHECK(g_gl_error == 0);
     render_frame_end();
     render_display_unregister(g_rc2_disp);
 }
@@ -4188,6 +4351,7 @@ static void (*g_prod_pre_probe)(void);   /* debug: runs after the scan-out / rea
 static void *g_prod_shown_top;           /* debug: the top buffer present_now reports shown (NULL: g_disp_top) */
 static int g_scr_may_clear;              /* debug: a failed scan-out is cleared as present_now does, not a CHECK failure */
 static int g_scr_scanned[2];             /* the last prod_present's render_scanout results */
+static int g_scr_keep_prev = -1;   /* #102: this screen's target bind is rejected (the previous screen's stays bound) */
 static void prod_corrupt_replay_screen(void) {   /* a wrong B in the presented replay target only */
     GLuint t = render_replay_screen_tex(0);
     if (t && t < MAXN) g_tex[t].sym ^= 0xBADull;
@@ -4206,8 +4370,8 @@ static void prod_present(void) {   /* sdk/gfx.c present_now: scan-out, the scree
             mk_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_scr_tex[s], 0);
         }
         static const float opaque[4] = {0, 0, 0, 1};
-        mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_unbound == s ? 0 : g_scr_fbo[s]);
-        if (g_scr_unbound != s) {   /* the mock's draws mix into the old content: start each present from one value */
+        if (g_scr_keep_prev != s) mk_glBindFramebuffer(GL_FRAMEBUFFER, g_scr_unbound == s ? 0 : g_scr_fbo[s]);
+        if (g_scr_unbound != s && g_scr_keep_prev != s) {   /* the mock's draws mix into the old content: start each present from one value */
             GLuint cm = G.cmask;
             int sc = G.cap_scissor;
             G.cmask = 15;
@@ -4497,6 +4661,14 @@ static void producer_wiring_child(void) {
         CHECK(incomplete == 2);
         (void)hf;
     }
+    /* #102: the bottom screen's bind rejected: GL keeps the top target bound, the scan-out draws over it and the
+       readback reads it again - a failed read, never the top target hashed as the bottom screen */
+    interp_producer_stats(&s0);
+    g_scr_keep_prev = 1;
+    prod_frame(1, 1);
+    g_scr_keep_prev = -1;
+    interp_producer_stats(&s1);
+    CHECK(s1.hash_read_failed == s0.hash_read_failed + 1 && s1.hashed == s0.hashed);
     /* a sealed frame never presented (the next bracket opens first): counted, not silently skipped */
     interp_producer_stats(&s0);
     uint32_t un = interp_producer_begin((uintptr_t)g_disp_top);
@@ -4592,6 +4764,24 @@ static void producer_wiring_child(void) {
         remove(lnk);
         remove(tgt);
     }
+    /* #102: the probe replay's own screen target bind rejected. Its clear and scan-out must not land in what is bound
+       then; the replay falls back and the canonical bottom screen target keeps the canonical frame's content. (In
+       this harness the bind error alone already made the old code fall back, and what was bound was a replay
+       twin: a regression check, it does not fail on the old code) */
+    interp_debug_set_producer_modes(1, -1, "");
+    prod_frame(0, 1);   /* the replay screen target exists after this probe */
+    CHECK(render_replay_screen_tex(0) != 0);
+    uint64_t bot0 = g_scr_tex[1] ? tex_content(g_scr_tex[1]) : 0;
+    InterpProducerStats r0, r1;
+    interp_producer_stats(&r0);
+    g_inject_bind_color = render_replay_screen_tex(0);
+    prod_frame(0, 1);
+    CHECK(g_inject_bind_color == 0);   /* the replay's bind was hit */
+    g_inject_bind_color = 0;
+    (void)mk_glGetError();
+    interp_producer_stats(&r1);
+    CHECK(r1.identical == r0.identical);   /* not verified from a frame that was never drawn */
+    CHECK(g_scr_tex[1] && tex_content(g_scr_tex[1]) == bot0);
     interp_debug_set_producer_modes(-1, -1, "");
 }
 /* final verification fixes: each in a fresh child (the producer's verdict counters start clean) */
@@ -5096,6 +5286,9 @@ static void capture_vtx_plan_drop_case(void);
 static void perf_only_no_producer_report_case(void);
 static void interleaved_big_case(void);
 static void unmap_false_midraw_case(void);
+static void stream_wrap_oom_case(void);
+static void stream_null_map_wrap_case(void);
+static void stream_null_map_case(void);
 static int run_suite(void) {
     /* the program binary cache open (a program built inside a capture saves its binary: the reviewer's shader-cache
        drain), in fresh per-process files */
@@ -5193,6 +5386,9 @@ static int run_suite(void) {
     test_i102_incomplete_display_fbo();
     test_i102_rescale_no_fbo();   /* forks: the scale and widescreen changes stay in the child */
     test_rc2_rtt_no_tex();
+    test_rejected_transfer_seq();
+    test_fill_reused_address();
+    test_mock_first_vertex();
     test_rc2_dump_no_fbo();
     test_producer_wiring();
     test_present_alpha();
@@ -5211,6 +5407,9 @@ static int run_suite(void) {
     ps_case(perf_only_no_producer_report_case, "ALBW_INTERP_PERF alone prints no producer report");
     ps_case(interleaved_big_case, "a large interleaved draw is one upload");   /* the desktop default path too */
     ps_case(unmap_false_midraw_case, "stream store lost between two uploads of a draw");
+    ps_case(stream_wrap_oom_case, "a stream store that cannot be allocated at a wrap");
+    ps_case(stream_null_map_wrap_case, "a NULL map on a wrapping upload re-specifies the store");
+    ps_case(stream_null_map_case, "a NULL map falls back to glBufferSubData");
 
     /* the strict profile held throughout */
     CHECK(g_core_violations == 0);
@@ -5666,6 +5865,97 @@ static void unmap_false_midraw_case(void) {
     CHECK(g_gl_error == 0);
 }
 
+/* GitHub #131: GL errors on the fallback stream paths (map per upload, glBufferSubData). Every profile; the persistent
+   ring has its own case (pst_retire_oom). The forked case starts at whatever stream offset the suite left, so it
+   draws 1.2 MB at a time until the buffer starts over (the injection is used up there): returns that draw's
+   g_draws before it, or -1 */
+static long stream_draw_until(const int *armed) {
+    ps_big_geometry();
+    for (int i = 0; i < 12; i++) {
+        long d = (long)g_draws;
+        render_draw(RPRIM_TRIANGLES, 7, 100000);
+        if (!*armed) return d;
+    }
+    return -1;
+}
+/* a store that cannot be allocated at a wrap (GL_OUT_OF_MEMORY) drops the draw instead of drawing from nothing,
+   and the next upload specifies it again */
+static void stream_wrap_oom_case(void) {
+    if (ps_mapped()) return;   /* the persistent ring never re-specifies at a wrap */
+    ps_target();
+    ps_small_draw();
+    uint64_t dg = g_last_dg;
+    if (g_gl_es) g_inject_map_null_wrap = 1;   /* map per upload: the wrapping map fails, the fallback re-specifies */
+    g_inject_stream_oom = 1;
+    unsigned s0 = g_stream_specs;
+    cap_window_open();
+    long d0 = stream_draw_until(&g_inject_stream_oom);
+    CHECK(cap_window_close() == 1);       /* a capture window hears of it */
+    CHECK(d0 >= 0 && g_inject_map_null_wrap == 0);
+    CHECK((long)g_draws == d0);           /* the wrapping draw was dropped */
+    CHECK(g_stream_specs == s0 + 1);
+    ps_small_draw();                      /* the store is specified again first */
+    CHECK(g_stream_specs == s0 + 2);
+    CHECK((long)g_draws == d0 + 1);
+    CHECK(g_last_dg == dg);
+    ps_small_draw();
+    CHECK(g_stream_specs == s0 + 2);      /* once */
+    CHECK((long)g_draws == d0 + 2);
+    CHECK(g_gl_error == 0);
+}
+/* map per upload: a NULL map on a wrapping upload had set the offset to 0 without invalidating the store, so the
+   glBufferSubData fallback wrote into the old store and the following unsynchronized maps overwrote bytes earlier
+   draws had not read. The fallback now re-specifies the store when the upload wrapped */
+static void stream_null_map_wrap_case(void) {
+    if (!g_gl_es || ps_mapped()) return;
+    ps_target();
+    unsigned s0 = g_stream_specs;
+    g_inject_map_null_wrap = 1;
+    long d0 = stream_draw_until(&g_inject_map_null_wrap);
+    CHECK(d0 >= 0);
+    CHECK(g_stream_specs == s0 + 1);      /* the store was re-specified (orphaned) before the fallback upload */
+    CHECK((long)g_draws == d0 + 1);       /* and the draw issued from it */
+    uint64_t dg = g_last_dg;
+    render_draw(RPRIM_TRIANGLES, 7, 100000);
+    CHECK((long)g_draws == d0 + 2 && g_last_dg == dg);
+    CHECK(g_gl_error == 0);
+}
+/* a NULL map that does not wrap: the glBufferSubData fallback uploads, and an error there drops the draw */
+static void stream_null_map_case(void) {
+    if (!g_gl_es || ps_mapped()) return;
+    ps_target();
+    ps_small_draw();
+    uint64_t dg = g_last_dg;
+    unsigned d0 = g_draws, s0 = g_stream_specs;
+    g_inject_map_null = 1;
+    ps_small_draw();
+    CHECK(g_draws == d0 + 1 && g_last_dg == dg && g_stream_specs == s0);
+    CHECK(g_gl_error == 0);
+}
+
+/* GitHub #131: the replacement store made when the persistent ring is given up cannot be allocated. The draws are
+   dropped (no stream to draw from) until the next upload specifies it again */
+static void pst_retire_oom(void) {
+    g_ps_lag = 1;
+    ps_target();
+    ps_big_geometry();
+    render_draw(RPRIM_TRIANGLES, 0, 180000);
+    g_inject_fence_err = 1;     /* the ring is given up at the next draw ... */
+    g_inject_stream_oom = 1;    /* ... and its vertex buffer's replacement store fails */
+    unsigned s0 = g_stream_specs;
+    ps_small_draw();
+    CHECK(ps_mapped() == 0);
+    CHECK(g_inject_stream_oom == 0);
+    unsigned d0 = g_draws;
+    ps_small_draw();
+    CHECK(g_stream_specs >= s0 + 3);   /* vertex (failed), index, vertex again */
+    CHECK(g_draws == d0 + 1);
+    ps_small_draw();
+    CHECK(g_draws == d0 + 2);
+    CHECK(g_immutable_respecs == 0);
+    CHECK(g_gl_error == 0);
+}
+
 static int run_persist_suite(void) {
     setenv("ALBW_STREAM", "persist", 1);
     setenv("ALBW_NO_PROGRAM_CACHE", "1", 1);
@@ -5694,6 +5984,7 @@ static int run_persist_suite(void) {
     ps_case(interleaved_big_case, "a large interleaved draw is one upload");
     ps_case(pst_index_sync_failure, "sync failure at the index upload of a draw");
     ps_case(unmap_false_midraw_case, "stream store lost between two uploads of a draw");
+    ps_case(pst_retire_oom, "the replacement store of a given-up ring cannot be allocated");
     if (g_failures) {
         fprintf(stderr, "interp_sandbox_test (%zu-bit, GLES 3.2 persistent stream): %d FAILED\n", sizeof(void *) * 8, g_failures);
         return 1;

@@ -1,7 +1,7 @@
 # A Link Between Worlds – native PC port
 
-A native build of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS) for Linux and Windows
-(plus experimental 32-bit ARM Linux and Android builds), made from decompiled game code (based on
+A native build of *The Legend of Zelda: A Link Between Worlds* (Nintendo 3DS) for Linux, Windows
+and Android (plus an experimental 32-bit ARM Linux build), made from decompiled game code (based on
 [albw-decomp-ai](https://github.com/7akeem0/albw-decomp-ai): see [Credits](#credits)). The game
 logic runs as real C on your PC; graphics, sound, input and files are rewritten with SDL3 + OpenGL.
 No emulator.
@@ -61,15 +61,14 @@ with `./build.sh`.
 
 ### Windows
 
-1. Download `ALBW-windows-v<version>-experimental.zip` from the [latest release](https://github.com/spacestate1/albw-native/releases/latest)
+1. Download `ALBW-windows-v<version>.zip` from the [latest release](https://github.com/spacestate1/albw-native/releases/latest)
    and unzip it (keep all files in the folder together).
 2. Put your decrypted European `.3ds` in the `roms\` folder (or next to `ALBW.exe`, or pick it in
    the file dialog on first start).
 3. Double-click `ALBW.exe` (or start with `ALBW.exe --rom path\to\game.3ds`).
 
-The Windows build is essentially fully playable on Windows 10 / 11 hardware, with one known crash
-issue remaining in the final post-boss cutscenes (issue #69; the credits and post-credits scene
-still play; it still ships under the `-experimental.zip` package name). It includes dual-motor
+The Windows build is fully playable on Windows 10 / 11 hardware (releases up to v0.6.1 named the
+package `-experimental.zip`). It includes dual-motor
 controller rumble, HD texture-pack support, RecompLauncher metadata (`recomplauncher.json`), a
 one-click updater in `Esc > Support` ([Updates](#updates)), and a bundled Mesa software OpenGL fallback for systems
 without an OpenGL 3.3 driver.
@@ -102,7 +101,7 @@ bottom panel (leased from gamescope), with its touchscreen. `ALBW_DRM_LEASE=<con
 `ALBW_TOUCH_DEVICE=/dev/input/eventN` set this by hand. `albw.sh` sets both from Armada's device
 profile.
 
-### Android (experimental)
+### Android
 
 Prebuilt Android APKs are not included in v0.3.0–v0.4.1 releases (the last prebuilt
 `ALBW-native-v0.2.32-armeabi-v7a.apk` is on the
@@ -114,7 +113,9 @@ On first start, choose your decrypted `.3ds`; it is copied into the app once (ab
 a 32-bit app: the phone must still run 32-bit apps (Pixel 6 and older, many other phones;
 GrapheneOS shows a warning, tap OK). On-screen buttons sit below the screens (configurable under
 `Esc > Screens > On-screen controls`: On / Auto / Off, plus `Second display` for dual-display
-handhelds such as the AYN Thor); MENU opens the same menu as Esc on PC. In-game saves carry over
+handhelds such as the AYN Thor); MENU opens the same menu as Esc on PC. In single-screen mode in
+landscape, the SCREEN button under R does what Tab does on PC (see Single-screen mode below), so the
+bottom screen stays in reach without a controller. In-game saves carry over
 between versions; save states do not.
 
 ## Controls & pause menu
@@ -131,6 +132,18 @@ are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-H
 | X | S | | D-pad | I J K L |
 | Y | A | | Walk (hold) | Left Shift (30–90 % speed in `Esc > Controls`) |
 | Touch screen | mouse on the bottom screen | | Hold-to-toggle | `T` (or right-stick click) on a binding row |
+
+While standing or walking in the field, tap **ZL / L2** (keyboard **E**) or **ZR / R2**
+(keyboard **R**) to pause and open the item strip. Tap up or down on the D-pad or
+left stick to scroll.
+Press **X** (keyboard **S**, requires the Pouch) or **Y** (keyboard **A**) to
+equip the centre item on that button. Press **B** or either trigger to cancel.
+The centre item shows **Y** alone until you have the Pouch, then **X** above **Y**.
+The game's **A** button and a locked **X** sound a warning and leave the strip open.
+The Items slider controls the list. Change bindings in Esc > Controls.
+An `input.cfg` saved by an earlier version keeps ZL / ZR unbound (`ZL = none`), and E / R are
+left off ZL / ZR when another binding already uses them: bind them in Esc > Controls, or use
+the row's quick reset.
 
 | Key | Action |
 |---|---|
@@ -174,11 +187,20 @@ Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six s
 One window shows one screen at a time – handy on a laptop, TV or the Steam Deck. Turn it on with
 **F9** (or `Esc > Screens`).
 
-- The top screen (the game) is shown; **Tab** (controller: right-stick click) flips to the bottom
-  screen and back.
-- **Start** brings up the bottom screen (map, Gear, Items); **Select** opens the game's pause menu.
-- On the bottom screen the **D-pad** moves a selector between buttons and items and **A** taps the
-  selected one – no mouse needed.
+- Click the **right stick** or press **Tab** to open the bottom menu over the game.
+  This also works in joined and separate windows. Press it again or use **B** to go back.
+  With Android's on-screen controls in landscape, the **SCREEN** button under R does the same in
+  this mode.
+- Use the **D-pad** or **left stick** to move and **A** to confirm. Hold **A** on the
+  world switch once unlocked. Use **A** on a floor or scroll arrow in a dungeon.
+  In Items, **A** assigns to **Y**. **X** and **Y**
+  still assign directly. In Gear, **A** shows the selected equipment description again.
+- During a tutorial or event, use the same **right stick** click or **Tab** to see
+  a requested touch button. The event keeps running. Press **A** on the button
+  and release it. Close the overlay to resume normal dialogue controls.
+- **Start** goes to the game, including its pause menu. In the opening, press
+  **Start** to reveal Skip, then **Tab** or the **right stick** and **A** to tap it.
+  Some demos have just the Skip button and no separate cursor.
 - At the file select the save list (bottom screen) is shown by itself; the game switches back to
   the top screen when you start playing.
 - Your equipped items (X, Y and B) are shown as small round icons in the bottom-right corner of
@@ -192,16 +214,28 @@ Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.confi
 
 The European game has English, French, German, Italian and Spanish text, all in your ROM. By default
 the game follows your computer's language (English for any other). To choose: `Esc > File >
-Language`, then `File > Reset game` (the text loads at start-up). The same setting is the `language`
-line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`, `es`); `ALBW_LANGUAGE=<fr|de|it|es|en or a
-3DS code 0-11>` overrides it.
+Game language`, use left/right, then choose Restart (Enter or A). Unsaved progress will be lost.
+Esc or B cancels. The same setting is the `language`
+line in `layout.cfg` (`system`, `en`, `fr`, `de`, `it`, `es`, `ar`). The environment variable
+`ALBW_LANGUAGE` overrides it with a language code such as `ar` or a numeric 3DS code from 0 to 11.
+
+Choose **Arabic** explicitly. At startup the port combines the translation,
+font and title artwork with the European ROM in memory. No separate mod or installation is needed.
+The 29 translated archives take precedence over loose files at those paths while Arabic is active.
+If the ROM does not match the supported archives, the port logs a warning and falls back to English.
+Use the same Arabic setting when loading a save state. Regular game saves can change languages.
+Set `ALBW_ARABIC_TRACE=1` to log archive sizes, pane dimensions, wrap decisions and line widths.
 
 **Portable mode:** create a folder named `albw-data` next to the AppImage (or `ALBW.exe`) and
 everything – saves, save states, settings, screenshots, logs – is kept in it. Or start with
 `ALBW_DATA_DIR=/any/folder`.
 
 **Input recording and replay:** `ALBW_RECORD=<file>` records frame-by-frame input (with periodic
-position checkpoints); `ALBW_REPLAY=<file>` plays it back to reproduce runs or bugs.
+position checkpoints); `ALBW_REPLAY=<file>` plays it back to reproduce runs or bugs. The controller's
+item strip (ZL / ZR) and bottom menu (SCREEN: Tab, right-stick click, or the Android SCREEN button)
+are not fully recorded: they act on the game directly before the input is recorded, and a replay
+does not run them, so a replay of a run that uses them diverges from that point. The log warns about this when a
+recording starts, and again the first time either is used during one.
 
 **Performance numbers in the log:** `albw.log` gets a `perf:` line with frame-time statistics from 10 s
 windows (fps, p50 / p95 / p99 frame time, 1% low, the worst frame and its cause, slow and late frames). It
@@ -337,9 +371,12 @@ output. Windowing, input and audio use [SDL3](https://www.libsdl.org/).
 
 ## License
 
-The port's own code (`native/`, `tools/`, `windows/`, scripts) is MIT: see [LICENSE](LICENSE). It
-does not cover the game or its data. The decompiled sources in `decomp/` come from albw-decomp-ai
-(and Ghidra), so the port's MIT license does not cover them. Upstream is MIT licensed (commit
+The port's own code (`native/`, `tools/`, `windows/`, scripts) is licensed under the GNU General
+Public License, version 2 or (at your option) any later version (GPL-2.0-or-later): see
+[LICENSE](LICENSE). Code contributed before the change to the GPL was released under the MIT
+license, whose notice is kept in [LICENSE.MIT](LICENSE.MIT). The license does not cover the game or
+its data. The decompiled sources in `decomp/` come from albw-decomp-ai (and Ghidra), so the port's
+license does not cover them. Upstream is MIT licensed (commit
 `74ea4a6a`), with acknowledgements (`cb02f2b5`) and fork credits (`2fd61a92`). The snapshot mixes
 matched sources from upstream `10a229df` that pass the port's gates with sources kept from the
 previous snapshot (`9b615ded`): see [decomp/README.md](decomp/README.md).

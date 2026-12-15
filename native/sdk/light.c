@@ -64,12 +64,14 @@ uint32_t func_003CC140(float f);   /* float -> signed 1.11 fixed word */
 
 /* ------------------------------------------------------------------ side table */
 
+/* ALBW_LIGHT_SIDE_BEGIN (native/sdk/test/light_ss_check_test.c) */
 typedef struct {
     uintptr_t key;           /* light object address */
     float pos[3], spot[3];
     float da_scale, da_bias;
     uint8_t directional;
 } Side;
+/* ALBW_LIGHT_SIDE_END */
 
 static Side *g_side;
 static size_t g_cap, g_count;
@@ -104,12 +106,24 @@ size_t light_ss_export(void **out) {
     *out = b;
     return n;
 }
+/* ALBW_LIGHT_SSCHECK_BEGIN */
+/* is `in` a well-formed LSID section? Reads only: savestate.c checks every renderer section before the
+ * game state is replaced (GitHub #119). The count is bounded by the bytes left before multiplying: a
+ * product wrapping size_t (32-bit) must not pass. */
+int light_ss_check(const void *in, size_t n) {
+    const uint8_t *b = in;
+    uint32_t c;
+    if (!b || n < 8 || memcmp(b, "LSD1", 4)) return -1;
+    memcpy(&c, b + 4, 4);
+    if (c > (n - 8) / sizeof(Side) || n - 8 != (size_t)c * sizeof(Side)) return -1;
+    return 0;
+}
+/* ALBW_LIGHT_SSCHECK_END */
 int light_ss_import(const void *in, size_t n) {
     const uint8_t *b = in;
     uint32_t c;
-    if (n < 8 || memcmp(b, "LSD1", 4)) return -1;
+    if (light_ss_check(in, n)) return -1;
     memcpy(&c, b + 4, 4);
-    if (n != 8 + (size_t)c * sizeof(Side)) return -1;
     free(g_side);
     g_side = NULL; g_cap = g_count = 0;
     for (uint32_t i = 0; i < c; i++) {

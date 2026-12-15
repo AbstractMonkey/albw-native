@@ -1219,6 +1219,7 @@ static struct {
     int top_scanned;   /* the canonical scan-out drew the top display (0: present_now cleared the top screen) */
     int rd[2], w[2], h[2];
     uint8_t *px[2];
+    unsigned fb[2];   /* the framebuffer each screen's readback read (0: none) */
 } g_pend;
 
 static const char *const CFG_EV_NAME[INTERP_CFG_EVENT_COUNT] = {
@@ -1592,7 +1593,17 @@ void interp_producer_screen(int screen, const void *shown_mem) {
     /* only the pixels a probe uses: both screens for the hash line, the top screen for VERIFY's compare. A PERF-only
        probe reads nothing back (two synchronous glReadPixels per present would stall the loop it is timing) */
     int need = g_pend.hash || (screen == 0 && g_pend.probe && ip_verify());
+    g_pend.fb[screen] = 0;
     g_pend.rd[screen] = need && render_debug_read_screen(0, screen, &g_pend.px[screen], &g_pend.w[screen], &g_pend.h[screen]);
+    if (g_pend.rd[screen]) g_pend.fb[screen] = render_debug_screen_fbo();
+    /* #102: the bottom screen read through the framebuffer the top screen was read from: its bind was rejected (GL
+       keeps the previous binding), so the scan-out drew over the top target and this is not the bottom screen's
+       image. A failed read, never a hash of the wrong image */
+    if (screen == 1 && g_pend.rd[1] && g_pend.fb[0] && g_pend.fb[1] == g_pend.fb[0]) {
+        free(g_pend.px[1]);
+        g_pend.px[1] = NULL;
+        g_pend.rd[1] = 0;
+    }
 }
 
 __attribute__((noinline)) void interp_producer_present(void) {

@@ -28,7 +28,7 @@ typedef struct PlatInput {
     int16_t cstick_x, cstick_y;  /* New 3DS C-stick (right stick by default), -156..156, +y = up;
                                     not in held (the game does not read it) */
     int menu;                  /* frontend menu binding pressed this frame (never seen by the game) */
-    int screen;                /* SCREEN binding pressed this frame: single-screen mode toggle (frontend) */
+    int screen;                /* SCREEN binding pressed this frame: bottom menu / back (frontend) */
     int controllers;           /* game controllers connected */
     int motion;                /* 1 = accel/gyro come from a controller's sensors this frame */
     float accel[3];            /* G, SDL axes (controller held in front of you: +x right, +y up,
@@ -44,6 +44,9 @@ typedef struct {
 
 int plat_init(const char *title, const PlatConfig *cfg);
 void plat_shutdown(void);
+/* No player forbids borrowing a freeze, but a demo may still own a touch page. */
+enum { MENU_FIELD, MENU_BLOCKED, MENU_NO_PLAYER, MENU_TITLE };
+int albw_menu_context(int no_player);
 int plat_poll(void);                        /* process events; 0 = quit requested */
 const PlatInput *plat_input(void);
 void plat_begin_screen(int screen);         /* bind that screen's render target + viewport */

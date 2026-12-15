@@ -255,19 +255,28 @@ size_t fraglight_export(void **out) {
     *out = b;
     return b ? n : 0;
 }
-int fraglight_import(const void *in, size_t n) {
+/* is `in` a well-formed FLR1 / FLR2 section? Reads only (savestate.c checks every renderer section before
+ * the game state is replaced, GitHub #119) */
+int fraglight_check(const void *in, size_t n) {
     const uint8_t *b = in;
     uint32_t nl, nm;
-    /* FLR2: LUT deltas decoded sign-magnitude (fraglight_lut.h); FLR1 (older builds): the same layout with
-       two's-complement deltas, repaired entry by entry */
-    int v1 = n >= 12 && !memcmp(b, "FLR1", 4);
-    if (n < 12 || (!v1 && memcmp(b, "FLR2", 4))) return -1;
+    if (!b || n < 12 || (memcmp(b, "FLR1", 4) && memcmp(b, "FLR2", 4))) return -1;
     memcpy(&nl, b + 4, 4); memcpy(&nm, b + 8, 4);
     /* each count bounded by the bytes left before multiplying: a product wrapping size_t (32-bit) must not pass */
     size_t rest = n - 12;
     if (nl > rest / sizeof *g_lut) return -1;
     rest -= (size_t)nl * sizeof *g_lut;
     if (nm > rest / sizeof *g_mat || rest != (size_t)nm * sizeof *g_mat) return -1;
+    return 0;
+}
+int fraglight_import(const void *in, size_t n) {
+    const uint8_t *b = in;
+    uint32_t nl, nm;
+    /* FLR2: LUT deltas decoded sign-magnitude (fraglight_lut.h); FLR1 (older builds): the same layout with
+       two's-complement deltas, repaired entry by entry */
+    if (fraglight_check(in, n)) return -1;
+    int v1 = !memcmp(b, "FLR1", 4);
+    memcpy(&nl, b + 4, 4); memcpy(&nm, b + 8, 4);
     pthread_mutex_lock(&g_mx);
     if (nl > g_caplut) { g_caplut = nl; g_lut = xrealloc(g_lut, g_caplut * sizeof *g_lut); }
     if (nm > g_capmat) { g_capmat = nm; g_mat = xrealloc(g_mat, g_capmat * sizeof *g_mat); }

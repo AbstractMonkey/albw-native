@@ -30,7 +30,8 @@ typedef enum {
     UI_ROW_CYCLE,
     UI_ROW_SLIDER,
     UI_ROW_CONFIRM,
-    UI_ROW_INFO
+    UI_ROW_INFO,
+    UI_ROW_RESTART_CYCLE
 } UiRowKind;
 
 typedef struct {

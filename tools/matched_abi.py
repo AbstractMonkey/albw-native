@@ -833,13 +833,13 @@ def native_overrides(path):
 
 # the native/ C sources tools/link.sh compiles into the game link (its NATIVE objects; route/
 # top level only, so native/route/alt/ is out; native/hot: tracked top-level files)
-NATIVE_SRC_GLOBS = ("native/runtime/*.c", "native/audio/mixer.c", "native/audio/fx.c", "native/audio/output.c",
+NATIVE_SRC_GLOBS = ("native/arabic/hooks.cpp", "native/runtime/*.c", "native/audio/mixer.c", "native/audio/fx.c", "native/audio/output.c",
                     "native/assets/romfs.c", "native/assets/yaz0.c", "native/assets/sarc.c", "native/assets/bch.c",
                     "native/assets/texture.c", "native/render/*.c", "native/sdk/*.c", "native/game/*.c",
                     "native/robust/*.c", "native/gameplay/*.c", "native/compilefix/*.c", "native/framework/*.c",
                     "native/core/*.c", "native/route/*.c", "native/hot/*.c", "native/platform/platform.c")
 RE_C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
-RE_NATIVE_DEF = re.compile(r"(?:^|[;}])\s*((?:[A-Za-z_][\w]*[\s*]+)+?)(func_[0-9A-F]{8}(?:__impl)?)\s*\(([^;{}()]*(?:\([^;{}()]*\)[^;{}()]*)*)\)\s*"
+RE_NATIVE_DEF = re.compile(r"(?:^|[;}])\s*(?:extern\s+\"C\"\s+)?((?:[A-Za-z_][\w]*[\s*]+)+?)(func_[0-9A-F]{8}(?:__impl)?)\s*\(([^;{}()]*(?:\([^;{}()]*\)[^;{}()]*)*)\)\s*"
                             r"(?:__attribute__\s*\(\([^;{}]*?\)\)\s*)*\{", re.M)
 # an alias definition (`void *func_00100118(...) __attribute__((alias("...")));`, runtime/cxxabi.c)
 RE_NATIVE_ALIAS = re.compile(r"(?:^|[;}])\s*((?:[A-Za-z_][\w]*[\s*]+)+?)(func_[0-9A-F]{8}(?:__impl)?)\s*\([^;{}]*\)\s*"

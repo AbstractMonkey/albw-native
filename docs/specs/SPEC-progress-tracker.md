@@ -61,7 +61,7 @@ All are in [save-layout-notes.md](../research/save-layout-notes.md) with their d
   - Event flags are at `0x40` (1024 bits). Course flags are at `0x560 + course*0x40` (32 entries). Bytes `0x00..0x1F` are course-local, `0x20..0x2F` are shared flags 0x100+. Courses 0, 2, 4 and 0x16 keep their shared flags in entry 0; courses 1, 3, 5 and 0x17..0x1A in entry 1; dungeons keep their own.
   - All of these, the items and the Maiamai counters are in block 1.
   - Maiamai found / on hand are at `0x190` / `0x191`.
-  - Byte `0x1600` (outside every CRC) is 1 on a slot that was never started.
+  - Byte `0x1600` (outside every CRC) is 1 on a slot that was never started **in memory**. On disk it is 1 in every file read so far, played slots included (open question 8): it can't mark an empty slot.
 - **Every placed collectible carries its flag in the ROM** as a (scope, number) pair: scope 3 is a course flag of the stage's course, scope 4 an event flag. Derived from the ROM and checked against an external oracle:
 
   | Category | Scope | ROM count | Matches oracle |
@@ -206,7 +206,7 @@ save_inspect.py SAVE_DIR [--slot N] [--rom ROM.3ds] [--json] [--missing]
 
 ## 8. Data sources and licensing (not legal advice)
 
-This repository is MIT (`LICENSE`).
+This repository is GPL-2.0-or-later (`LICENSE`; earlier contributions MIT, `LICENSE.MIT`).
 
 | Source | Use |
 |---|---|
@@ -240,7 +240,7 @@ This repository is MIT (`LICENSE`).
 5. **Second fissure flag `ARG[7]`, heart piece flag 990 placed twice, and which map region each `KST` group is.** None of these block v1.
 6. **The course and scene → `loc_name_*` mapping**, for Q8.
 7. **The pending-scene field** of the scene manager, for the `Loading…` state in 5.2.
-8. **Byte `0x1600` on disk.** Confirm it with a real never-started slot's file before 5.2 relies on it (the notes mark it inferred on disk).
+8. **Byte `0x1600` on disk.** Checked 2026-12-14 (GitHub #135): it is 1 in all 30 `Save_N.bin` files read, played slots included, so the `0x1600` empty rule in 5.2, 5.3 and the tests is wrong and must be replaced before they are built. Candidates to check against a real never-started slot: a missing file, an all-zero block 1, or the empty player name at `0xD60`.
 
 ## 11. Plan
 

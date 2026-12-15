@@ -264,6 +264,7 @@ void render_fog_lut_set(uint32_t key, const float lut[128][2]);
 int render_fog_take_reseed(void);   /* 1 once after render_ss_loaded() until a fog LUT is re-registered */
 void render_ss_loaded(void);   /* save states: game memory was replaced (re-read every texture) */
 size_t render_pool_export(void **out);          /* save states: the op pool (malloc'd blob) */
+int render_pool_check(const void *in, size_t n);   /* reads only: 0 = well formed */
 int render_pool_import(const void *in, size_t n);
 typedef struct {
     uintptr_t old_base, new_base;

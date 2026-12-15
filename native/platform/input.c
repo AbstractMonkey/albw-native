@@ -260,6 +260,7 @@ void input_defaults(InputConfig *c) {
     c->toggle = 0;
     static const char *const KEYS[IN_ACTION_COUNT] = {
         [IN_A] = "X", [IN_B] = "Z", [IN_X] = "S", [IN_Y] = "A", [IN_L] = "Q", [IN_R] = "W",
+        [IN_ZL] = "E", [IN_ZR] = "R",
         [IN_START] = "Return", [IN_SELECT] = "Right Shift, Backspace",
         [IN_DUP] = "I", [IN_DDOWN] = "K", [IN_DLEFT] = "J", [IN_DRIGHT] = "L",
         [IN_CPAD_UP] = "Up", [IN_CPAD_DOWN] = "Down", [IN_CPAD_LEFT] = "Left", [IN_CPAD_RIGHT] = "Right",
@@ -1094,6 +1095,20 @@ static void in_migrate_pad_menu(InputConfig *c, int pad_menu_in_file) {
     }
 }
 
+/* 1 when a keyboard binding other than `skip`'s uses scancode sc (alone or in a combination) */
+static int in_key_taken(const InputConfig *c, InAction skip, SDL_Scancode sc) {
+    for (int a = 0; a < IN_ACTION_COUNT; a++) {
+        if (a == (int)skip || !c->key[a][0]) continue;
+        in_Bind b;
+        char ebuf[16];
+        if (in_parse_bind(c->key[a], 1, (InAction)a, &b, ebuf, sizeof ebuf)) continue;
+        for (int i = 0; i < b.n; i++)
+            for (int j = 0; j < b.a[i].n; j++)
+                if (b.a[i].e[j].kind == EL_KEY && b.a[i].e[j].idx == (int)sc) return 1;
+    }
+    return 0;
+}
+
 static int in_parse_file(const char *path, InputConfig *c) {
     FILE *f = fopen(path, "r");
     input_defaults(c);
@@ -1101,7 +1116,7 @@ static int in_parse_file(const char *path, InputConfig *c) {
     enum { S_GENERAL, S_KEYBOARD, S_PAD, S_NONE } sec = S_GENERAL;
     InputPadProfile *prof = &c->pad;
     char line[1024];
-    int ln = 0, bad = 0, walk_set = 0, pad_menu_set = 0;
+    int ln = 0, bad = 0, walk_set = 0, zl_set = 0, zr_set = 0, pad_menu_set = 0;
     while (fgets(line, sizeof line, f)) {
         ln++;
         char *s = in_trim(line);
@@ -1165,6 +1180,8 @@ static int in_parse_file(const char *path, InputConfig *c) {
             }
             snprintf(sec == S_KEYBOARD ? c->key[a] : prof->bind[a], IN_BIND_LEN, "%s", v);
             if (sec == S_KEYBOARD && a == IN_WALK) walk_set = 1;
+            if (sec == S_KEYBOARD && a == IN_ZL) zl_set = 1;
+            if (sec == S_KEYBOARD && a == IN_ZR) zr_set = 1;
             if (sec == S_PAD && prof == &c->pad && a == IN_MENU) pad_menu_set = 1;
         } else if (sec == S_KEYBOARD) {
             in_err_add("line %d: unknown action \"%s\"", ln, k), bad++;
@@ -1189,22 +1206,11 @@ static int in_parse_file(const char *path, InputConfig *c) {
         }
     }
     fclose(f);
-    if (!walk_set) {
-        /* built-in default WALK = Left Shift: drop it if an existing input.cfg already binds Left Shift */
-        int lshift_used = 0;
-        for (int a = 0; a < IN_ACTION_COUNT && !lshift_used; a++) {
-            if (a == IN_WALK || !c->key[a][0]) continue;
-            in_Bind b;
-            char ebuf[16];
-            if (in_parse_bind(c->key[a], 1, (InAction)a, &b, ebuf, sizeof ebuf) == 0) {
-                for (int i = 0; i < b.n && !lshift_used; i++)
-                    for (int j = 0; j < b.a[i].n; j++)
-                        if (b.a[i].e[j].kind == EL_KEY && b.a[i].e[j].idx == SDL_SCANCODE_LSHIFT)
-                            lshift_used = 1;
-            }
-        }
-        if (lshift_used) c->key[IN_WALK][0] = 0;
-    }
+    /* built-in defaults added after input.cfg existed (WALK = Left Shift, ZL = E, ZR = R): an existing file
+     * that leaves the action out but already uses its key elsewhere keeps that key to itself */
+    if (!walk_set && in_key_taken(c, IN_WALK, SDL_SCANCODE_LSHIFT)) c->key[IN_WALK][0] = 0;
+    if (!zl_set && in_key_taken(c, IN_ZL, SDL_SCANCODE_E)) c->key[IN_ZL][0] = 0;
+    if (!zr_set && in_key_taken(c, IN_ZR, SDL_SCANCODE_R)) c->key[IN_ZR][0] = 0;
     in_migrate_pad_menu(c, pad_menu_set);   /* old default MENU (L3+R3) -> L3, unless L3 is taken */
     in_sanitize(c);
     return bad ? 2 : 0;

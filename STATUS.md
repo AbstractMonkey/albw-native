@@ -59,10 +59,9 @@ differing functions and every address in `native/`).
   AppImage ships SDL3 with both Wayland and X11 backends, falls back automatically from Wayland to
   X11 (issue #81), and keeps GL function pointers hidden from `.dynsym` so Steam's overlay works in
   Steam Deck Game Mode and Desktop Mode (issue #82).
-- **Windows (`ALBW-windows-v<version>-experimental.zip`):** Fully playable on Windows
+- **Windows (`ALBW-windows-v<version>.zip`; `-experimental.zip` up to v0.6.1):** Fully playable on Windows
   10 / 11 hardware (NVIDIA and AMD GPUs verified); the final post-boss cutscene crash (issue #69)
-  was fixed in v0.5.0. Still distributed
-  under the `-experimental.zip` package name. Earlier Windows boot/thread/save-state/pread/memory-reservation
+  was fixed in v0.5.0. Earlier Windows boot/thread/save-state/pread/memory-reservation
   issues are all resolved; includes opt-in one-click updates (`Esc > Support`), dual-motor rumble,
   HD texture packs, RecompLauncher support, and a Mesa software fallback for systems without OpenGL
   3.3. Save states do not transfer between Linux and Windows builds; in-game saves do.
@@ -185,7 +184,7 @@ an in-game save fixes it.
   build is best-effort since v0.5.0 (PR #96). See [AGENTS.md](AGENTS.md) and [native/SAVESTATES.md](native/SAVESTATES.md).
 - **Test harness:** `ALBW_ROUTE="at 60;load N;..."` (`load` is 0-based: user slot N = `load N-1`),
   `SDL_VIDEO_DRIVER=offscreen`, `ALBW_SHOT=<frames>` + `ALBW_SHOT_DIR`, `ALBW_KEEP_AFTER_SCANOUT=1`,
-  `ALBW_RECORD` / `ALBW_REPLAY`.
+  `ALBW_RECORD` / `ALBW_REPLAY` (they do not capture the item strip or the bottom menu: README).
 - **Releases:** bump `VERSION`, commit, then build `tools/make_release_appimage.sh` (podman/docker,
   Ubuntu 22.04 container) and `ALBW_JOBS=2 bash windows/build_windows.sh` (→ `build/ALBW-windows.zip`);
   optional Android APK via `ALBW_JOBS=2 packaging/android/build_apk.sh`; copy artifacts into

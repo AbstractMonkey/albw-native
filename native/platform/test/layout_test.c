@@ -24,6 +24,7 @@ static void user_cfg(LayoutConfig *c) {
     c->vsync = LAYOUT_VSYNC_OFF;
     c->fullscreen = 1;
     c->brightness = 120;
+    c->language = 6;
     c->rumble_low_hp = 1;
     c->window[LAYOUT_SCREEN_TOP] = (LayoutWindowGeom){40, 90, 2880, 1620, 1, 1};
     c->window[LAYOUT_SCREEN_BOTTOM] = (LayoutWindowGeom){2970, 90, 800, 600, 1, 1};
@@ -38,6 +39,7 @@ static void check_same(const LayoutConfig *a, const LayoutConfig *b) {
     CHECK(a->vsync == b->vsync);
     CHECK(a->fullscreen == b->fullscreen);
     CHECK(a->brightness == b->brightness);
+    CHECK(a->language == b->language);
     CHECK(a->rumble_low_hp == b->rumble_low_hp);
     for (int s = 0; s < 2; s++) CHECK(!memcmp(&a->window[s], &b->window[s], sizeof a->window[s]));
 }

@@ -145,6 +145,12 @@ int qol_rec_flush(QolRecorder *r, char *out, size_t cap) {
     return 1;
 }
 
+int qol_rec_menu_used(int *warned, int used) {
+    if (!used || *warned) return 0;
+    *warned = 1;
+    return 1;
+}
+
 void qol_format_mark(char *out, size_t cap, float x, float y, float z) {
     snprintf(out, cap, "mark %.3f %.3f %.3f\n", x, y, z);
 }

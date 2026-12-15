@@ -1,0 +1,448 @@
+/* R3 freezes the field map only. Scripted pages run live and native
+ * children keep their own input and freeze lifetimes. State travels in .ssmap. */
+#include "hits.h"
+#include "item_strip.h"
+#include "../platform/platform.h"
+#include <stdio.h>
+#include <stdlib.h>
+
+#define BYTE(p,o) (*(uint8_t *)(uintptr_t)((p) + (o)))
+#define WORD(p,o) (*(uint32_t *)(uintptr_t)((p) + (o)))
+#define TRACE(...) do { if (getenv("ALBW_SEL_TRACE")) fprintf(stderr, "control: " __VA_ARGS__); } while (0)
+
+extern uint32_t data_007142C8[], data_00712468[], data_0070B728[], data_00712450[];
+extern void func_0014AE1C(uint32_t, int);
+extern int func_00520B48(uint32_t);
+extern void func_0051A960(uint32_t, uint32_t);
+extern void func_00519098(uint32_t);
+extern void func_00518F7C(uint32_t);
+extern void func_00463E98(uint32_t, int, int, int);
+extern uint32_t func_002BEEA8__decomp(uint32_t, uint32_t, uint32_t, uint32_t);
+extern uint32_t func_00438C78__decomp(uint32_t);
+
+enum { MAP, WARP, ADD_POINT, GEAR, ITEMS, VIEWER };
+enum { DIRS = KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT |
+              KEY_CPAD_UP | KEY_CPAD_DOWN | KEY_CPAD_LEFT | KEY_CPAD_RIGHT };
+
+static struct {
+    uint32_t prompt_ui, page, root, freeze, pane, press, warp, previous, suppress, alias;
+    int channel, scripted, added_flag, mouse, shown, child, closing, x, y, idle;
+    int drag, drag_x, drag_y; /* a cancelled press: contact held off its button */
+    uint32_t stick;
+    AlbwMove last;
+    int calibrated;
+    _Alignas(4) int16_t clamp[18];
+} menu;
+
+/* 0014A9B4 installs the current task, 0014AA1C clears it on transition.
+ * Compare the relocated TaskMainGame vtable, never a host address or
+ * the existence of a UI (TaskFileSelect also constructs one). */
+extern const uint32_t DAT_001e3220;
+
+int albw_menu_context(int no_player)
+{
+    uint32_t seq = data_00712468[0];
+    uint32_t task = seq ? WORD(seq, 0x28) : 0;
+    uint32_t vt = task ? WORD(task, 0) : 0;
+    if (!task || vt != DAT_001e3220) return MENU_TITLE;
+    return no_player ? MENU_NO_PLAYER : MENU_FIELD;
+}
+
+static int open_layout(uint32_t p)
+{
+    return p && BYTE(p, 13) == 3 && BYTE(p, 14) == 3;
+}
+
+static void hide(uint32_t ui)
+{
+    if (menu.shown && ui && (!menu.prompt_ui || menu.prompt_ui == ui) &&
+        WORD(ui, 0x80) == menu.root) func_00518F7C(ui);
+    menu.shown = menu.press = menu.pane = 0;
+    menu.idle = 0;
+    menu.calibrated = menu.stick = 0;
+    menu.last = (AlbwMove){0};
+}
+
+static void release_map(uint32_t ui)
+{
+    hide(ui);
+    if (!menu.freeze) return;
+    uint32_t freeze = menu.freeze;
+    menu.freeze = 0;
+    if (ui && WORD(ui, 0x80) == menu.root) {
+        if (menu.added_flag) WORD(menu.root, 0x18) &= ~0x40u;
+        /* A tutorial can take the page back on channel 1. */
+        if (BYTE(menu.root, 0x70) == 3) BYTE(menu.root, 0x70) = menu.channel;
+    }
+    if (data_00712468[0] == freeze && BYTE(freeze, 0x22) == 1)
+        func_0014AE1C(freeze, 0);
+    TRACE("release map %x\n", menu.root);
+}
+
+static const int tabs[] = {0x120, 0x130, 0x140, 0x144};
+
+/* Gear's 005190C8 rejects even our freeze. Drop it before the original
+ * tab decision, including decisions made with a mouse. The original entry
+ * functions 0043D78C / 0043CFFC then own their own freeze and flag. */
+uint32_t func_002BEEA8(uint32_t root, uint32_t b, uint32_t c, uint32_t d)
+{
+    if (menu.freeze && menu.root == root) {
+        for (int i = 0; i < 4; ++i) {
+            uint32_t tab = WORD(root, tabs[i]);
+            if (tab && BYTE(tab, 0x5f)) {
+                TRACE("handoff tab +%x\n", tabs[i]);
+                release_map(data_007142C8[0]);
+                break;
+            }
+        }
+    }
+    return func_002BEEA8__decomp(root, b, c, d);
+}
+
+/* Only inspect the warp result while that exact page is on the stack. */
+uint32_t func_00438C78(uint32_t page)
+{
+    menu.warp = page;
+    return func_00438C78__decomp(page);
+}
+
+/* HID would see zero axes after focus takes ownership. Run the same
+ * clamp and direction conversion on separate state, leaving the player
+ * controller untouched. 00489C30 selects bits 20..23, 0048F99C sets
+ * press/release to 0.5/0.25. Raw KEY_CPAD_* uses a much lower threshold. */
+extern uint32_t func_003D4CD4(int16_t *);
+extern void func_003D4978(int16_t *);
+extern int16_t *func_003D4C40(int16_t *, int16_t *, int16_t *, int, int);
+extern int16_t *func_003D49C4(int16_t *, float *, float *, int, int,
+                             float, float, float, float, float, float, float, float);
+extern uint32_t func_0048F4E4(void *, uint32_t, const float *, unsigned, float, float);
+extern const uint32_t DAT_004578f0;
+extern const char s_SE_S_SELECT_004578f8[];
+extern void func_00533078(uint32_t, const uint32_t *, unsigned);
+
+uint32_t albw_menu_stick_edges(const PlatInput *p)
+{
+    if (!p->cpad_x && !p->cpad_y && !menu.calibrated) return 0;
+    if (!menu.calibrated) {
+        func_003D4CD4(menu.clamp);
+        menu.calibrated = 1;
+    }
+    int16_t x = p->cpad_x, y = p->cpad_y;
+    float stick[2];
+    func_003D4978(menu.clamp);
+    func_003D4C40(menu.clamp, &x, &y, x, y);
+    func_003D49C4(menu.clamp, stick, stick + 1, x, y, 0,0,0,0,0,0,0,0);
+    uint32_t old = menu.stick;
+    menu.stick = func_0048F4E4(menu.clamp, old, stick, 20, 0.5f, 0.25f);
+    return menu.stick & ~old;
+}
+
+/* File buttons (00458694) read trigger +20 only, in this order.
+ * 004576CC plays one select sound per successful transition. */
+static int move_focus(const AlbwHit *h, int n, int at, uint32_t page, uint32_t triggers)
+{
+    static const struct { uint32_t mask; int dx, dy; } moves[] = {
+        {KEY_DDOWN | 0x200000, 0, 1}, {KEY_DUP | 0x100000, 0, -1},
+        {KEY_DRIGHT | 0x800000, 1, 0}, {KEY_DLEFT | 0x400000, -1, 0}
+    };
+    for (int i = 0; i < 4; ++i) {
+        if (!(triggers & moves[i].mask)) continue;
+        int dx = moves[i].dx, dy = moves[i].dy;
+        int dest = albw_neighbor(h, n, at, dx, dy, &menu.last);
+        if (dest == at) continue;
+        uint32_t name[] = {DAT_004578f0, (uint32_t)(uintptr_t)s_SE_S_SELECT_004578f8};
+        func_00533078(page, name, 0);
+        TRACE("move %x -> %x dir=%d,%d stick=%x\n",
+              h[at].pane, h[dest].pane, dx, dy, menu.stick);
+        at = dest;
+    }
+    return at;
+}
+
+static int focus(PlatInput *p, uint32_t ui, uint32_t edge, uint32_t page)
+{
+    AlbwHit h[HIT_CAP];
+    /* Skip uses the touch manager coordinates directly (00485648).
+     * Its pane is outside the usual hit list. Demos 8/38 can omit +D8. */
+    int skip = page && page == WORD(ui, 0x8c);
+    int n;
+    if (skip) {
+        /* Wait and BtnIn still belong to the demo (004858B8, 0048554C). */
+        uint32_t pane = open_layout(page) && BYTE(page, 0x90) == 2 ? WORD(page, 0xb0) : 0;
+        n = pane && albw_pane_rect(pane, h);
+    } else {
+        n = albw_hits(page, h);
+    }
+    if (menu.prompt_ui && !n && !menu.press) {
+        hide(ui);
+        return 0; /* Native keys still work on a text-only page. */
+    }
+    /* A pressed switch can temporarily disable the other buttons. Keep
+     * the contact stationary for as long as A is held (0044A798). */
+    if (!n && !menu.press && (!menu.shown || ++menu.idle > 60)) return 0;
+    if (n) menu.idle = 0;
+    if (p->touch) {
+        menu.mouse = 1;
+        hide(ui);
+        return 1;
+    }
+    uint32_t keys = p->held;
+    uint32_t dirs = albw_menu_stick_edges(p) | (edge & (KEY_DUP | KEY_DDOWN | KEY_DLEFT | KEY_DRIGHT));
+    p->held &= ~(DIRS | KEY_A | KEY_B);
+    if (!menu.prompt_ui) p->held &= ~(KEY_X | KEY_Y | KEY_L | KEY_R);
+    p->cpad_x = p->cpad_y = 0;
+    if (menu.press && (keys & KEY_A)) goto touch;
+    menu.press = 0;
+    if (!n) return 1;
+    if (menu.mouse && !dirs && !(edge & KEY_A)) return 1;
+    menu.mouse = 0;
+
+    int at = 0;
+    for (int i = 0; i < n; ++i) {
+        if (h[i].pane == menu.pane) { at = i; break; }
+        /* Start on the first tab rather than a full-screen map. */
+        if (h[i].y > h[at].y + 12 ||
+            (abs(h[i].y - h[at].y) <= 12 && h[i].x < h[at].x)) at = i;
+    }
+    if (menu.pane != h[at].pane) menu.last = (AlbwMove){0};
+    /* 00458694 handles A before directions. */
+    if (!(edge & KEY_A)) at = move_focus(h, n, at, page, dirs);
+
+    if (menu.pane != h[at].pane && getenv("ALBW_SEL_TRACE")) {
+        for (int i = 0; i < n; ++i)
+            fprintf(stderr, "control: target %x centre %d,%d size %dx%d\n",
+                    h[i].pane, h[i].x, h[i].y, h[i].w, h[i].h);
+    }
+    if (menu.pane != h[at].pane || edge)
+        TRACE("page %x targets %d pane %x at %d,%d triggers %x keys %x\n",
+              page, n, h[at].pane, h[at].x, h[at].y, dirs, edge);
+    int same = menu.pane == h[at].pane;
+    menu.pane = h[at].pane;
+    if (WORD(ui, 0xd8)) {
+        func_0051A960(ui, menu.pane);
+        if (!menu.shown) func_00519098(ui);
+        menu.shown = 1;
+    }
+    if (!(edge & KEY_A) || !same) return 1;
+    if (!albw_aim(h, at, &menu.x, &menu.y)) {
+        TRACE("occluded pane %x\n", menu.pane);
+        return 1;
+    }
+    menu.press = menu.pane;
+    TRACE("confirm %x at %d,%d\n", menu.press, menu.x, menu.y);
+touch:
+    p->touch = 1;
+    p->touch_x = menu.x;
+    p->touch_y = menu.y;
+    p->held |= KEY_TOUCH;
+    return 1;
+}
+
+static void native_page(PlatInput *p, uint32_t ui, uint32_t root, uint32_t page, int state, uint32_t edge)
+{
+    if (edge) TRACE("native state %d step %d page %x keys %x\n", state, BYTE(root, 0x9c), page, edge);
+    if (p->touch || !(edge & KEY_A)) return;
+    if (state == ITEMS && page == root && BYTE(root, 0x9c) == 6) {
+        uint32_t items = WORD(root, 0x158);
+        if (items && BYTE(items, 0xf4) == 0 && BYTE(items, 0x308) < 20 &&
+            !(p->held & (KEY_X | KEY_Y))) {
+            p->held = (p->held & ~KEY_A) | KEY_Y;
+            menu.suppress |= KEY_A;
+            menu.alias = KEY_Y;
+            TRACE("assign Y slot %d\n", BYTE(items, 0x308));
+        }
+    } else if (state == GEAR && page && page == WORD(ui, 0x54) && BYTE(ui, 0x58) == 3) {
+        uint32_t body = WORD(page, 0x78);
+        if (!open_layout(body)) return;
+        uint32_t slot = WORD(body, 0x130);
+        if (slot < 26 && WORD(body, 0xc8 + 4 * slot)) {
+            /* The native action is to display the equipment description. */
+            func_00463E98(WORD(body, 0xc8 + 4 * slot), 1, 0, 0);
+            TRACE("inspect gear %u\n", slot);
+        }
+    }
+}
+
+static int native_owner(uint32_t ui, uint32_t root, uint32_t page, int state)
+{
+    if (!page) return 0;
+    return (state == ITEMS && page == root) ||
+           (state == GEAR && page == WORD(ui, 0x54) && BYTE(ui, 0x58) == 3) ||
+           (state == WARP && page == menu.warp);
+}
+
+/* A live tutorial/viewer can finish on the same root page. Recognize
+ * the return to field controls so focus cannot spill over into gameplay. */
+static int scripted_ui(uint32_t ui, int state, int step, int context)
+{
+    uint32_t modal = WORD(ui, 0xa0);
+    return context == MENU_NO_PLAYER || state != MAP || step != 0 ||
+           (data_0070B728[0] && WORD(data_0070B728[0], 0x44)) ||
+           (modal && (BYTE(modal,13) || BYTE(modal,14))) ||
+           !data_00712450[0] || func_00520B48(data_00712450[0]);
+}
+
+int albw_menu_input(PlatInput *p, int context)
+{
+    uint32_t raw = p->held, edge = raw & ~menu.previous;
+    menu.previous = raw;
+    /* The field shortcut owns the top screen. Never request the R3 overlay
+     * or translate its A into a touch while it owns the controls. */
+    if (albw_strip_active() || (!menu.root && !menu.prompt_ui && (edge & (KEY_ZL | KEY_ZR)))) {
+        uint32_t ui = data_007142C8[0];
+        uint32_t root = ui && context == MENU_FIELD ? WORD(ui, 0x80) : 0;
+        int ready = open_layout(root) && albw_touch_page() == root &&
+                    !scripted_ui(ui, BYTE(root,0x78), BYTE(root,0x9c), context);
+        if (albw_strip_input(p, edge, ready)) {
+            menu.suppress = raw & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | DIRS);
+            if (!albw_strip_active()) menu.calibrated = menu.stick = 0;
+            return 0;
+        }
+    }
+    if (context == MENU_TITLE) {
+        /* No suppression, aliases or overlay input across the task boundary. */
+        if (menu.root || menu.prompt_ui) release_map(data_007142C8[0]);
+        menu = (typeof(menu)){.previous = raw};
+        return 0;
+    }
+    menu.suppress &= raw;
+    p->held &= ~menu.suppress;
+    if (menu.alias) {
+        /* An A turned into Y on Items stays Y while A is held: the game samples
+         * input once per frame, and plat_poll can run more than once in between
+         * (pump while waiting for vblank), so a one-poll Y could be missed. */
+        uint32_t aui = data_007142C8[0], aroot = aui ? WORD(aui, 0x80) : 0;
+        if ((menu.suppress & KEY_A) && !p->touch && context != MENU_BLOCKED && aroot &&
+            BYTE(aroot, 0x78) == ITEMS && albw_touch_page() == aroot)
+            p->held |= menu.alias;
+        else
+            menu.alias = 0;
+    }
+    uint32_t ui = data_007142C8[0], freeze = data_00712468[0];
+    int active = menu.root || menu.prompt_ui;
+    if (!active && !p->screen && !(edge & KEY_A)) return 0;
+    uint32_t root = ui ? WORD(ui, 0x80) : 0;
+    uint32_t page = albw_touch_page();
+    int state = root ? BYTE(root, 0x78) : -1;
+    int step = root ? BYTE(root, 0x9c) : -1;
+    if (p->screen)
+        TRACE("R3 ui %x root %x state %d step %d top %x freeze %d context %d\n",
+              ui, root, state, step, page, freeze ? BYTE(freeze,34) : -1, context);
+    if (context == MENU_BLOCKED || !ui || (active && menu.root != root) ||
+        (menu.prompt_ui && menu.prompt_ui != ui)) goto close;
+    /* B or SCREEN while A holds a synthetic touch on a button: releasing it there
+     * would activate the button (002BFF00 sets 0x10, 002BF98C then acts). Cancel
+     * it instead, the way a stylus does: keep the contact held but off the button
+     * (the game sets 0x20 and drops the press) until A is let go, then close. The
+     * page keeps its freeze and channel meanwhile, so the hit dispatch sees it. */
+    if (menu.press && (raw & KEY_A) && !p->touch && ((edge & KEY_B) || p->screen)) {
+        menu.drag = 1;
+        menu.drag_x = menu.x < 160 ? 319 : 0;
+        menu.drag_y = menu.y < 120 ? 239 : 0;
+        menu.suppress |= raw & (KEY_A | KEY_B);
+    }
+    if (menu.drag) {
+        if ((raw & KEY_A) && !p->touch) {
+            p->held &= ~(DIRS | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
+            p->cpad_x = p->cpad_y = 0;
+            p->screen = 0;
+            p->touch = 1;
+            p->touch_x = menu.drag_x;
+            p->touch_y = menu.drag_y;
+            p->held |= KEY_TOUCH;
+            return 1;
+        }
+        menu.drag = 0;
+        goto close;
+    }
+
+    int native = native_owner(ui, root, page, state);
+    if (menu.prompt_ui) {
+        int skip = page && page == WORD(ui, 0x8c);
+        if (p->screen || (edge & KEY_B) || (!skip && (edge & KEY_START))) goto close;
+        if (skip && BYTE(page, 0x90) == 3) goto close;
+        /* A held through a handoff must never become a new press. */
+        if (menu.page && page != menu.page) goto close;
+        if (!native) {
+            if (menu.scripted && page == root && freeze && !BYTE(freeze, 0x22) &&
+                !scripted_ui(ui, state, step, context)) goto close;
+            goto prompt;
+        }
+        if (menu.press) {
+            menu.suppress |= raw & KEY_A;
+            p->held &= ~menu.suppress;
+        }
+        hide(ui);
+        menu.prompt_ui = menu.page = 0;
+    }
+    if (native || (root && (state == ITEMS || state == GEAR || state == WARP) &&
+                   (!page || page == root) && menu.root)) {
+        if (menu.freeze) {
+            /* A game transition outside the tab handler may take ownership. */
+            if (state == ITEMS || state == GEAR) menu.freeze = 0;
+            release_map(ui);
+        }
+        if (page && page == menu.warp && state == WARP && BYTE(page, 0x1b2)) goto close;
+        if (p->screen && menu.root) menu.closing = 1;
+        if (p->screen) menu.root = root;
+        if (menu.root) menu.child = 1;
+        if (menu.closing) {
+            /* B goes through the original close animations. Retry after
+             * opening transitions which would have ignored the first edge. */
+            int owns_page = page && (page == root || (state == GEAR && page == WORD(ui,0x54)) ||
+                                      (state == WARP && page == menu.warp));
+            if (menu.closing++ % 15 == 1 && owns_page && !p->touch) p->held |= KEY_B;
+            if (menu.closing > 120) menu.closing = 0;
+        } else native_page(p, ui, root, page, state, edge);
+        return menu.root != 0;
+    }
+    if (!active && !p->screen) return 0;
+    if (menu.child || (active && (p->screen || (edge & KEY_B))) || (raw & KEY_START)) goto close;
+    int scripted = scripted_ui(ui, state, step, context);
+    if (scripted || !freeze || !open_layout(root) || page != root || !WORD(ui, 0xd8))
+        goto fallback;
+    if (!menu.freeze) {
+        if (BYTE(freeze, 0x22) || p->touch) goto fallback;
+        AlbwHit initial[HIT_CAP];
+        if (!albw_hits(root, initial)) goto fallback;
+        menu.root = root;
+        menu.freeze = freeze;
+        menu.added_flag = !(WORD(root, 0x18) & 0x40);
+        /* 004AB57C runs 0019ADE8 for channels 0 and 1 BEFORE hit
+         * dispatch. Freeze disconnects and clears both. Borrow the same
+         * always-connected channel as native Items (0043CFFC). */
+        menu.channel = BYTE(root, 0x70);
+        func_0014AE1C(freeze, 1);
+        BYTE(root, 0x70) = 3;
+        WORD(root, 0x18) |= 0x40;
+        TRACE("freeze map %x channel %d -> 3\n", root, menu.channel);
+    }
+    if (menu.freeze != freeze || BYTE(freeze, 0x22) != 1 || !(WORD(root, 0x18) & 0x40)) goto close;
+    if (focus(p, ui, edge, page)) return 1;
+    goto close;
+
+fallback:
+    /* Only an explicit SCREEN can enter this mode. Never promote it to
+     * a freeze when a script finishes or a temporarily missing page opens. */
+    if (active) goto close;
+    menu.root = root;
+    menu.prompt_ui = ui;
+    menu.scripted = scripted || (freeze && BYTE(freeze, 0x22));
+    TRACE("live overlay step %d page %x skip %d\n", step, page, page && page == WORD(ui, 0x8c));
+prompt:
+    menu.page = page;
+    if (focus(p, ui, edge, page) && !menu.press && !p->touch)
+        menu.suppress |= raw & KEY_A;
+    return 1;
+close:
+    if (active) {
+        if (menu.prompt_ui) menu.suppress |= raw & (KEY_A | KEY_B);
+        else if (!menu.child) menu.suppress |= raw & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
+        release_map(ui);
+        menu.prompt_ui = menu.page = menu.root = menu.child = menu.closing = menu.mouse = 0;
+        p->held &= ~menu.suppress;
+        TRACE("close context %d root %x freeze %d keys %x\n",
+              context, root, freeze ? BYTE(freeze,34) : -1, raw);
+    } else if (p->screen) TRACE("open rejected ui %x root %x context %d\n", ui, root, context);
+    return 0;
+}
