@@ -1145,6 +1145,20 @@ class IdentityCheck(unittest.TestCase):
             r = subprocess.run(["bash", self.SCRIPT], env=env, capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0, "compared 0 files and passed:\n" + r.stdout)
 
+    def test_clean_in_fresh_clone(self):
+        """the clean scenario in a fresh clone (no build/ yet, no template tree) applies"""
+        with open(self.SCRIPT, encoding="utf-8") as fh:
+            text = fh.read()
+        block = text[text.index("\napply() {") + 1:]
+        block = block[:block.index("\n}\n") + 3]
+        with tempfile.TemporaryDirectory() as t:
+            write(os.path.join(t, "lib.sh"), block)
+            tree = os.path.join(t, "tree")
+            os.makedirs(tree)
+            r = subprocess.run(["bash", "-c", "source %s; apply clean" % os.path.join(t, "lib.sh")], cwd=tree,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_save_keeps_no_stale_copy(self):
         """an output this run did not make is not taken from an earlier run's saved copy, and is listed"""
         with open(self.SCRIPT, encoding="utf-8") as fh:

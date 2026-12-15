@@ -79,6 +79,8 @@ apply() {
     case $1 in
         clean)
             # everything the build makes, but SDL3 (build/deps), the ROM's code, the Windows downloads
+            # (a fresh clone has no build/ yet)
+            mkdir -p build
             find build -mindepth 1 -maxdepth 1 ! -name deps ! -name rom ! -name win-deps ! -name llvm_bin \
                 ! -name compiler_id -exec rm -rf {} + ;;
         nochange) : ;;
