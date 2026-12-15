@@ -694,6 +694,41 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      1000. Visual check: only an attached rigid prop (Link's shield in the intro) moves,
      half a frame behind the skinned hand holding it - expected until the palette scope (2F) lands; 2D alone is not the
      Phase 1 visual gate (no camera or skinning interpolation yet).
+   - **Camera, NormMtx, effects-camera and fragment-light scopes (Wave 2E, 2026-12-15):** value-claimed from what every
+     kept draw captured (its VSF and FL blocks): no tag, no `sdk/` change, no save-state impact. Camera instances are the
+     distinct `c86..c92` values of the kept `RPROG_H3D_DEFAULT` draws per colour target, in order of first appearance; a
+     paired replay pairs them by ordinal when a target has as many in both frames (another count, or a target new in the
+     frame, keeps the current view: E1, E2) and cuts a pair by `interp_view_cut` with both projections (a projection-only cut
+     under a still view included). A paired, uncut view is drawn as `interp_view(prev, curr, alpha)` in `c90..c92`; the
+     projection stays the current one (E3). A cut of the main instance (ordinal 0 of the target with the most H3D draws) leaves
+     the whole replay canonical (E13); another instance's cut only its own draws. NormMtx takes the interpolated rotation of
+     the camera whose view rotation it is within 1e-4 (its own, else another instance's; ambiguous or unmatched: current; E4).
+     Effects draws whose `c86..c92` equal an instance of their target bit for bit take its view, and `c85` moves by the eye
+     delta of the instance whose current eye it is (camera 0's, also in pass 1; E9); others (the UI camera of passes 2 / 3)
+     stay verbatim. Fragment lights follow D6 render-side (E14): the pass is the draw's camera instance, the ordinal the order
+     of first appearance of a `(directional, position, spot)` value per (pass, light id); a paired changed value is recovered
+     in world space through its pass's views and taken back by the replay's (the spot direction always, E8; `interp_light_pos`
+     cuts a world-space jump over 4 units, E6); bit-identical values, and unpaired ones the previous group had, stay verbatim;
+     any other unpaired or cut value is held at its current world position under the replay's view (E5), never a view-space
+     value riding the interpolated camera; a cut pass keeps its lights. `fraglight_replay_apply` takes the overrides (S3);
+     `render_replay_draw` refuses a malformed patch as `INTERP_FB_PATCH`. `ALBW_INTERP_PERF_ALPHA=<a>` replays at `a` without
+     compositing (the low-end probe; Android too). Camera-derived TexMtx (E10) and vertex lights stay current, counted.
+     Real game (route to frame 7000, `ALBW_INTERP_ALPHA=0.5` + `ALBW_INTERP_VERIFY=1`, the alpha 1 compare running after each
+     patched replay): `verified=7001 mismatched=0`; 6597 paired / 3 snapped. Main camera: 3218 interpolated, 2455 still, 4 no
+     previous, 2 cut (a projection switch, a 7.7-unit / 108 degree shot change: both whole-frame canonical); continuous motion
+     per tick p50 / p99 / p99.9 at most 0.04 / 0.14 / 0.16 units of eye travel and 0.25 / 0.75 / 1.25 degrees of forward turn
+     (max 0.16 / 1.27; D7's 3.5 / 0.82 kept, E11). NormMtx: every H3D draw its own camera's rotation (not bit for bit, max
+     deviation 7.1e-6), none unmatched. Effects draws: 99.94 % matched (47,961; 29 unmatched, 1,945 UI static). Lights
+     (distinct values per paired replay): 2,921 interpolated, 14,743 bit-identical, 39 unpaired same value, 32 world-held, 0
+     ordinal swaps. Scope cost on the same route against 2D's run with VERIFY: scope walk p50 / p95 0.077 / 0.171 ms per frame
+     (2D 0.074 / 0.145), evaluation 0.006 / 0.012 ms per paired replay (2D 0.004 / 0.008), on a host at load average 70 to
+     105. Canonical output is unchanged: the off run and the same-process save / load runs (save 5600, load 6000; off and
+     alpha) each equal a stored #147 run of their outcome class (B, A, B); the alpha + VERIFY run is a fourth timing class
+     (it branches at submission 2670, in the known 2668-2670 window); the fresh-process load of that state at 300, to 1000, is
+     identical off, with `ALBW_INTERP_ALPHA=0.5` + VERIFY and with `ALBW_INTERP_PERF_ALPHA=0.5` + VERIFY (1000 hash lines, equal
+     to #147's, 33 shots; VERIFY 1000 / 1000 each). Visual check of the debug present's window shots: no offset or lighting
+     break between the interpolated frame and its endpoints (title fly-over, castle town, the house interior); a full
+     registration check waits for skinning (2F) with the Phase 1 visual gate.
 4. **Phase 2 PR — Independent Guest/Display Scheduling (Locked 120 Hz) & Menu UI:**
    - Deliverables (D8): decoupled 60 Hz guest clock + Locked 120 Hz (`2:1`) scheduler in
      `pacing.h` + `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only
