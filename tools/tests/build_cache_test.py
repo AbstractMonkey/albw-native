@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 
@@ -1048,6 +1049,87 @@ class Steps(unittest.TestCase):
         left = sorted(os.listdir(os.path.join(buildcache.CACHE_DIR, "steps", "s")))
         self.assertEqual(left, sorted(keys[1:]))
 
+    # ---- the key a step is stored under is the one of the inputs it ran on (review F3 follow-up):
+    # link.sh takes a step's key before the step runs; an input edited while it runs would otherwise
+    # leave outputs made from the old text stored under the key of the old text, kept until that text
+    # comes back, or (the link step, keyed again after it) under the key of the new text
+    def stored(self, step, key):
+        return os.path.isdir(os.path.join(buildcache.CACHE_DIR, "steps", step, key))
+
+    def store_after(self, args, during, outs=("o1",)):
+        """a step keyed (with an input record) on args, `during` run while it runs, then stored; returns
+        (key, whether an entry was stored, stderr)"""
+        rec = self.p("inputs.rec")
+        k = self.key("--record", rec, *args)
+        write(self.p("log"), "")
+        for o in outs:
+            write(self.p(o), "made from the inputs as they were at the start")
+        during()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(buildcache.cmd_store("s", k, self.p("log"), [self.p(o) for o in outs], record=rec), 0)
+        return k, self.stored("s", k), err.getvalue()
+
+    def test_record_does_not_change_the_key(self):
+        write(self.p("in"), "1")
+        self.assertEqual(self.key("--record", self.p("r"), "--file", self.p("in")), self.key("--file", self.p("in")))
+
+    def test_store_unchanged_inputs(self):
+        write(self.p("in"), "1")
+        _, stored, err = self.store_after(["--file", self.p("in")], lambda: None)
+        self.assertTrue(stored, err)
+
+    def test_store_refused_input_edited_during_step(self):
+        for opt, setup, edit in (
+                ("--file", lambda: write(self.p("in"), "1"), lambda: write(self.p("in"), "2")),
+                ("--tree", lambda: write(self.p("t/a.c"), "1"), lambda: write(self.p("t/b.c"), "new file")),
+                ("--glob", lambda: write(self.p("g/a.c"), "1"), lambda: write(self.p("g/b.c"), "new file")),
+                ("--files-from", lambda: (write(self.p("a"), "1"), write(self.p("l"), self.p("a") + "\n")),
+                 lambda: write(self.p("a"), "2"))):
+            with self.subTest(opt):
+                setup()
+                arg = {"--file": self.p("in"), "--tree": self.p("t"), "--glob": self.p("g/*.c"),
+                       "--files-from": self.p("l")}[opt]
+                k, stored, err = self.store_after([opt, arg], edit)
+                self.assertFalse(stored, "%s: an input edited while the step ran, stored under the old key" % opt)
+                self.assertIn("changed while", err)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(buildcache.cmd_restore("s", k), 1)
+
+    def test_store_inputs_the_step_writes(self):
+        """an input the step itself rewrites (the game step appends to build/native_syms.txt) is one of its
+        outputs: not a change made by someone else"""
+        write(self.p("o1"), "1")
+        _, stored, err = self.store_after(["--file", self.p("o1")], lambda: write(self.p("o1"), "appended"))
+        self.assertTrue(stored, err)
+
+    def test_store_map_rewritten_by_the_step(self):
+        """the link step's key holds the files the previous link's map loaded; the link rewrites the map (an
+        output): the files the old map listed are checked, the new map's list may differ"""
+        write(self.p("lib.a"), "lib")
+        write(self.p("x.o"), "x")
+        write(self.p("out.map"), "LOAD %s\nLOAD %s\n" % (self.p("lib.a"), self.p("x.o")))
+
+        def relink():
+            write(self.p("out.map"), "LOAD %s\n" % self.p("lib.a"))
+            write(self.p("x.o"), "an output of the step too (x87pop.o)")
+        _, stored, err = self.store_after(["--map-loads", self.p("out.map")], relink, outs=("o1", "out.map", "x.o"))
+        self.assertTrue(stored, err)
+        _, stored, err = self.store_after(["--map-loads", self.p("out.map")], lambda: write(self.p("lib.a"), "new"),
+                                          outs=("o1", "out.map"))
+        self.assertFalse(stored, "a library edited while the link ran, stored")
+
+    def test_store_without_its_record_refused(self):
+        write(self.p("in"), "1")
+        k = self.key("--file", self.p("in"))
+        write(self.p("o1"), "o")
+        write(self.p("log"), "")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            buildcache.cmd_store("s", k, self.p("log"), [self.p("o1")], record=self.p("no such record"))
+        self.assertFalse(self.stored("s", k))
+        self.assertIn("not cached", err.getvalue())
+
 
 LOCK_ENV = "ALBW_TREE_LOCK"
 
@@ -1066,6 +1148,58 @@ def fake_tree(t):
     shutil.copy(os.path.join(ROOT, "tools", "buildcache.py"), os.path.join(t, "tools", "buildcache.py"))
     write(os.path.join(t, "helpers.sh"), link_sh_helpers())
     return os.path.join(t, "build", ".cache", "lock")
+
+
+class LinkStepStore(unittest.TestCase):
+    """link.sh's bc_key / bc_store: an input edited while a step runs leaves no entry (review F3 follow-up)"""
+
+    def run_step(self, edit_during):
+        with tempfile.TemporaryDirectory() as t:
+            fake_tree(t)
+            write(os.path.join(t, "in.txt"), "1\n")
+            prog = textwrap.dedent("""
+                set -euo pipefail
+                ARCH=x86 B=build
+                source helpers.sh
+                bc_key K --file in.txt
+                bc_restore s "$K" && { echo HIT; exit 0; }
+                bc_log_start s
+                echo made | bc_tee s > out.txt
+                %s
+                bc_store s "$K" K out.txt
+                echo 1 > in.txt
+                bc_key K --file in.txt
+                bc_restore s "$K" > /dev/null && echo RESTORED || echo MISS
+            """ % ("echo 2 > in.txt" if edit_during else ":"))
+            env = dict(os.environ)
+            env.pop("ALBW_BUILD_CACHE", None)
+            env.pop(LOCK_ENV, None)
+            r = subprocess.run(["bash", "-c", prog], cwd=t, capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.split()[-1], r.stderr
+
+    def test_unchanged_inputs_stored(self):
+        self.assertEqual(self.run_step(False)[0], "RESTORED")
+
+    def test_input_edited_during_step_not_stored(self):
+        what, err = self.run_step(True)
+        self.assertEqual(what, "MISS", "an input edited while the step ran; its outputs restored for the old text")
+        self.assertIn("changed while", err)
+
+    def test_every_store_checks_the_record_of_the_key_taken_before_the_step(self):
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            text = "".join(l for l in fh if not l.lstrip().startswith("#"))
+        stores = re.findall(r"^\s*(?:if .*then )?bc_store (\w+) \"\$\{?(\w+)\}?\" ([\w.]+)(?:\s|$)", text, re.M)
+        self.assertEqual(sorted(s for s, _, _ in stores), ["armptrs", "checks", "game", "link"], stores)
+        for step, var, rec in stores:
+            if step == "link":
+                # keyed again after the link (with the map it wrote): the record of the key before it
+                self.assertEqual(rec, "LINK_KEY.before")
+                body = text[text.index("bc_log_start link"):text.index("bc_store link")]
+                self.assertRegex(body, r'mv -f "\$BCIN/LINK_KEY" "\$BCIN/LINK_KEY.before".*\n\s*link_key\b')
+            else:
+                self.assertEqual(rec, var, step)
+                self.assertLess(text.index("bc_key %s " % var), text.index("bc_log_start %s" % step))
 
 
 class TreeLock(unittest.TestCase):

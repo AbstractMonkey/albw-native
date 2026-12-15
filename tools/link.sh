@@ -81,10 +81,13 @@ CODE_BIN=${ALBW_CODE_BIN:-build/rom/eu_code.bin}; [[ -f $CODE_BIN ]] || CODE_BIN
 BC=0
 [[ $ARCH == x86 && "${ALBW_BUILD_CACHE:-1}" != 0 ]] && BC=1
 BCLOG=$B/.cache/log
-bc_key() {        # bc_key VAR <buildcache.py key arguments>: VAR = the key of those inputs
-    local -n bc_key_var=$1
+BCIN=$B/.cache/inputs
+bc_key() {        # bc_key VAR <buildcache.py key arguments>: VAR = the key of those inputs (their state
+    local -n bc_key_var=$1   # now is recorded in $BCIN/VAR, for bc_store)
+    local bc_key_rec=$BCIN/$1
     shift
-    bc_key_var=$(python3 tools/buildcache.py key "$@")
+    mkdir -p "$BCIN"
+    bc_key_var=$(python3 tools/buildcache.py key --record "$bc_key_rec" "$@")
 }
 bc_restore() {    # bc_restore STEP KEY: true when STEP's outputs for KEY were restored
     (( BC )) && [[ -n $2 ]] && python3 tools/buildcache.py restore "$1" "$2"
@@ -95,11 +98,11 @@ bc_log_start() {  # bc_log_start STEP: a fresh console-output record for STEP's 
 bc_tee() {        # cmd | bc_tee STEP: cmd's output shown and recorded for STEP
     if (( BC )); then tee -a "$BCLOG/$1"; else cat; fi
 }
-bc_store() {      # bc_store STEP KEY OUT...: remember STEP's outputs (and its console output) under KEY
-    local s=$1 k=$2
-    shift 2
-    (( BC )) || return 0
-    python3 tools/buildcache.py store "$s" "$k" "$BCLOG/$s" "$@"
+bc_store() {      # bc_store STEP KEY RECORD OUT...: remember STEP's outputs (and its console output) under
+    local s=$1 k=$2 r=$3   # KEY, unless an input changed while the step ran: RECORD = the VAR of the
+    shift 3                # bc_key taken before the step (its inputs then; a step only reads its inputs
+    (( BC )) || return 0   # once it runs, so an edit after the key was taken may or may not be in its outputs)
+    python3 tools/buildcache.py store --record "$BCIN/$r" "$s" "$k" "$BCLOG/$s" "$@"
 }
 # ---- one build at a time in this tree (cache on): another link.sh or tools/build_decomp.py of this tree
 # at the same time could store its outputs under this run's keys or the other way round. A helper process
@@ -130,7 +133,7 @@ fi
 if ! bc_restore armptrs "$ARMPTR_KEY"; then
     bc_log_start armptrs
     python3 tools/check_arm_ptrs.py -q 2>&1 | bc_tee armptrs
-    bc_store armptrs "$ARMPTR_KEY"
+    bc_store armptrs "$ARMPTR_KEY" ARMPTR_KEY
 fi
 # round 3 stage 1 builds lack FCONV (float<->int Ghidra copies as bit copies): rebuild the affected
 # objects with it in place, once per decomp build, until the stage-2 rebuild (tools/fconv_interim.py)
@@ -350,7 +353,7 @@ if (( BC )); then
                $B/albw_game.o $B/native_defs.txt $B/objs_bool.txt $B/boolret.s
                $B/native/boolret.o $B/aliases.txt $B/thunks.s $B/native/thunks.o)
     GAME_OUTS+=($(grep -F "/boolfix/" $B/objs_bool.txt || true))
-    bc_store game "$GAME_KEY" "${GAME_OUTS[@]}"
+    bc_store game "$GAME_KEY" GAME_KEY "${GAME_OUTS[@]}"
 fi
 fi
 python3 tools/gen_stubs.py $B/albw_game.o "${NATIVE[@]}" > $B/stubs.c
@@ -424,8 +427,11 @@ if (( X87 )); then
     python3 tools/x87check.py --patch $OUT | bc_tee link
 fi
 if (( BC )); then
-    link_key   # (with the map this link wrote: the system files it loaded)
-    bc_store link "$LINK_KEY" "${LINK_OUTS[@]}"
+    # keyed again with the map this link wrote (the system files it loaded); stored if the inputs of
+    # the key taken before it are unchanged
+    mv -f "$BCIN/LINK_KEY" "$BCIN/LINK_KEY.before" 2>/dev/null || rm -f "$BCIN/LINK_KEY.before"
+    link_key
+    bc_store link "$LINK_KEY" LINK_KEY.before "${LINK_OUTS[@]}"
 fi
 fi
 fi
@@ -574,6 +580,6 @@ PY
 fi
 # (a run whose save-state map failed in a non-strict build, or whose fall-through check could not
 # disassemble the program, is not remembered: it runs again)
-if (( BC )) && [[ -f "$OUT.ssmap" ]] && (( FT_RC != 2 )); then bc_store checks "$CHECK_KEY" "$OUT.ssmap"; fi
+if (( BC )) && [[ -f "$OUT.ssmap" ]] && (( FT_RC != 2 )); then bc_store checks "$CHECK_KEY" CHECK_KEY "$OUT.ssmap"; fi
 fi
 echo "linked $OUT ($(du -h $OUT | cut -f1))"

@@ -14,13 +14,17 @@ Every cache here is keyed by the CONTENTS of its inputs (sha256), never by times
   steps (CLI)   tools/link.sh: a step's outputs (and its console output) stored under the key of
                 all of its inputs (files, strings, tool versions), restored when the key repeats.
                 Keys of several variants (Linux, the Windows link's build/nobj-win, ...) coexist.
+
   tree lock     one build at a time per tree (TreeLock): tools/build_decomp.py and tools/link.sh wait
                 for another build of the same tree while the caches are on.
 
-    buildcache.py key [--file F | --files-from LIST | --tree DIR | --glob PAT | --map-loads MAP
+    buildcache.py key [--record R] [--file F | --files-from LIST | --tree DIR | --glob PAT | --map-loads MAP
                        | --str S | --env NAME | --tool T]...     print the key of those inputs
+                                             (R: the inputs as they are now, for store --record)
     buildcache.py restore STEP KEY           exit 0: outputs restored, console output replayed
-    buildcache.py store STEP KEY LOG OUT...  remember the outputs (and LOG, the console output)
+    buildcache.py store [--record R] STEP KEY LOG OUT...
+                                             remember the outputs (and LOG, the console output);
+                                             not when an input in R changed since R was taken
     buildcache.py need LIST                  tools/link.sh: the native objects to (re)compile
     buildcache.py ccenv                      the compiler environment (CC_ENV) for command records
     buildcache.py lock [--pid N] [--who W]   tools/link.sh: hold this tree's build lock until stdin ends
@@ -370,6 +374,79 @@ def map_loads(mapfile):
 UNCACHEABLE = "uncacheable"   # the key of inputs that cannot be keyed: restore never matches, store skips
 
 
+KEY_OPTS = ("--file", "--files-from", "--tree", "--glob", "--map-loads", "--str", "--env", "--tool")
+
+
+def _group_names(opt, val):
+    """the files a --files-from / --tree / --glob / --map-loads argument names (None: the list, directory
+    or map is missing; UNCACHEABLE: a map without LOAD lines)"""
+    import glob as _glob
+    if opt == "--files-from":
+        try:
+            with open(val) as fh:
+                return [l.rstrip("\n") for l in fh if l.strip()]
+        except FileNotFoundError:
+            return None
+    if opt == "--tree":
+        return tree_files(val)
+    if opt == "--glob":
+        return sorted(_glob.glob(val))
+    return map_loads(val)
+
+
+def key_inputs(argv, dg):
+    """The inputs the key arguments name, in order: a list of entries
+      ["file", rel, digest]                 a file ("<missing>" when it is not there)
+      ["group", opt, val, [[rel, digest]...]]   the files of a list, a directory, a pattern, a map
+      ["group", opt, val, None]             the list / directory / map is missing
+      ["str", s]  ["env", name, value]  ["tool", name, identity]
+    or UNCACHEABLE (a map without LOAD lines)."""
+    out, i = [], 0
+    while i < len(argv):
+        opt = argv[i]
+        if opt in KEY_OPTS and i + 1 < len(argv):
+            val = argv[i + 1]
+            i += 2
+        else:
+            sys.exit("buildcache key: bad argument %r" % opt)
+        if opt == "--file":
+            out.append(["file", rel(val), dg.digest(val) or "<missing>"])
+        elif opt in ("--files-from", "--tree", "--glob", "--map-loads"):
+            names = _group_names(opt, val)
+            if names == UNCACHEABLE:
+                return UNCACHEABLE
+            out.append(["group", opt, val, None if names is None else
+                        [[rel(n), dg.digest(n) or "<missing>"] for n in names]])
+        elif opt == "--str":
+            out.append(["str", val])
+        elif opt == "--env":
+            out.append(["env", val, os.environ[val] if val in os.environ else "<unset>"])
+        else:
+            out.append(["tool", val, tool_id(val)])
+    return out
+
+
+def inputs_key(entries):
+    """the KEY of key_inputs()' entries"""
+    parts = []
+    for e in entries:
+        if e[0] == "file":
+            parts += e
+        elif e[0] == "group":
+            _, opt, val, files = e
+            if files is None:
+                parts += [opt, val, "<missing>"]
+                continue
+            parts += [opt, val if opt != "--files-from" else "", str(len(files))]
+            for n, d in files:
+                parts += [n, d]
+        elif e[0] == "tool":
+            parts += ["tool", e[2]]
+        else:
+            parts += e
+    return sha256_text(*parts)
+
+
 def cmd_key(argv):
     """KEY of the inputs named on the command line (printed). Each file counts by path and content
     (a missing one as missing):
@@ -380,48 +457,76 @@ def cmd_key(argv):
       --map-loads M     the files the GNU ld map M loaded (LOAD lines; none at all: UNCACHEABLE)
       --str S           a literal (flags, a command line, a compiler's link plan)
       --env V           an environment variable's value (unset is distinct from empty)
-      --tool T          T's `--version` text and location on PATH"""
-    import glob as _glob
-    parts, i = [], 0
+      --tool T          T's `--version` text and location on PATH
+    --record R (not part of the key) writes the inputs as they are now to R, for `store --record R`:
+    a step that ran on other inputs than its key says is not stored."""
+    record = None
+    if "--record" in argv:
+        i = argv.index("--record")
+        if i + 1 >= len(argv):
+            sys.exit("buildcache key: --record needs a file")
+        record = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     dg = _digests()
-    opts = ("--file", "--files-from", "--tree", "--glob", "--map-loads", "--str", "--env", "--tool")
-    while i < len(argv):
-        opt = argv[i]
-        if opt in opts and i + 1 < len(argv):
-            val = argv[i + 1]
-            i += 2
-        else:
-            sys.exit("buildcache key: bad argument %r" % opt)
-        if opt == "--file":
-            parts += ["file", rel(val), dg.digest(val) or "<missing>"]
-        elif opt in ("--files-from", "--tree", "--glob", "--map-loads"):
-            if opt == "--files-from":
-                with open(val) as fh:
-                    names = [l.rstrip("\n") for l in fh if l.strip()]
-            elif opt == "--tree":
-                names = tree_files(val)
-            elif opt == "--glob":
-                names = sorted(_glob.glob(val))
-            else:
-                names = map_loads(val)
-                if names == UNCACHEABLE:
-                    print(UNCACHEABLE)
-                    return 0
-            if names is None:
-                parts += [opt, val, "<missing>"]
-                continue
-            parts += [opt, val if opt != "--files-from" else "", str(len(names))]
-            for n in names:
-                parts += [rel(n), dg.digest(n) or "<missing>"]
-        elif opt == "--str":
-            parts += ["str", val]
-        elif opt == "--env":
-            parts += ["env", val, os.environ[val] if val in os.environ else "<unset>"]
-        else:
-            parts += ["tool", tool_id(val)]
+    entries = key_inputs(argv, dg)
+    if record:
+        try:
+            os.remove(record)   # an earlier run's record never passes for this one's
+        except FileNotFoundError:
+            pass
+    if entries == UNCACHEABLE:
+        print(UNCACHEABLE)
+        return 0
     dg.save()
-    print(sha256_text(*parts))
+    key = inputs_key(entries)
+    if record:
+        _atomic_write_json(record, {"args": argv, "inputs": entries, "key": key})
+    print(key)
     return 0
+
+
+CHANGED = "%s changed while it ran"
+
+
+def inputs_changed(record, outs):
+    """None when every input a key's record (`key --record`) holds is still as it was then, else why
+    not (what changed). The step's own outputs are not inputs someone else changed: an output the key also reads
+    (the game step appends to build/native_syms.txt) is skipped, and so is the file list of a map the
+    step rewrites (the link: its files then are checked one by one, the new map may list others)."""
+    try:
+        with open(record) as fh:
+            rec = json.load(fh)
+        entries = rec["inputs"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "no input record %s" % record
+    outset = {rel(o) for o in outs}
+    dg = _digests()
+    for e in entries:
+        kind = e[0]
+        if kind == "file":
+            if e[1] not in outset and (dg.digest(_abs(e[1])) or "<missing>") != e[2]:
+                return CHANGED % e[1]
+        elif kind == "group":
+            _, opt, val, files = e
+            if opt == "--map-loads" and rel(val) in outset:
+                for n, d in files or ():
+                    if n not in outset and (dg.digest(_abs(n)) or "<missing>") != d:
+                        return CHANGED % n
+                continue
+            names = _group_names(opt, val)
+            now = None if names is None or names == UNCACHEABLE else [rel(n) for n in names]
+            if now != (None if files is None else [n for n, _ in files]):
+                return CHANGED % ("the files of %s %s" % (opt, val))
+            for n, d in files or ():
+                if n not in outset and (dg.digest(_abs(n)) or "<missing>") != d:
+                    return CHANGED % n
+        elif kind == "env":
+            if (os.environ[e[1]] if e[1] in os.environ else "<unset>") != e[2]:
+                return CHANGED % ("$" + e[1])
+        elif kind == "tool":
+            if tool_id(e[1]) != e[2]:
+                return CHANGED % e[1]
+    return None
 
 
 def _step_dir(step):
@@ -514,14 +619,21 @@ def cmd_restore(step, key):
     return 0
 
 
-def cmd_store(step, key, log, outs):
+def cmd_store(step, key, log, outs, record=None):
     """Record outs (contents and file modes, and the console output in log) as STEP's outputs for KEY;
-    the least recently used entries beyond KEEP_ENTRIES are dropped. A failure to store (a full disk, a
-    concurrent run storing the same key) is a warning: the build itself has succeeded."""
+    the least recently used entries beyond KEEP_ENTRIES are dropped. With record (`key --record`, taken
+    before the step ran): nothing is stored when an input changed since (inputs_changed), as the outputs
+    may have been made from either text. A failure to store (a full disk, a concurrent run storing the
+    same key, a changed input) is a warning: the build itself has succeeded."""
     if key == UNCACHEABLE:
         return 0
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         sys.exit("buildcache store: bad key %r" % key)
+    if record is not None:
+        why = inputs_changed(record, outs)
+        if why:
+            sys.stderr.write("buildcache: %s not cached (%s)\n" % (step, why))
+            return 0
     sd = _step_dir(step)
     d = os.path.join(sd, key)
     tmp = d + ".tmp%d" % os.getpid()
@@ -777,6 +889,8 @@ def main(argv):
         return 0
     if argv[0] == "restore" and len(argv) == 3:
         return cmd_restore(argv[1], argv[2])
+    if argv[0] == "store" and len(argv) >= 6 and argv[1] == "--record":
+        return cmd_store(argv[3], argv[4], argv[5], argv[6:], record=argv[2])
     if argv[0] == "store" and len(argv) >= 4:
         return cmd_store(argv[1], argv[2], argv[3], argv[4:])
     if argv[0] == "lock":
