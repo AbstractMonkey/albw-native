@@ -610,6 +610,32 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      latches; visual `ALBW_INTERP_ALPHA=0.5` check across Link run/roll/spin-attack, orbiting
      camera, enemies, shadows, water, speculars, camera-locked particles, wall-merge; bounded
      `ops_pooled`.
+   - **Model scope and the scopes' seam (Wave 2D, 2026-12-14):** `sdk/h3d.c` records an `H3D_INTERP_TAG` (`render/h3d.h`;
+     2 command words of a static identity - matrix owner, ResModel, register - so one op-pool entry per identity) right
+     before each unskinned world-matrix write: `00170558` (not on its skip of a repeated model), `00387E58`, `002C3870`;
+     only while `interp_tags_wanted()` (`ALBW_INTERP=1`): off, the command stream is unchanged. `00171510`'s wall strip
+     stays untagged and replays the current frame (6.2.7). At the first paired replay that needs a frame, the ownership
+     walk over its captured ops (pre-write tags; post-write tags for later scopes; per-register ownership ended by any
+     other float write) gives each `RPROG_H3D_DEFAULT` draw its model when its captured registers still equal the tagged
+     write; a paired replay matches (model, register, ordinal of the distinct matrix) with the previous frame and patches
+     `interp_rigid(prev, curr, alpha)` into the draw's registers before the uniform upload (`InterpPatch`; the replay's
+     block caches key on (block, patch key)). Mismatches show the current matrix and are counted: unmatched, count,
+     collision (the identity names another resource), cut (interp_rigid's guards). No pose data is copied. The seam
+     (`InterpPatch` spans + fragment-light overrides, lazy per-frame scope tables, post-write tags) is the one the camera /
+     NormMtx / light (2E) and palette (2F) scopes plug into; fragment-light overrides are refused until 2E adds the
+     `fraglight_replay_apply` hook. Real game (route to frame 7000, `ALBW_INTERP_ALPHA=0.5`, d766b84d): 6597 paired /
+     3 snapped (no-prev 1, prev-gens 2); 172,996 tags, 0 orphans, 0 stale; paired replays' model draws 154,455: 11,667
+     interpolated, 142,393 bit-identical, 393 unmatched, 2 cut, 0 count, 0 collision (match 99.74 %); scope walk p50 /
+     p99 0.068 / 0.201 ms per frame, evaluation 0.004 / 0.031 ms per replay. Canonical output is unchanged: the
+     interpolated run's 7001 hash lines and 28 `ALBW_SHOT` files equal an interpolation-off run's of the same build,
+     and an off run of master equals one of this branch at 4321b1c8 (the later commits change only interpolation-on
+     code). This route has several timing-dependent outcome
+     classes (they branch from submission 2668 onwards, off runs of master and of this build included), so off / on
+     pairs are compared within a class. Busy-3D save / load: same-process (save 5600, load 6000) off and on; fresh-process
+     load of that state, off vs `ALBW_INTERP_ALPHA=0.5`: 1000 hash lines and 21 shots identical, `ALBW_INTERP_VERIFY` 1000 /
+     1000. Visual check: only an attached rigid prop (Link's shield in the intro) moves,
+     half a frame behind the skinned hand holding it - expected until the palette scope (2F) lands; 2D alone is not the
+     Phase 1 visual gate (no camera or skinning interpolation yet).
 4. **Phase 2 PR — Independent Guest/Display Scheduling, Presentation Feedback & Menu UI:**
    - Deliverables: decoupled 60 Hz guest clock + Locked (`n` / `5:12` with presentation feedback
      and bounded queue) / Free (VRR integer multiple with early wake) scheduler in `pacing.h` +
