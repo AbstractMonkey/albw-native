@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""Invalidation rules of the incremental-build caches (tools/buildcache.py, tools/build_decomp.py
+JobCache, tools/link.sh's cached steps). No ROM and no game build: clang and the LLVM tools build
+tiny objects in a temporary directory.
+
+    python3 tools/tests/build_cache_test.py
+
+Each rule has a test that fails when the rule is missing. Several of them describe stale objects the
+timestamp-only checks that came before kept (ALBW_BUILD_CACHE=0 still behaves that way, and those tests
+fail under it): a decomp object built from an older header, native/albw_native.h, other flags, other
+addresses, another build_decomp.py or another compiler; a native object compiled with other flags."""
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.dont_write_bytecode = True
+
+import buildcache  # noqa: E402
+import build_decomp as bd  # noqa: E402
+import extract_code  # noqa: E402
+import gen_stubs  # noqa: E402
+
+HAVE_TOOLS = all(shutil.which(t) for t in ("clang", "llvm-nm", "llvm-objcopy", "llvm-readelf", "llvm-objdump"))
+
+
+def write(path, text, mtime=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    if mtime is not None:
+        os.utime(path, ns=(mtime, mtime))
+
+
+def read_bytes(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def mtime(path):
+    return os.stat(path).st_mtime_ns
+
+
+class Digests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = os.path.join(self.tmp.name, "digests.json")
+        self.f = os.path.join(self.tmp.name, "a.txt")
+        self.racy = buildcache.RACY_NS
+        buildcache.RACY_NS = 50 * 10**6   # 50 ms instead of 2 s: the tests wait it out
+
+    def tearDown(self):
+        buildcache.RACY_NS = self.racy
+        self.tmp.cleanup()
+
+    def settled(self, text, mtime=None):
+        """write the file, wait past the racy window, hash it and save the cache"""
+        write(self.f, text, mtime)
+        time.sleep(0.1)
+        dg = buildcache.FileDigests(self.store)
+        d = dg.digest(self.f)
+        dg.save()
+        return d
+
+    def test_old_entry_trusted(self):
+        d = self.settled("AAAA")
+        dg = buildcache.FileDigests(self.store)
+        self.assertIn(buildcache.rel(self.f), dg.files)
+        self.assertEqual(dg.digest(self.f), d)
+
+    def test_same_size_same_mtime_rewrite_is_seen(self):
+        """a rewrite that keeps the size and puts the old mtime back still changes the digest (its
+        ctime moves: a cache keyed by size and mtime alone keeps the old content's verdict)"""
+        old = time.time_ns() - 10 * 10**9
+        d1 = self.settled("AAAA", old)
+        write(self.f, "BBBB", old)
+        self.assertNotEqual(buildcache.FileDigests(self.store).digest(self.f), d1)
+
+    def test_racy_entry_not_trusted(self):
+        """a file hashed within RACY_NS of its last change is hashed again next time: a rewrite in the
+        same clock tick could keep size, mtime and ctime"""
+        buildcache.RACY_NS = 30 * 10**9
+        write(self.f, "AAAA")
+        dg = buildcache.FileDigests(self.store)
+        dg.digest(self.f)
+        dg.save()
+        self.assertNotIn(buildcache.rel(self.f), buildcache.FileDigests(self.store).files)
+
+    def test_racy_hash_saved_late(self):
+        """racy is measured from the hash, not the save: build_decomp saves its digests minutes after
+        hashing, and a same-tick rewrite right after the hash must not be trusted then"""
+        write(self.f, "AAAA")
+        dg = buildcache.FileDigests(self.store)
+        dg.digest(self.f)          # right after the write: racy
+        time.sleep(0.1)            # the save comes later than RACY_NS (50 ms) after the change
+        dg.dirty = True
+        dg.save()
+        self.assertNotIn(buildcache.rel(self.f), buildcache.FileDigests(self.store).files)
+
+
+class Includes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        self.inc = os.path.join(t, "inc")
+        self.src_dir = os.path.join(t, "src", "d")
+        write(os.path.join(self.inc, "ghidra_types.h"), '#include "nested.h"\n#include <stdint.h>\n')
+        write(os.path.join(self.inc, "nested.h"), "/* nested */\n")
+        write(os.path.join(self.src_dir, "local.h"), "#define K 1\n")
+        write(os.path.join(self.src_dir, "shadow.h"), "/* the source dir's */\n")
+        write(os.path.join(self.inc, "shadow.h"), "/* shared/include's */\n")
+        self.sc = buildcache.IncludeScanner(buildcache.FileDigests())
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def closure(self, text):
+        src = os.path.join(self.src_dir, "f.c")
+        write(src, text)
+        hdrs, complete = self.sc.closure([src], [self.inc, self.src_dir])
+        return [os.path.relpath(h, self.tmp.name).replace(os.sep, "/") for h in hdrs], complete
+
+    def test_quoted_nested_and_system(self):
+        hdrs, complete = self.closure('#include "ghidra_types.h"\n#include "local.h"\nint f;\n')
+        self.assertTrue(complete)
+        self.assertEqual(hdrs, ["inc/ghidra_types.h", "inc/nested.h", "src/d/local.h"])
+
+    def test_search_order(self):
+        """quoted: the includer's directory first; angled: the -I directories in order"""
+        self.assertEqual(self.closure('#include "shadow.h"\n')[0], ["src/d/shadow.h"])
+        self.assertEqual(self.closure('#include <shadow.h>\n')[0], ["inc/shadow.h"])
+
+    def test_every_line_counts(self):
+        """an #include inside #if 0 or a continued line still counts (over-approximation)"""
+        hdrs, _ = self.closure('#if 0\n#include "local.h"\n#endif\n#\\\ninclude "ghidra_types.h"\n')
+        self.assertIn("src/d/local.h", hdrs)
+        self.assertIn("inc/ghidra_types.h", hdrs)
+
+    def test_other_spellings(self):
+        """a byte-order mark, the %: digraph, a comment between # and include, a form feed"""
+        for text in ('\ufeff#include "local.h"\n', '%:include "local.h"\n', '# /* c */ include "local.h"\n',
+                     '\f#include "local.h"\n'):
+            self.assertEqual(self.closure(text), (["src/d/local.h"], True), repr(text))
+
+    def test_macro_include_is_incomplete(self):
+        self.assertFalse(self.closure('#define H "local.h"\n#include H\n')[1])
+        self.assertFalse(self.closure('#include_next <shadow.h>\n')[1])
+
+
+@unittest.skipUnless(HAVE_TOOLS, "clang / LLVM tools not on PATH")
+class DecompJobs(unittest.TestCase):
+    """build_one with the JobCache on a one-function decomp tree (i686 objects, no system headers)."""
+    ADDR = "00200000"
+    PATH = "src/w/func_00200000.c"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        self.saved = (bd.OUT, bd.COMPAT, bd.CTORS, bd.RETURNS_THIS, bd.JOB_CACHE, dict(os.environ))
+        bd.OUT = os.path.join(t, "decomp")
+        bd.COMPAT = os.path.join(t, "native", "albw_native.h")
+        bd.CTORS, bd.RETURNS_THIS = set(), set()
+        for k, v in (("ALBW_CONVERT_V4", "1"), ("ALBW_V4_STAGE", "2"), ("ALBW_PMF_THIS", "0"), ("ALBW_FCONV", "0")):
+            os.environ[k] = v
+        os.environ.pop("ALBW_CONVERT_CF", None)
+        self.old = time.time_ns() - 3600 * 10**9   # sources an hour old: the objects are newer
+        write(bd.COMPAT, '#include "include/gptr.h"\n', self.old)
+        write(os.path.join(t, "native", "include", "gptr.h"), "#define GPTR 0\n", self.old)
+        write(os.path.join(bd.OUT, "shared", "include", "ghidra_types.h"), "typedef int undefined4;\n", self.old)
+        self.src = os.path.join(bd.OUT, self.PATH)
+        write(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 1\n", self.old)
+        write(self.src, '#include "ghidra_types.h"\n#include "local.h"\n'
+                        "undefined4 func_%s(undefined4 a) { return a + K + GPTR; }\n" % self.ADDR, self.old)
+        self.fin = os.path.join(bd.OUT, "obj", self.PATH + ".final.o")
+        self.calls = []
+        self.real_run = bd.subprocess.run
+
+    def tearDown(self):
+        bd.subprocess.run = self.real_run
+        bd.OUT, bd.COMPAT, bd.CTORS, bd.RETURNS_THIS, bd.JOB_CACHE, env = self.saved
+        os.environ.clear()
+        os.environ.update(env)
+        self.tmp.cleanup()
+
+    def build(self, addrs=None):
+        """one build_one run as a build does it: the cache opened, the job, the cache saved; returns
+        (result, the tools it ran)"""
+        if os.environ.get("ALBW_BUILD_CACHE") == "0":
+            bd.JOB_CACHE = None
+        else:
+            bd.open_job_cache()
+        self.calls = []
+
+        def run(cmd, *a, **k):
+            self.calls.append(os.path.basename(cmd[0]))
+            return self.real_run(cmd, *a, **k)
+        bd.subprocess.run = run
+        try:
+            r = bd.build_one((self.PATH, list(addrs or [self.ADDR]), None))
+        finally:
+            bd.subprocess.run = self.real_run
+        if bd.JOB_CACHE is not None:
+            bd.close_job_cache()
+        return r, self.calls
+
+    def assertRebuilt(self, calls):
+        self.assertIn("clang", calls, "the object was not rebuilt")
+
+    def assertNotRebuilt(self, calls):
+        self.assertNotIn("clang", calls, "the object was rebuilt")
+
+    def edit(self, path, text):
+        """new content, old timestamp (a checkout, cp -p, an editor keeping mtimes): the object stays
+        newer than every file, so only content tells"""
+        write(path, text, self.old)
+
+    def test_unchanged_runs_no_tool(self):
+        r1, calls = self.build()
+        self.assertTrue(r1["ok"], r1)
+        self.assertRebuilt(calls)
+        r2, calls = self.build()
+        self.assertEqual(calls, [], "a job with nothing changed ran %s" % calls)
+        self.assertEqual(r2, r1)
+
+    def test_cached_result_equals_a_fresh_check(self):
+        """the stored result is the one the no-cache path derives from the same object"""
+        r1, _ = self.build()
+        os.environ["ALBW_BUILD_CACHE"] = "0"
+        r0, _ = self.build()
+        os.environ.pop("ALBW_BUILD_CACHE")
+        r2, _ = self.build()
+        self.assertEqual(r0, r1)
+        self.assertEqual(r2, r1)
+
+    def test_source_text_changed_old_timestamp(self):
+        self.build()
+        self.edit(self.src, read_bytes(self.src).decode().replace("a + K", "a - K"))
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_header_changed(self):
+        """a header the source includes (the timestamp test compares the source only)"""
+        self.build()
+        self.edit(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 2\n")
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_shared_header_changed(self):
+        self.build()
+        self.edit(os.path.join(bd.OUT, "shared", "include", "ghidra_types.h"), "typedef unsigned undefined4;\n")
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_forced_include_changed(self):
+        """native/albw_native.h (-include) and the headers it includes"""
+        self.build()
+        self.edit(os.path.join(os.path.dirname(bd.COMPAT), "include", "gptr.h"), "#define GPTR 1\n")
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_forced_include_itself_changed(self):
+        self.build()
+        self.edit(bd.COMPAT, '#include "include/gptr.h"\n#define ALBW_NATIVE_EXTRA 1\n')
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_compile_command_changed(self):
+        """another compile command (a flag edited in build_one, another target) without any switch"""
+        self.build()
+        saved = bd.FPFLAGS
+        try:
+            bd.FPFLAGS = saved + ["-fno-builtin"]
+            _, calls = self.build()
+            self.assertRebuilt(calls)
+        finally:
+            bd.FPFLAGS = saved
+
+    def test_unrelated_header_changed(self):
+        """a header the source does not reach changes nothing"""
+        self.build()
+        self.edit(os.path.join(bd.OUT, "shared", "include", "other.h"), "int other;\n")
+        _, calls = self.build()
+        self.assertNotRebuilt(calls)
+
+    def test_flags_changed(self):
+        self.build()
+        os.environ["ALBW_V4_STAGE"] = "1"   # drops -ftrivial-auto-var-init=zero
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_addresses_changed(self):
+        """decomp/jobs.json gives the source another address list: other exports"""
+        self.build()
+        _, calls = self.build([self.ADDR, "00200010"])
+        self.assertRebuilt(calls)
+
+    def test_returns_this_class_changed(self):
+        self.build()
+        bd.RETURNS_THIS = {self.ADDR}
+        r, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_build_script_changed(self):
+        """another build_decomp.py (or pmf_call_fix.py / ptr32.py) may make other objects"""
+        self.build()
+        scripts = bd.JobCache.SCRIPTS
+        try:
+            fake = os.path.join(self.tmp.name, "tools")
+            os.makedirs(fake)
+            for s in scripts:
+                shutil.copy(os.path.join(ROOT, "tools", s), fake)
+            real_file = bd.__file__
+            bd.__file__ = os.path.join(fake, "build_decomp.py")
+            self.build()   # the same scripts, copied: still cached
+            with open(bd.__file__, "a") as fh:
+                fh.write("\n# changed\n")
+            _, calls = self.build()
+            self.assertRebuilt(calls)
+        finally:
+            bd.__file__ = real_file
+
+    def test_compiler_changed(self):
+        self.build()
+        real = buildcache.tool_id
+        buildcache._TOOL_IDS.clear()
+        try:
+            buildcache.tool_id = lambda t: real(t) + (" (another build)" if t == "clang" else "")
+            _, calls = self.build()
+            self.assertRebuilt(calls)
+        finally:
+            buildcache.tool_id = real
+            buildcache._TOOL_IDS.clear()
+
+    def test_touched_same_text_reused(self):
+        """a newer timestamp on the same text (copy, checkout) reuses the object and dates it now"""
+        self.build()
+        before = read_bytes(self.fin)
+        os.utime(self.src)
+        _, calls = self.build()
+        self.assertNotRebuilt(calls)
+        self.assertEqual(read_bytes(self.fin), before)
+        self.assertGreaterEqual(mtime(self.fin), mtime(self.src))
+
+    def test_object_changed_elsewhere(self):
+        """an object another run rewrote (an ALBW_BUILD_CACHE=0 build after a header change, another
+        branch's scripts) was built from inputs the cache cannot know: rebuilt, never adopted"""
+        r1, _ = self.build()
+        subprocess.run(["llvm-objcopy", "--add-symbol", "extra_sym=.text:0,global", self.fin], check=True)
+        r2, calls = self.build()
+        self.assertRebuilt(calls)
+        self.assertEqual(r2, r1)
+
+    def test_kept_result_is_the_incremental_one(self):
+        """a job with two addresses, one without a symbol of its own: the build picks its primary among
+        the compiled names (call roots), a later run that does not rebuild picks among the object's
+        exports. The cache gives later runs what they found without it."""
+        self.edit(self.src, '#include "ghidra_types.h"\n#include "local.h"\nstatic int h(int a) { return a * 3; }\n'
+                            "int helper(int a) { return h(a) + 1; }\n"
+                            "undefined4 func_%s(undefined4 a) { return helper(a) + K + GPTR; }\n" % self.ADDR)
+        addrs = [self.ADDR, "00200010"]
+        fresh, _ = self.build(addrs)
+        os.environ["ALBW_BUILD_CACHE"] = "0"
+        incremental, calls = self.build(addrs)
+        self.assertNotRebuilt(calls)
+        os.environ.pop("ALBW_BUILD_CACHE")
+        self.build(addrs)
+        cached, calls = self.build(addrs)
+        self.assertEqual(calls, [])
+        self.assertEqual(cached, incremental)
+        self.assertNotEqual(fresh["primary"], incremental["primary"], "the case this test is about did not arise")
+
+    def test_object_deleted(self):
+        """build.sh deletes the objects when the compiler changes"""
+        self.build()
+        os.remove(self.fin)
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_no_cache_keeps_stale_objects(self):
+        """the timestamp test alone (ALBW_BUILD_CACHE=0, the build before the cache) keeps an object
+        built from an older header: the stale case the cache exists for"""
+        os.environ["ALBW_BUILD_CACHE"] = "0"
+        self.build()
+        self.edit(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 2\n")
+        _, calls = self.build()
+        self.assertNotRebuilt(calls)
+
+
+class NmListing(unittest.TestCase):
+    """build_decomp.nm() and gen_stubs' batched listing give what the per-object runs gave."""
+
+    @staticmethod
+    def old_nm(obj):
+        out = subprocess.run(["llvm-nm", "--defined-only", "-g", "--format=just-symbols", obj],
+                             capture_output=True, text=True).stdout.split()
+        und = subprocess.run(["llvm-nm", "-u", "--format=just-symbols", obj], capture_output=True, text=True).stdout.split()
+        kinds = {}
+        for line in subprocess.run(["llvm-nm", "--defined-only", "-g", obj], capture_output=True, text=True).stdout.splitlines():
+            p = line.split()
+            if len(p) >= 3:
+                kinds[p[2]] = p[1]
+        return out, und, kinds
+
+    def setUp(self):
+        if not HAVE_TOOLS:
+            self.skipTest("clang / LLVM tools not on PATH")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.objs = []
+        texts = {
+            "a.c": "extern int u1(void); extern int w1(void) __attribute__((weak));\n"
+                   "int g1 = 1; static int s1; __attribute__((weak)) int wd(void) { return u1() + s1; }\n"
+                   "int f1(void) { return w1 ? w1() : 0; }\n",
+            "b.c": "extern int g1; int f2(void) { return g1; } const char *str_00700000 = \"x\";\n",
+            "empty.c": "",
+        }
+        for name, text in texts.items():
+            src = os.path.join(self.tmp.name, name)
+            write(src, text)
+            obj = src[:-2] + ".o"
+            subprocess.run(["clang", "--target=i686-linux-gnu", "-c", "-O1", "-fno-common", src, "-o", obj], check=True)
+            self.objs.append(obj)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_nm_single_run(self):
+        for o in self.objs:
+            self.assertEqual(bd.nm(o), self.old_nm(o), o)
+
+    def test_gen_stubs_batched(self):
+        objs = self.objs + [self.objs[0]]   # a repeated object too
+        defined, undefined = set(), set()
+        for o in objs:
+            defined |= gen_stubs.syms(o, "--defined-only", "--extern-only")
+            undefined |= gen_stubs.strong_undefs(o)
+        self.assertEqual(gen_stubs.defined_and_strong_undefs(objs), (defined, undefined))
+        self.assertIn("u1", undefined)
+        self.assertNotIn("w1", undefined)   # weak undefined: never a tripwire stub (AGENTS.md 1)
+
+
+class NativeNeed(unittest.TestCase):
+    """tools/link.sh's native objects (buildcache.needs_compile)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        old = time.time_ns() - 100 * 10**9
+        self.src, self.hdr = os.path.join(t, "a.c"), os.path.join(t, "a.h")
+        self.obj = os.path.join(t, "obj", "a.o")
+        write(self.src, "x", old)
+        write(self.hdr, "y", old)
+        write(self.obj, "o", old + 10**9)
+        write(self.obj[:-2] + ".d", "%s: %s \\\n  %s\n" % (self.obj, self.src, self.hdr), old + 10**9)
+        self.cmd = "clang version 1 | -m32 -O2"
+        write(self.obj[:-2] + ".cmd", self.cmd, old + 10**9)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def need(self, cmd=None):
+        return buildcache.needs_compile(self.src, self.obj, self.cmd if cmd is None else cmd)
+
+    def test_up_to_date(self):
+        self.assertFalse(self.need())
+
+    def test_other_flags(self):
+        """the timestamp test alone kept an object compiled with other flags (ALBW_EXTRA_CFLAGS,
+        ALBW_REAL_SND, a CFLAGS edit) unless tools/link.sh itself was newer, and never for files
+        without extra flags"""
+        self.assertTrue(self.need(self.cmd + " -DX"))
+
+    def test_other_compiler(self):
+        self.assertTrue(self.need("clang version 2 | -m32 -O2"))
+
+    def test_header_newer(self):
+        os.utime(self.hdr)
+        self.assertTrue(self.need())
+
+    def test_header_gone(self):
+        os.remove(self.hdr)
+        self.assertTrue(self.need())
+
+    def test_source_newer(self):
+        os.utime(self.src)
+        self.assertTrue(self.need())
+
+    def test_record_missing(self):
+        for ext in (".d", ".cmd", ".o"):
+            os.rename(self.obj[:-2] + ext, self.obj[:-2] + ext + ".x")
+            self.assertTrue(self.need(), ext)
+            os.rename(self.obj[:-2] + ext + ".x", self.obj[:-2] + ext)
+
+
+class Steps(unittest.TestCase):
+    """buildcache key / store / restore (tools/link.sh's cached steps)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = buildcache.CACHE_DIR
+        buildcache.CACHE_DIR = os.path.join(self.tmp.name, "cache")
+        self.d = os.path.join(self.tmp.name, "w")
+        os.makedirs(self.d)
+
+    def tearDown(self):
+        buildcache.CACHE_DIR = self.saved
+        self.tmp.cleanup()
+
+    def p(self, name):
+        return os.path.join(self.d, name)
+
+    def key(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            buildcache.cmd_key(list(args))
+        return out.getvalue().strip()
+
+    def test_file_content(self):
+        write(self.p("in"), "1")
+        k = self.key("--file", self.p("in"))
+        self.assertEqual(self.key("--file", self.p("in")), k)
+        write(self.p("in"), "2")
+        self.assertNotEqual(self.key("--file", self.p("in")), k)
+        os.remove(self.p("in"))
+        self.assertNotEqual(self.key("--file", self.p("in")), k)
+
+    def test_files_from_order_and_content(self):
+        write(self.p("a"), "a")
+        write(self.p("b"), "b")
+        write(self.p("l1"), "%s\n%s\n" % (self.p("a"), self.p("b")))
+        write(self.p("l2"), "%s\n%s\n" % (self.p("b"), self.p("a")))
+        k = self.key("--files-from", self.p("l1"))
+        self.assertNotEqual(self.key("--files-from", self.p("l2")), k)   # link order
+        write(self.p("b"), "B")
+        self.assertNotEqual(self.key("--files-from", self.p("l1")), k)
+
+    def test_tree(self):
+        tree = self.p("t")
+        write(os.path.join(tree, "src", "x.c"), "1")
+        k = self.key("--tree", tree)
+        write(os.path.join(tree, "obj", "x.o"), "objects are keyed by their list")
+        write(os.path.join(tree, ".cache", "j"), "caches never count")
+        write(os.path.join(tree, "src", "obj", "y.c"), "only the top-level obj/ is skipped")
+        k2 = self.key("--tree", tree)
+        self.assertNotEqual(k2, k)
+        os.remove(os.path.join(tree, "src", "obj", "y.c"))
+        self.assertEqual(self.key("--tree", tree), k)
+        write(os.path.join(tree, "src", "new.h"), "2")   # a file the step may grep or read
+        self.assertNotEqual(self.key("--tree", tree), k)
+
+    def test_env_str_tool(self):
+        os.environ.pop("BC_TEST_VAR", None)
+        k = self.key("--env", "BC_TEST_VAR", "--str", "a")
+        os.environ["BC_TEST_VAR"] = ""
+        try:
+            self.assertNotEqual(self.key("--env", "BC_TEST_VAR", "--str", "a"), k)   # unset != empty
+        finally:
+            del os.environ["BC_TEST_VAR"]
+        self.assertNotEqual(self.key("--env", "BC_TEST_VAR", "--str", "b"), k)
+
+    def test_map_loads(self):
+        """a system library the last link loaded (crt files, libgcc, libc, SDL) changed"""
+        lib = self.p("libfake.so")
+        write(lib, "v1")
+        write(self.p("out.map"), "LOAD %s\nLOAD build/nobj/x.o\n" % lib)
+        k = self.key("--map-loads", self.p("out.map"))
+        write(lib, "v2")
+        self.assertNotEqual(self.key("--map-loads", self.p("out.map")), k)
+
+    def test_map_loads_repository_files(self):
+        """a library the link loaded from inside the repository (build/deps' libSDL3) counts too"""
+        tmpd = tempfile.mkdtemp(dir=ROOT, prefix=".bc-test-")
+        lib = os.path.join(tmpd, "libfake.so")
+        try:
+            write(lib, "v1")
+            write(self.p("out.map"), "LOAD %s\n" % os.path.relpath(lib, ROOT))
+            cwd = os.getcwd()
+            os.chdir(ROOT)
+            try:
+                k = self.key("--map-loads", self.p("out.map"))
+                write(lib, "v2")
+                self.assertNotEqual(self.key("--map-loads", self.p("out.map")), k)
+            finally:
+                os.chdir(cwd)
+        finally:
+            shutil.rmtree(tmpd)
+
+    def test_map_without_loads_is_uncacheable(self):
+        """another linker's map (no LOAD lines): what the link read is unknown, so nothing is stored"""
+        write(self.p("out.map"), "VMA LMA Size Align Out In Symbol\n")
+        self.assertEqual(self.key("--map-loads", self.p("out.map")), buildcache.UNCACHEABLE)
+        write(self.p("o1"), "one")
+        write(self.p("log"), "")
+        buildcache.cmd_store("s", buildcache.UNCACHEABLE, self.p("log"), [self.p("o1")])
+        self.assertFalse(os.path.exists(os.path.join(buildcache.CACHE_DIR, "steps", "s")))
+        self.assertEqual(buildcache.cmd_restore("s", buildcache.UNCACHEABLE), 1)
+
+    def test_restore_keeps_modes(self):
+        """build/albw stays executable when it is restored (or found equal with another mode)"""
+        out1, log = self.p("prog"), self.p("log")
+        write(out1, "binary v1")
+        write(log, "")
+        os.chmod(out1, 0o755)
+        k = "d" * 64
+        buildcache.cmd_store("s", k, log, [out1])
+        write(out1, "binary v2")
+        os.chmod(out1, 0o644)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(buildcache.cmd_restore("s", k), 0)
+        self.assertEqual(read_bytes(out1), b"binary v1")
+        self.assertEqual(os.stat(out1).st_mode & 0o777, 0o755)
+        os.chmod(out1, 0o644)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(buildcache.cmd_restore("s", k), 0)
+        self.assertEqual(os.stat(out1).st_mode & 0o777, 0o755)
+
+    def test_restore_all_or_nothing(self):
+        """a damaged stored copy fails the restore before any output is replaced (the step's reruns
+        append to some of its outputs: a half-restored set would be read twice)"""
+        out1, out2, log = self.p("o1"), self.p("o2"), self.p("log")
+        write(out1, "one")
+        write(out2, "two")
+        write(log, "")
+        k = "e" * 64
+        buildcache.cmd_store("s", k, log, [out1, out2])
+        with open(os.path.join(buildcache.CACHE_DIR, "steps", "s", k, "out1"), "w") as fh:
+            fh.write("damaged")
+        write(out1, "ONE (this run)")
+        write(out2, "TWO (this run)")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(buildcache.cmd_restore("s", k), 1)
+        self.assertEqual(read_bytes(out1), b"ONE (this run)")
+
+    def test_store_failure_is_a_warning(self):
+        """a full disk or a concurrent store: the link has succeeded, the cache just has no entry"""
+        out1, log = self.p("o1"), self.p("log")
+        write(out1, "one")
+        write(log, "")
+        real = shutil.copyfile
+
+        def failing(src, dst, *a, **k):
+            if os.path.basename(dst) == "out0":
+                raise OSError(28, "No space left on device")
+            return real(src, dst, *a, **k)
+        shutil.copyfile = failing
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(buildcache.cmd_store("s", "f" * 64, log, [out1]), 0)
+        finally:
+            shutil.copyfile = real
+        self.assertIn("not cached", err.getvalue())
+        self.assertEqual(os.listdir(os.path.join(buildcache.CACHE_DIR, "steps", "s")), [])
+
+    def test_store_restore(self):
+        out1, out2, log = self.p("o1"), self.p("sub/o2"), self.p("log")
+        write(out1, "one")
+        write(out2, "two")
+        write(log, "step message\n")
+        k = "a" * 64
+        buildcache.cmd_store("s", k, log, [out1, out2])
+        write(out1, "clobbered by another variant")
+        os.remove(out2)
+        out = io.BytesIO()
+        with contextlib.redirect_stdout(io.TextIOWrapper(out)) as w:
+            rc = buildcache.cmd_restore("s", k)
+            w.flush()
+        self.assertEqual(rc, 0)
+        self.assertEqual(read_bytes(out1), b"one")
+        self.assertEqual(read_bytes(out2), b"two")
+        self.assertEqual(out.getvalue(), b"step message\n")
+        self.assertEqual(buildcache.cmd_restore("s", "b" * 64), 1)   # another key: the step runs
+
+    def test_restore_damaged_entry(self):
+        out1, log = self.p("o1"), self.p("log")
+        write(out1, "one")
+        write(log, "")
+        k = "c" * 64
+        buildcache.cmd_store("s", k, log, [out1])
+        with open(os.path.join(buildcache.CACHE_DIR, "steps", "s", k, "out0"), "w") as fh:
+            fh.write("damaged")
+        write(out1, "other")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(buildcache.cmd_restore("s", k), 1)
+
+    def test_keeps_recent_entries(self):
+        out1, log = self.p("o1"), self.p("log")
+        write(log, "")
+        keys = ["%x" % i * 64 for i in range(1, buildcache.KEEP_ENTRIES + 2)]
+        for i, k in enumerate(keys):
+            write(out1, str(i))
+            buildcache.cmd_store("s", k, log, [out1])
+            os.utime(os.path.join(buildcache.CACHE_DIR, "steps", "s", k, "meta.json"), ns=(i * 10**9, i * 10**9))
+        left = sorted(os.listdir(os.path.join(buildcache.CACHE_DIR, "steps", "s")))
+        self.assertEqual(left, sorted(keys[1:]))
+
+
+class LinkKeyCoverage(unittest.TestCase):
+    """Every script a cached tools/link.sh step runs, and every data file it reads, is in that step's
+    key (a script edited later must not leave the step's cached outputs in place)."""
+
+    def test_cached_steps(self):
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            # comment lines out (they name files that no command reads)
+            text = "".join(l for l in fh if not l.lstrip().startswith("#"))
+        steps = re.findall(r"^\s*bc_log_start (\w+)", text, re.M)
+        self.assertEqual(sorted(steps), ["armptrs", "checks", "game", "link"])
+        for step in steps:
+            body = text[text.index("bc_log_start %s" % step):]
+            body = body[:body.index("bc_store %s" % step)]
+            m = re.search(r'bc_restore %s "?\$\{?(\w+)' % step, text)
+            self.assertIsNotNone(m, step)
+            var = m.group(1)
+            ki = text.index("bc_key %s " % var)
+            key_args = text[ki:text.index("\n", text.index("--tool", ki))]
+            for tool in set(re.findall(r"python3 (tools/[\w/]+\.py)", body)):
+                self.assertIn("--file %s" % tool, key_args, "%s step runs %s" % (step, tool))
+            for data in set(re.findall(r"\b((?:native|decomp)/[\w/]+\.(?:txt|json|c))\b", body)):
+                self.assertIn("--file %s" % data, key_args, "%s step reads %s" % (step, data))
+            self.assertIn("--file tools/link.sh", key_args, step)
+            # a listing of the native objects written inside the step (their symbol names, bindings)
+            # is something the step's key must hold: native_overrides.txt's -g listing was not
+            for out in re.findall(r'llvm-nm [^\n|]*"\$\{NATIVE\[@\]\}"[^\n]*>\s*(\$B/\S+)', body):
+                self.assertIn("--file %s" % out, key_args, "%s step writes %s from the native objects" % (step, out))
+
+    def test_one_native_compile_command(self):
+        """the native compile and its command record come from one array (an edit to one copy of the
+        command and not the other would leave objects compiled with the old one)"""
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(re.findall(r'.*clang "\$\{CFLAGS\[@\]\}" -Inative/include.*', text),
+                         ['    NCC=(clang "${CFLAGS[@]}" -Inative/include "${EXTRA[@]}" "${SDL_CFLAGS[@]}")'])
+        self.assertEqual(len(re.findall(r'"\$\{NCC\[@\]\}" -MMD', text)), 2)
+
+    def test_restored_program_dated_now(self):
+        """run.sh compares sources with build/albw's date: a restored link dates it now, as a link does"""
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertRegex(text, r'if bc_restore link "\$LINK_KEY"; then\n\s*touch "\$OUT"')
+
+
+class ExtractCode(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, "eu_code.bin")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_key_rules(self):
+        real = extract_code.EU_SHA1
+        try:
+            data = b"code bytes"
+            extract_code.EU_SHA1 = __import__("hashlib").sha1(data).hexdigest()
+            key = extract_code.source_key(b"raw", 1)
+            with open(self.out, "wb") as fh:
+                fh.write(data)
+            self.assertFalse(extract_code.up_to_date(self.out, key))   # no key file
+            with open(self.out + extract_code.KEY_SUFFIX, "w") as fh:
+                fh.write(key + "\n")
+            self.assertTrue(extract_code.up_to_date(self.out, key))
+            self.assertFalse(extract_code.up_to_date(self.out, extract_code.source_key(b"other ROM", 1)))
+            self.assertFalse(extract_code.up_to_date(self.out, extract_code.source_key(b"raw", 0)))
+            with open(self.out, "wb") as fh:
+                fh.write(b"damaged")
+            self.assertFalse(extract_code.up_to_date(self.out, key))
+        finally:
+            extract_code.EU_SHA1 = real
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

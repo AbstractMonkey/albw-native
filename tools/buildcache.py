@@ -1,0 +1,576 @@
+#!/usr/bin/env python3
+"""Content-keyed caches for incremental builds (tools/build_decomp.py, tools/link.sh).
+
+Every cache here is keyed by the CONTENTS of its inputs (sha256), never by timestamps alone:
+  FileDigests   sha256 of a file, remembered across runs by its stat signature (size, mtime,
+                ctime, inode). A signature that could hide a same-tick rewrite ("racy": the file
+                changed within RACY_NS of the save) is never trusted; anything else that differs
+                is hashed again. Copies (cp -a, a fresh clone) change inode and ctime: rehashed.
+  include_closure
+                the local headers a C/C++ source can reach (#include lines, both quoted and
+                angled, resolved in the compiler's search order; every #include line counts,
+                inside #if or not: an over-approximation, never an omission). A line it cannot
+                resolve statically (a macro include) makes the source depend on every header.
+  steps (CLI)   tools/link.sh: a step's outputs (and its console output) stored under the key of
+                all of its inputs (files, strings, tool versions), restored when the key repeats.
+                Keys of several variants (Linux, the Windows link's build/nobj-win, ...) coexist.
+
+    buildcache.py key [--file F | --files-from LIST | --tree DIR | --glob PAT | --map-loads MAP
+                       | --str S | --env NAME | --tool T]...     print the key of those inputs
+    buildcache.py restore STEP KEY           exit 0: outputs restored, console output replayed
+    buildcache.py store STEP KEY LOG OUT...  remember the outputs (and LOG, the console output)
+    buildcache.py need LIST                  tools/link.sh: the native objects to (re)compile
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RACY_NS = 2_000_000_000   # a file changed this close to the save is hashed again next time
+CACHE_DIR = os.path.join(ROOT, "build", ".cache")
+KEEP_ENTRIES = 4          # per step: Linux, Windows, sanitizer, ... variants
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_text(*parts):
+    h = hashlib.sha256()
+    for p in parts:
+        b = p.encode("utf-8", "surrogateescape") if isinstance(p, str) else p
+        h.update(b"%d:" % len(b))
+        h.update(b)
+    return h.hexdigest()
+
+
+_REL = {}
+_ROOT_PREFIX = ROOT.rstrip(os.sep) + os.sep
+
+
+def rel(path):
+    """path relative to the repository when inside it (stable across clones), else absolute.
+    (Remembered per path: the tools using it never change directory.)"""
+    r = _REL.get(path)
+    if r is None:
+        a = os.path.abspath(path)
+        r = a[len(_ROOT_PREFIX):] if a.startswith(_ROOT_PREFIX) else a
+        _REL[path] = r
+    return r
+
+
+def _atomic_write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    try:
+        with os.fdopen(fd, "w") as fh:
+            json.dump(data, fh, separators=(",", ":"))
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+class FileDigests:
+    """sha256 of file contents; a file whose stat signature is unchanged since a trusted earlier
+    hash is not read again. Thread-safe for concurrent digest() calls."""
+    VERSION = 1
+
+    def __init__(self, store=None):
+        self.store = store
+        self.files = {}
+        self.dirty = False
+        self.lock = threading.Lock()
+        if store and os.path.exists(store):
+            try:
+                with open(store) as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError):
+                data = {}
+            if data.get("v") == self.VERSION:
+                saved = data.get("saved_ns", 0)
+                for k, sig in data.get("files", {}).items():
+                    # racy: changed (mtime or ctime) within RACY_NS before the save, so a later
+                    # rewrite in the same clock tick would keep the signature: hash it again
+                    if len(sig) == 5 and sig[1] < saved - RACY_NS and sig[2] < saved - RACY_NS:
+                        self.files[k] = tuple(sig)
+
+    def digest(self, path):
+        """sha256 hex of the file, or None when it does not exist."""
+        k = rel(path)
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            return None
+        sig = (st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+        old = self.files.get(k)
+        if old is not None and old[:4] == sig:
+            return old[4]
+        now = time.time_ns()
+        h = sha256_file(path)
+        # remembered only when the file is unchanged while it was read and was last changed more than
+        # RACY_NS before: a rewrite in the same clock tick as this read would keep the signature
+        st2 = os.stat(path)
+        if (st2.st_size, st2.st_mtime_ns, st2.st_ctime_ns, st2.st_ino) == sig and \
+                st.st_mtime_ns < now - RACY_NS and st.st_ctime_ns < now - RACY_NS:
+            with self.lock:
+                self.files[k] = sig + (h,)
+                self.dirty = True
+        return h
+
+    def forget(self, path):
+        with self.lock:
+            if self.files.pop(rel(path), None) is not None:
+                self.dirty = True
+
+    def save(self):
+        if not self.store or not self.dirty:
+            return
+        with self.lock:
+            files = {k: list(v) for k, v in self.files.items()}
+        _atomic_write_json(self.store, {"v": self.VERSION, "saved_ns": time.time_ns(), "files": files})
+
+
+# ------------------------------------------------------------------ include closure
+RE_DIRECTIVE = re.compile(r"^[ \t\f\v]*(?:#|%:)(.*)$", re.M)
+RE_INCLUDE = re.compile(r"^[ \t\f\v]*(include|include_next|import)\b(.*)$")
+RE_INCLUDE_ARG = re.compile(r'^[ \t\f\v]*(["<])([^">]+)[">]')
+RE_BLOCK_COMMENT = re.compile(r"/\*.*?\*/")
+
+
+def scan_includes(text):
+    """[(delim, name)] of every #include line; None when a line is not a plain literal include
+    (#include MACRO, #include_next, #import): the caller then assumes every header. The lines are
+    read as the preprocessor reads them: a byte-order mark ignored, backslash-newline splices joined
+    (translation phase 2), `%:` for `#`, a block comment inside a directive line one space."""
+    out = []
+    text = text.lstrip("\ufeff\u00ef\u00bb\u00bf")
+    text = re.sub(r"\\\r?\n", "", text)
+    for d in RE_DIRECTIVE.finditer(text):
+        m = RE_INCLUDE.match(RE_BLOCK_COMMENT.sub(" ", d.group(1)))
+        if not m:
+            continue
+        a = RE_INCLUDE_ARG.match(m.group(2))
+        if m.group(1) != "include" or not a:
+            return None
+        out.append((a.group(1), a.group(2).strip()))
+    return out
+
+
+class IncludeScanner:
+    """Local headers a source reaches, in clang's search order: a quoted include looks in the
+    including file's directory, then the -I directories; an angled one only in the -I
+    directories. Unresolved names are system headers (the compiler's own: its identity is part
+    of every compile key) and are left out, as -MMD does. Direct includes are cached per file
+    content (digests)."""
+
+    def __init__(self, digests, includes_cache=None):
+        self.digests = digests
+        self.cache = includes_cache if includes_cache is not None else {}   # rel -> [digest, list|None]
+        self.isfile = {}
+        self.headers = {}
+        self.dirty = False
+        self.lock = threading.Lock()
+
+    def _is_file(self, p):
+        r = self.isfile.get(p)
+        if r is None:
+            r = os.path.isfile(p)
+            self.isfile[p] = r
+        return r
+
+    def direct(self, path):
+        d = self.digests.digest(path)
+        k = rel(path)
+        hit = self.cache.get(k)
+        if hit is not None and hit[0] == d:
+            return hit[1]
+        with open(path, encoding="latin-1", newline="") as fh:
+            inc = scan_includes(fh.read())
+        with self.lock:
+            self.cache[k] = [d, inc]
+            self.dirty = True
+        return inc
+
+    def _resolve(self, cur, inc, inc_dirs):
+        """the files cur's includes name (search order as the compiler's)"""
+        out, cur_dir = [], os.path.dirname(cur)
+        for delim, name in inc:
+            for d in ([cur_dir] + inc_dirs) if delim == '"' else inc_dirs:
+                h = os.path.normpath(os.path.join(d, name))
+                if self._is_file(h):
+                    out.append(h)
+                    break
+        return out
+
+    def _header_closure(self, h, inc_dirs):
+        """(headers reachable from header h, h itself included; complete), remembered per run: the
+        build never rewrites a header while it runs (sources, which it can rewrite, are not cached here)"""
+        k = (h, tuple(inc_dirs))
+        r = self.headers.get(k)
+        if r is None:
+            seen, todo, complete = {h}, [h], True
+            while todo:
+                cur = todo.pop()
+                inc = self.direct(cur)
+                if inc is None:
+                    complete = False
+                    continue
+                for n in self._resolve(cur, inc, inc_dirs):
+                    if n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+            r = (frozenset(seen), complete)
+            self.headers[k] = r
+        return r
+
+    def closure(self, sources, inc_dirs):
+        """(sorted header paths reached from sources, complete): complete is False when a source
+        or header has an include the scanner cannot resolve statically."""
+        srcs = [os.path.normpath(s) for s in sources]
+        out, complete = set(), True
+        for s in srcs:
+            inc = self.direct(s)
+            if inc is None:
+                complete = False
+                continue
+            for h in self._resolve(s, inc, inc_dirs):
+                hs, ok = self._header_closure(h, inc_dirs)
+                out |= hs
+                complete = complete and ok
+        return sorted(out - set(srcs)), complete
+
+
+# ------------------------------------------------------------------ tool identities
+_TOOL_IDS = {}
+
+
+def tool_id(tool):
+    """`tool --version` (the full text: release and build), resolved on PATH; '' if absent."""
+    if tool not in _TOOL_IDS:
+        exe = shutil.which(tool)
+        if not exe:
+            _TOOL_IDS[tool] = "%s: absent" % tool
+        else:
+            try:
+                r = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=60)
+                _TOOL_IDS[tool] = "%s: %s\n%s%s" % (tool, os.path.realpath(exe), r.stdout, r.stderr)
+            except (OSError, subprocess.SubprocessError) as e:
+                _TOOL_IDS[tool] = "%s: error %s" % (tool, e)
+    return _TOOL_IDS[tool]
+
+
+# ------------------------------------------------------------------ step cache (tools/link.sh)
+def _digests():
+    return FileDigests(os.path.join(CACHE_DIR, "digests.json"))
+
+
+def _abs(path):
+    """A path as written in a step's command (relative to the repository root, where tools/link.sh
+    runs) or as stored (rel())."""
+    return path if os.path.isabs(path) else os.path.join(ROOT, path)
+
+
+TREE_SKIP = ("obj", ".cache")   # at the top of a --tree: the objects (keyed by --files-from) and caches
+
+
+def tree_files(top):
+    """Every file under top (sorted, symbolic links followed as files), but TREE_SKIP directories
+    directly under it; None when top is not a directory."""
+    if not os.path.isdir(top):
+        return None
+    out, seen = [], set()
+    for dp, dns, fns in os.walk(top, followlinks=True):
+        real = os.path.realpath(dp)
+        if real in seen:   # a symbolic link loop or a second link to one directory
+            dns[:] = []
+            continue
+        seen.add(real)
+        if os.path.normpath(dp) == os.path.normpath(top):
+            dns[:] = [d for d in dns if d not in TREE_SKIP]
+        dns.sort()
+        out += [os.path.join(dp, f) for f in sorted(fns)]
+    return out
+
+
+RE_MAP_LOAD = re.compile(r"^LOAD (\S+)$", re.M)
+
+
+def map_loads(mapfile):
+    """Every file a GNU ld map says the link loaded (LOAD lines: objects, crt files, archives such as
+    libgcc.a, shared libraries such as build/deps' libSDL3 or libc); None without a map, UNCACHEABLE
+    for a map without LOAD lines (another linker's format: what it loaded is unknown)."""
+    try:
+        with open(mapfile, errors="surrogateescape") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    out = []
+    for p in RE_MAP_LOAD.findall(text):
+        a = os.path.normpath(_abs(p))
+        if a not in out:
+            out.append(a)
+    return out or UNCACHEABLE
+
+
+UNCACHEABLE = "uncacheable"   # the key of inputs that cannot be keyed: restore never matches, store skips
+
+
+def cmd_key(argv):
+    """KEY of the inputs named on the command line (printed). Each file counts by path and content
+    (a missing one as missing):
+      --file F          one file
+      --files-from L    the files listed in L, one per line (the list itself: its order)
+      --tree D          every file under directory D (TREE_SKIP excepted), names and contents
+      --glob P          the files matching the pattern P (sorted)
+      --map-loads M     the files the GNU ld map M loaded (LOAD lines; none at all: UNCACHEABLE)
+      --str S           a literal (flags, a command line, a compiler's link plan)
+      --env V           an environment variable's value (unset is distinct from empty)
+      --tool T          T's `--version` text and location on PATH"""
+    import glob as _glob
+    parts, i = [], 0
+    dg = _digests()
+    opts = ("--file", "--files-from", "--tree", "--glob", "--map-loads", "--str", "--env", "--tool")
+    while i < len(argv):
+        opt = argv[i]
+        if opt in opts and i + 1 < len(argv):
+            val = argv[i + 1]
+            i += 2
+        else:
+            sys.exit("buildcache key: bad argument %r" % opt)
+        if opt == "--file":
+            parts += ["file", rel(val), dg.digest(val) or "<missing>"]
+        elif opt in ("--files-from", "--tree", "--glob", "--map-loads"):
+            if opt == "--files-from":
+                with open(val) as fh:
+                    names = [l.rstrip("\n") for l in fh if l.strip()]
+            elif opt == "--tree":
+                names = tree_files(val)
+            elif opt == "--glob":
+                names = sorted(_glob.glob(val))
+            else:
+                names = map_loads(val)
+                if names == UNCACHEABLE:
+                    print(UNCACHEABLE)
+                    return 0
+            if names is None:
+                parts += [opt, val, "<missing>"]
+                continue
+            parts += [opt, val if opt != "--files-from" else "", str(len(names))]
+            for n in names:
+                parts += [rel(n), dg.digest(n) or "<missing>"]
+        elif opt == "--str":
+            parts += ["str", val]
+        elif opt == "--env":
+            parts += ["env", val, os.environ[val] if val in os.environ else "<unset>"]
+        else:
+            parts += ["tool", tool_id(val)]
+    dg.save()
+    print(sha256_text(*parts))
+    return 0
+
+
+def _step_dir(step):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", step):
+        sys.exit("buildcache: bad step name %r" % step)
+    return os.path.join(CACHE_DIR, "steps", step)
+
+
+def cmd_restore(step, key):
+    """Exit 0 when STEP has an entry for KEY: every output it recorded is put back (copied only where
+    the file differs, file mode included) and the run's console output is written again (stdout).
+    Exit 1 otherwise, with no output changed: the stored copies are all checked before any output is
+    replaced, and replaced through temporary files renamed in one go at the end."""
+    if not re.fullmatch(r"[0-9a-f]{64}", key):
+        return 1
+    d = os.path.join(_step_dir(step), key)
+    meta_p = os.path.join(d, "meta.json")
+    try:
+        with open(meta_p) as fh:
+            meta = json.load(fh)
+        outs, shas, modes = meta["outs"], meta["sha"], meta["mode"]
+    except (OSError, ValueError, KeyError):
+        return 1
+    dg = _digests()
+    todo = []
+    for i, (o, sha, mode) in enumerate(zip(outs, shas, modes)):
+        dst = _abs(o)
+        if dg.digest(dst) == sha:
+            if (os.stat(dst).st_mode & 0o7777) != mode:
+                todo.append((None, dst, mode))
+            continue
+        src = os.path.join(d, "out%d" % i)
+        if not os.path.exists(src) or sha256_file(src) != sha:
+            return 1   # a damaged entry: nothing restored, the step runs
+        todo.append((src, dst, mode))
+    tmps = []
+    try:
+        for src, dst, mode in todo:
+            if src is None:
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            tmp = dst + ".bc-tmp"
+            shutil.copyfile(src, tmp)
+            os.chmod(tmp, mode)
+            tmps.append((tmp, dst))
+    except OSError:
+        for tmp, _ in tmps:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return 1
+    for tmp, dst in tmps:
+        os.replace(tmp, dst)
+        dg.forget(dst)
+    for src, dst, mode in todo:
+        if src is None:
+            os.chmod(dst, mode)
+    dg.save()
+    log = os.path.join(d, "log")
+    if os.path.exists(log):
+        with open(log, "rb") as fh:
+            data = fh.read()
+        if data:
+            out = getattr(sys.stdout, "buffer", None)
+            sys.stdout.flush()
+            if out is not None:
+                out.write(data)
+                out.flush()
+            else:
+                sys.stdout.write(data.decode("utf-8", "replace"))
+    os.utime(meta_p)   # recently used
+    return 0
+
+
+def cmd_store(step, key, log, outs):
+    """Record outs (contents and file modes, and the console output in log) as STEP's outputs for KEY;
+    the least recently used entries beyond KEEP_ENTRIES are dropped. A failure to store (a full disk, a
+    concurrent run storing the same key) is a warning: the build itself has succeeded."""
+    if key == UNCACHEABLE:
+        return 0
+    if not re.fullmatch(r"[0-9a-f]{64}", key):
+        sys.exit("buildcache store: bad key %r" % key)
+    sd = _step_dir(step)
+    d = os.path.join(sd, key)
+    tmp = d + ".tmp%d" % os.getpid()
+    try:
+        _store(sd, d, tmp, log, outs)
+    except (OSError, ValueError) as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        sys.stderr.write("buildcache: %s not cached (%s)\n" % (step, e))
+    return 0
+
+
+def _store(sd, d, tmp, log, outs):
+    if os.path.exists(tmp):
+        shutil.rmtree(tmp)
+    os.makedirs(tmp)
+    dg = _digests()
+    shas, modes = [], []
+    for i, o in enumerate(outs):
+        shutil.copyfile(o, os.path.join(tmp, "out%d" % i))
+        shas.append(sha256_file(os.path.join(tmp, "out%d" % i)))
+        modes.append(os.stat(o).st_mode & 0o7777)
+    if log and os.path.exists(log):
+        shutil.copyfile(log, os.path.join(tmp, "log"))
+    with open(os.path.join(tmp, "meta.json"), "w") as fh:
+        json.dump({"outs": [rel(o) for o in outs], "sha": shas, "mode": modes}, fh)
+    # an output changed while it was copied is not what the entry holds: no entry
+    for o, sha in zip(outs, shas):
+        dg.forget(o)
+        if dg.digest(o) != sha:
+            raise ValueError("%s changed while it was stored" % o)
+    if os.path.exists(d):
+        shutil.rmtree(d)
+    os.replace(tmp, d)
+    dg.save()
+
+    def used(e):
+        try:
+            return os.path.getmtime(os.path.join(e, "meta.json"))
+        except OSError:
+            return 0
+    ents = [os.path.join(sd, e) for e in os.listdir(sd) if re.fullmatch(r"[0-9a-f]{64}", e)]
+    for e in sorted(ents, key=used, reverse=True)[KEEP_ENTRIES:]:
+        shutil.rmtree(e, ignore_errors=True)
+    # temporary directories other runs left behind (killed while storing), after an hour
+    for e in os.listdir(sd):
+        p = os.path.join(sd, e)
+        if ".tmp" in e and os.path.isdir(p) and p != tmp and time.time() - os.path.getmtime(p) > 3600:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def _depfile_deps(d):
+    """The prerequisites of a -MMD depfile (the target before the first ':' left out)."""
+    with open(d, errors="surrogateescape") as fh:
+        text = fh.read()
+    deps, first = [], True
+    for line in text.splitlines():
+        if first:
+            line = line.split(":", 1)[1] if ":" in line else ""
+            first = False
+        if line.endswith("\\"):
+            line = line[:-1]
+        deps += [w for w in line.split() if w != "\\"]
+    return deps
+
+
+def needs_compile(src, obj, cmd):
+    """True when obj must be (re)compiled from src with the command text cmd: the object, its
+    -MMD depfile or its command record (<obj>.cmd) is missing, the source or a depfile entry is
+    newer than the object (or gone), or the object was compiled with another command."""
+    base = obj[:-2] if obj.endswith(".o") else obj
+    d, c = base + ".d", base + ".cmd"
+    try:
+        o_m = os.stat(obj).st_mtime_ns
+        os.stat(d)
+        with open(c, errors="surrogateescape") as fh:
+            if fh.read() != cmd:
+                return True
+        if not o_m > os.stat(src).st_mtime_ns:
+            return True
+        for dep in _depfile_deps(d):
+            if os.stat(dep).st_mtime_ns > o_m:
+                return True
+    except OSError:
+        return True
+    return False
+
+
+def cmd_need(listfile):
+    """tools/link.sh's native objects: listfile holds `<src>\\t<obj>\\t<command>` lines; prints the
+    line numbers (0-based) of the objects to compile."""
+    with open(listfile, errors="surrogateescape") as fh:
+        rows = [l.rstrip("\n").split("\t", 2) for l in fh if l.strip()]
+    out = [str(i) for i, (src, obj, cmd) in enumerate(rows) if needs_compile(src, obj, cmd)]
+    print(" ".join(out))
+    return 0
+
+
+def main(argv):
+    if not argv:
+        sys.exit(__doc__)
+    if argv[0] == "key":
+        return cmd_key(argv[1:])
+    if argv[0] == "need" and len(argv) == 2:
+        return cmd_need(argv[1])
+    if argv[0] == "restore" and len(argv) == 3:
+        return cmd_restore(argv[1], argv[2])
+    if argv[0] == "store" and len(argv) >= 4:
+        return cmd_store(argv[1], argv[2], argv[3], argv[4:])
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
