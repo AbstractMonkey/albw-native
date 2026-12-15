@@ -43,6 +43,11 @@
  *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
  *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
  *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key
+ *   frame_rate 60             60 | 120 (Esc > Display > Frame rate). 120: on a display at about 120 Hz with vsync,
+ *                             every 60 Hz game frame is shown twice - first an in-between picture interpolated
+ *                             from the previous frame (render/interp.h), then the frame itself (pacing.h, "locked
+ *                             120 Hz"); the game still runs at 60. Anything else reads as 60. ALBW_FPS=60|120
+ *                             overrides it for one run (SDL frontend only; not on Android)
  *   fullscreen 0              1 = start primary window fullscreen (Esc > Display > Fullscreen)
  *   shader_loading start      start | play (Esc > Advanced > Prewarm shaders): build the shaders recorded in
  *                             programs.cache before the game starts (a progress bar; no stutter later), or
@@ -142,6 +147,7 @@ typedef struct {
     int touch_controls;      /* Android on-screen controls: LAYOUT_TOUCH_OFF / _ON / _AUTO */
     int second_screen;       /* Android: bottom screen on a second display, LAYOUT_S2_OFF / _ON / _AUTO */
     int vsync;               /* LAYOUT_VSYNC_AUTO (default) / _ON / _OFF (platform.c plat_apply_vsync) */
+    int frame_rate;          /* 60 (default) or 120: in-between pictures on a 120 Hz display (platform.c, pacing.h) */
     int fullscreen;          /* 1 = start primary window in fullscreen mode; Esc > Display > Fullscreen */
     int shader_startup;      /* 1 (default): shaders built at start-up; 0: while playing (render.c startup_prewarm) */
     int update_check;        /* 1 (default): launcher update check + notice (update_ui.h); 0: off */

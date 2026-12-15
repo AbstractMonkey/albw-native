@@ -102,6 +102,11 @@
  *      frame exactly, E13) and snaps keep the current values with their reason counted; the replay's register and
  *      fragment-lighting caches are keyed by the patch; render_replay_draw refuses a malformed patch
  *      (INTERP_FB_PATCH); C after a patched B is unchanged; ALBW_INTERP_PERF_ALPHA replays without compositing.
+ *  32. frame_rate 120's in-between pictures (Phase 2, interp_subframes_enable / interp_subframe_alpha): enabling turns
+ *      interpolation (and its model tags) on when ALBW_INTERP did not; the schedule alone decides the present's replay
+ *      (0: none, ALBW_INTERP_ALPHA ignored meanwhile, alpha 1 counts as none); only a paired replay is handed to the
+ *      composite (a snapped one: the canonical picture alone, counted); VERIFY compares first; disabling turns it off
+ *      again and drops the retained frames - not when ALBW_INTERP had turned it on.
  */
 #define _GNU_SOURCE
 #include "../render.h"
@@ -5245,6 +5250,106 @@ static void present_alpha_env_child(void) {
 }
 static void test_present_alpha_env(void) { run_child(present_alpha_env_child); }
 
+/* 32. frame_rate 120 (Phase 2): the schedule's in-between pictures */
+static void subframes_child(void) {
+    InterpProducerStats s0, s1;
+    InterpFrameInfo fi;
+    unsetenv("ALBW_INTERP");
+    unsetenv("ALBW_INTERP_ALPHA");
+    unsetenv("ALBW_INTERP_HASH");
+    unsetenv("ALBW_INTERP_VERIFY");
+    interp_debug_cfg_reload();
+    interp_debug_set_present_alpha(-1.0f);
+    interp_debug_set_producer_modes(0, 0, NULL);
+    CHECK(!interp_enabled() && !interp_tags_wanted() && !interp_producer_wanted());
+    /* on: interpolation and its tags, the producer brackets */
+    CHECK(interp_subframes_enable(1) == 1);
+    CHECK(interp_enabled() && interp_tags_wanted() && interp_producer_wanted());
+    CHECK(interp_subframes_enable(1) == 1 && interp_enabled());   /* idempotent */
+    /* the schedule's alpha alone: none yet, so no replay for presentation */
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
+    render_frame_end();
+    /* ALBW_INTERP_ALPHA (here its debug setter) is ignored while the schedule owns the present */
+    interp_debug_set_present_alpha(0.75f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
+    render_frame_end();
+    interp_debug_set_present_alpha(-1.0f);
+    /* alpha 1 is the canonical picture: no replay */
+    interp_subframe_alpha(1.0f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
+    render_frame_end();
+    /* 0.5 with no previous frame (interp_reset): a snapped replay, the canonical picture itself - not handed to the
+       composite, counted */
+    interp_reset();
+    interp_subframe_alpha(0.5f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(interp_last_admit() == INTERP_ADMIT_SNAP_NO_PREV);
+    CHECK(s1.present_replays == s0.present_replays + 1 && s1.presented == s0.presented);
+    CHECK(s1.present_snap_held == s0.present_snap_held + 1);
+    CHECK(s1.present_admit[INTERP_ADMIT_SNAP_NO_PREV] == s0.present_admit[INTERP_ADMIT_SNAP_NO_PREV]);
+    CHECK(interp_present_take() == 0);
+    render_frame_end();
+    /* paired: handed to the composite, once */
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED);
+    CHECK(s1.presented == s0.presented + 1 && s1.present_admit[INTERP_ADMIT_PAIRED] == s0.present_admit[INTERP_ADMIT_PAIRED] + 1);
+    unsigned t = interp_present_take();
+    CHECK(t != 0 && t < MAXN && tex_content(t) == tex_content(g_scr_tex[0]));
+    CHECK(interp_present_take() == 0);
+    CHECK(report_has("120 Hz present: replays") && report_has("snapped-held 1"));
+    render_frame_end();
+    /* a dropped tick (alpha 0 again): no replay */
+    interp_subframe_alpha(0.0f);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays && interp_present_take() == 0);
+    render_frame_end();
+    /* VERIFY: the alpha 1 compare first, then the schedule's paired present */
+    interp_subframe_alpha(0.5f);
+    interp_debug_set_producer_modes(1, 0, NULL);
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.identical == s0.identical + 1 && s1.mismatched == s0.mismatched);
+    CHECK(interp_last_admit() == INTERP_ADMIT_PAIRED && interp_present_take() != 0);
+    render_frame_end();
+    interp_debug_set_producer_modes(0, 0, NULL);
+    /* off: interpolation off again (it was the schedule's), the retained frames dropped, the debug present back */
+    CHECK(interp_subframes_enable(0) == 1);
+    CHECK(!interp_enabled() && !interp_tags_wanted() && !interp_producer_wanted());
+    CHECK(!interp_debug_frame_info(0, &fi) || !fi.valid);
+    CHECK(interp_present_take() == 0);
+    interp_set_enabled(1);
+    interp_debug_set_present_alpha(0.5f);
+    prod_frame(0, 1);
+    render_frame_end();
+    (void)interp_present_take();
+    interp_producer_stats(&s0);
+    prod_frame(0, 1);
+    interp_producer_stats(&s1);
+    CHECK(s1.present_replays == s0.present_replays + 1 && interp_present_take() != 0);   /* ALBW_INTERP_ALPHA's again */
+    render_frame_end();
+    interp_debug_set_present_alpha(-1.0f);
+    /* interpolation already on (ALBW_INTERP): the schedule's off leaves it on */
+    CHECK(interp_subframes_enable(1) == 1 && interp_subframes_enable(0) == 1);
+    CHECK(interp_enabled() && interp_tags_wanted());
+}
+static void test_subframes(void) { run_child(subframes_child); }
+
 /* issue #102 (1) on the internal-scale and widescreen paths (GPT 6.3 Astra review of #136, F2): a shown display whose
    image is re-created by render_set_scale / render_set_widescreen and gets no framebuffer. Its picture was not carried
    across: not shown, not scanned out, until a copy into a working image succeeds. A later rescale that succeeds does
@@ -6978,6 +7083,7 @@ static int run_suite(void) {
     test_present_alpha();
     test_present_failed_copy();
     test_present_alpha_env();
+    test_subframes();       /* forks */
     test_final_canon_read_fallback();
     test_final_pending_unpresented();
     test_final_abandon_hash_line();

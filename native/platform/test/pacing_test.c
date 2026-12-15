@@ -3,6 +3,7 @@
  * No SDL, no GL: time is simulated. */
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../pacing.h"
@@ -769,6 +770,395 @@ static void test_f7_work_clamp(void) {
 }
 
 
+/* ------------------------------------------------------------------ locked 120 Hz (2:1) sub-frames */
+
+static void test_sub_eligible(void) {
+    /* want, interp_ok, legacy, vsync_on, hz, interval (-1: not set yet), window_ok, force */
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, 1, 1, 0) == PACE_SUB_OK, "120 Hz, interval 1");
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 119.88f, 1, 1, 0) == PACE_SUB_OK, "119.88 Hz");
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, -1, 1, 0) == PACE_SUB_OK, "before the interval is set");
+    CHECK(pace_sub_eligible(0, 1, 0, 1, 120.0f, 1, 1, 0) == PACE_SUB_OFF, "frame_rate 60");
+    CHECK(pace_sub_eligible(0, 1, 0, 1, 120.0f, 1, 1, 1) == PACE_SUB_OFF, "frame_rate 60 even when forced");
+    CHECK(pace_sub_eligible(1, 0, 0, 1, 120.0f, 1, 1, 0) == PACE_SUB_NO_INTERP, "no replay (Qt, Android)");
+    CHECK(pace_sub_eligible(1, 0, 0, 1, 120.0f, 1, 1, 1) == PACE_SUB_NO_INTERP, "no replay even when forced");
+    CHECK(pace_sub_eligible(1, 1, 1, 1, 120.0f, 1, 1, 0) == PACE_SUB_LEGACY, "ALBW_PACING_LEGACY");
+    CHECK(pace_sub_eligible(1, 1, 0, 0, 120.0f, 0, 1, 0) == PACE_SUB_VSYNC_OFF, "vsync off");
+    static const float not120[] = {60.0f, 59.94f, 144.0f, 165.0f, 240.0f, 180.0f, 100.0f, 75.0f, 0.0f};
+    for (unsigned i = 0; i < sizeof not120 / sizeof *not120; i++)
+        CHECK(pace_sub_eligible(1, 1, 0, 1, not120[i], 1, 1, 0) == PACE_SUB_HZ, "%.2f Hz is not a 120 Hz display",
+              (double)not120[i]);
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, 0, 1, 0) == PACE_SUB_INTERVAL, "the driver refused interval 1");
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, 2, 1, 0) == PACE_SUB_INTERVAL, "the driver runs interval 2");
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, 1, 0, 0) == PACE_SUB_WINDOW, "the top window does not wait for vsync");
+    /* forced (ALBW_FPS_FORCE, headless gates): the display checks are skipped, the rest stay */
+    CHECK(pace_sub_eligible(1, 1, 0, 0, 0.0f, 0, 1, 1) == PACE_SUB_OK, "forced: no vsync, unknown rate");
+    CHECK(pace_sub_eligible(1, 1, 1, 1, 120.0f, 1, 1, 1) == PACE_SUB_LEGACY, "forced: legacy pacing still refuses");
+    CHECK(pace_sub_eligible(1, 1, 0, 1, 120.0f, 1, 0, 1) == PACE_SUB_WINDOW, "forced: the window still refuses");
+    for (int r = 0; r < PACE_SUB_REASONS; r++) CHECK(pace_sub_reason_name(r)[0] != 0, "reason %d has a name", r);
+}
+
+/* the 2:1 scheduler's state machine, tick by tick */
+static void test_sub_state(void) {
+    PaceSub s;
+    pace_sub_reset(&s, 1, 0);
+    CHECK(s.active && pace_sub_want_next(&s), "active: the first tick wants a sub-frame");
+    /* the first present has no previous one: the gap is unknown, the sub-frame is shown */
+    CHECK(pace_sub_show(&s, 1, 100, 1) == 1 && s.subs == 1, "first tick shows its sub-frame");
+    CHECK(pace_sub_end(&s, 1, 0) == PACE_SUB_EV_NONE, "in time");
+    CHECK(pace_sub_show(&s, 1, 101, 1) == 1, "next guest vblank: shown");
+    CHECK(pace_sub_end(&s, 1, 0) == PACE_SUB_EV_NONE, "in time");
+    /* the replay snapped or failed: canonical only, no drop, no loss */
+    CHECK(pace_sub_show(&s, 0, 102, 1) == 0 && s.snaps == 1, "no sub-frame: canonical, counted as a snap");
+    CHECK(pace_sub_end(&s, 0, 9000000) == PACE_SUB_EV_NONE && !s.drop_next, "a late canonical-only tick drops nothing");
+    /* a present two guest vblanks after the last one (a 30 Hz scene, a slow frame): the 0.5 sub-frame would lie */
+    CHECK(pace_sub_show(&s, 1, 104, 1) == 0 && s.gaps == 1, "gap 2: canonical");
+    pace_sub_end(&s, 0, 0);
+    CHECK(pace_sub_show(&s, 1, 105, 1) == 1, "gap 1 again: shown");
+    /* a sub-frame tick that came back late past the next guest vblank: the next tick drops its sub-frame */
+    CHECK(pace_sub_end(&s, 1, PACE_SUB_LATE_DROP_NS + 1) == PACE_SUB_EV_DROP && s.drop_next, "late: drop next");
+    CHECK(!pace_sub_want_next(&s), "the next tick wants no replay");
+    CHECK(pace_sub_show(&s, 0, 106, 1) == 0 && s.drops == 1 && !s.drop_next, "the drop is taken (and not a snap)");
+    CHECK(s.snaps == 1, "a drop is no snap");
+    CHECK(pace_sub_end(&s, 0, 0) == PACE_SUB_EV_NONE && pace_sub_want_next(&s), "back to sub-frames");
+    /* exactly at the threshold is in time */
+    CHECK(pace_sub_show(&s, 1, 107, 1) == 1, "shown");
+    CHECK(pace_sub_end(&s, 1, PACE_SUB_LATE_DROP_NS) == PACE_SUB_EV_NONE, "at the threshold: kept");
+    /* a tick that may not show one (Debug > Speed, the Esc menu): canonical, not a drop, not a snap */
+    uint64_t sn = s.snaps, dr = s.drops;
+    CHECK(pace_sub_show(&s, 1, 108, 0) == 0 && s.snaps == sn && s.drops == dr, "tick not ok: canonical, uncounted");
+    pace_sub_end(&s, 0, 0);
+    /* three drops within PACE_SUB_LOST_WINDOW ticks lose the schedule: 60 Hz pacing, retried after 60 << fails ticks */
+    uint64_t n = 109;
+    int ev = PACE_SUB_EV_NONE;
+    for (int d = 0; d < PACE_SUB_LOST_DROPS && ev != PACE_SUB_EV_LOST; d++) {
+        CHECK(pace_sub_show(&s, 1, n++, 1) == 1, "drop round %d: shown", d);
+        ev = pace_sub_end(&s, 1, 6000000);
+        if (ev == PACE_SUB_EV_LOST) break;
+        CHECK(ev == PACE_SUB_EV_DROP, "drop round %d", d);
+        pace_sub_show(&s, 0, n++, 1);
+        ev = pace_sub_end(&s, 0, 0);
+    }
+    CHECK(ev == PACE_SUB_EV_LOST && s.lost && s.losses == 1 && s.wait == 60, "lost after %d drops (wait %ld)",
+          PACE_SUB_LOST_DROPS, s.wait);
+    CHECK(!pace_sub_want_next(&s), "lost: no replay");
+    CHECK(pace_sub_show(&s, 1, n++, 1) == 0, "lost: canonical");
+    long ticks = 0;
+    do { ev = pace_sub_end(&s, 0, 0); ticks++; if (ev != PACE_SUB_EV_TRY) pace_sub_show(&s, 0, n++, 1); }
+    while (ev != PACE_SUB_EV_TRY && ticks < 100000);
+    CHECK(ticks == 61 && !s.lost && pace_sub_want_next(&s), "retried after 60 ticks (%ld)", ticks);
+    /* the backoff doubles, capped at 60 << PACE_SUB_RETRY_MAX */
+    static const long expect[] = {120, 240, 480, 960, 1920, 3840, 3840};
+    for (int round = 0; round < 7; round++) {
+        ev = PACE_SUB_EV_NONE;
+        for (int d = 0; d < 10 && ev != PACE_SUB_EV_LOST; d++) {
+            pace_sub_show(&s, 1, n++, 1);
+            ev = pace_sub_end(&s, 1, 6000000);
+            if (ev == PACE_SUB_EV_LOST) break;
+            pace_sub_show(&s, 0, n++, 1);
+            ev = pace_sub_end(&s, 0, 0);
+        }
+        CHECK(ev == PACE_SUB_EV_LOST && s.wait == expect[round], "round %d: wait %ld (want %ld)", round, s.wait, expect[round]);
+        while (pace_sub_end(&s, 0, 0) != PACE_SUB_EV_TRY) pace_sub_show(&s, 0, n++, 1);
+    }
+    /* PACE_SUB_FORGIVE ticks in the schedule without a loss forgive the failures */
+    for (int i = 0; i < PACE_SUB_FORGIVE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 1, 0); }
+    CHECK(s.fails == 0, "forgiven (fails %d)", s.fails);
+    /* drops spread out (one per 100 ticks, a slower display's slips) never lose it */
+    PaceSub q;
+    pace_sub_reset(&q, 1, 0);
+    uint64_t m = 1;
+    for (int i = 0; i < 6000; i++) {
+        int shown = pace_sub_show(&q, 1, m++, 1);
+        ev = pace_sub_end(&q, shown, shown && i % 100 == 50 ? 5000000 : 0);
+        CHECK(ev != PACE_SUB_EV_LOST, "spread drops lose nothing (tick %d)", i);
+        if (ev == PACE_SUB_EV_LOST) break;
+    }
+    CHECK(q.drops >= 55, "the slips were dropped (%llu)", (unsigned long long)q.drops);
+    /* forced (headless gates): never lost */
+    PaceSub f;
+    pace_sub_reset(&f, 1, 1);
+    for (int i = 0; i < 100; i++) {
+        int shown = pace_sub_show(&f, 1, (uint64_t)i + 1, 1);
+        CHECK(pace_sub_end(&f, shown, 50000000) != PACE_SUB_EV_LOST, "forced: never lost");
+    }
+    /* inactive: nothing is shown or wanted, and nothing is counted as a tick of the schedule */
+    PaceSub z;
+    pace_sub_reset(&z, 0, 0);
+    CHECK(!pace_sub_want_next(&z) && pace_sub_show(&z, 1, 5, 1) == 0 && pace_sub_end(&z, 0, 0) == PACE_SUB_EV_NONE &&
+          z.subs == 0 && z.snaps == 0, "inactive");
+}
+
+static void test_sub_late(void) {
+    PaceClock c = {1000, 10, 100};
+    uint64_t next = pace_clock_time(&c, 11);
+    CHECK(pace_sub_late(&c, 10, next - 5) == 0, "before the next vblank: in time");
+    CHECK(pace_sub_late(&c, 10, next) == 0, "at it: in time");
+    CHECK(pace_sub_late(&c, 10, next + 7) == 7, "7 ns past it");
+    CHECK(pace_sub_late(&c, 10, 0) == 0, "a stale now");
+}
+
+static void test_hist(void) {
+    PaceHist h;
+    pace_hist_reset(&h);
+    CHECK(pace_hist_pct(&h, 50) == 0 && h.n == 0, "empty");
+    for (int i = 0; i < 98; i++) pace_hist_add(&h, 8333333);
+    pace_hist_add(&h, 16666667);
+    pace_hist_add(&h, 90000000);   /* past the last bin: open-ended, max exact */
+    CHECK(h.n == 100 && h.min == 8333333 && h.max == 90000000, "n / min / max");
+    uint64_t p50 = pace_hist_pct(&h, 50), p99 = pace_hist_pct(&h, 99), p100 = pace_hist_pct(&h, 100);
+    CHECK(u64abs_diff(p50, 8333333) <= PACE_HIST_BIN_NS, "p50 %llu", (unsigned long long)p50);
+    CHECK(u64abs_diff(p99, 16666667) <= PACE_HIST_BIN_NS, "p99 %llu", (unsigned long long)p99);
+    CHECK(p100 == 90000000, "p100 is the max (%llu)", (unsigned long long)p100);
+    CHECK(pace_hist_pct(&h, 1) == p50, "p1");
+    pace_hist_reset(&h);
+    pace_hist_add(&h, 0);
+    CHECK(pace_hist_pct(&h, 50) == 0, "a zero sample");
+}
+
+/* ---- the platform's 120 Hz loop (plat_end_frame) on a simulated display
+ * Display: vblank j at phase + j * R. A swap at t first retires the frames already latched; with Q frames still waiting it
+ * blocks until the oldest latches. Its frame latches at the first vblank after the swap returned, and never at a vblank
+ * another frame already took. The scanned-out picture of each refresh is the frame latched last. */
+#define SIM_MAXF 4
+typedef struct {
+    uint64_t R, phase;
+    int Q;
+    uint64_t pend[SIM_MAXF];
+    int npend;
+    uint64_t last_latch;
+    /* every latched frame: its latch time and tag (tick << 1 | canonical) */
+    uint64_t *lt;
+    uint32_t *tag;
+    size_t nl, cap;
+    int qmax;
+} SimDisp;
+
+static uint64_t disp_vblank_after(const SimDisp *d, uint64_t t) {
+    if (t < d->phase) return d->phase;
+    uint64_t j = (t - d->phase) / d->R + 1;
+    return d->phase + j * d->R;
+}
+static void disp_retire(SimDisp *d, uint64_t t) {
+    int k = 0;
+    while (k < d->npend && d->pend[k] <= t) k++;
+    if (k) {
+        memmove(d->pend, d->pend + k, (size_t)(d->npend - k) * sizeof *d->pend);
+        d->npend -= k;
+    }
+}
+/* the swap's return */
+static uint64_t disp_swap(SimDisp *d, uint64_t t, uint32_t tag) {
+    disp_retire(d, t);
+    if (d->npend >= d->Q) {   /* blocks until the oldest waiting frame latches */
+        t = d->pend[0] + 20000;
+        disp_retire(d, t);
+    }
+    uint64_t at = disp_vblank_after(d, t);
+    if (d->nl && at <= d->last_latch) at = d->last_latch + d->R;
+    d->last_latch = at;
+    d->pend[d->npend++] = at;
+    if (d->npend > d->qmax) d->qmax = d->npend;
+    if (d->nl == d->cap) {
+        d->cap = d->cap ? d->cap * 2 : 4096;
+        d->lt = realloc(d->lt, d->cap * sizeof *d->lt);
+        d->tag = realloc(d->tag, d->cap * sizeof *d->tag);
+    }
+    d->lt[d->nl] = at;
+    d->tag[d->nl++] = tag;
+    return t + 50000;   /* the swap call itself */
+}
+
+typedef struct {
+    PaceClock c;
+    uint64_t frame, now;
+    PaceSub s;
+    SimDisp d;
+    uint64_t ticks, maint, epoch0, base0, max_step, max_late, rephases, lost_ticks;
+    uint64_t prev_count;
+    int sixty;   /* lost: the 60 Hz path (one present a tick) until TRY */
+} Sim120;
+
+static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
+    memset(m, 0, sizeof *m);
+    m->c = (PaceClock){0, 0, 100};
+    m->d.R = (uint64_t)(1e9 / hz + 0.5);
+    m->d.phase = phase;
+    m->d.Q = Q;
+    pace_sub_reset(&m->s, 1, 0);
+    m->now = 3000000;
+    m->frame = pace_clock_snap(&m->c, m->now, 100);   /* plat_init's pace_restart: the grid starts here */
+    m->epoch0 = m->c.epoch_ns;
+    m->base0 = m->c.base;
+}
+
+/* one guest tick: the game's work, the presents (sub-frame then canonical, or canonical alone), the pacer (the
+ * software grid with late-now, never re-anchored by a present), the scheduler's end of tick, then render_frame_end's
+ * maintenance (one step a tick). replay_ok: the replay of this tick succeeded (0: snapped / failed) */
+static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall) {
+    int want = pace_sub_want_next(&m->s);
+    m->now += work;
+    uint64_t count = pace_clock_count(&m->c, m->now);
+    if (m->ticks && count - m->prev_count > m->max_step) m->max_step = count - m->prev_count;
+    m->prev_count = count;
+    int shown = pace_sub_show(&m->s, want && replay_ok, count, 1);
+    uint32_t tk = (uint32_t)(m->ticks << 1);
+    if (shown) {
+        m->now = disp_swap(&m->d, m->now + 300000, tk) + stall;
+        m->now = disp_swap(&m->d, m->now + 300000, tk | 1);
+    } else {
+        m->now = disp_swap(&m->d, m->now + 300000, tk | 1) + stall;
+    }
+    uint64_t late = pace_sub_late(&m->c, m->frame, m->now);
+    if (late > m->max_late) m->max_late = late;
+    int ev;
+    uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
+    t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
+    if (ev == PACE_SOFT_REPHASE) m->rephases++;
+    if (t) m->now = t;
+    int sev = pace_sub_end(&m->s, shown, late);
+    if (m->s.lost) m->lost_ticks++;
+    (void)sev;
+    m->maint++;              /* render_frame_end: maintenance, once a tick whatever was presented */
+    m->now += 200000;
+    m->ticks++;
+}
+
+/* 2:1 cadence on the display: each tick whose sub-frame was shown latched it one refresh before its canonical frame;
+ * returns ticks checked, *bad the ones that were not */
+static uint64_t sim120_cadence(const SimDisp *d, uint64_t *bad, uint64_t *repeats) {
+    uint64_t n = 0;
+    *bad = 0;
+    *repeats = 0;
+    for (size_t i = 0; i + 1 < d->nl; i++) {
+        if (d->lt[i + 1] - d->lt[i] > d->R) (*repeats)++;   /* a refresh without a new frame */
+        if (d->tag[i] & 1) continue;                          /* a sub-frame: its canonical frame must follow */
+        n++;
+        if (d->tag[i + 1] != (d->tag[i] | 1) || d->lt[i + 1] - d->lt[i] != d->R) (*bad)++;
+    }
+    return n;
+}
+
+static void sim120_free(Sim120 *m) {
+    free(m->d.lt);
+    free(m->d.tag);
+}
+
+/* a display at exactly 120 Hz: every tick shows its sub-frame and its canonical frame on consecutive refreshes, the
+ * guest clock keeps its first anchor for 10 minutes (no present moves it), one maintenance step per tick */
+static void test_sub_sim_matched(void) {
+    static const int qs[] = {1, 2, 3};
+    static const uint64_t phases[] = {0, 2100000, 4200000, 6300000, 8000000};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++)
+        for (unsigned pi = 0; pi < sizeof phases / sizeof *phases; pi++) {
+            Sim120 m;
+            sim120_init(&m, 120.0, phases[pi], qs[qi]);
+            for (int t = 0; t < 36000; t++) sim120_tick(&m, 3000000 + (uint64_t)(t % 5) * 1000000, 1, 0);
+            uint64_t bad, rep;
+            uint64_t n = sim120_cadence(&m.d, &bad, &rep);
+            CHECK(m.c.epoch_ns == m.epoch0 && m.c.base == m.base0, "Q %d phase %llu: the guest clock was re-anchored",
+                  qs[qi], (unsigned long long)phases[pi]);
+            CHECK(m.max_step == 1, "Q %d phase %llu: a guest vblank step of %llu between presents", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)m.max_step);
+            CHECK(m.s.subs >= 35990 && m.s.drops == 0 && m.s.losses == 0, "Q %d phase %llu: subs %llu drops %llu losses %llu",
+                  qs[qi], (unsigned long long)phases[pi], (unsigned long long)m.s.subs, (unsigned long long)m.s.drops,
+                  (unsigned long long)m.s.losses);
+            CHECK(n >= 35990 && bad == 0, "Q %d phase %llu: 2:1 cadence %llu of %llu ticks broken", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)bad, (unsigned long long)n);
+            CHECK(m.maint == 36000, "one maintenance step a tick");
+            CHECK(m.d.qmax <= qs[qi], "queue within the driver's %d", qs[qi]);
+            /* 2 refreshes per tick: 10 min of ticks are 10 min of refreshes on the display */
+            uint64_t span = m.d.lt[m.d.nl - 1] - m.d.lt[0];
+            CHECK(u64abs_diff(span, 36000ull * 2 * m.d.R) <= 3 * m.d.R, "Q %d: %llu refreshes for 36000 ticks", qs[qi],
+                  (unsigned long long)(span / m.d.R));
+            sim120_free(&m);
+        }
+}
+
+/* a 119.88 Hz panel: two refreshes take 16.683 ms, the exact 60 Hz guest tick 16.667 ms. The presentation falls behind
+ * by a refresh every ~500 ticks; the scheduler drops one sub-frame then, so the guest clock is never re-anchored, never
+ * steps twice between presents, and the schedule is never lost */
+static void test_sub_sim_slow_display(void) {
+    static const int qs[] = {1, 2, 3};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++) {
+        Sim120 m;
+        sim120_init(&m, 119.88, 1000000, qs[qi]);
+        for (int t = 0; t < 36000; t++) sim120_tick(&m, 3000000 + (uint64_t)(t % 7) * 700000, 1, 0);
+        uint64_t bad, rep;
+        sim120_cadence(&m.d, &bad, &rep);
+        CHECK(m.c.epoch_ns == m.epoch0 && m.c.base == m.base0 && m.rephases == 0, "Q %d: re-anchored (rephases %llu)",
+              qs[qi], (unsigned long long)m.rephases);
+        CHECK(m.max_step == 1, "Q %d: a guest vblank step of %llu", qs[qi], (unsigned long long)m.max_step);
+        CHECK(m.s.drops >= 36 && m.s.drops <= 90, "Q %d: %llu drops in 36000 ticks (a slip every ~500)", qs[qi],
+              (unsigned long long)m.s.drops);
+        CHECK(m.s.losses == 0, "Q %d: never lost (%llu)", qs[qi], (unsigned long long)m.s.losses);
+        CHECK(m.max_late < PACE_PERIOD_NS / 2, "Q %d: lateness bounded (%.2f ms)", qs[qi], m.max_late / 1e6);
+        CHECK(m.d.qmax <= qs[qi], "Q %d: queue within the driver's", qs[qi]);
+        CHECK(bad == 0, "Q %d: 2:1 cadence broken %llu times", qs[qi], (unsigned long long)bad);
+        CHECK(m.maint == 36000, "one maintenance step a tick");
+        sim120_free(&m);
+    }
+}
+
+/* a 120.1 Hz panel: the presentation runs ahead; a refresh now and then shows the canonical frame once more (the
+ * display waits for the guest), nothing is dropped and the guest clock is never moved */
+static void test_sub_sim_fast_display(void) {
+    Sim120 m;
+    sim120_init(&m, 120.1, 500000, 1);
+    for (int t = 0; t < 36000; t++) sim120_tick(&m, 4000000, 1, 0);
+    uint64_t bad, rep;
+    sim120_cadence(&m.d, &bad, &rep);
+    CHECK(m.c.epoch_ns == m.epoch0 && m.c.base == m.base0, "re-anchored");
+    CHECK(m.s.drops == 0 && m.s.losses == 0 && m.max_step == 1, "drops %llu losses %llu step %llu",
+          (unsigned long long)m.s.drops, (unsigned long long)m.s.losses, (unsigned long long)m.max_step);
+    CHECK(rep >= 20 && rep <= 80, "a repeated refresh every ~20 s (%llu)", (unsigned long long)rep);
+    CHECK(bad == 0, "2:1 cadence broken %llu times", (unsigned long long)bad);
+    sim120_free(&m);
+}
+
+/* frames too slow for two presents a tick at this phase (Q 1, 13 ms of work): sub-frames make every other tick late, so
+ * the schedule is lost within a second and retried with a backoff; the guest clock keeps its anchor all along */
+static void test_sub_sim_heavy(void) {
+    Sim120 m;
+    /* the grid starts at 3 ms; a vblank 13.2 ms into every tick: the sub-frame's refresh is the one after the work */
+    sim120_init(&m, 120.0, 7866667, 1);
+    uint64_t lost_at = 0;
+    for (int t = 0; t < 600; t++) {
+        sim120_tick(&m, 13000000, 1, 0);
+        if (m.s.losses && !lost_at) lost_at = (uint64_t)t + 1;
+    }
+    CHECK(lost_at > 0 && lost_at <= 60, "lost after %llu ticks", (unsigned long long)lost_at);
+    CHECK(m.c.epoch_ns == m.epoch0 && m.rephases == 0, "the guest clock kept its anchor");
+    CHECK(m.lost_ticks > 400, "most of it at 60 Hz (%llu ticks)", (unsigned long long)m.lost_ticks);
+    CHECK(m.maint == 600, "maintenance went on every tick");
+    sim120_free(&m);
+}
+
+/* the replay snapped or failed every few ticks: those ticks show the canonical frame alone, nothing else changes */
+static void test_sub_sim_snaps(void) {
+    Sim120 m;
+    sim120_init(&m, 120.0, 3000000, 1);
+    for (int t = 0; t < 6000; t++) sim120_tick(&m, 4000000, t % 7 != 3, 0);
+    CHECK(m.s.snaps >= 850 && m.s.snaps <= 860 && m.s.drops == 0 && m.s.losses == 0, "snaps %llu drops %llu",
+          (unsigned long long)m.s.snaps, (unsigned long long)m.s.drops);
+    CHECK(m.c.epoch_ns == m.epoch0 && m.max_step == 1, "clock");
+    sim120_free(&m);
+}
+
+/* one 250 ms stall in a swap (a compositor hiccup): the guest re-phases once (more than 100 ms late: the software
+ * pacer's catch-up rule, not a present's timestamp), the next tick drops its sub-frame, then the schedule goes on;
+ * maintenance never stops */
+static void test_sub_sim_stall(void) {
+    Sim120 m;
+    sim120_init(&m, 120.0, 0, 1);
+    for (int t = 0; t < 3000; t++) sim120_tick(&m, 4000000, 1, t == 1500 ? 250000000 : 0);
+    CHECK(m.rephases == 1, "one re-phase (%llu)", (unsigned long long)m.rephases);
+    CHECK(m.s.drops == 1 && m.s.losses == 0, "drops %llu losses %llu", (unsigned long long)m.s.drops,
+          (unsigned long long)m.s.losses);
+    CHECK(m.s.subs >= 2990, "sub-frames again after it (%llu)", (unsigned long long)m.s.subs);
+    CHECK(m.maint == 3000, "maintenance");
+    sim120_free(&m);
+}
+
 int main(void) {
     test_grid();
     test_clock();
@@ -787,6 +1177,16 @@ int main(void) {
     test_f4_late_masks_nonwaiting();
     test_f6_headroom_adapts();
     test_f7_work_clamp();
+    test_sub_eligible();
+    test_sub_state();
+    test_sub_late();
+    test_hist();
+    test_sub_sim_matched();
+    test_sub_sim_slow_display();
+    test_sub_sim_fast_display();
+    test_sub_sim_heavy();
+    test_sub_sim_snaps();
+    test_sub_sim_stall();
     if (g_fail) {
         fprintf(stderr, "pacing_test: %d of %d checks failed\n", g_fail, g_checks);
         return 1;

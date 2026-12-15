@@ -59,6 +59,7 @@ void layout_defaults(LayoutConfig *c) {
     c->touch_controls = LAYOUT_TOUCH_ON;
     c->second_screen = LAYOUT_S2_AUTO;
     c->vsync = LAYOUT_VSYNC_AUTO;
+    c->frame_rate = 60;
     c->shader_startup = 1;
     c->update_check = 1;
     c->rumble = LAYOUT_RUMBLE_HIGH;
@@ -589,6 +590,8 @@ int layout_load(LayoutConfig *c, const char *path) {
             else if (!strcmp(arg, "on") || !strcmp(arg, "1")) c->vsync = LAYOUT_VSYNC_ON;
             else if (!strcmp(arg, "auto")) c->vsync = LAYOUT_VSYNC_AUTO;
         }
+        else if (!strcmp(key, "frame_rate"))   /* 60 | 120; anything else keeps the default (60) */
+            c->frame_rate = !strcmp(arg, "120") ? 120 : 60;
         else if (!strcmp(key, "shader_loading")) c->shader_startup = strcmp(arg, "play") != 0;   /* unknown: start */
         else if (!strcmp(key, "fullscreen")) c->fullscreen = !strcmp(arg, "on") || (!strcmp(arg, "off") || !strcmp(arg, "0") ? 0 : iv != 0);
         else if (!strcmp(key, "update_check")) {   /* same values as update_ui.h albw_upd_cfg_enabled */
@@ -729,6 +732,7 @@ int layout_save(const LayoutConfig *c, const char *path) {
     fprintf(f, "background_pause %d\nbackground_mute %d\nbackground_input %d\ncolor_vision %s\nvolume %d\ngamepad_led %d\n",
             c->bg_pause ? 1 : 0, c->bg_mute ? 1 : 0, c->bg_input ? 1 : 0, layout_cvd_key(c->cvd),
             c->volume < 0 ? 0 : c->volume > 100 ? 100 : c->volume, c->gamepad_led ? 1 : 0);
+    fprintf(f, "frame_rate %d\n", c->frame_rate == 120 ? 120 : 60);
     if (c->audio_device[0] && !c->audio_device[strcspn(c->audio_device, "#\r\n")])
         fprintf(f, "audio_device %s\n", c->audio_device);
     /* on disk before the rename replaces the old file: a crash or power loss right after it leaves

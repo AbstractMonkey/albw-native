@@ -61,7 +61,7 @@
  * previous frame or snapped (InterpAdmit). The real game's producer is wired through sdk/gfx.c (see "producer wiring"
  * below), where only debug probes replay (and, with ALBW_INTERP_ALPHA, the debug present). Phase 1 adds the
  * submission-scoped interpolation (the model scope below is its first scope; every other value still replays verbatim),
- * Phase 2 the display scheduling (plat_end_frame integration).
+ * Phase 2 the display scheduling (plat_end_frame integration: frame_rate 120, interp_subframes_enable below).
  *
  * Phase 1 scopes (SPEC 6.1, 6.2). A paired replay (never an alpha 1 or snapped one) builds, for its two frames, what
  * each scope knows about them - lazily, once per frame, at the first paired replay that needs it - pairs them once per
@@ -494,6 +494,20 @@ void interp_producer_present(void);
    It does not re-check generations: a state load or geometry change between the publish and the take leaves the
    canonical screens[] it replaces scanned out from the same earlier state in the same present */
 unsigned interp_present_take(void);
+/* frame_rate 120 (Phase 2: platform.c, pacing.h "locked 120 Hz"): the in-between pictures of the 2:1 schedule, presented
+   by plat_end_frame before each tick's canonical picture.
+   interp_subframes_enable(1) (any thread before the game starts, else the GL thread between presents) turns frame
+   interpolation on - capture, model tags (interp_set_enabled) - unless ALBW_INTERP already did, and hands the present's
+   replay to the schedule; (0) turns it off again in that case, dropping every retained frame (interp_reset: GL thread),
+   and gives the present back to ALBW_INTERP_ALPHA. Returns 1 where in-between pictures can be shown (0 on Android: the
+   second display's size can change under a present, PR #104 F3).
+   interp_subframe_alpha(a), once per tick (for the next one): while enabled, the schedule alone decides whether the next
+   sealed frame is replayed for presentation - a in (0, 1) replays it at a (VERIFY's alpha 1 compare still first), 0 not
+   at all (a dropped tick, a lost schedule, Debug > Speed). Only a PAIRED replay reaches interp_present_take then: a
+   snapped one is the canonical picture, so that tick shows the canonical picture alone. Counted under the producer's
+   "120 Hz present:" report. */
+int interp_subframes_enable(int on);
+void interp_subframe_alpha(float a);
 /* pure: `s`, the whole string, parses (strtod, as a double) to a number in (0, 1] (ALBW_INTERP_ALPHA); 0 for anything
    else (NaN, infinities, <= 0, a double > 1 even where it rounds to 1.0f, an underflow to 0, leading white space,
    trailing junk). A decimal above 1 that is 1.0 as a double ("1.0000000000000001") is accepted as 1 */
@@ -539,6 +553,8 @@ typedef struct {
                                                          composite (on screen only where the layout shows the top screen) */
     uint64_t present_fallbacks, present_other_top;    /* ... canonical shown: a failed replay / another top buffer */
     uint64_t present_admit[INTERP_ADMIT_COUNT];       /* ... shown, by admission (paired, snapped by reason) */
+    uint64_t present_snap_held;                       /* frame_rate 120: snapped replays not handed to the composite (the
+                                                         tick shows its canonical picture alone) */
     uint64_t perf_replays, perf_replayed;             /* ALBW_INTERP_PERF_ALPHA: non-presenting replays / replayed */
     uint64_t perf_admit[INTERP_ADMIT_COUNT];          /* ... replayed, by admission */
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */

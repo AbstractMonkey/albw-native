@@ -13,6 +13,7 @@
  *
  * Callers pass `now`; nothing here allocates or blocks. */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #define PACE_NS_PER_S      1000000000ull
@@ -348,6 +349,223 @@ static inline int pace_late_check_swap(PaceLate *l, uint64_t prev_delay, int fas
  * while the swap paces the game (vsync lock) at 100 % speed */
 static inline int pace_late_allowed(int legacy, int low_latency, int locked, int speed) {
     return !legacy && low_latency && locked && speed == 100;
+}
+
+/* ------------------------------------------------------------------ locked 120 Hz: two presents per guest tick
+ *
+ * frame_rate 120 (layout.cfg, Esc > Display > Frame rate; docs/specs/SPEC-frame-interpolation.md 7.1, D8). The game
+ * still runs exactly 60 ticks a second on the software grid above; each tick is presented twice on a ~120 Hz display
+ * that waits for vsync at swap interval 1: first the frame interpolation's in-between picture (alpha 0.5 between the
+ * previous tick and this one, render/interp.h), then the canonical picture of this tick, so the display shows them on
+ * two consecutive refreshes.
+ *
+ * The two clocks stay apart. The guest clock is the software pacer's grid (pace_soft_step, with pace_soft_late_now: a
+ * late tick starts at once instead of waiting a whole tick): no swap's return ever moves it (the 60 Hz vsync lock's
+ * pace_clock_lock is not used), so the game's vblank never follows a present. Its only re-anchors are the software
+ * pacer's own: Debug > Speed, a pause (pace_restart) and a tick over PACE_CATCHUP_NS late. The display keeps its own
+ * phase: presents queue in the driver and are shown at its refreshes.
+ *
+ * Because the two run on different crystals (an exact 60 Hz grid, a 119.88 or 120.0x Hz panel), the presentation slips
+ * by a refresh now and then. A display slower than two refreshes per tick makes the tick's presents come back later
+ * and later (the second swap waits for the first picture's refresh); once a tick that showed an in-between picture
+ * comes back more than PACE_SUB_LATE_DROP_NS past the next guest vblank, the next tick drops its in-between picture
+ * (one present: a slot is given back) - the guest is never delayed by more than that, never steps twice, and the
+ * driver's queue does not grow. A faster display shows the canonical picture for an extra refresh now and then. More
+ * than PACE_SUB_LOST_DROPS drops within PACE_SUB_LOST_WINDOW ticks (frames too slow for two presents a tick) lose the
+ * schedule: the caller goes back to the normal 60 Hz pacing (vsync lock included) and tries again after
+ * 60 << fails ticks (at most 60 << PACE_SUB_RETRY_MAX); PACE_SUB_FORGIVE ticks in the schedule forgive the failures.
+ *
+ * A tick shows the canonical picture alone when the replay snapped or failed (no in-between picture: counted as a
+ * snap), when its present is not exactly one guest vblank after the previous one (a 30 Hz scene, a slow tick: an
+ * alpha 0.5 picture would not lie halfway between the two presents), on a drop, and while the caller says the tick
+ * may not show one (Debug > Speed, the Esc menu). Maintenance (render_frame_end: shader steps, texture-pack drain,
+ * prewarm, op-pool GC, each bounded and resumed on the next tick) runs once per tick after both presents whatever the
+ * tick showed, so it always progresses and never writes a texture between the two pictures of a tick. */
+
+#define PACE_SUB_LATE_DROP_NS 4000000ull   /* a sub-frame tick back this late past the next guest vblank: drop the next one */
+#define PACE_SUB_LOST_DROPS   3            /* drops within PACE_SUB_LOST_WINDOW ticks that lose the schedule */
+#define PACE_SUB_LOST_WINDOW  60
+#define PACE_SUB_FORGIVE      600          /* ticks in the schedule without a loss that reset the backoff */
+#define PACE_SUB_RETRY_MAX    6            /* the retry after a loss: 60 << min(fails, PACE_SUB_RETRY_MAX) ticks */
+#define PACE_SUB_ALPHA        0.5f         /* the in-between picture: halfway between the previous tick and this one */
+
+/* pace_sub_eligible: why the 2:1 schedule cannot run (PACE_SUB_OK: it can) */
+enum {
+    PACE_SUB_OK = 0,
+    PACE_SUB_OFF,         /* frame_rate 60 */
+    PACE_SUB_NO_INTERP,   /* no frame interpolation here (Qt frontend, Android, no renderer) */
+    PACE_SUB_LEGACY,      /* ALBW_PACING_LEGACY=1 */
+    PACE_SUB_VSYNC_OFF,   /* vsync off (layout.cfg vsync off, --no-vsync) */
+    PACE_SUB_HZ,          /* the display does not run at about 120 Hz (an unknown rate included) */
+    PACE_SUB_INTERVAL,    /* the driver does not run swap interval 1 */
+    PACE_SUB_WINDOW,      /* the top screen is not in the window that waits for vsync (two windows, top hidden; DRM lease) */
+    PACE_SUB_REASONS
+};
+
+static inline const char *pace_sub_reason_name(int r) {
+    static const char *const N[PACE_SUB_REASONS] = {"ok", "frame rate 60", "no frame interpolation here",
+                                                    "legacy pacing", "vsync off", "not a 120 Hz display",
+                                                    "swap interval 1 refused", "the top screen's window does not wait for vsync"};
+    return r >= 0 && r < PACE_SUB_REASONS ? N[r] : "?";
+}
+
+/* want: frame_rate 120; interp_ok: frame interpolation runs here; vsync_on: the vsync setting is not off (nor
+ * --no-vsync); hz: the primary window's display (0: unknown); interval: the swap interval the driver runs for it (-1:
+ * not set yet - everything else is checked); window_ok: the top screen is in that window. force (ALBW_FPS_FORCE, the
+ * headless gates): the display checks (vsync, rate, interval) are skipped */
+static inline int pace_sub_eligible(int want, int interp_ok, int legacy, int vsync_on, float hz, int interval, int window_ok,
+                                    int force) {
+    if (!want) return PACE_SUB_OFF;
+    if (!interp_ok) return PACE_SUB_NO_INTERP;
+    if (legacy) return PACE_SUB_LEGACY;
+    if (!force) {
+        if (!vsync_on) return PACE_SUB_VSYNC_OFF;
+        if (hz <= 0 || pace_vsync_multiple(hz) != 2) return PACE_SUB_HZ;
+        if (interval >= 0 && interval != 1) return PACE_SUB_INTERVAL;
+    }
+    if (!window_ok) return PACE_SUB_WINDOW;
+    return PACE_SUB_OK;
+}
+
+enum { PACE_SUB_EV_NONE = 0, PACE_SUB_EV_DROP = 1, PACE_SUB_EV_LOST = 2, PACE_SUB_EV_TRY = 3 };
+
+/* the schedule's state (platform.c, the main thread) */
+typedef struct PaceSub {
+    int active;            /* pace_sub_eligible said PACE_SUB_OK at the last apply */
+    int force;             /* ALBW_FPS_FORCE: never lost */
+    int lost;              /* lost: the normal 60 Hz pacing until `wait` runs out */
+    long wait;             /* ticks before the next try */
+    int fails;             /* losses since the last forgiveness */
+    int ok;                /* ticks in the schedule since the last loss or forgiveness */
+    int drop_next;         /* the next tick presents the canonical picture alone */
+    int have_last;         /* last_count holds the guest vblank of the previous present */
+    uint64_t last_count;
+    uint64_t drops_win;    /* bit i: the tick i ticks ago came back late after a sub-frame */
+    /* counts: ticks of the schedule (not lost, may show one), in-between pictures shown, ticks without one (by reason),
+       late sub-frame ticks, losses */
+    uint64_t ticks, subs, snaps, gaps, drops, late_ticks, losses;
+} PaceSub;
+
+static inline void pace_sub_reset(PaceSub *s, int active, int force) {
+    for (size_t i = 0; i < sizeof *s; i++) ((unsigned char *)s)[i] = 0;
+    s->active = active != 0;
+    s->force = force != 0;
+}
+
+/* the next tick should replay its in-between picture (render/interp.h: the sub-frame alpha, 0 otherwise) */
+static inline int pace_sub_want_next(const PaceSub *s) {
+    return s->active && !s->lost && !s->drop_next;
+}
+
+/* at a present: show the in-between picture first (1) or the canonical picture alone (0). have_sub: this tick's replay
+ * produced one (paired, published); count: the guest vblank count at the present; tick_ok: the caller lets this tick
+ * show one (Debug > Speed 100 %, no Esc menu ...) */
+static inline int pace_sub_show(PaceSub *s, int have_sub, uint64_t count, int tick_ok) {
+    if (!s->active) return 0;
+    int step1 = !s->have_last || count == s->last_count + 1;
+    s->last_count = count;
+    s->have_last = 1;
+    if (s->lost || !tick_ok) return 0;
+    s->ticks++;
+    if (s->drop_next) {
+        s->drop_next = 0;
+        s->drops++;
+        return 0;
+    }
+    if (!have_sub) {
+        s->snaps++;
+        return 0;
+    }
+    if (!step1) {
+        s->gaps++;
+        return 0;
+    }
+    s->subs++;
+    return 1;
+}
+
+/* at the end of a tick (after its presents, at the pacer): late = how far past the next guest vblank the tick came
+ * back (pace_sub_late); showed_sub: it showed an in-between picture. Returns PACE_SUB_EV_DROP (the next tick shows the
+ * canonical picture alone), _LOST (the caller goes back to the normal 60 Hz pacing), _TRY (the backoff ran out: the
+ * caller tries the schedule again) or _NONE */
+static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late) {
+    if (!s->active) return PACE_SUB_EV_NONE;
+    if (s->lost) {
+        if (s->wait > 0) {
+            s->wait--;
+            return PACE_SUB_EV_NONE;
+        }
+        s->lost = 0;
+        s->ok = 0;
+        s->drop_next = 0;
+        s->drops_win = 0;
+        return PACE_SUB_EV_TRY;
+    }
+    s->drops_win <<= 1;
+    int ev = PACE_SUB_EV_NONE;
+    if (showed_sub && late > PACE_SUB_LATE_DROP_NS) {
+        s->late_ticks++;
+        s->drops_win |= 1;
+        uint64_t win = s->drops_win & ((1ull << PACE_SUB_LOST_WINDOW) - 1);
+        if (!s->force && __builtin_popcountll(win) >= PACE_SUB_LOST_DROPS) {
+            s->lost = 1;
+            s->losses++;
+            s->wait = 60l << (s->fails < PACE_SUB_RETRY_MAX ? s->fails : PACE_SUB_RETRY_MAX);
+            s->fails++;
+            s->ok = 0;
+            s->drop_next = 0;
+            s->drops_win = 0;
+            return PACE_SUB_EV_LOST;
+        }
+        s->drop_next = 1;
+        ev = PACE_SUB_EV_DROP;
+    }
+    if (++s->ok >= PACE_SUB_FORGIVE) {
+        s->fails = 0;
+        s->ok = 0;
+    }
+    return ev;
+}
+
+/* how far `now` is past the guest vblank after `frame` (the pacer's last frame): 0 in time */
+static inline uint64_t pace_sub_late(const PaceClock *c, uint64_t frame, uint64_t now) {
+    uint64_t t = pace_clock_time(c, frame + 1);
+    return now > t ? now - t : 0;
+}
+
+/* swap-timing histogram (SPEC 8.4 gate (2): no platform gives presentation timestamps, so the swaps' returns are
+ * measured): PACE_HIST_BIN_NS bins, the last one open-ended; min / max exact */
+#define PACE_HIST_BINS   2048
+#define PACE_HIST_BIN_NS 20000ull   /* 0.02 ms: 0 .. 40.96 ms */
+typedef struct PaceHist {
+    uint32_t bin[PACE_HIST_BINS];
+    uint64_t n, sum, min, max;
+} PaceHist;
+
+static inline void pace_hist_reset(PaceHist *h) {
+    for (size_t i = 0; i < sizeof *h; i++) ((unsigned char *)h)[i] = 0;
+}
+static inline void pace_hist_add(PaceHist *h, uint64_t ns) {
+    uint64_t b = ns / PACE_HIST_BIN_NS;
+    h->bin[b < PACE_HIST_BINS ? b : PACE_HIST_BINS - 1]++;
+    if (!h->n || ns < h->min) h->min = ns;
+    if (ns > h->max) h->max = ns;
+    h->n++;
+    h->sum += ns;
+}
+/* nearest-rank percentile (1..100): the middle of its bin, within [min, max]; in the open-ended bin: max */
+static inline uint64_t pace_hist_pct(const PaceHist *h, unsigned pct) {
+    if (!h->n) return 0;
+    uint64_t k = (h->n * (pct > 100 ? 100 : pct) + 99) / 100, acc = 0;
+    if (!k) k = 1;
+    for (unsigned i = 0; i < PACE_HIST_BINS; i++) {
+        acc += h->bin[i];
+        if (acc < k) continue;
+        if (i == PACE_HIST_BINS - 1) return h->max;
+        uint64_t v = (uint64_t)i * PACE_HIST_BIN_NS + PACE_HIST_BIN_NS / 2;
+        return v < h->min ? h->min : v > h->max ? h->max : v;
+    }
+    return h->max;
 }
 
 /* ------------------------------------------------------------------ settings */
