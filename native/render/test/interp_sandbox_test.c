@@ -242,6 +242,9 @@ static unsigned g_live_writes, g_replay_writes, g_b_draws, g_draws;
 static uint64_t g_draw_trace;    /* sequence hash of every draw (digest + destination) */
 static uint64_t g_canon_trace;   /* the same, canonical draws only (not render_replaying) */
 static unsigned g_canon_draws;
+static unsigned g_canon_zs_draws, g_replay_zs_draws;   /* draws into a framebuffer with a depth / stencil attachment */
+static GLuint g_replay_zs_tex;       /* the depth / stencil attachment of the last replay draw that had one (0 none) */
+static unsigned g_replay_live_atts;  /* replay draws into a framebuffer with a canonical (not replay-made) attachment */
 
 static int in_replay(void) { return render_replaying(); }
 
@@ -993,6 +996,14 @@ static void do_draw(uint64_t dg) {
             if (g_vao[G.vao].en[i]) { G.ga[i][0] = G.ga[i][1] = G.ga[i][2] = G.ga[i][3] = -7.0f; }
     g_draws++;
     if (in_replay()) g_b_draws++;
+    if (f && f < MAXN && g_fbo[f].depth) { if (in_replay()) g_replay_zs_draws++; else g_canon_zs_draws++; }
+    /* the replay never binds a canonical colour or depth / stencil attachment (SPEC 5.2: every attachment a twin),
+       written or not */
+    if (f && f < MAXN && in_replay()) {
+        GLuint c = g_fbo[f].color, z = g_fbo[f].depth;
+        if ((c && (c >= MAXN || !g_tex[c].replay)) || (z && (z >= MAXN || !g_tex[z].replay))) g_replay_live_atts++;
+        if (z) g_replay_zs_tex = z;   /* not the scan-out's (colour-only) draw after it */
+    }
     g_last_eff0 = tex_eff_params(G.t2d[0], 0);
     if (!f || f >= MAXN) return;
     if (g_fbo[f].color && G.cmask) tex_set_sym(g_fbo[f].color, h_mix(tex_content(g_fbo[f].color), dg));
@@ -1599,6 +1610,8 @@ static InterpStatus run_b_at(float alpha, InterpFallback *why) {
     g_live_writes = g_replay_writes = g_b_draws = 0;
     g_hook_calls = 0;
     g_live_param_writes = 0;
+    g_replay_live_atts = 0;
+    g_replay_zs_tex = 0;
     GLuint samp0[8];
     memcpy(samp0, G.samp, sizeof samp0);
     float ga0[16][4];
@@ -1609,6 +1622,7 @@ static InterpStatus run_b_at(float alpha, InterpFallback *why) {
     CHECK(!memcmp(ga0, G.ga, sizeof ga0));
     CHECK(vao_hash() == vao0);
     CHECK(g_live_param_writes == 0);   /* the replay never writes a parameter of an object canonical uses */
+    CHECK(g_replay_live_atts == 0);    /* nor draws into a framebuffer with a canonical attachment */
     /* nor changes a unit's sampler binding: each is put back exactly (canonical binds none; a foreign one stays) */
     for (int u = 0; u < 8; u++) CHECK(G.samp[u] == samp0[u]);
     return s;
@@ -2438,14 +2452,19 @@ static void test_h3d_forget_overlap(void) {
 }
 
 /* 3a. a draw with depth AND stencil tests off does not depend on its depth attachment's version: with seeding off
-   (an unseeded depth from before the capture) it is still eligible and exact */
+   (an unseeded depth from before the capture) it is still eligible and exact. The replayed draw still has a depth /
+   stencil attachment, as the canonical one had (a content-free twin: no seed): a rasteriser may take another path
+   for a colour-only framebuffer (llvmpipe: no zsbuf permits its linear rasteriser and guard-band clipping, a few
+   pixels off by one - ALBW_INTERP_VERIFY mismatches) */
 static void test_depth_untested(void) {
     InterpFrameInfo fi;
     InterpFallback why;
     interp_debug_set_seeding(0);
     interp_submission_begin(82);
     render_fill(g_aux, sizeof g_aux, 0x000000FFu, 32);
+    g_canon_zs_draws = g_replay_zs_draws = 0;
     draw_quad((uintptr_t)g_aux, (uintptr_t)g_depth, 0, 0);   /* g_depth bound, never tested / written / filled */
+    CHECK(g_canon_zs_draws == 1);   /* the canonical framebuffer has the depth attachment */
     render_transfer(g_aux, TOP_W, TOP_H, RFMT_RGBA8, g_disp_top, TOP_W, TOP_H, RFMT_RGBA8, 0, 0);
     CHECK(interp_submission_seal((uintptr_t)g_disp_top) == 1);
     CHECK(interp_debug_frame_info(0, &fi) && fi.eligible && fi.seeds_needed == 0);
@@ -2454,6 +2473,13 @@ static void test_depth_untested(void) {
     CHECK(run_b(&why) == INTERP_REPLAYED);
     CHECK(g_live_writes == 0);
     CHECK(tex_content(render_replay_disp_tex(0)) == top);
+    CHECK(g_replay_zs_draws == 1);   /* the same framebuffer configuration as the canonical draw's */
+    /* and that attachment is g_depth's replay-owned twin, never the canonical depth texture (a twin of it may already
+       exist from an earlier test: the draw's own attachment is compared) */
+    unsigned zc = 0;
+    render_debug_surface_fbo((uintptr_t)g_depth, 1, &zc);
+    CHECK(g_replay_zs_tex != 0 && g_replay_zs_tex < MAXN && g_tex[g_replay_zs_tex].replay);
+    CHECK(g_replay_zs_tex == render_debug_twin_tex((uintptr_t)g_depth, 1) && g_replay_zs_tex != zc);
     render_frame_end();
 }
 

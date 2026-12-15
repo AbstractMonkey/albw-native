@@ -7080,9 +7080,13 @@ __attribute__((noinline)) int render_replay_draw(const InterpDraw *d, const uint
     if (!R.replaying || !d || !arena) return 0;
     Program *p = (Program *)d->prog;
     if (!p || !d->prog_name || p->prog != d->prog_name) return 0;   /* validated, never rebuilt */
-    /* a depth / stencil attachment the draw neither tests nor writes is not part of its graph node (interp.c):
-       not bound - with both tests off GL never touches it, so the colour twin alone renders the same */
-    int32_t surf_d = d->rw & (INTERP_RW_D_WRITE | INTERP_RW_D_READ) ? d->surf_d : -1;
+    /* a depth / stencil attachment the draw neither tests nor writes is not part of its graph node (interp.c), but
+       its twin is attached all the same (ip_closure gives it one, whatever it holds: with both tests off GL never
+       touches it). The framebuffer has the attachments the canonical draw's had: a rasteriser may take another path
+       for a colour-only framebuffer - llvmpipe permits its linear rasteriser and guard-band x/y clipping only
+       without a depth / stencil buffer, and a triangle reaching past the viewport then came out one step off in a
+       few pixels (ALBW_INTERP_VERIFY mismatches) */
+    int32_t surf_d = d->surf_d;
     Surface *c = d->surf_c >= 0 ? (Surface *)twins[d->surf_c] : NULL;
     Surface *z = surf_d >= 0 ? (Surface *)twins[surf_d] : NULL;
     if ((d->surf_c >= 0 && !c) || (surf_d >= 0 && !z) || (!c && !z)) return 0;

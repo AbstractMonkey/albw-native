@@ -714,7 +714,8 @@ __attribute__((noinline)) void interp_cap_draw(const InterpDraw *d) {
     /* a written attachment: blends / tests against what it held (load). A colour attachment masked off is a read
        of its current version (conservative). The depth / stencil attachment is a dependency only when the draw
        tests or writes it: with both tests off (and so no depth / stencil writes) nothing of it reaches the
-       output - no node read, and the replay binds the colour twin alone (render_replay_draw) */
+       output - no node read. The replay still attaches its twin (ip_closure, render_replay_draw): the framebuffer
+       the draw rasterises into has the attachments the canonical one had */
     if (ip_surf_ok(f, d->surf_c)) { if (cw) ip_node_write(f, n, d->surf_c, 1); else ip_node_read(f, n, d->surf_c); }
     if (ip_surf_ok(f, d->surf_d)) { if (dw) ip_node_write(f, n, d->surf_d, 1); else if (dr) ip_node_read(f, n, d->surf_d); }
     f->draws++;
@@ -787,6 +788,15 @@ static __attribute__((noinline)) void ip_closure(Frame *f, uintptr_t top_display
             f->surf[n->r[k].surf].used = 1;
             NEED(n->r[k].surf, n->r[k].ver) = 1;
         }
+    }
+    /* a kept draw's depth / stencil attachment it neither tests nor writes is no node read (no version of it is
+       needed, so no seed), but the replay binds the same attachments as the canonical draw (render_replay_draw): the
+       surface gets a twin, whatever it holds */
+    for (uint32_t i = 0; i < f->nnode; i++) {
+        if (!f->node[i].keep || f->node[i].type != REC_DRAW) continue;
+        InterpDraw d;
+        memcpy(&d, f->arena + f->node[i].rec, sizeof d);
+        if (ip_surf_ok(f, d.surf_d)) f->surf[d.surf_d].used = 1;
     }
     f->eligible = 1;
     for (uint32_t s = 0; s < f->nsurf; s++) {
