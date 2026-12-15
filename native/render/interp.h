@@ -69,9 +69,10 @@
  * fragment-light overrides) applied by render_replay_draw before the uniform upload. Tag-claimed scopes read the
  * ownership walk over the frame's captured ops in stream order: a pre-write tag claims the registers the very next op, a
  * ROP_VS_FLOAT, writes; a post-write tag (H3D_TAG_POST) the ones the ROP_VS_FLOAT ops right before it wrote - the latest
- * writer of each, among the last 8 float writes with no other op or record in between (a command-range boundary ends that
- * run too, so a post-write tag must be recorded in the same command list as its writes) - else the tag is an orphan; any
- * other float write ends the claim of each register it writes. Per draw a scope takes its latest
+ * writer of each, among the last 8 float writes with no other op or record in between (a top-level command range's
+ * boundary ends that run too; nested CALLs and decoded blobs record no boundary, so the walk cannot tell a callee's
+ * writes from its caller's: the producer must record a post-write tag in the same command list as its writes) - else the
+ * tag is an orphan; any other float write ends the claim of each register it writes. Per draw a scope takes its latest
  * claim when the claim is intact, the draw runs the scope's program, and the draw's captured registers there equal the
  * claimed writes bit for bit (else "stale": a writer the op stream does not show). No pose data is copied: values are
  * read from the frame's own captured ops and blocks.
@@ -90,7 +91,8 @@
  * reason is counted (InterpModelResult: no such key before, a different matrix count, an identity naming another
  * resource, interp_rigid's guards, several unpaired matrices). Known limits: the identity has no lifetime generation (an
  * address reused between two frames by an object of the same resource pairs with the old one; interp_rigid's teleport
- * guard catches only a jump).
+ * guard catches only a jump), and with the op pool full (render.c POOL_MAX live ops, where the renderer already drops
+ * ops with a warning) a tag can take the slot the canonical op after it would have had.
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
 #include <stddef.h>
