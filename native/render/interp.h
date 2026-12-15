@@ -204,7 +204,8 @@ int interp_tags_wanted(void);
 /* Camera scope (Phase 1, Wave 2E; see the top of this file): what a paired replay did with one camera instance */
 typedef enum {
     INTERP_CAM_LERPED = 0,      /* paired and interpolated: interp_view(previous, current, alpha) */
-    INTERP_CAM_SAME,            /* paired, the two views bit-identical: the current one (nothing to patch) */
+    INTERP_CAM_SAME,            /* paired, the two views bit-identical: the current one (nothing to patch; a projection
+                                   that cut under the still view is INTERP_CAM_CUT_PROJ) */
     INTERP_CAM_NO_PREV,         /* its target has no camera in the previous frame: the current view */
     INTERP_CAM_COUNT_CHANGED,   /* its target has a different number of cameras in the two frames: the current view */
     INTERP_CAM_CUT_TELEPORT,    /* paired, cut by interp_view_cut (the eye moved more than INTERP_CAM_MAX_EYE_DIST) */
@@ -384,7 +385,9 @@ typedef struct {
     uint64_t eft[INTERP_EFT_COUNT];       /* effects draws by result */
     uint64_t eft_patched, eft_eye_patched;   /* ... given the interpolated view / an eye delta */
     uint64_t eft_eye_dev[4];              /* matched eyes: |c85 - E| 0, < 1e-6, < 1e-5, <= 1e-4 */
-    uint64_t light[INTERP_LIGHT_COUNT];   /* light values (pass, id, ordinal) by result */
+    uint64_t light[INTERP_LIGHT_COUNT];   /* light values (pass, id, ordinal) by result (none in a main-camera cut) */
+    uint64_t light_swap;                  /* ... paired by ordinal while bit-identical to ANOTHER ordinal's previous value:
+                                             the order of first appearance moved (D6's ordinal key; E7 telemetry) */
     uint64_t lit_draws, fl_patched;       /* lit H3D draws replayed / given fragment-light overrides */
     uint64_t fl_not_main;                 /* lit draws whose pass is not the main camera (V_prod approximate) */
     uint64_t texgen_cam, vertl;           /* H3D draws with generated texture coordinates (camera-derived TexMtx kept

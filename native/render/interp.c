@@ -394,6 +394,7 @@ typedef struct {
     int32_t *cpair; uint32_t capcpair;  /* per instance: the previous instance it pairs with (also a cut one), -1 */
     uint8_t *cres; uint32_t capcres;    /* per instance: InterpCamResult of the pair (before any mid-alpha cut) */
     int32_t *lpair; uint32_t caplpair;  /* per light value: the previous value it interpolates from, or -1 - InterpLightResult */
+    uint32_t lswap;                     /* ... paired values equal to another ordinal's previous value (InterpPerf.light_swap) */
     uint32_t cpair_sid;
     int cpair_ok;
 } Frame;
@@ -1570,8 +1571,15 @@ static __attribute__((noinline)) void ip_cam_pair(Frame *c, const Frame *p) {
             if (why != INTERP_CAM_LERPED || pi < 0) continue;
             c->cpair[i] = pi;
             const float *v0 = ip_inst_view(p, pi), *v1 = ip_inst_view(c, i);
-            if (!memcmp(v0, v1, 12 * sizeof(float))) { c->cres[i] = INTERP_CAM_SAME; continue; }
-            InterpResult r = interp_view_cut(v0, v1, ip_inst_proj(p, pi), ip_inst_proj(c, i), 0);
+            const float *p0 = ip_inst_proj(p, pi), *p1 = ip_inst_proj(c, i);
+            if (!memcmp(v0, v1, 12 * sizeof(float))) {
+                /* a still view: nothing to interpolate - unless its projection alone cut (a shot change at the same
+                   camera: an orthographic / perspective switch or a focal jump; E13 for the main camera) */
+                int pcut = memcmp(p0, p1, 16 * sizeof(float)) && (interp_view_cut(v0, v1, p0, p1, 0) & INTERP_CUT_PROJ);
+                c->cres[i] = (uint8_t)(pcut ? INTERP_CAM_CUT_PROJ : INTERP_CAM_SAME);
+                continue;
+            }
+            InterpResult r = interp_view_cut(v0, v1, p0, p1, 0);
             if (r) c->cres[i] = (uint8_t)ip_cam_cut_reason(r);
             if (i != c->cmain) continue;
             float de, dth;   /* the main camera's motion between the ticks (E11) */
@@ -1591,6 +1599,7 @@ static __attribute__((noinline)) void ip_cam_pair(Frame *c, const Frame *p) {
         }
     }
     /* light values: paired by (paired pass, id, ordinal) when both groups have as many values (D6, E14) */
+    c->lswap = 0;
     for (uint32_t v = 0; v < c->nlval; v++) {
         const LVal *l = &c->lval[v];
         const LGrp *g = &c->lgrp[l->grp];
@@ -1607,9 +1616,16 @@ static __attribute__((noinline)) void ip_cam_pair(Frame *c, const Frame *p) {
         InterpLightResult why = INTERP_LIGHT_PAIRED;
         if (pg < 0 || p->lgrp[pg].n != g->n || at < 0) why = INTERP_LIGHT_HOLD_COUNT;
         else if (!p->lval[at].dir != !l->dir) why = INTERP_LIGHT_HOLD_DIRFLAG;
-        /* a value the previous group had bit for bit is fixed in view space (camera attached, stale): the current value,
-           at its own ordinal (VERBATIM_SAME) or another one (UNPAIRED_SAMEVAL: the ordinals moved; E5, E7 telemetry) */
-        if (same >= 0) why = same == at && why == INTERP_LIGHT_PAIRED ? INTERP_LIGHT_VERBATIM_SAME : INTERP_LIGHT_UNPAIRED_SAMEVAL;
+        /* paired: bit-identical to its own ordinal's previous value - fixed in view space (camera attached, stale): the
+           current value (E5 (a)); else interpolated from it, also when it equals ANOTHER ordinal's previous value (the
+           order of first appearance moved: D6's ordinal key pairs it so all the same - counted, E7). Not paired: the
+           current value when the previous group had it bit for bit (E5 (c)), else world-hold */
+        if (why == INTERP_LIGHT_PAIRED) {
+            if (same == at) why = INTERP_LIGHT_VERBATIM_SAME;
+            else if (same >= 0) c->lswap++;
+        } else if (same >= 0) {
+            why = INTERP_LIGHT_UNPAIRED_SAMEVAL;
+        }
         c->lpair[v] = why == INTERP_LIGHT_PAIRED ? at : -1 - (int32_t)why;
     }
     c->cpair_sid = p->submission_id;
@@ -1778,7 +1794,7 @@ typedef struct {
     uint32_t cam[INTERP_CAM_RESULTS], cam_main[INTERP_CAM_RESULTS], cam_proj_diff, cam_draws, cam_draws_patched;
     uint32_t nrm[INTERP_NRM_COUNT], nrm_patched, nrm_unmatched_main;
     uint32_t eft[INTERP_EFT_COUNT], eft_patched, eft_eye_patched, eft_eye_dev[4];
-    uint32_t light[INTERP_LIGHT_COUNT], lit_draws, fl_patched, fl_not_main, texgen_cam, vertl;
+    uint32_t light[INTERP_LIGHT_COUNT], light_swap, lit_draws, fl_patched, fl_not_main, texgen_cam, vertl;
 } IpRc;
 
 /* a span over registers no other span of the patch writes (0: refused - room or an overlap, never a partial write) */
@@ -2071,7 +2087,10 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
             if (f->cpair[i] >= 0 && memcmp(ip_inst_proj(pf, f->cpair[i]), ip_inst_proj(f, (int32_t)i), 16 * sizeof(float)))
                 rc.cam_proj_diff++;
         }
-        for (uint32_t v = 0; v < f->nlval; v++) rc.light[g_lo[v].res]++;
+        if (!g_cam_cut) {   /* a main-camera cut patches nothing (E13): no light result to count */
+            for (uint32_t v = 0; v < f->nlval; v++) rc.light[g_lo[v].res]++;
+            rc.light_swap = f->lswap;
+        }
         ip_patch_keys_reset();
         uint64_t dt = ip_now_ns() - ts;
         g_perf.scope_ns += dt;
@@ -2211,6 +2230,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
         g_perf.eft_eye_patched += rc.eft_eye_patched;
         for (int k = 0; k < 4; k++) g_perf.eft_eye_dev[k] += rc.eft_eye_dev[k];
         for (int k = 0; k < INTERP_LIGHT_COUNT; k++) g_perf.light[k] += rc.light[k];
+        g_perf.light_swap += rc.light_swap;
         g_perf.lit_draws += rc.lit_draws;
         g_perf.fl_patched += rc.fl_patched;
         g_perf.fl_not_main += rc.fl_not_main;
@@ -2359,8 +2379,9 @@ void interp_perf_report(FILE *fp) {
     else fprintf(fp, " | matched -\n");
     fprintf(fp, "interp-perf: lights: values");
     for (int i = 0; i < INTERP_LIGHT_COUNT; i++) fprintf(fp, " %s %llu", LIGHT_NAME[i], (unsigned long long)p->light[i]);
-    fprintf(fp, " | lit draws %llu patched %llu not on the main camera %llu\n", (unsigned long long)p->lit_draws,
-            (unsigned long long)p->fl_patched, (unsigned long long)p->fl_not_main);
+    fprintf(fp, " | ordinal swaps %llu | lit draws %llu patched %llu not on the main camera %llu\n",
+            (unsigned long long)p->light_swap, (unsigned long long)p->lit_draws, (unsigned long long)p->fl_patched,
+            (unsigned long long)p->fl_not_main);
     /* the main camera's motion between ticks (paired, uncut): the cut thresholds' data (E11) */
     fprintf(fp, "interp-perf: main camera motion: pairs %llu", (unsigned long long)p->cam_pairs);
     if (p->cam_pairs) {
