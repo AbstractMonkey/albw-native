@@ -217,8 +217,6 @@ func_002B4914 movzbl %al, %eax
 func_002B614C movzbl %al, %eax
 func_002B83E4 movzbl %al, %eax
 func_002BC580 movzbl %al, %eax
-func_002C0174 movzbl %al, %eax
-func_002C020C movzbl %al, %eax
 func_002C6DCC movzbl %al, %eax
 func_002C9BF0 movzbl %al, %eax
 func_002CBB60 movzbl %al, %eax
