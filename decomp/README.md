@@ -104,15 +104,13 @@ the game's `data_` typeinfo objects. Of the other four, `001683EC` and `004788FC
 spelling, `00261694` moves the game's guard and buffer into a function-local static, and
 `002D455C` narrows a word argument to `s8`.
 
-The new matched sources `c84a86aa` has for functions built here from Ghidra are not taken yet.
-
 `boolret.txt` also lists two matched C++ `bool` functions whose adapters the link does not generate
 by itself: `0058A8F0` and its twin `0052F7F4` (the same code, reading `+0x48C` instead of `+0x410`).
 On their `m10 < 0` path they return `setae %al` with a game pointer in the upper bits of `%eax`, and
 their last path ends `andl $0x1, %eax`, which the machine-code check does not accept. The ARM
-returns 0 or 1. 166 Ghidra texts and 16 `native/compilefix` rewrites declare `0058A8F0` `int`, and
-`0052F7F4`'s result is tested as a whole register by two Ghidra texts (`00302CC0`, `003320F4`) and
-four matched sources (`00137394`, `003043B4`, `003323DC`, `0030585C`).
+returns 0 or 1. The Ghidra texts and `native/compilefix` rewrites that call `0058A8F0` declare it
+`int`, and `0052F7F4`'s result is tested as a whole register by two Ghidra texts (`00302CC0`,
+`003320F4`) and four matched sources (`00137394`, `003043B4`, `003323DC`, `0030585C`).
 
 ## 64-bit layout (`ghidra_alt/`, GitHub #64)
 
