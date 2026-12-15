@@ -28,11 +28,17 @@ static struct {
     uint32_t prompt_ui, page, root, freeze, pane, press, warp, previous, suppress, alias;
     int channel, scripted, added_flag, mouse, shown, child, closing, x, y, idle;
     int drag, drag_x, drag_y; /* a cancelled press: contact held off its button */
+    uint32_t drag_read;       /* albw_input_reads when it moved off */
     uint32_t stick;
     AlbwMove last;
     int calibrated;
     _Alignas(4) int16_t clamp[18];
 } menu;
+
+/* The game's input reads (services.c 003D48F4, right after the pad in 0048BDDC), once
+ * per frame. plat_poll can run more than once in between (pump while waiting for vblank),
+ * and the game sees only the last poll before each read. */
+uint32_t albw_input_reads;
 
 /* 0014A9B4 installs the current task, 0014AA1C clears it on transition.
  * Compare the relocated TaskMainGame vtable, never a host address or
@@ -334,15 +340,18 @@ int albw_menu_input(PlatInput *p, int context)
      * would activate the button (002BFF00 sets 0x10, 002BF98C then acts). Cancel
      * it instead, the way a stylus does: keep the contact held but off the button
      * (the game sets 0x20 and drops the press) until A is let go, then close. The
-     * page keeps its freeze and channel meanwhile, so the hit dispatch sees it. */
+     * page keeps its freeze and channel meanwhile, so the hit dispatch sees it.
+     * The game must read that position at least once: A let go on the next poll
+     * before a read would otherwise still be a release on the button. */
     if (menu.press && (raw & KEY_A) && !p->touch && ((edge & KEY_B) || p->screen)) {
+        if (!menu.drag) menu.drag_read = albw_input_reads;
         menu.drag = 1;
         menu.drag_x = menu.x < 160 ? 319 : 0;
         menu.drag_y = menu.y < 120 ? 239 : 0;
         menu.suppress |= raw & (KEY_A | KEY_B);
     }
     if (menu.drag) {
-        if ((raw & KEY_A) && !p->touch) {
+        if (((raw & KEY_A) || albw_input_reads == menu.drag_read) && !p->touch) {
             p->held &= ~(DIRS | KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R);
             p->cpad_x = p->cpad_y = 0;
             p->screen = 0;
