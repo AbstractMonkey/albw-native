@@ -1965,6 +1965,75 @@ static void test_light_replay_view(void)
     CHECK_NEAR(o[1] / 1e8, 1.0, 1e-6);
 }
 
+/* the light jump guard (SPEC 6.2.5, Wave 2E decision E6): a point light whose WORLD position moved more than
+ * INTERP_RIGID_MAX_DIST between the ticks is a cut (INTERP_CUT_TELEPORT, out = curr) at every alpha, whatever the views
+ * do; a camera move alone (the light still in world space) is no jump. Directions are bounded: no distance guard */
+static void test_light_pos_jump_guard(void)
+{
+    float v0[12], v1[12], va[12], pv0[3], pv1[3], o[3];
+    look_at(v0, 0, 2, 6);
+    look_at(v1, 1, 2, 6);
+    const float w0[3] = {1, 0, 0}, w10[3] = {11, 0, 0}, w39[3] = {1, 3.9f, 0}, w41[3] = {1, 4.1f, 0};
+    xform(v0, w0, pv0);
+    xform(v1, w10, pv1);
+    for (int k = 0; k < 3; k++) {
+        float a = 0.5f * (float)k;
+        interp_view(v0, v1, a, va);
+        CHECK(interp_light_pos(v0, pv0, v1, pv1, va, a, o) == INTERP_CUT_TELEPORT && memcmp(o, pv1, sizeof o) == 0);
+    }
+    interp_view(v0, v1, 0.5f, va);
+    xform(v1, w39, pv1); /* 3.9 units: interpolated */
+    CHECK(interp_light_pos(v0, pv0, v1, pv1, va, 0.5f, o) == 0);
+    xform(v1, w41, pv1); /* 4.1 units: cut */
+    CHECK(interp_light_pos(v0, pv0, v1, pv1, va, 0.5f, o) == INTERP_CUT_TELEPORT && memcmp(o, pv1, sizeof o) == 0);
+    /* a still camera too */
+    float q0[3], q1[3];
+    xform(v0, w0, q0);
+    xform(v0, w10, q1);
+    CHECK(interp_light_pos(v0, q0, v0, q1, v0, 0.5f, o) == INTERP_CUT_TELEPORT && memcmp(o, q1, sizeof o) == 0);
+    /* the camera 10 units away, the light still in world space: the view-space values differ a lot, no jump */
+    float vf[12];
+    look_at(vf, 10, 2, 6);
+    xform(v0, w0, q0);
+    xform(vf, w0, q1);
+    CHECK(interp_light_pos(v0, q0, vf, q1, vf, 0.5f, o) == 0);
+    /* the world-hold fallback (curr at both ends) is never cut by it */
+    xform(v1, w10, pv1);
+    CHECK(interp_light_pos(v1, pv1, v1, pv1, va, 0.5f, o) == 0);
+    /* directions: a long and a short vector interpolate */
+    const float d0[3] = {10, 0, 0}, d1[3] = {0, 0.1f, 0};
+    CHECK(interp_light_dir(v0, d0, v0, d1, v0, 0.5f, o) == 0);
+}
+
+/* E = -R^T t, the eye of a view (the EFT scope's eye source, Wave 2E) */
+static void test_view_eye(void)
+{
+    float v[12], e[3];
+    look_at(v, 3, 2, -6);
+    interp_view_eye(v, e);
+    const float want[3] = {3, 2, -6};
+    CHECK(dist3(e, want) < 4 * EPS);
+    float id[12];
+    mk(id, 0, 1, 0, 0, ONE, (const double[]){-1, -2, -3});
+    interp_view_eye(id, e);
+    CHECK(e[0] == 1.0f && e[1] == 2.0f && e[2] == 3.0f);
+    /* interp_view_motion: the quantities the TELEPORT / TURN guards threshold (telemetry, E11) */
+    float a[12], b[12], de, dth;
+    look_at(a, 0, 2, 6);
+    look_at(b, 6 * sin(30 * DEG), 2, 6 * cos(30 * DEG));
+    interp_view_motion(a, b, &de, &dth);
+    double e0[3] = {0, 2, 6}, e1[3] = {6 * sin(30 * DEG), 2, 6 * cos(30 * DEG)}, n0 = 0, n1 = 0, dd = 0, dot = 0;
+    for (int i = 0; i < 3; i++) { n0 += e0[i] * e0[i]; n1 += e1[i] * e1[i]; dd += (e1[i] - e0[i]) * (e1[i] - e0[i]); dot += e0[i] * e1[i]; }
+    CHECK_NEAR(de, sqrt(dd), 1e-5);
+    CHECK_NEAR(dth, acos(dot / sqrt(n0 * n1)) / DEG, 1e-3);
+    interp_view_motion(a, a, &de, &dth);
+    CHECK(de == 0.0f && dth == 0.0f);
+    memcpy(b, a, sizeof b);
+    b[3] = NAN;
+    interp_view_motion(a, b, &de, &dth);
+    CHECK(de != de && dth != dth);
+}
+
 /* non-finite light data: INTERP_CUT_NONFINITE with out = curr; overflow-safe norms */
 static void test_light_nonfinite(void)
 {
@@ -2314,6 +2383,8 @@ int main(void)
     test_view_and_cuts();
     test_light_orbit();
     test_light_replay_view();
+    test_light_pos_jump_guard();
+    test_view_eye();
     test_light_nonfinite();
     test_light_pos_jump_guard();
     test_out_of_range();
