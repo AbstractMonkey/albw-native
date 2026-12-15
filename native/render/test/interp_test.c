@@ -486,6 +486,21 @@ static void game_pose(int n, const uint16_t *par, int mode, const InterpBoneRec 
 
 static double lerpd(double a, double b, double t) { return a + (b - a) * t; }
 
+/* the reference for a collapsed bone carried by its subtree's attachment frame: o = fa * f1^-1 * w1x (double) */
+static void carry_ref(const float fa[12], const float f1[12], const float w1x[12], float o[12])
+{
+    double a[12], f[12], x[12], inv[12], t[12], r[12];
+    for (int i = 0; i < 12; i++) { a[i] = fa[i]; f[i] = f1[i]; x[i] = w1x[i]; }
+    double d = f[0] * (f[5] * f[10] - f[6] * f[9]) - f[1] * (f[4] * f[10] - f[6] * f[8]) + f[2] * (f[4] * f[9] - f[5] * f[8]);
+    inv[0] = (f[5] * f[10] - f[6] * f[9]) / d; inv[1] = (f[2] * f[9] - f[1] * f[10]) / d; inv[2] = (f[1] * f[6] - f[2] * f[5]) / d;
+    inv[4] = (f[6] * f[8] - f[4] * f[10]) / d; inv[5] = (f[0] * f[10] - f[2] * f[8]) / d; inv[6] = (f[2] * f[4] - f[0] * f[6]) / d;
+    inv[8] = (f[4] * f[9] - f[5] * f[8]) / d; inv[9] = (f[1] * f[8] - f[0] * f[9]) / d; inv[10] = (f[0] * f[5] - f[1] * f[4]) / d;
+    for (int i = 0; i < 3; i++) inv[i * 4 + 3] = -(inv[i * 4] * f[3] + inv[i * 4 + 1] * f[7] + inv[i * 4 + 2] * f[11]);
+    dmul(a, inv, t);
+    dmul(t, x, r);
+    for (int i = 0; i < 12; i++) o[i] = (float)r[i];
+}
+
 /* the largest |cos| between two columns of the 3x3 part: 0 for a clean R * diag(s) (no shear) */
 static double shear_of(const float m[12])
 {
@@ -723,6 +738,28 @@ static void test_hierarchy_ssc_flip(void)
     game_pose(2, par, 1, r1, NULL, w1);
     CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
     CHECK(bones[bones[1].slot].attach == INTERP_ATTACH_PARENT);
+    /* the child's SSC bit only in prev, where the parent is scale-identity: both ends compose plainly */
+    r0[0] = brec(SONE, ONE, 0, 0, 1, 0, ZERO);
+    r1[0] = brec(0, s13, 0, 0, 1, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
+    r1[1] = brec(0, ONE, 0, 0, 1, 40, tc);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
+    CHECK(bones[bones[1].slot].attach == INTERP_ATTACH_PARENT);
+    /* the child's SSC bit only in prev, the parent scale-identity only in curr: prev composes SSC, curr plainly
+     * under a unit scale, which is SSC with S~ = (1, 1, 1): exact */
+    r0[0] = brec(0, s13, 0, 0, 1, 0, ZERO);
+    r1[0] = brec(SONE, ONE, 0, 0, 1, 0, ZERO);
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 1);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+    double s115[3] = {1.15, 1, 1};
+    ra[0] = brec(0, s115, 0, 0, 1, 0, ZERO);
+    ra[1] = brec(SSC, ONE, 0, 0, 1, 35, tc);
+    game_pose(2, par, 1, ra, NULL, ref);
+    CHECK(max_diff(out, ref, 24) < 2 * EPS);
 }
 
 /* a parent with only one of the 0x2800000 bits (bit 23 alone marks a uniform non-unit scale) is NOT scale-
@@ -809,14 +846,15 @@ static void test_degenerate_subtree(void)
         CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
         CHECK(info.collapsed == 2 && info.ssc == 1 && info.ssc_uframe == 1);
         CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_UFRAME);
-        CHECK(bones[bones[2].slot].collapse == INTERP_COLLAPSE_W1);
+        CHECK(bones[bones[2].slot].collapse == INTERP_COLLAPSE_CHAIN);
         CHECK(bones[bones[4].slot].collapse == INTERP_COLLAPSE_NONE);
         CHECK(bones[bones[4].slot].attach == INTERP_ATTACH_SSC);
         double worst = 0;
         for (int k = 1; k < 8; k++) {
             float a = k / 8.0f;
             CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
-            CHECK(memcmp(out + 12, w1 + 12, 48) == 0 && memcmp(out + 24, w1 + 24, 48) == 0); /* collapsed: w1 */
+            /* collapsed: their curr pose, carried by the motion of the frame the hidden part hangs off (root 0) */
+            float cr[12];
             double s1a[3] = {lerpd(hid[0], pass ? 1 : hid[0], a), 1, lerpd(hid[2], pass ? 1 : hid[2], a)};
             ra[0] = brec(SONE, one, 0, 1, 0, 30.0 * a, ZERO);
             ra[1] = brec(0, s1a, 0, 0, 1, 10 + 20.0 * a, t1);
@@ -825,6 +863,10 @@ static void test_degenerate_subtree(void)
             ra[4] = brec(SSC, one, 0, 0, 1, 5 + 20.0 * a, t4);
             ra[5] = brec(0, s8, 1, 0, 0, 30.0 * a, t5);
             game_pose(N, par, 1, ra, NULL, ref);
+            for (int x = 1; x <= 2; x++) {
+                carry_ref(ref, w1, w1 + x * 12, cr);
+                CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+            }
             const int vis[4] = {0, 3, 4, 5};
             for (int v = 0; v < 4; v++) {
                 double d = max_diff(out + vis[v] * 12, ref + vis[v] * 12, 12);
@@ -902,7 +944,6 @@ static void test_degenerate_ssc_chain(void)
     for (int k = 1; k < 8; k++) {
         float a = k / 8.0f;
         CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
-        CHECK(memcmp(out + 12, w1 + 12, 96) == 0); /* the hidden bones show curr */
         ra[0] = brec(0, sr, 0, 1, 0, 20.0 * a, ZERO);
         ra[1] = brec(SSC, zero3, 0, 0, 1, 10 + 20.0 * a, ta);
         ra[2] = brec(SSC, zb, 1, 0, 0, 25.0 * a, tb);
@@ -910,6 +951,11 @@ static void test_degenerate_ssc_chain(void)
         game_pose(N, par, 1, ra, NULL, ref);
         double d = fmax(max_diff(out, ref, 12), max_diff(out + 36, ref + 36, 12));
         if (d > worst) worst = d;
+        float cr[12]; /* the hidden A and B: curr, carried by U_root(a) U_root1^-1 */
+        for (int x = 1; x <= 2; x++) {
+            carry_ref(ref, w1, w1 + x * 12, cr);
+            CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+        }
     }
     CHECK(worst < 4 * EPS);
     /* a static root and a hidden A that keeps its translation: W_A is bit-identical ([0 | T]), A still turns C */
@@ -934,6 +980,140 @@ static void test_degenerate_ssc_chain(void)
     game_pose(3, par3, 1, r1, NULL, w1);
     CHECK(interp_skel_prepare_ex(&s3, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == 2);
     CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_NOFRAME);
+}
+
+/* review F2: a part that appears (scale 0 -> 1) on a moving character must not detach from it mid-frame: a
+ * collapsed subtree keeps its curr pose relative to the frame it hangs off, carried by that frame's motion
+ * (plain link: W_p(a) W_p1^-1 W1; SSC link: U_p(a) U_p1^-1 W1). The joint stays closed */
+static void test_degenerate_carry(void)
+{
+    enum { N = 3 };
+    const uint16_t par[N] = {0xFFFF, 0, 1};
+    const double one[3] = {1, 1, 1}, zero3[3] = {0, 0, 0}, sr[3] = {1.3, 1, 0.8}, t1[3] = {0.5, 0, 0},
+                 t2[3] = {0, 0.3, 0};
+    InterpBoneRec r0[N], r1[N], ra[N];
+    float w0[N * 12], w1[N * 12], out[N * 12], ref[N * 12], cr[12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    for (int mode = 0; mode < 2; mode++) { /* mode 0: plain links; mode 1: the part is an SSC child of a scaled root */
+        const uint32_t f = mode ? SSC : 0;
+        const double *sroot = mode ? sr : one;
+        r0[0] = brec(mode ? 0 : SONE, sroot, 0, 1, 0, 0, ZERO);
+        r1[0] = brec(mode ? 0 : SONE, sroot, 0, 1, 0, 20, (const double[]){3, 0, 0}); /* the body moves 3 units */
+        r0[1] = brec(f, zero3, 0, 0, 1, 10, t1); /* the part appears */
+        r1[1] = brec(f, one, 0, 0, 1, 30, t1);
+        r0[2] = brec(0, one, 1, 0, 0, 0, t2);
+        r1[2] = brec(0, one, 1, 0, 0, 20, t2);
+        game_pose(N, par, mode, r0, NULL, w0);
+        game_pose(N, par, mode, r1, NULL, w1);
+        InterpSkel s = skel_in(N, par, mode, w0, w1, r0, r1, NULL, NULL);
+        CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.collapsed == 2);
+        for (int k = 1; k < 8; k++) {
+            float a = k / 8.0f;
+            CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+            ra[0] = brec(mode ? 0 : SONE, sroot, 0, 1, 0, 20.0 * a, (const double[]){3.0 * a, 0, 0});
+            ra[1] = r1[1];
+            ra[2] = r1[2];
+            game_pose(N, par, mode, ra, NULL, ref);
+            CHECK(max_diff(out, ref, 12) < 4 * EPS);
+            for (int x = 1; x <= 2; x++) {
+                carry_ref(ref, w1, w1 + x * 12, cr);
+                CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+            }
+            /* the appearing part sits where the interpolated body puts its joint: W_root(a) t1 */
+            float joint[3], org[3], o0[3] = {0, 0, 0}, tf[3] = {0.5f, 0, 0};
+            xform(out, tf, joint);
+            xform(out + 12, o0, org);
+            CHECK(dist3(joint, org) < 4 * EPS);
+        }
+    }
+    /* an SSC part under a parent whose scale animates (1.3 -> 1.6 on x) is carried by the parent's UNSCALED
+     * frame: it does not inherit the stretch (no shear), U_p(a) U_p1^-1 W1 */
+    {
+        const double sa0[3] = {1.3, 1, 0.8}, sa1[3] = {1.6, 1, 0.8};
+        r0[0] = brec(0, sa0, 0, 1, 0, 0, ZERO);
+        r1[0] = brec(0, sa1, 0, 1, 0, 40, ZERO);
+        r0[1] = brec(SSC, zero3, 0, 0, 1, 10, t1);
+        r1[1] = brec(SSC, one, 0, 0, 1, 30, t1);
+        game_pose(N, par, 1, r0, NULL, w0);
+        game_pose(N, par, 1, r1, NULL, w1);
+        InterpSkel s1 = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+        CHECK(interp_skel_prepare_ex(&s1, bones, &info) == 0);
+        CHECK(interp_skel_eval_ex(&s1, bones, &info, 0.5f, out) == 0);
+        const double sh[3] = {1.45, 1, 0.8};
+        float u1[12], ua[12];
+        ra[0] = brec(0, sh, 0, 1, 0, 20, ZERO);
+        ra[1] = r1[1];
+        ra[2] = r1[2];
+        game_pose(N, par, 1, ra, NULL, ref);
+        for (int i = 0; i < 12; i++) {
+            u1[i] = i % 4 == 3 ? w1[i] : (float)(w1[i] / sa1[i % 4]);
+            ua[i] = i % 4 == 3 ? ref[i] : (float)(ref[i] / sh[i % 4]);
+        }
+        carry_ref(ua, u1, w1 + 12, cr);
+        CHECK(max_diff(out + 12, cr, 12) < 4 * EPS);
+        CHECK(shear_of(out + 12) < 1e-5);
+    }
+    /* a static attachment frame (plain and SSC links): the collapsed bones are curr verbatim */
+    for (int mode = 0; mode < 2; mode++) {
+        const uint32_t f = mode ? SSC : 0;
+        r0[0] = r1[0] = brec(0, sr, 1, 2, 0.5, 25, (const double[]){0.3, -0.2, 0.5}); /* W W^-1 is not exact */
+        r0[1] = brec(f, zero3, 0, 0, 1, 10, t1);
+        r1[1] = brec(f, one, 0, 0, 1, 30, t1);
+        game_pose(N, par, mode, r0, NULL, w0);
+        game_pose(N, par, mode, r1, NULL, w1);
+        InterpSkel s = skel_in(N, par, mode, w0, w1, r0, r1, NULL, NULL);
+        CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+        CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0 && memcmp(out + 12, w1 + 12, 96) == 0);
+    }
+}
+
+/* review F6: a zero-scale root with both 0x0C000000 bits ignores its (stale) record local: its unscaled
+ * frame is the model itself, which carries its visible SSC child */
+static void test_degenerate_root_local_one(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double zero3[3] = {0, 0, 0}, ms[3] = {1.2, 1.2, 1.2}, t4[3] = {0.2, 0.4, 0}, junk[3] = {7, -3, 9};
+    InterpBoneRec r0[2], r1[2], ra[2];
+    float m0[12], m1[12], ma[12], w0[24], w1[24], out[24], ref[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    mk(m0, 0, 1, 0, 0, ms, ZERO);
+    mk(m1, 0, 1, 0, 30, ms, (const double[]){1, 0, 0});
+    r0[0] = brec(INTERP_BONEREC_LOCAL_ONE, zero3, 1, 1, 0, 70, junk); /* a stale local the game never reads */
+    r1[0] = brec(INTERP_BONEREC_LOCAL_ONE, zero3, 0, 1, 1, 10, junk);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 0, t4);
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 20, t4);
+    game_pose(2, par, 1, r0, m0, w0);
+    game_pose(2, par, 1, r1, m1, w1);
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, m0, m1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc_uframe == 1);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+    mk(ma, 0, 1, 0, 15, ms, (const double[]){0.5, 0, 0});
+    ra[0] = r1[0];
+    ra[1] = brec(SSC, ONE, 0, 0, 1, 10, t4);
+    game_pose(2, par, 1, ra, ma, ref);
+    CHECK(max_diff(out + 12, ref + 12, 12) < 2 * EPS);
+}
+
+/* review F8: a non-finite record scale cuts only where the game reads it (not under both scale-identity bits) */
+static void test_hierarchy_rec_nonfinite(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    InterpBoneRec r0[2], r1[2];
+    float w0[24], w1[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    r0[0] = r1[0] = brec(SONE, ONE, 0, 1, 0, 0, ZERO);
+    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, (const double[]){1, 0, 0});
+    r1[1] = brec(SSC, ONE, 0, 0, 1, 40, (const double[]){1, 0, 0});
+    game_pose(2, par, 1, r0, NULL, w0);
+    game_pose(2, par, 1, r1, NULL, w1);
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, NULL, NULL);
+    r0[0].s[1] = NAN; /* ignored: both identity bits */
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    r0[0].flags = 0;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_NONFINITE);
 }
 
 /* 4.9 #7: the model matrix as a virtual root. A root rotated under a non-uniform model scale (1, 1.5, 1) is
@@ -1039,8 +1219,10 @@ static void test_hierarchy_mode2_counted(void)
     CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
 }
 
-/* regression: the plain path of _ex (no records, no model), and _ex with consistent mode-0 records of a
- * skeleton without degenerate scales, are bit-identical to the merged interp_skel_prepare / _eval */
+/* regression: the interp_skel_prepare / _eval wrappers equal _ex without records or model, and _ex with
+ * consistent mode-0 records of a skeleton without degenerate scales equals both, bit for bit. (The wrappers
+ * against the merged a48fdeb2 code: a differential fuzz of 100k random skeletons, 32- and 64-bit, gave 0
+ * differences; see the PR.) */
 static void test_hierarchy_ex_plain_equivalence(void)
 {
     float w0[NB * 12], w1[NB * 12], o1[NB * 12], o2[NB * 12];
@@ -1639,6 +1821,9 @@ int main(void)
     test_hierarchy_ssc_mismatch();
     test_degenerate_subtree();
     test_degenerate_ssc_chain();
+    test_degenerate_carry();
+    test_degenerate_root_local_one();
+    test_hierarchy_rec_nonfinite();
     test_virtual_root();
     test_hierarchy_mode2_counted();
     test_hierarchy_ex_plain_equivalence();

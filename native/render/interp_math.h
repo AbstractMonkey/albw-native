@@ -170,8 +170,12 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    INTERP_CUT_SSC_MISMATCH (the records disagree with the world matrices: the capture-timing self-check).
  *    A parent that is scale-identity at both ends gives the plain W[p]^-1 W; at one end only, S~[p] = (1, 1, 1)
  *    there, which is the game's own reading of that end (no flip).
- *  - Degenerate scale: a bone with |S~_j| < INTERP_MIN_SCALE at either end is collapsed (copied from w1,
- *    not a cut), and so is every bone it reaches through non-SSC links (their W are collapsed with it). An
+ *  - Degenerate scale: a bone with |S~_j| < INTERP_MIN_SCALE at either end is collapsed (not a cut), and
+ *    so is every bone it reaches through non-SSC links (their W are collapsed with it). A collapsed bone is
+ *    not interpolated: it keeps its curr pose relative to the frame F its collapsed subtree hangs off,
+ *    carried by that frame's motion, W(alpha) = F(alpha) * F1^-1 * W1 (F = W[p], U[p] for an SSC link, the
+ *    model for a root), so a part that appears or vanishes stays attached; it is w1 itself when F is
+ *    static, the world, or not invertible (|det| < INTERP_MIN_PARENT_DET). An
  *    SSC child of a collapsed bone whose unscaled frame is intact is visible in the game: the collapsed
  *    parent's unscaled frame is rebuilt from its record local (U = W[pp] * [R | t], U[pp] * [R | S~[pp] (.) t]
  *    for an SSC parent, model * [R | t] for a root) and interpolated through its record locals; the child
@@ -180,9 +184,10 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    curr, its own SSC link must not flip; on a root, the model pair's guards. When it cannot be rebuilt (a
  *    root without a usable model, a chain deeper than INTERP_UFRAME_DEPTH) or fails a guard, the parent is
  *    INTERP_COLLAPSE_NOFRAME and a visible SSC child cuts with INTERP_CUT_DEGENERATE_SSC or that guard's
- *    bits. A collapsed bone with no visible SSC child never cuts. (EU RomFS census, 3.72 M sampled animation
- *    frames: a zero record scale in 0.31 % of them, a visible SSC child of a zero-scale parent in 0.086 %,
- *    mostly Link_MMabsorb, the wall merge.)
+ *    bits. A collapsed bone with no visible SSC child never cuts (a bone that is only tiny, every |S~_j| >=
+ *    INTERP_MIN_SCALE, is not collapsed: under it a plain child can still cut SINGULAR or SCALE_JUMP like
+ *    the plain path). (EU RomFS census, 3.72 M sampled animation frames: a zero record scale in 0.31 % of
+ *    them, a visible SSC child of a zero-scale parent in 0.086 %, mostly Link_MMabsorb, the wall merge.)
  * Mode 2 (Softimage) and other modes ignore the records: the plain path. With model0 and model1 (model +
  * 0x104, the virtual root, plan F3), roots decompose model-locally, L = model^-1 W (a clean TRS under a
  * non-uniform model scale, where the world TRS of a rotated root shears), and evaluate W(alpha) =
@@ -196,16 +201,20 @@ typedef struct {
                              local (_PARENT), local against the parent's unscaled frame (_SSC); for an
                              INTERP_COLLAPSE_UFRAME bone its unscaled record local [R | t'] */
     float ps0[3], ps1[3]; /* INTERP_ATTACH_SSC: the parent's effective record scale S~ at prev / curr */
+    float cinv[12];       /* the head of a collapsed subtree (carry == bone): the inverse of the frame it
+                             hangs off, at curr */
     InterpResult ucut;    /* INTERP_COLLAPSE_NOFRAME: why its unscaled frame is unusable (an SSC child that
                              needs it cuts with these bits) */
     uint16_t bone;        /* the bone this entry evaluates (entries are in topological order) */
     uint16_t parent;      /* its parent, >= nbones for a root */
     uint16_t slot;        /* indexed by BONE (bones[b].slot): the position of bone b in the order */
+    uint16_t carry;       /* a collapsed bone: the head of its collapsed subtree, whose frame's motion carries
+                             it; 0xFFFF: copied from w1 */
     uint8_t same;         /* bone and every ancestor bit-identical: copy w1 (a root even under a moving
                              model: a static root need not hang off the model) */
     uint8_t attach;       /* INTERP_ATTACH_*: how W(alpha) (or U(alpha)) hangs off its parent */
-    uint8_t collapse;     /* INTERP_COLLAPSE_*: 0, or copied from w1 */
-    uint8_t pad[3];
+    uint8_t collapse;     /* INTERP_COLLAPSE_*: 0, or collapsed (carried, never interpolated itself) */
+    uint8_t pad;
 } InterpBone;
 #define INTERP_ATTACH_WORLD   0 /* root: world TRS */
 #define INTERP_ATTACH_PARENT  1 /* W[p](alpha) * L(alpha) */
@@ -213,12 +222,11 @@ typedef struct {
                                    under an INTERP_COLLAPSE_UFRAME parent */
 #define INTERP_ATTACH_MODEL   3 /* root: model(alpha) * L(alpha) */
 #define INTERP_COLLAPSE_NONE    0
-#define INTERP_COLLAPSE_W1      1 /* its unscaled frame is collapsed too (a degenerate scale above it on a
-                                     non-SSC link): copy w1 */
-#define INTERP_COLLAPSE_UFRAME  2 /* a degenerate scale on it, its unscaled frame intact: copy w1, and its SSC
-                                     children hang off its rebuilt U(alpha) */
-#define INTERP_COLLAPSE_NOFRAME 3 /* like UFRAME, but the frame cannot be rebuilt or failed a guard (ucut):
-                                     copy w1 */
+#define INTERP_COLLAPSE_CHAIN   1 /* its unscaled frame is collapsed too (a degenerate scale above it on a
+                                     non-SSC link) */
+#define INTERP_COLLAPSE_UFRAME  2 /* a degenerate scale on it, its unscaled frame intact: its SSC children hang
+                                     off its rebuilt U(alpha) */
+#define INTERP_COLLAPSE_NOFRAME 3 /* like UFRAME, but the frame cannot be rebuilt or failed a guard (ucut) */
 #define INTERP_UFRAME_DEPTH   32 /* zero-scale SSC parents chained above one visible SSC child */
 
 /* The runtime bone record, skel + 0x0C + 0x40 * b (func_00676BF4 / func_006772EC), captured by value. */
@@ -230,6 +238,7 @@ typedef struct {
     float s[3];      /* +0x04: local scale S */
     float local[12]; /* +0x10: local [R | t], a mtx34 */
 } InterpBoneRec;     /* 0x40 bytes, the game's stride */
+_Static_assert(sizeof(InterpBoneRec) == 0x40, "InterpBoneRec mirrors the game's 0x40-byte bone record");
 
 typedef struct {
     int nbones;

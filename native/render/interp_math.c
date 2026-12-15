@@ -534,6 +534,35 @@ static InterpResult ufr_prepare(const SkelCtx *c, InterpBone *e, InterpResult fl
     return offset_ok(f1, &e->a, &e->b) ? 0 : INTERP_CUT_TELEPORT;
 }
 
+/* the head of a collapsed subtree (its parent visible, or a root): invert the frame it hangs off at curr into
+ * e->cinv. 0 when the subtree is simply w1: the frame is static (no motion to carry), the world (a root
+ * without the model), unusable (a sign flip of S~[p], a model that failed its guard) or not invertible. */
+static int carry_prepare(const SkelCtx *c, InterpBone *e, InterpResult flip, InterpResult mguard)
+{
+    const InterpSkel *s = c->s;
+    float f1[12];
+    if (e->attach == INTERP_ATTACH_MODEL) {
+        if (mguard || memcmp(s->model0, s->model1, M34_BYTES) == 0)
+            return 0;
+        memcpy(e->cinv, c->minv[1], M34_BYTES);
+        return 1;
+    }
+    if (e->attach == INTERP_ATTACH_WORLD)
+        return 0;
+    const InterpBone *pe = &c->bones[c->bones[e->parent].slot];
+    if (e->attach == INTERP_ATTACH_PARENT) {
+        if (pe->same)
+            return 0;
+        memcpy(f1, skel_w(s, 1, e->parent), M34_BYTES);
+    } else { /* SSC: U[p]1 = W[p]1 diag(1 / S~[p]1) (the parent is visible) */
+        if (flip || (pe->same && memcmp(e->ps0, e->ps1, sizeof e->ps0) == 0))
+            return 0;
+        if (unscaled_frame(c, e->parent, 1, 0, f1))
+            return 0;
+    }
+    return fabsf(interp_mtx34_inverse(f1, e->cinv)) >= INTERP_MIN_PARENT_DET;
+}
+
 InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, InterpSkelInfo *info)
 {
     memset(info, 0, sizeof *info);
@@ -547,9 +576,13 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
     SkelCtx c = {s, bones, s->rec0 && s->rec1 && (s->mode == 0 || s->mode == 1), 0, 0, {{0}}};
     c.ssc_mode = c.use_rec && s->mode == 1;
     if (c.use_rec)
-        for (int b = 0; b < nbones; b++)
-            if (!finite3(s->rec0[b].s) || !finite3(s->rec1[b].s))
+        for (int b = 0; b < nbones; b++) { /* the scale the game reads (none under both identity bits) */
+            float s0[3], s1[3];
+            eff_scale(&s->rec0[b], s0);
+            eff_scale(&s->rec1[b], s1);
+            if (!finite3(s0) || !finite3(s1))
                 return INTERP_CUT_NONFINITE;
+        }
     const uint16_t none = 0xFFFF;
     for (int b = 0; b < nbones; b++)
         bones[b].slot = none;
@@ -596,22 +629,25 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
         e->attach = root ? INTERP_ATTACH_WORLD : INTERP_ATTACH_PARENT;
         e->collapse = INTERP_COLLAPSE_NONE;
         e->ucut = 0;
-        e->pad[0] = e->pad[1] = e->pad[2] = 0;
+        e->carry = 0xFFFF;
+        e->pad = 0;
         memset(e->ps0, 0, sizeof e->ps0);
         memset(e->ps1, 0, sizeof e->ps1);
-        /* mode 1: an SSC child of a parent that is not scale-identity at both ends (func_006772EC.c:80-84);
-         * at an end where the parent is scale-identity, S~[p] = (1, 1, 1) is the game's own reading */
+        /* mode 1 (func_006772EC.c:80-84): an end composes SSC when the child has the SSC bit and the parent is
+         * not scale-identity there, else plainly. A plain end under a scale-identity parent is SSC with
+         * S~[p] = (1, 1, 1), so the link is SSC when one end is and the other is SSC or scale-identity; a
+         * plain end under a scaled parent against an SSC end is a flip */
         InterpResult flip = 0;
         if (c.ssc_mode && !root) {
-            const InterpBoneRec *c0 = skel_rec(s, 0, b), *c1 = skel_rec(s, 1, b);
             const uint32_t one = INTERP_BONEREC_SCALE_ONE;
-            int pid = (skel_rec(s, 0, p)->flags & one) == one && (skel_rec(s, 1, p)->flags & one) == one;
-            int b0 = (c0->flags & INTERP_BONEREC_SSC) != 0, b1 = (c1->flags & INTERP_BONEREC_SSC) != 0;
-            if (!pid && b0 && b1) {
+            int pid0 = (skel_rec(s, 0, p)->flags & one) == one, pid1 = (skel_rec(s, 1, p)->flags & one) == one;
+            int s0 = (skel_rec(s, 0, b)->flags & INTERP_BONEREC_SSC) && !pid0;
+            int s1 = (skel_rec(s, 1, b)->flags & INTERP_BONEREC_SSC) && !pid1;
+            if ((s0 || s1) && (s0 || pid0) && (s1 || pid1)) {
                 e->attach = INTERP_ATTACH_SSC;
                 eff_scale(skel_rec(s, 0, p), e->ps0);
                 eff_scale(skel_rec(s, 1, p), e->ps1);
-            } else if (!pid && b0 != b1)
+            } else if (s0 || s1)
                 flip = INTERP_CUT_SSC_FLIP;
         }
         /* the sign of the parent scale must hold between the ends (the lerp divides by it), unless the
@@ -626,10 +662,10 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
             float s0[3], s1[3];
             eff_scale(skel_rec(s, 0, b), s0);
             eff_scale(skel_rec(s, 1, b), s1);
-            int ucol = !root && (e->attach == INTERP_ATTACH_SSC ? pe->collapse == INTERP_COLLAPSE_W1
+            int ucol = !root && (e->attach == INTERP_ATTACH_SSC ? pe->collapse == INTERP_COLLAPSE_CHAIN
                                                                : pe->collapse != INTERP_COLLAPSE_NONE);
             if (ucol)
-                e->collapse = INTERP_COLLAPSE_W1;
+                e->collapse = INTERP_COLLAPSE_CHAIN;
             else if (degenerate3(s0) || degenerate3(s1))
                 e->collapse = INTERP_COLLAPSE_UFRAME;
         }
@@ -648,6 +684,14 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
             if (e->ucut)
                 e->collapse = INTERP_COLLAPSE_NOFRAME;
             else if (e->attach == INTERP_ATTACH_MODEL)
+                info->vroot = 1;
+        }
+        if (e->collapse != INTERP_COLLAPSE_NONE) {
+            if (!root && pe->collapse != INTERP_COLLAPSE_NONE)
+                e->carry = pe->carry; /* inside a collapsed subtree: carried by its head */
+            else if (carry_prepare(&c, e, flip, mguard))
+                e->carry = (uint16_t)b; /* the head */
+            if (e->carry != 0xFFFF && bones[bones[e->carry].slot].attach == INTERP_ATTACH_MODEL)
                 info->vroot = 1;
         }
         if (e->same || e->collapse != INTERP_COLLAPSE_NONE) {
@@ -723,6 +767,34 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
     return r ? r : all_same ? INTERP_SAME : 0;
 }
 
+/* a collapsed bone at alpha: its curr pose carried by the motion of its subtree head's frame,
+ * F(alpha) F1^-1 W1 (the head's parent is visible, so out[parent] is final), or w1 itself */
+static void carry_eval(const InterpSkel *s, const InterpBone *bones, const InterpBone *e, float alpha,
+                       const float *mdl, const float *out, float *o)
+{
+    const float *w1 = s->w1 + e->bone * 12;
+    if (e->same || e->carry == 0xFFFF) {
+        memcpy(o, w1, M34_BYTES);
+        return;
+    }
+    const InterpBone *h = &bones[bones[e->carry].slot];
+    float f[12], d[12];
+    if (h->attach == INTERP_ATTACH_MODEL)
+        memcpy(f, mdl, M34_BYTES);
+    else {
+        const float *pf = out + h->parent * 12;
+        memcpy(f, pf, M34_BYTES);
+        if (h->attach == INTERP_ATTACH_SSC)
+            for (int j = 0; j < 3; j++) {
+                float sj = lerpf(h->ps0[j], h->ps1[j], alpha);
+                for (int r = 0; r < 3; r++)
+                    f[r * 4 + j] = pf[r * 4 + j] / sj;
+            }
+    }
+    interp_mtx34_mul(f, h->cinv, d);
+    interp_mtx34_mul(d, w1, o);
+}
+
 InterpResult interp_skel_eval_ex(const InterpSkel *s, const InterpBone *bones, const InterpSkelInfo *info,
                                  float alpha, float *out)
 {
@@ -751,7 +823,10 @@ InterpResult interp_skel_eval_ex(const InterpSkel *s, const InterpBone *bones, c
         /* an UFRAME bone holds its unscaled frame U(alpha) here until every child has read it */
         if (e->collapse == INTERP_COLLAPSE_UFRAME)
             ufr = 1;
-        else if (e->same || e->collapse != INTERP_COLLAPSE_NONE) {
+        else if (e->collapse != INTERP_COLLAPSE_NONE) {
+            carry_eval(s, bones, e, alpha, mdl, out, o);
+            continue;
+        } else if (e->same) {
             memcpy(o, s->w1 + e->bone * 12, M34_BYTES);
             continue;
         }
@@ -780,7 +855,7 @@ InterpResult interp_skel_eval_ex(const InterpSkel *s, const InterpBone *bones, c
     if (ufr)
         for (int i = 0; i < nbones; i++)
             if (bones[i].collapse == INTERP_COLLAPSE_UFRAME)
-                memcpy(out + bones[i].bone * 12, s->w1 + bones[i].bone * 12, M34_BYTES);
+                carry_eval(s, bones, &bones[i], alpha, mdl, out, out + bones[i].bone * 12);
     if (!finite_n(out, nbones * 12)) {
         memcpy(out, s->w1, (size_t)nbones * M34_BYTES);
         return INTERP_CUT_NONFINITE;
