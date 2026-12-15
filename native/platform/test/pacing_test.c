@@ -937,6 +937,29 @@ static void test_sub_state(void) {
         ev = pace_sub_end(&h, sh, sh ? 9000000 : 0, sh ? 6000000 : 0);
     }
     CHECK(ev == PACE_SUB_EV_LOST, "late presents lose the schedule");
+    /* Codex 2026-12-15 F4: the schedule active again after a pause in it (another display and back, a monitor move)
+       is a new trial: a loss from before does not carry over, its backoff count does */
+    long fails0 = h.fails;
+    CHECK(h.lost, "lost before the restart");
+    pace_sub_restart(&h);
+    CHECK(!h.lost && h.wait == 0 && pace_sub_want_next(&h) && h.fails == fails0,
+          "a restart keeps the loss from before (lost %d wait %ld fails %ld)", h.lost, h.wait, (long)h.fails);
+    /* Codex 2026-12-15 F6: ticks that may not show an in-between picture (minimized, Debug > Speed, the Esc menu)
+       are no ticks in the schedule: they do not forgive the failures */
+    PaceSub g;
+    pace_sub_reset(&g, 1, 0);
+    uint64_t gc = 1;
+    ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 12 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&g, 1, gc++, 1);
+        ev = pace_sub_end(&g, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    for (long i = 0, w = g.wait; i < w + 5; i++) { pace_sub_show(&g, 1, gc++, 1); pace_sub_end(&g, 0, 0, 0); }
+    CHECK(ev == PACE_SUB_EV_LOST && !g.lost && g.fails == 1, "lost once, retried (fails %ld)", (long)g.fails);
+    for (int i = 0; i < 2 * PACE_SUB_FORGIVE; i++) { pace_sub_show(&g, 1, gc++, 0); pace_sub_end(&g, 0, 0, 0); }
+    CHECK(g.fails == 1, "%d suppressed ticks forgave the failures (fails %ld)", 2 * PACE_SUB_FORGIVE, (long)g.fails);
+    for (int i = 0; i < PACE_SUB_FORGIVE; i++) { int sh = pace_sub_show(&g, 1, gc++, 1); pace_sub_end(&g, sh, 0, 0); }
+    CHECK(g.fails == 0, "ticks in the schedule forgive them (fails %ld)", (long)g.fails);
     /* inactive: nothing is shown or wanted, and nothing is counted as a tick of the schedule */
     PaceSub z;
     pace_sub_reset(&z, 0, 0);
@@ -1125,6 +1148,8 @@ typedef struct {
     /* guest clock re-anchors (epoch / base changed) by a tick of the schedule, and by a lost tick (the 60 Hz path's
        vsync lock, which follows the swap: allowed there) */
     uint64_t anchors_sub, anchors_lost;
+    uint64_t post;          /* the main thread's work after the canonical swap, before the pacer (platform.c: the Esc
+                               menu, plat_qol_frame, a render-scale change), this tick */
 } Sim120;
 
 static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
@@ -1170,11 +1195,13 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     } else {
         m->now = disp_swap(&m->d, submit, tk | 1) + stall;
     }
+    uint64_t swap_ret = m->now;   /* the canonical swap's return (platform.c g_swap_ret) */
+    m->now += m->post;
     uint64_t late = 0, late_present = 0;
     int ev = PACE_SOFT_WAIT;
     if (!lock) {
         late = pace_sub_late(&m->c, m->frame, m->now);
-        late_present = pace_sub_late_present(&m->c, m->frame, submit, m->now);
+        late_present = pace_sub_late_present(&m->c, m->frame, submit, swap_ret);
         if (!lost && late > m->max_late) m->max_late = late;
         uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
         t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
@@ -1382,6 +1409,26 @@ static void test_sub_sim_load_bursts(void) {
     sim120_free(&m);
 }
 
+/* Codex 2026-12-15 F2: plat_end_frame runs the Esc menu, plat_qol_frame (background pause, the controller light) and a
+ * render-scale change after the canonical swap and before the pacer. A few ticks of that work (20 ms after swaps that came
+ * back in time) are late, and drop the next in-between picture, but their presents made nothing late: no loss */
+static void test_sub_sim_post_swap(void) {
+    static const int qs[] = {1, 2};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++) {
+        Sim120 m;
+        sim120_init(&m, 120.0, 2100000, qs[qi]);
+        for (int t = 0; t < 7200; t++) {
+            m.post = t % 600 >= 300 && t % 600 < 310 ? 20000000 : 0;
+            sim120_tick(&m, 4000000, 1, 0);
+        }
+        CHECK(m.s.losses == 0 && m.lost_ticks == 0, "Q %d: work after the swap lost the schedule %llu times", qs[qi],
+              (unsigned long long)m.s.losses);
+        CHECK(m.s.drops >= 12 && m.s.present_late == 0, "Q %d: drops %llu, late from the presents %llu", qs[qi],
+              (unsigned long long)m.s.drops, (unsigned long long)m.s.present_late);
+        sim120_free(&m);
+    }
+}
+
 int main(void) {
     test_grid();
     test_clock();
@@ -1416,6 +1463,7 @@ int main(void) {
     test_sub_sim_stall();
     test_sub_sim_vrr_lost();
     test_sub_sim_load_bursts();
+    test_sub_sim_post_swap();
     if (g_fail) {
         fprintf(stderr, "pacing_test: %d of %d checks failed\n", g_fail, g_checks);
         return 1;

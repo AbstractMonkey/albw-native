@@ -500,10 +500,11 @@ enum { PACE_SUB_EV_NONE = 0, PACE_SUB_EV_DROP = 1, PACE_SUB_EV_LOST = 2, PACE_SU
 typedef struct PaceSub {
     int active;            /* pace_sub_eligible said PACE_SUB_OK at the last apply */
     int force;             /* ALBW_FPS_FORCE: never lost */
-    int lost;              /* lost: the normal 60 Hz pacing until `wait` runs out */
+    int lost;              /* lost: the canonical picture alone until `wait` runs out */
     long wait;             /* ticks before the next try */
     int fails;             /* losses since the last forgiveness */
     int ok;                /* ticks in the schedule since the last loss or forgiveness */
+    int counted;           /* this tick is one of the schedule's (pace_sub_show: may show one; pace_sub_end: its ok) */
     int drop_next;         /* the next tick presents the canonical picture alone */
     int have_last;         /* last_count holds the guest vblank of the previous present */
     uint64_t last_count;
@@ -519,13 +520,17 @@ static inline void pace_sub_reset(PaceSub *s, int active, int force) {
     s->force = force != 0;
 }
 
-/* the schedule runs again after a pause in it (inactive: another display, vsync, the setting): no previous present to
- * measure a gap from, nothing to drop, and the late ticks from before do not count toward a loss. The backoff state
- * (lost, wait, fails) and the counts stay */
+/* the schedule runs again after a pause in it (inactive: another display, vsync, the setting; platform.c also on a
+ * move to another monitor): no previous present to measure a gap from, nothing to drop, and the late ticks from before
+ * do not count toward a loss. A loss from before ends too (the display it was measured on may be another one now: a new
+ * trial, Codex 2026-12-15 F4); its backoff count (fails) and the counts stay */
 static inline void pace_sub_restart(PaceSub *s) {
     s->have_last = 0;
     s->drop_next = 0;
     s->drops_win = 0;
+    s->lost = 0;
+    s->wait = 0;
+    s->counted = 0;
 }
 
 /* the next tick should replay its in-between picture (render/interp.h: the sub-frame alpha, 0 otherwise) */
@@ -543,6 +548,7 @@ static inline int pace_sub_show(PaceSub *s, int have_sub, uint64_t count, int ti
     s->have_last = 1;
     if (s->lost || !tick_ok) return 0;
     s->ticks++;
+    s->counted = 1;
     if (s->drop_next) {
         s->drop_next = 0;
         s->drops++;
@@ -568,6 +574,8 @@ static inline int pace_sub_show(PaceSub *s, int have_sub, uint64_t count, int ti
  * next tick) or _NONE */
 static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64_t late_present) {
     if (!s->active) return PACE_SUB_EV_NONE;
+    int counted = s->counted;
+    s->counted = 0;
     if (s->lost) {   /* `wait` ticks of the canonical picture alone: the last of them tries again */
         s->lost_ticks++;
         if (--s->wait > 0) return PACE_SUB_EV_NONE;
@@ -599,7 +607,9 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
         s->drop_next = 1;
         ev = PACE_SUB_EV_DROP;
     }
-    if (++s->ok >= PACE_SUB_FORGIVE) {
+    /* only ticks of the schedule forgive (not a minimized window's, Debug > Speed's or the Esc menu's: Codex 2026-12-15
+       F6) */
+    if (counted && ++s->ok >= PACE_SUB_FORGIVE) {
         s->fails = 0;
         s->ok = 0;
     }
@@ -612,15 +622,17 @@ static inline uint64_t pace_sub_late(const PaceClock *c, uint64_t frame, uint64_
     return now > t ? now - t : 0;
 }
 
-/* the part of that lateness the tick's presents added (pace_sub_end's loss window): how far `now` is past both the guest
- * vblank after `frame` and the tick's submit (work_end: its last composite before the swaps, platform.c g_work.end; 0 or
- * stale: unknown, all of it counts). A tick whose own work already ran past the vblank (an area load, a texture decode, a
- * shader compile) is late with or without an in-between picture; only what its swaps (and the pacer's own path after
- * them) added counts. A display too slow for two presents a tick makes the swaps wait, which counts in full */
-static inline uint64_t pace_sub_late_present(const PaceClock *c, uint64_t frame, uint64_t work_end, uint64_t now) {
+/* the part of that lateness the tick's presents added (pace_sub_end's loss window): how far `swap_ret` (platform.c: the
+ * canonical swap's return, not `now` after the work that follows it - the Esc menu, plat_qol_frame, a render-scale
+ * change: Codex 2026-12-15 F2) is past both the guest vblank after `frame` and the tick's submit (work_end: its last
+ * composite before the swaps, platform.c g_work.end; 0 or stale: unknown, all of it counts). A tick whose own work
+ * already ran past the vblank (an area load, a texture decode, a shader compile) is late with or without an in-between
+ * picture; only what its swaps (and the second composite between them) added counts. A display too slow for two
+ * presents a tick makes the swaps wait, which counts in full */
+static inline uint64_t pace_sub_late_present(const PaceClock *c, uint64_t frame, uint64_t work_end, uint64_t swap_ret) {
     uint64_t t = pace_clock_time(c, frame + 1);
-    if (work_end > t && work_end <= now) t = work_end;
-    return now > t ? now - t : 0;
+    if (work_end > t && work_end <= swap_ret) t = work_end;
+    return swap_ret > t ? swap_ret - t : 0;
 }
 
 /* swap-timing histogram (SPEC 8.4 gate (2): no platform gives presentation timestamps, so the swaps' returns are

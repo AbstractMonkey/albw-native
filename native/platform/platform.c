@@ -1397,6 +1397,7 @@ static void plat_place_bottom(void) {
  * g_vsync_k x 60 Hz (or unknown), so the swap alone can pace the game at 60 Hz (pace_to). */
 static int g_vsync_k, g_vsync_lock;
 static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
+static SDL_DisplayID g_vsync_display;   /* ... and its display (frame_rate 120: a move to another monitor) */
 /* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
  * row faster than the panel; ok = frames on the panel's clock since the last failure (pacing.h) */
 static PaceLock g_pace;
@@ -1415,6 +1416,7 @@ static float plat_refresh_hz(SDL_Window *w) {
 static int plat_sub_check(int mode, float hz, int interval);
 static void plat_sub_apply(int mode, float hz, int got);
 static int plat_sub_lost(void);
+static void plat_sub_new_display(void);
 static void plat_apply_vsync(void) {
     SDL_Window *primary = plat_vsync_window();
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
@@ -1456,6 +1458,7 @@ static void plat_apply_vsync(void) {
     g_vsync_k = got;
     g_vsync_lock = lock;
     g_vsync_hz = hz;
+    g_vsync_display = primary ? SDL_GetDisplayForWindow(primary) : 0;
     memset(&g_pace, 0, sizeof g_pace);   /* the swap's cadence is measured afresh */
     plat_sub_apply(mode, hz, adaptive ? 0 : got);   /* (an adaptive interval is not the 2:1 schedule's plain 1) */
 }
@@ -1464,7 +1467,13 @@ static void plat_apply_vsync(void) {
  * noinline: menu_event is inlined into plat_end_frame (whose stack frame must not change) */
 static __attribute__((noinline)) void plat_check_display_vsync(void) {
     interp_note_cfg_event(INTERP_CFG_DISPLAY);
-    if (plat_refresh_hz(plat_vsync_window()) != g_vsync_hz) plat_apply_vsync();
+    SDL_Window *w = plat_vsync_window();
+    SDL_DisplayID d = w ? SDL_GetDisplayForWindow(w) : 0;
+    if (d != g_vsync_display) {   /* another monitor (at the same rate too) */
+        g_vsync_display = d;
+        plat_sub_new_display();
+    }
+    if (plat_refresh_hz(w) != g_vsync_hz) plat_apply_vsync();
 }
 
 /* separate: show the windows of the screens top_only / bottom_only leave visible */
@@ -3442,14 +3451,21 @@ static __attribute__((noinline)) void pace_frame_after(void) {
  * 60 Hz tick is presented twice by plat_end_frame: the in-between picture (render/interp.h interp_present_take: the
  * previous tick and this one at alpha 0.5, the top screen only - with two windows, the top window), then the canonical
  * picture, at swap interval 1. The guest clock is the software grid (plat_sub_pace): no present moves it. A tick that
- * may not show an in-between picture, a snapped or failed replay, a gap or a drop shows the canonical picture alone;
- * the display rate, vsync off, legacy pacing, the DRM lease and a hidden top window fall back to the normal 60 Hz
- * pacing (plat_apply_vsync, pace_to) - as does a lost schedule until its retry. Debug > Speed other than 100 % shows
+ * may not show an in-between picture, a snapped or failed replay, a gap or a drop shows the canonical picture alone,
+ * as does a lost schedule until its retry (same interval 1, same grid); the display rate, vsync off, legacy pacing,
+ * the DRM lease and a hidden top window fall back to the normal 60 Hz pacing (plat_apply_vsync, pace_to). Debug > Speed other than 100 % shows
  * no in-between pictures and paces with pace_to (the swap interval stays 1). With frame_rate 60 none of this runs:
  * g_sub.active stays 0. */
 
 static int plat_frame_rate(void) { return g_fps_env ? g_fps_env : g_layout_cfg.frame_rate == 120 ? 120 : 60; }
 static int plat_sub_lost(void) { return g_sub.lost; }
+/* the primary window moved to another monitor: a loss and its backoff were the old one's (Codex 2026-12-15 F4). A new
+   trial; at another rate plat_apply_vsync's apply restarts the schedule as well */
+static void plat_sub_new_display(void) {
+    if (!g_sub.active) return;
+    pace_sub_restart(&g_sub);
+    g_sub.fails = g_sub.ok = 0;
+}
 /* SDL's Wayland backend keeps one swap interval for all windows (SDL_waylandopengles.c egl_swapinterval, read at each
    swap): with two windows, the other window's interval 0 is the top one's too */
 static int plat_swap_interval_shared(void) {
@@ -3623,7 +3639,8 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
         uint64_t late = 0, late_present = 0;
         if (g_dbg_speed == 100) {
             late = pace_sub_late(&g_clk, g_clk_frame, now);
-            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, now);
+            /* up to the canonical swap's return: not the work after it (Codex 2026-12-15 F2) */
+            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, g_swap_ret ? g_swap_ret : now);
         }
         g_pace.locked = 0;   /* as pace_to without the lock */
         g_pace.last = 0;
