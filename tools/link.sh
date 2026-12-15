@@ -85,6 +85,13 @@ if [[ $ARCH == android && "${ALBW_FCONV_INTERIM:-1}" == 1 && ( ! -f $B/fconv_int
     python3 tools/fconv_interim.py --arch android | tail -1
 fi
 NATIVE=()
+# the Arabic text hooks: per target in $NOBJ like the other native objects (each target's own flags,
+# e.g. -femulated-tls for Windows / Android); tools/gen_ssmap.py keeps native/arabic*.o out of save states
+mkdir -p "$NOBJ/native"
+clang "${CFLAGS[@]}" -c native/arabic/archive.c -o "$NOBJ/native/arabic_archive.o"
+NATIVE+=("$NOBJ/native/arabic_archive.o")
+clang "${CFLAGS[@]}" -std=c++17 -fno-exceptions -fno-rtti -c native/arabic/hooks.cpp -o "$NOBJ/native/arabic.o"
+NATIVE+=("$NOBJ/native/arabic.o")
 PLATFORM_SRC="native/platform/platform.c native/platform/drmlease.c native/platform/lease_touch.c third_party/wayland/drm-lease-v1-protocol.c"
 [[ $ARCH == android ]] && PLATFORM_SRC="native/platform/platform.c native/platform/android.c"
 if [[ $ARCH == android ]]; then

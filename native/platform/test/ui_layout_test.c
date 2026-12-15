@@ -160,6 +160,7 @@ static void test_responsive_breakpoints_and_hit(void) {
     }
     specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f };
     specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f };
+    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f };
     specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f };
 
     struct {
@@ -243,6 +244,24 @@ static void test_responsive_breakpoints_and_hit(void) {
             UiHitResult rh = ui_workspace_hit(&wl2, sr2->reset_btn.x + sr2->reset_btn.w * 0.5f,
                                               sr2->reset_btn.y + sr2->reset_btn.h * 0.5f);
             CHECK(rh.kind == UI_HIT_ROW_RESET && rh.index == 2);
+        }
+        {
+            const UiRowLayout *row = &wl.rows[0];
+            UiWorkspaceLayout before;
+            specs[0].armed = 0;
+            ui_workspace_compute(&before, &m, specs, 16, 0.0f, 3);
+            specs[0].armed = 1;
+            CHECK(before.rows[0].dec_btn.x == row->dec_btn.x);
+            CHECK(before.rows[0].inc_btn.x == row->inc_btn.x);
+            CHECK(before.rows[0].value_pill.w > 0 && before.rows[0].reset_btn.w > 0);
+            UiRect buttons[] = { row->dec_btn, row->confirm_btn, row->cancel_btn, row->inc_btn };
+            UiHitKind hits[] = { UI_HIT_ROW_DEC, UI_HIT_ROW_CONFIRM, UI_HIT_ROW_CANCEL, UI_HIT_ROW_INC };
+            for (int j = 0; j < 4; ++j) {
+                UiRect b = buttons[j];
+                CHECK(rect_inside(b, row->row) && b.w > 0);
+                CHECK(!j || buttons[j-1].x + buttons[j-1].w <= b.x);
+                CHECK(ui_workspace_hit(&wl, b.x + b.w/2, b.y + b.h/2).kind == hits[j]);
+            }
         }
         {
             float sy3 = ui_workspace_ensure_visible(&wl, 3, 0.0f);

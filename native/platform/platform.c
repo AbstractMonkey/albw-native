@@ -377,6 +377,14 @@ static void pace_restart(void);   /* the pacing section below */
 static void pace_mark_work_end(void);
 /* screen layout state (see the layout section below) */
 static LayoutConfig g_layout_cfg;
+static int g_menu_overlay; /* transient, never persisted to layout.cfg */
+
+static void overlay_layout(int ww, int wh, Layout *l)
+{
+    LayoutConfig c = g_layout_cfg;
+    c.single_screen = c.show_bottom = 1;
+    layout_compute(&c, ww, wh, l);
+}
 static Layout g_layout;
 static LayoutEdit g_layout_edit;
 static int g_layout_editing;
@@ -395,6 +403,7 @@ static void plat_qol_init(void);
 static void plat_qol_event(const SDL_Event *e);
 static int plat_qol_replaying(void);
 static void plat_qol_input(PlatInput *pi);
+static void plat_qol_rec_menu(int used);
 static void plat_qol_menu_opened(void);
 static void plat_qol_frame(void);
 static void plat_qol_shutdown(void);
@@ -490,7 +499,7 @@ static const char *BLIT_VS =
     "uniform vec4 rect; out vec2 uv;\n"
     "void main(){ vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1); uv = p;\n"
     "  gl_Position = vec4(rect.xy + p * rect.zw, 0, 1); }\n";
-/* Picture adjustment (layout.cfg brightness / contrast, Esc > Video): pic = (brightness - 1, contrast - 1,
+/* Picture adjustment (layout.cfg brightness / contrast, Esc > Display): pic = (brightness - 1, contrast - 1,
  * colour-vision mode), so an unset uniform (0, 0, 0) changes nothing (selector.c and the DRM lease share
  * BLIT_FS without it). The colour-vision correction (layout.cfg color_vision, qol.h) runs after it. */
 #define PIC_GLSL "uniform vec3 pic;\n" QOL_CVD_GLSL \
@@ -508,7 +517,7 @@ static void pic_uniform(GLint loc) {   /* loc: the program's "pic", cached when 
 /* ALBW_RB_BLOCK_BEGIN: the readback ring up to ALBW_RB_BLOCK_END builds on its own against gl.h (needs only
  * gl_resolve_opt / gl.h gl_err_drain and the C library): a mock-GL unit test extracts it as is */
 /* ------------------------------------------------------------------ asynchronous pixel readback
- * The single-screen helpers (title_composite, items_composite, skip_composite, selector.c sel_composite)
+ * The single-screen helpers (title_composite, items_composite, skip_composite)
  * judge a few pixels of the bottom screen's target. glReadPixels into client memory waits for the GPU to
  * finish everything queued before it: a pipeline stall each time. Each helper owns a Readback ring instead:
  * its glReadPixels go into a pixel-pack buffer (PBO) with a fence after them, and the bytes are copied out
@@ -815,6 +824,7 @@ static int vpad_stick(int16_t *sx, int16_t *sy);
 static int vpad_touch(int *tx, int *ty);
 static void vpad_draw(void);
 static int vpad_menu_tap(void);
+static int vpad_screen_tap(void);
 static void vpad_poll(void);
 static int vpad_portrait_both(void);
 /* the bottom screen on a second display (screen2.c, #included after vpad.c) */
@@ -1348,7 +1358,7 @@ static void plat_place_bottom(void) {
     SDL_SetWindowPosition(win_bottom, x, y);
 }
 
-/* Swap intervals (layout.cfg vsync, Esc > Video > VSync; --no-vsync turns it off for the run): only one
+/* Swap intervals (layout.cfg vsync, Esc > Display > VSync; --no-vsync turns it off for the run): only one
  * window waits for vsync (the top one, or the bottom one while the top is hidden); the other presents
  * immediately (interval 0), so two swaps per frame never wait twice.
  *   off   interval 0: the 60 Hz software pacer alone (plat_end_frame, pace_to)
@@ -1506,7 +1516,8 @@ static void plat_set_windows(int separate, int save) {
 static __attribute__((noinline)) void plat_window_layout(int s, Layout *l) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(plat_window_of(s), &ww, &wh);
-    layout_compute_single(&g_layout_cfg, s, ww, wh, l);
+    if (g_menu_overlay && s == SCREEN_TOP) overlay_layout(ww, wh, l);
+    else layout_compute_single(&g_layout_cfg, s, ww, wh, l);
 }
 
 /* separate or single-screen window moved / resized: remember it (layout.cfg, written once it settles).
@@ -1556,7 +1567,7 @@ static void plat_separate_cycle(int back) {
  *                   wheel = scale, Shift = free aspect, Alt = no snapping
  *   F4              swap the screens (presets) / bring the other screen to the front (custom)
  *   F5              separate windows / one joined window
- *   F9              single-screen mode on / off (SCREEN binding, Tab: show the other screen)
+ *   F9              single-screen mode on / off (SCREEN binding, Tab: bottom menu)
  *   Ctrl + left/right drag   move/resize a screen without entering the editor (-> custom) */
 
 #define LAYOUT_HANDLE 10.0f      /* corner handle size, window points */
@@ -1564,7 +1575,8 @@ static void plat_separate_cycle(int back) {
 static void plat_layout_update(void) {
     int ww, wh;
     SDL_GetWindowSizeInPixels(win, &ww, &wh);
-    layout_compute(&g_layout_cfg, ww, wh, &g_layout);
+    if (g_menu_overlay) overlay_layout(ww, wh, &g_layout);
+    else layout_compute(&g_layout_cfg, ww, wh, &g_layout);
 #ifdef ALBW_ANDROID
     if (s2_active()) layout_compute_single(&g_layout_cfg, SCREEN_TOP, ww, wh, &g_layout);   /* bottom: second display */
     vpad_layout(ww, wh, &g_layout);   /* portrait: screens at the top, controls below */
@@ -1595,15 +1607,24 @@ static void plat_layout_changed(void) {
     if (layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
 }
 
-/* single-screen mode (layout.cfg single_screen, F9, Esc menu > Video): one screen at a time, the
- * top one; the SCREEN binding (Tab / right-stick click) brings the bottom one up in its place and
+/* single-screen mode (layout.cfg single_screen, F9, Esc menu > Screens): one screen at a time, the
+ * top one; the SCREEN binding (Tab / right-stick click) opens the bottom menu and goes
  * back. Touch follows the screen that is shown (layout_hit). */
 /* At the title or the file select: no player, or the title's hidden player, which the game parks at
  * (1000, 1000, 1000). Used by the single-screen file-select switch (plat_poll). */
-static int at_title(void) {
+static int player_missing(void) {
     const float *albw_debug_player_pos(void);
     const float *p = albw_debug_player_pos();
     return !p || (p[0] == 1000.0f && p[1] == 1000.0f && p[2] == 1000.0f);
+}
+
+/* Standalone builds retain the original title heuristic. */
+__attribute__((weak)) int albw_menu_context(int no_player) {
+    return no_player ? MENU_TITLE : MENU_FIELD;
+}
+
+static int at_title(void) {
+    return albw_menu_context(player_missing()) == MENU_TITLE;
 }
 
 /* 1 when single-screen mode is actually in effect (one screen shown at a time). Android portrait
@@ -1635,7 +1656,7 @@ static int game_pause_open(void) {
 }
 
 /* Bottom screen brought up for the title's file select (see plat_poll): while set, the game keeps
- * Start and the D-pad (its own file cursor), the bottom-screen selector stays off, and the top
+ * Start and the D-pad (its own file cursor), the map cursor stays off, and the top
  * screen comes back by itself once Link is in the field. */
 static int g_ss_front;
 
@@ -1657,7 +1678,7 @@ static unsigned g_title_rb_frame;
 static __attribute__((noinline)) void title_composite(const Layout *l) {
     extern long g_plat_frames;
     Readback *rb = &g_rb[RB_TITLE];
-    if (!plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
         g_title_prompt = 0; g_title_pending = 0;
         rb_cancel(rb);
         return;
@@ -1700,7 +1721,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
  * is not shown. Each slot (the round X and Y slots, the B sword) is drawn as a round icon cut out of
  * the bottom screen's target, with its small button-letter badge, in a row in the bottom-right
  * corner of the top screen, left of the game's A-button prompt ("Pick up", "Throw", ...); the
- * wood around the slots is left out (layout.cfg ss_items, Esc > Video > Items shown). Hidden while a
+ * wood around the slots is left out (layout.cfg ss_items, Esc > Screens > Corner X/Y/B HUD items). Hidden while a
  * game text box (talk, sign, item get) covers that corner (sdk/lyt.c albw_ui_corner_frame).
  * Slot positions on the bottom screen (3DS pixels, y down) from the game's own screen. A slot is
  * drawn only while it holds an item (its inside is not one flat colour and not dimmed by a
@@ -1741,9 +1762,12 @@ static void item_region(const Target *bt, int i, int *x0, int *y0, int *w, int *
 static int g_items_have[3];
 static unsigned g_items_rb_frame;
 
+/* The native shortcut already occupies the right side of the field. */
+__attribute__((weak)) int albw_strip_active(void) { return 0; }
+
 static void items_composite(GLuint fbo, const Layout *l) {
     Readback *rb = &g_rb[RB_ITEMS];
-    if (!plat_single_screen_active() || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
+    if (g_menu_overlay || albw_strip_active() || !plat_single_screen_active() || !g_layout_cfg.ss_items || g_layout_cfg.show_bottom || g_ss_front ||
         !l->visible[SCREEN_TOP] || at_title()) {
         g_items_have[0] = g_items_have[1] = g_items_have[2] = 0; g_items_rb_frame = 0;
         rb_cancel(rb);
@@ -1848,7 +1872,7 @@ static void items_composite(GLuint fbo, const Layout *l) {
 /* Single-screen mode, top screen up: the opening's "Skip" button (a grey pill alone in the middle of an
  * otherwise black bottom screen, 3DS pixels x 94..226, y 103..137) is not shown, and flipping to the bottom screen
  * replaced the whole cutscene with black (user). While the game shows it, only the button is drawn at the bottom of
- * the top screen (the black around it left out); clicking it or pressing Start taps it (plat_poll: skip_input). */
+ * the top screen (the black around it left out); clicking it taps it (plat_poll: skip_input). */
 static GLuint skip_prog;
 static GLint skip_src_loc = -1, skip_rect_loc = -1, skip_pic_loc = -1;   /* looked up once, with skip_prog */
 static const char *SKIP_FS =
@@ -1864,7 +1888,7 @@ static const char *SKIP_FS =
 enum { SKIP_X0 = 88, SKIP_Y0 = 96, SKIP_W = 144, SKIP_H = 48 };   /* source rect on the bottom screen (3DS px, y down) */
 static int g_skip_shown;          /* the button is drawn this frame */
 static float g_skip_win[4];       /* where: window pixels x, y, w, h */
-static int g_skip_tap;            /* frames left of a tap on the button (Start) */
+static int g_skip_tap;            /* frames left of a mouse tap */
 
 /* the readback's probes (Readback, 4 bytes each): 8 that must be dark, the white rim above (10) and below (10)
  * the pill's middle, its fill */
@@ -1882,7 +1906,7 @@ static unsigned g_skip_rb_frame;
 
 static void skip_composite(GLuint fbo, const Layout *l) {
     Readback *rb = &g_rb[RB_SKIP];
-    if (!plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
         g_skip_shown = 0;
         g_skip_seen = 0;
         rb_cancel(rb);
@@ -1943,21 +1967,15 @@ static void skip_composite(GLuint fbo, const Layout *l) {
     glUseProgram(blit_prog);
 }
 
-/* plat_poll, before Start is read: a click on the drawn button or Start taps the middle of the real one (6 frames
- * held, then released: the game wants a press and a release). Start then does not flip to the black bottom screen. */
-static void skip_input(SDL_MouseButtonFlags mb, float mx, float my, uint32_t *held) {
-    static uint32_t prev_start;
+/* The game wants a press and a release on the opening Skip button. */
+static void skip_input(SDL_MouseButtonFlags mb, float mx, float my) {
     static int mouse_prev;
-    uint32_t st = *held & KEY_START;
     int click = (mb & SDL_BUTTON_LMASK) != 0;
     if (g_skip_shown && !g_separate) {
         float pd = SDL_GetWindowPixelDensity(win), px = mx * pd, py = my * pd;
         int on = px >= g_skip_win[0] && px < g_skip_win[0] + g_skip_win[2] && py >= g_skip_win[1] && py < g_skip_win[1] + g_skip_win[3];
-        if (st && !prev_start && !g_skip_tap) g_skip_tap = 6;
         if (click && !mouse_prev && on && !g_skip_tap) g_skip_tap = 6;
-        *held &= ~KEY_START;
     }
-    prev_start = st;
     mouse_prev = click;
     if (g_skip_tap > 0) {
         g_skip_tap--;
@@ -1985,9 +2003,9 @@ static void plat_single_screen_set(int on) {
     }
     plat_windows_visibility();
     plat_layout_changed();
-    fprintf(stderr, "layout: single-screen mode %s\n", on ? "on (Tab / right-stick click: other screen)" : "off");
+    fprintf(stderr, "layout: single-screen mode %s\n", on ? "on (Tab / right-stick click: bottom menu)" : "off");
 }
-/* widescreen (layout.cfg widescreen, F10, Esc menu > Video): a 16:9 top screen. The renderer
+/* widescreen (layout.cfg widescreen, F10, Esc menu > Display): a 16:9 top screen. The renderer
  * draws the top screen LAYOUT_WIDE_TOP_W wide and the game widens its projections to match
  * (render.c albw_ws_factor): more of the world at the sides, nothing stretched. */
 static int g_ws_pending;   /* 1 off, 2 on: applied between frames (plat_frame_end_hook) */
@@ -2131,6 +2149,17 @@ static void plat_reset_press(void) {
     fprintf(stderr, "menu: reset game\n");
     plat_restart();
 }
+/* ALBW_SSFLIP_BLOCK_BEGIN: ss_screen_flips up to ALBW_SSFLIP_BLOCK_END builds on its own (ss_flip_test.c).
+ * Single-screen mode, SCREEN (Tab / right-stick click) pressed: 1 when it flips the shown screen. */
+static int ss_screen_flips(int title_ui, int paused, int show_bottom, int ss_front, int overlay) {
+    if (paused) return 0;
+    if (title_ui) return 1;
+    /* Past the title SCREEN opens the bottom menu (albw_menu_input). A bottom screen shown by hand
+     * (Tab at the title, the Esc menu's preview) goes back to the top first, else nothing would; the
+     * file-select switch (ss_front) returns by itself, and an open bottom menu takes SCREEN to close. */
+    return show_bottom && !ss_front && !overlay;
+}
+/* ALBW_SSFLIP_BLOCK_END */
 static void plat_single_screen_flip(void) {
     if (!plat_single_screen_active()) return;
     g_layout_cfg.show_bottom ^= 1;
@@ -2387,6 +2416,9 @@ static int plat_layout_event(const SDL_Event *e) {
             plat_layout_update();
             layout_edit_update(&g_layout_edit, &g_layout_cfg, &g_layout, e->motion.x * pd, e->motion.y * pd, (mod & SDL_KMOD_SHIFT) != 0,
                                (mod & SDL_KMOD_ALT) != 0);
+            /* the composited rectangles move with the drag, not at mouse-up (plat_layout_changed): a frame retained
+               before must not be shown in the new placement (#102). One atomic add */
+            interp_note_cfg_event(INTERP_CFG_RESIZE);
             return 1;
         }
         if (g_layout_editing) {
@@ -2502,7 +2534,7 @@ static uint32_t scripted_keys(void) {
  *   touch X Y [N]   touch the bottom screen at (X, Y) (0..319, 0..239) for N frames (default 6), then
  *                   1 frame off
  *   save S | load S save state slot S
- *   zoom P          Esc > Video > Zoom at P percent (100 = off; 200: native/NEIGHBOUR_TERRAIN.md)
+ *   zoom P          Esc > Display > Camera zoom out at P percent (100 = off; 200: native/NEIGHBOUR_TERRAIN.md)
  *   log             print Link's position
  *   quit            leave the game
  * Link's position: the object of the player update 001EA96C (albw_dbg_player), +0x30 x / y / z
@@ -2622,7 +2654,7 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
         sscanf(rest, " %63[^; ]", nm);
         route_saveset(nm);
         done = 1;
-    } else if (!strcmp(op, "zoom")) {   /* zoom <percent>: Esc > Video > Zoom (100 = off) */
+    } else if (!strcmp(op, "zoom")) {   /* zoom <percent>: Esc > Display > Camera zoom out (100 = off) */
         plat_zoom_set(atoi(rest));
         fprintf(stderr, "route: %s at f=%ld\n", step, g_plat_frames);
         done = 1;
@@ -2722,7 +2754,12 @@ static uint32_t route_step(int *pad_x, int *pad_y) {
     return keys;
 }
 
-#include "selector.c"   /* single-screen bottom-screen selector (D-pad + A) */
+/* Standalone platform builds have no game UI. */
+__attribute__((weak)) int albw_menu_input(PlatInput *p, int blocked) {
+    (void)p;
+    (void)blocked;
+    return 0;
+}
 
 static void plat_ss_reset_ui(void) {
     rb_invalidate_all();
@@ -2734,7 +2771,6 @@ static void plat_ss_reset_ui(void) {
     g_skip_seen = 0;
     g_skip_shown = 0;
     g_skip_rb_frame = 0;
-    sel_ss_loaded();
 }
 
 int plat_poll(void) {
@@ -2770,6 +2806,7 @@ int plat_poll(void) {
 #ifdef ALBW_ANDROID
     vpad_poll();   /* touch_controls auto: a controller came or went */
     if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
+    if (vpad_screen_tap()) in.screen = 1;   /* their SCREEN button (single-screen landscape): the SCREEN binding */
 #endif
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
@@ -2787,8 +2824,7 @@ int plat_poll(void) {
         plat_qol_menu_opened();
     }
     int ss_active = plat_single_screen_active();
-    int paused = ss_active && game_pause_open();
-    int was_bottom = ss_active && g_layout_cfg.show_bottom;
+    int paused = game_pause_open();
     if (!ss_active && (g_layout_cfg.show_bottom || g_ss_front)) {
         g_layout_cfg.show_bottom = 0;
         g_ss_front = 0;
@@ -2797,8 +2833,13 @@ int plat_poll(void) {
         plat_single_screen_flip();   /* e.g. save state loaded into Pause while overlay was up */
     }
     int replaying = plat_qol_replaying();
-    if (!replaying && in.screen && ss_active && (!paused || g_layout_cfg.show_bottom))
+    int context = albw_menu_context(player_missing());
+    int title_ui = context == MENU_TITLE;
+    if (!replaying && in.screen && ss_active &&
+        ss_screen_flips(title_ui, paused, g_layout_cfg.show_bottom, g_ss_front, g_menu_overlay)) {
         plat_single_screen_flip();
+        if (!title_ui) in.screen = 0;   /* consumed: it does not also open the bottom menu */
+    }
     if (g_geom_dirty_ns && plat_ticks_ns() - g_geom_dirty_ns > 500000000ull) {  /* moves settled */
         g_geom_dirty_ns = 0;
         if (layout_save(&g_layout_cfg, NULL)) fprintf(stderr, "layout: cannot save %s\n", layout_default_path());
@@ -2815,9 +2856,10 @@ int plat_poll(void) {
     if (g_separate) {
         SDL_Window *mw = SDL_GetMouseFocus();
         Layout bl;
-        int vis = win_bottom && mw == win_bottom && layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
-        float pd = vis ? SDL_GetWindowPixelDensity(win_bottom) : 1;
-        if (vis) plat_window_layout(SCREEN_BOTTOM, &bl);
+        int over_top = g_menu_overlay && mw == win;
+        int vis = over_top || (win_bottom && mw == win_bottom && layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM));
+        float pd = vis ? SDL_GetWindowPixelDensity(mw) : 1;
+        if (vis) plat_window_layout(over_top ? SCREEN_TOP : SCREEN_BOTTOM, &bl);
         inside = vis && layout_to_screen(&bl, SCREEN_BOTTOM, mx * pd, my * pd, &tx, &ty);
         pressed = vis && (mb & SDL_BUTTON_LMASK);
     } else {
@@ -2873,17 +2915,10 @@ int plat_poll(void) {
         in.touch_y = g_route_ty;
     }
     in.held = kb | gp | cp | (in.touch ? KEY_TOUCH : 0) | sk;
-    if (!replaying) skip_input(mb, mx, my, &in.held);   /* single-screen: the opening's Skip button over the top screen */
+    if (!replaying) skip_input(mb, mx, my);   /* single-screen: the opening's Skip button over the top screen */
     if (in.touch) in.held |= KEY_TOUCH;
-    /* single-screen remaps only in the field (Link exists): at the title and the file select
-     * Start goes to the game (straight to picking a save) and its own cursor works with the D-pad */
-    /* in the field = the player update (001EA96C, it sets albw_dbg_player) ran within the last 10
-     * seconds of frames: taken and cleared here. The Gear / Items menus and the Pause stop the field
-     * for as long as they are open, so a short window flipped the screen back to the top while a
-     * menu was up (it blinked); at the title after boot the player never ran at all. */
-    static long field_frame = -100000;
-    if (&albw_dbg_player && albw_dbg_player) { field_frame = g_plat_frames; albw_dbg_player = NULL; }
-    int in_field = g_plat_frames - field_frame < 600;
+    int player_updated = &albw_dbg_player && albw_dbg_player;
+    if (player_updated) albw_dbg_player = NULL;
     /* File select: the save list ("Select a file") is on the bottom screen, the top only previews
      * the highlighted file. In single-screen mode, Start or A at the title (no player yet)
      * brings the bottom screen up; the top comes back once the player update runs (a save was
@@ -2893,58 +2928,23 @@ int plat_poll(void) {
         /* at_title(), not "!in_field": during a long
          * cutscene (Yuga's speech) the player update pauses for over 10 s, and every A press to
          * advance the text flipped to the bottom screen - the map covered the scene (user). */
-        if ((pressed & (KEY_START | KEY_A)) && getenv("ALBW_SEL_TRACE")) {
-            const float *albw_debug_player_pos(void); const float *pp = albw_debug_player_pos();
-            fprintf(stderr, "selector: f=%ld press, player %s %.3f %.3f %.3f\n", g_plat_frames, pp ? "yes" : "no", pp ? pp[0] : 0, pp ? pp[1] : 0, pp ? pp[2] : 0);
-        }
-        if (at_title() && !g_layout_cfg.show_bottom && (pressed & (KEY_START | KEY_A))) {
+        if (title_ui && !g_layout_cfg.show_bottom && (pressed & (KEY_START | KEY_A))) {
             /* the bottom screen follows once the file list shows
                (title_composite). Before that the press was the boot / logo's and used to leave a blank screen. */
             g_title_pending = g_plat_frames ? g_plat_frames : 1;
-        } else if (in_field && g_ss_front && g_plat_frames == field_frame) {
+        } else if ((player_updated || !title_ui) && g_ss_front) {
             plat_single_screen_flip();   /* clears g_ss_front */
         }
     }
-    /* Start flips while the bottom screen is up (a menu may stay open any time) or in the field;
-     * not at the title / file select, where Start belongs to the game. No automatic flip. */
-    /* also outside the field once past the title: in a cutscene the player update stops (Mother
-     * Maiamai: "tap the Maiamai Map icon on your Touch Screen") and Start went to the game's Pause,
-     * leaving no way to reach the bottom screen without Tab (user) */
-    static int start_prev;
-    static int sel_suppressed;
     if (!replaying) {
-        int st = (in.held & KEY_START) != 0;
-        int sel = (in.held & KEY_SELECT) != 0;
-        if (!sel) sel_suppressed = 0;
-        if (ss_active && !g_ss_front && (in_field || g_layout_cfg.show_bottom || !at_title())) {
-            /* single-screen mode: Start brings the bottom screen (map, Gear, Items) up and back instead
-             * of the game's Pause box; Select is the game's Start (Pause: Continue / Quit). The game
-             * does not use Select on the field.
-             * Block opening the bottom screen while the game's Pause menu is active (opening, open, or
-             * closing), and block Select while the bottom screen is up (keeping a suppressed Select hold
-             * blocked until release so closing the overlay via Start, SCREEN, or warp auto-close cannot
-             * emit a new game Start trigger). */
-            if (st && !start_prev && (!paused || g_layout_cfg.show_bottom))
-                plat_single_screen_flip();
-            in.held &= ~KEY_START;
-            if (was_bottom || g_layout_cfg.show_bottom) {
-                if (sel) sel_suppressed = 1;
-                in.held &= ~KEY_SELECT;
-            } else if (sel && !sel_suppressed) {
-                in.held = (in.held & ~KEY_SELECT) | KEY_START;
-            } else {
-                in.held &= ~KEY_SELECT;
-            }
-        } else if (sel) {
-            /* keep a Select held from outside the remap (title, file select, two-screen, portrait
-             * override) suppressed until release */
-            sel_suppressed = 1;
-        }
-        start_prev = st;
-        sel_input(&in);   /* bottom screen up in single-screen mode: D-pad moves the selector, A taps */
+        if (!title_ui && (paused || g_ss_front || g_menu_open)) context = MENU_BLOCKED;
+        g_menu_overlay = albw_menu_input(&in, context);
+        plat_qol_rec_menu(g_menu_overlay || albw_strip_active());   /* ALBW_RECORD: not in the recording */
     }
     /* ALBW_RECORD snapshots the finalized game input (including mouse Skip & single-screen taps),
-     * and ALBW_REPLAY injects recorded game input at the same boundary (once per game frame). */
+     * and ALBW_REPLAY injects recorded game input at the same boundary (once per game frame). The item
+     * strip / bottom menu handler above acts on the game directly and is skipped in a replay, so their
+     * actions are not recorded (plat_qol_rec_menu warns; qol.h QOL_REC_MENU_START). */
     plat_qol_input(&in);
     in.down = in.held & ~prev;
     in.up = prev & ~in.held;
@@ -3037,14 +3037,13 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
         glUniform4fv(loc, 1, rect);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-    sel_composite(l, fbo);   /* single-screen selector over the bottom screen (selector.c) */
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
     menu_update_banner(fbo, l);
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
     skip_composite(fbo, l);    /* single-screen: the opening's Skip button, without the black around it */
     if (fbo == 0 && !g_menu_open)
         ui_osd_draw(l);
-    {   /* debug: ALBW_WIN_SHOT=<frame>[,<frame>...] writes the composed window (both screens, selector, overlays) as
+    {   /* debug: ALBW_WIN_SHOT=<frame>[,<frame>...] writes the composed window (both screens, overlays) as
            win_<frame>.ppm in ALBW_SHOT_DIR (default .): ALBW_SHOT only saves the two screen targets */
         extern long g_plat_frames;
         static const char *spec; static int init;

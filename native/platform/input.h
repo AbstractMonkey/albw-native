@@ -74,7 +74,7 @@
  *   CSTICK_UP CSTICK_DOWN CSTICK_LEFT CSTICK_RIGHT
  *   MENU                                         frontend menu (PlatInput.menu)
  *   QUIT                                         leave the game (plat_poll() returns 0)
- *   SCREEN                                       single-screen mode: the other screen
+ *   SCREEN                                       bottom menu / back
  *   WALK                                         held: the circle pad at walk_speed
  *
  * Bindings: "none", or a comma-separated list of alternatives (any one triggers the action);
@@ -94,9 +94,10 @@
  *                                      stick half-axis past 50% (+x = right, +y = DOWN)
  *
  * Built-in defaults (what input_defaults() returns):
- *   [keyboard]  A=X B=Z X=S Y=A L=Q R=W START=Return SELECT=Right Shift,Backspace
+ *   [keyboard]  A=X B=Z X=S Y=A L=Q R=W ZL=E ZR=R START=Return SELECT=Right Shift,Backspace
  *               DUP=I DDOWN=K DLEFT=J DRIGHT=L CPAD_*=arrow keys MENU=F1 QUIT=Escape SCREEN=Tab
- *               WALK=Left Shift (dropped on load if an existing input.cfg already binds Left Shift)
+ *               WALK=Left Shift, ZL=E, ZR=R (each dropped on load if an existing input.cfg leaves
+ *               it out but already binds that key)
  *   [gamepad]   layout=positional A/B/X/Y=auto L=leftshoulder R=rightshoulder ZL=lefttrigger
  *               ZR=righttrigger START=start SELECT=back D*=dpad circle_pad=left c_stick=right
  *               MENU=guide,leftstick (left stick click: the 3DS has none; rightstick=SCREEN)
@@ -120,7 +121,7 @@ typedef enum InAction {
     IN_CPAD_UP, IN_CPAD_DOWN, IN_CPAD_LEFT, IN_CPAD_RIGHT,
     IN_CSTICK_UP, IN_CSTICK_DOWN, IN_CSTICK_LEFT, IN_CSTICK_RIGHT,
     IN_MENU, IN_QUIT,
-    IN_SCREEN,          /* single-screen mode: bring the other screen up / back (frontend) */
+    IN_SCREEN,          /* bring up the bottom menu / back (frontend) */
     IN_WALK,            /* held: the circle pad at walk_speed percent (frontend, never seen by the game) */
     IN_ACTION_COUNT
 } InAction;

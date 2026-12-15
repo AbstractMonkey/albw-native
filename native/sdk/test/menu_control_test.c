@@ -1,0 +1,565 @@
+/* Prepared UI objects below 4 GiB (-no-pie). No renderer, game loop or ROM. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "../hits.h"
+#include "../../platform/platform.h"
+#include "../item_strip.h"
+int albw_strip_active(void) { return 0; }
+int albw_strip_input(PlatInput *p, uint32_t edge, int ready)
+{ (void)p; (void)edge; (void)ready; return 0; }
+
+#define PTR(a) ((uint32_t)(uintptr_t)(a))
+#define W(a,o) (*(uint32_t *)((uint8_t *)(a)+(o)))
+#define F(a,o) (*(float *)((uint8_t *)(a)+(o)))
+#define OPEN(a) ((a)[13] = (a)[14] = 3)
+static _Alignas(4) uint8_t root[512], ui[1024], manager[180], freeze[64], pages[8];
+static _Alignas(4) uint8_t box[8][32], pane[8][128], gear[128], body[336], items[820], warp[448], tab[112];
+const uint32_t DAT_00476898 = 900;
+static int visible, freezes, blocked, inspect;
+static uint32_t cursor;
+static int sounds;
+const uint32_t DAT_004578f0 = 123;
+const char s_SE_S_SELECT_004578f8[] = "SE_S_SELECT";
+void func_00533078(uint32_t page, const uint32_t *name, unsigned flags)
+{
+    assert(page && !flags && name[0] == 123 && name[1] == PTR(s_SE_S_SELECT_004578f8));
+    ++sounds;
+}
+/* Only the raw clamp and atan lookup are stand-ins. Link the actual
+ * direction converter to exercise its two thresholds and diagonals. */
+void func_003D4CD4(void *p) { (void)p; }
+void func_003D4978(void *p) { (void)p; }
+short *func_003D4C40(short *p, short *x, short *y, int a, int b)
+{ *x = a; *y = b; return p; }
+short *func_003D49C4(short *p, float *x, float *y, int a, int b, ...)
+{ *x = a / 156.f; *y = b / 156.f; return p; }
+int func_004905E0(float ratio)
+{
+    assert(ratio == 0 || ratio == 1);
+    return ratio == 0 ? 0 : 0x20000000;
+}
+uint32_t data_007142C8[1], data_00712468[1], data_0070B850[1], data_00712450[1], data_0070B728[1];
+const uint32_t DAT_0029d7d0 = 1234, DAT_001e3220 = 5678;
+int albw_menu_input(PlatInput *, int);
+uint32_t func_002BEEA8(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t func_00438C78(uint32_t);
+
+void func_0014AE1C(uint32_t f, int v)
+{
+    assert(f == PTR(freeze) && freeze[34] != v);
+    freezes += v ? 1 : -1;
+    freeze[34] = v;
+}
+int func_00520B48(uint32_t p) { assert(p); return blocked; }
+void func_0051A960(uint32_t u, uint32_t p) { assert(u == PTR(ui)); cursor = p; }
+void func_00519098(uint32_t u) { assert(u == PTR(ui)); ++visible; }
+void func_00518F7C(uint32_t u) { assert(u == PTR(ui)); --visible; }
+void func_00463E98(uint32_t slot, int b, int c, int d)
+{
+    assert(slot == 123 && b == 1 && !c && !d);
+    ++inspect;
+}
+uint32_t func_002BEEA8__decomp(uint32_t r, uint32_t b, uint32_t c, uint32_t d)
+{
+    assert(!freeze[34] && !visible && r == PTR(root));
+    return b + c + d;
+}
+uint32_t func_00438C78__decomp(uint32_t p) { return p; }
+int func_004077E4(uint32_t p, float *pt)
+{
+    uint8_t *q = (uint8_t *)(uintptr_t)p;
+    return pt[0] >= F(q,84)-12 && pt[0] <= F(q,84)+12 &&
+           pt[1] >= F(q,100)-10 && pt[1] <= F(q,100)+10;
+}
+
+static PlatInput input;
+static int context;
+static void poll(uint32_t keys, int screen, int mouse, int expect)
+{
+    input = (PlatInput){.held = keys, .screen = screen, .touch = mouse, .touch_x = 17, .touch_y = 19};
+    if (keys & KEY_CPAD_RIGHT) input.cpad_x = 156;
+    if (keys & KEY_CPAD_UP) input.cpad_y = 156;
+    assert(albw_menu_input(&input, context) == expect);
+    assert((input.held & (KEY_START|KEY_SELECT)) == (keys & (KEY_START|KEY_SELECT)));
+    if (mouse) assert(input.touch && input.touch_x == 17 && input.touch_y == 19);
+}
+
+static void reachability(AlbwHit *h, int n)
+{
+    /* Include the incoming move in each search state. A remembered
+     * return can override the default edge on a ragged row. */
+    for (int start = 0; start < n; ++start) {
+        struct State { int at; AlbwMove last; } q[1 + 10*10*4] = {{start,{0}}};
+        int seen[10][10][4] = {0}, len = 1, reached = 1 << start;
+        for (int i = 0; i < len; ++i) {
+            int at = q[i].at;
+            for (int d = 0; d < 4; ++d) {
+                AlbwMove last = q[i].last;
+                int j = albw_neighbor(h,n,at,(d==0)-(d==1),(d==2)-(d==3),&last);
+                if (at == j || seen[at][j][d]) continue;
+                seen[at][j][d] = 1;
+                reached |= 1 << j;
+                q[len++] = (struct State){j,last};
+            }
+        }
+        assert(reached == (1 << n) - 1);
+    }
+}
+
+/* Field map. Order is the live hit list. */
+static void field_map(void)
+{
+    const AlbwHit map[] = {
+        {26,148,52,56,1}, {145,104,184,184,2},
+        {29,225,59,28,3}, {124,225,130,28,4},
+        {25,26,50,52,5}, {250,184,40,40,6},
+        {285,138,68,64,7}, {254,217,130,44,8}
+    };
+    /* Also cover the map layouts from #72 with and without the area
+     * pane, Maiamai, switch and bell. A locked switch is absent. */
+    for (int flags = 0; flags < 16; flags++) {
+        AlbwHit h[10];
+        int n = 0, bell = flags & 1;
+        h[n++] = (AlbwHit){22,20,40,40,1};
+        h[n++] = (AlbwHit){22,142,36,40,2};
+        h[n++] = (AlbwHit){288,135,46,46,3};
+        h[n++] = (AlbwHit){bell ? 124 : 80,226,124,26,4};
+        h[n++] = (AlbwHit){bell ? 255 : 240,226,128,26,5};
+        if (bell) h[n++] = (AlbwHit){28,226,52,26,6};
+        if (flags & 2) h[n++] = (AlbwHit){22,72,40,40,7};
+        if (flags & 4) h[n++] = (AlbwHit){247,178,40,40,8};
+        if (flags & 8) h[n++] = (AlbwHit){145,104,184,184,9};
+        reachability(h,n);
+    }
+    /* Up, Down, Left, Right. A blocked direction keeps focus. */
+    const int next[8][4] = {
+        {4,2,0,3}, {1,3,0,5}, {0,2,2,3}, {1,3,2,7},
+        {4,0,4,1}, {6,7,1,5}, {6,5,1,6}, {5,7,3,7}
+    };
+    for (int mask = 1; mask < 256; ++mask) {
+        AlbwHit h[8];
+        int n = 0;
+        for (int i = 0; i < 8; ++i)
+            if (mask & (1 << i)) h[n++] = map[i];
+        reachability(h,n);
+        for (int i = 0; i < n; ++i) {
+            for (int d = 0; d < 4; ++d) {
+                int dx = (d == 3) - (d == 2), dy = (d == 1) - (d == 0);
+                AlbwMove move = {0};
+                int j = albw_neighbor(h,n,i,dx,dy,&move);
+                if (n == 8) assert(j == next[i][d]);
+                if (j != i) assert(albw_neighbor(h,n,j,-dx,-dy,&move) == i);
+            }
+        }
+    }
+}
+
+static void prompts(void)
+{
+    static _Alignas(4) uint8_t event[80], modal[32], skip[184], choice[128];
+    W(ui,0xa0) = PTR(modal);
+    data_0070B728[0] = PTR(event);
+    /* Each gate independently vetoes the freeze, never the live page.
+     * Include Tutorial, BellGet/Open and TutorialKinsta. */
+    for (int i = 0; i < 11; ++i) {
+        blocked = i == 0;
+        freeze[34] = i == 1 ? 1 : i == 2 ? 2 : 0;
+        W(event,68) = i == 3;
+        modal[13] = i == 4;
+        root[156] = i >= 5 && i <= 8 ? i - 4 : 0;
+        root[120] = i == 9 ? 5 : 0;
+        context = i == 10 ? MENU_NO_PLAYER : MENU_FIELD;
+        int kind = freeze[34];
+        poll(0,1,0,1);
+        assert(visible && !input.touch && !freezes);
+        poll(KEY_CPAD_RIGHT,0,0,1);
+        assert(cursor == PTR(pane[1]) && !input.touch);
+        poll(KEY_A,0,0,1);
+        assert(input.touch && input.touch_x == 133 && !(input.held & KEY_A));
+        poll(KEY_A,0,0,1);
+        assert(input.touch);
+        poll(0,0,0,1);
+        assert(!input.touch);
+        poll(KEY_A,0,1,1);
+        assert(!visible);
+        poll(0,1,0,0);
+        assert(!input.held && !freezes && freeze[34] == kind && W(root,24) == 0x180);
+    }
+    context = MENU_FIELD;
+    /* Text-only / transition. No focus, no remapping. */
+    root[14] = 4;
+    poll(0,1,0,1);
+    poll(KEY_A,0,0,1);
+    assert(input.held == KEY_A && !input.touch && !visible);
+    root[14] = 3;
+    W(root,104) = 0;
+    poll(0,0,0,1);
+    W(root,104) = 4;
+    poll(0,0,0,1);
+    assert(!freezes && visible);
+    poll(KEY_START|KEY_SELECT,0,0,0);
+    assert(!visible);
+
+    freeze[34] = 2;
+    poll(0,1,0,1);
+    freeze[34] = 0;
+    poll(0,0,0,0);
+    assert(!visible && !freezes);
+    root[156] = 4;
+    poll(0,1,0,1);
+    poll(KEY_A,0,0,1);
+    assert(input.touch);
+    root[156] = 0;
+    poll(KEY_A,0,0,0);
+    assert(!input.held && !input.touch && !freezes && !visible);
+
+    /* A touch page above Items has priority over the assignment shortcut. */
+    root[120] = 4;
+    root[156] = 6;
+    W(root,344) = PTR(items);
+    W(manager,24) = 2;
+    W(pages,4) = PTR(choice);
+    W(choice,24) = 128;
+    W(choice,104) = 4;
+    W(choice,100) = 24;
+    W(choice,92) = PTR(box[7])+24;
+    W(box[7],28) = PTR(choice)+88;
+    /* First a pad-only talk answer, then a live touch pane on the same page. */
+    box[7][22] = 2;
+    W(box[7],12) = 1;
+    poll(0,1,0,1);
+    poll(KEY_DUP|KEY_CPAD_LEFT,0,0,1);
+    assert(!visible && input.held == (KEY_DUP|KEY_CPAD_LEFT));
+    poll(KEY_A,0,0,1);
+    assert(!input.touch && input.held == KEY_A);
+    W(box[7],12) = 0;
+    box[7][22] = 64;
+    poll(0,0,0,1);
+    assert(cursor == PTR(pane[7]));
+    poll(KEY_A,0,0,1);
+    assert(input.touch && !(input.held & (KEY_A|KEY_Y)));
+    W(manager,24) = 1;
+    W(box[7],28) = PTR(root)+88;
+    poll(KEY_A,0,0,0);
+    assert(!input.touch && !input.held && !visible);
+    poll(KEY_A,0,0,0);
+    assert(!input.held);
+    root[120] = root[156] = 0;
+
+    /* Opening Skip is a direct pane, even without a player, root, cursor,
+     * hit list or freeze manager. */
+    context = MENU_NO_PLAYER;
+    W(ui,128) = W(ui,216) = data_00712468[0] = 0;
+    W(pages,0) = W(ui,0x8c) = PTR(skip);
+    OPEN(skip);
+    W(skip,0xb0) = PTR(pane[3]);
+    poll(0,1,0,1);
+    assert(!visible && !input.touch);
+    poll(KEY_START,0,0,1);
+    skip[0x90] = 1;
+    poll(0,0,0,1);
+    assert(!input.touch);
+    skip[0x90] = 2;
+    poll(0,0,0,1);
+    poll(KEY_A,0,0,1);
+    assert(input.touch && input.touch_x == 285 && input.touch_y == 25 && !(input.held & KEY_A));
+    poll(0,0,0,1);
+    assert(!input.touch);
+    skip[0x90] = 3;
+    poll(0,0,0,0);
+    skip[0x90] = 2;
+    poll(0,1,0,1);
+    poll(KEY_B,0,0,0);
+    assert(!input.held);
+    W(ui,216) = 1;
+    poll(0,1,0,1);
+    assert(visible && cursor == PTR(pane[3]));
+    context = MENU_BLOCKED;
+    poll(KEY_START,0,0,0);
+    assert(!visible && !freezes);
+    poll(0,1,0,0);
+    W(ui,0x8c) = 0;
+    W(pages,0) = W(ui,128) = PTR(root);
+    data_00712468[0] = PTR(freeze);
+    context = MENU_FIELD;
+}
+
+static void file_select(void)
+{
+    /* Parked player, UI present, root absent, live file page. */
+    static uint32_t task[86];
+    W(freeze,0x28) = PTR(task);
+    W(ui,128) = 0;
+    task[0] = DAT_0029d7d0;
+    for (int state = 0; state <= 4; ++state) {
+        task[0xc0/4] = state;
+        context = albw_menu_context(1);
+        assert(context == MENU_TITLE && albw_menu_context(0) == MENU_TITLE);
+        uint32_t keys = KEY_A|KEY_B|KEY_DUP|KEY_CPAD_LEFT|KEY_START|KEY_SELECT;
+        poll(keys,1,0,0);
+        assert(input.held == keys && !input.touch && !visible && !freezes);
+        poll(0,0,0,0);
+    }
+    task[0] = 99;
+    assert(albw_menu_context(1) == MENU_TITLE);
+    task[0] = DAT_001e3220;
+    assert(albw_menu_context(1) == MENU_NO_PLAYER);
+    assert(albw_menu_context(0) == MENU_FIELD);
+    W(freeze,0x28) = 0;
+    assert(albw_menu_context(1) == MENU_TITLE);
+    W(ui,128) = PTR(root);
+    context = MENU_FIELD;
+}
+
+#if UINTPTR_MAX == UINT32_MAX
+/* Use the original switch gate and dungeon layout decisions. Only the
+ * progress query, animation and label updates need stand-ins. */
+extern void func_00467900(int), func_0046776C(int, unsigned, unsigned, unsigned);
+extern void switch_gate(void *, int);
+static int unlocked;
+int func_00584B94(void *p, int flag) { assert(flag == 0x20a); return unlocked; }
+int func_002C00A8(int p) { return 0; }
+int func_00231524(int p) { return 0; }
+int func_002BECAC(int p, int enable) { return 0; }
+int func_002BF2BC(int p) { return 0; }
+int func_004762C4(int p, unsigned b, unsigned c, unsigned d) { return 0; }
+int func_0066E65C(unsigned *p, uint8_t state) { return 0; }
+
+static void map_layouts(void)
+{
+    static _Alignas(4) uint8_t map[0x450], button[6][192];
+    AlbwHit h[HIT_CAP];
+    for (int i = 0; i < 6; i++) {
+        OPEN(button[i]);
+        W(button[i],0x14) = PTR(box[i]);
+        W(box[i],0) = PTR(button[i]);
+        W(box[i],4) = PTR(pane[i]);
+        W(box[i],28) = PTR(box[i+1])+24;
+        F(pane[i],60) = 24;
+        F(pane[i],64) = 20;
+        F(pane[i],72) = F(pane[i],92) = 1;
+        F(pane[i],84) = 35-160;
+    }
+    W(box[0],28) = PTR(root)+88;
+    F(pane[0],84) = 247-160;
+    F(pane[0],100) = 120-178;
+    for (unlocked = 0; unlocked <= 1; unlocked++) {
+        switch_gate(button[0],1);
+        assert(albw_hits(PTR(root),h) == unlocked);
+        switch_gate(button[0],0);
+        assert(!albw_hits(PTR(root),h));
+    }
+    W(box[0],28) = PTR(box[1])+24;
+    W(box[5],28) = PTR(root)+88;
+    F(pane[0],84) = 35-160;
+    for (int i = 0; i < 4; i++) {
+        W(button[i],0) = DAT_00476898;
+        W(map,0x108+i*4) = PTR(button[i]);
+    }
+    W(map,0x11c) = PTR(button[4]);
+    W(map,0x120) = PTR(button[5]);
+    F(pane[4],100) = 120-20;
+    F(pane[5],100) = 120-180;
+    map[0x125] = map[0x127] = 1;
+    for (int count = 1; count <= 8; count++) {
+        int rows = count > 4 ? 3 : count;
+        map[0x124] = map[0x128] = count;
+        map[0x126] = rows;
+        for (int i = 0; i < 4; i++)
+            F(pane[i],100) = 23 + (i - (rows-1)*0.5f)*43;
+        for (int selected = 1; selected <= rows; selected++) {
+            map[299] = selected;
+            func_00467900(PTR(map));
+            func_0046776C(PTR(map),0,0,0);
+            int n = albw_hits(PTR(root),h);
+            assert(n == rows-1 + 2*(count > 4));
+            for (int i = 0; i < n; i++) {
+                int x,y;
+                assert(albw_aim(h,i,&x,&y) && x == 35);
+                if (count == 2) assert(y == (selected == 1 ? 75 : 118));
+            }
+            for (int bell = 0; bell <= 1; bell++) {
+                int m = n;
+                h[m++] = (AlbwHit){288,138,46,46,1};
+                h[m++] = (AlbwHit){bell ? 124 : 80,226,120,26,2};
+                h[m++] = (AlbwHit){bell ? 255 : 240,226,120,26,3};
+                if (bell) h[m++] = (AlbwHit){28,226,52,26,4};
+                reachability(h,m);
+            }
+        }
+    }
+}
+#endif
+
+int main(void)
+{
+    data_007142C8[0] = PTR(ui);
+    data_00712468[0] = PTR(freeze);
+    data_0070B850[0] = PTR(manager);
+    data_00712450[0] = 1;
+    W(ui,128) = PTR(root);
+    W(ui,216) = 1;
+    W(root,24) = 0x180;
+    W(root,104) = 4;
+    OPEN(root);
+    manager[164] = 1;
+    W(manager,24) = 1;
+    W(manager,28) = 2;
+    W(manager,32) = PTR(pages);
+    W(pages,0) = PTR(root);
+    W(root,92) = PTR(box[0])+24;
+    W(root,100) = 24;
+#if UINTPTR_MAX == UINT32_MAX
+    map_layouts();
+#endif
+    /* tabs, world switch, scope, dungeon up/down and a floor */
+    int xy[][2] = {{35,220},{133,220},{250,220},{285,25},{22,38},{275,61},{275,166},{275,113}};
+    for (int i = 0; i < 8; ++i) {
+        W(box[i],0) = PTR(root);
+        W(box[i],4) = PTR(pane[i]);
+        W(box[i],28) = i == 7 ? PTR(root)+88 : PTR(box[i+1])+24;
+        F(pane[i],60) = 24;
+        F(pane[i],64) = 20;
+        F(pane[i],72) = F(pane[i],92) = 1;
+        F(pane[i],84) = xy[i][0]-160;
+        F(pane[i],100) = 120-xy[i][1];
+    }
+    AlbwHit hits[HIT_CAP];
+    for (int mask = 0; mask < 256; ++mask) {
+        for (int i = 0; i < 8; ++i) box[i][22] = (mask >> i & 1) * 64;
+        int n = albw_hits(PTR(root), hits);
+        assert(n == __builtin_popcount(mask));
+        reachability(hits,n);
+        for (int i = 0; i < n; ++i) {
+            int x,y;
+            assert(albw_aim(hits,i,&x,&y) && x == hits[i].x && y == hits[i].y);
+        }
+    }
+    field_map();
+    file_select();
+    int x,y;
+    hits[1] = hits[0];
+    assert(!albw_aim(hits,1,&x,&y));
+    poll(KEY_START|KEY_SELECT,0,0,0);
+    poll(0,1,0,1);
+    assert(visible == 1 && freezes == 1 && cursor == PTR(pane[0]) && !input.touch);
+    int initial = sounds;
+    poll(KEY_DLEFT,0,0,1);
+    assert(cursor == PTR(pane[0]) && sounds == initial);
+    poll(KEY_DRIGHT,0,0,1);
+    poll(0,0,0,1);
+    assert(cursor == PTR(pane[1]) && !input.touch);
+    poll(KEY_CPAD_RIGHT,0,0,1);
+    assert(!input.touch);
+    poll(0,0,0,1);
+    int before = sounds;
+    for (int frame = 0; frame < 100; ++frame) {
+        poll(KEY_CPAD_UP,0,0,1);
+        assert(cursor == PTR(pane[6]) && !input.touch && sounds == before + 1);
+    }
+    /* Still held at 0.25, released below it. A new edge needs 0.5. */
+    int axes[] = {39, 38, 77, 78};
+    for (int i = 0; i < 4; ++i) {
+        input = (PlatInput){.cpad_y=axes[i], .held=KEY_CPAD_UP};
+        assert(albw_menu_input(&input,context) && !input.cpad_y);
+        assert(cursor == PTR(pane[i == 3 ? 7 : 6]));
+    }
+    for (int i = 0; i < 100; ++i) poll(KEY_DDOWN,0,0,1);
+    assert(sounds == before + 3);
+    assert(cursor == PTR(pane[6]) && !input.touch);
+    poll(KEY_A|KEY_DLEFT,0,0,1);
+    assert(sounds == before + 3);
+    assert(input.touch && input.touch_x == 275 && input.touch_y == 166 && !(input.held & KEY_A));
+    W(root,104) = 0; /* temporary lockout during map switch */
+    poll(KEY_A|KEY_DUP,0,0,1);
+    W(root,104) = 4;
+    assert(input.touch && input.touch_y == 166);
+    poll(0,0,0,1);
+    assert(!input.touch);
+    poll(KEY_A,0,1,1);
+    assert(!visible);
+    poll(0,0,0,1);
+    poll(KEY_DRIGHT,0,0,1);
+    assert(visible && !input.touch);
+    /* From 1, Up then Right visits 4 then 5. Right then Up would end at 6. */
+    assert(cursor == PTR(pane[1]));
+    before = sounds;
+    poll(KEY_CPAD_UP|KEY_CPAD_RIGHT,0,0,1);
+    assert(cursor == PTR(pane[5]) && sounds == before + 2);
+    poll(KEY_START,0,0,0);
+    assert(!visible && !freezes && W(root,24) == 0x180);
+    assert(!root[0x70]);
+    poll(0,1,0,1);
+    assert(root[0x70] == 3);
+    root[0x70] = 1; /* tutorial takes over */
+    root[0x9c] = 4;
+    poll(0,0,0,0);
+    assert(root[0x70] == 1 && !freezes);
+    root[0x70] = root[0x9c] = 0;
+    W(root,24) |= 64;
+    poll(0,1,0,1);
+    poll(0,1,0,0);
+    assert(W(root,24) & 64);
+    W(root,24) &= ~64u;
+    poll(0,1,0,1);
+    input = (PlatInput){.held = KEY_START | KEY_SELECT};
+    assert(!albw_menu_input(&input,1) && !visible && !freezes);
+    assert(input.held == (KEY_START | KEY_SELECT));
+    prompts();
+    poll(0,1,0,1);
+    W(manager,24) = 2;
+    poll(0,0,0,0);
+    assert(!freezes);
+    W(manager,24) = 1;
+    poll(0,1,0,1);
+    poll(KEY_B,0,0,0);
+    poll(0,1,0,1);
+    poll(0,1,0,0);
+    poll(0,1,0,1);
+    W(root,0x130) = PTR(tab);
+    tab[0x5f] = 1;
+    assert(func_002BEEA8(PTR(root),1,2,3) == 6);
+    root[120] = 3;
+    W(pages,0) = W(ui,84) = PTR(gear);
+    ui[88] = 3;
+    W(gear,120) = PTR(body);
+    OPEN(body);
+    W(body,200) = 123;
+    poll(KEY_DUP|KEY_CPAD_LEFT,0,0,1);
+    assert(input.held == (KEY_DUP|KEY_CPAD_LEFT) && !input.touch);
+    poll(KEY_A,0,0,1);
+    assert(inspect == 1 && !input.touch);
+    poll(0,1,0,1);
+    assert(input.held == KEY_B);
+    root[120] = 0;
+    poll(0,0,0,0);
+    W(pages,0) = PTR(root);
+    root[120] = 4;
+    root[156] = 6;
+    W(root,344) = PTR(items);
+    poll(KEY_A,1,0,1);
+    assert(input.held == KEY_Y && !input.touch);
+    /* The game samples input once per frame and plat_poll can run more than once
+     * in between (pump while waiting for vblank): Y stays held with A, never A. */
+    poll(KEY_A,0,0,1);
+    assert(input.held == KEY_Y);
+    poll(KEY_A,0,0,1);
+    assert(input.held == KEY_Y);
+    poll(0,0,0,1);
+    assert(!input.held);
+    poll(KEY_X|KEY_CPAD_DOWN,0,0,1);
+    assert(input.held == (KEY_X|KEY_CPAD_DOWN));
+    root[120] = 0;
+    poll(0,0,0,0);
+    root[120] = 1;
+    W(pages,0) = func_00438C78(PTR(warp));
+    poll(KEY_DLEFT,1,0,1);
+    assert(input.held == KEY_DLEFT);
+    poll(KEY_A,0,0,1);
+    assert(input.held == KEY_A && !input.touch);
+    warp[0x1b2] = 1;
+    poll(0,0,0,0);
+    assert(!freezes && !visible);
+    puts("menu_control: live hits, reachability, native pages and freeze handoff passed");
+}

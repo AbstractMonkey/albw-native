@@ -1,10 +1,11 @@
-/* compilefix: USA 0046019C (message / queue update; Ghidra, non-matching): the decompiled text wrote `DAT_00460514 = iVar6` in the
+/* compilefix: USA 0046019C (item shortcut open; Ghidra, non-matching): the decompiled text wrote `DAT_00460514 = iVar6` in the
  * loop condition - DAT_00460514 is a literal-pool word in the code (Ghidra merged a register with the pool slot it was loaded
  * from). The ARM code never writes there and reloads the constant each time, so the write is dropped; it faulted (the pool is
  * read-only): crash at frame 4165, fault address 0x08db1a64 = DAT_00460514. Same source as the linked object
  * (ghidra_analyzed5_v4) otherwise. Confidence: high. */
 // MAPFIX-INTEGRATED v1
 #include "ghidra_types.h"
+extern int albw_strip_preview(unsigned layout);
 
 extern int func_001B6C2C(int *param_1,undefined4 param_2,undefined4 param_3,int param_4);
 extern int func_00231340(short *param_1);
@@ -169,12 +170,18 @@ LAB_004603a0:
   *(char *)(param_1 + 0x46) = (char)iVar6;
   iVar6 = func_00556AA8(iVar5,(int)*(char *)((int)param_1 + 0x11b));
   *(char *)((int)param_1 + 0x119) = (char)iVar6;
-  func_003616D4(iVar5,(int)*(char *)((int)param_1 + 0x11a),0xffffffff);
-  func_003616D4(iVar5,(int)*(char *)((int)param_1 + 0x11b),0xffffffff);
+  /* Only the synchronous controller open previews without unequipping.
+   * Touch still makes both original requests. */
+  int preview = albw_strip_preview((unsigned)param_1);
+  if (!preview) {
+    func_003616D4(iVar5,(int)*(char *)((int)param_1 + 0x11a),0xffffffff);
+    func_003616D4(iVar5,(int)*(char *)((int)param_1 + 0x11b),0xffffffff);
+  }
   piVar9 = param_1 + 0x31;
   iVar6 = 0;
   *(char *)(param_1 + 0x49) = (char)param_1[0x34] + -1;
-  if (param_1[0x34] != 0) {
+  /* Empty slots would match invisible -1 padding. Keep the last real entry. */
+  if (param_1[0x34] != 0 && !(preview && (char)param_1[0x46] == -1)) {
     do {
       param_4 = param_1[0x33] + iVar6;
       if (param_1[0x32] <= (int)param_4) {

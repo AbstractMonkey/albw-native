@@ -10,7 +10,7 @@ for a in 00115C54 00115C70 00115C8C 00115D70 00115D88 00115DAC 00115E10 00115DC8
     SRC+=(native/gameplay/func_$a.c)
 done
 for m in 32 64; do
-    clang -m$m -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ffp-contract=off \
+    clang -m$m -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -msse2 -mfpmath=sse -ffp-contract=off \
         -Inative/include -I../albw-decomp-ai/shared/include "${SRC[@]}" -lm -o "$OUT/test_math$m"
     "$OUT/test_math$m"
 done

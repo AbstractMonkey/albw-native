@@ -23,6 +23,7 @@ static char g_pad_obj;
 static const struct { const char *name; SDL_Scancode sc; } g_key_map[] = {
     {"A", SDL_SCANCODE_A}, {"B", SDL_SCANCODE_B}, {"I", SDL_SCANCODE_I}, {"J", SDL_SCANCODE_J},
     {"K", SDL_SCANCODE_K}, {"L", SDL_SCANCODE_L}, {"Q", SDL_SCANCODE_Q}, {"S", SDL_SCANCODE_S},
+    {"E", SDL_SCANCODE_E}, {"R", SDL_SCANCODE_R},
     {"W", SDL_SCANCODE_W}, {"X", SDL_SCANCODE_X}, {"Z", SDL_SCANCODE_Z},
     {"Return", SDL_SCANCODE_RETURN}, {"Escape", SDL_SCANCODE_ESCAPE}, {"Tab", SDL_SCANCODE_TAB},
     {"Backspace", SDL_SCANCODE_BACKSPACE}, {"Right Shift", SDL_SCANCODE_RSHIFT},
@@ -278,6 +279,28 @@ static void test_defaults_and_migration(void) {
     CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
     CHECK(c.overrides[0].bind[IN_MENU][0] == 0);
 
+    /* 13. Built-in ZL = E / ZR = R are dropped, like WALK, when an existing input.cfg already uses the key */
+    write_cfg(cfg_path, "[keyboard]\nDUP = E\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.key[IN_DUP], "E"));
+    CHECK(c.key[IN_ZL][0] == 0);
+    CHECK(!strcmp(c.key[IN_ZR], "R"));
+    write_cfg(cfg_path, "[keyboard]\nY = Space & R\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.key[IN_ZL], "E"));
+    CHECK(c.key[IN_ZR][0] == 0);
+    /* an explicit ZL binding is the player's, even on a shared key */
+    write_cfg(cfg_path, "[keyboard]\nDUP = E\nZL = E\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.key[IN_DUP], "E") && !strcmp(c.key[IN_ZL], "E"));
+    write_cfg(cfg_path, "[keyboard]\nA = X\n");
+    CHECK(input_load(cfg_path) == 0);
+    input_get_config(&c);
+    CHECK(!strcmp(c.key[IN_ZL], "E") && !strcmp(c.key[IN_ZR], "R"));
+
     remove(cfg_path);
     rmdir(dir);
 }
@@ -309,6 +332,22 @@ static void test_l3_r3_and_suppression(void) {
     PlatInput pi;
     step_frame(&pi);
     CHECK(!pi.menu && !pi.screen);
+
+    /* Both shortcut keys and both analog triggers reach the same HID bits. */
+    for (int i = 0; i < 2; ++i) {
+        uint32_t kb, gp, cp, mask = i ? KEY_ZR : KEY_ZL;
+        int sc = i ? SDL_SCANCODE_R : SDL_SCANCODE_E;
+        int axis = i ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER : SDL_GAMEPAD_AXIS_LEFT_TRIGGER;
+        g_keys[sc] = true;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && kb == mask && !gp);
+        g_keys[sc] = false;
+        g_pad_axis[axis] = 8192;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && !gp);
+        g_pad_axis[axis] = 24576;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && gp == mask);
+        g_pad_axis[axis] = 0;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && !gp);
+    }
 
     /* L3 alone opens pause menu on press edge without triggering R3 screen flip */
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;

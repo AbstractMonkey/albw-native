@@ -24,7 +24,9 @@ extern undefined4 DAT_0068042c;
 
 /* WARNING: Variable defined which should be unmapped: objStack_140 */
 
-float func_0068010C(byte *param_1,byte *param_2,uint param_3,float fparam_0)
+extern int albw_arabic;
+extern void rtl_print_glyph(void *, const void *, uint, const void *);
+float albw_print_original(byte *param_1,byte *param_2,uint param_3,float fparam_0)
 
 {
   bool bVar1;
@@ -276,7 +278,8 @@ LAB_00680568:
           fVar14 = (float)VectorSignedToFloat(-iVar6,(byte)(in_fpscr >> 0x15) & 3);
           *(float *)(param_1 + 0x14) =
                *(float *)(param_1 + 0x14) + fVar14 * *(float *)(param_1 + 0xc);
-          func_0041E2D8((undefined4 *)param_1,(int)&local_118);
+          if (albw_arabic) rtl_print_glyph(param_1, &local_118, uVar5, local_e0);
+          else func_0041E2D8((undefined4 *)param_1,(int)&local_118);
           *(int *)(param_1 + 0x14) = (int)lVar19;
           local_b0 = CONCAT22((*(undefined2 *)((char *)&local_b0 + 2)),(short)uVar5);
           goto LAB_006805d8;

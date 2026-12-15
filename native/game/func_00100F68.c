@@ -1,4 +1,5 @@
 #include "ghidra_types.h"
+#include "../arabic/archive.h"
 
 extern int func_00101E00(int *param_1);
 extern int func_00101E6C(int *param_1);
@@ -105,6 +106,11 @@ void func_00100F68(void)
   #define local_30 ((undefined4 *)(albw_frame + 0xe0))
   iVar2 = func_00102290();
   uVar12 = func_001022A0();
+  /* The translated RegionBoot grows by 260096 decoded bytes. Leave room
+   * for the font and loading overhead in the existing 64 MiB device area
+   * before HeapMgr takes it. The stock commitment is 0x3860000. */
+  cfg_language();
+  if (albw_arabic) iVar2 += 0x80000;
   func_00102304((iVar2 - (int)uVar12) - 0x60000U & 0xfffff000);
   func_00103210(local_30);
   local_30[0] = func_001022F4();

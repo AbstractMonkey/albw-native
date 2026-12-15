@@ -3,24 +3,28 @@
  *
  * Portrait: the top screen above the bottom one across the full width, the controls in the space
  * below. Landscape: both screens in the middle, the controls in the side bars (left: circle pad, L,
- * Select; right: A B X Y, R, Start). Every finger is tracked on its own, so the circle pad can be held
- * while a button or the touch screen is pressed. A finger that lands on the bottom screen is the
- * stylus (SDL's touch-to-mouse emulation is off). layout.cfg touch_controls (Esc > Video > Touch controls:
+ * MENU, Select; right: A B X Y, R, Start, and SCREEN in single-screen mode). Every finger is tracked on
+ * its own, so the circle pad can be held while a button or the touch screen is pressed. A finger that lands on the bottom screen is the
+ * stylus (SDL's touch-to-mouse emulation is off). layout.cfg touch_controls (Esc > Screens > On-screen controls:
  * on / off / auto = hidden while a controller is connected; GitHub issues 23, 25); ALBW_VPAD=0 hides them
  * always. Hidden, the bottom screen still takes the finger as the stylus and Back opens the menu. */
 
 enum { VP_PAD = 100, VP_STYLUS = 200, VP_MAXF = 10 };
-typedef struct { float x, y, w, h; uint32_t key; const char *label; int round; } VBtn;
+/* what a button does: a game key (VBtn.key), the port's menu, or the SCREEN binding (key 0 for both) */
+enum { VP_GAME, VP_MENU, VP_SCREEN };
+typedef struct { float x, y, w, h; uint32_t key; const char *label; int round, act; } VBtn;
 static VBtn vp_btn[12];
 static int vp_nbtn;
 static float vp_px, vp_py, vp_pr;   /* circle pad centre / radius (pixels) */
 static int vp_portrait;
 static int vp_shown = -1;   /* what the last vpad_layout used (vpad_poll: re-layout when it changes) */
 static int vp_ww, vp_wh;
-static struct { SDL_FingerID id; int what; float x, y; } vp_f[VP_MAXF];
+/* what: the control under the finger (a button index, VP_PAD, VP_STYLUS, -1); first: what it touched down on.
+ * Indexes outlive a re-layout (every poll), so a button that comes and goes (SCREEN) is added last. */
+static struct { SDL_FingerID id; int what, first; float x, y; } vp_f[VP_MAXF];
 static int vp_nf;
 static int vp_menu_tap;   /* the MENU button was touched (taken by vpad_menu_tap) */
-#define VP_MENU_KEY 0u    /* MENU: no game key; opens the port's menu */
+static int vp_screen_tap; /* the SCREEN button was touched (taken by vpad_screen_tap) */
 
 static int vp_enabled(void) {
     const char *e = getenv("ALBW_VPAD");
@@ -46,9 +50,12 @@ static int vpad_portrait_both(void) {
     return wh > ww;
 }
 
-static void vp_add(float cx, float cy, float w, float h, uint32_t key, const char *label, int round) {
+static void vp_add_act(float cx, float cy, float w, float h, uint32_t key, const char *label, int round, int act) {
     if (vp_nbtn < (int)(sizeof vp_btn / sizeof vp_btn[0]))
-        vp_btn[vp_nbtn++] = (VBtn){cx, cy, w, h, key, label, round};
+        vp_btn[vp_nbtn++] = (VBtn){cx, cy, w, h, key, label, round, act};
+}
+static void vp_add(float cx, float cy, float w, float h, uint32_t key, const char *label, int round) {
+    vp_add_act(cx, cy, w, h, key, label, round, VP_GAME);
 }
 
 /* the A B X Y diamond around (cx, cy): r = button radius, d = distance from the centre */
@@ -83,7 +90,7 @@ static void vpad_layout(int ww, int wh, Layout *l) {
         l->wh = wh;
         float y0 = (float)sh, h = (float)(wh - sh), w = (float)ww;
         float s = fminf(w, 1.25f * h);
-        vp_add(0.50f * w, y0 + 0.08f * h, 0.16f * w, 0.07f * h, VP_MENU_KEY, "MENU", 0);
+        vp_add_act(0.50f * w, y0 + 0.08f * h, 0.16f * w, 0.07f * h, 0, "MENU", 0, VP_MENU);
         vp_add(0.15f * w, y0 + 0.08f * h, 0.24f * w, 0.09f * h, KEY_L, "L", 0);
         vp_add(0.85f * w, y0 + 0.08f * h, 0.24f * w, 0.09f * h, KEY_R, "R", 0);
         vp_px = 0.27f * w, vp_py = y0 + 0.50f * h, vp_pr = 0.15f * s;
@@ -103,12 +110,18 @@ static void vpad_layout(int ww, int wh, Layout *l) {
     float side = fmaxf(fminf(left, w - right), w / 6);
     float s = fminf(side * 1.6f, h * 0.8f);
     vp_add(side * 0.5f, 0.10f * h, side * 0.75f, 0.10f * h, KEY_L, "L", 0);
-    vp_add(side * 0.5f, 0.22f * h, side * 0.45f, 0.08f * h, VP_MENU_KEY, "MENU", 0);
+    vp_add_act(side * 0.5f, 0.22f * h, side * 0.45f, 0.08f * h, 0, "MENU", 0, VP_MENU);
     vp_add(w - side * 0.5f, 0.10f * h, side * 0.75f, 0.10f * h, KEY_R, "R", 0);
     vp_px = side * 0.5f, vp_py = 0.55f * h, vp_pr = 0.30f * s;
     vp_face(w - side * 0.5f, 0.55f * h, 0.13f * s, 0.23f * s);
     vp_add(side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_SELECT, "SELECT", 0);
     vp_add(w - side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_START, "START", 0);
+    /* single-screen mode: SCREEN under R (as MENU is under L), sized like Select / Start. Start no longer
+     * brings the bottom screen up, so without it a touch-only player could not reach it; it does what the
+     * SCREEN binding does (plat_poll). Not in portrait (both screens shown) or with a second display.
+     * Last in vp_btn: a held finger keeps its button when SCREEN comes or goes. */
+    if (g_layout_cfg.single_screen && !s2_active())
+        vp_add_act(w - side * 0.5f, 0.22f * h, side * 0.6f, 0.08f * h, 0, "SCREEN", 0, VP_SCREEN);
 }
 
 /* the control under (x, y): a button index, VP_PAD, VP_STYLUS or -1 */
@@ -145,8 +158,11 @@ static int vpad_event(const SDL_Event *e) {
             vp_nf++;
         }
         vp_f[k].id = e->tfinger.fingerID;
-        vp_f[k].what = vp_hit(x, y, 1);
-        if (vp_f[k].what >= 0 && vp_f[k].what < vp_nbtn && vp_btn[vp_f[k].what].key == VP_MENU_KEY) vp_menu_tap = 1;
+        vp_f[k].what = vp_f[k].first = vp_hit(x, y, 1);
+        if (vp_f[k].what >= 0 && vp_f[k].what < vp_nbtn) {   /* on touching it, not on sliding onto it */
+            if (vp_btn[vp_f[k].what].act == VP_MENU) vp_menu_tap = 1;
+            if (vp_btn[vp_f[k].what].act == VP_SCREEN) vp_screen_tap = 1;
+        }
     } else if (k == vp_nf) {
         return 1;
     } else if (e->type != SDL_EVENT_FINGER_MOTION) {
@@ -163,6 +179,13 @@ static int vpad_event(const SDL_Event *e) {
 static int vpad_menu_tap(void) {
     int t = vp_menu_tap;
     vp_menu_tap = 0;
+    return t;
+}
+
+/* the SCREEN button was touched since the last call: plat_poll treats it as the SCREEN binding (in.screen) */
+static int vpad_screen_tap(void) {
+    int t = vp_screen_tap;
+    vp_screen_tap = 0;
     return t;
 }
 
@@ -291,9 +314,12 @@ static void vpad_draw(void) {
 
     for (int i = 0; i < vp_nbtn; i++) {
         const VBtn *b = &vp_btn[i];
-        float ba = (held & b->key) ? a * 2.4f : a;
+        int down = (held & b->key) != 0;
+        for (int f = 0; f < vp_nf && b->act == VP_SCREEN; f++)   /* lit while the finger that pressed it holds it */
+            down |= vp_f[f].what == i && vp_f[f].first == i;
+        float ba = down ? a * 2.4f : a;
         UiCol bg = { 1.0f, 1.0f, 1.0f, ba };
-        UiCol bd = { 1.0f, 1.0f, 1.0f, (held & b->key) ? 0.65f : a * 1.3f };
+        UiCol bd = { 1.0f, 1.0f, 1.0f, down ? 0.65f : a * 1.3f };
         if (b->round) {
             ui_circle(b->x, b->y, b->w * 0.5f, bg);
             ui_circle_ring(b->x, b->y, b->w * 0.5f, 1.5f, bd);

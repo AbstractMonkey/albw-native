@@ -63,10 +63,13 @@ void albw_fs_ss_load(SsBuf *b);
 int albw_mem_ss_region(int i, uint8_t **base, uint32_t *committed);
 int albw_mem_ss_resize(int i, uint32_t committed);
 size_t light_ss_export(void **out);
+int light_ss_check(const void *in, size_t n);
 int light_ss_import(const void *in, size_t n);
 size_t render_pool_export(void **out);
+int render_pool_check(const void *in, size_t n);
 int render_pool_import(const void *in, size_t n);
 size_t fraglight_export(void **out);
+int fraglight_check(const void *in, size_t n);
 int fraglight_import(const void *in, size_t n);
 size_t h3d_ss_state(void *buf, size_t n, int restore);
 void render_ss_loaded(void);
@@ -1047,6 +1050,10 @@ static void do_load(int slot) {
     const void *lsd = ss_get_section(b, TAG('L', 'S', 'I', 'D'), &ln);
     if (!vram || !arena || !h3 || !pool || !flr || !lsd || b->err) FAIL("damaged state");
     if (hn != h3d_ss_state(NULL, 0, 0)) FAIL("damaged state (models)");
+    /* the renderer sections' own contents too, while the load can still be refused: their imports run
+       after the write-back below, where a bad one could only be fatal (GitHub #119) */
+    if (render_pool_check(pool, pn) || fraglight_check(flr, fn) || light_ss_check(lsd, ln))
+        FAIL("damaged state (renderer)");
     size_t fs_at = b->rd;
     if (albw_fs_ss_check(b, why, sizeof why) || albw_gfx_ss_check(b, why, sizeof why)) goto fail;
     size_t os_at = b->rd;

@@ -6,7 +6,7 @@
  *
  *     widescreen   the top screen is wider, so the view is widened to match (more at the sides)
  *     zoom out     the view angle is opened in both directions, so everything is drawn smaller and
- *                  more of it fits (Esc > Video > Zoom out, PageUp / PageDown)
+ *                  more of it fits (Esc > Display > Camera zoom out, PageUp / PageDown)
  *
  * Only cameras with the top screen's shape are changed; the bottom screen and square render targets keep
  * the original view. The same two factors are applied to the matrix used to decide what to draw

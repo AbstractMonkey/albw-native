@@ -138,6 +138,17 @@ static void write_bytes(const char *path, const void *data, size_t len) {
     CHECK(fclose(f) == 0);
 }
 
+/* albw_upd_rm_race_hook for the GitHub #135 race test: the first time the delete is about to open a folder
+ * named "sub", move that folder away and put a link to an outside folder at its name */
+static const char *g_race_outside, *g_race_moved;
+static int g_race_fired;
+static void race_swap_hook(int parent_fd, const char *name) {
+    if (g_race_fired || strcmp(name, "sub")) return;
+    g_race_fired = 1;
+    CHECK(renameat(parent_fd, name, AT_FDCWD, g_race_moved) == 0);
+    CHECK(symlinkat(g_race_outside, parent_fd, name) == 0);
+}
+
 static int file_equals(const char *path, const void *data, size_t len) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
@@ -591,6 +602,38 @@ static void test_hardening_helpers(void) {
         CHECK(albw_upd_fs_rm_rf(link_path) == 0);
         CHECK(!albw_upd_fs_exists(link_path));
         CHECK(file_equals(target_file, "KEEPME", 6));   /* target untouched! */
+    }
+
+    /* GitHub #135 (texture-pack SPEC F2): a folder swapped for a link to an outside folder between the
+       parent's enumeration and the descent is removed as the link; the outside folder is never entered */
+    {
+        char victim[512], sub[600], keep[600], outside[512], outfile[600], moved[512];
+        snprintf(victim, sizeof victim, "%s/race_victim", g_root);
+        snprintf(sub, sizeof sub, "%s/sub", victim);
+        snprintf(keep, sizeof keep, "%s/sub/inner.bin", victim);
+        snprintf(outside, sizeof outside, "%s/race_outside", g_root);
+        snprintf(outfile, sizeof outfile, "%s/precious.bin", outside);
+        snprintf(moved, sizeof moved, "%s/race_moved", g_root);
+        write_bytes(keep, "INNER", 5);
+        write_bytes(outfile, "KEEPME", 6);
+        g_race_outside = outside;
+        g_race_moved = moved;
+        g_race_fired = 0;
+        albw_upd_rm_race_hook = race_swap_hook;
+        CHECK(albw_upd_fs_rm_rf(victim) == 0);
+        albw_upd_rm_race_hook = NULL;
+        CHECK(g_race_fired == 1);
+        CHECK(!albw_upd_fs_exists(victim));
+        CHECK(file_equals(outfile, "KEEPME", 6));   /* the link's target survives */
+        snprintf(p, sizeof p, "%s/inner.bin", moved);
+        CHECK(file_equals(p, "INNER", 5));          /* the folder moved away before the swap is not ours to delete */
+        CHECK(albw_upd_fs_rm_rf(moved) == 0 && albw_upd_fs_rm_rf(outside) == 0);
+        /* missing path, trailing slash, nested tree */
+        CHECK(albw_upd_fs_rm_rf(victim) == 0);
+        snprintf(p, sizeof p, "%s/a/b/c/d.bin", victim);
+        write_bytes(p, "D", 1);
+        snprintf(p, sizeof p, "%s/", victim);
+        CHECK(albw_upd_fs_rm_rf(p) == 0 && !albw_upd_fs_exists(victim));
     }
 
     /* F9: reserved name rejects 8.3 short-name '~' */
