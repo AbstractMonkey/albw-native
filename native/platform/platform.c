@@ -3556,20 +3556,28 @@ static __attribute__((noinline)) void plat_sub_present(SDL_Window *w) {
     g_comp_repeat = 0;
     g_sub_b_call = plat_ticks_ns();
 }
+/* a percentile in ms; one in the histogram's open-ended last bin is only a lower bound: ">40.94" */
+static const char *plat_pct_ms(char *buf, size_t n, const PaceHist *h, unsigned pct) {
+    uint64_t v = pace_hist_pct(h, pct), edge = (uint64_t)(PACE_HIST_BINS - 1) * PACE_HIST_BIN_NS;
+    if (h->n && v >= edge) snprintf(buf, n, ">%.2f", edge / 1e6);
+    else snprintf(buf, n, "%.3f", v / 1e6);
+    return buf;
+}
 static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) {
     const PaceHist *h = &g_swap_hist, *a = &g_swapa_hist, *b = &g_swapb_hist, *lt = &g_late_hist;
     uint64_t canon = g_sub.snaps + g_sub.gaps + g_sub.drops;
+    char p[9][16];
     fprintf(f, "pace-sub: %sframe rate 120 %s | ticks %llu: in-between %llu, canonical only %llu (snapped %llu, gap %llu, "
-            "dropped %llu) | late ticks %llu, losses %llu | swaps %llu: interval p50 %.3f p95 %.3f p99 %.3f ms (min %.3f "
-            "max %.3f) | swap wait in-between p50 %.3f p99 %.3f, canonical p50 %.3f p99 %.3f ms | late p50 %.3f p99 %.3f "
+            "dropped %llu) | late ticks %llu, losses %llu | swaps %llu: interval p50 %s p95 %s p99 %s ms (min %.3f "
+            "max %.3f) | swap wait in-between p50 %s p99 %s, canonical p50 %s p99 %s ms | late p50 %s p99 %s "
             "max %.3f ms\n", tag,
             g_sub.active ? (g_sub.lost ? "lost (60 Hz pacing until the retry)" : "on") : pace_sub_reason_name(g_sub_reason),
             (unsigned long long)g_sub.ticks, (unsigned long long)g_sub.subs, (unsigned long long)canon,
             (unsigned long long)g_sub.snaps, (unsigned long long)g_sub.gaps, (unsigned long long)g_sub.drops,
             (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.losses, (unsigned long long)h->n,
-            pace_hist_pct(h, 50) / 1e6, pace_hist_pct(h, 95) / 1e6, pace_hist_pct(h, 99) / 1e6, h->min / 1e6, h->max / 1e6,
-            pace_hist_pct(a, 50) / 1e6, pace_hist_pct(a, 99) / 1e6, pace_hist_pct(b, 50) / 1e6, pace_hist_pct(b, 99) / 1e6,
-            pace_hist_pct(lt, 50) / 1e6, pace_hist_pct(lt, 99) / 1e6, lt->max / 1e6);
+            plat_pct_ms(p[0], 16, h, 50), plat_pct_ms(p[1], 16, h, 95), plat_pct_ms(p[2], 16, h, 99), h->min / 1e6,
+            h->max / 1e6, plat_pct_ms(p[3], 16, a, 50), plat_pct_ms(p[4], 16, a, 99), plat_pct_ms(p[5], 16, b, 50),
+            plat_pct_ms(p[6], 16, b, 99), plat_pct_ms(p[7], 16, lt, 50), plat_pct_ms(p[8], 16, lt, 99), lt->max / 1e6);
 }
 static void plat_sub_final_report(void) {
     if (g_sub_ever) plat_sub_report(stderr, "final ");
