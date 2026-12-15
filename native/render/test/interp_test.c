@@ -2071,7 +2071,7 @@ static void test_light_nonfinite(void)
  * jumped (a respawn, a set switch); it is INTERP_CUT_TELEPORT with out = curr at every alpha, which the caller
  * world-holds. The guard is in world space: a large view-space change from the camera alone interpolates, a
  * world jump the camera follows (identical view-space values) still cuts. Directions keep their own guards */
-static void test_light_pos_jump_guard(void)
+static void test_light_pos_teleport_world(void)
 {
     float id[12], v0[12], v1[12], va[12], o[3], want[3], pv0[3], pv1[3];
     mk(id, 0, 1, 0, 0, ONE, ZERO);
@@ -2386,7 +2386,7 @@ int main(void)
     test_light_pos_jump_guard();
     test_view_eye();
     test_light_nonfinite();
-    test_light_pos_jump_guard();
+    test_light_pos_teleport_world();
     test_out_of_range();
     test_light_dir();
     test_uv_wrap();
