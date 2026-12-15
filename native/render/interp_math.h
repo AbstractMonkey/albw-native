@@ -81,7 +81,8 @@ typedef uint32_t InterpResult;
 #define INTERP_CAM_MIN_FWD_DOT    0.82f   /* forward(prev) . forward(curr) */
 #define INTERP_MAX_FOCAL_RATIO    1.25f   /* > 25 % focal change */
 #define INTERP_RIGID_MAX_DIST     4.0f    /* |T1 - T0| of a WrldMtx / root bone; a child bone's local
-                                            offset change, measured in world units through W1[parent] */
+                                            offset change, measured in world units through W1[parent];
+                                            a point light's world position (interp_light_pos) */
 #define INTERP_MIN_SCALE          1e-5f   /* |s_j| */
 #define INTERP_MAX_SCALE_RATIO    2.5f    /* max(|s1_j| / |s0_j|, |s0_j| / |s1_j|) */
 #define INTERP_MIN_PARENT_DET     1e-6f   /* |det A| of a parent bone */
@@ -123,12 +124,15 @@ InterpResult interp_rigid(const float prev[12], const float curr[12], float alph
 /* ---- camera ViewMtx (§6.2.2) ----
  * interp_view_cut: the cut latch for one prev -> curr camera pair, evaluated once per tick and held
  * for all its sub-frames. latch = the caller's INTERP_CUT_PENDING / INTERP_CUT_NONCONSEC bits;
- * proj0 / proj1 are the 4x4 row-major ProjMtx (c0..c3) or NULL to skip that check.
+ * proj0 / proj1 are the 4x4 row-major ProjMtx (the H3D and effects programs' c86..c89, render/h3d.c,
+ * render/effects.c) or NULL to skip that check.
  * interp_view: E = -R^T t, slerp R, lerp E, t(alpha) = -R(alpha) E(alpha). Calls interp_view_cut with
- * no latch / projection itself (a non-orthonormal, non-identical view is INTERP_CUT_SHEAR). */
+ * no latch / projection itself (a non-orthonormal, non-identical view is INTERP_CUT_SHEAR).
+ * interp_view_eye: E = -R^T t, the eye interp_view lerps (no check: any 12 floats). */
 InterpResult interp_view_cut(const float prev[12], const float curr[12], const float *proj0, const float *proj1,
                              InterpResult latch);
 InterpResult interp_view(const float prev[12], const float curr[12], float alpha, float out[12]);
+void interp_view_eye(const float v[12], float e[3]);
 
 /* ---- parent-local hierarchy skinning (§6.2.4, func_00676BF4 layout) ----
  * w0 / w1 = nbones world matrices (12 floats each) of prev / curr; parent[b] >= nbones marks a root.
@@ -159,7 +163,9 @@ InterpResult interp_skel_eval(int nbones, const InterpBone *bones, const float *
  * space by V_prod^-1 (position R^T (p - t), direction -R^T d), lerped (position) or slerped
  * (direction / spot direction, magnitude lerped, INTERP_CUT_ANTIPODAL below INTERP_ANTIPODAL_DOT) in
  * world space, and taken back by view_a. A non-orthonormal producing view is INTERP_CUT_SHEAR, a zero
- * direction INTERP_CUT_DEGENERATE. INTERP_SAME needs v0 == v1 == view_a and pv0 == pv1 (bit-identical);
+ * direction INTERP_CUT_DEGENERATE. interp_light_pos also cuts a world-space jump of the light,
+ * |w1 - w0| > INTERP_RIGID_MAX_DIST (INTERP_CUT_TELEPORT); directions are bounded vectors and keep
+ * INTERP_CUT_ANTIPODAL instead. INTERP_SAME needs v0 == v1 == view_a and pv0 == pv1 (bit-identical);
  * alpha 0 / 1 return pv0 / pv1 exactly only when view_a is v0 / v1, otherwise the value still goes
  * through world space into view_a. */
 InterpResult interp_light_pos(const float v0[12], const float pv0[3], const float v1[12], const float pv1[3],

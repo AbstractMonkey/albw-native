@@ -339,6 +339,7 @@ static void view_eye(const float v[12], float e[3]) /* E = -R^T t */
     for (int c = 0; c < 3; c++)
         e[c] = -(v[c] * v[3] + v[4 + c] * v[7] + v[8 + c] * v[11]);
 }
+void interp_view_eye(const float v[12], float e[3]) { view_eye(v, e); }
 
 static int proj_persp(const float *p) { return fabsf(p[14]) > fabsf(p[15]); }
 
@@ -573,6 +574,8 @@ InterpResult interp_light_pos(const float v0[12], const float pv0[3], const floa
         dw[i] = w1[i] - w0[i];
     if (!finite3(w0) || !finite3(w1) || !finite3(dw))
         return light_out(INTERP_CUT_NONFINITE, pv1, out);
+    if (!(len3(dw) <= INTERP_RIGID_MAX_DIST)) /* the light jumped in world space (a respawn, a set switch) */
+        return light_out(INTERP_CUT_TELEPORT, pv1, out);
     alpha = clamp01(alpha);
     if (light_endpoint(v0, pv0, v1, pv1, view_a, alpha, out))
         return 0;
