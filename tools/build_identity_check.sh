@@ -18,12 +18,15 @@
 # After each: ./build.sh, then windows/build_windows.sh (ALBW_IDENTITY_WINDOWS=0: Linux only).
 # Compared: build/albw, .ssmap, .map, the generated stubs / boolret / thunks / x87 / data files, the
 # decomp report, and the Windows package (build/win/albw*, build/windows-release/*; ALBW.exe with its PE
-# TimeDateStamp and CheckSum zeroed if those alone differ).
+# link timestamps and checksum zeroed if those alone differ: MinGW stamps the link time into the COFF
+# header and the export directory).
 #
 # Environment: ALBW_IDENTITY_DIR (the build directory both runs use, default ~/albw-id), ALBW_IDENTITY_TEMPLATE
 # (a built tree to start from instead of a fresh clone, e.g. /root/albw-template), ALBW_IDENTITY_WINDEPS
 # (a build/win-deps to copy instead of downloading), ALBW_IDENTITY_SCENARIOS (a subset, in order),
-# ALBW_IDENTITY_OUT (results, default ~/albw-id-results), ALBW_JOBS, ALBW_ROM (else build.sh's saved path).
+# ALBW_IDENTITY_OUT (results, default ~/albw-id-results), ALBW_JOBS, ALBW_ROM (else build.sh's saved path),
+# ALBW_IDENTITY_COMPARE_ONLY=1 (compare the outputs an earlier run saved in ALBW_IDENTITY_OUT again),
+# ALBW_IDENTITY_RESUME=1 (go on with the scenarios given, on the trees an earlier run left).
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 BASE=${1:-origin/master}
@@ -33,18 +36,24 @@ OUTD=${ALBW_IDENTITY_OUT:-$HOME/albw-id-results}
 SCENARIOS=${ALBW_IDENTITY_SCENARIOS:-clean nochange decomp native header jobs compiler}
 WIN=${ALBW_IDENTITY_WINDOWS:-1}
 export ALBW_JOBS=${ALBW_JOBS:-6}
-BASE_SHA=$(git -C "$SRC" rev-parse "$BASE") || exit 1
-NEW_SHA=$(git -C "$SRC" rev-parse "$NEW") || exit 1
-NOT_GAME=(':!tools' ':!build.sh' ':!windows/build_windows.sh' ':!AGENTS.md' ':!CLAUDE.md' ':!docs')
-if [[ -n $(git -C "$SRC" diff --name-only "$BASE_SHA" "$NEW_SHA" -- . "${NOT_GAME[@]}") ]]; then
-    echo "BASE and NEW differ outside the build scripts:"; git -C "$SRC" diff --stat "$BASE_SHA" "$NEW_SHA" -- . "${NOT_GAME[@]}"
-    exit 2
-fi
-for d in "$P" "$P.base" "$P.new"; do [[ -e $d ]] && { echo "$d exists (remove it first)"; exit 2; }; done
+COMPARE_ONLY=${ALBW_IDENTITY_COMPARE_ONLY:-0}
 mkdir -p "$OUTD"
-LOG=$OUTD/log
-: > "$OUTD/times.tsv"
 say() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$OUTD/summary.txt"; }
+if [[ $COMPARE_ONLY != 1 ]]; then
+    BASE_SHA=$(git -C "$SRC" rev-parse "$BASE") || exit 1
+    NEW_SHA=$(git -C "$SRC" rev-parse "$NEW") || exit 1
+    NOT_GAME=(':!tools' ':!build.sh' ':!windows/build_windows.sh' ':!AGENTS.md' ':!CLAUDE.md' ':!docs')
+    if [[ -n $(git -C "$SRC" diff --name-only "$BASE_SHA" "$NEW_SHA" -- . "${NOT_GAME[@]}") ]]; then
+        echo "BASE and NEW differ outside the build scripts:"; git -C "$SRC" diff --stat "$BASE_SHA" "$NEW_SHA" -- . "${NOT_GAME[@]}"
+        exit 2
+    fi
+    if [[ ${ALBW_IDENTITY_RESUME:-0} == 1 ]]; then
+        [[ -d $P.base && -d $P.new && ! -e $P ]] || { echo "resume: $P.base and $P.new must exist, $P must not"; exit 2; }
+    else
+        for d in "$P" "$P.base" "$P.new"; do [[ -e $d ]] && { echo "$d exists (remove it first)"; exit 2; }; done
+        : > "$OUTD/times.tsv"
+    fi
+fi
 
 # ---------------------------------------------------------------- the two trees, both built at $P
 make_tree() {   # make_tree VARIANT SHA: $P.VARIANT at SHA (from the template's build, or a clone)
@@ -107,7 +116,7 @@ save() {        # save VARIANT SCENARIO KIND(linux|windows)
     for f in $([[ $3 == linux ]] && echo "$OUTS" || echo "$WOUTS"); do
         [[ -f build/$f ]] && { mkdir -p "$d/$(dirname "$f")"; cp "build/$f" "$d/$f"; }
     done
-    if [[ $3 == windows && -d build/windows-release ]]; then cp -a build/windows-release "$d/windows-release"; fi
+    if [[ $3 == windows && -d build/windows-release ]]; then rm -rf "$d/windows-release"; cp -a build/windows-release "$d/windows-release"; fi
 }
 run() {         # run VARIANT SCENARIO: build, time, save
     local v=$1 s=$2 t0 t1 rc load
@@ -128,14 +137,30 @@ run() {         # run VARIANT SCENARIO: build, time, save
         save "$v" "$s" windows
     fi
 }
-pe_norm() {     # a PE file with its TimeDateStamp and CheckSum zeroed (stdout)
-    python3 - "$1" <<'PY'
+pe_norm() {     # pe_norm FILE OUT: OUT = the PE FILE with its build timestamps and checksum zeroed
+    python3 - "$1" "$2" <<'PY'
 import struct, sys
 d = bytearray(open(sys.argv[1], "rb").read())
 pe = struct.unpack_from("<I", d, 0x3C)[0]
-d[pe + 8:pe + 12] = b"\0" * 4          # COFF TimeDateStamp
-d[pe + 24 + 64:pe + 24 + 68] = b"\0" * 4   # optional header CheckSum
-sys.stdout.buffer.write(bytes(d))
+nsec, optsz = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+opt = pe + 24
+d[pe + 8:pe + 12] = bytes(4)                 # COFF TimeDateStamp
+d[opt + 64:opt + 68] = bytes(4)              # CheckSum
+dirs = opt + (96 if struct.unpack_from("<H", d, opt)[0] == 0x10B else 112)
+secs = [struct.unpack_from("<IIII", d, opt + optsz + 40 * i + 8) for i in range(nsec)]
+def off(rva):
+    for vsz, va, rsz, raw in secs:
+        if va <= rva < va + max(vsz, rsz):
+            return raw + rva - va
+    return None
+for k, stride in ((0, 0), (2, 0), (6, 28)):  # export / resource directory, debug directory entries
+    rva, size = struct.unpack_from("<II", d, dirs + 8 * k)
+    o = off(rva) if rva else None
+    if o is None:
+        continue
+    for e in range(0, size if stride else 1, stride or 1):
+        d[o + e + 4:o + e + 8] = bytes(4)    # TimeDateStamp of the directory (entry)
+open(sys.argv[2], "wb").write(d)
 PY
 }
 compare() {     # compare SCENARIO: every saved file of base against new
@@ -145,9 +170,12 @@ compare() {     # compare SCENARIO: every saved file of base against new
         n=$((n + 1))
         if [[ ! -f $b/$rel ]]; then say "  $s: $rel only in base"; bad=$((bad + 1)); continue; fi
         if ! cmp -s "$f" "$b/$rel"; then
-            if [[ $rel == */ALBW.exe ]] && cmp -s <(pe_norm "$f") <(pe_norm "$b/$rel"); then
-                note=" (ALBW.exe: equal with the PE TimeDateStamp/CheckSum zeroed)"
-                continue
+            if [[ $rel == */ALBW.exe ]]; then
+                pe_norm "$f" "$OUTD/.pe-a" && pe_norm "$b/$rel" "$OUTD/.pe-b"
+                if cmp -s "$OUTD/.pe-a" "$OUTD/.pe-b"; then
+                    note=" (ALBW.exe, built from windows/loader.c on each run: equal but for its link timestamps and checksum)"
+                    continue
+                fi
             fi
             say "  $s: DIFFERS $rel"; bad=$((bad + 1))
         fi
@@ -161,18 +189,26 @@ compare() {     # compare SCENARIO: every saved file of base against new
     return $(( bad != 0 ))
 }
 
+if [[ $COMPARE_ONLY == 1 ]]; then   # the outputs of an earlier run, compared again
+    FAIL=0
+    for s in $SCENARIOS; do compare $s || FAIL=1; done
+    exit $FAIL
+fi
 say "build identity check: base $BASE_SHA, new $NEW_SHA, at $P, scenarios: $SCENARIOS"
-make_tree base "$BASE_SHA"
-make_tree new "$NEW_SHA"
+if [[ ${ALBW_IDENTITY_RESUME:-0} != 1 ]]; then
+    make_tree base "$BASE_SHA"
+    make_tree new "$NEW_SHA"
+fi
 FAIL=0
 for s in $SCENARIOS; do
     for v in base new; do
         use $v
-        ( cd "$P" && apply $s && run $v $s ) || FAIL=1
+        BUILD_OK=1
+        ( cd "$P" && apply $s && run $v $s ) || BUILD_OK=0
         park $v
-        [[ $FAIL == 0 ]] || break 2
+        (( BUILD_OK )) || { FAIL=1; break 2; }   # a failed build ends the run (later scenarios build on it)
     done
-    compare $s || FAIL=1
+    compare $s || FAIL=1                       # a difference is reported, the next scenario still runs
 done
 say "times (s): scenario, variant, target, exit, wall, load average at start"
 column -t "$OUTD/times.tsv" | tee -a "$OUTD/summary.txt"
