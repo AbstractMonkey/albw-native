@@ -169,13 +169,21 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    differing (the lerp would cross 0), is INTERP_CUT_SSC_FLIP; an L' that fails the shear test is
  *    INTERP_CUT_SSC_MISMATCH (the records disagree with the world matrices: the capture-timing self-check).
  *    A parent that is scale-identity at both ends gives the plain W[p]^-1 W; at one end only, S~[p] = (1, 1, 1)
- *    there, which is the game's own reading of that end (no flip).
+ *    there, which is the game's own reading of that end (no flip). L' carries the translation S~[p] (.) t as one
+ *    vector, so when S~[p] and t both change within a tick, W(alpha) differs from the game's composition of the
+ *    interpolated records by alpha (1 - alpha) (S~[p]1 - S~[p]0) (.) (t1 - t0) (in U[p]): second order in the
+ *    per-tick change, exact when either is constant.
  *  - Degenerate scale: a bone with |S~_j| < INTERP_MIN_SCALE at either end is collapsed (not a cut), and
- *    so is every bone it reaches through non-SSC links (their W are collapsed with it). A collapsed bone is
- *    not interpolated: it keeps its curr pose relative to the frame F its collapsed subtree hangs off,
- *    carried by that frame's motion, W(alpha) = F(alpha) * F1^-1 * W1 (F = W[p], U[p] for an SSC link, the
- *    model for a root), so a part that appears or vanishes stays attached; it is w1 itself when F is
- *    static, the world, or not invertible (|det| < INTERP_MIN_PARENT_DET). An
+ *    so is every bone it reaches through non-SSC links (their W are collapsed with it; a link whose SSC bit
+ *    differs between the ends takes its SSC end's reading, so a child visible there cuts INTERP_CUT_SSC_FLIP).
+ *    A collapsed bone is not interpolated: it keeps its curr pose relative to the frame F its collapsed subtree
+ *    hangs off, carried by that frame's motion, W(alpha) = F(alpha) * F1^-1 * W1 (F = W[p], the model for a
+ *    root, or for an SSC link U[p] translated so that the subtree head's origin lands on the parent's joint
+ *    W[p](alpha) t), so a part that appears or vanishes stays attached; it is w1 itself when the head is
+ *    bit-identical (static even under a moving model) or F is static or the world. When F moves but cannot
+ *    carry it (a sign flip of S~[p], not invertible (|det| < INTERP_MIN_PARENT_DET), not finite, a model
+ *    that failed its guard) w1 would detach from it: the skeleton cuts with that reason when the head is
+ *    visible at curr (a subtree hidden at curr is w1). An
  *    SSC child of a collapsed bone whose unscaled frame is intact is visible in the game: the collapsed
  *    parent's unscaled frame is rebuilt from its record local (U = W[pp] * [R | t], U[pp] * [R | S~[pp] (.) t]
  *    for an SSC parent, model * [R | t] for a root) and interpolated through its record locals; the child

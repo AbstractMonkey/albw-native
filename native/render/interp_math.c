@@ -484,7 +484,9 @@ static InterpResult attach_frame(const SkelCtx *c, const InterpBone *e, int k, i
 
 /* U[b] at end k. A visible bone: W[b] diag(1 / S~[b]) (func_006772EC.c:146-163). A zero-scale
  * (INTERP_COLLAPSE_UFRAME) bone: its frame times its record local [R | t'] (func_006772EC.c:115-145 builds U
- * that way before the scale pass), recursively up a chain of zero-scale SSC parents. */
+ * that way before the scale pass), recursively up a chain of zero-scale SSC parents. Either is range-checked:
+ * the division can leave the INTERP_MAX_ABS range (1e10 / 1e-4), and an out-of-range frame's determinant
+ * overflows to inf, which passes the |det| test with a zero inverse. */
 static InterpResult unscaled_frame(const SkelCtx *c, int b, int k, int depth, float u[12])
 {
     const InterpBone *e = &c->bones[c->bones[b].slot];
@@ -499,7 +501,7 @@ static InterpResult unscaled_frame(const SkelCtx *c, int b, int k, int depth, fl
                 u[r * 4 + j] = w[r * 4 + j] / sc[j];
             u[r * 4 + 3] = w[r * 4 + 3];
         }
-        return 0;
+        return finite_n(u, 12) ? 0 : INTERP_CUT_NONFINITE;
     }
     if (depth >= INTERP_UFRAME_DEPTH)
         return INTERP_CUT_DEGENERATE_SSC;
@@ -535,32 +537,47 @@ static InterpResult ufr_prepare(const SkelCtx *c, InterpBone *e, InterpResult fl
 }
 
 /* the head of a collapsed subtree (its parent visible, or a root): invert the frame it hangs off at curr into
- * e->cinv. 0 when the subtree is simply w1: the frame is static (no motion to carry), the world (a root
- * without the model), unusable (a sign flip of S~[p], a model that failed its guard) or not invertible. */
-static int carry_prepare(const SkelCtx *c, InterpBone *e, InterpResult flip, InterpResult mguard)
+ * e->cinv and return 1. 0 with *fail = 0 when the subtree is simply w1: the head is bit-identical (static even
+ * under a moving model, refinement 2, and so is its subtree), or the frame is static (no motion to carry) or the
+ * world (a root without the model). 0 with *fail = the reason when the frame moves but cannot carry it: a sign
+ * flip of S~[p] on an SSC link, a model that failed its guard, a non-finite or singular frame. w1 would
+ * then detach from the moving frame: the caller cuts when the subtree is visible at curr. */
+static int carry_prepare(const SkelCtx *c, InterpBone *e, InterpResult flip, InterpResult mguard, InterpResult *fail)
 {
     const InterpSkel *s = c->s;
     float f1[12];
+    *fail = 0;
+    if (e->same)
+        return 0;
     if (e->attach == INTERP_ATTACH_MODEL) {
-        if (mguard || memcmp(s->model0, s->model1, M34_BYTES) == 0)
+        if (memcmp(s->model0, s->model1, M34_BYTES) == 0)
             return 0;
+        if (mguard) {
+            *fail = mguard;
+            return 0;
+        }
         memcpy(e->cinv, c->minv[1], M34_BYTES);
         return 1;
     }
     if (e->attach == INTERP_ATTACH_WORLD)
         return 0;
     const InterpBone *pe = &c->bones[c->bones[e->parent].slot];
+    if (pe->same && (e->attach == INTERP_ATTACH_PARENT || memcmp(e->ps0, e->ps1, sizeof e->ps0) == 0))
+        return 0; /* W[p] (and S~[p]) bit-identical: a static frame */
     if (e->attach == INTERP_ATTACH_PARENT) {
-        if (pe->same)
-            return 0;
         memcpy(f1, skel_w(s, 1, e->parent), M34_BYTES);
     } else { /* SSC: U[p]1 = W[p]1 diag(1 / S~[p]1) (the parent is visible) */
-        if (flip || (pe->same && memcmp(e->ps0, e->ps1, sizeof e->ps0) == 0))
+        if (flip) {
+            *fail = flip;
             return 0;
-        if (unscaled_frame(c, e->parent, 1, 0, f1))
+        }
+        if ((*fail = unscaled_frame(c, e->parent, 1, 0, f1)))
             return 0;
     }
-    return fabsf(interp_mtx34_inverse(f1, e->cinv)) >= INTERP_MIN_PARENT_DET;
+    if (fabsf(interp_mtx34_inverse(f1, e->cinv)) >= INTERP_MIN_PARENT_DET)
+        return 1;
+    *fail = INTERP_CUT_SINGULAR;
+    return 0;
 }
 
 InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, InterpSkelInfo *info)
@@ -657,13 +674,15 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
                 if (signbit(e->ps0[j]) != signbit(e->ps1[j]))
                     flip = INTERP_CUT_SSC_FLIP;
         /* degenerate scales: the bone's W is collapsed when its own S~ or its unscaled frame is; its frame is
-         * collapsed when its parent's W is (a plain link) or its parent's frame is (an SSC link) */
+         * collapsed when its parent's W is (a plain link) or its parent's frame is (an SSC link). A flipped link
+         * takes its SSC end's reading: a child visible there (under a zero-scale parent's intact frame) is not
+         * collapsed, so it reaches the INTERP_CUT_SSC_FLIP below */
         if (c.use_rec) {
             float s0[3], s1[3];
             eff_scale(skel_rec(s, 0, b), s0);
             eff_scale(skel_rec(s, 1, b), s1);
-            int ucol = !root && (e->attach == INTERP_ATTACH_SSC ? pe->collapse == INTERP_COLLAPSE_CHAIN
-                                                               : pe->collapse != INTERP_COLLAPSE_NONE);
+            int ucol = !root && (e->attach == INTERP_ATTACH_SSC || flip ? pe->collapse == INTERP_COLLAPSE_CHAIN
+                                                                       : pe->collapse != INTERP_COLLAPSE_NONE);
             if (ucol)
                 e->collapse = INTERP_COLLAPSE_CHAIN;
             else if (degenerate3(s0) || degenerate3(s1))
@@ -687,10 +706,19 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
                 info->vroot = 1;
         }
         if (e->collapse != INTERP_COLLAPSE_NONE) {
+            InterpResult cfail = 0;
             if (!root && pe->collapse != INTERP_COLLAPSE_NONE)
                 e->carry = pe->carry; /* inside a collapsed subtree: carried by its head */
-            else if (carry_prepare(&c, e, flip, mguard))
+            else if (carry_prepare(&c, e, flip, mguard, &cfail))
                 e->carry = (uint16_t)b; /* the head */
+            if (cfail) { /* a moving frame that cannot carry the subtree: cut when the head is visible at curr */
+                float s1[3];
+                eff_scale(skel_rec(s, 1, b), s1);
+                if (!degenerate3(s1)) {
+                    r = cfail;
+                    info->cut_bone = e->attach == INTERP_ATTACH_MODEL ? INTERP_SKEL_CUT_MODEL : b;
+                }
+            }
             if (e->carry != 0xFFFF && bones[bones[e->carry].slot].attach == INTERP_ATTACH_MODEL)
                 info->vroot = 1;
         }
@@ -768,7 +796,10 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
 }
 
 /* a collapsed bone at alpha: its curr pose carried by the motion of its subtree head's frame,
- * F(alpha) F1^-1 W1 (the head's parent is visible, so out[parent] is final), or w1 itself */
+ * F(alpha) F1^-1 W1 (the head's parent is visible, so out[parent] is final), or w1 itself. Under an SSC link F is
+ * the parent's unscaled frame U[p](alpha) (the part does not inherit the parent's stretch) translated by
+ * U[p](alpha) d, d = (S~[p](alpha) / S~[p]1 - 1) (.) tau1, tau1 = U[p]1^-1 o1 = S~[p]1 (.) t (o1 the head's curr
+ * origin): the head's origin lands on W[p](alpha) t, where the parent's interpolated scale puts the joint */
 static void carry_eval(const InterpSkel *s, const InterpBone *bones, const InterpBone *e, float alpha,
                        const float *mdl, const float *out, float *o)
 {
@@ -784,12 +815,20 @@ static void carry_eval(const InterpSkel *s, const InterpBone *bones, const Inter
     else {
         const float *pf = out + h->parent * 12;
         memcpy(f, pf, M34_BYTES);
-        if (h->attach == INTERP_ATTACH_SSC)
+        if (h->attach == INTERP_ATTACH_SSC) {
+            const float *o1 = s->w1 + h->bone * 12;
+            float dl[3];
             for (int j = 0; j < 3; j++) {
                 float sj = lerpf(h->ps0[j], h->ps1[j], alpha);
+                float tau = h->cinv[j * 4] * o1[3] + h->cinv[j * 4 + 1] * o1[7] + h->cinv[j * 4 + 2] * o1[11] +
+                            h->cinv[j * 4 + 3];
+                dl[j] = (sj / h->ps1[j] - 1.0f) * tau;
                 for (int r = 0; r < 3; r++)
                     f[r * 4 + j] = pf[r * 4 + j] / sj;
             }
+            for (int r = 0; r < 3; r++)
+                f[r * 4 + 3] += f[r * 4] * dl[0] + f[r * 4 + 1] * dl[1] + f[r * 4 + 2] * dl[2];
+        }
     }
     interp_mtx34_mul(f, h->cinv, d);
     interp_mtx34_mul(d, w1, o);
