@@ -335,41 +335,53 @@ static void cancel_repress(void)
     poll(0,0,0,0);
 }
 
-/* SCREEN closes a native child page (Gear here) by handing it B. The game reads input
+/* SCREEN closes a native child page (Gear here) by handing it B, 8 times 15 of the
+ * game's reads apart in case an opening transition ignores one. The game reads input
  * once per frame and sees only the last poll before each read (plat_poll also runs while
  * it waits for vblank). Whatever the polls per read and wherever SCREEN falls among
- * them, one of the game's reads must see that B. */
-static int seen_b;
+ * them, each of those Bs must reach the game as a new press: B in one read and not in
+ * the read before it. */
+static int read_b, presses;
+static uint32_t press_read[8];
 static void frame_poll(int per, int *t, int screen)
 {
     poll(0,screen,0,1);
     if (++*t % per == 0) { /* the game reads after this poll */
-        seen_b |= !!(input.held & KEY_B);
+        int b = !!(input.held & KEY_B);
+        if (b && !read_b && presses < 8) press_read[presses] = albw_input_reads;
+        presses += b && !read_b;
+        read_b = b;
         ++albw_input_reads;
     }
 }
 
+static void closing_run(int per, int phase)
+{
+    int t = 0;
+    root[120] = 0;
+    W(pages,0) = PTR(root);
+    poll(0,1,0,1);
+    assert(func_002BEEA8(PTR(root),1,2,3) == 6); /* a tab hands over to Gear */
+    root[120] = 3;
+    W(pages,0) = PTR(gear);
+    for (int i = 0; i <= phase; ++i) frame_poll(per,&t,0);
+    read_b = presses = 0;
+    frame_poll(per,&t,1);
+    for (int i = 0; i < 125 * per; ++i) frame_poll(per,&t,0);
+    if (presses != 8)
+        fprintf(stderr, "closing: %d polls per read, phase %d: %d presses of B\n", per, phase, presses);
+    assert(presses == 8);
+    for (int i = 1; i < 8; ++i) assert(press_read[i] - press_read[i-1] == 15);
+    root[120] = 0;
+    poll(0,0,0,0);
+    assert(!freezes && !visible);
+}
+
 static void closing_reads(void)
 {
-    for (int per = 1; per <= 5; ++per) {
-        for (int phase = 0; phase < per; ++phase) {
-            int t = 0;
-            root[120] = 0;
-            W(pages,0) = PTR(root);
-            poll(0,1,0,1);
-            assert(func_002BEEA8(PTR(root),1,2,3) == 6); /* a tab hands over to Gear */
-            root[120] = 3;
-            W(pages,0) = PTR(gear);
-            for (int i = 0; i <= phase; ++i) frame_poll(per,&t,0);
-            seen_b = 0;
-            frame_poll(per,&t,1);
-            for (int i = 0; i < 120; ++i) frame_poll(per,&t,0);
-            assert(seen_b);
-            root[120] = 0;
-            poll(0,0,0,0);
-            assert(!freezes && !visible);
-        }
-    }
+    for (int per = 1; per <= 16; ++per)
+        for (int phase = 0; phase < per; ++phase) closing_run(per, phase);
+    closing_run(122, 0); /* no read until after the 121st poll from SCREEN */
 }
 
 static void file_select(void)
