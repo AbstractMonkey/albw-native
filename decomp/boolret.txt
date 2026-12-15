@@ -510,6 +510,7 @@ func_0052ED28 movzbl %al, %eax
 func_0052EE94 movzbl %al, %eax
 func_0052EEA4 movzbl %al, %eax
 func_0052EF04 movzbl %al, %eax
+func_0052F7F4 movzbl %al, %eax
 func_0052F8D0 movzbl %al, %eax
 func_0052FDE8 movzbl %al, %eax
 func_0052FE5C movzbl %al, %eax
