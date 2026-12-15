@@ -144,8 +144,11 @@ int interp_tags_wanted(void) {
     int on = __atomic_load_n(&g_tags, __ATOMIC_ACQUIRE);
     if (on < 0) {
         const char *e = getenv("ALBW_INTERP");   /* as ip_cfg_load reads it */
-        on = e && *e && strcmp(e, "0") != 0;
-        __atomic_store_n(&g_tags, on, __ATOMIC_RELEASE);
+        int env = e && *e && strcmp(e, "0") != 0;
+        /* only over "not decided": an interp_set_enabled racing this first read wins (on: its value then) */
+        on = env;
+        int undecided = -1;
+        if (!__atomic_compare_exchange_n(&g_tags, &undecided, env, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) on = undecided;
     }
     return on;
 }
@@ -1223,6 +1226,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
     }
     uint32_t draws = 0, ext_draws = 0;
     uint32_t mres[INTERP_MODEL_COUNT] = {0};   /* this replay's model-scope draws, by result */
+    uint32_t mmulti = 0;                       /* ... of a model with more than one matrix in this frame */
     for (uint32_t i = 0; i < f->nnode && !r; i++) {
         const Node *n = &f->node[i];
         if (!n->keep) continue;
@@ -1238,6 +1242,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
             int32_t mv = pf && f->mscan ? f->mnode[i] : -1;
             if (mv >= 0) {
                 mres[g_mres[mv]]++;
+                if (f->mkey[f->mval[mv].key].nval > 1) mmulti++;
                 if (g_mres[mv] == INTERP_MODEL_LERPED) patch = &g_mpatch[mv];
             }
             ok = render_replay_draw(&d, f->arena, g_twins, f->vbo, f->ibo, patch);
@@ -1311,6 +1316,7 @@ __attribute__((noinline)) InterpStatus interp_replay_frame(float alpha, int out_
         g_perf.paired++;
         if (!pf->eligible) g_perf.paired_prev_tex++;
         for (int k = 0; k < INTERP_MODEL_COUNT; k++) g_perf.model[k] += mres[k];
+        g_perf.model_multi += mmulti;
     }
     else if (admit != INTERP_ADMIT_IDENTITY) g_perf.snapped++;
     g_last_admit = admit;
@@ -1424,6 +1430,7 @@ void interp_perf_report(FILE *fp) {
             (unsigned long long)p->model_tags, (unsigned long long)p->model_orphans, (unsigned long long)p->model_owned,
             (unsigned long long)p->model_stale, (unsigned long long)mt);
     for (int i = 0; i < INTERP_MODEL_COUNT; i++) fprintf(fp, " %s %llu", MODEL_NAME[i], (unsigned long long)p->model[i]);
+    fprintf(fp, " (several matrices %llu)", (unsigned long long)p->model_multi);
     if (mt) fprintf(fp, " | match %.2f%%\n", 100.0 * (double)(p->model[INTERP_MODEL_LERPED] + p->model[INTERP_MODEL_SAME]) / (double)mt);
     else fprintf(fp, " | match -\n");
 }

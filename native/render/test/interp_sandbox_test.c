@@ -5171,6 +5171,7 @@ static void tm_mtx(float m[12], float yaw, float tx, float ty, float tz) {
     memcpy(m, r, sizeof r);
 }
 static uint32_t g_tm_id = 3000;
+static uint64_t g_tm_multi;   /* the last tm_pair: its model draws of a key with more than one matrix in the frame */
 /* prev, curr: the two captured frames; want: the steps canonical renders for the expected alpha 0.5 output (NULL: curr's).
    Checks the paired replay's output and returns the model-scope results it counted */
 static void tm_pair(const TStep *prev, const TStep *curr, const TStep *want, InterpAdmit admit, uint64_t out[INTERP_MODEL_COUNT],
@@ -5192,6 +5193,7 @@ static void tm_pair(const TStep *prev, const TStep *curr, const TStep *want, Int
     }
     interp_perf_get(&p1);
     for (int r = 0; r < INTERP_MODEL_COUNT; r++) out[r] = p1.model[r] - p0.model[r];
+    g_tm_multi = p1.model_multi - p0.model_multi;
     /* alpha 1: the current frame exactly, nothing interpolated or counted */
     CHECK(run_b_at(1.0f, &why) == INTERP_REPLAYED && interp_last_admit() == INTERP_ADMIT_IDENTITY);
     CHECK(tex_content(render_replay_disp_tex(0)) == curr_top);
@@ -5237,6 +5239,7 @@ static void test_model_scope(void) {
         const TStep w[] = {{TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_H3D, S_DRAW, S_END};
         TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
         CHECK(tm_only(r, INTERP_MODEL_LERPED, g_h3d_on ? 3 : 2));
+        CHECK(g_tm_multi == 0);   /* one matrix per frame: no ordinal pairing */
         InterpFrameInfo fi;
         CHECK(interp_debug_frame_info(0, &fi) && fi.model_keys == 1 && fi.model_values == 1);
         CHECK(fi.model_draws == (g_h3d_on ? 3u : 2u));
@@ -5276,6 +5279,7 @@ static void test_model_scope(void) {
                            {TS_TAG, TA, TRA, TM_REG, NULL}, {TS_VSF, 0, 0, TM_REG, a1b}, S_DRAW, S_END};
         TM_PAIR(p, c, NULL, INTERP_ADMIT_PAIRED, r);
         CHECK(tm_only(r, INTERP_MODEL_SNAP_COUNT, 2));
+        CHECK(g_tm_multi == 2);
     }
     /* the same number of distinct matrices: matched by ordinal (order of first appearance); a repeat of a known matrix
        (the model drawn again after another one) is the same value, not a new ordinal */
@@ -5289,6 +5293,7 @@ static void test_model_scope(void) {
                            {TS_VSF, 0, 0, TM_REG, ah}, S_DRAW, S_END};
         TM_PAIR(p, c, w, INTERP_ADMIT_PAIRED, r);
         CHECK(tm_only(r, INTERP_MODEL_LERPED, 3));
+        CHECK(g_tm_multi == 3);   /* paired by ordinal: counted (interp.h: a known limit) */
         InterpFrameInfo fi;
         CHECK(interp_debug_frame_info(0, &fi) && fi.model_keys == 1 && fi.model_values == 2 && fi.model_draws == 3);
     }

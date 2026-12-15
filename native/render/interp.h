@@ -64,8 +64,9 @@
  * Phase 2 the display scheduling (plat_end_frame integration).
  *
  * Model scope (Phase 1, Wave 2D; SPEC 6.1.2, 6.2.3). sdk/h3d.c records an H3D_INTERP_TAG op (render/h3d.h: a static
- * identity, model instance + resource + register, 2 command words) right before each world-matrix write of an unskinned
- * model (00170558, 00387E58, 002C3870), only while interp_tags_wanted(). The seal walks the captured ops in stream order:
+ * identity, matrix owner + resource + register, 2 command words) right before each world-matrix write of an unskinned
+ * model (00170558, 00387E58, 002C3870; not 00171510's wall strip, which writes through h3d_rec_matrix34 untagged and so
+ * replays the current frame, SPEC 6.2.7), only while interp_tags_wanted(). The seal walks the captured ops in stream order:
  * a tag owns exactly the ROP_VS_FLOAT op that follows it (else the tag is an orphan), and that write's registers stay the
  * model's - for the draws after it, also across 00170558's skip of a repeated model - until any other float write
  * overlaps them. A draw is the model's when it runs RPROG_H3D_DEFAULT while the model owns the registers and its
@@ -75,7 +76,10 @@
  * the model with interp_rigid(previous, current, alpha) patched into its registers (render_replay_draw, before the
  * uniform upload); everything else of the draw is the current frame's. A mismatch never blends: the draw shows the
  * current matrix and the reason is counted (InterpModelResult: no such key before, a different matrix count, an
- * identity naming another resource, interp_rigid's guards). Snapped and alpha 1 replays patch nothing. No pose data is
+ * identity naming another resource, interp_rigid's guards). Known limits: the identity has no lifetime generation (an
+ * address reused between two frames by an object of the same resource pairs with the old one; interp_rigid's teleport
+ * guard catches only a jump), and a model drawn with several matrices in one frame pairs them by order of first
+ * appearance (InterpPerf.model_multi counts those draws). Snapped and alpha 1 replays patch nothing. No pose data is
  * copied: the matrices are read from the frame's own captured ops.
  * Host side: /native/render/ is outside save states (tools/gen_ssmap.py). */
 #pragma once
@@ -139,7 +143,8 @@ typedef enum {
     INTERP_MODEL_SAME,             /* the two matrices are bit-identical: the current one (nothing to patch) */
     INTERP_MODEL_SNAP_UNMATCHED,   /* snapped: the previous frame has no such (model, register) */
     INTERP_MODEL_SNAP_COUNT,       /* snapped: the model has a different number of distinct matrices in the two frames */
-    INTERP_MODEL_SNAP_COLLISION,   /* snapped: the identity names another resource (an address reused between the frames,
+    INTERP_MODEL_SNAP_COLLISION,   /* snapped: the identity names another resource (an address reused between the frames
+                                      by an object of another resource,
                                       or two resources under one (model, register) in one frame) */
     INTERP_MODEL_SNAP_CUT,         /* snapped: interp_rigid's guards (teleport, scale jump, handedness, shear, degenerate,
                                       non-finite) */
@@ -256,6 +261,8 @@ typedef struct {
        model, and draws under a model whose captured registers differ from its write (stale: not the model's) */
     uint64_t model_tags, model_orphans, model_owned, model_stale;
     uint64_t model[INTERP_MODEL_COUNT];   /* paired replays: the model-scope draws replayed, by result */
+    uint64_t model_multi;                 /* ... of them, the draws of a model with more than one matrix in its frame (any
+                                             result: matched by the ordinal of the matrix when the counts agree) */
 } InterpPerf;
 int interp_perf_enabled(void);
 void interp_perf_get(InterpPerf *out);
