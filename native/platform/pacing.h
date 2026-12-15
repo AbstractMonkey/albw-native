@@ -369,11 +369,13 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * by a refresh now and then. A display slower than two refreshes per tick makes the tick's presents come back later
  * and later (the second swap waits for the first picture's refresh); once a tick that showed an in-between picture
  * comes back more than PACE_SUB_LATE_DROP_NS past the next guest vblank, the next tick drops its in-between picture
- * (one present: a slot is given back) - the guest is never delayed by more than that, never steps twice, and the
- * driver's queue does not grow. A faster display shows the canonical picture for an extra refresh now and then. More
- * than PACE_SUB_LOST_DROPS drops within PACE_SUB_LOST_WINDOW ticks (frames too slow for two presents a tick) lose the
- * schedule: the caller goes back to the normal 60 Hz pacing (vsync lock included) and tries again after
- * 60 << fails ticks (at most 60 << PACE_SUB_RETRY_MAX); PACE_SUB_FORGIVE ticks in the schedule forgive the failures.
+ * (one present: a slot is given back). The drop is decided at the end of a tick for the next one, so the tick that came
+ * back late is late by up to about a refresh (the 119.88 Hz simulation in pacing_test bounds it below half a tick);
+ * the guest never steps twice, and the driver's queue does not grow. A faster display shows the canonical picture for
+ * an extra refresh now and then. PACE_SUB_LOST_DROPS drops within PACE_SUB_LOST_WINDOW ticks (frames too slow for two
+ * presents a tick) lose the schedule: the caller goes back to the normal 60 Hz pacing (vsync lock included) for
+ * 60 << fails ticks (at most 60 << PACE_SUB_RETRY_MAX), the last of which tries again; PACE_SUB_FORGIVE ticks in the
+ * schedule forgive the failures.
  *
  * A tick shows the canonical picture alone when the replay snapped or failed (no in-between picture: counted as a
  * snap), when its present is not exactly one guest vblank after the previous one (a 30 Hz scene, a slow tick: an
@@ -425,6 +427,56 @@ static inline int pace_sub_eligible(int want, int interp_ok, int legacy, int vsy
     }
     if (!window_ok) return PACE_SUB_WINDOW;
     return PACE_SUB_OK;
+}
+
+/* pace_sub_eligible's window_ok: the top screen is in the window whose swaps wait for vsync. separate: two windows;
+ * top_waits: the top window is the one that waits (plat_vsync_window: the top one is shown); shared_interval: the video
+ * driver keeps one swap interval for all windows (SDL 3's Wayland backend), so with two windows neither waits; lease: a
+ * DRM lease (its panel flips on its own) */
+static inline int pace_sub_window_ok(int separate, int top_waits, int shared_interval, int lease) {
+    if (lease) return 0;
+    if (!separate) return 1;
+    return top_waits && !shared_interval;   /* shared: the other window's interval 0 is the top one's too */
+}
+
+/* plat_apply_vsync: the swap interval asked for the primary window (0: none) and, in *adaptive, whether an adaptive
+ * one (-interval: a late swap tears instead of waiting) is tried first. off: vsync off (layout.cfg, --no-vsync); on:
+ * vsync on (else auto); sub: frame_rate 120's 2:1 schedule may run; hz: the primary window's display (0: unknown).
+ * The 2:1 schedule asks for plain interval 1: an adaptive swap that misses its refresh tears and returns at once, so a
+ * late in-between picture would never make its tick come back late - no drop, no loss (pace_sub_end), and a torn
+ * picture every tick while frames are too slow for two presents. A missed refresh waits instead (SPEC 7.1: the display
+ * phase advances over a missed slot) */
+static inline int pace_vsync_ask(int off, int on, int sub, float hz, int *adaptive) {
+    int want = off ? 0 : sub ? 1 : on ? 1 : pace_vsync_multiple(hz);
+    *adaptive = want != 0 && !sub;
+    return want;
+}
+
+/* the Esc menu's Frame rate row with frame_rate 120: in-between pictures now (ON), the normal 60 Hz pacing until the
+ * retry (LOST), or none here (INACTIVE). speed: Debug > Speed; force: ALBW_FPS_FORCE */
+enum { PACE_SUB_ST_ON = 0, PACE_SUB_ST_LOST, PACE_SUB_ST_INACTIVE };
+static inline int pace_sub_status(int active, int lost, int speed, int force) {
+    if (!active || (speed != 100 && !force)) return PACE_SUB_ST_INACTIVE;   /* (another speed: no in-between pictures) */
+    return lost ? PACE_SUB_ST_LOST : PACE_SUB_ST_ON;
+}
+
+/* the swap-to-swap series (frame_rate 120's histogram, interp_perf's present series): prev = the last swap's return (0:
+ * none), restart = when the last pause ended (pace_restart) */
+typedef struct PaceSwapSeries { uint64_t prev, restart; } PaceSwapSeries;
+static inline void pace_series_restart(PaceSwapSeries *s, uint64_t now) {
+    s->prev = 0;
+    s->restart = now;
+}
+/* no sample across what follows (a lost schedule, Debug > Speed: no swaps noted meanwhile) */
+static inline void pace_series_stop(PaceSwapSeries *s) { s->prev = 0; }
+/* a swap returned at t: the interval since the previous one (0: none). A swap that returned before the last pause ended
+ * is from before it (plat_end_frame swaps, then the Esc menu, the name entry or the background pause holds the game, then
+ * the pacer notes the swap): it neither gives an interval nor starts the next one, so no pause shows up as an interval */
+static inline uint64_t pace_series_note(PaceSwapSeries *s, uint64_t t) {
+    if (t <= s->restart) return 0;
+    uint64_t d = s->prev && t > s->prev ? t - s->prev : 0;
+    s->prev = t;
+    return d;
 }
 
 enum { PACE_SUB_EV_NONE = 0, PACE_SUB_EV_DROP = 1, PACE_SUB_EV_LOST = 2, PACE_SUB_EV_TRY = 3 };
@@ -499,11 +551,8 @@ static inline int pace_sub_show(PaceSub *s, int have_sub, uint64_t count, int ti
  * caller tries the schedule again) or _NONE */
 static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late) {
     if (!s->active) return PACE_SUB_EV_NONE;
-    if (s->lost) {
-        if (s->wait > 0) {
-            s->wait--;
-            return PACE_SUB_EV_NONE;
-        }
+    if (s->lost) {   /* `wait` ticks of the normal pacing: the last of them tries again */
+        if (--s->wait > 0) return PACE_SUB_EV_NONE;
         s->lost = 0;
         s->ok = 0;
         s->drop_next = 0;

@@ -636,43 +636,47 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
                      !layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
     if (!is_primary) return;
 
-    uint64_t now = plat_ticks_ns();
-    g_osd_fps_frames++;
-    if (!g_osd_fps_t0) g_osd_fps_t0 = now;
-    if (now - g_osd_fps_t0 >= 500000000ull) {
-        uint64_t dt = now - g_osd_fps_t0;
-        g_osd_fps_val = (float)((double)g_osd_fps_frames * 1e9 / (double)(dt ? dt : 1));
-        g_osd_fps_t0 = now;
-        g_osd_fps_frames = 0;
-    }
+    /* once per tick: frame_rate 120's second composite (g_comp_repeat) draws what the first one counted, read and kept,
+       or the FPS pill would count every tick twice (about 120 for 60 game frames; the title's counter says 60) */
+    if (!g_comp_repeat) {
+        uint64_t now = plat_ticks_ns();
+        g_osd_fps_frames++;
+        if (!g_osd_fps_t0) g_osd_fps_t0 = now;
+        if (now - g_osd_fps_t0 >= 500000000ull) {
+            uint64_t dt = now - g_osd_fps_t0;
+            g_osd_fps_val = (float)((double)g_osd_fps_frames * 1e9 / (double)(dt ? dt : 1));
+            g_osd_fps_t0 = now;
+            g_osd_fps_frames = 0;
+        }
 
-    /* Check save-state notification from savestate.c */
-    static uint32_t last_ss_seq;
-    static char last_ss_note[240];
-    if (albw_ss_note) {
-        uint32_t seq = albw_ss_note_seq();
-        const char *note = albw_ss_note();
-        if (note && ((seq != 0 && seq != last_ss_seq) || (seq == 0 && strcmp(note, last_ss_note) != 0))) {
-            last_ss_seq = seq;
-            snprintf(last_ss_note, sizeof last_ss_note, "%s", note);
-            if (note[0]) {
-                int is_err = ui_strcasestr(note, "cannot") || ui_strcasestr(note, "fail") ||
-                             ui_strcasestr(note, "error") || ui_strcasestr(note, "unavailable") ||
-                             ui_strcasestr(note, "no ");
-                ui_osd_toast("Save State", note, is_err ? 2 : 1, 2200);
+        /* Check save-state notification from savestate.c */
+        static uint32_t last_ss_seq;
+        static char last_ss_note[240];
+        if (albw_ss_note) {
+            uint32_t seq = albw_ss_note_seq();
+            const char *note = albw_ss_note();
+            if (note && ((seq != 0 && seq != last_ss_seq) || (seq == 0 && strcmp(note, last_ss_note) != 0))) {
+                last_ss_seq = seq;
+                snprintf(last_ss_note, sizeof last_ss_note, "%s", note);
+                if (note[0]) {
+                    int is_err = ui_strcasestr(note, "cannot") || ui_strcasestr(note, "fail") ||
+                                 ui_strcasestr(note, "error") || ui_strcasestr(note, "unavailable") ||
+                                 ui_strcasestr(note, "no ");
+                    ui_osd_toast("Save State", note, is_err ? 2 : 1, 2200);
+                }
             }
         }
-    }
 
-    /* Prune expired toasts */
-    int live = 0;
-    for (int i = 0; i < g_osd_count; i++) {
-        if (now < g_osd_toasts[i].expire_ns) {
-            if (live != i) g_osd_toasts[live] = g_osd_toasts[i];
-            live++;
+        /* Prune expired toasts */
+        int live = 0;
+        for (int i = 0; i < g_osd_count; i++) {
+            if (now < g_osd_toasts[i].expire_ns) {
+                if (live != i) g_osd_toasts[live] = g_osd_toasts[i];
+                live++;
+            }
         }
+        g_osd_count = live;
     }
-    g_osd_count = live;
 
     int show_fps = (g_layout_cfg.fps_mode == LAYOUT_FPS_OVERLAY);
     int show_zoom = (g_zoom_preview_active != 0);

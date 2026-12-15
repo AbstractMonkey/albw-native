@@ -1088,7 +1088,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     case MI_FRAME_RATE:
         snprintf(lbl, ln, "Frame rate");
         if (plat_frame_rate() != 120) snprintf(val, vn, "60 Hz");
-        else snprintf(val, vn, "%s", g_sub.active ? (g_sub.lost ? "120 Hz (60 for now)" : "120 Hz") : "120 Hz (inactive)");
+        else {
+            int st = pace_sub_status(g_sub.active, g_sub.lost, g_dbg_speed, g_sub_force);   /* (Debug > Speed: inactive) */
+            snprintf(val, vn, "%s", st == PACE_SUB_ST_ON     ? "120 Hz"
+                                    : st == PACE_SUB_ST_LOST ? "120 Hz (60 for now)"
+                                                             : "120 Hz (inactive)");
+        }
         spec->kind = UI_ROW_TOGGLE;
         break;
     case MI_STYLE:

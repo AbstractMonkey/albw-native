@@ -845,7 +845,9 @@ static void test_sub_state(void) {
     long ticks = 0;
     do { ev = pace_sub_end(&s, 0, 0); ticks++; if (ev != PACE_SUB_EV_TRY) pace_sub_show(&s, 0, n++, 1); }
     while (ev != PACE_SUB_EV_TRY && ticks < 100000);
-    CHECK(ticks == 61 && !s.lost && pace_sub_want_next(&s), "retried after 60 ticks (%ld)", ticks);
+    /* (Codex F12) exactly `wait` ticks of the normal pacing after the loss: the last of them tries again, so the next
+       tick is the schedule's */
+    CHECK(ticks == 60 && !s.lost && pace_sub_want_next(&s), "retried after 60 ticks (%ld)", ticks);
     /* the backoff doubles, capped at 60 << PACE_SUB_RETRY_MAX */
     static const long expect[] = {120, 240, 480, 960, 1920, 3840, 3840};
     for (int round = 0; round < 7; round++) {
@@ -858,7 +860,10 @@ static void test_sub_state(void) {
             ev = pace_sub_end(&s, 0, 0);
         }
         CHECK(ev == PACE_SUB_EV_LOST && s.wait == expect[round], "round %d: wait %ld (want %ld)", round, s.wait, expect[round]);
-        while (pace_sub_end(&s, 0, 0) != PACE_SUB_EV_TRY) pace_sub_show(&s, 0, n++, 1);
+        long lost_ticks = 0;
+        do { ev = pace_sub_end(&s, 0, 0); lost_ticks++; if (ev != PACE_SUB_EV_TRY) pace_sub_show(&s, 0, n++, 1); }
+        while (ev != PACE_SUB_EV_TRY && lost_ticks < 100000);
+        CHECK(lost_ticks == expect[round], "round %d: %ld ticks of 60 Hz pacing (want %ld)", round, lost_ticks, expect[round]);
     }
     /* PACE_SUB_FORGIVE ticks in the schedule without a loss forgive the failures */
     for (int i = 0; i < PACE_SUB_FORGIVE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 1, 0); }
@@ -922,6 +927,75 @@ static void test_sub_late(void) {
     CHECK(pace_sub_late(&c, 10, next) == 0, "at it: in time");
     CHECK(pace_sub_late(&c, 10, next + 7) == 7, "7 ns past it");
     CHECK(pace_sub_late(&c, 10, 0) == 0, "a stale now");
+}
+
+/* Codex F1: the top screen's window must be the one whose swaps wait. SDL's Wayland backend keeps one swap interval for
+ * all windows, so with two windows the bottom one's interval 0 is the top one's too: neither waits, and the two
+ * pictures of a tick would go to the compositor back to back (the in-between one mostly never shown) */
+static void test_sub_window_ok(void) {
+    /* separate, top_waits, shared_interval, lease */
+    CHECK(pace_sub_window_ok(0, 1, 0, 0), "one window");
+    CHECK(pace_sub_window_ok(0, 1, 1, 0), "one window on Wayland: its interval is its own");
+    CHECK(pace_sub_window_ok(1, 1, 0, 0), "two windows, the top one waits");
+    CHECK(!pace_sub_window_ok(1, 0, 0, 0), "two windows, the top one hidden: the bottom one waits");
+    CHECK(!pace_sub_window_ok(1, 1, 1, 0), "two windows on Wayland: one shared interval, the bottom's 0 wins");
+    CHECK(!pace_sub_window_ok(0, 1, 0, 1), "a DRM lease");
+}
+
+/* Codex F2: the swap interval plat_apply_vsync asks for. frame_rate 60 keeps the rule it had (adaptive first where the
+ * driver has it); the 2:1 schedule asks for plain interval 1: an adaptive swap that misses its refresh tears and returns
+ * at once, so a tick whose in-between picture is late never comes back late - no drop, no loss, a torn picture every
+ * tick while frames are too slow for two presents */
+static void test_vsync_ask(void) {
+    int ad = -1;
+    /* off, on, sub, hz */
+    CHECK(pace_vsync_ask(1, 0, 0, 120.0f, &ad) == 0 && !ad, "off: none");
+    CHECK(pace_vsync_ask(1, 0, 1, 120.0f, &ad) == 0 && !ad, "off wins over the schedule");
+    CHECK(pace_vsync_ask(0, 1, 0, 144.0f, &ad) == 1 && ad, "on: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 120.0f, &ad) == 2 && ad, "auto at 120 Hz: 2, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 60.0f, &ad) == 1 && ad, "auto at 60 Hz: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 144.0f, &ad) == 0 && !ad, "auto at 144 Hz: none");
+    CHECK(pace_vsync_ask(0, 0, 0, 0.0f, &ad) == 1 && ad, "auto, unknown rate: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 1, 120.0f, &ad) == 1 && !ad, "the 2:1 schedule (auto): plain interval 1");
+    CHECK(pace_vsync_ask(0, 1, 1, 120.0f, &ad) == 1 && !ad, "the 2:1 schedule (on): plain interval 1");
+}
+
+/* Codex F10: the Esc menu's Frame rate row. Debug > Speed other than 100 % shows no in-between pictures, so the row says
+ * inactive (README "120 Hz frame rate"), unless ALBW_FPS_FORCE runs them at any speed */
+static void test_sub_status(void) {
+    /* active, lost, speed, force */
+    CHECK(pace_sub_status(1, 0, 100, 0) == PACE_SUB_ST_ON, "on");
+    CHECK(pace_sub_status(1, 1, 100, 0) == PACE_SUB_ST_LOST, "lost");
+    CHECK(pace_sub_status(0, 0, 100, 0) == PACE_SUB_ST_INACTIVE, "not eligible");
+    CHECK(pace_sub_status(1, 0, 50, 0) == PACE_SUB_ST_INACTIVE, "Debug > Speed 50 %%");
+    CHECK(pace_sub_status(1, 0, 200, 0) == PACE_SUB_ST_INACTIVE, "Debug > Speed 200 %%");
+    CHECK(pace_sub_status(1, 0, 0, 0) == PACE_SUB_ST_INACTIVE, "Debug > Speed unlimited");
+    CHECK(pace_sub_status(1, 1, 50, 0) == PACE_SUB_ST_INACTIVE, "lost at another speed: inactive");
+    CHECK(pace_sub_status(1, 0, 0, 1) == PACE_SUB_ST_ON, "forced: on at any speed");
+}
+
+/* Codex F11: the swap-to-swap series across a pause. plat_end_frame swaps, then the Esc menu (or the name entry, the
+ * background pause) holds the game for seconds and pace_restart ends the pause, and only then does the pacer note the
+ * swap from before it: that swap must start nothing, or the next swap's interval is the whole pause */
+static void test_swap_series(void) {
+    PaceSwapSeries s = {0, 0};
+    CHECK(pace_series_note(&s, 1000) == 0, "the first swap: no interval");
+    CHECK(pace_series_note(&s, 9333) == 8333, "8.333 us");
+    CHECK(pace_series_note(&s, 17666) == 8333, "again");
+    /* a swap at 25999, the menu open for 5 s, its pace_restart at 5000025999, then the pacer notes the swap */
+    pace_series_restart(&s, 5000025999ull);
+    CHECK(pace_series_note(&s, 25999) == 0, "the swap from before the pause: no interval");
+    uint64_t d = pace_series_note(&s, 5000030000ull);
+    CHECK(d == 0, "the first swap after the pause measures nothing (got %llu ns)", (unsigned long long)d);
+    CHECK(pace_series_note(&s, 5000038333ull) == 8333, "then the series goes on");
+    /* a pause that ended before the swap (a state load at the frame point): the swap starts the series again */
+    pace_series_restart(&s, 6000000000ull);
+    CHECK(pace_series_note(&s, 6000004000ull) == 0, "the first swap after a restart measures nothing");
+    CHECK(pace_series_note(&s, 6000012333ull) == 8333, "the next one does");
+    /* stop (a lost schedule, Debug > Speed): no interval across it */
+    pace_series_stop(&s);
+    CHECK(pace_series_note(&s, 9000000000ull) == 0, "after a stop");
+    CHECK(pace_series_note(&s, 9000008333ull) == 8333, "then again");
 }
 
 static void test_hist(void) {
@@ -1229,6 +1303,10 @@ int main(void) {
     test_sub_eligible();
     test_sub_state();
     test_sub_late();
+    test_sub_window_ok();
+    test_vsync_ask();
+    test_sub_status();
+    test_swap_series();
     test_hist();
     test_sub_sim_matched();
     test_sub_sim_slow_display();
