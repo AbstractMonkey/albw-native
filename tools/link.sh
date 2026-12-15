@@ -101,6 +101,22 @@ bc_store() {      # bc_store STEP KEY OUT...: remember STEP's outputs (and its c
     (( BC )) || return 0
     python3 tools/buildcache.py store "$s" "$k" "$BCLOG/$s" "$@"
 }
+# ---- one build at a time in this tree (cache on): another link.sh or tools/build_decomp.py of this tree
+# at the same time could store its outputs under this run's keys or the other way round. A helper process
+# (tools/buildcache.py lock) holds the tree's lock (build/.cache/lock) until this script ends, however it
+# ends (its pipe from this shell is closed on exec: no program started here keeps it); while another
+# build holds it, the helper says so and this script waits. Other trees are not affected.
+if (( BC )); then
+    coproc BC_LOCK { exec python3 tools/buildcache.py lock --pid $$ --who tools/link.sh; }
+    BC_LOCK_OUT=${BC_LOCK[0]}
+    BC_LOCK_STATE=
+    read -r BC_LOCK_STATE BC_LOCK_PATH <&"$BC_LOCK_OUT" || true
+    case $BC_LOCK_STATE in
+        locked) export ALBW_TREE_LOCK=$BC_LOCK_PATH ;;
+        held | unlocked) ;;
+        *) echo "link: could not take the build lock (tools/buildcache.py lock)" >&2; exit 1 ;;
+    esac
+fi
 
 mkdir -p $B/native
 # link-time tripwire: reject raw 3DS EU addresses in native decomp/initializer C sources

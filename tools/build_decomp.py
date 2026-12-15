@@ -995,6 +995,18 @@ class JobCache:
 
 
 JOB_CACHE = None
+TREE_LOCK = None
+
+
+def take_tree_lock():
+    """Cache on: wait for any other build of this tree (tools/link.sh, another build_decomp.py; it says
+    so) and hold the tree's lock until this process ends (tools/buildcache.py TreeLock). The cache's
+    entries are only right when one build writes them at a time. ALBW_BUILD_CACHE=0: none, as before."""
+    global TREE_LOCK
+    if os.environ.get("ALBW_BUILD_CACHE", "1") == "0":
+        return None
+    TREE_LOCK = buildcache.TreeLock("tools/build_decomp.py").acquire()
+    return TREE_LOCK
 
 
 def open_job_cache():
@@ -1614,6 +1626,7 @@ def main():
                          "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android)")
     a = ap.parse_args()
     global OUT, TARGET, CTORS, ARCH64, FPFLAGS
+    take_tree_lock()
     if a.arch == "armhf":
         OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-armhf"), "armv7a-linux-gnueabihf", ARM_FLAGS
         os.environ["ALBW_ARCH"] = "armhf"

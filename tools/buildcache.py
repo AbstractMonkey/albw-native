@@ -14,6 +14,8 @@ Every cache here is keyed by the CONTENTS of its inputs (sha256), never by times
   steps (CLI)   tools/link.sh: a step's outputs (and its console output) stored under the key of
                 all of its inputs (files, strings, tool versions), restored when the key repeats.
                 Keys of several variants (Linux, the Windows link's build/nobj-win, ...) coexist.
+  tree lock     one build at a time per tree (TreeLock): tools/build_decomp.py and tools/link.sh wait
+                for another build of the same tree while the caches are on.
 
     buildcache.py key [--file F | --files-from LIST | --tree DIR | --glob PAT | --map-loads MAP
                        | --str S | --env NAME | --tool T]...     print the key of those inputs
@@ -21,6 +23,7 @@ Every cache here is keyed by the CONTENTS of its inputs (sha256), never by times
     buildcache.py store STEP KEY LOG OUT...  remember the outputs (and LOG, the console output)
     buildcache.py need LIST                  tools/link.sh: the native objects to (re)compile
     buildcache.py ccenv                      the compiler environment (CC_ENV) for command records
+    buildcache.py lock [--pid N] [--who W]   tools/link.sh: hold this tree's build lock until stdin ends
 """
 import hashlib
 import json
@@ -616,6 +619,152 @@ def cmd_need(listfile):
     return 0
 
 
+# ------------------------------------------------------------------ one build at a time per tree
+# Two builds of one tree at once (two terminals, an editor's build task and a script) could store one
+# build's outputs under the other's key. With the caches on, tools/build_decomp.py and tools/link.sh take
+# this tree's lock (build/.cache/lock) and hold it until they end; a second build waits and says so. Other
+# trees (clones, worktrees) have their own lock. The lock is a lock on an open file (flock; Windows: a
+# byte-range lock), held by a process: it ends with that process, however it ends (exit, crash, kill),
+# so a lock file left behind never blocks a build. A filesystem without locks: a warning, no lock.
+LOCK_ENV = "ALBW_TREE_LOCK"   # set by the build that holds the lock: builds it starts do not wait for it
+LOCK_POLL = 0.2               # seconds between tries while waiting
+LOCK_REMIND = 60              # seconds between "still waiting" messages
+
+try:
+    import fcntl
+except ImportError:   # Windows
+    fcntl = None
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
+
+
+def _try_lock(fh):
+    """True: locked; False: another process holds it; None: no file locks here"""
+    import errno
+    try:
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        elif msvcrt is not None:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            return None
+        return True
+    except BlockingIOError:
+        return False
+    except OSError as e:
+        if msvcrt is not None and fcntl is None and e.errno in (errno.EACCES, errno.EDEADLK):
+            return False
+        return None
+
+
+class TreeLock:
+    """This tree's build lock, for one build (who: what it is, pid: whose process the message names).
+    acquire() returns at once when no other build holds it (printing nothing); otherwise it says it waits
+    for another build (that build's pid) and returns once that one ends. state: "locked", "held" (a build
+    that started this one holds it: LOCK_ENV), "unlocked" (no file locks here: a warning) or "gave up"
+    (stop() said the build waiting for it is gone)."""
+
+    def __init__(self, who, pid=None, path=None):
+        self.path = path or os.path.join(CACHE_DIR, "lock")
+        self.who, self.pid = who, pid or os.getpid()
+        self.fh = None
+        self.state = None
+
+    def _owner(self):
+        try:
+            with open(self.path + ".owner") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+
+    def acquire(self, err=None, stop=None):
+        err = err or sys.stderr
+        real = os.path.realpath(self.path)
+        if os.environ.get(LOCK_ENV) == real:
+            self.state = "held"
+            return self
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            fh = open(self.path, "a+b")
+        except OSError as e:
+            err.write("build: no build lock (%s): another build of this tree at the same time is not waited for\n" % e)
+            self.state = "unlocked"
+            return self
+        got = _try_lock(fh)
+        if got is False:
+            owner = self._owner().split(None, 1)
+            desc = "pid %s%s" % (owner[0], ", " + owner[1] if len(owner) > 1 else "") if owner else "pid unknown"
+            err.write("build: waiting for another build in this tree (%s) to finish ...\n" % desc)
+            err.flush()
+            t0 = last = time.monotonic()
+            while got is False:
+                time.sleep(LOCK_POLL)
+                if stop is not None and stop():
+                    fh.close()
+                    self.state = "gave up"
+                    return self
+                got = _try_lock(fh)
+                if got is False and time.monotonic() - last >= LOCK_REMIND:
+                    last = time.monotonic()
+                    err.write("build: still waiting for another build in this tree (%s, %d s)\n"
+                              % (desc, last - t0))
+                    err.flush()
+            if got:
+                err.write("build: the other build ended; going on\n")
+                err.flush()
+        if got is None:
+            fh.close()
+            err.write("build: no file locks on this filesystem: another build of this tree at the same time "
+                      "is not waited for\n")
+            self.state = "unlocked"
+            return self
+        self.fh = fh
+        try:
+            with open(self.path + ".owner", "w") as oh:
+                oh.write("%s %s\n" % (self.pid, self.who))
+        except OSError:
+            pass
+        os.environ[LOCK_ENV] = real
+        self.state = "locked"
+        return self
+
+    def release(self):
+        if self.fh is not None:
+            self.fh.close()   # (closing the file ends the lock)
+            self.fh = None
+            if os.environ.get(LOCK_ENV) == os.path.realpath(self.path):
+                del os.environ[LOCK_ENV]
+
+
+def cmd_lock(argv):
+    """tools/link.sh's lock holder (bash cannot hold one): `lock [--pid N] [--who TEXT]`, started as a
+    coprocess, takes the tree's lock (waiting for another build: the message names it), prints
+    `<state> <lock path>` (TreeLock.state) and holds the lock until its input ends: link.sh holds the
+    other end of that pipe (closed on exec: no program link.sh starts gets it), so the lock ends when
+    link.sh does, however it ends."""
+    import signal
+    opts = dict(zip(argv[::2], argv[1::2]))
+    pid = opts.get("--pid") or os.getppid()
+    who = opts.get("--who", "a build")
+    ppid = os.getppid()
+    try:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)   # Ctrl-C ends the build: no traceback
+        # (gone: the shell that waits for the lock was killed, the holder is not reparented on Windows)
+        lk = TreeLock(who, pid).acquire(stop=lambda: os.name != "nt" and os.getppid() != ppid)
+        if lk.state == "gave up":
+            return 1
+        sys.stdout.write("%s %s\n" % (lk.state, os.path.realpath(lk.path)))
+        sys.stdout.flush()
+        while sys.stdin.buffer.read(65536):
+            pass
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    return 0
+
+
 def main(argv):
     if not argv:
         sys.exit(__doc__)
@@ -630,6 +779,8 @@ def main(argv):
         return cmd_restore(argv[1], argv[2])
     if argv[0] == "store" and len(argv) >= 4:
         return cmd_store(argv[1], argv[2], argv[3], argv[4:])
+    if argv[0] == "lock":
+        return cmd_lock(argv[1:])
     sys.exit(__doc__)
 
 

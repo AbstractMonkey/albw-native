@@ -1049,6 +1049,191 @@ class Steps(unittest.TestCase):
         self.assertEqual(left, sorted(keys[1:]))
 
 
+LOCK_ENV = "ALBW_TREE_LOCK"
+
+
+def link_sh_helpers():
+    """tools/link.sh's cache helpers and build lock (from `BC=0` up to its first build command)"""
+    with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    start = text.index("\nBC=0\n") + 1
+    return text[start:text.index("\nmkdir -p $B/native\n", start) + 1]
+
+
+def fake_tree(t):
+    """a tree of its own for tools/buildcache.py (its cache and lock under <t>/build/.cache)"""
+    os.makedirs(os.path.join(t, "tools"), exist_ok=True)
+    shutil.copy(os.path.join(ROOT, "tools", "buildcache.py"), os.path.join(t, "tools", "buildcache.py"))
+    write(os.path.join(t, "helpers.sh"), link_sh_helpers())
+    return os.path.join(t, "build", ".cache", "lock")
+
+
+class TreeLock(unittest.TestCase):
+    """One build at a time per tree (review F3): two builds of one tree at once could store one build's
+    outputs under the other's key. tools/link.sh and tools/build_decomp.py wait for each other (cache on)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.lock = fake_tree(self.tmp.name)
+        self.env = dict(os.environ)
+        self.env.pop(LOCK_ENV, None)
+        self.env.pop("ALBW_BUILD_CACHE", None)
+        self.procs = []
+        self.saved_env = os.environ.get(LOCK_ENV)
+        os.environ.pop(LOCK_ENV, None)
+
+    def tearDown(self):
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+            for s in (p.stdin, p.stdout, p.stderr):
+                if s:
+                    s.close()
+        os.environ.pop(LOCK_ENV, None)
+        if self.saved_env is not None:
+            os.environ[LOCK_ENV] = self.saved_env
+        self.tmp.cleanup()
+
+    def holder(self, pid="4242", who="tools/link.sh"):
+        """`buildcache.py lock` of the fake tree (as link.sh starts it); returns it once it holds the lock"""
+        p = subprocess.Popen([sys.executable, os.path.join(self.tmp.name, "tools", "buildcache.py"), "lock",
+                              "--pid", pid, "--who", who], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=self.env)
+        self.procs.append(p)
+        line = p.stdout.readline().split()
+        self.assertEqual(line[:1], ["locked"], line)
+        return p
+
+    def try_lock(self, timeout):
+        """this process's TreeLock on the fake tree in a thread: (lock, stderr, whether it got it in time)"""
+        import threading
+        err = io.StringIO()
+        lk = buildcache.TreeLock("second build", path=self.lock)
+        th = threading.Thread(target=lk.acquire, kwargs={"err": err}, daemon=True)
+        th.start()
+        th.join(timeout)
+        self.addCleanup(lambda: (th.join(15), lk.release()))
+        return lk, err, th
+
+    def test_single_build_is_inert(self):
+        t0 = time.monotonic()
+        lk, err, th = self.try_lock(5)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(lk.state, "locked")
+        self.assertEqual(err.getvalue(), "", "a build with no other build in its tree printed something")
+        self.assertLess(time.monotonic() - t0, 2)
+        lk.release()
+
+    def test_second_build_waits_and_says_so(self):
+        p = self.holder(pid="4242")
+        lk, err, th = self.try_lock(1.0)
+        self.assertTrue(th.is_alive(), "a second build of the tree went on while the first held the lock")
+        self.assertIn("waiting for another build in this tree (pid 4242", err.getvalue())
+        p.stdin.close()   # the first build ends
+        th.join(10)
+        self.assertFalse(th.is_alive(), "the lock was not released when the first build ended")
+        self.assertEqual(lk.state, "locked")
+        lk.release()
+
+    def test_killed_build_releases(self):
+        p = self.holder()
+        p.kill()
+        p.wait()
+        lk, err, th = self.try_lock(5)
+        self.assertFalse(th.is_alive(), "a killed build left the tree locked")
+        self.assertEqual(err.getvalue(), "")
+        lk.release()
+
+    def test_other_tree_not_locked(self):
+        self.holder()
+        with tempfile.TemporaryDirectory() as t2:
+            lk = buildcache.TreeLock("other tree", path=os.path.join(t2, "build", ".cache", "lock"))
+            err = io.StringIO()
+            lk.acquire(err=err)
+            self.assertEqual((lk.state, err.getvalue()), ("locked", ""))
+            lk.release()
+
+    def test_nested_build_does_not_wait_for_its_parent(self):
+        """a build started by a build that holds the lock (its environment says so) goes on"""
+        self.holder()
+        os.environ[LOCK_ENV] = os.path.realpath(self.lock)
+        lk, err, th = self.try_lock(5)
+        self.assertFalse(th.is_alive(), "a build waited for the build that started it")
+        self.assertEqual(lk.state, "held")
+
+    def link_sh(self, rest, cache="1"):
+        """link.sh's helpers (its build lock) sourced in the fake tree, then `rest`"""
+        env = dict(self.env, ALBW_BUILD_CACHE=cache)
+        p = subprocess.Popen(["bash", "-c", "set -euo pipefail; ARCH=x86 B=build; source helpers.sh; " + rest],
+                             cwd=self.tmp.name, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, env=env)
+        self.procs.append(p)
+        return p
+
+    def readline(self, p, timeout=15):
+        import select
+        r, _, _ = select.select([p.stdout], [], [], timeout)
+        self.assertTrue(r, "no output in %d s" % timeout)
+        return p.stdout.readline().strip()
+
+    def test_link_sh_holds_the_lock_until_it_ends_however_it_ends(self):
+        # (each ends with a builtin: bash -c execs a last external command itself, which would end the lock
+        # there, as the end of the script does)
+        for how in ("exit", "kill", "child left running"):
+            with self.subTest(how):
+                rest = {"exit": "echo ready; sleep 1.5; :",
+                        "kill": "echo ready; sleep 30; :",
+                        "child left running": "(sleep 30 &); echo ready; sleep 1.5; :"}[how]
+                p = self.link_sh(rest)
+                self.assertEqual(self.readline(p), "ready")
+                lk, err, th = self.try_lock(0.8)
+                self.assertTrue(th.is_alive(), "link.sh did not hold the tree's lock")
+                if how == "kill":
+                    p.kill()
+                th.join(10)
+                self.assertFalse(th.is_alive(), "the lock outlived link.sh (%s)" % how)
+                lk.release()
+
+    def test_link_sh_waits_and_says_so(self):
+        h = self.holder(pid="4343", who="tools/build_decomp.py")
+        p = self.link_sh("echo got-it")
+        time.sleep(1.0)
+        self.assertIsNone(p.poll(), "link.sh went on while another build held the tree")
+        h.stdin.close()
+        out, err = p.communicate(timeout=10)
+        self.assertEqual(out.strip(), "got-it")
+        self.assertIn("waiting for another build in this tree (pid 4343", err)
+
+    def test_link_sh_cache_off_unchanged(self):
+        """ALBW_BUILD_CACHE=0: no lock, as before"""
+        self.holder()
+        p = self.link_sh("echo went-on", cache="0")
+        out, err = p.communicate(timeout=10)
+        self.assertEqual((out.strip(), err), ("went-on", ""))
+
+    def test_build_decomp_takes_the_lock(self):
+        saved = buildcache.CACHE_DIR
+        buildcache.CACHE_DIR = os.path.dirname(self.lock)
+        try:
+            os.environ["ALBW_BUILD_CACHE"] = "0"
+            self.assertIsNone(bd.take_tree_lock(), "ALBW_BUILD_CACHE=0 took a lock")
+            os.environ.pop("ALBW_BUILD_CACHE")
+            lk = bd.take_tree_lock()
+            self.assertEqual(lk.state, "locked")
+            self.assertEqual(os.path.realpath(lk.path), os.path.realpath(self.lock))
+            lk.release()
+            os.environ.pop(LOCK_ENV, None)
+        finally:
+            buildcache.CACHE_DIR = saved
+            os.environ.pop("ALBW_BUILD_CACHE", None)
+        # main() takes it before it writes anything (both the converting and the snapshot build)
+        import inspect
+        src = inspect.getsource(bd.main)
+        self.assertLess(src.index("take_tree_lock()"), src.index("snapshot_main(a)"))
+        self.assertLess(src.index("parse_args()"), src.index("take_tree_lock()"))
+
+
 class LinkKeyCoverage(unittest.TestCase):
     """Every script a cached tools/link.sh step runs, and every data file it reads, is in that step's
     key (a script edited later must not leave the step's cached outputs in place)."""
