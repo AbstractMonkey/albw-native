@@ -29,6 +29,7 @@ static struct {
     int channel, scripted, added_flag, mouse, shown, child, closing, x, y, idle;
     int drag, drag_x, drag_y; /* a cancelled press: contact held off its button */
     uint32_t drag_read;       /* albw_input_reads when it moved off */
+    uint32_t closing_read;    /* albw_input_reads when the last closing B began */
     uint32_t stick;
     AlbwMove last;
     int calibrated;
@@ -396,10 +397,12 @@ int albw_menu_input(PlatInput *p, int context)
         if (menu.root) menu.child = 1;
         if (menu.closing) {
             /* B goes through the original close animations. Retry after
-             * opening transitions which would have ignored the first edge. */
+             * opening transitions which would have ignored the first edge.
+             * Each B is held until one of the game's reads has seen it. */
             int owns_page = page && (page == root || (state == GEAR && page == WORD(ui,0x54)) ||
                                       (state == WARP && page == menu.warp));
-            if (menu.closing++ % 15 == 1 && owns_page && !p->touch) p->held |= KEY_B;
+            if (menu.closing++ % 15 == 1) menu.closing_read = albw_input_reads;
+            if (albw_input_reads == menu.closing_read && owns_page && !p->touch) p->held |= KEY_B;
             if (menu.closing > 120) menu.closing = 0;
         } else native_page(p, ui, root, page, state, edge);
         return menu.root != 0;

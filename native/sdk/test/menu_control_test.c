@@ -312,6 +312,44 @@ static void blocked_cancel(void)
     assert(!visible && !freezes);
 }
 
+/* SCREEN closes a native child page (Gear here) by handing it B. The game reads input
+ * once per frame and sees only the last poll before each read (plat_poll also runs while
+ * it waits for vblank). Whatever the polls per read and wherever SCREEN falls among
+ * them, one of the game's reads must see that B. */
+extern uint32_t albw_input_reads;
+static int seen_b;
+static void frame_poll(int per, int *t, int screen)
+{
+    poll(0,screen,0,1);
+    if (++*t % per == 0) { /* the game reads after this poll */
+        seen_b |= !!(input.held & KEY_B);
+        ++albw_input_reads;
+    }
+}
+
+static void closing_reads(void)
+{
+    for (int per = 1; per <= 5; ++per) {
+        for (int phase = 0; phase < per; ++phase) {
+            int t = 0;
+            root[120] = 0;
+            W(pages,0) = PTR(root);
+            poll(0,1,0,1);
+            assert(func_002BEEA8(PTR(root),1,2,3) == 6); /* a tab hands over to Gear */
+            root[120] = 3;
+            W(pages,0) = PTR(gear);
+            for (int i = 0; i <= phase; ++i) frame_poll(per,&t,0);
+            seen_b = 0;
+            frame_poll(per,&t,1);
+            for (int i = 0; i < 120; ++i) frame_poll(per,&t,0);
+            assert(seen_b);
+            root[120] = 0;
+            poll(0,0,0,0);
+            assert(!freezes && !visible);
+        }
+    }
+}
+
 static void file_select(void)
 {
     /* Parked player, UI present, root absent, live file page. */
@@ -562,6 +600,7 @@ int main(void)
     assert(input.held == KEY_B);
     root[120] = 0;
     poll(0,0,0,0);
+    closing_reads();
     W(pages,0) = PTR(root);
     root[120] = 4;
     root[156] = 6;
