@@ -750,17 +750,21 @@ cross-build save states are best-effort, AGENTS.md section 2.)
    - **Status (2026-12-15): locked 120 Hz only, scoped by the owner to judging camera and rigid-model interpolation by
      eye** (skinning 2F.2 and the material scope 2G on hold: skinned characters show the current frame). `frame_rate 60 |
      120` (layout.cfg, Esc > Display > Frame rate, `ALBW_FPS` for one run; 60 by default; SDL desktop only, not Android).
-     At 120, on a display at about 120 Hz (`pace_vsync_multiple(hz) == 2`) with vsync and swap interval 1, each tick
-     presents a paired replay at alpha 0.5 (the top screen; the top window with `g_separate`), then the canonical
-     picture (`plat_sub_present`, inside the app-core block before the canonical swap). The guest clock is the software
-     grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the vsync lock is not used. `PaceSub`
-     (pacing.h) drops the next in-between picture when a sub-frame tick came back more than 4 ms past the next guest
-     vblank, loses the schedule after 3 such drops within 60 ticks (back to the normal 60 Hz pacing, vsync lock
-     included; retried after 60 << fails ticks), and a tick shows the canonical picture alone for a snapped or failed
-     replay, a present not exactly one guest vblank after the last (30 Hz content), Debug > Speed or the Esc menu. The
-     second composite draws the overlays the first one decided without their readbacks (those stay once per tick).
-     Maintenance stays where it was, at the tick boundary (`render_frame_end`, after both presents: progress every
-     tick, no texture write between the two pictures); running it in mid-tick idle slots (7.2) is not built. Not
+     At 120, on a display at about 120 Hz (`pace_vsync_multiple(hz) == 2`) with vsync and plain swap interval 1 (not
+     adaptive: a missed refresh waits, so a late tick is seen and dropped), with the early-render producer
+     (`ALBW_RENDER_EARLY`), and with two windows only where each window has its own interval (not SDL's Wayland backend,
+     which shares one), each tick presents a paired replay at alpha 0.5 (the top screen; the top window with
+     `g_separate`), then the canonical picture (`plat_sub_present`, inside the app-core block before the canonical
+     swap). The guest clock is the software grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the
+     vsync lock is not used. `PaceSub` (pacing.h) drops the next in-between picture when a sub-frame tick came back more
+     than 4 ms past the next guest vblank, loses the schedule after 3 such drops within 60 ticks (back to the normal
+     60 Hz pacing, vsync lock included; retried after 60 << fails ticks), and a tick shows the canonical picture alone
+     for a snapped or failed replay, a present not exactly one guest vblank after the last (30 Hz content), Debug >
+     Speed, the Esc menu or a minimized top window. The drop is decided at the end of a tick, so the tick that came back
+     late is late by up to about a refresh. The second composite draws the overlays the first one decided without their
+     readbacks or per-tick counters (those stay once per tick). Maintenance stays where it was, at the tick boundary
+     (`render_frame_end`, after both presents: progress every tick, no texture write between the two pictures);
+     running it in mid-tick idle slots (7.2) is not built. Not
      built either: a driver-queue limiter (the schedule bounds its own presents and gives a slot back when late; the
      driver's render-ahead depth is the platform's), `menu_run` at display rate. `pacing_test` simulates the loop on a
      display model (120.000 / 119.88 / 120.1 Hz, driver queue depth 1-3, heavy frames, snaps, a 250 ms stall): no tick of

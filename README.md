@@ -201,7 +201,7 @@ What to expect:
   for now, so they keep 60 Hz motion while the camera around them is smooth.
 - **Needs** a display running at about 120 Hz (119.88 or 120) with VSync `Auto` or `On`, and the
   desktop (SDL) build; not on Android. Elsewhere (60, 144 or 240 Hz, VSync off, Debug > Speed other
-  than 100 %) the setting stays saved but the game paces at 60 Hz as usual; the menu shows
+  than 100 %, two windows on Wayland) the setting stays saved but the game paces at 60 Hz as usual; the menu shows
   `120 Hz (inactive)`. If a frame takes too long to show two pictures in time, the game drops back to
   60 Hz pacing for a while and tries again (`120 Hz (60 for now)`).
 - It costs some CPU and GPU time per frame (the capture and one replay). The 60 Hz default costs nothing.
