@@ -4,7 +4,8 @@
  * orbital point light (zero chord drift, no snap), the antipodal guards, repeat-only UV wrap, the cut
  * latches, and alpha 0 / 1 reproducing the endpoints bit-exactly. Wave 2F.1: H3D scale mode 1 (Maya SSC)
  * against the game's own composition (the spin attack's stretch), zero-scale subtrees and rebuilt
- * unscaled frames, the model matrix as a virtual root, and the light jump guard. Built 32- and 64-bit,
+ * unscaled frames (an appearing parent carries its subtree), the model matrix as a virtual root (callback roots
+ * stay in world space), and the light jump guard. Built 32- and 64-bit,
  * -Werror, -ffp-contract=off (tools/run_host_tests.sh, native/render/test/build.sh). Reference values are
  * built independently of the code under test (Rodrigues rotations and the game's skeleton composition in
  * double precision). */
@@ -844,16 +845,23 @@ static void test_degenerate_subtree(void)
         CHECK(INTERP_IS_CUT(interp_skel_prepare(N, par, w0, w1, bones))); /* the plain path snaps */
         InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
         CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
-        CHECK(info.collapsed == 2 && info.ssc == 1 && info.ssc_uframe == 1);
         CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_UFRAME);
         CHECK(bones[bones[2].slot].collapse == INTERP_COLLAPSE_CHAIN);
-        CHECK(bones[bones[4].slot].collapse == INTERP_COLLAPSE_NONE);
-        CHECK(bones[bones[4].slot].attach == INTERP_ATTACH_SSC);
+        if (!pass) { /* hidden at both ends: its SSC child 4 hangs off its rebuilt frame */
+            CHECK(info.collapsed == 2 && info.ssc == 1 && info.ssc_uframe == 1);
+            CHECK(bones[bones[4].slot].collapse == INTERP_COLLAPSE_NONE);
+            CHECK(bones[bones[4].slot].attach == INTERP_ATTACH_SSC);
+        } else { /* it appears (F2 (a)): 4 and its subtree are carried with it (test_degenerate_appear_ssc) */
+            CHECK(info.collapsed == 4 && info.ssc == 0 && info.ssc_uframe == 0);
+            CHECK(bones[bones[4].slot].collapse == INTERP_COLLAPSE_CHAIN);
+            CHECK(bones[bones[5].slot].collapse == INTERP_COLLAPSE_CHAIN);
+        }
         double worst = 0;
         for (int k = 1; k < 8; k++) {
             float a = k / 8.0f;
             CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
-            /* collapsed: their curr pose, carried by the motion of the frame the hidden part hangs off (root 0) */
+            /* collapsed: their curr pose, carried by the motion of the frame the hidden part hangs off (root 0); the
+             * rest interpolates exactly against the game's composition of the interpolated records */
             float cr[12];
             double s1a[3] = {lerpd(hid[0], pass ? 1 : hid[0], a), 1, lerpd(hid[2], pass ? 1 : hid[2], a)};
             ra[0] = brec(SONE, one, 0, 1, 0, 30.0 * a, ZERO);
@@ -863,13 +871,13 @@ static void test_degenerate_subtree(void)
             ra[4] = brec(SSC, one, 0, 0, 1, 5 + 20.0 * a, t4);
             ra[5] = brec(0, s8, 1, 0, 0, 30.0 * a, t5);
             game_pose(N, par, 1, ra, NULL, ref);
-            for (int x = 1; x <= 2; x++) {
-                carry_ref(ref, w1, w1 + x * 12, cr);
-                CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+            const int col[2][4] = {{1, 2}, {1, 2, 4, 5}}, vis[2][4] = {{0, 3, 4, 5}, {0, 3}};
+            for (int x = 0; x < 2 + 2 * pass; x++) {
+                carry_ref(ref, w1, w1 + col[pass][x] * 12, cr);
+                CHECK(max_diff(out + col[pass][x] * 12, cr, 12) < 4 * EPS);
             }
-            const int vis[4] = {0, 3, 4, 5};
-            for (int v = 0; v < 4; v++) {
-                double d = max_diff(out + vis[v] * 12, ref + vis[v] * 12, 12);
+            for (int v = 0; v < 4 - 2 * pass; v++) {
+                double d = max_diff(out + vis[pass][v] * 12, ref + vis[pass][v] * 12, 12);
                 if (d > worst) worst = d;
             }
         }
@@ -1136,30 +1144,54 @@ static void test_degenerate_static_root(void)
 }
 
 /* adjudication F4 (GPT 6.3 Astra): an SSC child whose own SSC bit differs between the ends is visible at both ends
- * under a parent that is zero-scale at one end (SSC at prev through the parent's unscaled frame, plain at curr
- * under its scale (2, 1, 1)): INTERP_CUT_SSC_FLIP, as documented, not a collapsed chain held at curr */
+ * under a parent that is zero-scale at one end. A flipped link takes its SSC end's reading. Under a parent that
+ * VANISHES ((2, 1, 1) -> (0, 1, 1); the child plain at prev under its scale, SSC at curr through its unscaled frame)
+ * that reading interpolates against the rebuilt frame, which the flip forbids: INTERP_CUT_SSC_FLIP, not a collapsed
+ * chain held at curr. Under a parent that APPEARS (the mirror) the SSC reading is F2 (a)'s: the child is carried with
+ * its parent at its curr pose (both shown at curr relative to the moving model), no cut. The control, the same SSC bit
+ * at both ends: it interpolates against the rebuilt frame under the vanishing parent, it is carried under the
+ * appearing one */
 static void test_hierarchy_ssc_flip_collapsed_parent(void)
 {
     const uint16_t par[2] = {0xFFFF, 0};
-    const double p0[3] = {0, 1, 1}, p1[3] = {2, 1, 1}, tc[3] = {1, 0.5, 0};
+    const double pz[3] = {0, 1, 1}, pv[3] = {2, 1, 1}, tc[3] = {1, 0.5, 0};
     InterpBoneRec r0[2], r1[2];
-    float m[12], w0[24], w1[24];
+    float m0[12], m1[12], ma[12], w0[24], w1[24], out[24], cr[12];
     InterpBone bones[2];
     InterpSkelInfo info;
-    mk(m, 0, 0, 1, 0, ONE, ZERO);
-    r0[0] = brec(0, p0, 0, 0, 1, 0, ZERO);
-    r1[0] = brec(0, p1, 0, 0, 1, 0, ZERO);
-    r0[1] = brec(SSC, ONE, 0, 0, 1, 30, tc);
-    r1[1] = brec(0, ONE, 0, 0, 1, 40, tc);
-    game_pose(2, par, 1, r0, m, w0);
-    game_pose(2, par, 1, r1, m, w1);
-    CHECK(fabs(det3d(w0 + 12)) > 0.5 && fabs(det3d(w1 + 12)) > 0.5); /* the child is visible at both ends */
-    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, m, m);
-    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SSC_FLIP && info.cut_bone == 1);
-    /* the control: the same bit at both ends interpolates against the rebuilt frame */
-    r1[1].flags = SSC;
-    game_pose(2, par, 1, r1, m, w1);
-    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc_uframe == 1);
+    mk(m0, 0, 1, 0, 0, ONE, ZERO);
+    mk(m1, 0, 1, 0, 10, ONE, (const double[]){0.5, 0, 0});
+    mk(ma, 0, 1, 0, 5, ONE, (const double[]){0.25, 0, 0}); /* the model at alpha 0.5 */
+    InterpSkel s = skel_in(2, par, 1, w0, w1, r0, r1, m0, m1);
+    for (int appear = 0; appear < 2; appear++) {
+        r0[0] = brec(0, appear ? pz : pv, 0, 0, 1, 0, ZERO);
+        r1[0] = brec(0, appear ? pv : pz, 0, 0, 1, 0, ZERO);
+        r0[1] = brec(appear ? SSC : 0, ONE, 0, 0, 1, 30, tc); /* SSC at the end where the parent is zero */
+        r1[1] = brec(appear ? 0 : SSC, ONE, 0, 0, 1, 40, tc);
+        game_pose(2, par, 1, r0, m0, w0);
+        game_pose(2, par, 1, r1, m1, w1);
+        CHECK(fabs(det3d(w0 + 12)) > 0.5 && fabs(det3d(w1 + 12)) > 0.5); /* the child is visible at both ends */
+        for (int ctl = 0; ctl < 2; ctl++) {
+            if (ctl) { /* the control: SSC at both ends */
+                r0[1].flags = r1[1].flags = SSC;
+                game_pose(2, par, 1, r0, m0, w0);
+                game_pose(2, par, 1, r1, m1, w1);
+            }
+            InterpResult r = interp_skel_prepare_ex(&s, bones, &info);
+            if (!appear && !ctl)
+                CHECK(r == INTERP_CUT_SSC_FLIP && info.cut_bone == 1);
+            else if (!appear)
+                CHECK(r == 0 && info.ssc_uframe == 1 && bones[bones[1].slot].collapse == INTERP_COLLAPSE_NONE);
+            else {
+                CHECK(r == 0 && info.ssc_uframe == 0 && bones[bones[1].slot].collapse == INTERP_COLLAPSE_CHAIN);
+                CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0);
+                for (int x = 0; x < 2; x++) { /* both carried by the model's motion: curr relative to each other */
+                    carry_ref(ma, m1, w1 + x * 12, cr);
+                    CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+                }
+            }
+        }
+    }
 }
 
 /* adjudication F5 (GPT 6.3 Astra): a part that appears on a moving parent whose frame cannot carry it is not left
@@ -1218,6 +1250,204 @@ static void test_degenerate_carry_unusable(void)
     game_pose(2, par, 0, r0, m0, w0);
     game_pose(2, par, 0, r1, m1, w1);
     CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_TELEPORT && info.cut_bone == INTERP_SKEL_CUT_MODEL);
+}
+
+/* adjudication F2, Sean's option (a): a zero-scale part that APPEARS (S 0 at prev, (1.2, 0.9, 1.1) at curr) on a body
+ * moving 2 units is shown at its curr pose from alpha 0+, carried by the body's motion, like every collapsed bone. Its
+ * visible SSC child 2 (and 2's plain child 3 and SSC child 4) join its collapsed subtree for that tick: carried with
+ * it, so 2's origin stays on the shown joint W_1(a) t2 and the subtree pops in with the part, as the game's own
+ * one-tick change does (no cut). Interpolated against the part's rebuilt frame, where S_1(a) (.) t2 still grows from 0,
+ * 2's origin was 0.22 from that joint at alpha 0.5. The vanishing mirror shows the part at its zero-scale curr pose,
+ * hidden, for the whole tick: nothing shown to hold, so 2, 3 and 4 keep interpolating, exact against the game's
+ * composition of the interpolated records. A zero-scale ROOT without the model (its frame cannot be rebuilt) that
+ * appears no longer cuts INTERP_CUT_DEGENERATE_SSC: it and its SSC child are curr */
+static void test_degenerate_appear_ssc(void)
+{
+    enum { N = 5 };
+    const uint16_t par[N] = {0xFFFF, 0, 1, 2, 2};
+    const double sr[3] = {1.3, 1, 0.8}, sv[3] = {1.2, 0.9, 1.1}, s2[3] = {0.9, 1.1, 1}, zero3[3] = {0, 0, 0},
+                 t1[3] = {0.5, 0, 0}, t2[3] = {0.2, 0.4, 0}, t3[3] = {0, 0.3, 0}, t4[3] = {0.1, 0, 0.2};
+    InterpBoneRec r0[N], r1[N], ra[N];
+    float w0[N * 12], w1[N * 12], out[N * 12], ref[N * 12], cr[12];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+    InterpSkel s = skel_in(N, par, 1, w0, w1, r0, r1, NULL, NULL);
+    for (int appear = 1; appear >= 0; appear--) {
+        r0[0] = brec(0, sr, 0, 1, 0, 0, ZERO);
+        r1[0] = brec(0, sr, 0, 1, 0, 20, (const double[]){2, 0, 0});
+        r0[1] = brec(0, appear ? zero3 : sv, 0, 0, 1, 10, t1); /* the part, a plain child of the body */
+        r1[1] = brec(0, appear ? sv : zero3, 0, 0, 1, 30, t1);
+        r0[2] = brec(SSC, s2, 0, 0, 1, 5, t2);
+        r1[2] = brec(SSC, s2, 0, 0, 1, 25, t2);
+        r0[3] = brec(0, ONE, 1, 0, 0, 0, t3);
+        r1[3] = brec(0, ONE, 1, 0, 0, 20, t3);
+        r0[4] = brec(SSC, ONE, 0, 1, 0, 0, t4);
+        r1[4] = brec(SSC, ONE, 0, 1, 0, 15, t4);
+        game_pose(N, par, 1, r0, NULL, w0);
+        game_pose(N, par, 1, r1, NULL, w1);
+        CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+        CHECK(bones[bones[1].slot].collapse == INTERP_COLLAPSE_UFRAME && bones[bones[1].slot].carry == 1);
+        if (appear) {
+            CHECK(info.collapsed == 4 && info.ssc == 0 && info.ssc_uframe == 0);
+            for (int x = 2; x < N; x++)
+                CHECK(bones[bones[x].slot].collapse == INTERP_COLLAPSE_CHAIN && bones[bones[x].slot].carry == 1);
+        } else {
+            CHECK(info.collapsed == 1 && info.ssc == 2 && info.ssc_uframe == 1);
+            for (int x = 2; x < N; x++)
+                CHECK(bones[bones[x].slot].collapse == INTERP_COLLAPSE_NONE);
+        }
+        double worst = 0;
+        for (int k = 1; k < 8; k++) {
+            float a = k / 8.0f;
+            CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+            double s1a[3];
+            for (int j = 0; j < 3; j++) s1a[j] = appear ? lerpd(0, sv[j], a) : lerpd(sv[j], 0, a);
+            ra[0] = brec(0, sr, 0, 1, 0, 20.0 * a, (const double[]){2.0 * a, 0, 0});
+            ra[1] = brec(0, s1a, 0, 0, 1, 10 + 20.0 * a, t1);
+            ra[2] = brec(SSC, s2, 0, 0, 1, 5 + 20.0 * a, t2);
+            ra[3] = brec(0, ONE, 1, 0, 0, 20.0 * a, t3);
+            ra[4] = brec(SSC, ONE, 0, 1, 0, 15.0 * a, t4);
+            game_pose(N, par, 1, ra, NULL, ref);
+            worst = fmax(worst, max_diff(out, ref, 12)); /* the body */
+            for (int x = 1; x < (appear ? N : 2); x++) { /* carried by the body's motion */
+                carry_ref(ref, w1, w1 + x * 12, cr);
+                CHECK(max_diff(out + x * 12, cr, 12) < 4 * EPS);
+            }
+            if (appear) { /* 2's origin on the shown part's joint W_1(a) t2 (the SSC origin U_1 (S_1 (.) t2) = W_1 t2) */
+                float joint[3], org[3], o0[3] = {0, 0, 0}, tf[3] = {(float)t2[0], (float)t2[1], (float)t2[2]};
+                xform(out + 12, tf, joint);
+                xform(out + 24, o0, org);
+                CHECK_NEAR(dist3(joint, org), 0, 4 * EPS);
+            } else
+                for (int x = 2; x < N; x++)
+                    worst = fmax(worst, max_diff(out + x * 12, ref + x * 12, 12));
+        }
+        CHECK(worst < 4 * EPS);
+    }
+    /* a zero-scale root without the model appears under its visible SSC child: no frame to rebuild, none needed */
+    const uint16_t par2[2] = {0xFFFF, 0};
+    float v0[24], v1[24], o2[24];
+    InterpBone b2[2];
+    InterpBoneRec q0[2], q1[2];
+    q0[0] = brec(0, zero3, 0, 0, 1, 10, t1);
+    q1[0] = brec(0, sv, 0, 0, 1, 30, t1);
+    q0[1] = brec(SSC, ONE, 0, 0, 1, 0, t2);
+    q1[1] = brec(SSC, ONE, 0, 0, 1, 20, t2);
+    game_pose(2, par2, 1, q0, NULL, v0);
+    game_pose(2, par2, 1, q1, NULL, v1);
+    InterpSkel s2r = skel_in(2, par2, 1, v0, v1, q0, q1, NULL, NULL);
+    CHECK(interp_skel_prepare_ex(&s2r, b2, &info) == 0 && b2[b2[1].slot].collapse == INTERP_COLLAPSE_CHAIN);
+    CHECK(interp_skel_eval_ex(&s2r, b2, &info, 0.5f, o2) == 0 && memcmp(o2, v1, sizeof o2) == 0);
+}
+
+/* adjudication F7, Sean's option (b): a root whose bone record has the callback flag 0x10 never takes the model. The
+ * callback variant (model + 0x16c set) hands such a bone to the model's callback after composing it, and the callback
+ * may overwrite its world matrix (func_00676F18.c:96-100, 188-190; func_006776F8.c:264-266), so it need not hang off
+ * the model. Here the callback root moves 1 unit along x in world space while the model (uniform scale 1.2, so the
+ * root's model-local L is a clean TRS and the shear fallback cannot tell) turns 40 degrees and moves: it
+ * interpolates its world TRS bit-identically to interp_rigid (a straight line), not model(a) L(a) (an arc). A plain
+ * child follows it; a second root without the flag still takes the model. Counted in info.cb_* */
+static void test_virtual_root_callback(void)
+{
+    enum { N = 3 };
+    const uint16_t par[N] = {0xFFFF, 0, 0xFFFF};
+    const double mu[3] = {1.2, 1.2, 1.2}, tc[3] = {0, 0.5, 0}, t2[3] = {2, 0, 0};
+    const uint32_t CB = INTERP_BONEREC_CALLBACK;
+    float m0[12], m1[12], ma[12], w0[N * 12], w1[N * 12], out[N * 12], rig[12], ref[12], l[12];
+    InterpBoneRec r0[N], r1[N];
+    InterpBone bones[N];
+    InterpSkelInfo info;
+#define CB_POSE(w, mm, a)                                                                                \
+    do {                                                                                                 \
+        mk((w), 0, 0, 1, 10 + 10.0 * (a), ONE, (const double[]){2 + (a), 1, 0}); /* by the callback */    \
+        mk(l, 1, 0, 0, 30.0 * (a), ONE, tc); mul_ref((w), l, (w) + 12);                                  \
+        mk(l, 0, 1, 1, 20 + 15.0 * (a), ONE, t2); mul_ref((mm), l, (w) + 24);                            \
+    } while (0)
+    mk(m0, 0, 1, 0, 0, mu, ZERO);
+    mk(m1, 0, 1, 0, 40, mu, (const double[]){1, 0, 0});
+    CB_POSE(w0, m0, 0.0);
+    CB_POSE(w1, m1, 1.0);
+    for (int b = 0; b < N; b++)
+        r0[b] = r1[b] = brec(b == 0 ? CB : 0, ONE, 0, 0, 1, 0, ZERO); /* only flags and scales are read here */
+    InterpSkel s = skel_in(N, par, 0, w0, w1, r0, r1, m0, m1);
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0);
+    CHECK(bones[bones[0].slot].attach == INTERP_ATTACH_WORLD && bones[bones[2].slot].attach == INTERP_ATTACH_MODEL);
+    CHECK(info.vroot == 1 && info.vroot_fallback == 0);
+    CHECK(info.cb_root == 1 && info.cb_world == 1 && info.cb_cut == 0);
+    double worst = 0;
+    for (int k = 1; k < 8; k++) {
+        float a = k / 8.0f, org[3], o0[3] = {0, 0, 0}, line[3] = {2 + a, 1, 0};
+        CHECK(interp_skel_eval_ex(&s, bones, &info, a, out) == 0);
+        CHECK(interp_rigid(w0, w1, a, rig) == 0 && memcmp(out, rig, 48) == 0);
+        xform(out, o0, org);
+        if (k == 4)
+            CHECK_NEAR(dist3(org, line), 0, 4 * EPS); /* the straight world line, not the model's arc */
+        mk(l, 1, 0, 0, 30.0 * a, ONE, tc);
+        mul_ref(rig, l, ref);
+        worst = fmax(worst, max_diff(out + 12, ref, 12)); /* the child follows the callback root */
+        mk(ma, 0, 1, 0, 40.0 * a, mu, (const double[]){a, 0, 0});
+        mk(l, 0, 1, 1, 20 + 15.0 * a, ONE, t2);
+        mul_ref(ma, l, ref);
+        worst = fmax(worst, max_diff(out + 24, ref, 12)); /* the plain root rides the model */
+    }
+    CHECK(worst < 4 * EPS);
+    /* the flag at one end is enough; it is read in every mode the records are given in */
+    r1[0].flags = 0;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && bones[bones[0].slot].attach == INTERP_ATTACH_WORLD);
+    s.mode = 2;
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && bones[bones[0].slot].attach == INTERP_ATTACH_WORLD);
+    CHECK(info.cb_root == 1 && info.cb_world == 1);
+    s.mode = 0;
+    r1[0].flags = CB;
+    /* a static callback root: seen, not interpolated */
+    memcpy(w1, w0, 24 * sizeof(float));
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && bones[bones[0].slot].same == 1);
+    CHECK(info.cb_root == 1 && info.cb_world == 0 && info.cb_cut == 0);
+    CHECK(interp_skel_eval_ex(&s, bones, &info, 0.5f, out) == 0 && memcmp(out, w1, 24 * sizeof(float)) == 0);
+    /* under a non-uniform model scale (1, 1.5, 1) a callback root that does hang off the model, rotated against the
+     * scale axes, shears in world space: INTERP_CUT_SHEAR, as every root before the virtual root */
+    const double ms[3] = {1, 1.5, 1};
+    mk(m0, 0, 1, 0, 0, ms, ZERO);
+    mk(m1, 0, 1, 0, 20, ms, (const double[]){1, 0, 0});
+    for (int e = 0; e < 2; e++) {
+        float *w = e ? w1 : w0;
+        mk(l, 1, 0.3, 0.2, 10 + 30.0 * e, ONE, tc);
+        mul_ref(e ? m1 : m0, l, w);
+        mk(l, 1, 0, 0, 30.0 * e, ONE, tc);
+        mul_ref(w, l, w + 12);
+        mk(l, 0, 1, 1, 20 + 15.0 * e, ONE, t2);
+        mul_ref(e ? m1 : m0, l, w + 24);
+    }
+    CHECK(interp_skel_prepare_ex(&s, bones, &info) == INTERP_CUT_SHEAR && info.cut_bone == 0);
+    CHECK(info.cb_root == 1 && info.cb_world == 0 && info.cb_cut == 1);
+    /* a zero-scale callback root: its unscaled frame is not model * [R | t], so a visible SSC child of it, hidden at
+     * both ends, cuts INTERP_CUT_DEGENERATE_SSC (as without the model). When the root appears, the child is carried
+     * with it instead (F2 (a)), and the model does not carry them: both are curr */
+    const uint16_t par2[2] = {0xFFFF, 0};
+    const double zero3[3] = {0, 0, 0}, sv[3] = {1.2, 0.9, 1.1}, t1[3] = {0.5, 0, 0}, tq[3] = {0.2, 0.4, 0};
+    float v0[24], v1[24], o2[24];
+    InterpBone b2[2];
+    InterpBoneRec q0[2], q1[2];
+    mk(m0, 0, 1, 0, 0, mu, ZERO);
+    mk(m1, 0, 1, 0, 20, mu, (const double[]){1, 0, 0});
+    InterpSkel s2 = skel_in(2, par2, 1, v0, v1, q0, q1, m0, m1);
+    for (int appear = 0; appear < 2; appear++) {
+        q0[0] = brec(CB, zero3, 0, 0, 1, 10, t1);
+        q1[0] = brec(CB, appear ? sv : zero3, 0, 0, 1, 30, t1);
+        q0[1] = brec(SSC, ONE, 0, 0, 1, 0, tq);
+        q1[1] = brec(SSC, ONE, 0, 0, 1, 20, tq);
+        game_pose(2, par2, 1, q0, m0, v0);
+        game_pose(2, par2, 1, q1, m1, v1);
+        InterpResult r = interp_skel_prepare_ex(&s2, b2, &info);
+        CHECK(info.cb_root == 1 && b2[b2[0].slot].attach == INTERP_ATTACH_WORLD);
+        if (!appear)
+            CHECK(r == INTERP_CUT_DEGENERATE_SSC && info.cut_bone == 1);
+        else {
+            CHECK(r == 0 && b2[b2[1].slot].collapse == INTERP_COLLAPSE_CHAIN);
+            CHECK(interp_skel_eval_ex(&s2, b2, &info, 0.5f, o2) == 0 && memcmp(o2, v1, sizeof o2) == 0);
+        }
+    }
+#undef CB_POSE
 }
 
 /* adjudication F8 (GPT 6.3 Astra): a visible parent's unscaled frame W_p diag(1 / S_p) leaves the 1e12 range
@@ -1979,9 +2209,11 @@ int main(void)
     test_degenerate_static_root();
     test_hierarchy_ssc_flip_collapsed_parent();
     test_degenerate_carry_unusable();
+    test_degenerate_appear_ssc();
     test_unscaled_frame_range();
     test_hierarchy_rec_nonfinite();
     test_virtual_root();
+    test_virtual_root_callback();
     test_hierarchy_mode2_counted();
     test_hierarchy_ex_plain_equivalence();
     test_view_and_cuts();

@@ -636,12 +636,19 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
     }
     InterpResult r = 0;
     int all_same = 1;
+    const int have_rec = s->rec0 && s->rec1;
     for (int i = 0; i < nbones && !r; i++) {
         InterpBone *e = &bones[i];
         const int b = e->bone, p = parent[b], root = p >= nbones;
         const float *m0 = s->w0 + b * 12, *m1 = s->w1 + b * 12;
         const InterpBone *pe = root ? NULL : &bones[bones[p].slot];
         int cut_model = 0;
+        /* a callback root (plan F7 (b); func_00676F18.c:96-100, 188-190): the model's callback may overwrite its
+         * world matrix, so it never takes the model */
+        const int cbroot = root && have_rec &&
+                           ((skel_rec(s, 0, b)->flags | skel_rec(s, 1, b)->flags) & INTERP_BONEREC_CALLBACK);
+        if (cbroot)
+            info->cb_root++;
         e->parent = (uint16_t)p;
         e->attach = root ? INTERP_ATTACH_WORLD : INTERP_ATTACH_PARENT;
         e->collapse = INTERP_COLLAPSE_NONE;
@@ -676,19 +683,26 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
         /* degenerate scales: the bone's W is collapsed when its own S~ or its unscaled frame is; its frame is
          * collapsed when its parent's W is (a plain link) or its parent's frame is (an SSC link). A flipped link
          * takes its SSC end's reading: a child visible there (under a zero-scale parent's intact frame) is not
-         * collapsed, so it reaches the INTERP_CUT_SSC_FLIP below */
+         * collapsed, so it reaches the INTERP_CUT_SSC_FLIP below. Under a zero-scale parent that appears (visible
+         * at curr), the SSC reading collapses too (plan F2 (a)): the parent shows its curr pose from alpha 0+, so
+         * its whole subtree is carried with it, joints closed */
         if (c.use_rec) {
             float s0[3], s1[3];
             eff_scale(skel_rec(s, 0, b), s0);
             eff_scale(skel_rec(s, 1, b), s1);
-            int ucol = !root && (e->attach == INTERP_ATTACH_SSC || flip ? pe->collapse == INTERP_COLLAPSE_CHAIN
-                                                                       : pe->collapse != INTERP_COLLAPSE_NONE);
+            int ucol = 0;
+            if (!root && pe->collapse != INTERP_COLLAPSE_NONE) {
+                float ps1[3];
+                eff_scale(skel_rec(s, 1, p), ps1);
+                ucol = pe->collapse == INTERP_COLLAPSE_CHAIN || !(e->attach == INTERP_ATTACH_SSC || flip) ||
+                       !degenerate3(ps1);
+            }
             if (ucol)
                 e->collapse = INTERP_COLLAPSE_CHAIN;
             else if (degenerate3(s0) || degenerate3(s1))
                 e->collapse = INTERP_COLLAPSE_UFRAME;
         }
-        if (root && c.vr && e->collapse == INTERP_COLLAPSE_UFRAME)
+        if (root && c.vr && !cbroot && e->collapse == INTERP_COLLAPSE_UFRAME)
             e->attach = INTERP_ATTACH_MODEL; /* U[root] = model * [R | t] */
         /* a bit-identical root is static even under a moving model: it may not hang off the model at all
          * (the 00676F18 callback variant), and the model-relative path would move it mid-frame */
@@ -732,7 +746,7 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
             r = flip;
         } else if (root) {
             InterpResult lr = INTERP_CUT_SHEAR;
-            if (c.vr) {
+            if (c.vr && !cbroot) {
                 float l0[12], l1[12];
                 interp_mtx34_mul(c.minv[0], m0, l0);
                 interp_mtx34_mul(c.minv[1], m1, l1);
@@ -747,10 +761,14 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
                     cut_model = 1;
                 } else if (!r && !offset_ok(s->model1, &e->a, &e->b))
                     r = INTERP_CUT_TELEPORT;
-            } else { /* the world TRS (per-root fallback) */
-                if (have_model)
+            } else { /* the world TRS (a callback root, or the per-root fallback): interp_rigid's guards */
+                if (have_model && !cbroot)
                     info->vroot_fallback++;
                 r = trs_pair(m0, m1, INTERP_RIGID_MAX_DIST, &e->a, &e->b);
+                if (cbroot && r)
+                    info->cb_cut++;
+                else if (cbroot)
+                    info->cb_world++;
             }
         } else if (e->attach == INTERP_ATTACH_PARENT) {
             float inv0[12], inv1[12], l0[12], l1[12];

@@ -673,8 +673,12 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      its parent's unscaled frame. A zero-scale bone and its non-SSC subtree keep their curr pose, carried by
      the motion of the frame they hang off (no detaching part; a part visible at curr whose moving frame cannot
      carry it cuts); an SSC child of a zero-scale parent stays exact through the
-     parent's unscaled frame rebuilt from its record. The model matrix (`model + 0x104`)
-     is a virtual root with a per-root world fallback. `interp_light_pos` cuts a world-space jump over 4.0
+     parent's unscaled frame rebuilt from its record. A zero-scale parent that appears is shown at curr
+     for the whole tick, so its SSC children are carried with it and its joints stay closed; under one
+     that vanishes (hidden for the tick) they keep interpolating. The model matrix (`model + 0x104`)
+     is a virtual root with a per-root world fallback. A root with the callback flag 0x10 (the model's
+     callback may overwrite its world matrix) never takes the model: it interpolates its world TRS,
+     and under a non-uniform model scale it can cut as before. `interp_light_pos` cuts a world-space jump over 4.0
      units (`INTERP_CUT_TELEPORT`). The merged `interp_skel_prepare` / `_eval` remain as the plain path;
      mode 2 stays cut and counted (no model uses it). Census of the EU RomFS (3.72 M sampled animation
      frames): a zero bone scale in 0.31 %, a visible SSC child of a zero-scale parent in 0.086 % (mostly

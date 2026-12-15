@@ -175,7 +175,8 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    per-tick change, exact when either is constant.
  *  - Degenerate scale: a bone with |S~_j| < INTERP_MIN_SCALE at either end is collapsed (not a cut), and
  *    so is every bone it reaches through non-SSC links (their W are collapsed with it; a link whose SSC bit
- *    differs between the ends takes its SSC end's reading, so a child visible there cuts INTERP_CUT_SSC_FLIP).
+ *    differs between the ends takes its SSC end's reading, so a child visible there cuts INTERP_CUT_SSC_FLIP
+ *    unless its parent appears, below).
  *    A collapsed bone is not interpolated: it keeps its curr pose relative to the frame F its collapsed subtree
  *    hangs off, carried by that frame's motion, W(alpha) = F(alpha) * F1^-1 * W1 (F = W[p], the model for a
  *    root, or for an SSC link U[p] translated so that the subtree head's origin lands on the parent's joint
@@ -192,7 +193,18 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  *    curr, its own SSC link must not flip; on a root, the model pair's guards. When it cannot be rebuilt (a
  *    root without a usable model, a chain deeper than INTERP_UFRAME_DEPTH) or fails a guard, the parent is
  *    INTERP_COLLAPSE_NOFRAME and a visible SSC child cuts with INTERP_CUT_DEGENERATE_SSC or that guard's
- *    bits. A collapsed bone with no visible SSC child never cuts (a bone that is only tiny, every |S~_j| >=
+ *    bits. Appear and vanish (plan F2 (a)). A collapsed bone shows its curr pose for the whole tick, and a bone
+ *    counts as visible at an end when every |S~_j| >= INTERP_MIN_SCALE there (a flattened bone is hidden).
+ *    A zero-scale parent that APPEARS (visible at curr, so degenerate at prev only) is therefore shown from
+ *    alpha 0+, and its whole subtree joins its collapsed subtree for the tick, SSC children and flipped links
+ *    included: they are carried with it at their curr pose relative to it, so its joints stay closed and the
+ *    subtree pops in with the parent, as the game's own one-tick change does. They need no rebuilt frame, so an
+ *    appearing NOFRAME parent does not cut them. Against its rebuilt frame, where S~(alpha) (.) t still grows
+ *    from 0, a child's origin would leave the shown joint (by about 0.5 |t| at alpha 0.5). A parent that VANISHES
+ *    (degenerate at curr only) shows its zero-scale curr pose, hidden, for the whole tick: there is no shown
+ *    joint to hold, so its visible SSC children keep interpolating through its rebuilt frame (it pops out at
+ *    alpha 0+ as an appearing one pops in). So do the SSC children of a parent hidden at both ends. Beyond
+ *    those cuts, a collapsed bone never cuts (a bone that is only tiny, every |S~_j| >=
  *    INTERP_MIN_SCALE, is not collapsed: under it a plain child can still cut SINGULAR or SCALE_JUMP like
  *    the plain path). (EU RomFS census, 3.72 M sampled animation frames: a zero record scale in 0.31 % of
  *    them, a visible SSC child of a zero-scale parent in 0.086 %, mostly Link_MMabsorb, the wall merge.)
@@ -203,7 +215,18 @@ InterpResult interp_view(const float prev[12], const float curr[12], float alpha
  * on it snaps the skeleton), a root's model-local offset guard measures through model1. A root whose L fails
  * the shear test at either end falls back to the world TRS, as do all roots when the model is not finite,
  * not invertible or (when it moves) not a clean TRS: counted in info->vroot_fallback.
- * eval_ex takes the same InterpSkel and the info prepare_ex filled. */
+ * Callback roots (plan F7 (b)): when the model has a callback object (model + 0x16c), the game composes each
+ * bone, then hands every bone with INTERP_BONEREC_CALLBACK to the callback, which may overwrite its world matrix
+ * (func_00676F18.c:96-100, 188-190; func_006776F8.c:264-266; func_00677FEC alike). Such a root need not hang off
+ * the model, and the shear fallback cannot tell under a uniformly scaled model, so a root with the flag at
+ * either end (whenever the records are given, any mode) never takes the model: it interpolates its world TRS
+ * with interp_rigid's guards (teleport, shear, handedness, scale ratio). Under a non-uniform model scale such a
+ * root, if rotated against the scale axes, shears in world space and cuts INTERP_CUT_SHEAR, as every root did
+ * before the virtual root. Collapsed, its unscaled frame is not model * [R | t] and the model does not carry its
+ * subtree: like a root without the model, it is NOFRAME (a visible SSC child cuts INTERP_CUT_DEGENERATE_SSC
+ * unless the root appears) and its collapsed subtree is w1. Counted in info->cb_root / cb_world / cb_cut,
+ * never in vroot_fallback.
+ * The info counters stop at the bone that cut. eval_ex takes the same InterpSkel and the info prepare_ex filled. */
 typedef struct {
     InterpTRS a, b;       /* prev / curr: world (INTERP_ATTACH_WORLD root), model-local (_MODEL root), parent-
                              local (_PARENT), local against the parent's unscaled frame (_SSC); for an
@@ -240,6 +263,8 @@ typedef struct {
 /* The runtime bone record, captured by value: entry b of the array skel + 0x0C points to, *(u32 *)(skel + 0x0C) +
  * 0x40 * b (func_006772EC.c:59, 68; func_00676BF4 alike). The world matrices are the array at *(skel + 0x14), stride
  * 0x30, the parent indices the u16 array at *(skel + 4). */
+#define INTERP_BONEREC_CALLBACK   0x00000010u /* handed to the model's callback after composition (a root with it
+                                                 never takes the model, see above) */
 #define INTERP_BONEREC_SSC        0x00400000u /* segment scale compensation (mode 1) */
 #define INTERP_BONEREC_SCALE_ONE  0x02800000u /* both bits: scale identity, S is not applied */
 #define INTERP_BONEREC_LOCAL_ONE  0x0C000000u /* both bits on a root: [R | t] is the identity */
@@ -270,9 +295,15 @@ typedef struct {
                                 model pair, -1 for none or a whole-input cut (non-finite input, cycle) */
     uint32_t ssc;            /* SSC_CORRECTED: changed SSC children decomposed against the unscaled frame */
     uint32_t ssc_uframe;     /* ... of which the parent's frame was rebuilt from its record (zero scale) */
-    uint32_t collapsed;      /* DEGENERATE_SUBTREE: changed bones copied from w1 (INTERP_COLLAPSE_*) */
-    uint32_t vroot_fallback; /* ROOT_VROOT_FALLBACK: changed roots kept in world space although a model was
-                                given */
+    uint32_t collapsed;      /* DEGENERATE_SUBTREE: changed collapsed bones (INTERP_COLLAPSE_*: carried or w1, never
+                                interpolated), an appearing parent's SSC children included */
+    uint32_t vroot_fallback; /* ROOT_VROOT_FALLBACK: changed roots without INTERP_BONEREC_CALLBACK kept in world
+                                space although a model was given */
+    uint32_t cb_root;        /* CALLBACK_ROOT: roots with INTERP_BONEREC_CALLBACK at either end, static and
+                                collapsed ones included; none takes the model */
+    uint32_t cb_world;       /* ... of which changed and interpolated as a world TRS */
+    uint32_t cb_cut;         /* ... of which the world-TRS guards cut the skeleton (cut_bone names it), e.g.
+                                INTERP_CUT_SHEAR under a non-uniform model scale */
 } InterpSkelInfo;
 #define INTERP_SKEL_CUT_MODEL (-2)
 
