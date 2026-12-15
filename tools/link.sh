@@ -165,8 +165,9 @@ JOBS=${ALBW_JOBS:-$(nproc 2>/dev/null || echo 4)}
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=4
 RUNNING=0
 COMPILE_FAIL=0
-# the compiler (its whole --version text) is part of each object's command record: another clang rebuilds
-CLANG_ID=$(clang --version 2>/dev/null | tr '\n\t' '  ')
+# the compiler (its whole --version text) is part of each object's command record: another clang rebuilds;
+# so are the variables clang reads besides its arguments when set (CPATH ...: buildcache.py ccenv)
+CLANG_ID=$(clang --version 2>/dev/null | tr '\n\t' '  ')$(python3 tools/buildcache.py ccenv | tr '\n\t' '  ')
 NSRC=() NOBJ_LIST=() NCMD=()
 # native/assets/{romfs,yaz0,sarc,bch,texture}.c: the ROM readers runtime/neighbour_terrain.c uses (zoom-out
 # neighbour terrain, native/NEIGHBOUR_TERRAIN.md); host side, left out of save states (tools/gen_ssmap.py)
@@ -249,7 +250,9 @@ bc_log_start game
 # game globals that a decomp object defines itself (C++ inline/static-init variables, weak 'V'):
 # the generated data must define them too, or the object's copy and the literal-pool references
 # (relocated into the generated data) are two different variables (data_00708A50, a singleton)
-llvm-nm -A --defined-only @$B/objs_pre.txt 2>/dev/null | awk '$3 ~ /^[VvWw]$/ && $4 ~ /^data_[0-9A-F]{8}$/ {print $4}' \
+# (no {8} interval: mawk before 1.3.4-20200724, Ubuntu 22.04's, reads none and the list came out empty)
+llvm-nm -A --defined-only @$B/objs_pre.txt 2>/dev/null \
+    | awk '$3 ~ /^[VvWw]$/ && $4 ~ /^data_[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]$/ {print $4}' \
     | sort -u >> $B/native_syms.txt
 python3 tools/gen_data.py --addr-taken $B/addr_taken_pool.txt --code "$CODE_BIN" --report $DEC/report.json \
     --map "$DECOMP_MAP" --extra $B/native_syms.txt >/dev/null
@@ -421,7 +424,8 @@ if (( BC )); then
     bc_key CHECK_KEY --str "checks 1" --file tools/link.sh --file tools/fallthrough_bin.py --file tools/gen_ssmap.py \
         --file native/runtime/ss_convert.c --file "$OUT" --file "$OUT.map" \
         --env ALBW_STRICT_FALLTHROUGH --env ALBW_NO_STRICT_SSMAP --env ALBW_SANITIZE --env ALBW_NO_NEVER_BLOCKS_CHECK \
-        --env LLVM_OBJDUMP --tool llvm-readelf --tool readelf --tool llvm-objdump --tool objdump --tool llvm-nm
+        --env LLVM_OBJDUMP ${LLVM_OBJDUMP:+--tool "$LLVM_OBJDUMP"} \
+        --tool llvm-readelf --tool readelf --tool llvm-objdump --tool objdump --tool llvm-nm
 fi
 if bc_restore checks "$CHECK_KEY"; then
     :
@@ -443,12 +447,17 @@ else
 fi
 # functions that run on into the next one (uninitialised Ghidra register stand-ins, BOOT_LOG 137)
 # Warning-only by default; set ALBW_STRICT_FALLTHROUGH=1 to make failures fatal.
-if ! python3 tools/fallthrough_bin.py "$OUT" | bc_tee checks; then
+# (exit 2: the disassembler failed, the check did not run: never cached, see the store below)
+FT_RC=0
+python3 tools/fallthrough_bin.py "$OUT" | bc_tee checks || FT_RC=$?
+if (( FT_RC != 0 )); then
+    FT_WHAT="functions without a return"
+    (( FT_RC == 2 )) && FT_WHAT="fall-through check not run"
     if [[ "${ALBW_STRICT_FALLTHROUGH:-0}" == 1 ]]; then
-        echo "link: ERROR: functions without a return (above)" >&2
+        echo "link: ERROR: $FT_WHAT (above)" >&2
         exit 1
     fi
-    echo "link: WARNING: functions without a return (above)" | bc_tee checks >&2
+    echo "link: WARNING: $FT_WHAT (above)" | bc_tee checks >&2
 fi
 # save states: the static ranges that hold game state (native/runtime/savestate.c, tools/gen_ssmap.py)
 # Fatal by default; sanitizer debug builds warn unless ALBW_NO_STRICT_SSMAP=0, or set ALBW_NO_STRICT_SSMAP=1.
@@ -547,7 +556,8 @@ print(f"never_blocks: {len(names)} entries ({defined} defined, {len(names) - def
       "0 dups, 0 collisions)")
 PY
 fi
-# (a run whose save-state map failed in a non-strict build is not remembered: it runs again)
-if (( BC )) && [[ -f "$OUT.ssmap" ]]; then bc_store checks "$CHECK_KEY" "$OUT.ssmap"; fi
+# (a run whose save-state map failed in a non-strict build, or whose fall-through check could not
+# disassemble the program, is not remembered: it runs again)
+if (( BC )) && [[ -f "$OUT.ssmap" ]] && (( FT_RC != 2 )); then bc_store checks "$CHECK_KEY" "$OUT.ssmap"; fi
 fi
 echo "linked $OUT ($(du -h $OUT | cut -f1))"

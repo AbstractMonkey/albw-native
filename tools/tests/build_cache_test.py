@@ -156,6 +156,30 @@ class Includes(unittest.TestCase):
         self.assertFalse(self.closure('#define H "local.h"\n#include H\n')[1])
         self.assertFalse(self.closure('#include_next <shadow.h>\n')[1])
 
+    def test_comment_before_directive(self):
+        """a comment before the # is a space by the time directives are read (translation phase 3):
+        still an #include (Codex F8)"""
+        for text in ('/* dep */ #include "local.h"\n', '/* a\n   b */ #include "local.h"\n',
+                     '/* c */ /* d */ %:include "local.h"\n', '/* c */\t# /* e */ include "local.h"\n'):
+            self.assertEqual(self.closure(text), (["src/d/local.h"], True), repr(text))
+
+    def test_has_include_probe(self):
+        """__has_include selects code by a file's presence without including it: the file counts as
+        reached, and one that appears later changes the closure (Codex F8)"""
+        self.assertEqual(self.closure('#if __has_include("local.h")\nint k;\n#endif\n'), (["src/d/local.h"], True))
+        self.assertEqual(self.closure('#if defined(X) || __has_include( <later.h> )\n#endif\n'), ([], True))
+        write(os.path.join(self.inc, "later.h"), "")
+        self.sc = buildcache.IncludeScanner(buildcache.FileDigests())   # the next run
+        self.assertEqual(self.closure('#if defined(X) || __has_include( <later.h> )\n#endif\n'), (["inc/later.h"], True))
+        self.assertFalse(self.closure('#if __has_include_next(<shadow.h>)\n#endif\n')[1])
+        self.assertFalse(self.closure('#define P "local.h"\n#if __has_include(P)\n#endif\n')[1])
+
+    def test_embed(self):
+        """#embed (C23; clang 19 and later) puts a file's bytes into the object: it counts as reached"""
+        write(os.path.join(self.src_dir, "blob.bin"), "\x01\x02")
+        self.assertEqual(self.closure('const char b[] = {\n#embed "blob.bin"\n};\n'), (["src/d/blob.bin"], True))
+        self.assertEqual(self.closure('#if __has_embed("blob.bin")\n#endif\n'), (["src/d/blob.bin"], True))
+
 
 @unittest.skipUnless(HAVE_TOOLS, "clang / LLVM tools not on PATH")
 class DecompJobs(unittest.TestCase):
@@ -194,11 +218,10 @@ class DecompJobs(unittest.TestCase):
 
     def build(self, addrs=None):
         """one build_one run as a build does it: the cache opened, the job, the cache saved; returns
-        (result, the tools it ran)"""
+        (result, the tools it ran). The cache is opened as build_decomp opens it (ALBW_BUILD_CACHE=0: none)."""
+        jc = bd.open_job_cache()
         if os.environ.get("ALBW_BUILD_CACHE") == "0":
-            bd.JOB_CACHE = None
-        else:
-            bd.open_job_cache()
+            self.assertIsNone(jc, "ALBW_BUILD_CACHE=0 opened the job cache")
         self.calls = []
 
         def run(cmd, *a, **k):
@@ -285,6 +308,42 @@ class DecompJobs(unittest.TestCase):
         finally:
             bd.FPFLAGS = saved
 
+    def test_header_after_comment_changed(self):
+        """a header included after a comment on the same line (valid C: clang compiles it)"""
+        self.edit(self.src, '#include "ghidra_types.h"\n/* dep */ #include "local.h"\n'
+                            "undefined4 func_%s(undefined4 a) { return a + K + GPTR; }\n" % self.ADDR)
+        r, calls = self.build()
+        self.assertTrue(r["ok"], r)
+        self.edit(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 2\n")
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_scanner_changed(self):
+        """the includes found per file are kept by file digest: another include scanner
+        (tools/buildcache.py) scans every file again, or a spelling it newly reads stays unseen"""
+        self.edit(self.src, '#include "ghidra_types.h"\n/* dep */ #include "local.h"\n'
+                            "undefined4 func_%s(undefined4 a) { return a + K + GPTR; }\n" % self.ADDR)
+        real_scan = buildcache.scan_includes
+        real_file = buildcache.__file__
+        try:
+            # an older scanner that missed the line, as the cache remembers it
+            buildcache.scan_includes = lambda text: [(d, n) for d, n in real_scan(text) if n != "local.h"]
+            self.build()
+            buildcache.scan_includes = real_scan
+            fake = os.path.join(self.tmp.name, "tools", "buildcache.py")
+            os.makedirs(os.path.dirname(fake))
+            shutil.copy(real_file, fake)
+            with open(fake, "a") as fh:
+                fh.write("\n# the fixed scanner\n")
+            buildcache.__file__ = fake
+            self.build()
+            self.edit(os.path.join(os.path.dirname(self.src), "local.h"), "#define K 2\n")
+            _, calls = self.build()
+            self.assertRebuilt(calls)
+        finally:
+            buildcache.scan_includes = real_scan
+            buildcache.__file__ = real_file
+
     def test_unrelated_header_changed(self):
         """a header the source does not reach changes nothing"""
         self.build()
@@ -295,6 +354,27 @@ class DecompJobs(unittest.TestCase):
     def test_flags_changed(self):
         self.build()
         os.environ["ALBW_V4_STAGE"] = "1"   # drops -ftrivial-auto-var-init=zero
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_rewrite_switches_changed(self):
+        """ALBW_FCONV, ALBW_PMF_THIS and ALBW_CONVERT_CF steer a rebuild's in-place rewrites without
+        changing the compile command: another value rebuilds (no test failed without them in the key)"""
+        for var, before, after in (("ALBW_FCONV", "0", "1"), ("ALBW_PMF_THIS", "0", "1"), ("ALBW_CONVERT_CF", None, "1")):
+            with self.subTest(var=var):
+                if before is None:
+                    os.environ.pop(var, None)
+                else:
+                    os.environ[var] = before
+                self.build()
+                os.environ[var] = after
+                _, calls = self.build()
+                self.assertRebuilt(calls)
+
+    def test_static_constructor_class_changed(self):
+        """an address that becomes a static constructor's exports its _GLOBAL__sub_I_ function instead"""
+        self.build()
+        bd.CTORS = {self.ADDR}
         _, calls = self.build()
         self.assertRebuilt(calls)
 
@@ -328,6 +408,69 @@ class DecompJobs(unittest.TestCase):
             self.assertRebuilt(calls)
         finally:
             bd.__file__ = real_file
+
+    def test_compiler_environment_changed(self):
+        """CPATH (and the other variables clang reads: include directories, injected options) changes
+        what a source compiles to without any flag changing (Codex F7)"""
+        for d, k in (("a", 1), ("b", 2)):
+            write(os.path.join(self.tmp.name, d, "envhdr.h"), "#define E %d\n" % k, self.old)
+        self.edit(self.src, '#include "ghidra_types.h"\n#include "local.h"\n#include <envhdr.h>\n'
+                            "undefined4 func_%s(undefined4 a) { return a + K + GPTR + E; }\n" % self.ADDR)
+        os.environ["CPATH"] = os.path.join(self.tmp.name, "a")
+        r, _ = self.build()
+        self.assertTrue(r["ok"], r)
+        os.environ["CPATH"] = os.path.join(self.tmp.name, "b")
+        _, calls = self.build()
+        self.assertRebuilt(calls)
+
+    def test_pmf_verdicts_per_pmf_call_fix(self):
+        """a C++ text this pmf_call_fix.py left unchanged is not scanned again, but another
+        pmf_call_fix.py scans every text again (it may rewrite one the old version passed)"""
+        path = "src/w/func_00200000.cpp"
+        self.src = os.path.join(bd.OUT, path)
+        self.fin = os.path.join(bd.OUT, "obj", path + ".final.o")
+        write(self.src, '#include "ghidra_types.h"\n#include "local.h"\n'
+                        'extern "C" undefined4 func_%s(undefined4 a) { return a + K + GPTR; }\n' % self.ADDR, self.old)
+        self.PATH = path
+        real_fix, scanned = bd.pmf_call_fix.fix_file, []
+
+        def fix(p, *a, **k):
+            scanned.append(p)
+            return real_fix(p, *a, **k)
+        bd.pmf_call_fix.fix_file = fix
+        real_file = bd.__file__
+        try:
+            self.build()
+            self.build()
+            self.assertEqual(len(scanned), 1, "a text found clean was scanned again")
+            fake = os.path.join(self.tmp.name, "tools")
+            os.makedirs(fake)
+            for s in bd.JobCache.SCRIPTS:
+                shutil.copy(os.path.join(ROOT, "tools", s), fake)
+            with open(os.path.join(fake, "pmf_call_fix.py"), "a") as fh:
+                fh.write("\n# another pmf_call_fix.py\n")
+            bd.__file__ = os.path.join(fake, "build_decomp.py")
+            self.build()
+            self.assertEqual(len(scanned), 2, "another pmf_call_fix.py did not scan the text")
+        finally:
+            bd.pmf_call_fix.fix_file = real_fix
+            bd.__file__ = real_file
+
+    def test_layout_file_changed(self):
+        """x86-64: the job's layout file (.layout64, its pointer-sized game-memory words) is part of what
+        its entry describes; another one (written by another build) rebuilds"""
+        saved = (bd.ARCH64, bd.TARGET)
+        try:
+            bd.ARCH64, bd.TARGET = True, "x86_64-linux-gnu"
+            r, _ = self.build()
+            self.assertTrue(r["ok"], r)
+            lay = self.fin + ".layout64"
+            self.assertTrue(os.path.exists(lay))
+            write(lay, "another-build")
+            _, calls = self.build()
+            self.assertRebuilt(calls)
+        finally:
+            bd.ARCH64, bd.TARGET = saved
 
     def test_compiler_changed(self):
         self.build()
@@ -378,6 +521,79 @@ class DecompJobs(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(cached, incremental)
         self.assertNotEqual(fresh["primary"], incremental["primary"], "the case this test is about did not arise")
+
+    def edited_during_build(self, path, text):
+        """one build in which path gets text right after the compiler has run (an editor saving while
+        the job builds): returns the next build's tool calls"""
+        real = self.real_run
+        done = []
+
+        def edit_after_compile(cmd, *a, **k):
+            r = real(cmd, *a, **k)
+            if os.path.basename(cmd[0]) == "clang" and "-o" in cmd and not done:
+                write(path, text)
+                done.append(1)
+            return r
+        self.real_run = edit_after_compile
+        try:
+            r, _ = self.build()
+        finally:
+            self.real_run = real
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(done, "the case this test is about did not arise")
+        return self.build()[1]
+
+    def test_source_edited_during_build(self):
+        """the object holds the text the compiler read; an edit saved after that (and before the job's
+        entry is written) is not what the object was built from (Codex F4)"""
+        calls = self.edited_during_build(self.src, read_bytes(self.src).decode().replace("a + K", "a - K"))
+        self.assertRebuilt(calls)
+
+    def test_inputs_edited_during_build(self):
+        """native/albw_native.h or a header edited while a job builds: the entry keeps the digests the
+        run started from, so the next build compiles the edited text (Codex F4)"""
+        for path, text in ((bd.COMPAT, '#include "include/gptr.h"\n#define ALBW_NATIVE_EXTRA 2\n'),
+                           (os.path.join(os.path.dirname(self.src), "local.h"), "#define K 3\n")):
+            with self.subTest(path=os.path.basename(path)):
+                if os.path.exists(self.fin):
+                    os.remove(self.fin)   # the job compiles in the edited build
+                calls = self.edited_during_build(path, text)
+                self.assertRebuilt(calls)
+
+    def test_failed_symbol_listing_not_cached(self):
+        """an LLVM tool that fails on the object (killed, out of memory) lists nothing: the job fails
+        instead of keeping an empty result that later runs would reuse without running any tool
+        (Codex F9: an object without its symbols, then data the report no longer lists)"""
+        for tool in ("llvm-nm", "llvm-readelf", "llvm-objdump"):
+            with self.subTest(tool=tool):
+                for p in (self.fin, os.path.join(bd.OUT, ".cache", "jobs.json")):
+                    if os.path.exists(p):
+                        os.remove(p)
+                real = self.real_run
+
+                def failing(cmd, *a, **k):
+                    if os.path.basename(cmd[0]) == tool:
+                        return subprocess.CompletedProcess(cmd, -9, "", "")
+                    return real(cmd, *a, **k)
+                # two addresses: one a static constructor's (its static initialiser looked up), one
+                # exported under another name (its section looked up)
+                self.edit(self.src, '#include "ghidra_types.h"\n#include "local.h"\n'
+                                    "int f_00200010(int a) { return a - 1; }\n"
+                                    "undefined4 func_%s(undefined4 a) { return a + K + GPTR; }\n" % self.ADDR)
+                bd.CTORS = {"00200010"}
+                self.real_run = failing
+                ran = []
+                try:
+                    r1, calls = self.build([self.ADDR, "00200010"])
+                    ran = calls
+                finally:
+                    self.real_run = real
+                self.assertIn(tool, ran, "the case this test is about did not arise")
+                self.assertFalse(r1["ok"], "%s failed and the job still succeeded: %s" % (tool, r1))
+                r2, calls = self.build([self.ADDR, "00200010"])
+                self.assertTrue(r2["ok"], r2)
+                self.assertRebuilt(calls)
+                bd.CTORS = set()
 
     def test_object_deleted(self):
         """build.sh deletes the objects when the compiler changes"""
@@ -446,6 +662,31 @@ class NmListing(unittest.TestCase):
         self.assertEqual(gen_stubs.defined_and_strong_undefs(objs), (defined, undefined))
         self.assertIn("u1", undefined)
         self.assertNotIn("w1", undefined)   # weak undefined: never a tripwire stub (AGENTS.md 1)
+
+
+@unittest.skipUnless(HAVE_TOOLS, "clang / LLVM tools not on PATH")
+class BoolretTools(unittest.TestCase):
+    """tools/boolret.py runs inside link.sh's cached `game` step: a symbol listing that failed must fail
+    the step, not leave an adapter set without the objects it could not read (Codex F9)."""
+
+    def test_failed_nm_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            src, obj = os.path.join(t, "func_00200000.c"), os.path.join(t, "func_00200000.final.o")
+            write(src, "_Bool func_00200000(int a) { return a > 3; }\n")
+            subprocess.run(["clang", "--target=i686-linux-gnu", "-c", "-O1", src, "-o", obj], check=True)
+            write(os.path.join(t, "objs.txt"), obj + "\n")
+            write(os.path.join(t, "native_defs.txt"), "")
+            shim = os.path.join(t, "bin")
+            write(os.path.join(shim, "llvm-nm"), "#!/bin/sh\nexit 1\n")
+            os.chmod(os.path.join(shim, "llvm-nm"), 0o755)
+            env = dict(os.environ, PATH=shim + os.pathsep + os.environ["PATH"])
+            env.pop("ALBW_BOOLRET_LIST", None)
+            args = [sys.executable, os.path.join(ROOT, "tools", "boolret.py"), obj, os.path.join(t, "objs.txt"),
+                    os.path.join(t, "objs_bool.txt"), os.path.join(t, "boolret.s"), os.path.join(t, "native_defs.txt")]
+            ok = subprocess.run(args, cwd=t, capture_output=True, text=True)   # the real llvm-nm
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            r = subprocess.run(args, cwd=t, env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, "boolret.py went on without the owners of its adapters")
 
 
 class NativeNeed(unittest.TestCase):
@@ -567,6 +808,30 @@ class Steps(unittest.TestCase):
             del os.environ["BC_TEST_VAR"]
         self.assertNotEqual(self.key("--env", "BC_TEST_VAR", "--str", "b"), k)
 
+    def test_tool_identity(self):
+        """--tool counts by the tool's identity: its location on PATH and its whole --version text
+        (another build of the same release, same flags: another key) (Codex F12: no test gave --tool)"""
+        shim = self.p("bin")
+        tool = os.path.join(shim, "bc-test-tool")
+        write(tool, "#!/bin/sh\necho 'bc-test-tool version 1 (build A)'\n")
+        os.chmod(tool, 0o755)
+        saved_path = os.environ["PATH"]
+        os.environ["PATH"] = shim + os.pathsep + saved_path
+        try:
+            buildcache._TOOL_IDS.clear()
+            k = self.key("--tool", "bc-test-tool")
+            buildcache._TOOL_IDS.clear()
+            self.assertEqual(self.key("--tool", "bc-test-tool"), k)
+            write(tool, "#!/bin/sh\necho 'bc-test-tool version 1 (build B)'\n")
+            buildcache._TOOL_IDS.clear()
+            self.assertNotEqual(self.key("--tool", "bc-test-tool"), k)
+            os.remove(tool)
+            buildcache._TOOL_IDS.clear()
+            self.assertNotEqual(self.key("--tool", "bc-test-tool"), k)   # absent
+        finally:
+            os.environ["PATH"] = saved_path
+            buildcache._TOOL_IDS.clear()
+
     def test_map_loads(self):
         """a system library the last link loaded (crt files, libgcc, libc, SDL) changed"""
         lib = self.p("libfake.so")
@@ -639,6 +904,66 @@ class Steps(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(buildcache.cmd_restore("s", k), 1)
         self.assertEqual(read_bytes(out1), b"ONE (this run)")
+
+    def test_restore_bookkeeping_failure_is_a_warning(self):
+        """once every output is in place, failing to record digests (a full disk) or the entry's use (an
+        entry another run just pruned) is a warning: a failed restore makes link.sh run the step on top
+        of the restored files (Codex F10)"""
+        out1, log = self.p("o1"), self.p("log")
+        write(log, "step message\n")
+        k = "9" * 64
+
+        def fail_save(_self):
+            raise OSError(28, "No space left on device")
+        real_utime = os.utime
+
+        def fail_meta_utime(path, *a, **kw):
+            if str(path).endswith("meta.json"):
+                raise FileNotFoundError(2, "pruned by another run", path)
+            return real_utime(path, *a, **kw)
+        for name, target, attr, fake in (("digests", buildcache.FileDigests, "save", fail_save),
+                                         ("meta", buildcache.os, "utime", fail_meta_utime)):
+            with self.subTest(name):
+                write(out1, "one")
+                buildcache.cmd_store("s", k, log, [out1])
+                write(out1, "other")
+                real = getattr(target, attr)
+                setattr(target, attr, fake)
+                out, err = io.StringIO(), io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        rc = buildcache.cmd_restore("s", k)
+                finally:
+                    setattr(target, attr, real)
+                self.assertEqual(rc, 0)
+                self.assertEqual(read_bytes(out1), b"one")
+                self.assertEqual(out.getvalue(), "step message\n")
+                self.assertIn("buildcache:", err.getvalue())
+
+    def test_restore_temporaries_per_process(self):
+        """two restores of one tree at once must not share a temporary file (a torn copy renamed over
+        an output): the temporary names carry the process id (Codex F10)"""
+        out1, log = self.p("o1"), self.p("log")
+        write(out1, "one")
+        write(log, "")
+        k = "8" * 64
+        buildcache.cmd_store("s", k, log, [out1])
+        write(out1, "other")
+        real, seen = shutil.copyfile, []
+
+        def record(src, dst, *a, **kw):
+            seen.append(dst)
+            return real(src, dst, *a, **kw)
+        shutil.copyfile = record
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(buildcache.cmd_restore("s", k), 0)
+        finally:
+            shutil.copyfile = real
+        self.assertTrue(seen)
+        for dst in seen:
+            self.assertIn(str(os.getpid()), os.path.basename(dst))
+        self.assertEqual([f for f in os.listdir(self.d) if "bc-tmp" in f], [])
 
     def test_store_failure_is_a_warning(self):
         """a full disk or a concurrent store: the link has succeeded, the cache just has no entry"""
@@ -741,11 +1066,104 @@ class LinkKeyCoverage(unittest.TestCase):
                          ['    NCC=(clang "${CFLAGS[@]}" -Inative/include "${EXTRA[@]}" "${SDL_CFLAGS[@]}")'])
         self.assertEqual(len(re.findall(r'"\$\{NCC\[@\]\}" -MMD', text)), 2)
 
+    @unittest.skipUnless(HAVE_TOOLS, "clang / LLVM tools not on PATH")
+    def test_checks_not_cached_after_tool_failure(self):
+        """the fall-through check exits 2 when its disassembler fails (1 is findings: a warning by
+        default, replayed from the cache like the others); link.sh stores no `checks` entry after a 2,
+        so the next build runs the check instead of replaying one that never ran (Codex F11)"""
+        with tempfile.TemporaryDirectory() as t:
+            src, obj = os.path.join(t, "ft.c"), os.path.join(t, "ft.o")
+            write(src, "int ft_ok(int x) { return x + 1; }\n")
+            subprocess.run(["clang", "--target=i686-linux-gnu", "-O2", "-c", src, "-o", obj], check=True)
+            ft = [sys.executable, os.path.join(ROOT, "tools", "fallthrough_bin.py"), obj]
+            self.assertEqual(subprocess.run(ft, capture_output=True).returncode, 0)
+            env = dict(os.environ, LLVM_OBJDUMP=shutil.which("false") or "/bin/false")
+            self.assertEqual(subprocess.run(ft, env=env, capture_output=True).returncode, 2)
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            text = fh.read()
+        store = re.search(r"^.*bc_store checks .*$", text, re.M)
+        self.assertIsNotNone(store)
+        self.assertIn("FT_RC != 2", store.group(0))
+        self.assertRegex(text, r'python3 tools/fallthrough_bin.py "\$OUT" \| bc_tee checks \|\| FT_RC=\$\?')
+        # a disassembler named by LLVM_OBJDUMP counts by its own identity
+        self.assertIn('${LLVM_OBJDUMP:+--tool "$LLVM_OBJDUMP"}', text)
+
+    def test_awk_without_intervals(self):
+        """mawk before 1.3.4-20200724 (Ubuntu 22.04 has 20200120) reads no {n} intervals: there the
+        game step's weak-data list came out empty (two copies of a singleton, BOOT_LOG data_00708A50),
+        and installing another awk changes the step's output without changing its key (Codex F5)"""
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            progs = re.findall(r"awk '([^']*)'", fh.read())
+        for p in progs:
+            self.assertNotRegex(p, r"\{[0-9]", "an interval expression in awk '%s'" % p)
+        prog = next(p for p in progs if "data_" in p)
+        sample = ("a.o: 00000000 V data_00708A50\na.o: 00000000 V data_0070\nb.o: 00000004 D data_00700000\n"
+                  "c.o: 00000000 W data_00708A5X\nc.o: 00000000 w data_00700ABC0\n")
+        for awk in ("awk", "mawk", "gawk", "original-awk", "busybox"):
+            exe = shutil.which(awk)
+            if exe:
+                out = subprocess.run([exe] + (["awk"] if awk == "busybox" else []) + [prog], input=sample,
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertEqual(out, "data_00708A50\n", awk)
+
+    def test_native_record_has_compiler_environment(self):
+        """a native object's command record holds the variables clang reads besides its arguments
+        (CPATH ...: buildcache.compiler_env), so another CPATH recompiles it (Codex F7)"""
+        with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
+            text = fh.read()
+        m = re.search(r"^CLANG_ID=(.*)$", text, re.M)
+        self.assertIsNotNone(m)
+        self.assertIn("tools/buildcache.py ccenv", m.group(1))
+        saved = {v: os.environ.pop(v) for v in buildcache.CC_ENV if v in os.environ}
+        try:
+            self.assertEqual(buildcache.compiler_env(), "")   # none set: records and keys as before
+            os.environ["CPATH"] = ""
+            self.assertNotEqual(buildcache.compiler_env(), "")   # empty is the current directory to clang
+            os.environ["CPATH"] = "/a"
+            one = buildcache.compiler_env()
+            os.environ["CPATH"] = "/b"
+            self.assertNotEqual(buildcache.compiler_env(), one)
+        finally:
+            os.environ.pop("CPATH", None)
+            os.environ.update(saved)
+
     def test_restored_program_dated_now(self):
         """run.sh compares sources with build/albw's date: a restored link dates it now, as a link does"""
         with open(os.path.join(ROOT, "tools", "link.sh"), encoding="utf-8") as fh:
             text = fh.read()
         self.assertRegex(text, r'if bc_restore link "\$LINK_KEY"; then\n\s*touch "\$OUT"')
+
+
+class IdentityCheck(unittest.TestCase):
+    """tools/build_identity_check.sh: comparing nothing proves nothing, and a saved output set is the
+    current run's alone (Codex F12)"""
+    SCRIPT = os.path.join(ROOT, "tools", "build_identity_check.sh")
+
+    def test_compare_nothing_fails(self):
+        with tempfile.TemporaryDirectory() as t:
+            env = dict(os.environ, ALBW_IDENTITY_COMPARE_ONLY="1", ALBW_IDENTITY_OUT=t, ALBW_IDENTITY_SCENARIOS="clean")
+            r = subprocess.run(["bash", self.SCRIPT], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0, "compared 0 files and passed:\n" + r.stdout)
+
+    def test_save_keeps_no_stale_copy(self):
+        """an output this run did not make is not taken from an earlier run's saved copy, and is listed"""
+        with open(self.SCRIPT, encoding="utf-8") as fh:
+            text = fh.read()
+        block = text[text.index("\nOUTS=") + 1:]
+        block = block[:block.index("\n}\n") + 3]   # OUTS, WOUTS and save()
+        with tempfile.TemporaryDirectory() as t:
+            out, tree, lib = os.path.join(t, "out"), os.path.join(t, "tree"), os.path.join(t, "lib.sh")
+            write(lib, block)
+            for f in ("albw", "albw.ssmap"):
+                write(os.path.join(tree, "build", f), f)
+            prog = ('OUTD=%s; say() { echo "$*"; }; source %s; save base clean linux; rm build/albw.ssmap; '
+                    'save base clean linux' % (out, lib))
+            subprocess.run(["bash", "-c", prog], cwd=tree, check=True, capture_output=True)
+            saved = os.path.join(out, "base", "clean", "linux")
+            self.assertTrue(os.path.exists(os.path.join(saved, "albw")))
+            self.assertFalse(os.path.exists(os.path.join(saved, "albw.ssmap")), "a copy from the earlier run")
+            with open(os.path.join(saved, "MISSING")) as fh:
+                self.assertIn("albw.ssmap", fh.read().split())
 
 
 class ExtractCode(unittest.TestCase):

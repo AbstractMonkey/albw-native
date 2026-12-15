@@ -110,11 +110,17 @@ OUTS="albw albw.ssmap albw.map stubs.c boolret.s objs_bool.txt objs.txt thunks.s
       decomp/report.json native_syms.txt native_defs.txt native_overrides.txt addr_taken_pool.txt aliases.txt
       defined_syms.txt"
 WOUTS="win/albw win/albw.ssmap win/albw.map stubs.c boolret.s objs_bool.txt thunks.s x87pop.s data/gamedata.s"
-save() {        # save VARIANT SCENARIO KIND(linux|windows)
+save() {        # save VARIANT SCENARIO KIND(linux|windows): this run's outputs only (an earlier run's copies
+                # removed), an expected output the build did not make listed in MISSING (compared too)
     local d=$OUTD/$1/$2/$3 f
+    rm -rf "$d"
     mkdir -p "$d"
     for f in $([[ $3 == linux ]] && echo "$OUTS" || echo "$WOUTS"); do
-        [[ -f build/$f ]] && { mkdir -p "$d/$(dirname "$f")"; cp "build/$f" "$d/$f"; }
+        if [[ -f build/$f ]]; then
+            mkdir -p "$d/$(dirname "$f")"; cp "build/$f" "$d/$f"
+        else
+            echo "$f" >> "$d/MISSING"; say "  $1 $2 $3: build/$f missing"
+        fi
     done
     if [[ $3 == windows && -d build/windows-release ]]; then rm -rf "$d/windows-release"; cp -a build/windows-release "$d/windows-release"; fi
 }
@@ -186,7 +192,7 @@ compare() {     # compare SCENARIO: every saved file of base against new
         done < <(find "$b" -type f -print0 | sort -z)
     fi
     if (( bad == 0 && n > 0 )); then say "$s: IDENTICAL ($n files)$note"; else say "$s: $bad DIFFERENCES ($n files)"; fi
-    return $(( bad != 0 ))
+    return $(( bad != 0 || n == 0 ))   # no files compared: nothing proven
 }
 
 if [[ $COMPARE_ONLY == 1 ]]; then   # the outputs of an earlier run, compared again

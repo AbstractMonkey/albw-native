@@ -20,6 +20,7 @@ Every cache here is keyed by the CONTENTS of its inputs (sha256), never by times
     buildcache.py restore STEP KEY           exit 0: outputs restored, console output replayed
     buildcache.py store STEP KEY LOG OUT...  remember the outputs (and LOG, the console output)
     buildcache.py need LIST                  tools/link.sh: the native objects to (re)compile
+    buildcache.py ccenv                      the compiler environment (CC_ENV) for command records
 """
 import hashlib
 import json
@@ -144,28 +145,53 @@ class FileDigests:
 
 
 # ------------------------------------------------------------------ include closure
-RE_DIRECTIVE = re.compile(r"^[ \t\f\v]*(?:#|%:)(.*)$", re.M)
-RE_INCLUDE = re.compile(r"^[ \t\f\v]*(include|include_next|import)\b(.*)$")
+RE_HASH_LINE = re.compile(r"^.*(?:#|%:).*$", re.M)       # the lines that can hold a directive
+RE_LEAD = re.compile(r"(?:[ \t\f\v]+|/\*.*?\*/)*")         # blanks and comments closed before a directive
+RE_INCLUDE = re.compile(r"^[ \t\f\v]*(include|include_next|import|embed)\b(.*)$")
 RE_INCLUDE_ARG = re.compile(r'^[ \t\f\v]*(["<])([^">]+)[">]')
 RE_BLOCK_COMMENT = re.compile(r"/\*.*?\*/")
+# __has_include / __has_embed: code selected by a file's presence (the file is never included)
+RE_PROBE = re.compile(r'__has_(include_next|include|embed)\b[ \t\f\v]*\([ \t\f\v]*(?:(["<])([^">\n]+)[">])?')
+
+
+def _directive(line):
+    """the text after the # (or %:) of a directive line, else None. Comments are spaces by the time
+    directives are read (translation phase 3): blanks and comments closed on the line may come before
+    the #, and so may the end of a comment opened on an earlier line (over-approximation)."""
+    for cand in (line, line.split("*/", 1)[1] if "*/" in line else None):
+        if cand is not None:
+            rest = cand[RE_LEAD.match(cand).end():]
+            if rest.startswith("#"):
+                return rest[1:]
+            if rest.startswith("%:"):
+                return rest[2:]
+    return None
 
 
 def scan_includes(text):
-    """[(delim, name)] of every #include line; None when a line is not a plain literal include
-    (#include MACRO, #include_next, #import): the caller then assumes every header. The lines are
-    read as the preprocessor reads them: a byte-order mark ignored, backslash-newline splices joined
-    (translation phase 2), `%:` for `#`, a block comment inside a directive line one space."""
+    """[(delim, name)] of every #include and #embed line and every __has_include / __has_embed probe;
+    None when one is not a plain literal (#include MACRO, #include_next, #import, a probe of a macro):
+    the caller then assumes every header. The lines are read as the preprocessor reads them: a
+    byte-order mark ignored, backslash-newline splices joined (translation phase 2), `%:` for `#`, a
+    comment before the # or inside the directive one space."""
     out = []
     text = text.lstrip("\ufeff\u00ef\u00bb\u00bf")
     text = re.sub(r"\\\r?\n", "", text)
-    for d in RE_DIRECTIVE.finditer(text):
-        m = RE_INCLUDE.match(RE_BLOCK_COMMENT.sub(" ", d.group(1)))
+    for line in RE_HASH_LINE.finditer(text):
+        d = _directive(line.group(0))
+        if d is None:
+            continue
+        m = RE_INCLUDE.match(RE_BLOCK_COMMENT.sub(" ", d))
         if not m:
             continue
         a = RE_INCLUDE_ARG.match(m.group(2))
-        if m.group(1) != "include" or not a:
+        if m.group(1) not in ("include", "embed") or not a:
             return None
         out.append((a.group(1), a.group(2).strip()))
+    for p in RE_PROBE.finditer(text):
+        if p.group(1) == "include_next" or not p.group(2):
+            return None
+        out.append((p.group(2), p.group(3).strip()))
     return out
 
 
@@ -254,6 +280,19 @@ class IncludeScanner:
 
 
 # ------------------------------------------------------------------ tool identities
+# the environment variables clang reads besides its arguments that change what it compiles: include
+# directories (searched after -I: a header found there is invisible to IncludeScanner and -MMD alike)
+# and options injected into every command
+CC_ENV = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "OBJCPLUS_INCLUDE_PATH",
+          "CCC_OVERRIDE_OPTIONS")
+
+
+def compiler_env():
+    """The CC_ENV variables that are set, as text (an empty one counts: an empty CPATH entry is the
+    current directory); '' when none is, so builds that set none keep their keys and records."""
+    return "".join(" %s=%s" % (v, os.environ[v]) for v in CC_ENV if v in os.environ)
+
+
 _TOOL_IDS = {}
 
 
@@ -391,8 +430,11 @@ def _step_dir(step):
 def cmd_restore(step, key):
     """Exit 0 when STEP has an entry for KEY: every output it recorded is put back (copied only where
     the file differs, file mode included) and the run's console output is written again (stdout).
-    Exit 1 otherwise, with no output changed: the stored copies are all checked before any output is
-    replaced, and replaced through temporary files renamed in one go at the end."""
+    Exit 1 otherwise, with no output changed: the stored copies are all checked and copied (to
+    temporary files of this process) before any output is replaced, then renamed over the outputs in
+    one go (only a failed rename, which a full disk or a damaged entry cannot cause, leaves some
+    replaced). Once the outputs are in place, the bookkeeping (digests, the replay, the entry's use)
+    cannot fail the restore: it warns."""
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         return 1
     d = os.path.join(_step_dir(step), key)
@@ -405,51 +447,67 @@ def cmd_restore(step, key):
         return 1
     dg = _digests()
     todo = []
-    for i, (o, sha, mode) in enumerate(zip(outs, shas, modes)):
-        dst = _abs(o)
-        if dg.digest(dst) == sha:
-            if (os.stat(dst).st_mode & 0o7777) != mode:
-                todo.append((None, dst, mode))
-            continue
-        src = os.path.join(d, "out%d" % i)
-        if not os.path.exists(src) or sha256_file(src) != sha:
-            return 1   # a damaged entry: nothing restored, the step runs
-        todo.append((src, dst, mode))
+    try:
+        for i, (o, sha, mode) in enumerate(zip(outs, shas, modes)):
+            dst = _abs(o)
+            if dg.digest(dst) == sha:
+                if (os.stat(dst).st_mode & 0o7777) != mode:
+                    todo.append((None, dst, mode))
+                continue
+            src = os.path.join(d, "out%d" % i)
+            if not os.path.exists(src) or sha256_file(src) != sha:
+                return 1   # a damaged entry: nothing restored, the step runs
+            todo.append((src, dst, mode))
+    except OSError:
+        return 1   # (an entry another run pruned meanwhile): nothing restored
     tmps = []
     try:
         for src, dst, mode in todo:
             if src is None:
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            tmp = dst + ".bc-tmp"
+            tmp = "%s.bc-tmp%d" % (dst, os.getpid())   # per process: two restores of one tree at once
+            tmps.append((tmp, dst))
             shutil.copyfile(src, tmp)
             os.chmod(tmp, mode)
-            tmps.append((tmp, dst))
-    except OSError:
+        for tmp, dst in tmps:
+            os.replace(tmp, dst)
+            dg.forget(dst)
+        for src, dst, mode in todo:
+            if src is None:
+                os.chmod(dst, mode)
+    except OSError as e:
         for tmp, _ in tmps:
             if os.path.exists(tmp):
                 os.remove(tmp)
+        sys.stderr.write("buildcache: %s not restored (%s)\n" % (step, e))
         return 1
-    for tmp, dst in tmps:
-        os.replace(tmp, dst)
-        dg.forget(dst)
-    for src, dst, mode in todo:
-        if src is None:
-            os.chmod(dst, mode)
-    dg.save()
-    log = os.path.join(d, "log")
-    if os.path.exists(log):
-        with open(log, "rb") as fh:
+    # the outputs are in place: what follows is bookkeeping, and its failure (a full disk, an entry
+    # another run just pruned) is a warning, not a miss that would run the step on top of them
+    try:
+        dg.save()
+    except OSError as e:
+        sys.stderr.write("buildcache: digests not saved (%s)\n" % e)
+    try:
+        with open(os.path.join(d, "log"), "rb") as fh:
             data = fh.read()
-        if data:
-            out = getattr(sys.stdout, "buffer", None)
-            sys.stdout.flush()
-            if out is not None:
-                out.write(data)
-                out.flush()
-            else:
-                sys.stdout.write(data.decode("utf-8", "replace"))
-    os.utime(meta_p)   # recently used
+    except FileNotFoundError:
+        data = b""
+    except OSError as e:
+        data = b""
+        sys.stderr.write("buildcache: %s console output not replayed (%s)\n" % (step, e))
+    if data:
+        out = getattr(sys.stdout, "buffer", None)
+        sys.stdout.flush()
+        if out is not None:
+            out.write(data)
+            out.flush()
+        else:
+            sys.stdout.write(data.decode("utf-8", "replace"))
+    try:
+        os.utime(meta_p)   # recently used
+    except OSError as e:
+        sys.stderr.write("buildcache: %s entry not marked used (%s)\n" % (step, e))
     return 0
 
 
@@ -565,6 +623,9 @@ def main(argv):
         return cmd_key(argv[1:])
     if argv[0] == "need" and len(argv) == 2:
         return cmd_need(argv[1])
+    if argv[0] == "ccenv" and len(argv) == 1:
+        sys.stdout.write(compiler_env())
+        return 0
     if argv[0] == "restore" and len(argv) == 3:
         return cmd_restore(argv[1], argv[2])
     if argv[0] == "store" and len(argv) >= 4:

@@ -757,6 +757,21 @@ def canon_ref(name):
     return None
 
 
+class ToolError(RuntimeError):
+    """An LLVM tool that failed on an object: its listing is missing or partial, so the job fails
+    (build_one) instead of deriving a result from it that JobCache would keep."""
+
+
+def tool_out(args):
+    """stdout of an inspection tool (llvm-nm, llvm-readelf, llvm-objdump); ToolError when it fails"""
+    r = subprocess.run(args, capture_output=True, text=True)
+    if r.returncode:
+        err = (r.stderr or "").strip()
+        raise ToolError("%s failed (exit %d) on %s%s" % (os.path.basename(args[0]), r.returncode, args[-1],
+                                                         ": " + err[:200] if err else ""))
+    return r.stdout
+
+
 def nm(obj):
     """(defined global names, undefined names, {defined name: nm type letter}) of obj, from one
     `llvm-nm -g` listing (BSD format, sorted by name): a line with a value is a defined symbol
@@ -764,7 +779,7 @@ def nm(obj):
     lists, in the same order, as the three separate --defined-only / -u / --defined-only -g
     listings did (tools/tests/build_cache_test.py compares them)."""
     out, und, kinds = [], [], {}
-    for l in subprocess.run(["llvm-nm", "-g", obj], capture_output=True, text=True).stdout.splitlines():
+    for l in tool_out(["llvm-nm", "-g", obj]).splitlines():
         p = l.split()
         if len(p) >= 3:
             out.append(p[2])
@@ -776,7 +791,7 @@ def nm(obj):
 
 def call_roots(obj, funcs):
     """Functions in obj that no other function in obj references (-ffunction-sections)."""
-    out = subprocess.run(["llvm-readelf", "-r", "--wide", obj], capture_output=True, text=True).stdout
+    out = tool_out(["llvm-readelf", "-r", "--wide", obj])
     called, cur = set(), None
     for l in out.splitlines():
         m = re.match(r"Relocation section '\.rela?\.text\.(\S+)'", l)
@@ -830,7 +845,7 @@ def pick_primary(addr, defs, kinds, obj=None):
 
 def static_init(obj):
     """(section, value) of the compiler's static initialiser (_GLOBAL__sub_I_*) in obj, if any."""
-    out = subprocess.run(["llvm-readelf", "-s", "-S", "--wide", obj], capture_output=True, text=True).stdout
+    out = tool_out(["llvm-readelf", "-s", "-S", "--wide", obj])
     secs = {}
     for l in out.splitlines():
         m = re.match(r"\s*\[\s*(\d+)\]\s+(\S+)", l)
@@ -879,12 +894,17 @@ class JobCache:
             data = {}
         self.jobs = data.get("jobs", {})
         self.pmf = set(data.get("pmf_clean", ()))
-        self.scanner = buildcache.IncludeScanner(self.digests, data.get("includes", {}))
+        # the includes found per file hold for this include scanner (tools/buildcache.py) only
+        self.scanner_id = self.digests.digest(os.path.abspath(buildcache.__file__))
+        self.scanner = buildcache.IncludeScanner(
+            self.digests, data.get("includes", {}) if data.get("scanner") == self.scanner_id else {})
         here = os.path.dirname(os.path.abspath(__file__))
         parts = ["v%d" % self.VERSION]
         for s in self.SCRIPTS:
             parts += [s, self.digests.digest(os.path.join(here, s)) or "<missing>"]
         parts += [buildcache.tool_id(t) for t in self.TOOLS]
+        if buildcache.compiler_env():   # CPATH and the like (none set: the key is as before)
+            parts.append(buildcache.compiler_env())
         self.tools = buildcache.sha256_text(*parts)
         # pmf_call_fix verdicts hold for this pmf_call_fix.py only
         self.pmf_tool = self.digests.digest(os.path.join(here, "pmf_call_fix.py"))
@@ -900,7 +920,8 @@ class JobCache:
             return
         os.makedirs(self.dir, exist_ok=True)
         buildcache._atomic_write_json(self.path, {"v": self.VERSION, "jobs": self.jobs, "pmf_tool": self.pmf_tool,
-                                                  "pmf_clean": sorted(self.pmf), "includes": self.scanner.cache})
+                                                  "pmf_clean": sorted(self.pmf), "scanner": self.scanner_id,
+                                                  "includes": self.scanner.cache})
         self.digests.save()
 
     def pmf_clean(self, src):
@@ -925,13 +946,14 @@ class JobCache:
                  json.dumps(list(addrs)), json.dumps([a for a in addrs if a in CTORS]),
                  json.dumps([a for a in addrs if a.upper() in RETURNS_THIS]),
                  json.dumps([v4_stage(), pmf_this_enabled(), fconv_enabled(), os.environ.get("ALBW_CONVERT_CF") == "1"]),
-                 "compat", self.digests.digest(COMPAT) or "<missing>"]
+                 "compat", self.header_digest(COMPAT)]
         for h in hdrs:
             parts += [buildcache.rel(h), self.header_digest(h)]
         return buildcache.sha256_text(*parts)
 
     def header_digest(self, h):
-        """a header's digest, once per run (the build rewrites sources in place, never headers)"""
+        """a header's digest, once per run (the build rewrites sources in place, never headers): the one
+        the run started from, so a header edited while jobs build leaves keys that the next run misses"""
         d = self.hdr_digests.get(h)
         if d is None:
             d = self.hdr_digests[h] = self.digests.digest(h) or "<missing>"
@@ -958,15 +980,16 @@ class JobCache:
                 "layout64": list(r["layout64"]), "missing_primary": list(r["missing_primary"]),
                 "defs": list(r["defs"]), "und": list(r["und"])}
 
-    def store(self, path, src, fin, key, lay, res):
+    def store(self, path, src_digest, fin, key, lay, res):
+        """src_digest: the source text the object was built from (build_one reads it before each compile:
+        an edit saved after the compiler read the text must not pass for the object's source)"""
         self.dirty = True
         if key is None:
             self.jobs.pop(path, None)
             return
-        # digests of what the result was derived from (read again: this run may have rewritten them)
+        # the object's digest (read again: this run wrote it)
         self.digests.forget(fin)
-        self.digests.forget(src)
-        self.jobs[path] = {"src": self.digests.digest(src), "fin": self.digests.digest(fin), "key": key,
+        self.jobs[path] = {"src": src_digest, "fin": self.digests.digest(fin), "key": key,
                            "lay": self.digests.digest(lay) if lay else None,
                            "res": {"primary": res["primary"], "layout64": res["layout64"],
                                    "missing_primary": res["missing_primary"], "defs": res["defs"], "und": res["und"]}}
@@ -991,6 +1014,14 @@ def close_job_cache():
 
 
 def build_one(job):
+    """Build (or reuse) one job's object; a failed inspection tool fails the job (ToolError)."""
+    try:
+        return _build_one(job)
+    except ToolError as e:
+        return {"path": job[0], "addrs": job[1], "ok": False, "error": str(e)}
+
+
+def _build_one(job):
     path, addrs, decomp_flags = job
     src = os.path.join(OUT, path)
     obj = os.path.join(OUT, "obj", path + ".o")
@@ -1022,8 +1053,17 @@ def build_one(job):
     matched_src = not path.startswith("ghidra_fallback/") and "/nonmatching/" not in path
     lay_file = fin + ".layout64"
     layout = []
-    stale = not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src))
     jc = JOB_CACHE
+    # JobCache: the digest of the source text the object is built from, read before the timestamp
+    # test and again right before each compile (compile_src); an edit saved after the compiler read
+    # the text is then not taken for the object's source
+    src_sha = [jc.digests.digest(src) if jc else None]
+
+    def compile_src():
+        if jc:
+            src_sha[0] = jc.digests.digest(src)
+        return subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+    stale = not (os.path.exists(fin) and os.path.getmtime(fin) >= os.path.getmtime(src))
     if cpp and pmf_call_fix.applies(path):
         # pointer-to-member calls -> ALBW_PMF_CALL (the game's PMFs are ARM-ABI, tools/pmf_call_fix.py):
         # rewritten in place (only when the text holds one, so a clean tree rebuilds nothing); an
@@ -1061,7 +1101,7 @@ def build_one(job):
             if new_text != text:
                 with open(src, "w") as fh:
                     fh.write(new_text)
-        r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+        r = compile_src()
         for _ in range(8):  # 64-bit: symbol addresses stored into 4-byte pointers (tools/ptr32.py)
             bad = set(RE_BAD_CONST.findall(r.stderr)) if ARCH64 and r.returncode else set()
             if not bad:
@@ -1071,7 +1111,7 @@ def build_one(job):
                 text = launder_symbol(text, sym)
             with open(src, "w") as fh:
                 fh.write(text)
-            r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+            r = compile_src()
         for _ in range(8):
             # a call whose argument count disagrees with the callee's (ARM-evidence) prototype:
             # the Ghidra text and the signature table differ. Keep the source compiling with an
@@ -1087,7 +1127,7 @@ def build_one(job):
                 break
             with open(src, "w") as fh:
                 fh.write(new_text)
-            r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+            r = compile_src()
         # Until no progress (each pass sees the -ferror-limit=3 errors; capped): a fresh conversion of
         # a large function (001EA96C: 320 sites) needs ~110 passes - with a fixed 8 it only built
         # after many builds had rewritten the file in place (BOOT_LOG 120)
@@ -1103,7 +1143,7 @@ def build_one(job):
                 break
             with open(src, "w") as fh:
                 fh.write(new_text)
-            r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+            r = compile_src()
         if not r.returncode and not cpp and fconv_enabled() and "/ghidra_fallback/" in src:
             # implicit float<->int conversions are Ghidra COPYs between a float and an int-typed
             # variable / pool word: make them bit copies (whole build: 1647 sites in 471 files)
@@ -1116,7 +1156,7 @@ def build_one(job):
             if new_text != text:
                 with open(src, "w") as fh:
                     fh.write(new_text)
-                r = subprocess.run(cmd + ["-o", obj, src], capture_output=True, text=True)
+                r = compile_src()
         if r.returncode:
             err = next((l for l in r.stderr.splitlines() if "error:" in l or "error in backend" in l), r.stderr[:200])
             return {"path": path, "addrs": addrs, "ok": False, "error": err.split("error:", 1)[-1].strip()}
@@ -1167,7 +1207,7 @@ def build_one(job):
             nonlocal secs
             if secs is None:
                 secs = {}
-                out = subprocess.run(["llvm-objdump", "-t", obj], capture_output=True, text=True).stdout
+                out = tool_out(["llvm-objdump", "-t", obj])
                 for line in out.splitlines():
                     f = line.split()
                     if len(f) >= 4 and f[-1] and f[-3].startswith(".text"):
@@ -1215,7 +1255,7 @@ def build_one(job):
                     prim2[a] = p
             keep = dict(res, primary=prim2, missing_primary=[a for a in addrs if a not in prim2])
         # the key again: the build may have rewritten the text in place (its includes with it)
-        jc.store(path, src, fin, jc.build_key(src, cmd, addrs), lay_file if ARCH64 and matched_src else None, keep)
+        jc.store(path, src_sha[0], fin, jc.build_key(src, cmd, addrs), lay_file if ARCH64 and matched_src else None, keep)
     return res
 
 
