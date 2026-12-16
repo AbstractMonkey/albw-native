@@ -428,9 +428,11 @@ speed is 0 or less. `mode` reuses the existing `pace:` names (`platform.c:3239-3
 swap paces the game) needs a swap interval of k on a k x 60 Hz display: VSync On or Auto at 60 Hz, or
 Auto at 120 / 180 / 240 Hz on Linux. The Windows build's Auto waits at most one refresh
 (`pace_vsync_auto`), so at 120 / 180 / 240 Hz it shows `soft+vsync` (`soft` if the driver refuses the
-interval). That capped Auto also shows a late frame at once (`pace_late_now_on`, as `ALBW_PACE_LATE_NOW=1`
-does): a frame that misses its 60 Hz vblank is not held to the next one, so on a swap that blocks to the
-next refresh 10-16 ms frames still come about 16.7 ms apart (`mode` stays `soft+vsync`), not 33 ms.
+interval). That capped Auto, with the driver running the one-refresh interval, also turns on late-now
+(`pace_late_now_on`, as `ALBW_PACE_LATE_NOW=1` does): when a swap returns after its frame's 60 Hz vblank,
+the next frame starts at once instead of waiting for the vblank after, so on a swap that blocks to the
+next refresh 10-16 ms frames still come about 16.7 ms apart (`mode` stays `soft+vsync`), not 33 ms. A
+refused interval (`soft`) keeps the wait, as VSync Off does.
 Suffixes appear only
 when they apply: `speed=<pct>`; `lat50=<ms> lat95=<ms>` (Phase 2, at least 5 samples in the window);
 `gpu50=<ms> gpu99=<ms>` (Phase 3); `gpu=sw` when `GL_RENDERER` names llvmpipe or softpipe.
