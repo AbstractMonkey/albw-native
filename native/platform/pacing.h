@@ -380,7 +380,10 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * (at most PACE_SUB_RETRY_CAP), the last of which tries again; PACE_SUB_FORGIVE ticks in the schedule forgive the
  * failures. A transient episode does not count: a hitch (a tick whose own work ran more than PACE_SUB_LATE_DROP_NS past
  * the vblank: an area load, a texture decode, a shader compile) or a snapped replay (the scene changed) clears the loss
- * window and opens PACE_SUB_GRACE ticks whose late presents still drop but are excused (pace_sub_grace).
+ * window and opens PACE_SUB_GRACE ticks whose late presents still drop but are excused (pace_sub_grace). An episode's
+ * grace lasts PACE_SUB_GRACE_MAX ticks at most, and the next one waits for PACE_SUB_LOST_WINDOW ticks judged without
+ * one, so a display too slow for two presents a tick cannot hide behind hitches or snaps that keep coming; ticks in a
+ * grace do not count toward PACE_SUB_FORGIVE.
  * While lost, every tick presents the canonical picture alone at the same swap interval 1 on the
  * same software grid (pace_sub_asks_interval1): no loss or retry changes the swap interval or re-anchors the guest
  * clock, and the 60 Hz vsync lock never runs for it (on a VRR panel its interval 2 waits for the panel's minimum rate,
@@ -400,6 +403,7 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
 #define PACE_SUB_RETRY_MAX    3            /* the retry after a loss: 60 << min(fails, PACE_SUB_RETRY_MAX) ticks ... */
 #define PACE_SUB_RETRY_CAP    300          /* ... at most 5 s (60, 120, 240, 300, 300 ...) */
 #define PACE_SUB_GRACE        60           /* ticks after a hitch or a snap whose late presents do not count */
+#define PACE_SUB_GRACE_MAX    180          /* one episode's grace at most, however many hitches renew it (3 s) */
 #define PACE_SUB_ALPHA        0.5f         /* the in-between picture: halfway between the previous tick and this one */
 
 /* pace_sub_eligible: why the 2:1 schedule cannot run (PACE_SUB_OK: it can) */
@@ -520,6 +524,8 @@ typedef struct PaceSub {
        late sub-frame ticks, those of them late because of their presents, losses, ticks while lost */
     uint64_t ticks, subs, snaps, gaps, drops, late_ticks, present_late, losses, lost_ticks;
     int grace;             /* ticks left in which late presents are excused (pace_sub_grace) */
+    int grace_run;         /* ticks of the current episode's grace so far (at most PACE_SUB_GRACE_MAX) */
+    int grace_cool;        /* ticks before another episode may open a grace (judged ticks: PACE_SUB_LOST_WINDOW) */
     uint64_t excused;      /* late-from-the-presents ticks in a grace (a hitch's or a scene change's: not counted) */
 } PaceSub;
 
@@ -538,6 +544,8 @@ static inline void pace_sub_restart(PaceSub *s) {
     s->drop_next = 0;
     s->drops_win = 0;
     s->grace = 0;
+    s->grace_run = 0;
+    s->grace_cool = 0;
     s->lost = 0;
     s->wait = 0;
     s->counted = 0;
@@ -547,11 +555,20 @@ static inline void pace_sub_restart(PaceSub *s) {
  * window were its own (the queued pictures of a load, its uploads waited for in the swaps), and for PACE_SUB_GRACE ticks
  * late presents drop the next in-between picture without counting toward a loss. PR #157 r2: Sean's log lost the
  * schedule 10 times in 205 s, mostly at the title, the file select and area changes, and the doubling backoff then kept
- * 120 off for 70 s. A display too slow for two presents a tick is too slow outside such episodes too: it still loses */
+ * 120 off for 70 s. A display too slow for two presents a tick is too slow outside such episodes too: it still loses.
+ * Bounded (Codex 2026-12-15, overlay + loss tuning, F1): a hitch or snap within a grace extends it, but an episode's
+ * grace ends after PACE_SUB_GRACE_MAX ticks, and the next episode may start only after PACE_SUB_LOST_WINDOW ticks
+ * judged without a grace - a hitch every 30 ticks (a load that never ends, or late starts a too-slow display makes
+ * itself) would otherwise excuse every late present for ever */
 static inline void pace_sub_grace(PaceSub *s) {
     if (!s->active || s->lost) return;
-    s->drops_win = 0;
-    s->grace = PACE_SUB_GRACE;
+    if (!s->grace) {   /* a new episode */
+        if (s->grace_cool > 0) return;
+        s->grace_run = 0;
+        s->drops_win = 0;
+    }
+    int left = PACE_SUB_GRACE_MAX - s->grace_run;
+    s->grace = PACE_SUB_GRACE < left ? PACE_SUB_GRACE : left;
 }
 
 /* the tick's submit was work_late past the next guest vblank (pace_sub_work_late; call before pace_sub_end): more than
@@ -616,7 +633,12 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
     }
     s->drops_win <<= 1;
     int ev = PACE_SUB_EV_NONE, grace = s->grace > 0;
-    if (grace) s->grace--;
+    if (grace) {
+        s->grace_run++;
+        if (--s->grace == 0) s->grace_cool = PACE_SUB_LOST_WINDOW;   /* the next episode after this many judged ticks */
+    } else if (s->grace_cool > 0) {
+        s->grace_cool--;
+    }
     if (showed_sub && late > PACE_SUB_LATE_DROP_NS) {
         s->late_ticks++;
         if (late_present > PACE_SUB_LATE_DROP_NS) {
@@ -640,8 +662,8 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
         ev = PACE_SUB_EV_DROP;
     }
     /* only ticks of the schedule forgive (not a minimized window's, Debug > Speed's or the Esc menu's: Codex 2026-12-15
-       F6) */
-    if (counted && ++s->ok >= PACE_SUB_FORGIVE) {
+       F6), and only judged ones (not a grace's, whose late presents were excused: Codex overlay + loss tuning F4) */
+    if (counted && !grace && ++s->ok >= PACE_SUB_FORGIVE) {
         s->fails = 0;
         s->ok = 0;
     }
@@ -702,7 +724,7 @@ static inline void pace_rate_note(PaceRate *r, uint64_t now, int repeat) {
     }
     r->pics++;
 }
-/* "60.0 FPS", or with frame_rate 120's schedule running (sub) "60.0 FPS | 120 Hz": game frames, then pictures shown a
+/* "60.0 FPS", or with frame_rate 120's schedule running (sub) "60.0 FPS | 120 Hz": game frames, then pictures presented a
  * second (60 while lost). Returns snprintf's */
 static inline int pace_rate_label(char *b, size_t n, const PaceRate *r, int sub) {
     if (sub) return snprintf(b, n, "%.1f FPS | %.0f Hz", (double)r->tick_hz, (double)r->pic_hz);

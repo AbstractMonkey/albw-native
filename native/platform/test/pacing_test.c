@@ -1057,7 +1057,11 @@ static void test_sub_grace(void) {
         pace_sub_end(&s, 0, 0, 0);
     }
     pace_sub_show(&s, 1, n++, 1);
+    /* (Codex overlay + loss tuning F7: checked at the hitch itself - the loop below ages the late ticks out of the
+       window on its own) */
+    CHECK(s.drops_win != 0, "two late ticks in the window before the hitch");
     pace_sub_note_work(&s, 20000000);
+    CHECK(s.drops_win == 0, "the hitch cleared the window (%llx)", (unsigned long long)s.drops_win);
     pace_sub_end(&s, 1, 20000000, 0);
     for (int i = 0; i < PACE_SUB_GRACE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 0, 0, 0); }
     ev = PACE_SUB_EV_NONE;
@@ -1089,6 +1093,50 @@ static void test_sub_grace(void) {
     long w = s.wait;
     pace_sub_note_work(&s, 50000000);
     CHECK(s.lost && s.wait == w && s.grace == 0, "a hitch while lost (wait %ld, grace %d)", s.wait, s.grace);
+}
+
+/* Codex 2026-12-15 (overlay + loss tuning) F1: a grace must not be renewable for ever. A display too slow for two
+ * presents a tick, with a hitch (or a snapped replay) every 30 ticks - a load that never ends, or late starts of its
+ * own making - kept every late present excused and never lost the schedule. An episode's grace is bounded, and a new
+ * one waits until PACE_SUB_LOST_WINDOW ticks have been judged without one: such a display still loses it */
+static void test_sub_grace_bounded(void) {
+    for (int snap = 0; snap < 2; snap++) {
+        PaceSub s;
+        pace_sub_reset(&s, 1, 0);
+        uint64_t n = 1;
+        int lost_at = -1;
+        for (int i = 0; i < 1200 && lost_at < 0; i++) {
+            /* (a snap on two ticks running: one of them is not a drop's) */
+            int sh = pace_sub_show(&s, snap && i % 30 <= 1 ? 0 : 1, n++, 1);
+            if (!snap && i % 30 == 0) pace_sub_note_work(&s, 20000000);
+            if (pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0) == PACE_SUB_EV_LOST) lost_at = i;
+        }
+        CHECK(lost_at >= 0 && lost_at < 300, "%s every 30 ticks hid a display too slow for two presents (lost at tick %d, "
+              "excused %llu)", snap ? "a snap" : "a hitch", lost_at, (unsigned long long)s.excused);
+    }
+    /* F4: ticks in a grace (their late presents excused) do not forgive the failures: lose once, then a hitch whose
+       grace excuses late presents, then clean ticks - 300 counted ticks in all, but not 300 judged ones */
+    PaceSub g;
+    pace_sub_reset(&g, 1, 0);
+    uint64_t gc = 1;
+    int ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 12 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&g, 1, gc++, 1);
+        ev = pace_sub_end(&g, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    while (g.lost) { pace_sub_show(&g, 1, gc++, 1); pace_sub_end(&g, 0, 0, 0); }
+    CHECK(ev == PACE_SUB_EV_LOST && g.fails == 1, "lost once (fails %d)", g.fails);
+    for (int i = 0; i < PACE_SUB_FORGIVE; i++) {
+        int sh = pace_sub_show(&g, 1, gc++, 1);
+        if (i == 0) pace_sub_note_work(&g, 20000000);
+        int bad = sh && i < PACE_SUB_GRACE;
+        pace_sub_end(&g, sh, bad ? 6000000 : 0, bad ? 6000000 : 0);
+    }
+    CHECK(g.losses == 1 && g.excused > 0, "the grace excused its late presents (losses %llu, excused %llu)",
+          (unsigned long long)g.losses, (unsigned long long)g.excused);
+    CHECK(g.fails == 1, "ticks in a grace forgave the failures (fails %d)", g.fails);
+    for (int i = 0; i < PACE_SUB_FORGIVE; i++) { int sh = pace_sub_show(&g, 1, gc++, 1); pace_sub_end(&g, sh, 0, 0); }
+    CHECK(g.fails == 0, "judged ticks forgive them (fails %d)", g.fails);
 }
 
 /* PR #157 r2: the FPS overlay counted game frames only, so it read 60 while 120 pictures a second were shown. It
@@ -1638,6 +1686,21 @@ static void test_sub_sim_load_gpu(void) {
     sim120_free(&m);
 }
 
+/* the same in the display model: a 120 Hz panel whose swaps wait 18 ms on every tick with an in-between picture (too
+ * slow for two presents a tick) and a 30 ms hitch every 30 ticks still loses the schedule, most of the time at 60 */
+static void test_sub_sim_hitch_slow(void) {
+    Sim120 m;
+    sim120_init(&m, 120.0, 2100000, 1);
+    for (int t = 0; t < 3600; t++) {
+        int sub = pace_sub_want_next(&m.s);
+        sim120_tick(&m, t % 30 == 0 ? 30000000 : 4000000, 1, sub ? 18000000 : 0);
+    }
+    CHECK(m.s.losses >= 3 && m.lost_ticks >= 1800, "periodic hitches kept a too-slow display in the schedule (losses "
+          "%llu, %llu ticks at 60, excused %llu)", (unsigned long long)m.s.losses, (unsigned long long)m.lost_ticks,
+          (unsigned long long)m.s.excused);
+    sim120_free(&m);
+}
+
 int main(void) {
     test_grid();
     test_clock();
@@ -1661,6 +1724,7 @@ int main(void) {
     test_sub_late();
     test_sub_late_present();
     test_sub_grace();
+    test_sub_grace_bounded();
     test_rate();
     test_sub_window_ok();
     test_vsync_ask();
@@ -1678,6 +1742,7 @@ int main(void) {
     test_sub_sim_post_swap();
     test_sub_sim_vblank_wait();
     test_sub_sim_load_gpu();
+    test_sub_sim_hitch_slow();
     if (g_fail) {
         fprintf(stderr, "pacing_test: %d of %d checks failed\n", g_fail, g_checks);
         return 1;
