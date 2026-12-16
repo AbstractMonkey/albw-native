@@ -731,6 +731,22 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      to #147's, 33 shots; VERIFY 1000 / 1000 each). Visual check of the debug present's window shots: no offset or lighting
      break between the interpolated frame and its endpoints (title fly-over, castle town, the house interior); a full
      registration check waits for skinning (2F) with the Phase 1 visual gate.
+   - *Status (Wave 2F.1, math only, no runtime caller yet):* `interp_math` gains
+     `interp_skel_prepare_ex` / `_eval_ex`. H3D scale mode 1 (Maya SSC, `func_006772EC`) is exact from the
+     runtime bone records (the 0x40-byte array `*(skel + 0x0C)` points to): an SSC child decomposes against
+     its parent's unscaled frame. A zero-scale bone and its non-SSC subtree keep their curr pose, carried by
+     the motion of the frame they hang off (no detaching part; a part visible at curr whose moving frame cannot
+     carry it cuts); an SSC child of a zero-scale parent stays exact through the
+     parent's unscaled frame rebuilt from its record. A zero-scale parent that appears is shown at curr
+     for the whole tick, so its SSC children are carried with it and its joints stay closed; under one
+     that vanishes (hidden for the tick) they keep interpolating. The model matrix (`model + 0x104`)
+     is a virtual root with a per-root world fallback. A root with the callback flag 0x10 (the model's
+     callback may overwrite its world matrix) never takes the model: it interpolates its world TRS,
+     and under a non-uniform model scale it can cut as before. `interp_light_pos` cuts a world-space jump over 4.0
+     units (`INTERP_CUT_TELEPORT`). The merged `interp_skel_prepare` / `_eval` remain as the plain path;
+     mode 2 stays cut and counted (no model uses it). Census of the EU RomFS (3.72 M sampled animation
+     frames): a zero bone scale in 0.31 %, a visible SSC child of a zero-scale parent in 0.086 % (mostly
+     `Link_MMabsorb`, the wall merge).
 4. **Phase 2 PR — Independent Guest/Display Scheduling (Locked 120 Hz) & Menu UI:**
    - Deliverables (D8): decoupled 60 Hz guest clock + Locked 120 Hz (`2:1`) scheduler in
      `pacing.h` + `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only

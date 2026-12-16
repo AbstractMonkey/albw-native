@@ -1389,6 +1389,10 @@ static void plat_place_bottom(void) {
  *   on    adaptive (-1) if the driver has it, else 1, else 0 (at any refresh rate)
  *   auto  a display at about k x 60 Hz (|refresh / k - 60| < 0.75 Hz, about 1 %: 59.94, 60, 119.88, 120,
  *         180, 240 ...): adaptive -k, else k, else 0, so one swap waits k refreshes = one 60 Hz game frame.
+ *         Windows: k is at most 1 (pace_vsync_auto), so 120 / 180 / 240 Hz run as VSync On does: interval 1
+ *         plus the 60 Hz pacer, never the interval-k lock. Capped so, with the driver running interval 1
+ *         (g_vsync_auto_capped), the frame after a late swap starts at once (pace_late_now_on): with a swap
+ *         that blocks to the next refresh, waiting for the next 60 Hz vblank would hold 10-16 ms frames to 30 fps.
  *         Any other rate (144, 165, 75, 50 Hz) or k refused: interval 0, the pacer alone (vsync there shows
  *         frames for 2 then 3 refreshes: judder). An unknown rate counts as 60 Hz.
  * The interval the driver reports back (SDL_GL_GetSwapInterval; GLX reads it from the drawable) is the
@@ -1398,6 +1402,7 @@ static void plat_place_bottom(void) {
 static int g_vsync_k, g_vsync_lock;
 static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
 static SDL_DisplayID g_vsync_display;   /* ... and its display (frame_rate 120: a move to another monitor) */
+static int g_vsync_auto_capped;   /* vsync auto runs 1 refresh, not k (Windows): no wait after a late frame (pace_to) */
 /* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
  * row faster than the panel; ok = frames on the panel's clock since the last failure (pacing.h) */
 static PaceLock g_pace;
@@ -1422,11 +1427,13 @@ static void plat_apply_vsync(void) {
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
     float hz = plat_refresh_hz(primary);
     /* frame_rate 120 on a ~120 Hz display: one refresh per present (two presents per 60 Hz tick), whatever the mode
-     * (auto would wait two); also while the schedule is lost (one present a tick on the same grid: never auto's
-     * interval 2 and the vsync lock, pace_sub_asks_interval1) */
+     * (auto would wait two on Linux); also while the schedule is lost (one present a tick on the same grid: never
+     * auto's interval 2 and the vsync lock, pace_sub_asks_interval1). Otherwise auto asks the build's own rule
+     * (pace_vsync_auto: at most one refresh on Windows) */
     int sub = pace_sub_asks_interval1(plat_sub_check(mode, hz, -1) == PACE_SUB_OK, plat_sub_lost());
     int try_adaptive;
-    int want = pace_vsync_ask(mode == LAYOUT_VSYNC_OFF, mode == LAYOUT_VSYNC_ON, sub, hz, &try_adaptive);
+    int want = pace_vsync_ask(mode == LAYOUT_VSYNC_OFF, mode == LAYOUT_VSYNC_ON, sub, hz, PACE_VSYNC_AUTO_ONE_REFRESH,
+                              &try_adaptive);
     int got = 0, adaptive = 0;
     SDL_Window *ws[2] = {win, win_bottom};
     for (int i = 0; i < 2; i++) {
@@ -1447,6 +1454,9 @@ static void plat_apply_vsync(void) {
     }
     SDL_GL_MakeCurrent(win, ctx);
     int lock = pace_vsync_lockable(got, want, hz);
+    /* (not while frame_rate 120's schedule set the interval: its interval 1 is not auto's cap, and it paces late-now
+     * itself, plat_sub_pace) */
+    g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO && !sub, hz, PACE_VSYNC_AUTO_ONE_REFRESH, got);
     if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
         static const char *const MODE[3] = {"off", "on", "auto"};
         if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
@@ -1454,6 +1464,10 @@ static void plat_apply_vsync(void) {
         else fprintf(stderr, "platform: vsync %s: %.2f Hz display, no vsync%s: the 60 Hz software pacer\n", MODE[mode],
                      (double)hz, want ? " (swap interval refused)" : mode == LAYOUT_VSYNC_AUTO ? " (not a multiple of 60 Hz)" : "");
         if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
+        if (g_vsync_auto_capped)
+            fprintf(stderr, "platform: vsync auto: asks for one refresh per swap on Windows (not %d: a VRR panel can "
+                            "stretch a longer swap wait and slow the game); after a late frame the next starts at once "
+                            "(ALBW_PACE_LATE_NOW=0: it waits for the next 60 Hz vblank)\n", pace_vsync_multiple(hz));
     }
     g_vsync_k = got;
     g_vsync_lock = lock;
@@ -3170,9 +3184,10 @@ static void plat_composite(const Layout *l) {
  *              epoch + ceil(n * 1e9 / 60)): SDL_DelayNS to ALBW_PACE_SPIN_US (default 1200 us, at most
  *              4000, 0 = none) before it, then a spin on plat_ticks_ns(), so frames on 144 / 165 Hz, VRR,
  *              a clamped interval or vsync off keep sub-millisecond intervals. A late frame waits for the
- *              next vblank (no burst, the grid keeps its phase); over 100 ms late, the grid starts again
- *              at now. Debug > Speed scales the grid (the vblank counter too); unlimited: a vblank every
- *              frame, no sleep.
+ *              next vblank (no burst, the grid keeps its phase), or is shown at once with late-now
+ *              (pace_late_now_on: ALBW_PACE_LATE_NOW, on by default on Android and for Windows VSync Auto at
+ *              120 / 180 / 240 Hz); over 100 ms late, the grid starts again at now. Debug > Speed scales
+ *              the grid (the vblank counter too); unlimited: a vblank every frame, no sleep.
  *   vsync lock while the primary window waits for vsync on a display at about k x 60 Hz (g_vsync_lock), a
  *              swap already lasts one game frame by itself (k refreshes: k / refresh rate, 16.667 ms within
  *              about 1 %), and a grid beside it drifts against the panel until a sleep runs over a refresh
@@ -3201,7 +3216,7 @@ static void plat_composite(const Layout *l) {
  * menu_run, which calls pace_to too, is inlined into plat_end_frame: every helper below stays out of it. */
 
 /* settings (environment, read once by the pacer's first call) */
-static struct { int init, legacy, low_latency, trace, late_now; uint64_t spin_ns; } g_pcfg;
+static struct { int init, legacy, low_latency, trace, late_now, late_now_set; uint64_t spin_ns; } g_pcfg;
 static __attribute__((noinline)) void pace_cfg_load(void) {
     g_pcfg.legacy = pace_env_flag(getenv("ALBW_PACING_LEGACY"), 0);
     g_pcfg.low_latency = pace_env_flag(getenv("ALBW_LOW_LATENCY"), 1);
@@ -3210,7 +3225,11 @@ static __attribute__((noinline)) void pace_cfg_load(void) {
     /* ALBW_PACE_LATE_NOW: a late frame (software pacer) is shown at once instead of waiting for the next
      * vblank of the 60 Hz grid. On by default on Android only: its panels (90 / 120 Hz) give no 60 Hz vblank
      * to wait for, and a phone that needs 20 ms for a busy frame then runs at ~50 fps, not a locked 30
-     * (half-speed movement). Frames that make the deadline are paced on the grid as before. */
+     * (half-speed movement). Frames that make the deadline are paced on the grid as before. Unset, it is on
+     * for Windows VSync Auto at 120 / 180 / 240 Hz too, when the driver runs interval 1 (pace_late_now_on,
+     * g_vsync_auto_capped); =0 turns that off. */
+    const char *late_now = getenv("ALBW_PACE_LATE_NOW");
+    g_pcfg.late_now_set = late_now && *late_now;
 #ifdef ALBW_ANDROID
     g_pcfg.late_now = pace_env_flag(getenv("ALBW_PACE_LATE_NOW"), 1);
 #else
@@ -3337,8 +3356,8 @@ static __attribute__((noinline)) void pace_lock_commit(void) {
     pace_clock_lock(&g_clk, &g_clk_frame, t);
     clk_write_end();
 }
-/* the software pacer: to the next vblank on the grid. late_now: ALBW_PACE_LATE_NOW (pace_to), always for frame_rate
- * 120's schedule (plat_sub_pace) */
+/* the software pacer: to the next vblank on the grid. late_now: ALBW_PACE_LATE_NOW or capped vsync auto (pace_to,
+ * pace_late_now_on), always for frame_rate 120's schedule (plat_sub_pace) */
 static __attribute__((noinline)) void pace_soft(int speed, int late_now) {
     uint64_t t = clk_write_begin();
     int ev = PACE_SOFT_WAIT;
@@ -3377,7 +3396,7 @@ static __attribute__((noinline)) void pace_to(uint64_t now, int speed) {
         g_late_prev_delay = 0;
     }
     if (g_pcfg.legacy) pace_legacy_grid(now, speed);
-    else pace_soft(speed, g_pcfg.late_now);
+    else pace_soft(speed, pace_late_now_on(g_pcfg.late_now, g_pcfg.late_now_set, g_vsync_auto_capped));
 }
 /* After a pause (the Esc menu or the name entry closed, without a swap since its last pace_to; the
  * prewarm; plat_init; a save-state load): the grid starts at now (the count never goes back), the next pace_to measures no

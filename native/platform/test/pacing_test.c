@@ -315,6 +315,188 @@ static void test_vsync_multiple(void) {
     CHECK(pace_lock_period(1, 0.0f) == PACE_PERIOD_NS, "unknown period");
 }
 
+/* vsync auto at frame rate 60 (plat_apply_vsync): the interval asked for, and whether the swap then paces the
+ * game (the vsync lock) if the driver runs it. Windows (one_refresh): never more than one refresh per swap, so a
+ * 120 / 180 / 240 Hz display runs interval 1 plus the 60 Hz software pacer, as VSync On does: an interval-2
+ * swap there came back every 20.8 ms (a 48 Hz VRR floor) and the lock, which only catches swaps that are too
+ * fast, held the game at 48 fps and ~80 % speed. Linux and the rest keep k refreshes and the lock. */
+static void test_vsync_auto(void) {
+    static const struct { float hz; int linux_k, linux_lock, win_k, win_lock; } t[] = {
+        {  60.00f, 1, 1, 1, 1 },   /* one refresh either way: unchanged, the lock at 60 Hz */
+        {  59.94f, 1, 1, 1, 1 },
+        { 119.88f, 2, 1, 1, 0 },
+        { 120.00f, 2, 1, 1, 0 },   /* Sean's 48 fps report: interval 2 + the lock on Windows */
+        { 180.00f, 3, 1, 1, 0 },
+        { 240.00f, 4, 1, 1, 0 },
+        { 144.00f, 0, 0, 0, 0 },   /* not a multiple of 60: no vsync, the software pacer (unchanged) */
+        { 165.00f, 0, 0, 0, 0 },
+        {  75.00f, 0, 0, 0, 0 },
+        {   0.00f, 1, 1, 1, 1 },   /* unknown rate counts as 60 */
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        float hz = t[i].hz;
+        int lk = pace_vsync_auto(hz, 0), wk = pace_vsync_auto(hz, 1);
+        CHECK(lk == t[i].linux_k, "linux auto at %.2f Hz: interval %d, want %d", (double)hz, lk, t[i].linux_k);
+        CHECK(pace_vsync_lockable(lk, lk, hz) == t[i].linux_lock, "linux auto at %.2f Hz: lock %d, want %d", (double)hz,
+              pace_vsync_lockable(lk, lk, hz), t[i].linux_lock);
+        CHECK(wk == t[i].win_k, "windows auto at %.2f Hz: interval %d, want %d", (double)hz, wk, t[i].win_k);
+        CHECK(pace_vsync_lockable(wk, wk, hz) == t[i].win_lock, "windows auto at %.2f Hz: lock %d, want %d", (double)hz,
+              pace_vsync_lockable(wk, wk, hz), t[i].win_lock);
+    }
+    /* the build's own rule (plat_apply_vsync passes PACE_VSYNC_AUTO_ONE_REFRESH; tools/run_host_tests.sh builds
+     * this test with and without -DALBW_WINDOWS and checks that call) */
+#ifdef ALBW_WINDOWS
+    CHECK(PACE_VSYNC_AUTO_ONE_REFRESH == 1, "the Windows build caps vsync auto at one refresh");
+    CHECK(pace_vsync_auto(120.0f, PACE_VSYNC_AUTO_ONE_REFRESH) == 1, "windows build: 120 Hz auto asks for interval 1");
+#else
+    CHECK(PACE_VSYNC_AUTO_ONE_REFRESH == 0, "other builds keep k refreshes");
+    CHECK(pace_vsync_auto(120.0f, PACE_VSYNC_AUTO_ONE_REFRESH) == 2, "this build: 120 Hz auto asks for interval 2");
+#endif
+}
+
+/* PR #159 F1 (C): Windows VSync Auto at 120 Hz asks for swap interval 1 plus the 60 Hz software pacer. If the
+ * driver's swap blocks until the next 120 Hz refresh (Sean's r4 log on #157: swap waits p99 8.35 ms), a frame with
+ * 10-16 ms of work that misses its 60 Hz vblank returns from the swap past it, and the pacer then waits for the
+ * vblank after that: the whole loop falls to 30-40 fps. With Auto capped, a late frame does not wait
+ * (pace_soft_late_now): the next frame starts at the refresh the swap returned on.
+ * The model: the frame starts when the pacer returns and works `work` ns; the panel shows it at the first refresh
+ * of a 120 Hz panel (refresh m at phase + ceil(m * 1e9 / 120)) strictly after both the submit and the previous
+ * frame's refresh. A blocking swap returns at that refresh; a queued one (SIM_QUEUED) at the submit. SIM_HICCUP:
+ * one swap (the 300th frame) shows a refresh later than that, as a busy compositor can. Then the pacer runs as
+ * platform.c pace_soft does. Counted over 10 s after a 1 s warm-up. */
+static uint64_t refresh_after(uint64_t phase, uint64_t t) {
+    if (t < phase) return phase;
+    uint64_t m = (t - phase) * 3 / 25000000;   /* 1e9 / 120 = 25e6 / 3 ns */
+    for (;;) {
+        uint64_t r = phase + (m * 25000000 + 2) / 3;
+        if (r > t) return r;
+        m++;
+    }
+}
+enum { SIM_BLOCKING = 0, SIM_QUEUED = 1, SIM_HICCUP = 2 };
+/* iv: present intervals in refreshes (5: 5+); late: the pacer's LATE events */
+typedef struct { unsigned frames, iv[6], late; uint64_t sum; int rephased; } BlockRun;
+static BlockRun sim_swap(uint64_t work, uint64_t phase, int late_now, int flags) {
+    BlockRun r;
+    memset(&r, 0, sizeof r);
+    PaceClock c = {0, 0, 100};
+    uint64_t frame = 0, now = 0, prev = 0;
+    const uint64_t t0 = PACE_NS_PER_S, t1 = 11 * PACE_NS_PER_S;
+    for (unsigned k = 0; now < t1; k++) {
+        uint64_t submit = now + work;
+        uint64_t present = refresh_after(phase, submit > prev ? submit : prev);
+        if ((flags & SIM_HICCUP) && k == 300) present = refresh_after(phase, present);
+        if (present >= t0 && present < t1 && prev) {
+            uint64_t n = ((present - prev) * 3 + 12500000) / 25000000;
+            r.iv[n > 5 ? 5 : n]++;
+            r.frames++;
+            r.sum = r.sum * 31 + present;
+        }
+        prev = present;
+        now = (flags & SIM_QUEUED) ? submit : present;   /* the swap returns */
+        int ev;
+        uint64_t t = pace_soft_step(&c, &frame, now, 100, &ev);
+        if (late_now) t = pace_soft_late_now(&c, &frame, now, ev, t);
+        if (ev == PACE_SOFT_REPHASE) r.rephased++;
+        if (ev == PACE_SOFT_LATE) r.late++;
+        if (t > now) now = t;
+    }
+    return r;
+}
+
+static void test_vsync_auto_late_now(void) {
+    static const uint64_t phases[] = {0, 300000, 1500000, 2900000, 4166667, 5500000, 7000000, 8200000};
+    const int NP = (int)(sizeof phases / sizeof *phases);
+    /* the rule: capped Auto (Windows, 120 / 180 / 240 Hz, the driver runs the one refresh asked for) starts the
+     * next frame at once after a late one; nothing else changes */
+    int capped = pace_vsync_auto_capped(1, 120.0f, 1, 1);
+    CHECK(capped == 1, "windows auto at 120 Hz is capped");
+    CHECK(pace_vsync_auto_capped(1, 119.88f, 1, 1) && pace_vsync_auto_capped(1, 180.0f, 1, 1) &&
+          pace_vsync_auto_capped(1, 240.0f, 1, 1), "windows auto at 119.88 / 180 / 240 Hz is capped");
+    CHECK(!pace_vsync_auto_capped(1, 120.0f, 1, 0), "windows auto at 120 Hz, swap interval refused: not capped (no vsync)");
+    CHECK(!pace_vsync_auto_capped(0, 120.0f, 1, 1), "VSync On / Off at 120 Hz: not capped");
+    CHECK(!pace_vsync_auto_capped(1, 120.0f, 0, 2), "other builds at 120 Hz: not capped (k 2 and the lock)");
+    CHECK(!pace_vsync_auto_capped(1, 60.0f, 1, 1) && !pace_vsync_auto_capped(1, 59.94f, 1, 1), "60 Hz: not capped");
+    CHECK(!pace_vsync_auto_capped(1, 144.0f, 1, 0) && !pace_vsync_auto_capped(1, 165.0f, 1, 0) &&
+          !pace_vsync_auto_capped(1, 75.0f, 1, 0), "144 / 165 / 75 Hz: not capped");
+    CHECK(!pace_vsync_auto_capped(1, 0.0f, 1, 1), "unknown rate: not capped");
+    CHECK(pace_late_now_on(0, 0, 1) == 1, "capped auto, ALBW_PACE_LATE_NOW unset: late frames at once");
+    CHECK(pace_late_now_on(0, 1, 1) == 0, "capped auto, ALBW_PACE_LATE_NOW=0: the old wait");
+    CHECK(pace_late_now_on(1, 1, 1) == 1, "capped auto, ALBW_PACE_LATE_NOW=1");
+    CHECK(pace_late_now_on(0, 0, 0) == 0 && pace_late_now_on(0, 1, 0) == 0, "not capped: off by default (desktop)");
+    CHECK(pace_late_now_on(1, 0, 0) == 1 && pace_late_now_on(1, 1, 0) == 1, "not capped: the flag (Android's default on)");
+#ifdef ALBW_WINDOWS
+    CHECK(pace_vsync_auto_capped(1, 120.0f, PACE_VSYNC_AUTO_ONE_REFRESH, 1) == 1, "windows build: 120 Hz auto is capped");
+#else
+    CHECK(pace_vsync_auto_capped(1, 120.0f, PACE_VSYNC_AUTO_ONE_REFRESH, 2) == 0, "this build: 120 Hz auto is never capped");
+#endif
+    int on = pace_late_now_on(0, 0, capped);
+
+    /* a weak machine (10-16 ms of work, an integrated-GPU laptop with a 120 Hz panel) on a blocking swap: 60,
+     * every present 2 refreshes apart (no 1-then-3 alternation that averages 60, no frame held to 4+) */
+    static const uint64_t weak[] = {10000000, 12000000, 14000000, 16000000};
+    for (unsigned w = 0; w < sizeof weak / sizeof *weak; w++)
+        for (int p = 0; p < NP; p++) {
+            BlockRun r = sim_swap(weak[w], phases[p], on, SIM_BLOCKING);
+            CHECK(r.frames >= 599 && r.iv[2] == r.frames && !r.rephased,
+                  "capped auto, %.0f ms work, refresh phase %.2f ms: %.1f fps (want 60), intervals 1/2/3/4/5+ refreshes "
+                  "%u/%u/%u/%u/%u", weak[w] / 1e6, phases[p] / 1e6, r.frames / 10.0, r.iv[1], r.iv[2], r.iv[3], r.iv[4],
+                  r.iv[5]);
+        }
+    /* control: 5-8 ms of work is exactly 60 with or without the rule: every present 2 refreshes apart, none
+     * extra (1 refresh apart), the same presents */
+    static const uint64_t light[] = {5000000, 6000000, 7000000, 8000000};
+    for (unsigned w = 0; w < sizeof light / sizeof *light; w++)
+        for (int p = 0; p < NP; p++) {
+            BlockRun a = sim_swap(light[w], phases[p], on, SIM_BLOCKING), b = sim_swap(light[w], phases[p], 0, SIM_BLOCKING);
+            CHECK(a.frames == 600 && a.iv[2] == 600 && a.iv[1] == 0, "capped auto, %.0f ms work, phase %.2f ms: %u frames, "
+                  "%u at 2 refreshes, %u at 1", light[w] / 1e6, phases[p] / 1e6, a.frames, a.iv[2], a.iv[1]);
+            CHECK(a.frames == b.frames && a.sum == b.sum, "%.0f ms work, phase %.2f ms: the rule changes on-time frames",
+                  light[w] / 1e6, phases[p] / 1e6);
+        }
+    /* control: a queued swap (returns at the submit, the panel shows it later) never returns late for 5-16 ms of
+     * work, so the rule changes nothing there: the same presents, every one 2 refreshes apart */
+    static const uint64_t any[] = {5000000, 8000000, 10000000, 12000000, 14000000, 16000000};
+    for (unsigned w = 0; w < sizeof any / sizeof *any; w++)
+        for (int p = 0; p < NP; p++) {
+            BlockRun a = sim_swap(any[w], phases[p], on, SIM_QUEUED), b = sim_swap(any[w], phases[p], 0, SIM_QUEUED);
+            CHECK(a.frames == 600 && a.iv[2] == 600 && !a.late && a.sum == b.sum,
+                  "queued swap, %.0f ms work, phase %.2f ms: %u frames, %u at 2 refreshes, %u late, same presents %d",
+                  any[w] / 1e6, phases[p] / 1e6, a.frames, a.iv[2], a.late, a.sum == b.sum);
+        }
+    /* a fast machine (5 ms) whose blocking swap once shows a refresh late (Codex review of F1 (C), #1): that frame
+     * is held 3 refreshes and the next one shows 1 refresh later, then 2 again. When the late swap still returns
+     * before the next 60 Hz vblank, the old pacer does exactly that too. When it returns past it, the rule keeps
+     * that same 3-then-1 (the next frame starts at once in the game's 60 Hz slot that just began: no game frame
+     * dropped), where the old pacer holds it 3 more refreshes and skips one game frame. Never a 4+ hold. */
+    int crossed = 0;
+    for (int p = 0; p < NP; p++) {
+        BlockRun a = sim_swap(5000000, phases[p], on, SIM_HICCUP), b = sim_swap(5000000, phases[p], 0, SIM_HICCUP);
+        CHECK(a.late <= 1 && a.frames == 600 && a.iv[1] == 1 && a.iv[3] == 1 && a.iv[2] == 598 && !a.iv[4] && !a.iv[5],
+              "capped auto, one late swap, phase %.2f ms: %u frames, intervals 1/2/3/4/5+ %u/%u/%u/%u/%u", phases[p] / 1e6,
+              a.frames, a.iv[1], a.iv[2], a.iv[3], a.iv[4], a.iv[5]);
+        if (b.late) {
+            crossed++;
+            CHECK(b.late == 1 && b.frames == 599 && b.iv[3] == 2 && b.iv[2] == 597 && !b.iv[1] && !b.iv[4],
+                  "old pacer, a late swap past the 60 Hz vblank, phase %.2f ms: %u frames, intervals 1/2/3/4/5+ "
+                  "%u/%u/%u/%u/%u", phases[p] / 1e6, b.frames, b.iv[1], b.iv[2], b.iv[3], b.iv[4], b.iv[5]);
+        } else {
+            CHECK(!a.late && a.sum == b.sum, "a late swap before the 60 Hz vblank, phase %.2f ms: the rule changes nothing",
+                  phases[p] / 1e6);
+        }
+    }
+    CHECK(crossed > 0 && crossed < NP, "the late swap crosses the 60 Hz vblank in some phases only: %d of %d", crossed, NP);
+    /* control: not capped (VSync On at 120 Hz on Windows, Linux, 144 Hz ...) keeps the old pacer, frame for frame */
+    int off = pace_late_now_on(0, 0, pace_vsync_auto_capped(0, 120.0f, 1, 1));
+    CHECK(off == 0, "VSync On: late-now stays off");
+    off |= pace_late_now_on(0, 0, pace_vsync_auto_capped(1, 120.0f, 1, 0));
+    CHECK(off == 0, "Auto, swap interval refused: late-now stays off");
+    for (int p = 0; p < NP; p++) {
+        BlockRun a = sim_swap(14000000, phases[p], off, SIM_BLOCKING), b = sim_swap(14000000, phases[p], 0, SIM_BLOCKING);
+        CHECK(a.frames == b.frames && a.sum == b.sum, "not capped, phase %.2f ms: the old pacer", phases[p] / 1e6);
+    }
+}
+
 static void test_lock_machine(void) {
     PaceLock p;
     memset(&p, 0, sizeof p);
@@ -1364,25 +1546,54 @@ static void test_sub_window_ok(void) {
  * tick while frames are too slow for two presents */
 static void test_vsync_ask(void) {
     int ad = -1;
-    /* off, on, sub, hz */
-    CHECK(pace_vsync_ask(1, 0, 0, 120.0f, &ad) == 0 && !ad, "off: none");
-    CHECK(pace_vsync_ask(1, 0, 1, 120.0f, &ad) == 0 && !ad, "off wins over the schedule");
-    CHECK(pace_vsync_ask(0, 1, 0, 144.0f, &ad) == 1 && ad, "on: 1, adaptive first");
-    CHECK(pace_vsync_ask(0, 0, 0, 120.0f, &ad) == 2 && ad, "auto at 120 Hz: 2, adaptive first");
-    CHECK(pace_vsync_ask(0, 0, 0, 60.0f, &ad) == 1 && ad, "auto at 60 Hz: 1, adaptive first");
-    CHECK(pace_vsync_ask(0, 0, 0, 144.0f, &ad) == 0 && !ad, "auto at 144 Hz: none");
-    CHECK(pace_vsync_ask(0, 0, 0, 0.0f, &ad) == 1 && ad, "auto, unknown rate: 1, adaptive first");
-    CHECK(pace_vsync_ask(0, 0, 1, 120.0f, &ad) == 1 && !ad, "the 2:1 schedule (auto): plain interval 1");
-    CHECK(pace_vsync_ask(0, 1, 1, 120.0f, &ad) == 1 && !ad, "the 2:1 schedule (on): plain interval 1");
+    /* off, on, sub, hz, one_refresh (0: the other builds' vsync auto rule, k refreshes) */
+    CHECK(pace_vsync_ask(1, 0, 0, 120.0f, 0, &ad) == 0 && !ad, "off: none");
+    CHECK(pace_vsync_ask(1, 0, 1, 120.0f, 0, &ad) == 0 && !ad, "off wins over the schedule");
+    CHECK(pace_vsync_ask(0, 1, 0, 144.0f, 0, &ad) == 1 && ad, "on: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 120.0f, 0, &ad) == 2 && ad, "auto at 120 Hz: 2, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 60.0f, 0, &ad) == 1 && ad, "auto at 60 Hz: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 144.0f, 0, &ad) == 0 && !ad, "auto at 144 Hz: none");
+    CHECK(pace_vsync_ask(0, 0, 0, 0.0f, 0, &ad) == 1 && ad, "auto, unknown rate: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 1, 120.0f, 0, &ad) == 1 && !ad, "the 2:1 schedule (auto): plain interval 1");
+    CHECK(pace_vsync_ask(0, 1, 1, 120.0f, 0, &ad) == 1 && !ad, "the 2:1 schedule (on): plain interval 1");
     /* PR #157 (Sean's 48 fps): a lost schedule keeps plain interval 1 and the software grid. It asked vsync auto's
        adaptive interval 2 and ran the 60 Hz vsync lock, which a VRR panel turned into 20.83 ms swaps (its 48 Hz floor)
        that the lock never drops, and every loss and retry changed the interval */
     CHECK(pace_sub_asks_interval1(1, 0) && !pace_sub_asks_interval1(0, 0) && !pace_sub_asks_interval1(0, 1),
           "interval 1 while the schedule may run");
     CHECK(pace_sub_asks_interval1(1, 1), "a lost schedule keeps interval 1");
-    int k = pace_vsync_ask(0, 0, pace_sub_asks_interval1(1, 1), 120.0f, &ad);
+    int k = pace_vsync_ask(0, 0, pace_sub_asks_interval1(1, 1), 120.0f, 0, &ad);
     CHECK(k == 1 && !ad && !pace_vsync_lockable(k, k, 120.0f),
           "lost at 120 Hz: interval %d (adaptive %d), no vsync lock - the software grid paces it", k, ad);
+    /* PR #159 merged: vsync auto's term is pace_vsync_auto with the build's rule. Windows (one_refresh 1) asks one
+       refresh at 120 / 180 / 240 Hz, adaptive first, never the lock; the 2:1 schedule is unchanged (plain 1) and its
+       interval 1 is not auto's cap (plat_apply_vsync passes mode == LAYOUT_VSYNC_AUTO && !sub) */
+    CHECK(pace_vsync_ask(0, 0, 0, 120.0f, 1, &ad) == 1 && ad, "windows auto at 120 Hz: 1, adaptive first");
+    CHECK(!pace_vsync_lockable(1, 1, 120.0f), "windows auto at 120 Hz: no vsync lock");
+    CHECK(pace_vsync_ask(0, 0, 0, 119.88f, 1, &ad) == 1 && ad && pace_vsync_ask(0, 0, 0, 180.0f, 1, &ad) == 1 && ad &&
+          pace_vsync_ask(0, 0, 0, 240.0f, 1, &ad) == 1 && ad, "windows auto at 119.88 / 180 / 240 Hz: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 60.0f, 1, &ad) == 1 && ad, "windows auto at 60 Hz: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 0, 0, 144.0f, 1, &ad) == 0 && !ad, "windows auto at 144 Hz: none");
+    CHECK(pace_vsync_ask(0, 0, 0, 0.0f, 1, &ad) == 1 && ad, "windows auto, unknown rate: 1, adaptive first");
+    CHECK(pace_vsync_ask(0, 1, 0, 120.0f, 1, &ad) == 1 && ad && pace_vsync_ask(1, 0, 0, 120.0f, 1, &ad) == 0 && !ad,
+          "windows on / off at 120 Hz: as the other builds");
+    CHECK(pace_vsync_ask(0, 0, 1, 120.0f, 1, &ad) == 1 && !ad && pace_vsync_ask(0, 1, 1, 120.0f, 1, &ad) == 1 && !ad,
+          "windows, the 2:1 schedule: plain interval 1");
+    k = pace_vsync_ask(0, 0, pace_sub_asks_interval1(1, 1), 120.0f, 1, &ad);
+    CHECK(k == 1 && !ad && !pace_vsync_lockable(k, k, 120.0f), "windows, lost at 120 Hz: plain interval 1, no lock");
+    int auto_mode = 1, sub = 1;   /* VSync Auto, the 2:1 schedule may run */
+    CHECK(!pace_vsync_auto_capped(auto_mode && !sub, 120.0f, 1, k),
+          "windows, the 2:1 schedule's interval 1 is not a capped auto");
+    sub = 0;
+    CHECK(pace_vsync_auto_capped(auto_mode && !sub, 120.0f, 1, pace_vsync_ask(0, 0, sub, 120.0f, 1, &ad)),
+          "windows, frame rate 60 (or 120 inactive): auto at 120 Hz is capped");
+    /* the build's own rule (PACE_VSYNC_AUTO_ONE_REFRESH, as plat_apply_vsync passes it) */
+    k = pace_vsync_ask(0, 0, 0, 120.0f, PACE_VSYNC_AUTO_ONE_REFRESH, &ad);
+#ifdef ALBW_WINDOWS
+    CHECK(k == 1 && ad, "windows build: auto at 120 Hz asks 1 (got %d)", k);
+#else
+    CHECK(k == 2 && ad, "this build: auto at 120 Hz asks 2 (got %d)", k);
+#endif
 }
 
 /* Codex F10: the Esc menu's Frame rate row. Debug > Speed other than 100 % shows no in-between pictures, so the row says
@@ -1569,7 +1780,7 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     uint32_t tk = (uint32_t)(m->ticks << 1);
     int lock = 0;
     if (lost) {
-        int ad, k = pace_vsync_ask(0, 0, pace_sub_asks_interval1(1, 1), (float)m->hz, &ad);
+        int ad, k = pace_vsync_ask(0, 0, pace_sub_asks_interval1(1, 1), (float)m->hz, PACE_VSYNC_AUTO_ONE_REFRESH, &ad);
         lock = pace_vsync_lockable(k, k, (float)m->hz);
         if (k > m->lost_interval) m->lost_interval = k;
         m->now = disp_swap_n(&m->d, submit, tk | 1, k) + stall;
@@ -2034,6 +2245,8 @@ int main(void) {
     test_late_now();
     test_restart();
     test_vsync_multiple();
+    test_vsync_auto();
+    test_vsync_auto_late_now();
     test_lock_machine();
     test_clock_lock();
     test_sleep_split();

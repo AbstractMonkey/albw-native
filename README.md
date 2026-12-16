@@ -168,6 +168,14 @@ Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six s
   Brightness, Contrast, Colour vision (Protanopia / Deuteranopia / Tritanopia), Filter, Integer
   scale, VSync (`Auto | On | Off`, single-clock 60 Hz pacing for high-refresh/VRR displays), Frame
   rate (`60 Hz | 120 Hz`, [below](#120-hz-frame-rate-experimental)), Menu UI Scale, Pause menu layout.
+  VSync `Auto` waits k refreshes per frame on a k x 60 Hz display (60, 120, 180, 240 Hz) and uses no
+  vsync plus the 60 Hz pacer at other rates (144, 165 Hz). On Windows it waits at most one refresh: at
+  120 / 180 / 240 Hz it runs like `On` (one refresh per swap plus the 60 Hz pacer), because a longer wait
+  can be stretched by a VRR display and slow the game. There, when a frame's swap comes back after its
+  60 Hz slot, the next frame starts at once instead of waiting for the slot after, so a slower PC (10-16
+  ms a frame) whose driver holds each swap to the next refresh stays near 60 fps rather than 30.
+  `ALBW_PACE_LATE_NOW=0` turns that off. While frame rate 120 runs, it asks one plain refresh per
+  picture itself, with VSync `Auto` or `On` ([below](#120-hz-frame-rate-experimental)).
 - **Screens**: Windows (one / two), Single-screen mode, Corner X/Y/B HUD items (when single-screen
   mode is on), Layout preset, Swap screens, Edit layout (plus On-screen controls and Second display
   on Android).
