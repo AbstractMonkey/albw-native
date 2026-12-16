@@ -1403,6 +1403,7 @@ static int g_vsync_k, g_vsync_lock;
 static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
 static SDL_DisplayID g_vsync_display;   /* ... and its display (frame_rate 120: a move to another monitor) */
 static int g_vsync_auto_capped;   /* vsync auto runs 1 refresh, not k (Windows): no wait after a late frame (pace_to) */
+static int g_vsync_adaptive;   /* ... the primary window's interval is adaptive (-k): the log line follows it */
 /* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
  * row faster than the panel; ok = frames on the panel's clock since the last failure (pacing.h) */
 static PaceLock g_pace;
@@ -1456,8 +1457,11 @@ static void plat_apply_vsync(void) {
     int lock = pace_vsync_lockable(got, want, hz);
     /* (not while frame_rate 120's schedule set the interval: its interval 1 is not auto's cap, and it paces late-now
      * itself, plat_sub_pace) */
+    int capped_was = g_vsync_auto_capped;
     g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO && !sub, hz, PACE_VSYNC_AUTO_ONE_REFRESH, got);
-    if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
+    /* (also when only the sign or the cap changed: frame_rate 120's plain 1 <-> auto's adaptive -1 on Windows) */
+    if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz || adaptive != g_vsync_adaptive ||
+        g_vsync_auto_capped != capped_was) {
         static const char *const MODE[3] = {"off", "on", "auto"};
         if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
                          (double)hz, adaptive ? "-" : "", got, lock ? "the swap paces 60 Hz" : "plus the 60 Hz pacer");
@@ -1472,6 +1476,7 @@ static void plat_apply_vsync(void) {
     g_vsync_k = got;
     g_vsync_lock = lock;
     g_vsync_hz = hz;
+    g_vsync_adaptive = adaptive;
     g_vsync_display = primary ? SDL_GetDisplayForWindow(primary) : 0;
     memset(&g_pace, 0, sizeof g_pace);   /* the swap's cadence is measured afresh */
     plat_sub_apply(mode, hz, adaptive ? 0 : got);   /* (an adaptive interval is not the 2:1 schedule's plain 1) */
