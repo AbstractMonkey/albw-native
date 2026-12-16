@@ -302,9 +302,10 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 __attribute__((weak)) uint64_t plat_vblank_count(void);
 __attribute__((weak)) uint64_t plat_vblank_until(uint64_t n);
 /* wait_vblank_paced on the presenting thread waited, with nothing presented, for guest vblank n (the game's own wait
- * inside its frame): platform.c's frame_rate 120 schedule judges that tick's lateness from the vblank after it
- * (pacing.h pace_sub_frame). The default does nothing (the Qt frontend, host tools) */
-__attribute__((weak)) void plat_vblank_waited(uint64_t n) { (void)n; }
+ * inside its frame) and blocked for blocked_ns: platform.c's frame_rate 120 schedule judges that tick's lateness from
+ * the vblank after it if the tick's own work fit in a tick (pacing.h pace_sub_frame). The default does nothing (the Qt
+ * frontend, host tools) */
+__attribute__((weak)) void plat_vblank_waited(uint64_t n, uint64_t blocked_ns) { (void)n; (void)blocked_ns; }
 static int g_vbl_legacy;             /* ALBW_PACING_LEGACY=1 */
 static PaceClock g_vbl_clk = {0, 0, 100};   /* no plat_vblank_*: epoch at init */
 
@@ -1740,7 +1741,7 @@ static __attribute__((noinline)) void wait_vblank_paced(void) {
     }
     bool gl = on_gl_thread();
     if (gl && present_maybe_ret()) return;
-    uint64_t n = vbl_count();
+    uint64_t n = vbl_count(), t_in = plat_ticks_ns();
     for (;;) {
         pump(false);   /* outside gfx_wait: an os.c wait it reaches (an ALBW_ROUTE step) is counted once */
         uint64_t left = vbl_until(n);
@@ -1749,7 +1750,10 @@ static __attribute__((noinline)) void wait_vblank_paced(void) {
         sleep_ns(left < PUMP_NS ? left : PUMP_NS);
         albw_perf_scope_end(PS_GFX_WAIT);
     }
-    if (gl) plat_vblank_waited(n + 1);   /* the game's own wait inside its frame (frame_rate 120's deadline) */
+    if (gl) {   /* the game's own wait inside its frame (frame_rate 120's deadline; a resumed state: 0 blocked) */
+        uint64_t t_out = plat_ticks_ns();
+        plat_vblank_waited(n + 1, t_out > t_in ? t_out - t_in : 0);
+    }
 }
 
 /* USA 005FF6E4  nngxCheckVSync(display) -> vblank counter of 0x400 / 0x401 (0x402: the older of

@@ -1015,16 +1015,24 @@ static void test_sub_late_present(void) {
  * the tick (platform.c plat_vblank_waited; 0: none). A wait that ended before the pacer's vblank changes nothing; one
  * that ran to it (or past it) gives the tick until the vblank after it, as a tick the pacer woke there has */
 static void test_sub_vwait(void) {
-    CHECK(pace_sub_frame(10, 0) == 10 && pace_sub_frame(10, 7) == 10 && pace_sub_frame(10, 10) == 10,
-          "no wait, or one before the pacer's vblank: the pacer's frame");
-    CHECK(pace_sub_frame(10, 11) == 11, "the game waited for the pacer's vblank: its deadline is the next one (got %llu)",
-          (unsigned long long)pace_sub_frame(10, 11));
-    CHECK(pace_sub_frame(10, 12) == 12, "a wait past it (the game's work before it ran over): from the one it waited for");
     PaceClock c = {1000, 10, 100};
+    const uint64_t w8 = 8000000;   /* 8 ms of the tick's own work */
+    CHECK(pace_sub_frame(&c, 10, 0, w8) == 10 && pace_sub_frame(&c, 10, 7, w8) == 10 &&
+          pace_sub_frame(&c, 10, 10, w8) == 10, "no wait, or one before the pacer's vblank: the pacer's frame");
+    CHECK(pace_sub_frame(&c, 10, 11, w8) == 11, "the game waited for the pacer's vblank: its deadline is the next one "
+          "(got %llu)", (unsigned long long)pace_sub_frame(&c, 10, 11, w8));
+    CHECK(pace_sub_frame(&c, 10, 12, w8) == 12, "a wait past it: from the one it waited for");
+    CHECK(pace_sub_frame(&c, 10, 11, 0) == 11, "the work unknown: from the one it waited for");
+    /* GPT review 2026-12-15 F1: the tick's own work (less the wait) more than a tick plus PACE_SUB_LATE_DROP_NS is a lag
+       whatever it waited for: the pacer's frame */
+    uint64_t tick = pace_clock_time(&c, 11) - pace_clock_time(&c, 10);
+    CHECK(pace_sub_frame(&c, 10, 11, tick + PACE_SUB_LATE_DROP_NS) == 11, "a tick of work plus the margin: still excused");
+    CHECK(pace_sub_frame(&c, 10, 11, tick + PACE_SUB_LATE_DROP_NS + 1) == 10 &&
+          pace_sub_frame(&c, 10, 12, 25000000) == 10, "25 ms of the tick's own work around the wait: a lag");
     uint64_t v11 = pace_clock_time(&c, 11);
     /* back 5.5 ms past the pacer's vblank after waiting for it: in time for the next one */
-    CHECK(pace_sub_late(&c, pace_sub_frame(10, 11), v11 + 5500000) == 0, "after the game's wait: in time");
-    CHECK(pace_sub_late(&c, pace_sub_frame(10, 0), v11 + 5500000) == 5500000, "no wait: 5.5 ms late");
+    CHECK(pace_sub_late(&c, pace_sub_frame(&c, 10, 11, w8), v11 + 5500000) == 0, "after the game's wait: in time");
+    CHECK(pace_sub_late(&c, pace_sub_frame(&c, 10, 0, w8), v11 + 5500000) == 5500000, "no wait: 5.5 ms late");
     /* the count: a sub-frame tick past the pacer's vblank, in time after the game's wait (a drop excused) */
     PaceSub s;
     pace_sub_reset(&s, 1, 0);
@@ -1416,14 +1424,16 @@ static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
  * at the swap's return, pace_clock_lock) where that interval paces 60 Hz by itself, else the software grid */
 static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall) {
     int want = pace_sub_want_next(&m->s), lost = m->s.lost;
-    uint64_t e0 = m->c.epoch_ns, b0 = m->c.base, t0 = m->now, waited = 0;
+    uint64_t e0 = m->c.epoch_ns, b0 = m->c.base, t0 = m->now, waited = 0, blocked = 0;
     m->now += work;
     if (m->vbl_wait) {   /* the game's own vblank wait, then its draws: the submit lands just past the guest vblank */
-        uint64_t vn = pace_clock_count(&m->c, m->now);
-        waited = vn + 1;   /* platform.c plat_vblank_waited: the vblank it waited for */
-        m->now = pace_clock_time(&m->c, vn + 1) + m->vbl_wait;
+        uint64_t vn = pace_clock_count(&m->c, m->now), w1 = pace_clock_time(&m->c, vn + 1);
+        waited = vn + 1;   /* platform.c plat_vblank_waited: the vblank it waited for, and how long it blocked */
+        blocked = w1 > m->now ? w1 - m->now : 0;
+        m->now = w1 + m->vbl_wait;
     }
     uint64_t submit = m->now + 300000;   /* the composite: the tick's submit (platform.c g_work.end) */
+    uint64_t own = submit - t0 - blocked;   /* the tick's own work (platform.c plat_sub_pace) */
     uint64_t count = pace_clock_count(&m->c, m->now);
     if (m->ticks && count - m->prev_count > m->max_step) m->max_step = count - m->prev_count;
     m->prev_count = count;
@@ -1447,11 +1457,11 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     uint64_t late = 0, late_present = 0;
     int ev = PACE_SOFT_WAIT;
     if (!lock) {   /* (platform.c plat_sub_pace) */
-        uint64_t fr = pace_sub_frame(m->frame, waited), late_vblank = pace_sub_late(&m->c, m->frame, m->now);
+        uint64_t fr = pace_sub_frame(&m->c, m->frame, waited, own), late_vblank = pace_sub_late(&m->c, m->frame, m->now);
         late = pace_sub_late(&m->c, fr, m->now);
         late_present = pace_sub_late_present(&m->c, fr, submit, swap_ret, m->d.R);
         pace_sub_note_work(&m->s, pace_sub_work_late(&m->c, fr, submit));
-        pace_sub_note_vwait(&m->s, shown, waited > m->frame, late_vblank, late);
+        pace_sub_note_vwait(&m->s, shown, fr != m->frame, late_vblank, late);
         if (!lost && late_vblank > PACE_SUB_LATE_DROP_NS) m->late_vblank_ticks++;
         if (!lost && late > m->max_late) m->max_late = late;
         uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
@@ -1766,6 +1776,55 @@ static void test_sub_sim_vblank_wait_drops(void) {
               (unsigned long long)m.s.losses, (unsigned long long)m.s.subs);
         sim120_free(&m);
     }
+    /* control (GPT review 2026-12-15 F1): a lag of the work around a wait that barely blocked. The game works until 0.07 ms
+       before the pacer's vblank, its wait for that vblank ends at once, then it draws 14 ms: its own work (about 25 ms)
+       overran the tick, and the vblank it "waited" for explains none of that. The tick shows its in-between picture
+       (its presents come at the next guest count), so the rule must judge it late from the pacer's vblank and drop the
+       next in-between picture, as for the same work without the wait */
+    uint64_t stalls_all = 0;
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++)
+        for (unsigned pi = 0; pi < sizeof phases / sizeof *phases; pi++) {
+            Sim120 m;
+            sim120_init(&m, 120.0, phases[pi], qs[qi]);
+            uint64_t stalls = 0, judged = 0, drops_after = 0;
+            int pending = 0;
+            for (int t = 0; t < 3600; t++) {
+                if (t && t % 300 == 100) pending = 1;
+                uint64_t pre = 1500000, rem = 0, d0 = m.s.drops;
+                m.vbl_wait = 5000000;
+                if (pending && !m.s.drop_next && pace_sub_want_next(&m.s)) {
+                    uint64_t dl = pace_clock_time(&m.c, m.frame + 1);
+                    rem = dl > m.now ? dl - m.now : 0;
+                }
+                int stall = rem >= 6500000;   /* room for 6.4 ms of work before the wait: the tick's own ~21+ ms */
+                if (stall) {
+                    pre = rem - 70000;
+                    m.vbl_wait = 14000000;
+                    pending = 0;
+                }
+                uint64_t subs0 = m.s.subs;
+                sim120_tick(&m, pre, 1, 0);
+                if (stall) {
+                    stalls++;
+                    if (m.s.subs > subs0) judged++;
+                    sim120_tick(&m, 1500000, 1, 0);   /* the next tick: its in-between picture given back */
+                    t++;
+                    drops_after += m.s.drops > d0;
+                }
+            }
+            stalls_all += stalls;   /* (where the display holds the tick's start back, no room for the stall's work) */
+            CHECK(judged == stalls, "Q %d phase %llu: the model: %llu stalls, %llu showed an in-between "
+                  "picture", qs[qi], (unsigned long long)phases[pi], (unsigned long long)stalls,
+                  (unsigned long long)judged);
+            CHECK(drops_after == judged && m.s.drops == judged, "Q %d phase %llu: %llu lags around a wait that barely "
+                  "blocked: %llu dropped the next in-between picture (%llu drops)", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)judged, (unsigned long long)drops_after,
+                  (unsigned long long)m.s.drops);
+            CHECK(m.s.losses == 0 && m.c.epoch_ns == m.epoch0, "Q %d phase %llu: losses %llu, clock", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)m.s.losses);
+            sim120_free(&m);
+        }
+    CHECK(stalls_all >= 80, "the model: %llu stalls around a wait that barely blocked", (unsigned long long)stalls_all);
 }
 
 /* PR #157 r2, Sean's log: an area change (a hitch of 30 ms of work), then 20 ticks whose swaps wait 18 ms for the GPU

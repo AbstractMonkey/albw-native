@@ -888,7 +888,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        the next in-between picture before), 0 dropped. A software-GL run whose ticks all take longer than a vblank
        never waits (a vblank has passed): 1 tick in 600 in another boot.
      - *Fix (F2 option (c)).* `sdk/gfx.c` `wait_vblank_paced` on the presenting thread reports the vblank it waited for
-       (`plat_vblank_waited`; a weak no-op elsewhere). `pace_sub_frame` gives such a tick the vblank after the one it
+       (`plat_vblank_waited`; a weak no-op elsewhere). `pace_sub_frame` gives such a tick (whose own work fit in a tick:
+       *Budget* below) the vblank after the one it
        waited for as its deadline, the same budget a tick the pacer woke at that vblank has; the drop rule, the present
        lateness (`pace_sub_late_present`) and the hitch test (`pace_sub_work_late`) all use it. A lag of the game's work
        (no wait, or a wait that ended before the pacer's vblank) is judged from the pacer's vblank as before and drops
@@ -900,7 +901,18 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        work without the wait, 25 ms of draws after it, every 5 s) still give their slot back (a drop, a gap).
      - *Telemetry.* The pace-sub line adds `game's vblank wait: N ticks, M drops excused` (ticks whose game waited for
        the pacer's vblank or a later one; sub-frame ticks back more than 4 ms past the pacer's vblank but in time for
-       the one after the game's wait). The late histogram is now the lateness past the deadline the rule judges.
+       the one after the game's wait). The late histogram is now the lateness past the deadline the rule judges; the
+       guest tick delay (`interp_perf_note_present`, gate (2)'s worst-case guest tick delay) stays the lateness past the
+       pacer's vblank (GPT review F3).
+     - *Budget (GPT review 2026-12-15, F1).* A wait credits a tick only if the tick's own work fit in a tick: from the
+       pacer's return to its submit (`g_work`), less the time the game's waits blocked (`plat_vblank_waited` reports it),
+       at most one tick of the guest clock plus 4 ms. Without it, a game that works until just before the pacer's
+       vblank, waits for it (the wait ends at once) and then draws 14 ms (about 25 ms of its own work) was judged from
+       the vblank after the waited one, kept its next in-between picture, and its presents bunched on the display.
+       Such a tick is now judged from the pacer's vblank and drops the next in-between picture, as the same work without
+       the wait does (`test_sub_sim_vblank_wait_drops`, its third control: 0 drops before at every display phase and
+       queue depth where the stall fits, one per stall after). The r3 scenes' ticks work 6.8-8.9 ms (`work99`), well
+       inside the budget.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).

@@ -679,15 +679,24 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
 /* the frame a tick's deadline follows (pace_sub_late, pace_sub_late_present, pace_sub_work_late: the guest vblank after
  * it): the pacer's last frame or, when the game itself waited inside the tick for a later guest vblank, that one.
  * waited: the vblank the game's own wait waited for (platform.c plat_vblank_waited: sdk/gfx.c wait_vblank_paced with
- * nothing presented, on the presenting thread; 0: none this tick). Such a tick's frame began at that vblank, as a tick
- * the pacer wakes there does, and it has until the next one (plus PACE_SUB_LATE_DROP_NS): its submit just past the
+ * nothing presented, on the presenting thread; 0: none this tick). work: the tick's own work, from the pacer's return
+ * to its submit less the time it blocked in those waits (platform.c g_work, g_sub_blocked; 0: unknown). Such a tick's
+ * frame began at that vblank, as a tick the pacer wakes there does, and it has until the next one (plus
+ * PACE_SUB_LATE_DROP_NS) - if its own work fit in that: more than a tick of the guest clock plus PACE_SUB_LATE_DROP_NS
+ * is a lag whatever it waited for (GPT review 2026-12-15 F1: work until just before the pacer's vblank, a wait for it
+ * that ends at once, then 14 ms of draws is about 25 ms of work, and the presents bunch: judged from the pacer's
+ * vblank, it drops the next in-between picture). Its submit just past the
  * pacer's vblank is the game's own wait, not a lag, and its presents keep a steady 2:1 cadence. PR #157 r3, Sean's log
  * (120 Hz, G-Sync): in the scenes where the game waits for the vblank at the start of its frame (the title, the file
  * select, several areas) every tick came back 4-6 ms past the pacer's vblank, so every tick that showed an in-between
  * picture dropped the next one - 4033 of 13866, exactly 300 per 600 ticks there, 90 pictures a second. A lag of the work
  * is still judged from the pacer's vblank (no wait, or one that ended before it), and a lag of the draws after the wait
  * from the vblank after the one it waited for (or it presents a vblank late: a gap, pace_sub_show) */
-static inline uint64_t pace_sub_frame(uint64_t frame, uint64_t waited) { return waited > frame ? waited : frame; }
+static inline uint64_t pace_sub_frame(const PaceClock *c, uint64_t frame, uint64_t waited, uint64_t work) {
+    if (waited <= frame) return frame;
+    uint64_t tick = pace_clock_time(c, frame + 1) - pace_clock_time(c, frame);
+    return work && work > tick + PACE_SUB_LATE_DROP_NS ? frame : waited;
+}
 
 /* telemetry, before pace_sub_end: waited_past = the game's wait this tick ran to the pacer's vblank or past it
  * (pace_sub_frame moved the deadline); late_vblank = how far the tick came back past the pacer's vblank, late = past

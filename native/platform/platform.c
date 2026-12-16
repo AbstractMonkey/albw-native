@@ -3286,11 +3286,13 @@ static int g_sub_tick;                    /* this tick showed its in-between pic
 static int g_sub_dropped;                 /* ... its in-between slot was given back (a drop; telemetry) */
 static uint64_t g_sub_a_call, g_sub_a_ret, g_sub_b_call;   /* this tick's in-between swap, the canonical swap's call */
 static uint64_t g_sub_waited;             /* the guest vblank the game's own wait waited for this tick (0: none) */
+static uint64_t g_sub_blocked;            /* ... the time those waits blocked (the tick's own work excludes it) */
 /* sdk/gfx.c wait_vblank_paced: the presenting thread (this one: plat_end_frame's) waited, with nothing presented, for
  * guest vblank n - the game's own wait inside its frame (the title, the file select, some areas). frame_rate 120's
  * schedule judges this tick from the vblank after it (pacing.h pace_sub_frame); frame_pace takes it once a tick */
-void plat_vblank_waited(uint64_t n) {
+void plat_vblank_waited(uint64_t n, uint64_t blocked_ns) {
     if (n > g_sub_waited) g_sub_waited = n;
+    g_sub_blocked += blocked_ns;
 }
 /* swap-timing histograms (SPEC 8.4 gate (2): swap returns, no platform gives presentation times): consecutive primary
    swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past its deadline
@@ -3636,8 +3638,9 @@ static void plat_sub_final_report(void) {
  * retry changes neither the interval nor the clock. Debug > Speed other than 100 %: pace_to (the software pacer: interval
  * 1 at ~120 Hz never locks). now: as frame_pace's; g_swap_ret: the canonical swap's return; g_work.end: the tick's
  * submit (its last composite before the swaps); waited: the guest vblank the game's own wait inside this tick waited for
- * (plat_vblank_waited; 0: none): the tick is judged from the vblank after it when that is later (pace_sub_frame) */
-static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waited) {
+ * (plat_vblank_waited; 0: none), blocked: how long those waits blocked: the tick is judged from the vblank after it when
+ * that is later and the tick's own work (g_work less blocked) fit in a tick (pace_sub_frame) */
+static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waited, uint64_t blocked) {
     int ev, sub = g_sub_tick && g_swap_ret;   /* (no primary window presented: nothing was shown) */
     if (g_dbg_speed != 100 && !g_sub_force) {
         /* Debug > Speed (no in-between pictures): the normal pacer, as with frame_rate 60 (the swap interval stays 1 at
@@ -3647,7 +3650,7 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waite
         pace_series_stop(&g_swap_series);
     } else {
         if (!g_pcfg.init) pace_cfg_load();
-        uint64_t late = 0, late_present = 0;
+        uint64_t late = 0, late_present = 0, late_vblank = 0;
         if (g_dbg_speed == 100) {
             uint64_t ret = g_swap_ret ? g_swap_ret : now;
             /* one refresh of the display: what the canonical swap of a tick submitted past the vblank may wait for the
@@ -3655,13 +3658,18 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waite
             uint64_t refresh = g_vsync_hz > 1.0f ? (uint64_t)(1e9 / g_vsync_hz) : PACE_PERIOD_NS / 2;
             /* the deadline: the vblank after the pacer's frame, or after the one the game itself waited for inside
                the tick (PR #157 r3: that wait is not a lag) */
-            uint64_t fr = pace_sub_frame(g_clk_frame, waited);
+            /* the tick's own work: from the pacer's return to its submit, less the game's waits (0: unknown; a
+               paused frame's or a resumed state's) - more than a tick of it is a lag whatever it waited for */
+            uint64_t span = !g_work.skip && g_work.start && g_work.end > g_work.start ? g_work.end - g_work.start : 0;
+            uint64_t work = span > blocked ? span - blocked : 0;
+            uint64_t fr = pace_sub_frame(&g_clk, g_clk_frame, waited, work);
             late = pace_sub_late(&g_clk, fr, now);
+            late_vblank = pace_sub_late(&g_clk, g_clk_frame, now);
             /* up to the canonical swap's return: not the work after it (Codex 2026-12-15 F2) */
             late_present = pace_sub_late_present(&g_clk, fr, g_work.end, ret, refresh);
             /* a hitch (an area load, a decode, a compile): its late presents are excused for a while (pacing.h) */
             if (g_work.end && g_work.end <= ret) pace_sub_note_work(&g_sub, pace_sub_work_late(&g_clk, fr, g_work.end));
-            pace_sub_note_vwait(&g_sub, sub, fr != g_clk_frame, pace_sub_late(&g_clk, g_clk_frame, now), late);
+            pace_sub_note_vwait(&g_sub, sub, fr != g_clk_frame, late_vblank, late);
         }
         g_pace.locked = 0;   /* as pace_to without the lock */
         g_pace.last = 0;
@@ -3671,7 +3679,8 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waite
         } else {
             if (g_swap_ret) {
                 if (sub) pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
-                plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late);
+                /* the guest tick's delay: past the pacer's vblank (not the drop rule's deadline: GPT review F3) */
+                plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late_vblank);
             }
             if (sub) pace_hist_add(&g_late_hist, late);
         }
@@ -3691,10 +3700,10 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waite
 /* plat_end_frame's pacing (Debug > Speed), out of its stack frame. swap_ret: the primary swap's return (0: no
  * primary swap), for pace_to's fast-swap test only (the Esc menu's own pace_to calls see 0) */
 static __attribute__((noinline)) void frame_pace(uint64_t now, uint64_t swap_ret) {
-    uint64_t waited = g_sub_waited;   /* the game's own vblank wait in this tick (taken once a tick) */
-    g_sub_waited = 0;
+    uint64_t waited = g_sub_waited, blocked = g_sub_blocked;   /* the game's own vblank waits in this tick (once a tick) */
+    g_sub_waited = g_sub_blocked = 0;
     g_swap_ret = swap_ret;
-    if (g_sub.active) plat_sub_pace(now, waited);   /* frame_rate 120's schedule (also while lost: its retry) */
+    if (g_sub.active) plat_sub_pace(now, waited, blocked);   /* frame_rate 120's schedule (also while lost: its retry) */
     else pace_to(now, g_dbg_speed);
     g_swap_ret = 0;
     pace_frame_after();
