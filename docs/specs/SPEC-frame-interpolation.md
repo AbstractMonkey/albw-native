@@ -758,7 +758,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      swap). The guest clock is the software grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the
      vsync lock is not used. `PaceSub` (pacing.h) drops the next in-between picture when a sub-frame tick came back more
      than 4 ms past the next guest vblank (past the vblank after the one the game itself waited for inside the tick,
-     when it did: `pace_sub_frame`, the r3 run below), loses the schedule after 3 such ticks within 60 whose presents made them late
+     when it did: `pace_sub_frame`, the r3 run below), loses the schedule after 6 such ticks within 120 judged ticks
+     whose presents made them late (3 within 60 until the r4 run below)
      (`pace_sub_late_present`: how far the canonical swap's return is past both the next guest vblank and the tick's
      submit; a tick whose own work already ran past the vblank, an area load, or whose work after the swap ran long, the
      Esc menu or `plat_qol_frame`, still drops but does not count), and while lost presents the canonical picture alone
@@ -850,7 +851,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        more than 4 ms past the next vblank) excused every late present and never lost the schedule
        (`test_sub_sim_hitch_slow`: 0 losses and 1673 excused in 60 s before; 13 losses and 3169 of 3600 ticks at 60
        after). An episode's grace now lasts `PACE_SUB_GRACE_MAX` (180) ticks at most, and the next episode may start only
-       after `PACE_SUB_LOST_WINDOW` (60) ticks judged without one, so such a display loses within about 4 s of play.
+       after 60 ticks judged without one (`PACE_SUB_GRACE_COOL`; it was `PACE_SUB_LOST_WINDOW` until r4 widened that
+       window), so such a display loses within about 4 s of play.
        Ticks in a grace no longer count toward the 300 that forgive the backoff (they forgave it while their late
        presents were excused). The area loads modelled above still ride through (`test_sub_sim_load_gpu`). Kept: a
        tick submitted past the vblank has one refresh plus the usual 4 ms tolerance for its presents (the same
@@ -913,6 +915,68 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        the wait does (`test_sub_sim_vblank_wait_drops`, its third control: 0 drops before at every display phase and
        queue depth where the stall fits, one per stall after). The r3 scenes' ticks work 6.8-8.9 ms (`work99`), well
        inside the budget.
+   - **Loss rule after the owner's r4 run (2026-12-15; RTX 3090, 120 Hz, G-Sync on, 196 s, `albw.log` of build r4).**
+     The r3 drop rule held (dropped 94 of 11306 ticks, 0.8 %), but the schedule was lost 4 times (240 ticks at 60, and
+     each loss also took the G-Sync panel down to about 60 Hz for a second).
+     - *What the log shows.* 23 ticks came back late from their presents in the whole run, 11 of them excused in a
+       grace, and the other 12 are exactly the 4 losses' 3 each (`present_late` steps 0 > 3, 3 > 17 with excused 0 > 11,
+       17 > 20, 20 > 23 at the losses). Loss 1 came at the area change 0:26 > 1:17 (s20), loss 2 at 1:32 > 0:32
+       (s150-160, a 46 ms `tex_upload` frame: 11 late ticks excused, then 3 more after the grace reached its 180-tick
+       cap), loss 3 in steady play (5 ms of work; the trace second before it ran 16.50-16.84 ms a tick, the lost one had
+       a 23.4 ms tick), loss 4 about 3 s after the area change 0:32 > 0:26 (longest ticks 27.3, 25.0, 25.0 ms in the
+       trace seconds after it). Losses 2-4 were each retried after 60 ticks, so their backoff had been forgiven (300
+       judged ticks) since the loss before: the groups are more than 240 judged ticks apart, and after every retry no
+       tick was late from its presents until the next group. From about s119 the cumulative canonical swap wait p99
+       jumped from 0.11-0.13 to 8.31 ms within one 600-tick line (in-between 0.13 to 2.53 ms): the canonical swap began
+       waiting a refresh (120 presents a second on a panel capped at 120 Hz leave no slack), and single one-refresh
+       slips (25.0 ms ticks) then came in steady play.
+     - *Cause.* A slip is a tick late by about one refresh; its drop gives the slot back and the next tick is in step
+       again. The loss rule (3 late-from-the-presents ticks within 60) read 3 such transient slips as a display too slow
+       for two presents a tick and threw away 60 ticks of 120 for each.
+     - *Rule (pacing.h `PACE_SUB_LOST_DROPS` 6, `PACE_SUB_LOST_WINDOW` 120; the per-tick drop rule unchanged).* A
+       loss needs lateness that persists: 6 late-from-the-presents ticks within 120 judged ticks (`drops_win` is now
+       128 bits). The grace's cool-down keeps its 60 ticks (`PACE_SUB_GRACE_COOL`). Chosen with a sweep of the state
+       machine (scratch `exp.c`; slips one refresh late, 20 seeds for the random rows), against 3 in 60, 4 in 60,
+       4/5/8 in 120, 6 in 90 and "3 in 60 twice within 300 or 600 ticks":
+       - the r4 run replayed in order (loss 2 with its renewed, capped grace, loss 3, loss 4): 3 losses with 3 in 60
+         (it reproduces the log), 0 with 6 in 120 (also 0 with 4 in 60, 5 in 120, 8 in 120, 6 in 90 and the 300-tick
+         strike; 1 with 4 in 120 and the 600-tick strike, which count loss 3 and loss 4 together);
+       - a display too slow for two presents a tick (late every other tick) still loses within 10 ticks (8 with 5 in
+         120, 14 with 8 in 120); in the display model `test_sub_sim_heavy` loses at tick 16 (7 before), 537 of 600
+         ticks at 60 (573 before);
+       - periodic slips every k ticks: lost for k up to 20 (3 slips a second or more), kept for k 24 and more (117.5
+         pictures a second at k 24); 3 in 60 lost up to k 28, 8 in 120 and 6 in 90 keep k 20;
+       - random isolated slips at 0.5 a second: 0.5 losses in 10 minutes (18.4 with 3 in 60, 2.4 with 4 in 60); at 1 a
+         second 12.3 (65.0); bursts of 3-4 slips within a second every 3 s: 0 (101.0 with 3 in 60), every 2 s: 2.9;
+       - the strike rules lose bursts of 3 every 10 s (21.4 in 10 minutes with 600 ticks) and are no faster on a slow
+         display; 8 in 120 keeps a display slipping 2-3 times a second.
+       5 in 120 also keeps the r4 run, but loses 69 times in 10 minutes to bursts every 2 s (6 in 120: 2.9) and 2.8 to
+       random slips at 0.5 a second (0.5) for a slow display found 2 ticks sooner; 8 in 120 keeps a display slipping 3
+       times a second, which shows a one-frame judder that often. 6 in 120 keeps every r4 group and 3-4 slip bursts
+       down to one every 2 s, and drops a display that slips 3 times a second or more. Load handling is unchanged
+       (`test_sub_sim_load_bursts`, `test_sub_sim_load_gpu`: 0 losses; `test_sub_sim_hitch_slow`: 12 losses, 2904 of
+       3600 ticks at 60, was 13 and 3169), and the 119.88 Hz panel still drops 70-72 in-between pictures in 10 minutes
+       and is never lost. Red first (`pacing_test`): `test_sub_transient_slips` (3 slips then 600 clean ticks, every
+       placement of 3 slips within 60 ticks: 30856 of 30856 lost, Sean's loss 3 and loss 4 patterns, the two back to
+       back) and `test_sub_sim_slips` (3 slips in the display model at 4 phases, queue depths 1-2: lost at each) failed
+       before, pass after; a slip every 10 ticks still loses within 120, every other tick within 15.
+     - *Not done: a longer grace for texture uploads.* Loss 2's late ticks after the 180-tick cap were 3, which the
+       new rule keeps; a grace renewed by upload ticks would let a display that is slow while the texture pack streams
+       hide behind it for longer than the cap allows (Codex F1 above), and the tick's upload time is not passed to the
+       platform today. Revisit if a run shows 6 late ticks within 120 after a capped grace.
+     - *Caveat.* While lost the old rule showed the canonical picture alone, so a slip episode that went on through
+       those 60 ticks was not seen; after each retry nothing was late, which suggests the episodes had ended.
+     - *Telemetry.* The pace-sub line (every 600 ticks with `ALBW_PACE_TRACE=1`, and the final one) ends with the
+       in-between and canonical swap waits since the last line: their p99, and how many waited half a refresh or more
+       (`pace_hist_over`), so a change of regime like s119's shows within one line instead of being diluted by the run
+       so far. The loss message names the new numbers ("6 ticks within 120").
+     - *Known limit (until 2F.2).* Skinned characters are not interpolated: the camera of an in-between picture is
+       interpolated, but a skinned model's bone matrices are the current tick's (the skinning program builds the
+       vertex position from them, `render/h3d.c:155`; the camera scope patches the H3D view registers only,
+       `render/interp.c:1428-1433` and `1866-1870`; the bone matrices are uploaded by `sdk/h3d.c:2047-2052` and not
+       paired). A moving character is therefore drawn at its current pose under the halfway camera, and at 120 it can
+       look like it vibrates (each pose shown twice, the view moving between them). Rigid models, the world and the
+       camera are interpolated.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
