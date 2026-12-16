@@ -214,6 +214,22 @@ static inline int pace_vsync_auto(float hz, int one_refresh) {
 #define PACE_VSYNC_AUTO_ONE_REFRESH 0
 #endif
 
+/* VSync Auto (auto_mode) was capped to one refresh per swap: pace_vsync_auto asks for fewer refreshes than the
+ * display's 60 Hz multiple (Windows at 120 / 180 / 240 Hz). 0 for VSync On / Off, 60 Hz, 144 / 165 Hz, an unknown
+ * rate, and every rate on other builds (one_refresh 0). */
+static inline int pace_vsync_auto_capped(int auto_mode, float hz, int one_refresh) {
+    return auto_mode && pace_vsync_auto(hz, one_refresh) < pace_vsync_multiple(hz);
+}
+
+/* whether the software pacer shows a LATE frame at once (pace_soft_late_now). flag: ALBW_PACE_LATE_NOW, or the
+ * platform's default when unset (on for Android); flag_set: the variable was given. Unset, capped Auto turns it on
+ * too: a driver whose interval-1 swap blocks until the next refresh returns a frame that missed its 60 Hz vblank
+ * past it, and waiting for the vblank after that holds a 10-16 ms frame for 4 refreshes (30 fps on a 120 Hz
+ * laptop panel). ALBW_PACE_LATE_NOW=0 keeps the wait. */
+static inline int pace_late_now_on(int flag, int flag_set, int auto_capped) {
+    return flag || (!flag_set && auto_capped);
+}
+
 /* one locked swap: k refreshes */
 static inline uint64_t pace_lock_period(int k, float hz) {
     return hz > 0 && k > 0 ? (uint64_t)(k * 1e9 / hz) : PACE_PERIOD_NS;
