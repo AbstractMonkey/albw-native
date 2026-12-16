@@ -1427,8 +1427,8 @@ static void plat_apply_vsync(void) {
                      (double)hz, want ? " (swap interval refused)" : mode == LAYOUT_VSYNC_AUTO ? " (not a multiple of 60 Hz)" : "");
         if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
         if (mode == LAYOUT_VSYNC_AUTO && want == 1 && pace_vsync_multiple(hz) > 1)
-            fprintf(stderr, "platform: vsync auto: one refresh per swap on Windows (not %d: a VRR panel can stretch a "
-                            "longer swap wait and slow the game)\n", pace_vsync_multiple(hz));
+            fprintf(stderr, "platform: vsync auto: asks for one refresh per swap on Windows (not %d: a VRR panel can "
+                            "stretch a longer swap wait and slow the game)\n", pace_vsync_multiple(hz));
     }
     g_vsync_k = got;
     g_vsync_lock = lock;

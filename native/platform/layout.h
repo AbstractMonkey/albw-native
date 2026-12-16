@@ -39,8 +39,8 @@
  *   brightness 100            picture brightness, percent: 50 .. 150 (Esc > Display)
  *   contrast 100              picture contrast, percent: 50 .. 150 (Esc > Display)
  *   vsync auto                auto | on | off (Esc > Display). auto: wait for every k-th refresh when the
- *                             display runs at about k x 60 Hz (60, 120, 180, 240; on Windows one refresh
- *                             plus the 60 Hz software pacer, as on), else no vsync and the
+ *                             display runs at about k x 60 Hz (60, 120, 180, 240; on Windows 120 / 180 /
+ *                             240 Hz get one refresh plus the 60 Hz software pacer, as on), else no vsync and the
  *                             60 Hz software pacer alone (144 / 165 Hz: no 2-3 refresh judder); on: vsync
  *                             (adaptive if the driver has it) at any refresh rate; off: never. --no-vsync
  *                             (PlatConfig.vsync = 0) overrides it for that run; older builds ignore the key

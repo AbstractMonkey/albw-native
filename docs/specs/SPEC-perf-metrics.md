@@ -427,7 +427,8 @@ speed is 0 or less. `mode` reuses the existing `pace:` names (`platform.c:3239-3
 `soft+vsync`, `vsync-lock`, `speed`, `unlimited`, `legacy`, `legacy-vsync-lock`. `vsync-lock` (the
 swap paces the game) needs a swap interval of k on a k x 60 Hz display: VSync On or Auto at 60 Hz, or
 Auto at 120 / 180 / 240 Hz on Linux. The Windows build's Auto waits at most one refresh
-(`pace_vsync_auto`), so at 120 / 180 / 240 Hz it shows `soft+vsync`. Suffixes appear only
+(`pace_vsync_auto`), so at 120 / 180 / 240 Hz it shows `soft+vsync` (`soft` if the driver refuses the
+interval). Suffixes appear only
 when they apply: `speed=<pct>`; `lat50=<ms> lat95=<ms>` (Phase 2, at least 5 samples in the window);
 `gpu50=<ms> gpu99=<ms>` (Phase 3); `gpu=sw` when `GL_RENDERER` names llvmpipe or softpipe.
 
