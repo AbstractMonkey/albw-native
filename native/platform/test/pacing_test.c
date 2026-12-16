@@ -893,32 +893,34 @@ static void test_sub_state(void) {
         CHECK(pace_sub_end(&f, shown, 50000000, 50000000) != PACE_SUB_EV_LOST, "forced: never lost");
     }
     /* a restart (the schedule active again after a display / eligibility change) forgets the late ticks from before:
-       two late ticks, the restart, one more late tick is a drop - not the third of three that lose the schedule */
+       PACE_SUB_LOST_DROPS - 1 late ticks, the restart, one more late tick is a drop - not the last of those that lose
+       the schedule */
     PaceSub r;
     pace_sub_reset(&r, 1, 0);
     uint64_t rc = 1;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < PACE_SUB_LOST_DROPS - 1; i++) {
         CHECK(pace_sub_show(&r, 1, rc++, 1) == 1, "restart: shown %d", i);
         CHECK(pace_sub_end(&r, 1, 6000000, 6000000) == PACE_SUB_EV_DROP, "restart: drop %d", i);
         pace_sub_show(&r, 0, rc++, 1);
         pace_sub_end(&r, 0, 0, 0);
     }
     pace_sub_restart(&r);
-    CHECK(!r.drop_next && !r.have_last && r.drops == 2, "restart keeps the counts, drops the window");
+    CHECK(!r.drop_next && !r.have_last && r.drops == PACE_SUB_LOST_DROPS - 1 && pace_sub_win_count(&r) == 0,
+          "restart keeps the counts, drops the window");
     CHECK(pace_sub_show(&r, 1, 500, 1) == 1, "after a restart: no gap to the last present before it");
     CHECK(pace_sub_end(&r, 1, 6000000, 6000000) == PACE_SUB_EV_DROP && !r.lost, "after a restart one late tick is a drop, not a loss");
-    /* without the restart the same third late tick within the window loses it */
+    /* without the restart the same late tick within the window loses it */
     PaceSub nr;
     pace_sub_reset(&nr, 1, 0);
     rc = 1;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < PACE_SUB_LOST_DROPS - 1; i++) {
         pace_sub_show(&nr, 1, rc++, 1);
         pace_sub_end(&nr, 1, 6000000, 6000000);
         pace_sub_show(&nr, 0, rc++, 1);
         pace_sub_end(&nr, 0, 0, 0);
     }
     pace_sub_show(&nr, 1, rc++, 1);
-    CHECK(pace_sub_end(&nr, 1, 6000000, 6000000) == PACE_SUB_EV_LOST, "the third late tick in the window loses it");
+    CHECK(pace_sub_end(&nr, 1, 6000000, 6000000) == PACE_SUB_EV_LOST, "the last late tick in the window loses it");
     /* PR #157 (Sean's log: a loss right after each area change, swaps that never waited): ticks whose own work ran past
        the next guest vblank (an area load, a texture decode) are late with or without an in-between picture. Each still
        drops the next in-between picture, but only what the presents added after the submit counts toward a loss */
@@ -1096,9 +1098,10 @@ static void test_sub_grace(void) {
         ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
     }
     CHECK(ev == PACE_SUB_EV_LOST, "a submit at the threshold opened a grace");
-    /* a hitch clears the window: two late ticks, the hitch, then two more are not three */
+    /* a hitch clears the window: PACE_SUB_LOST_DROPS - 1 late ticks, the hitch, then as many more (all within the
+       window) are not PACE_SUB_LOST_DROPS */
     pace_sub_reset(&s, 1, 0);
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < PACE_SUB_LOST_DROPS - 1; i++) {
         pace_sub_show(&s, 1, n++, 1);
         pace_sub_end(&s, 1, 6000000, 6000000);
         pace_sub_show(&s, 0, n++, 1);
@@ -1107,13 +1110,14 @@ static void test_sub_grace(void) {
     pace_sub_show(&s, 1, n++, 1);
     /* (Codex overlay + loss tuning F7: checked at the hitch itself - the loop below ages the late ticks out of the
        window on its own) */
-    CHECK(s.drops_win != 0, "two late ticks in the window before the hitch");
+    CHECK(pace_sub_win_count(&s) == PACE_SUB_LOST_DROPS - 1, "%d late ticks in the window before the hitch",
+          pace_sub_win_count(&s));
     pace_sub_note_work(&s, 20000000);
-    CHECK(s.drops_win == 0, "the hitch cleared the window (%llx)", (unsigned long long)s.drops_win);
+    CHECK(pace_sub_win_count(&s) == 0, "the hitch cleared the window (%d)", pace_sub_win_count(&s));
     pace_sub_end(&s, 1, 20000000, 0);
     for (int i = 0; i < PACE_SUB_GRACE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 0, 0, 0); }
     ev = PACE_SUB_EV_NONE;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < PACE_SUB_LOST_DROPS - 1; i++) {
         pace_sub_show(&s, 1, n++, 1);
         ev = pace_sub_end(&s, 1, 6000000, 6000000);
         pace_sub_show(&s, 0, n++, 1);
@@ -1185,6 +1189,95 @@ static void test_sub_grace_bounded(void) {
     CHECK(g.fails == 1, "ticks in a grace forgave the failures (fails %d)", g.fails);
     for (int i = 0; i < PACE_SUB_FORGIVE; i++) { int sh = pace_sub_show(&g, 1, gc++, 1); pace_sub_end(&g, sh, 0, 0); }
     CHECK(g.fails == 0, "judged ticks forgive them (fails %d)", g.fails);
+}
+
+/* one tick of the schedule at the state machine: slip = the tick came back a refresh past its deadline because of its
+ * presents (a 25.0 ms tick at 120 Hz), if it showed an in-between picture. Returns pace_sub_end's event */
+#define SLIP_NS 8333333ull
+static int sub_tick(PaceSub *s, uint64_t *n, int slip) {
+    int sh = pace_sub_show(s, 1, (*n)++, 1);
+    uint64_t lt = sh && slip ? SLIP_NS : 0;
+    return pace_sub_end(s, sh, lt, lt);
+}
+/* ticks [0, len) with a slip at each tick listed in at[] (sorted, -1 ends it); returns the losses */
+static uint64_t sub_run(PaceSub *s, uint64_t *n, int len, const int *at) {
+    uint64_t l0 = s->losses;
+    for (int t = 0, k = 0; t < len; t++) {
+        int slip = at[k] == t;
+        if (slip) k++;
+        sub_tick(s, n, slip);
+    }
+    return s->losses - l0;
+}
+
+/* PR #157 r4 (Sean's log, RTX 3090, G-Sync at 120 Hz, 196 s): late in the run the canonical swap began waiting about a
+ * refresh (the cumulative canonical swap wait p99 0.11 -> 8.31 ms within 600 ticks from about s119: 120 presents a
+ * second on a panel capped at 120 Hz leave no slack), and single one-refresh slips (25.0 ms ticks) came in steady play.
+ * Each slip drops the next in-between picture (its slot given back), which is all a transient slip needs, but 3
+ * within 60 ticks lost the schedule: losses 3 and 4 were 3 counted slips each and nothing after them, and each cost
+ * 60 ticks of the canonical picture alone (the G-Sync panel down at about 60 Hz for a second). A loss now needs
+ * persistent lateness: PACE_SUB_LOST_DROPS late-from-the-presents ticks within PACE_SUB_LOST_WINDOW judged ticks */
+static void test_sub_transient_slips(void) {
+    PaceSub s;
+    uint64_t n = 1;
+    /* 3 one-refresh slips, then 600 clean ticks: 3 drops, no loss */
+    pace_sub_reset(&s, 1, 0);
+    static const int three[] = {0, 10, 20, -1};
+    CHECK(sub_run(&s, &n, 620, three) == 0 && s.losses == 0, "3 one-refresh slips lost the schedule (losses %llu)",
+          (unsigned long long)s.losses);
+    CHECK(s.drops == 3 && s.present_late == 3 && s.subs == 617, "3 slips: drops %llu, late from the presents %llu, "
+          "in-between %llu", (unsigned long long)s.drops, (unsigned long long)s.present_late,
+          (unsigned long long)s.subs);
+    /* any 3 slips within 60 ticks, wherever they fall (each drop given its tick): no loss */
+    uint64_t lost_any = 0, combos = 0;
+    for (int a = 0; a < 56; a++)
+        for (int b = a + 2; b < 58; b++)
+            for (int c = b + 2; c < 60; c++) {
+                const int at[] = {a, b, c, -1};
+                pace_sub_reset(&s, 1, 0);
+                lost_any += sub_run(&s, &n, 70, at) != 0;
+                combos++;
+            }
+    CHECK(lost_any == 0, "%llu of %llu placements of 3 slips within 60 ticks lost the schedule",
+          (unsigned long long)lost_any, (unsigned long long)combos);
+    /* Sean's loss 3: steady play (work 5 ms, the trace second before it 16.50-16.84 ms a tick), 3 slips within a
+       second, then clean: the retry found nothing late again */
+    pace_sub_reset(&s, 1, 0);
+    static const int loss3[] = {300, 318, 341, -1};
+    CHECK(sub_run(&s, &n, 1000, loss3) == 0 && s.drops == 3, "Sean's loss 3 pattern: losses %llu, drops %llu",
+          (unsigned long long)s.losses, (unsigned long long)s.drops);
+    /* Sean's loss 4: an area change (a snapped replay and a hitch: the grace, nothing excused in it), then one slip
+       about every 25 ticks (trace seconds after the change: longest tick 27.3, 25.0, 25.0 ms), then clean */
+    pace_sub_reset(&s, 1, 0);
+    static const int none[] = {-1};
+    sub_run(&s, &n, 300, none);
+    pace_sub_show(&s, 0, n++, 1);   /* the snap (prev-gens) */
+    pace_sub_end(&s, 0, 0, 0);
+    pace_sub_show(&s, 1, n++, 1);   /* the area load's hitch */
+    pace_sub_note_work(&s, 30000000);
+    pace_sub_end(&s, 1, 30000000, 0);
+    static const int loss4[] = {75, 100, 125, 150, -1};
+    CHECK(sub_run(&s, &n, 800, loss4) == 0 && s.losses == 0 && s.drops == 5 && s.excused == 0,
+          "Sean's loss 4 pattern: losses %llu, drops %llu (the hitch's and 4 slips'), excused %llu",
+          (unsigned long long)s.losses, (unsigned long long)s.drops, (unsigned long long)s.excused);
+    /* the two back to back, as in the log (loss 3, a few seconds, then loss 4's area change): no loss either */
+    pace_sub_reset(&s, 1, 0);
+    uint64_t lost = sub_run(&s, &n, 400, loss3);
+    pace_sub_show(&s, 0, n++, 1);
+    pace_sub_end(&s, 0, 0, 0);
+    lost += sub_run(&s, &n, 400, loss4);
+    CHECK(lost == 0 && s.drops == 7, "losses 3 and 4 back to back: losses %llu, drops %llu", (unsigned long long)lost,
+          (unsigned long long)s.drops);
+    /* persistent lateness still loses: a slip every 10 ticks (6 a second) within 2 s, every other tick (a display too
+       slow for two presents a tick) within a quarter second */
+    for (int every = 2; every <= 10; every += 8) {
+        pace_sub_reset(&s, 1, 0);
+        int lost_at = -1;
+        for (int t = 0; t < 600 && lost_at < 0; t++)
+            if (sub_tick(&s, &n, t % every == 0) == PACE_SUB_EV_LOST) lost_at = t;
+        CHECK(lost_at >= 0 && lost_at <= (every == 2 ? 15 : PACE_SUB_LOST_WINDOW), "a slip every %d ticks: lost at %d",
+              every, lost_at);
+    }
 }
 
 /* PR #157 r2: the FPS overlay counted game frames only, so it read 60 while 120 pictures a second were shown. It
@@ -1314,7 +1407,13 @@ static void test_hist(void) {
     CHECK(u64abs_diff(p99, 16666667) <= PACE_HIST_BIN_NS, "p99 %llu", (unsigned long long)p99);
     CHECK(p100 == 90000000, "p100 is the max (%llu)", (unsigned long long)p100);
     CHECK(pace_hist_pct(&h, 1) == p50, "p1");
+    /* samples of at least a value (the pace-sub line's waits over half a refresh) */
+    CHECK(pace_hist_over(&h, 10000000) == 2 && pace_hist_over(&h, 0) == 100 && pace_hist_over(&h, 8333333) == 100,
+          "over: %llu %llu", (unsigned long long)pace_hist_over(&h, 10000000),
+          (unsigned long long)pace_hist_over(&h, 8333333));
+    CHECK(pace_hist_over(&h, 50000000) == 1 && pace_hist_over(&h, 90000001) == 0, "over, in the open-ended bin");
     pace_hist_reset(&h);
+    CHECK(pace_hist_over(&h, 0) == 0, "over, empty");
     pace_hist_add(&h, 0);
     CHECK(pace_hist_pct(&h, 50) == 0, "a zero sample");
 }
@@ -1869,6 +1968,35 @@ static void test_sub_sim_hitch_slow(void) {
     sim120_free(&m);
 }
 
+/* PR #157 r4 in the display model: a matched 120 Hz panel, 4-5 ms of work, and 3 ticks whose presents come back about a
+ * refresh past the guest vblank (the in-between swap held 20 ms: about a 25 ms tick, as in Sean's log; 1 to 1.5
+ * refreshes late at the phases below), 15 ticks apart, then 10 s of clean ticks. Each slip drops the next in-between
+ * picture and the presentation is back in step at once; the schedule is not lost at any display phase or queue depth */
+static void test_sub_sim_slips(void) {
+    static const int qs[] = {1, 2};
+    static const uint64_t phases[] = {0, 2100000, 4200000, 6300000};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++)
+        for (unsigned pi = 0; pi < sizeof phases / sizeof *phases; pi++) {
+            Sim120 m;
+            sim120_init(&m, 120.0, phases[pi], qs[qi]);
+            uint64_t max_late = 0;
+            for (int t = 0; t < 1300; t++) {
+                int slip = t == 600 || t == 615 || t == 630;
+                sim120_tick(&m, 4000000 + (uint64_t)(t % 3) * 500000, 1, slip ? 20000000 : 0);
+                if (slip && m.max_late > max_late) max_late = m.max_late;
+            }
+            CHECK(m.s.present_late == 3 && max_late > PACE_SUB_LATE_DROP_NS && max_late < 12500000,
+                  "Q %d phase %llu: the model: %llu ticks late from the presents, %.2f ms late", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)m.s.present_late, max_late / 1e6);
+            CHECK(m.s.losses == 0 && m.lost_ticks == 0 && m.s.drops == 3, "Q %d phase %llu: 3 one-refresh slips: "
+                  "losses %llu (%llu ticks at 60), drops %llu", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.s.losses, (unsigned long long)m.lost_ticks, (unsigned long long)m.s.drops);
+            CHECK(m.c.epoch_ns == m.epoch0 && m.max_step == 1, "Q %d phase %llu: clock", qs[qi],
+                  (unsigned long long)phases[pi]);
+            sim120_free(&m);
+        }
+}
+
 int main(void) {
     test_grid();
     test_clock();
@@ -1894,6 +2022,7 @@ int main(void) {
     test_sub_vwait();
     test_sub_grace();
     test_sub_grace_bounded();
+    test_sub_transient_slips();
     test_rate();
     test_sub_window_ok();
     test_vsync_ask();
@@ -1913,6 +2042,7 @@ int main(void) {
     test_sub_sim_vblank_wait_drops();
     test_sub_sim_load_gpu();
     test_sub_sim_hitch_slow();
+    test_sub_sim_slips();
     if (g_fail) {
         fprintf(stderr, "pacing_test: %d of %d checks failed\n", g_fail, g_checks);
         return 1;

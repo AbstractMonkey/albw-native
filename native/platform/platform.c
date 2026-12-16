@@ -3298,6 +3298,10 @@ void plat_vblank_waited(uint64_t n, uint64_t blocked_ns) {
    swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past its deadline
    (sub-frame ticks; the next guest vblank, or the one after the game's own wait: pace_sub_frame) */
 static PaceHist g_swap_hist, g_swapa_hist, g_swapb_hist, g_late_hist;
+/* the in-between and canonical swaps' waits since the last pace-sub line (the cumulative ones above hid the r4 run's
+   change of regime: from about s119 the canonical swap waited a refresh, and its cumulative p99 moved only once enough
+   of those had piled up) */
+static PaceHist g_swapa_win, g_swapb_win;
 static PaceSwapSeries g_swap_series;      /* the primary swaps' returns (pacing.h: none across a pause) */
 static unsigned g_sub_report_n;
 
@@ -3541,7 +3545,7 @@ static __attribute__((noinline)) void plat_frame_rate_apply(int vsync) {
         g_sub.active = g_sub.lost = g_sub.drop_next = g_sub.have_last = 0;
         g_sub.wait = 0;
         g_sub.fails = g_sub.ok = 0;
-        g_sub.drops_win = 0;
+        pace_sub_win_clear(&g_sub);
     }
     if (vsync && win) plat_apply_vsync();
 }
@@ -3588,6 +3592,7 @@ static __attribute__((noinline)) void plat_sub_present(SDL_Window *w) {
     SDL_GL_SwapWindow(w);
     g_sub_a_ret = plat_ticks_ns();
     pace_hist_add(&g_swapa_hist, g_sub_a_ret - g_sub_a_call);
+    pace_hist_add(&g_swapa_win, g_sub_a_ret - g_sub_a_call);
     plat_swap_note(g_sub_a_ret, 0, 0, 0);
     g_comp_repeat = 1;
     if (g_separate) {
@@ -3609,14 +3614,18 @@ static const char *plat_pct_ms(char *buf, size_t n, const PaceHist *h, unsigned 
 }
 static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) {
     const PaceHist *h = &g_swap_hist, *a = &g_swapa_hist, *b = &g_swapb_hist, *lt = &g_late_hist;
+    const PaceHist *wa = &g_swapa_win, *wb = &g_swapb_win;
     uint64_t canon = g_sub.snaps + g_sub.gaps + g_sub.drops;
-    char p[9][16];
+    /* half a refresh: a swap that waited this long waited for a refresh, not for the driver */
+    uint64_t half = g_vsync_hz > 1.0f ? (uint64_t)(0.5e9 / g_vsync_hz) : PACE_PERIOD_NS / 4;
+    char p[11][16];
     fprintf(f, "pace-sub: %sframe rate 120 %s | ticks %llu: in-between %llu, canonical only %llu (snapped %llu, gap %llu, "
             "dropped %llu) | late ticks %llu (%llu from the presents, %llu of them excused after a hitch or a scene "
             "change), losses %llu (%llu ticks lost) | game's vblank wait: %llu ticks, %llu drops excused | swaps %llu: "
             "interval p50 %s p95 %s p99 %s ms (min %.3f "
             "max %.3f) | swap wait in-between p50 %s p99 %s, canonical p50 %s p99 %s ms | late p50 %s p99 %s "
-            "max %.3f ms\n", tag,
+            "max %.3f ms | since the last line: swap wait p99 in-between %s, canonical %s ms; waits over half a "
+            "refresh: in-between %llu of %llu, canonical %llu of %llu\n", tag,
             g_sub.active ? (g_sub.lost ? "lost (the canonical picture alone until the retry)" : "on")
                          : pace_sub_reason_name(g_sub_reason),
             (unsigned long long)g_sub.ticks, (unsigned long long)g_sub.subs, (unsigned long long)canon,
@@ -3627,7 +3636,11 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
             (unsigned long long)g_sub.vwait_kept, (unsigned long long)h->n,
             plat_pct_ms(p[0], 16, h, 50), plat_pct_ms(p[1], 16, h, 95), plat_pct_ms(p[2], 16, h, 99), h->min / 1e6,
             h->max / 1e6, plat_pct_ms(p[3], 16, a, 50), plat_pct_ms(p[4], 16, a, 99), plat_pct_ms(p[5], 16, b, 50),
-            plat_pct_ms(p[6], 16, b, 99), plat_pct_ms(p[7], 16, lt, 50), plat_pct_ms(p[8], 16, lt, 99), lt->max / 1e6);
+            plat_pct_ms(p[6], 16, b, 99), plat_pct_ms(p[7], 16, lt, 50), plat_pct_ms(p[8], 16, lt, 99), lt->max / 1e6,
+            plat_pct_ms(p[9], 16, wa, 99), plat_pct_ms(p[10], 16, wb, 99), (unsigned long long)pace_hist_over(wa, half),
+            (unsigned long long)wa->n, (unsigned long long)pace_hist_over(wb, half), (unsigned long long)wb->n);
+    pace_hist_reset(&g_swapa_win);   /* the next line's window */
+    pace_hist_reset(&g_swapb_win);
 }
 static void plat_sub_final_report(void) {
     if (g_sub_ever) plat_sub_report(stderr, "final ");
@@ -3678,7 +3691,10 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waite
             pace_series_stop(&g_swap_series);   /* (the schedule's swap series: none noted while lost) */
         } else {
             if (g_swap_ret) {
-                if (sub) pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
+                if (sub) {
+                    pace_hist_add(&g_swapb_hist, g_swap_ret - g_sub_b_call);
+                    pace_hist_add(&g_swapb_win, g_swap_ret - g_sub_b_call);
+                }
                 /* the guest tick's delay: past the pacer's vblank (not the drop rule's deadline: GPT review F3) */
                 plat_swap_note(g_swap_ret, 1, (uint32_t)g_sub_dropped, late_vblank);
             }

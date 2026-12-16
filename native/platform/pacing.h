@@ -374,15 +374,16 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * in-between picture (one present: a slot is given back). The drop is decided at the end of a tick for the next one, so the tick that came
  * back late is late by up to about a refresh (the 119.88 Hz simulation in pacing_test bounds it below half a tick);
  * the guest never steps twice, and the driver's queue does not grow. A faster display shows the canonical picture for
- * an extra refresh now and then. PACE_SUB_LOST_DROPS such ticks within PACE_SUB_LOST_WINDOW ticks whose presents made
- * them late (pace_sub_late_present: frames too slow for two presents a tick - not a tick whose own work already ran past
- * the vblank, which is late with or without an in-between picture; a tick submitted past the vblank gives its presents
- * one refresh, the canonical swap's wait for the in-between picture's refresh) lose the schedule for 60 << fails ticks
- * (at most PACE_SUB_RETRY_CAP), the last of which tries again; PACE_SUB_FORGIVE ticks in the schedule forgive the
- * failures. A transient episode does not count: a hitch (a tick whose own work ran more than PACE_SUB_LATE_DROP_NS past
+ * an extra refresh now and then. PACE_SUB_LOST_DROPS such ticks within PACE_SUB_LOST_WINDOW judged ticks whose
+ * presents made them late (pace_sub_late_present: frames too slow for two presents a tick - not a tick whose own work
+ * already ran past the vblank, which is late with or without an in-between picture; a tick submitted past the vblank
+ * gives its presents one refresh, the canonical swap's wait for the in-between picture's refresh) - lateness that
+ * persists, not a few transient one-refresh slips, which the drops alone absorb (PR #157 r4) - lose the schedule for
+ * 60 << fails ticks (at most PACE_SUB_RETRY_CAP), the last of which tries again; PACE_SUB_FORGIVE ticks in the
+ * schedule forgive the failures. A transient episode does not count: a hitch (a tick whose own work ran more than PACE_SUB_LATE_DROP_NS past
  * the vblank: an area load, a texture decode, a shader compile) or a snapped replay (the scene changed) clears the loss
  * window and opens PACE_SUB_GRACE ticks whose late presents still drop but are excused (pace_sub_grace). An episode's
- * grace lasts PACE_SUB_GRACE_MAX ticks at most, and the next one waits for PACE_SUB_LOST_WINDOW ticks judged without
+ * grace lasts PACE_SUB_GRACE_MAX ticks at most, and the next one waits for PACE_SUB_GRACE_COOL ticks judged without
  * one, so a display too slow for two presents a tick cannot hide behind hitches or snaps that keep coming; ticks in a
  * grace do not count toward PACE_SUB_FORGIVE.
  * While lost, every tick presents the canonical picture alone at the same swap interval 1 on the
@@ -398,13 +399,18 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * tick showed, so it always progresses and never writes a texture between the two pictures of a tick. */
 
 #define PACE_SUB_LATE_DROP_NS 4000000ull   /* a sub-frame tick back this late past the next guest vblank: drop the next one */
-#define PACE_SUB_LOST_DROPS   3            /* drops within PACE_SUB_LOST_WINDOW ticks that lose the schedule */
-#define PACE_SUB_LOST_WINDOW  60
+/* late-from-the-presents ticks within PACE_SUB_LOST_WINDOW judged ticks that lose the schedule. PR #157 r4 (Sean's log,
+   G-Sync at 120 Hz): 3 within 60 lost it on 3 one-refresh slips in steady play, twice, with nothing late after them;
+   each slip's drop had already given its slot back. 6 within 120 (2 s) is lateness that persists: a display too slow
+   for two presents a tick (late every other tick) loses within 11 ticks, slips every 24 ticks or more never do */
+#define PACE_SUB_LOST_DROPS   6
+#define PACE_SUB_LOST_WINDOW  120          /* (at most 128: PaceSub.drops_win) */
 #define PACE_SUB_FORGIVE      300          /* ticks in the schedule without a loss that reset the backoff (5 s) */
 #define PACE_SUB_RETRY_MAX    3            /* the retry after a loss: 60 << min(fails, PACE_SUB_RETRY_MAX) ticks ... */
 #define PACE_SUB_RETRY_CAP    300          /* ... at most 5 s (60, 120, 240, 300, 300 ...) */
 #define PACE_SUB_GRACE        60           /* ticks after a hitch or a snap whose late presents do not count */
 #define PACE_SUB_GRACE_MAX    180          /* one episode's grace at most, however many hitches renew it (3 s) */
+#define PACE_SUB_GRACE_COOL   60           /* judged ticks after a grace before the next episode may open one */
 #define PACE_SUB_ALPHA        0.5f         /* the in-between picture: halfway between the previous tick and this one */
 
 /* pace_sub_eligible: why the 2:1 schedule cannot run (PACE_SUB_OK: it can) */
@@ -520,13 +526,14 @@ typedef struct PaceSub {
     int drop_next;         /* the next tick presents the canonical picture alone */
     int have_last;         /* last_count holds the guest vblank of the previous present */
     uint64_t last_count;
-    uint64_t drops_win;    /* bit i: the tick i ticks ago came back late after a sub-frame, because of its presents */
+    uint64_t drops_win[2]; /* bit i (of 128, [0] the low word): the judged tick i ticks ago came back late after a
+                              sub-frame, because of its presents (pace_sub_win_*) */
     /* counts: ticks of the schedule (not lost, may show one), in-between pictures shown, ticks without one (by reason),
        late sub-frame ticks, those of them late because of their presents, losses, ticks while lost */
     uint64_t ticks, subs, snaps, gaps, drops, late_ticks, present_late, losses, lost_ticks;
     int grace;             /* ticks left in which late presents are excused (pace_sub_grace) */
     int grace_run;         /* ticks of the current episode's grace so far (at most PACE_SUB_GRACE_MAX) */
-    int grace_cool;        /* ticks before another episode may open a grace (judged ticks: PACE_SUB_LOST_WINDOW) */
+    int grace_cool;        /* ticks before another episode may open a grace (judged ticks: PACE_SUB_GRACE_COOL) */
     uint64_t excused;      /* late-from-the-presents ticks in a grace (a hitch's or a scene change's: not counted) */
     /* the game's own vblank wait (pace_sub_frame): ticks of the schedule whose game waited inside the tick for the
        pacer's vblank or a later one, and sub-frame ticks back past the pacer's vblank by more than
@@ -534,6 +541,21 @@ typedef struct PaceSub {
        drops it excused) */
     uint64_t vwait_ticks, vwait_kept;
 } PaceSub;
+
+_Static_assert(PACE_SUB_LOST_WINDOW > 0 && PACE_SUB_LOST_WINDOW <= 128, "PaceSub.drops_win holds 128 ticks");
+_Static_assert(PACE_SUB_LOST_DROPS > 0 && PACE_SUB_LOST_DROPS <= PACE_SUB_LOST_WINDOW, "PACE_SUB_LOST_DROPS");
+
+/* the loss window (drops_win): clear it, age it by a judged tick, count the late ticks in its PACE_SUB_LOST_WINDOW */
+static inline void pace_sub_win_clear(PaceSub *s) { s->drops_win[0] = s->drops_win[1] = 0; }
+static inline void pace_sub_win_shift(PaceSub *s) {
+    s->drops_win[1] = s->drops_win[1] << 1 | s->drops_win[0] >> 63;
+    s->drops_win[0] <<= 1;
+}
+static inline int pace_sub_win_count(const PaceSub *s) {
+    const int w = PACE_SUB_LOST_WINDOW;
+    uint64_t lo = w >= 64 ? ~0ull : (1ull << (w % 64)) - 1, hi = w >= 128 ? ~0ull : w > 64 ? (1ull << (w % 64)) - 1 : 0;
+    return __builtin_popcountll(s->drops_win[0] & lo) + __builtin_popcountll(s->drops_win[1] & hi);
+}
 
 static inline void pace_sub_reset(PaceSub *s, int active, int force) {
     for (size_t i = 0; i < sizeof *s; i++) ((unsigned char *)s)[i] = 0;
@@ -548,7 +570,7 @@ static inline void pace_sub_reset(PaceSub *s, int active, int force) {
 static inline void pace_sub_restart(PaceSub *s) {
     s->have_last = 0;
     s->drop_next = 0;
-    s->drops_win = 0;
+    pace_sub_win_clear(s);
     s->grace = 0;
     s->grace_run = 0;
     s->grace_cool = 0;
@@ -563,7 +585,7 @@ static inline void pace_sub_restart(PaceSub *s) {
  * schedule 10 times in 205 s, mostly at the title, the file select and area changes, and the doubling backoff then kept
  * 120 off for 70 s. A display too slow for two presents a tick is too slow outside such episodes too: it still loses.
  * Bounded (Codex 2026-12-15, overlay + loss tuning, F1): a hitch or snap within a grace extends it, but an episode's
- * grace ends after PACE_SUB_GRACE_MAX ticks, and the next episode may start only after PACE_SUB_LOST_WINDOW ticks
+ * grace ends after PACE_SUB_GRACE_MAX ticks, and the next episode may start only after PACE_SUB_GRACE_COOL ticks
  * judged without a grace - a hitch every 30 ticks (a load that never ends, or late starts a too-slow display makes
  * itself) would otherwise excuse every late present for ever */
 static inline void pace_sub_grace(PaceSub *s) {
@@ -571,7 +593,7 @@ static inline void pace_sub_grace(PaceSub *s) {
     if (!s->grace) {   /* a new episode */
         if (s->grace_cool > 0) return;
         s->grace_run = 0;
-        s->drops_win = 0;
+        pace_sub_win_clear(s);
     }
     int left = PACE_SUB_GRACE_MAX - s->grace_run;
     s->grace = PACE_SUB_GRACE < left ? PACE_SUB_GRACE : left;
@@ -634,14 +656,14 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
         s->lost = 0;
         s->ok = 0;
         s->drop_next = 0;
-        s->drops_win = 0;
+        pace_sub_win_clear(s);
         return PACE_SUB_EV_TRY;
     }
-    s->drops_win <<= 1;
+    pace_sub_win_shift(s);
     int ev = PACE_SUB_EV_NONE, grace = s->grace > 0;
     if (grace) {
         s->grace_run++;
-        if (--s->grace == 0) s->grace_cool = PACE_SUB_LOST_WINDOW;   /* the next episode after this many judged ticks */
+        if (--s->grace == 0) s->grace_cool = PACE_SUB_GRACE_COOL;   /* the next episode after this many judged ticks */
     } else if (s->grace_cool > 0) {
         s->grace_cool--;
     }
@@ -650,10 +672,9 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
         if (late_present > PACE_SUB_LATE_DROP_NS) {
             s->present_late++;
             if (grace) s->excused++;   /* a hitch's or a scene change's: drops, does not count */
-            else s->drops_win |= 1;
+            else s->drops_win[0] |= 1;
         }
-        uint64_t win = s->drops_win & ((1ull << PACE_SUB_LOST_WINDOW) - 1);
-        if (!s->force && (s->drops_win & 1) && __builtin_popcountll(win) >= PACE_SUB_LOST_DROPS) {
+        if (!s->force && (s->drops_win[0] & 1) && pace_sub_win_count(s) >= PACE_SUB_LOST_DROPS) {
             s->lost = 1;
             s->losses++;
             s->wait = 60l << (s->fails < PACE_SUB_RETRY_MAX ? s->fails : PACE_SUB_RETRY_MAX);
@@ -661,7 +682,7 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
             s->fails++;
             s->ok = 0;
             s->drop_next = 0;
-            s->drops_win = 0;
+            pace_sub_win_clear(s);
             return PACE_SUB_EV_LOST;
         }
         s->drop_next = 1;
@@ -802,6 +823,15 @@ static inline uint64_t pace_hist_pct(const PaceHist *h, unsigned pct) {
         return v < h->min ? h->min : v > h->max ? h->max : v;
     }
     return h->max;
+}
+
+/* samples of ns or more (to the bin: the whole bin holding ns counts; the open-ended bin's by the max) */
+static inline uint64_t pace_hist_over(const PaceHist *h, uint64_t ns) {
+    if (!h->n || h->max < ns) return 0;
+    uint64_t b = ns / PACE_HIST_BIN_NS, acc = 0;
+    if (b >= PACE_HIST_BINS - 1) return h->bin[PACE_HIST_BINS - 1];
+    for (uint64_t i = b; i < PACE_HIST_BINS; i++) acc += h->bin[i];
+    return acc;
 }
 
 /* ------------------------------------------------------------------ settings */
