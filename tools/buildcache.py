@@ -468,6 +468,7 @@ def cmd_key(argv):
         record = argv[i + 1]
         argv = argv[:i] + argv[i + 2:]
     dg = _digests()
+    t0 = time.time_ns()   # (before any input is read: a file changed since may be in the key or not)
     entries = key_inputs(argv, dg)
     if record:
         try:
@@ -480,7 +481,7 @@ def cmd_key(argv):
     dg.save()
     key = inputs_key(entries)
     if record:
-        _atomic_write_json(record, {"args": argv, "inputs": entries, "key": key})
+        _atomic_write_json(record, {"args": argv, "inputs": entries, "key": key, "t0": t0})
     print(key)
     return 0
 
@@ -497,9 +498,16 @@ def inputs_changed(record, outs):
         with open(record) as fh:
             rec = json.load(fh)
         entries = rec["inputs"]
+        t0 = int(rec["t0"])
     except (OSError, ValueError, KeyError, TypeError):
         return "no input record %s" % record
     outset = {rel(o) for o in outs}
+    known = set(outset)   # the files the record holds a digest of (and the step's outputs)
+    for e in entries:
+        if e[0] == "file":
+            known.add(e[1])
+        elif e[0] == "group":
+            known.update(n for n, _ in e[3] or ())
     dg = _digests()
     for e in entries:
         kind = e[0]
@@ -512,6 +520,21 @@ def inputs_changed(record, outs):
                 for n, d in files or ():
                     if n not in outset and (dg.digest(_abs(n)) or "<missing>") != d:
                         return CHANGED % n
+                # the files the map the step wrote lists and the record has no digest of (a clean link: no
+                # map before it; a library this link loaded for the first time): the key taken after the
+                # step holds their text then, so they must not have changed since the key before the step
+                # (by their times; RACY_NS: a clock tick)
+                now = map_loads(_abs(val))
+                for n in () if now in (None, UNCACHEABLE) else now:
+                    r = rel(n)
+                    if r in known:
+                        continue
+                    try:
+                        st = os.stat(n)
+                    except FileNotFoundError:
+                        return CHANGED % r
+                    if max(st.st_mtime_ns, st.st_ctime_ns) >= t0 - RACY_NS:
+                        return CHANGED % r
                 continue
             names = _group_names(opt, val)
             now = None if names is None or names == UNCACHEABLE else [rel(n) for n in names]
@@ -630,7 +653,10 @@ def cmd_store(step, key, log, outs, record=None):
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         sys.exit("buildcache store: bad key %r" % key)
     if record is not None:
-        why = inputs_changed(record, outs)
+        try:
+            why = inputs_changed(record, outs)
+        except OSError as e:   # an input that cannot be read again (replaced by a directory, ...)
+            why = "an input could not be read again: %s" % e
         if why:
             sys.stderr.write("buildcache: %s not cached (%s)\n" % (step, why))
             return 0
@@ -868,7 +894,9 @@ def cmd_lock(argv):
         lk = TreeLock(who, pid).acquire(stop=lambda: os.name != "nt" and os.getppid() != ppid)
         if lk.state == "gave up":
             return 1
-        sys.stdout.write("%s %s\n" % (lk.state, os.path.realpath(lk.path)))
+        # (bytes: Windows Python's text output ends lines with CR LF, and the CR would end up in the path
+        # link.sh exports)
+        sys.stdout.buffer.write(("%s %s\n" % (lk.state, os.path.realpath(lk.path))).encode("utf-8", "surrogateescape"))
         sys.stdout.flush()
         while sys.stdin.buffer.read(65536):
             pass

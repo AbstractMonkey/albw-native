@@ -108,9 +108,12 @@ bc_store() {      # bc_store STEP KEY RECORD OUT...: remember STEP's outputs (an
 # at the same time could store its outputs under this run's keys or the other way round. A helper process
 # (tools/buildcache.py lock) holds the tree's lock (build/.cache/lock) until this script ends, however it
 # ends (its pipe from this shell is closed on exec: no program started here keeps it); while another
-# build holds it, the helper says so and this script waits. Other trees are not affected.
-if (( BC )); then
+# build holds it, the helper says so and this script waits. Other trees are not affected. Every arch takes
+# it (the ARM and Android links cache no step, but write the same build/ files as the x86 link). The helper
+# is no job of this shell (disown): a bare `wait -n` (the native compiles) never waits for it.
+if [[ "${ALBW_BUILD_CACHE:-1}" != 0 ]]; then
     coproc BC_LOCK { exec python3 tools/buildcache.py lock --pid $$ --who tools/link.sh; }
+    disown "$BC_LOCK_PID" 2>/dev/null || true
     BC_LOCK_OUT=${BC_LOCK[0]}
     BC_LOCK_STATE=
     read -r BC_LOCK_STATE BC_LOCK_PATH <&"$BC_LOCK_OUT" || true

@@ -1130,6 +1130,54 @@ class Steps(unittest.TestCase):
         self.assertFalse(self.stored("s", k))
         self.assertIn("not cached", err.getvalue())
 
+    def test_store_library_new_to_the_map_changed_during_link(self):
+        """(Codex review of the follow-up, #4) the link is keyed again after it runs, with the map it wrote: a
+        library that map lists and the record of the key before it does not (a clean link: no map yet; or a
+        library this link loaded for the first time) has no digest from before the link. Changed while the
+        link ran: the program may hold its old text, the key has its new one, so nothing is stored."""
+        from unittest import mock
+
+        def setup(previous_map):
+            # (a file's times are those of its last change; with no clock-tick allowance (RACY_NS) a short
+            # pause tells "before the key" from "while the step ran")
+            for f, text in (("old.a", "old lib"), ("new.a", "v1")):
+                write(self.p(f), text)
+            if previous_map:
+                write(self.p("out.map"), "LOAD %s\n" % self.p("old.a"))
+            elif os.path.exists(self.p("out.map")):
+                os.remove(self.p("out.map"))
+            time.sleep(0.05)
+
+        def relink(edit):
+            write(self.p("out.map"), "LOAD %s\nLOAD %s\n" % (self.p("old.a"), self.p("new.a")))
+            if edit:
+                write(self.p("new.a"), "v2")
+        with mock.patch.object(buildcache, "RACY_NS", 0):
+            for previous_map in (False, True):
+                with self.subTest(previous_map=previous_map):
+                    setup(previous_map)
+                    _, stored, err = self.store_after(["--map-loads", self.p("out.map")], lambda: relink(True),
+                                                      outs=("o1", "out.map"))
+                    self.assertFalse(stored, "a library new to the map, edited while the link ran, stored")
+                    self.assertIn("changed while", err)
+                    # one that did not change while the link ran is no reason to refuse
+                    setup(previous_map)
+                    _, stored, err = self.store_after(["--map-loads", self.p("out.map")], lambda: relink(False),
+                                                      outs=("o1", "out.map"))
+                    self.assertTrue(stored, err)
+
+    def test_store_input_unreadable_is_a_warning(self):
+        """(Codex review of the follow-up, #8) an input that cannot be read again after the step (a file
+        replaced by a directory) leaves no entry and is a warning, not a failed build"""
+        write(self.p("in"), "1")
+
+        def to_dir():
+            os.remove(self.p("in"))
+            os.makedirs(self.p("in"))
+        _, stored, err = self.store_after(["--file", self.p("in")], to_dir)
+        self.assertFalse(stored)
+        self.assertIn("not cached", err)
+
 
 LOCK_ENV = "ALBW_TREE_LOCK"
 
@@ -1296,10 +1344,10 @@ class TreeLock(unittest.TestCase):
         self.assertFalse(th.is_alive(), "a build waited for the build that started it")
         self.assertEqual(lk.state, "held")
 
-    def link_sh(self, rest, cache="1"):
+    def link_sh(self, rest, cache="1", arch="x86"):
         """link.sh's helpers (its build lock) sourced in the fake tree, then `rest`"""
         env = dict(self.env, ALBW_BUILD_CACHE=cache)
-        p = subprocess.Popen(["bash", "-c", "set -euo pipefail; ARCH=x86 B=build; source helpers.sh; " + rest],
+        p = subprocess.Popen(["bash", "-c", "set -euo pipefail; ARCH=%s B=build; source helpers.sh; %s" % (arch, rest)],
                              cwd=self.tmp.name, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True, env=env)
         self.procs.append(p)
@@ -1338,6 +1386,47 @@ class TreeLock(unittest.TestCase):
         out, err = p.communicate(timeout=10)
         self.assertEqual(out.strip(), "got-it")
         self.assertIn("waiting for another build in this tree (pid 4343", err)
+
+    def test_link_sh_locks_every_arch(self):
+        """(Codex review, #3) the 32-bit ARM and Android links cache no step but write the same build/ files
+        as the x86 link (build/objs_pre.txt, build/native_syms.txt, build/albw_game.o): with the caches on
+        they take the tree's lock too, or one could rewrite an x86 step's outputs before it stores them"""
+        for arch in ("android", "armhf"):
+            with self.subTest(arch):
+                p = self.link_sh("echo ready; sleep 1.5; :", arch=arch)
+                self.assertEqual(self.readline(p), "ready")
+                lk, err, th = self.try_lock(0.8)
+                self.assertTrue(th.is_alive(), "an %s link did not hold the tree's lock" % arch)
+                th.join(10)
+                self.assertFalse(th.is_alive())
+                lk.release()
+                p.wait(10)
+                p = self.link_sh("echo went-on", cache="0", arch=arch)
+                self.assertEqual(p.communicate(timeout=10), ("went-on\n", ""))
+
+    def test_link_sh_counted_wait_with_a_killed_worker(self):
+        """(Codex review, #1) link.sh starts its native compiles in the background and `wait -n`s once per
+        worker; bash drops a worker killed by a signal (the OOM killer) from its job table, so a later
+        `wait -n` may find no worker left. It must not then wait for the lock holder (which ends only with
+        link.sh): the build would hang instead of failing."""
+        p = self.link_sh("RUNNING=0 FAIL=0; (sleep 0.3) & k=$!; RUNNING=$((RUNNING + 1)); (sleep 0.6) & "
+                         "RUNNING=$((RUNNING + 1)); kill -9 $k; sleep 1.2; "
+                         "while (( RUNNING > 0 )); do wait -n || FAIL=1; RUNNING=$((RUNNING - 1)); done; echo done")
+        try:
+            out, _ = p.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            self.fail("link.sh's compile loop waited for its own build-lock holder")
+        self.assertEqual(out.strip(), "done")
+
+    def test_lock_handshake_is_lf_terminated(self):
+        """(Codex review, #6) link.sh reads `<state> <path>` from the holder and exports the path: native
+        Windows Python writes text with CRLF, and the CR would end up in ALBW_TREE_LOCK"""
+        p = subprocess.Popen([sys.executable, os.path.join(self.tmp.name, "tools", "buildcache.py"), "lock"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env)
+        self.procs.append(p)
+        line = p.stdout.readline()
+        self.assertTrue(line.startswith(b"locked ") and line.endswith(b"\n"), line)
+        self.assertNotIn(b"\r", line)
 
     def test_link_sh_cache_off_unchanged(self):
         """ALBW_BUILD_CACHE=0: no lock, as before"""
