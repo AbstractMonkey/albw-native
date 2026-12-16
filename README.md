@@ -176,7 +176,7 @@ Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six s
   ms a frame) whose driver holds each swap to the next refresh stays near 60 fps rather than 30.
   `ALBW_PACE_LATE_NOW=0` turns that off. While frame rate 120 runs, it asks one plain refresh per
   picture itself, with VSync `Auto` or `On` ([below](#120-hz-frame-rate-experimental)).
-- **Screens**: Windows (one / two), Single-screen mode, Corner X/Y/B HUD items (when single-screen
+- **Screens**: Windows (one / two), Single-screen mode, Open Items with and Corner X/Y/B HUD items (when single-screen
   mode is on), Layout preset, Swap screens, Edit layout (plus On-screen controls and Second display
   on Android).
 - **Controls**: Master volume, Audio playback device switcher (live), Target device (Keyboard /
@@ -239,7 +239,10 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 - During a tutorial or event, use the same **right stick** click or **Tab** to see
   a requested touch button. The event keeps running. Press **A** on the button
   and release it. Close the overlay to resume normal dialogue controls.
-- **Start** goes to the game, including its pause menu. In the opening, press
+- **Start** opens the Items menu and pauses the game; **Start** or **B** closes it. **Select** opens the
+  game's own pause menu. To have Start open the pause menu instead, set
+  `Esc > Screens > Open Items with` to `Tab / right stick`.
+- In cutscenes **Start** goes to the game. In the opening, press
   **Start** to reveal Skip, then **Tab** or the **right stick** and **A** to tap it.
   Some demos have just the Skip button and no separate cursor.
 - At the file select the save list (bottom screen) is shown by itself; the game switches back to
@@ -250,6 +253,12 @@ One window shows one screen at a time – handy on a laptop, TV or the Steam Dec
 
 Saves and save states live in `~/.local/share/albw-port/`, settings in `~/.config/albw-port/`
 (on Windows: `%USERPROFILE%\.local\share\albw-port\` and `%USERPROFILE%\.config\albw-port\`).
+
+The port keeps copies of your saves in `save/backup/`: `latest` is the last complete save, and
+`auto-01` (newest) to `auto-10` are the saves found when the game started. A damaged or missing save
+file is put back from there by itself; with no copy of it, that slot becomes empty and the others are
+kept. To go back by hand, close the game and copy the four `.bin` files from one of these folders
+into `save/savedata/`.
 
 ### Language
 
