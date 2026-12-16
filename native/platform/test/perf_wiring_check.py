@@ -137,16 +137,17 @@ mub = body(mc, "static MENU_NOINLINE void menu_update_banner(")
 rep = re.search(r"if \(g_comp_repeat\) \{(.*?)\n    \}", mub or "", re.S)
 if not rep or "update_ui_banner_text" in rep.group(1) or "goto draw" not in rep.group(1):
     fails.append("P2-2: menu_update_banner's g_comp_repeat branch must draw the kept text without update_ui_banner_text")
-# P2-3 (Codex F9): ui_osd_draw runs in both composites of a frame_rate 120 tick. Its per-tick bookkeeping - the FPS
-# overlay's frame count, the save-state note, the toast prune - must run in the first one only, or the overlay counts
-# every tick twice (about 120 FPS for 60 game frames, while the title's counter says 60)
+# P2-3 (Codex F9): ui_osd_draw runs in both composites of a frame_rate 120 tick. Its per-tick bookkeeping - the
+# save-state note, the toast prune - must run in the first one only. The FPS pill counts every picture but game frames
+# only in the first composite (pace_rate_note's repeat = g_comp_repeat), or it would read about 120 FPS for 60 game
+# frames (PR #157 r2: it shows both, "60.0 FPS | 120 Hz")
 osd = body(read("native/platform/ui_draw.c"), "static UI_DRAW_NOINLINE void ui_osd_draw(")
 m = re.search(r"if \(!g_comp_repeat\) \{", osd or "")
 once = body(osd[m.start():], "if (!g_comp_repeat)") if m else None
-if not once or "g_osd_fps_frames++" not in once or "albw_ss_note_seq()" not in once or "g_osd_count = live;" not in once \
-        or (osd or "").count("g_osd_fps_frames++") != 1:
-    fails.append("P2-3: ui_osd_draw must count the FPS frame, read the save-state note and prune the toasts under "
-                 "if (!g_comp_repeat) only")
+if not once or "albw_ss_note_seq()" not in once or "g_osd_count = live;" not in once \
+        or (osd or "").count("pace_rate_note(&g_osd_rate, now, g_comp_repeat);") != 1 or "pace_rate_note" in once:
+    fails.append("P2-3: ui_osd_draw must call pace_rate_note(&g_osd_rate, now, g_comp_repeat) once, outside "
+                 "if (!g_comp_repeat), and read the save-state note and prune the toasts under it only")
 # P2-4 (Codex F4): plat_init takes the DRM lease after plat_set_windows applied the swap intervals; the schedule's
 # eligibility (plat_sub_window_ok: no 2:1 schedule with a lease) must be applied again once the lease is up
 pin = body(plat, "int plat_init(") or ""

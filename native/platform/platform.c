@@ -3603,7 +3603,8 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
     uint64_t canon = g_sub.snaps + g_sub.gaps + g_sub.drops;
     char p[9][16];
     fprintf(f, "pace-sub: %sframe rate 120 %s | ticks %llu: in-between %llu, canonical only %llu (snapped %llu, gap %llu, "
-            "dropped %llu) | late ticks %llu (%llu from the presents), losses %llu (%llu ticks lost) | swaps %llu: "
+            "dropped %llu) | late ticks %llu (%llu from the presents, %llu of them excused after a hitch or a scene "
+            "change), losses %llu (%llu ticks lost) | swaps %llu: "
             "interval p50 %s p95 %s p99 %s ms (min %.3f "
             "max %.3f) | swap wait in-between p50 %s p99 %s, canonical p50 %s p99 %s ms | late p50 %s p99 %s "
             "max %.3f ms\n", tag,
@@ -3611,7 +3612,8 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
                          : pace_sub_reason_name(g_sub_reason),
             (unsigned long long)g_sub.ticks, (unsigned long long)g_sub.subs, (unsigned long long)canon,
             (unsigned long long)g_sub.snaps, (unsigned long long)g_sub.gaps, (unsigned long long)g_sub.drops,
-            (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.present_late, (unsigned long long)g_sub.losses,
+            (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.present_late, (unsigned long long)g_sub.excused,
+            (unsigned long long)g_sub.losses,
             (unsigned long long)g_sub.lost_ticks, (unsigned long long)h->n,
             plat_pct_ms(p[0], 16, h, 50), plat_pct_ms(p[1], 16, h, 95), plat_pct_ms(p[2], 16, h, 99), h->min / 1e6,
             h->max / 1e6, plat_pct_ms(p[3], 16, a, 50), plat_pct_ms(p[4], 16, a, 99), plat_pct_ms(p[5], 16, b, 50),
@@ -3638,9 +3640,15 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
         if (!g_pcfg.init) pace_cfg_load();
         uint64_t late = 0, late_present = 0;
         if (g_dbg_speed == 100) {
+            uint64_t ret = g_swap_ret ? g_swap_ret : now;
+            /* one refresh of the display: what the canonical swap of a tick submitted past the vblank may wait for the
+               in-between picture's (pace_sub_late_present; unknown rate: half a tick) */
+            uint64_t refresh = g_vsync_hz > 1.0f ? (uint64_t)(1e9 / g_vsync_hz) : PACE_PERIOD_NS / 2;
             late = pace_sub_late(&g_clk, g_clk_frame, now);
             /* up to the canonical swap's return: not the work after it (Codex 2026-12-15 F2) */
-            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, g_swap_ret ? g_swap_ret : now);
+            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, ret, refresh);
+            /* a hitch (an area load, a decode, a compile): its late presents are excused for a while (pacing.h) */
+            if (g_work.end && g_work.end <= ret) pace_sub_note_work(&g_sub, pace_sub_work_late(&g_clk, g_clk_frame, g_work.end));
         }
         g_pace.locked = 0;   /* as pace_to without the lock */
         g_pace.last = 0;
@@ -3847,22 +3855,27 @@ void plat_end_frame(void) {
     perf_pace_begin();
     frame_pace(now, swap_ret);
     perf_pace_end();
-    {   /* Debug > Show FPS: game frames per second in the window title, updated twice a second */
-        static uint64_t t0; static int n, shown;
+    {   /* Debug > Show FPS: game frames per second in the window title, updated twice a second; with frame_rate 120's
+           schedule also the pictures shown a second (the in-between ones too) */
+        static uint64_t t0; static int n, pics, shown;
         n++;
+        pics += 1 + (g_sub_tick != 0);
         uint64_t t = plat_ticks_ns();
         if (!t0) t0 = t;
         if (t - t0 >= 500000000ull || shown != g_dbg_show_fps || g_title_dirty) {
             int len = 0;
             g_title_fps[0] = 0;
-            if (g_dbg_show_fps) len = snprintf(g_title_fps, sizeof g_title_fps, " - %.1f fps", n * 1e9 / (double)(t - t0 ? t - t0 : 1));
+            double dt = (double)(t - t0 ? t - t0 : 1);
+            if (g_dbg_show_fps)
+                len = g_sub.active ? snprintf(g_title_fps, sizeof g_title_fps, " - %.1f fps | %.0f Hz", n * 1e9 / dt, pics * 1e9 / dt)
+                                   : snprintf(g_title_fps, sizeof g_title_fps, " - %.1f fps", n * 1e9 / dt);
             if (g_title_msg && len >= 0 && (size_t)len < sizeof g_title_fps)
                 snprintf(g_title_fps + len, sizeof g_title_fps - (size_t)len, "  [%s]", g_title_msg);
             if (g_dbg_show_fps || shown || g_title_dirty) plat_layout_title();
             g_title_dirty = 0;
             shown = g_dbg_show_fps;
             t0 = t;
-            n = 0;
+            n = pics = 0;
         }
     }
     perf_core_wait_begin();   /* perf metrics: getting the core back is core_wait, not frame work */

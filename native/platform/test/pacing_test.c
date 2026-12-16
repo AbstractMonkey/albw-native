@@ -827,8 +827,12 @@ static void test_sub_state(void) {
     uint64_t sn = s.snaps, dr = s.drops;
     CHECK(pace_sub_show(&s, 1, 108, 0) == 0 && s.snaps == sn && s.drops == dr, "tick not ok: canonical, uncounted");
     pace_sub_end(&s, 0, 0, 0);
-    /* three drops within PACE_SUB_LOST_WINDOW ticks lose the schedule: 60 Hz pacing, retried after 60 << fails ticks */
+    /* the snap above opened a grace (a scene change: its late presents drop but do not count): let it run out */
     uint64_t n = 109;
+    CHECK(s.grace > 0, "the snap opened a grace (%d)", s.grace);
+    for (int i = 0; i < PACE_SUB_GRACE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 0, 0, 0); }
+    CHECK(s.grace == 0 && s.losses == 0, "grace over (%d)", s.grace);
+    /* three drops within PACE_SUB_LOST_WINDOW ticks lose the schedule: 60 Hz pacing, retried after 60 << fails ticks */
     int ev = PACE_SUB_EV_NONE;
     for (int d = 0; d < PACE_SUB_LOST_DROPS && ev != PACE_SUB_EV_LOST; d++) {
         CHECK(pace_sub_show(&s, 1, n++, 1) == 1, "drop round %d: shown", d);
@@ -848,8 +852,9 @@ static void test_sub_state(void) {
     /* (Codex F12) exactly `wait` ticks of the normal pacing after the loss: the last of them tries again, so the next
        tick is the schedule's */
     CHECK(ticks == 60 && !s.lost && pace_sub_want_next(&s), "retried after 60 ticks (%ld)", ticks);
-    /* the backoff doubles, capped at 60 << PACE_SUB_RETRY_MAX */
-    static const long expect[] = {120, 240, 480, 960, 1920, 3840, 3840};
+    /* the backoff doubles, capped at 5 s (PR #157 r2, Sean's log: startup losses escalated it to 1920 ticks, 32 s at 60
+       before the next try, and a minute and a half of 120 was lost in all) */
+    static const long expect[] = {120, 240, 300, 300, 300, 300, 300};
     for (int round = 0; round < 7; round++) {
         ev = PACE_SUB_EV_NONE;
         for (int d = 0; d < 10 && ev != PACE_SUB_EV_LOST; d++) {
@@ -865,9 +870,9 @@ static void test_sub_state(void) {
         while (ev != PACE_SUB_EV_TRY && lost_ticks < 100000);
         CHECK(lost_ticks == expect[round], "round %d: %ld ticks of 60 Hz pacing (want %ld)", round, lost_ticks, expect[round]);
     }
-    /* PACE_SUB_FORGIVE ticks in the schedule without a loss forgive the failures */
-    for (int i = 0; i < PACE_SUB_FORGIVE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 1, 0, 0); }
-    CHECK(s.fails == 0, "forgiven (fails %d)", s.fails);
+    /* 5 s in the schedule without a loss forgive the failures */
+    for (int i = 0; i < 300; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 1, 0, 0); }
+    CHECK(s.fails == 0, "forgiven after 300 ticks in the schedule (fails %d)", s.fails);
     /* drops spread out (one per 100 ticks, a slower display's slips) never lose it */
     PaceSub q;
     pace_sub_reset(&q, 1, 0);
@@ -974,6 +979,152 @@ static void test_sub_late(void) {
     CHECK(pace_sub_late(&c, 10, next) == 0, "at it: in time");
     CHECK(pace_sub_late(&c, 10, next + 7) == 7, "7 ns past it");
     CHECK(pace_sub_late(&c, 10, 0) == 0, "a stale now");
+}
+
+/* PR #157 r2 (Sean's log, RTX 3090 at 120 Hz): at the title, the file select and after area loads the tick's submit
+ * lands at or past the next guest vblank (the game waits for the vblank inside its frame: the pacer's work estimate sat
+ * at 16.67 ms while perf's work99, which leaves the waits out, read 9-10 ms; sub-frame ticks came back 2.2 ms past the
+ * vblank at p50). The two presents then start at the deadline, and the canonical swap waits for the in-between
+ * picture's refresh - up to one refresh on a display that keeps up - which was counted as lateness from the presents:
+ * 10 losses, the backoff up to 1920 ticks. A tick submitted past the vblank gives its presents one refresh */
+static void test_sub_late_present(void) {
+    PaceClock c = {1000, 10, 100};
+    uint64_t next = pace_clock_time(&c, 11), R = 8333333;
+    /* submitted before the vblank: the vblank is the deadline (unchanged) */
+    CHECK(pace_sub_late_present(&c, 10, next - 2000000, next + 5000000, R) == 5000000, "early submit: 5 ms late");
+    CHECK(pace_sub_late_present(&c, 10, next - 2000000, next - 1000000, R) == 0, "early submit, in time");
+    /* submitted 1 ms past the vblank: the canonical swap back 7 ms after the submit waited for the in-between
+       picture's refresh, nothing more */
+    CHECK(pace_sub_late_present(&c, 10, next + 1000000, next + 8000000, R) == 0,
+          "late submit: one refresh for the presents (got %llu)",
+          (unsigned long long)pace_sub_late_present(&c, 10, next + 1000000, next + 8000000, R));
+    /* ... but a swap back 14 ms after the submit waited more than a refresh: the rest counts */
+    CHECK(pace_sub_late_present(&c, 10, next + 1000000, next + 15000000, R) == 14000000 - R,
+          "late submit: past the refresh counts (got %llu)",
+          (unsigned long long)pace_sub_late_present(&c, 10, next + 1000000, next + 15000000, R));
+    /* refresh unknown (0): only the submit (as before) */
+    CHECK(pace_sub_late_present(&c, 10, next + 1000000, next + 8000000, 0) == 7000000, "refresh 0: from the submit");
+    /* no submit stamp: from the vblank */
+    CHECK(pace_sub_late_present(&c, 10, 0, next + 6000000, R) == 6000000, "no submit: from the vblank");
+    /* how far the submit was past the vblank (pace_sub_note_work's hitch) */
+    CHECK(pace_sub_work_late(&c, 10, next - 5) == 0 && pace_sub_work_late(&c, 10, 0) == 0, "submit in time: 0");
+    CHECK(pace_sub_work_late(&c, 10, next + 7000000) == 7000000, "submit 7 ms past the vblank");
+}
+
+/* PR #157 r2: transient episodes (an area load, a texture decode, a scene change) do not count toward a loss. A tick
+ * whose own work ran more than PACE_SUB_LATE_DROP_NS past the vblank (a hitch), or a snapped replay (the scene
+ * changed), clears the loss window and opens PACE_SUB_GRACE ticks in which late presents still drop the next
+ * in-between picture but do not count. A display too slow outside such episodes still loses the schedule */
+static void test_sub_grace(void) {
+    PaceSub s;
+    pace_sub_reset(&s, 1, 0);
+    uint64_t n = 1;
+    int ev = PACE_SUB_EV_NONE;
+    /* a hitch, then ten ticks whose presents came back 6 ms late (the load's uploads in the swaps) */
+    pace_sub_show(&s, 1, n++, 1);
+    pace_sub_note_work(&s, 30000000);
+    pace_sub_end(&s, 1, 30000000, 0);
+    for (int i = 0; i < 20 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&s, 1, n++, 1);
+        ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    CHECK(ev != PACE_SUB_EV_LOST && s.losses == 0, "late presents after a hitch lost the schedule (losses %llu)",
+          (unsigned long long)s.losses);
+    CHECK(s.drops >= 9 && s.excused >= 9, "they still drop (drops %llu, excused %llu)", (unsigned long long)s.drops,
+          (unsigned long long)s.excused);
+    /* the grace runs out: the same late presents lose it */
+    for (int i = 0; i < PACE_SUB_GRACE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 0, 0, 0); }
+    for (int i = 0; i < 20 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&s, 1, n++, 1);
+        ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    CHECK(ev == PACE_SUB_EV_LOST, "after the grace late presents lose the schedule");
+    /* a submit a little past the vblank (the game's own vblank wait) is no hitch */
+    pace_sub_reset(&s, 1, 0);
+    ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 20 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&s, 1, n++, 1);
+        pace_sub_note_work(&s, PACE_SUB_LATE_DROP_NS);
+        ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    CHECK(ev == PACE_SUB_EV_LOST, "a submit at the threshold opened a grace");
+    /* a hitch clears the window: two late ticks, the hitch, then two more are not three */
+    pace_sub_reset(&s, 1, 0);
+    for (int i = 0; i < 2; i++) {
+        pace_sub_show(&s, 1, n++, 1);
+        pace_sub_end(&s, 1, 6000000, 6000000);
+        pace_sub_show(&s, 0, n++, 1);
+        pace_sub_end(&s, 0, 0, 0);
+    }
+    pace_sub_show(&s, 1, n++, 1);
+    pace_sub_note_work(&s, 20000000);
+    pace_sub_end(&s, 1, 20000000, 0);
+    for (int i = 0; i < PACE_SUB_GRACE; i++) { pace_sub_show(&s, 1, n++, 1); pace_sub_end(&s, 0, 0, 0); }
+    ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 2; i++) {
+        pace_sub_show(&s, 1, n++, 1);
+        ev = pace_sub_end(&s, 1, 6000000, 6000000);
+        pace_sub_show(&s, 0, n++, 1);
+        pace_sub_end(&s, 0, 0, 0);
+    }
+    CHECK(ev == PACE_SUB_EV_DROP && s.losses == 0, "the hitch cleared the late ticks before it (losses %llu)",
+          (unsigned long long)s.losses);
+    /* a snapped replay (a scene change: an area load follows) opens the grace too */
+    pace_sub_reset(&s, 1, 0);
+    CHECK(pace_sub_show(&s, 0, n++, 1) == 0 && s.snaps == 1, "snap");
+    pace_sub_end(&s, 0, 0, 0);
+    ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 20 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&s, 1, n++, 1);
+        ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    CHECK(s.losses == 0, "late presents after a scene change lost the schedule (losses %llu)", (unsigned long long)s.losses);
+    /* while lost a hitch changes nothing: the retry comes as counted */
+    pace_sub_reset(&s, 1, 0);
+    ev = PACE_SUB_EV_NONE;
+    for (int i = 0; i < 20 && ev != PACE_SUB_EV_LOST; i++) {
+        int sh = pace_sub_show(&s, 1, n++, 1);
+        ev = pace_sub_end(&s, sh, sh ? 6000000 : 0, sh ? 6000000 : 0);
+    }
+    long w = s.wait;
+    pace_sub_note_work(&s, 50000000);
+    CHECK(s.lost && s.wait == w && s.grace == 0, "a hitch while lost (wait %ld, grace %d)", s.wait, s.grace);
+}
+
+/* PR #157 r2: the FPS overlay counted game frames only, so it read 60 while 120 pictures a second were shown. It
+ * counts both: the game's ticks (the first composite of a tick) and every picture presented (the in-between one and
+ * the canonical one), and shows both while frame rate 120 runs */
+static void test_rate(void) {
+    PaceRate r;
+    memset(&r, 0, sizeof r);
+    uint64_t t = 5000000000ull;
+    for (int i = 0; i < 180; i++) {   /* 3 s of the schedule: an in-between picture, then the canonical one */
+        pace_rate_note(&r, t, 0);
+        pace_rate_note(&r, t + 8333333, 1);
+        t += PACE_PERIOD_NS;
+    }
+    CHECK(r.tick_hz > 59.5f && r.tick_hz < 60.5f, "schedule: %.2f game frames a second", r.tick_hz);
+    CHECK(r.pic_hz > 119.0f && r.pic_hz < 121.0f, "schedule: %.2f pictures a second", r.pic_hz);
+    char b[64];
+    pace_rate_label(b, sizeof b, &r, 1);
+    CHECK(!strcmp(b, "60.0 FPS | 120 Hz"), "label while frame rate 120 runs: '%s'", b);
+    for (int i = 0; i < 180; i++) {   /* lost: the canonical picture alone */
+        pace_rate_note(&r, t, 0);
+        t += PACE_PERIOD_NS;
+    }
+    CHECK(r.tick_hz > 59.5f && r.tick_hz < 60.5f && r.pic_hz > 59.5f && r.pic_hz < 60.5f, "lost: %.2f / %.2f",
+          r.tick_hz, r.pic_hz);
+    pace_rate_label(b, sizeof b, &r, 1);
+    CHECK(!strcmp(b, "60.0 FPS | 60 Hz"), "label while lost: '%s'", b);
+    pace_rate_label(b, sizeof b, &r, 0);
+    CHECK(!strcmp(b, "60.0 FPS"), "label at frame rate 60: '%s'", b);
+    /* every other tick with its in-between picture (drops): 90 a second */
+    for (int i = 0; i < 180; i++) {
+        pace_rate_note(&r, t, 0);
+        if (i & 1) pace_rate_note(&r, t + 8333333, 1);
+        t += PACE_PERIOD_NS;
+    }
+    CHECK(r.pic_hz > 89.0f && r.pic_hz < 91.0f, "half the in-between pictures: %.2f a second", r.pic_hz);
 }
 
 /* Codex F1: the top screen's window must be the one whose swaps wait. SDL's Wayland backend keeps one swap interval for
@@ -1150,6 +1301,8 @@ typedef struct {
     uint64_t anchors_sub, anchors_lost;
     uint64_t post;          /* the main thread's work after the canonical swap, before the pacer (platform.c: the Esc
                                menu, plat_qol_frame, a render-scale change), this tick */
+    uint64_t vbl_wait;      /* 0, or the game waits for the next guest vblank inside its frame (wait_vblank_paced with
+                               nothing presented yet: the title, the file select) and draws for this long after it */
 } Sim120;
 
 static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
@@ -1176,6 +1329,10 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     int want = pace_sub_want_next(&m->s), lost = m->s.lost;
     uint64_t e0 = m->c.epoch_ns, b0 = m->c.base, t0 = m->now;
     m->now += work;
+    if (m->vbl_wait) {   /* the game's own vblank wait, then its draws: the submit lands just past the guest vblank */
+        uint64_t vn = pace_clock_count(&m->c, m->now);
+        m->now = pace_clock_time(&m->c, vn + 1) + m->vbl_wait;
+    }
     uint64_t submit = m->now + 300000;   /* the composite: the tick's submit (platform.c g_work.end) */
     uint64_t count = pace_clock_count(&m->c, m->now);
     if (m->ticks && count - m->prev_count > m->max_step) m->max_step = count - m->prev_count;
@@ -1201,7 +1358,8 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     int ev = PACE_SOFT_WAIT;
     if (!lock) {
         late = pace_sub_late(&m->c, m->frame, m->now);
-        late_present = pace_sub_late_present(&m->c, m->frame, submit, swap_ret);
+        late_present = pace_sub_late_present(&m->c, m->frame, submit, swap_ret, m->d.R);
+        pace_sub_note_work(&m->s, pace_sub_work_late(&m->c, m->frame, submit));
         if (!lost && late > m->max_late) m->max_late = late;
         uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
         t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
@@ -1429,6 +1587,57 @@ static void test_sub_sim_post_swap(void) {
     }
 }
 
+/* PR #157 r2, Sean's log: at the title and the file select the game waits for the guest vblank inside its frame and
+ * submits just past it. On a matched 120 Hz panel the two presents then take up to a refresh after the submit (the
+ * canonical swap waits for the in-between picture's refresh): that is the display keeping up, not falling behind. At
+ * any display phase and driver queue depth the schedule must not be lost; the guest clock is never moved */
+static void test_sub_sim_vblank_wait(void) {
+    static const int qs[] = {1, 2};
+    static const uint64_t phases[] = {0, 1400000, 2800000, 4200000, 5600000, 7000000};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++)
+        for (unsigned pi = 0; pi < sizeof phases / sizeof *phases; pi++) {
+            Sim120 m;
+            sim120_init(&m, 120.0, phases[pi], qs[qi]);
+            m.vbl_wait = 1000000;
+            for (int t = 0; t < 3600; t++) sim120_tick(&m, 3000000 + (uint64_t)(t % 3) * 1500000, 1, 0);
+            CHECK(m.s.losses == 0 && m.lost_ticks == 0, "Q %d phase %llu: the game's vblank wait lost the schedule %llu "
+                  "times (%llu ticks at 60, %llu late from the presents)", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.s.losses, (unsigned long long)m.lost_ticks, (unsigned long long)m.s.present_late);
+            CHECK(m.c.epoch_ns == m.epoch0 && m.c.base == m.base0 && m.max_step == 1,
+                  "Q %d phase %llu: clock re-anchored or stepped %llu", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.max_step);
+            CHECK(m.d.qmax <= qs[qi], "Q %d: queue within the driver's", qs[qi]);
+            sim120_free(&m);
+        }
+}
+
+/* PR #157 r2, Sean's log: an area change (a hitch of 30 ms of work), then 20 ticks whose swaps wait 18 ms for the GPU
+ * (the new area's texture uploads), every 20 s: the schedule must ride it out (drops, no loss). The same swap waits
+ * without a hitch or scene change before them are a display too slow, and still lose it (test_sub_sim_heavy) */
+static void test_sub_sim_load_gpu(void) {
+    static const int qs[] = {1, 2};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++) {
+        Sim120 m;
+        sim120_init(&m, 120.0, 2100000, qs[qi]);
+        for (int t = 0; t < 7200; t++) {
+            int k = t % 1200 - 600;
+            sim120_tick(&m, k == 0 ? 30000000 : 4000000, 1, k > 0 && k <= 20 ? 18000000 : 0);
+        }
+        CHECK(m.s.losses == 0 && m.lost_ticks == 0, "Q %d: area loads lost the schedule %llu times (%llu ticks at 60)",
+              qs[qi], (unsigned long long)m.s.losses, (unsigned long long)m.lost_ticks);
+        CHECK(m.s.present_late >= 6 && m.s.excused == m.s.present_late, "Q %d: late from the presents %llu, excused %llu",
+              qs[qi], (unsigned long long)m.s.present_late, (unsigned long long)m.s.excused);
+        CHECK(m.anchors_sub == 0, "Q %d: the guest clock was re-anchored", qs[qi]);
+        sim120_free(&m);
+    }
+    /* control: the same swap waits, no hitch before them, lose it */
+    Sim120 m;
+    sim120_init(&m, 120.0, 2100000, 1);
+    for (int t = 0; t < 1200; t++) sim120_tick(&m, 4000000, 1, t >= 600 && t < 620 ? 18000000 : 0);
+    CHECK(m.s.losses >= 1, "a display too slow without a hitch before it kept the schedule");
+    sim120_free(&m);
+}
+
 int main(void) {
     test_grid();
     test_clock();
@@ -1450,6 +1659,9 @@ int main(void) {
     test_sub_eligible();
     test_sub_state();
     test_sub_late();
+    test_sub_late_present();
+    test_sub_grace();
+    test_rate();
     test_sub_window_ok();
     test_vsync_ask();
     test_sub_status();
@@ -1464,6 +1676,8 @@ int main(void) {
     test_sub_sim_vrr_lost();
     test_sub_sim_load_bursts();
     test_sub_sim_post_swap();
+    test_sub_sim_vblank_wait();
+    test_sub_sim_load_gpu();
     if (g_fail) {
         fprintf(stderr, "pacing_test: %d of %d checks failed\n", g_fail, g_checks);
         return 1;
