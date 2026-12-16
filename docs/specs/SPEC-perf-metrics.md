@@ -424,7 +424,10 @@ perf: t=120 n=600 fps=59.98 p50=16.67 p95=16.91 p99=17.42 low1=55.12 max=41.20(t
 Fields: `t` integer seconds since `plat_init`; `n`, `>20`, `>33`, `late`, `x` integers; `fps`,
 `low1` and every ms field 2 decimals; `hitch` 1 decimal plus `%`; `late` / `hitch` print `-` when
 speed is 0 or less. `mode` reuses the existing `pace:` names (`platform.c:3239-3241`): `soft`,
-`soft+vsync`, `vsync-lock`, `speed`, `unlimited`, `legacy`, `legacy-vsync-lock`. Suffixes appear only
+`soft+vsync`, `vsync-lock`, `speed`, `unlimited`, `legacy`, `legacy-vsync-lock`. `vsync-lock` (the
+swap paces the game) needs a swap interval of k on a k x 60 Hz display: VSync On or Auto at 60 Hz, or
+Auto at 120 / 180 / 240 Hz on Linux. The Windows build's Auto waits at most one refresh
+(`pace_vsync_auto`), so at 120 / 180 / 240 Hz it shows `soft+vsync`. Suffixes appear only
 when they apply: `speed=<pct>`; `lat50=<ms> lat95=<ms>` (Phase 2, at least 5 samples in the window);
 `gpu50=<ms> gpu99=<ms>` (Phase 3); `gpu=sw` when `GL_RENDERER` names llvmpipe or softpipe.
 
