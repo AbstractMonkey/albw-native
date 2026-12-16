@@ -577,7 +577,7 @@ typedef struct {
 
 static UiOsdToast g_osd_toasts[UI_OSD_MAX];
 static int g_osd_count;
-static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures shown a second (pacing.h) */
+static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
 
 static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms) {
     if (!label) label = "";

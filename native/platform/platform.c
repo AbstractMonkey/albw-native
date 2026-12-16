@@ -3856,7 +3856,8 @@ void plat_end_frame(void) {
     frame_pace(now, swap_ret);
     perf_pace_end();
     {   /* Debug > Show FPS: game frames per second in the window title, updated twice a second; with frame_rate 120's
-           schedule also the pictures shown a second (the in-between ones too) */
+           schedule also the pictures presented a second (the in-between ones too: swaps issued; no
+           platform reports which ones the compositor showed, SPEC 8.4 gate (2)) */
         static uint64_t t0; static int n, pics, shown;
         n++;
         pics += 1 + (g_sub_tick != 0);

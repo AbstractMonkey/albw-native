@@ -840,7 +840,22 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        while 120 pictures a second were shown, and the owner took that for 120 failing. With frame rate 120 active it
        now reads `60.0 FPS | 120 Hz`: game frames, then pictures presented a second (in-between and canonical; 60 while
        lost, 90 while every other one is dropped). `pace_rate_note` / `pace_rate_label` (pacing.h, `test_rate`); the
-       window title's Show FPS says the same.
+       window title's Show FPS says the same. The figure counts the swaps the game issues (the pill: its composites of
+       the primary window): no platform here reports which pictures the compositor or the panel actually showed (gate
+       (2)), so a compositor that discards an in-between picture is not seen; the README says "presents", not "shows".
+     - *After the GPT (Codex) review of this policy (2026-12-15).* The grace was renewable without end: a hitch or a
+       snap within it reloaded it, so a display too slow for two presents a tick with a hitch every 30 ticks (a load
+       that never ends, or late starts the slow display makes itself: a tick back 12 ms late plus 9 ms of work lands
+       more than 4 ms past the next vblank) excused every late present and never lost the schedule
+       (`test_sub_sim_hitch_slow`: 0 losses and 1673 excused in 60 s before; 13 losses and 3169 of 3600 ticks at 60
+       after). An episode's grace now lasts `PACE_SUB_GRACE_MAX` (180) ticks at most, and the next episode may start only
+       after `PACE_SUB_LOST_WINDOW` (60) ticks judged without one, so such a display loses within about 4 s of play.
+       Ticks in a grace no longer count toward the 300 that forgive the backoff (they forgave it while their late
+       presents were excused). The area loads modelled above still ride through (`test_sub_sim_load_gpu`). Kept: a
+       tick submitted past the vblank has one refresh plus the usual 4 ms tolerance for its presents (the same
+       tolerance an on-time tick has past the vblank); a display whose presents need between a refresh and a refresh
+       plus 4 ms after such a submit keeps the schedule at about 90 pictures a second (every other in-between picture
+       dropped) rather than losing it. Whether that should count is the same vblank-wait ambiguity as the drop rule.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
