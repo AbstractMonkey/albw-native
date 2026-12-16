@@ -380,6 +380,7 @@ typedef struct {              /* a kept draw node's camera-scope entry */
 /* skinned-palette scope (Wave 2F.2): a skeleton snapshot and a palette record of the skin store (interp.h) */
 typedef struct {
     uint32_t skel, model, res;          /* identity: the first non-zero model, the first ResModel */
+    uint32_t res2;                      /* RES_MULTI: the second distinct ResModel (pairing: the sets must share one) */
     uint16_t nbones;
     uint8_t mode, flags;                /* INTERP_SKEL_* */
     uint32_t parent, rec, w;            /* payload offsets (Frame.skb) */
@@ -908,6 +909,7 @@ static int32_t ip_skel_get(Frame *f, const InterpSkinSkelSrc *s, uint32_t res) {
             if (!e->res) e->res = res;
             else if (e->res != res && !(e->flags & INTERP_SKEL_RES_MULTI)) {
                 e->flags |= INTERP_SKEL_RES_MULTI;
+                e->res2 = res;
                 g_perf.skin_res_multi++;
             }
         }
@@ -1393,19 +1395,53 @@ static void ip_pal_orphan(Frame *f, int32_t rec, uint32_t skel) {
     if (rec >= 0) ip_skel_inval(f, f->skp[rec].skel, f->skp[rec].skel_addr, INTERP_SKIN_SNAP_MISMATCH);
     else ip_skel_inval(f, -1, skel, INTERP_SKIN_SNAP_BUDGET);
 }
+/* the draw's skinning: 1 when its program reads the palette (smooth or rigid skinning: c25 .. c84 by bone index), 0
+   when it reads only UnivReg[0] (c25..c27, the model or a kind-0 matrix: render/h3d.c skin_rigid without b2). The
+   variant's H3D_SKIN (-ss / -s2 always smooth, -rs rigid by b2, any / -u2 smooth by b1 or rigid by b2) and the draw's
+   bools; no state block or VSF block: 1 (as if it read them all) */
+static int ip_draw_skinned(const Frame *f, uint32_t vsf, const uint8_t *p) {
+    uint32_t stb, vsb;
+    memcpy(&stb, p + offsetof(InterpDraw, blk) + INTERP_BLK_STATE * sizeof(uint32_t), sizeof stb);
+    if (!vsf || !stb || ip_rec_hdr(f, stb)->len < render_cap_state_size()) return 1;
+    memcpy(&vsb, f->arena + vsf + IP_VSB_OFF, sizeof vsb);
+    int skin = render_cap_state_variant(f->arena + stb) & 7;
+    if (skin == H3D_SKIN_SS || skin == H3D_SKIN_S2) return 1;
+    if (skin == H3D_SKIN_RS) return (int)(vsb >> 2 & 1);
+    return (vsb & 6u) != 0;
+}
+/* the draw reads a register of the claim that is still the claim's own (c25..c27 unskinned, any of them skinned) */
+static int ip_draw_reads_claim(const Frame *f, const IpClaim *cl, int32_t pc, const int32_t *own, int skinned) {
+    (void)f;
+    int hi = skinned ? RENDER_VS_FLOATS : 28;
+    for (int r = cl->reg; r < cl->reg + cl->count && r < hi; r++)
+        if (r >= 25 && own[r] == pc) return 1;
+    return 0;
+}
 /* an RPROG_H3D_DEFAULT draw (node n, VSF block vsf, record payload p) against the active palette claim pc. took_model:
-   the draw took an intact model-scope claim */
+   the draw took an intact model-scope claim. A draw that reads registers of the claim but does not take it (stale, or the
+   claim partly overwritten, before or after another draw took it) shows them as the current frame wrote them while the
+   skeleton's other draws are patched: its skeleton snaps (never a partial skeleton). A draw that reads none of them (an
+   unskinned draw whose c25..c27 another write replaced: the wall strip, an unskinned model's matrix) is not the
+   skeleton's */
 static void ip_pal_draw(Frame *f, uint32_t n, int32_t pc, uint32_t vsf, const uint8_t *p, int took_model, const int32_t *own) {
     IpClaim *cl = &f->claim[pc];
     unsigned nown = 0;
     for (int r = cl->reg; r < cl->reg + cl->count; r++) nown += own[r] == pc;
+    if (!nown) return;   /* wholly superseded */
+    int skinned = ip_draw_skinned(f, vsf, p);
+    int reads = ip_draw_reads_claim(f, cl, pc, own, skinned);
     if (nown == cl->count) {   /* intact: the draw's if its registers are the claimed writes bit for bit */
         bool same = vsf != 0;
         for (uint32_t s = 0; s < cl->nseg && same; s++) {
             const IpSeg *sg = &f->seg[cl->seg0 + s];
             same = !memcmp(f->arena + vsf + IP_F(sg->reg), f->arena + sg->voff, (size_t)sg->count * 4 * sizeof(float));
         }
-        if (!same) { g_perf.pal_stale++; return; }
+        if (!same) {   /* a writer the op stream does not show (the immediate API) */
+            g_perf.pal_stale++;
+            if (reads && cl->key >= 0) ip_skel_inval(f, f->skp[cl->key].skel, f->skp[cl->key].skel_addr, INTERP_SKIN_SNAP_MISMATCH);
+            else if (reads) ip_skel_inval(f, -1, cl->a, INTERP_SKIN_SNAP_MISMATCH);
+            return;
+        }
         cl->drawn = 1;
         g_perf.pal_owned++;
         if (cl->key < 0) return;
@@ -1429,12 +1465,16 @@ static void ip_pal_draw(Frame *f, uint32_t n, int32_t pc, uint32_t vsf, const ui
         }
         return;
     }
-    /* partly owned: written over before any draw took it - unless by an unskinned model's tagged matrix this draw takes
-       (a sub-mesh that writes its palette and draws nothing, then a model at the same register). Wholly superseded, or
-       partly after its draw (the next mesh's write): nothing */
-    if (!nown || cl->drawn || cl->judged) return;
-    cl->judged = 1;
-    if (took_model) { g_perf.pal_overwrite_model++; return; }
+    /* partly owned: a draw that does not read what is left of it is not the skeleton's (counted once when an unskinned
+       model's tagged matrix took the registers of a palette no draw took: a sub-mesh that writes its palette and draws
+       nothing, then a model at the same register) */
+    if (!reads) {
+        if (took_model && !cl->drawn && !cl->judged) {
+            cl->judged = 1;
+            g_perf.pal_overwrite_model++;
+        }
+        return;
+    }
     if (cl->key >= 0) ip_skel_inval(f, f->skp[cl->key].skel, f->skp[cl->key].skel_addr, INTERP_SKIN_SNAP_OVERWRITTEN);
     else ip_skel_inval(f, -1, cl->a, INTERP_SKIN_SNAP_OVERWRITTEN);
 }
@@ -2219,13 +2259,14 @@ static int ip_verify(void);
 static const char *const CUT_BIT_NAME[INTERP_SKIN_CUT_BITS] = {
     "same", "degenerate", "shear", "handedness", "scale-jump", "teleport", "turn", "pending", "nonconsec", "proj",
     "antipodal", "singular", "hierarchy", "uv-wrap", "nonfinite", "ssc-flip", "ssc-mismatch", "degenerate-ssc"};
-/* the same skeleton at both ends: bone count, mode, parents, ResModel (or several at both ends) and, when both are known
-   and neither end names several, the model */
+/* the same skeleton at both ends: bone count, mode, parents, ResModel (or several at both ends, sharing one of the first
+   two of each) and, when both are known and neither end names several, the model */
 static int ip_skel_ident(const Frame *c, const SkSkel *a, const Frame *p, const SkSkel *b) {
     if (a->nbones != b->nbones || a->mode != b->mode) return 0;
     if (memcmp(c->skb + a->parent, p->skb + b->parent, (size_t)a->nbones * 2)) return 0;
     unsigned am = a->flags & INTERP_SKEL_RES_MULTI, bm = b->flags & INTERP_SKEL_RES_MULTI;
     if (am != bm || (!am && a->res != b->res)) return 0;
+    if (am && a->res != b->res && a->res != b->res2 && a->res2 != b->res && a->res2 != b->res2) return 0;   /* disjoint */
     if (a->model && b->model && !((a->flags | b->flags) & INTERP_SKEL_MODEL_MULTI) && a->model != b->model) return 0;
     return 1;
 }
@@ -2258,7 +2299,7 @@ static __attribute__((noinline)) void ip_skin_pair(Frame *c, const Frame *p) {
         int32_t px = -1;
         if (r == INTERP_SKIN_LERPED) {
             px = ip_skel_find(p, cs->skel);
-            if (px < 0) r = INTERP_SKIN_SNAP_NO_PREV;
+            if (px < 0 || !p->sks[px].ndraw) r = INTERP_SKIN_SNAP_NO_PREV;   /* none, or the previous picture drew none of it */
             else if (p->sks[px].why) r = INTERP_SKIN_SNAP_PREV_INVALID;
             else if (!ip_skel_ident(c, cs, p, &p->sks[px])) r = INTERP_SKIN_SNAP_IDENTITY;
         }
@@ -2366,11 +2407,14 @@ static __attribute__((noinline)) void ip_skin_eval(Frame *c, const Frame *p, flo
         if (g_sres[i] != 0xFF) rc->skin[g_sres[i]]++;
     g_skin_live = 1;
 }
-/* ALBW_INTERP_VERIFY, per paired replay: an alpha 0 record / pairing consistency check. For each LERPED skeleton the
-   alpha 0 evaluation (interp_skel_eval_ex at alpha 0 is a copy of the previous snapshot's world matrices) rebuilds every
-   current record that has a validated twin in the previous frame's skeleton (same mesh, sub-mesh or bone, path, start
-   register, kind, matrix count), and the result must equal, bit for bit, the floats the previous frame drew there. It
-   checks the pairing key, the snapshots and the static bones / inverse binds across frames, not the interpolation */
+/* ALBW_INTERP_VERIFY, per paired replay: an alpha 0 record consistency check. For each LERPED skeleton the alpha 0
+   evaluation (interp_skel_eval_ex at alpha 0 is a copy of the previous snapshot's world matrices) rebuilds every current
+   record a draw took that has a twin in the previous frame's skeleton (same mesh, sub-mesh or bone, path, start register;
+   a twin a draw took there), and the result must equal, bit for bit, the floats the previous frame drew there; a twin
+   whose kind or matrix count differs fails. Both sides come from the paired previous skeleton, so it checks the current
+   records' static bones / inverse binds / kind against the previous frame's and the snapshots against what was drawn, not
+   which previous skeleton the pairing chose (an address reused by another instance of the same mesh passes) and not the
+   interpolation */
 static uint64_t g_skv_checked, g_skv_failed;
 static int32_t *g_vbh; static uint32_t g_capvbh;   /* previous skeleton -> its first record (bucket list) */
 static int32_t *g_vbn; static uint32_t g_capvbn;
@@ -2380,7 +2424,7 @@ static __attribute__((noinline)) void ip_skin_verify(const Frame *c, const Frame
     for (uint32_t i = 0; i < p->nsks; i++) g_vbh[i] = -1;
     for (uint32_t k = p->nskp; k-- > 0;) {
         const SkPal *r = &p->skp[k];
-        if (r->status != INTERP_PALCAP_OK || r->verb || r->claim < 0 || r->skel < 0) continue;
+        if (r->status != INTERP_PALCAP_OK || r->verb || r->claim < 0 || !r->ndraw || r->skel < 0) continue;
         g_vbn[k] = g_vbh[r->skel];
         g_vbh[r->skel] = (int32_t)k;
     }
@@ -2403,21 +2447,20 @@ static __attribute__((noinline)) void ip_skin_verify(const Frame *c, const Frame
     float pal[INTERP_PALETTE_MAX * 12];
     for (uint32_t k = 0; k < c->nskp; k++) {
         const SkPal *r = &c->skp[k];
-        if (r->status != INTERP_PALCAP_OK || r->verb || r->claim < 0 || r->skel < 0) continue;
+        if (r->status != INTERP_PALCAP_OK || r->verb || r->claim < 0 || !r->ndraw || r->skel < 0) continue;
         const SkPair *q = &c->spr[r->skel];
         if (q->res != INTERP_SKIN_LERPED) continue;
         int32_t t = g_vbh[q->prev];
         while (t >= 0) {
             const SkPal *o = &p->skp[t];
-            if (o->mesh == r->mesh && o->idx == r->idx && o->path == r->path && o->start == r->start && o->kind == r->kind &&
-                o->nb == r->nb)
-                break;
+            if (o->mesh == r->mesh && o->idx == r->idx && o->path == r->path && o->start == r->start) break;
             t = g_vbn[t];
         }
         if (t < 0) continue;   /* no twin drawn in the previous frame: nothing to compare */
         const IpClaim *cl = &p->claim[p->skp[t].claim];
-        int n = ip_rec_palette(c, r, w0 + wo[r->skel], c->sks[r->skel].nbones, pal);
-        int ok = n == r->nb && 3 * n == cl->count;
+        int ok = p->skp[t].kind == r->kind && p->skp[t].nb == r->nb;   /* the same sub-mesh's static data changed: a failure */
+        int n = ok ? ip_rec_palette(c, r, w0 + wo[r->skel], c->sks[r->skel].nbones, pal) : -1;
+        ok = ok && n == r->nb && 3 * n == cl->count;
         for (uint32_t g = 0; ok && g < cl->nseg; g++) {
             const IpSeg *sg = &p->seg[cl->seg0 + g];
             ok = !memcmp(p->arena + sg->voff, pal + 4 * (sg->reg - cl->reg), (size_t)sg->count * 4 * sizeof(float));
@@ -2427,7 +2470,7 @@ static __attribute__((noinline)) void ip_skin_verify(const Frame *c, const Frame
         g_skv_failed++;
         if (ip_log_due(g_skv_failed))
             fprintf(stderr, "interp-verify-fail: submission %u: skin: skeleton %#x record %u (mesh %#x %s %u, c%u, %u "
-                    "matrices) rebuilt at alpha 0 is not the previous frame's palette (alpha 0 record / pairing check)\n",
+                    "matrices) rebuilt at alpha 0 is not the previous frame's palette (alpha 0 record check)\n",
                     (unsigned)c->submission_id, c->sks[r->skel].skel, (unsigned)k, r->mesh, r->path ? "bone" : "sub-mesh",
                     (unsigned)r->idx, (unsigned)r->start, (unsigned)r->nb);
     }

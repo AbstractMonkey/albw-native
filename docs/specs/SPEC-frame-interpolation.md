@@ -422,8 +422,8 @@ from `c79..c84` down to `c37..c42` overlap bone palettes and straddle 16-registe
      palette ops just wrote and **validates** it: the palette rebuilt from the snapshot
      (`interp_skin_palette`, the same `mtx34` product order as `sdk/h3d.c`, both `-ffp-contract=off`)
      must equal the claimed floats bit for bit, else the skeleton snaps (mismatch). The 16-register
-     chunks do not matter (one claim spans them); a palette partly overwritten before its own draw
-     snaps the skeleton (the overwrite rule, 6.2.4). The `c79`-down vertex-light overlap is **detected
+     chunks do not matter (one claim spans them); a draw that reads what is left of a partly overwritten
+     palette, before or after another draw took it, snaps the skeleton (the overwrite rule, 6.2.4). The `c79`-down vertex-light overlap is **detected
      per draw, not made immune**: a draw that takes a palette claim, has `B(12)` and a variant that runs
      `vertex_lights`, and whose palette reaches the light registers (`c[85 - 6 n .. 84]`; `i0` is never
      uploaded, so `n = 1`, `c79..c84`) reads those registers as lights too, so its skeleton snaps
@@ -484,8 +484,9 @@ in `native/render/test/interp_test.c`:
    - **Result:** Watertight joints AND rigid, zero-shrinkage 60° sword swings / spin attacks!
    - **Implementation (2F.2, `render/interp.c` `ip_skin_pair` / `ip_skin_eval` / `ip_patch_for`):**
      - *Pairing key.* A current skeleton with a claimed draw pairs with the previous frame's skeleton at
-       the same address when both are valid and their bone count, scale mode, parent array, ResModel (or
-       both named by several ResModels in their submission) and, when both are known and neither is
+       the same address when both are valid, the previous picture drew it, and their bone count, scale mode,
+       parent array, ResModel (or both named by several ResModels in their submission, sharing one of the
+       first two) and, when both are known and neither is
        named by several models (`MODEL_MULTI`), the model instance are equal. Palette records are not
        paired: a record's palette is a function of the skeleton pair and its own static bones and inverse
        binds, so draw order, pass count and sub-mesh culling do not matter. `interp_skel_prepare_ex` runs
@@ -493,10 +494,14 @@ in `native/render/test/interp_test.c`:
        when both sides have one known model; `interp_skel_eval_ex` runs once per paired replay at alpha.
      - *Snaps (the whole skeleton, never part of it: every draw of it shows the current palette, counted
        by reason, `InterpSkinResult`).* Capture: bounds, budget, kind (any record of the skeleton).
-       Walk: validation mismatch (or a tag with no write before it), a palette partly overwritten before
-       its own draw (unless the overwriting draw takes an unskinned model's intact tagged matrix:
-       `overwrite-by-model`, nothing snaps), a vertex-light overlap (6.1 item 3). Pairing: no previous
-       skeleton at that address, the previous skeleton invalid (what it showed is not its snapshot),
+       Walk: validation mismatch (or a tag with no write before it), a draw that reads registers of the
+       active palette without taking it - changed by a writer the stream does not show (stale), or left of
+       a palette partly overwritten before or after another draw took it (a skinned draw reads `c25..c84`,
+       an unskinned one `c25..c27` only: an unskinned draw whose `c25..c27` an unskinned model's matrix or
+       the wall strip replaced reads none of it, nothing snaps; counted `overwrite-by-model` when a tagged
+       model took them), a vertex-light overlap (6.1 item 3). Pairing: no previous skeleton at that
+       address or none of it drawn in the previous picture, the previous skeleton invalid (what it showed
+       is not its snapshot),
        identity (the key above differs). Prepare: the guards above and 2F.1's (teleport, shear,
        singular, hierarchy, non-finite, handedness, scale jump, SSC flip / mismatch / degenerate frame;
        mode 2 under a non-uniform parent scale cuts, counted apart). Evaluate: the in-between skeleton
@@ -832,12 +837,14 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        `da042c1eeb` (class A), VERIFY 6400 / 6400, `skin=65926/0`. Fresh-process load at 300 to 1000 of both states in
        both modes: all four `c7c6174120` (both states were saved in class A), VERIFY 1000 / 1000, `skin=13388/0`. Kill
        switch `ALBW_INTERP_SKIN=0` + VERIFY to 7000: class A, `skin=0/0`, PASS.
-     - *What the skin VERIFY shows.* Each paired replay also evaluates the pair at alpha 0, rebuilds every current
-       record that has a validated twin in the previous frame (same mesh, sub-mesh or bone, path, start register) and
-       compares it bit for bit with the floats the previous frame drew there; a failure makes the verdict FAIL. At alpha
-       0 `interp_skel_eval_ex` copies the previous skeleton, so this checks the pairing key, the snapshots and the static
-       bones / inverse binds across frames, not the interpolation itself (the sandbox's replay tests and the
-       screenshots do that). The alpha 1 compare (`verified=N mismatched=0`) still runs before the patched replay;
+     - *What the skin VERIFY shows.* Each paired replay also evaluates the pair at alpha 0, rebuilds every drawn current
+       record that has a drawn twin in the previous frame (same mesh, sub-mesh or bone, path, start register; a twin of
+       another kind or matrix count fails) and compares it bit for bit with the floats the previous frame drew there; a
+       failure makes the verdict FAIL. At alpha 0 `interp_skel_eval_ex` copies the previous skeleton and the twin comes
+       from that same skeleton, so this checks the snapshots against what was drawn and the static bones / inverse
+       binds / kind across frames. It does not check which previous skeleton the pairing chose (an address reused by
+       another instance of the same mesh passes), nor the interpolation itself (the sandbox's replay tests and the
+       screenshots do that). `skin=0/0` passes on its own: the gate scripts require `skin=n/0` with n > 0. The alpha 1 compare (`verified=N mismatched=0`) still runs before the patched replay;
        that patched uploads do not leak into a later alpha 1 replay is shown by the sandbox (`pal_patch_paired`).
      - *Screenshots.* A state saved at frame 8990 of the full route, loaded at 300 in two fresh processes (normal and
        `ALBW_INTERP_SKIN=0`), Link walking right then down, `ALBW_WIN_SHOT` at f - 1 and f for every 4th f in 320..640:

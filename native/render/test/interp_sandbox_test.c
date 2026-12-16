@@ -7314,6 +7314,9 @@ static void tp_map(void) {
         if ((uintptr_t)p != hints[k]) { munmap(p, TP_MAP); continue; }   /* an old kernel ignored the flag */
         g_tpm = p;
     }
+#ifdef __linux__
+    CHECK(g_tpm != NULL);   /* never skipped on Linux (adjudication 2F.2 Codex 8), as h3d_fixture_init */
+#endif
     if (!g_tpm) printf("interp_sandbox_test: no fixed low block for the palette-scope game memory: section 32 skipped\n");
 }
 static uint32_t tp_addr(uint32_t off) { return (uint32_t)(uintptr_t)g_tpm + off; }
@@ -8023,7 +8026,8 @@ static void test_pal_mismatch_stale(void) {
     InterpFrameInfo fi;
     CHECK(interp_debug_frame_info(0, &fi) && fi.skels_valid == 1);
     /* stale: a write the op stream does not show (the immediate API) between the palette and its draw - the draw is not
-       the palette's (counted), nothing is invalidated */
+       the palette's (counted). It reads the palette's registers (an unskinned draw: c25..c27 of the palette at c25), so it
+       shows them as the current frame wrote them: the skeleton snaps (adjudication 2F.2 Opus 1, never a partial skeleton) */
     static const float junk[12] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9};
     g_tpal[0].skew = 0;
     const TStep sst[] = {S_PAL(0, 25), {TS_VSF_DIRECT, 0, 0, 30, junk}, S_DRAW, S_PAL(1, 25), S_DRAW, S_END};
@@ -8031,10 +8035,24 @@ static void test_pal_mismatch_stale(void) {
     TP_TWO(sst, sst, sk, 2, 0.2f, 0.25f);
     interp_perf_get(&q1);
     tp_pdelta(&q0, &q1, inval, pair);
-    CHECK(q1.pal_stale - q0.pal_stale == 2 && q1.pal_owned - q0.pal_owned == 2 && tp_only(inval, 0, 0));
+    CHECK(q1.pal_stale - q0.pal_stale == 2 && q1.pal_owned - q0.pal_owned == 2 && tp_only(inval, INTERP_SKIN_SNAP_MISMATCH, 2));
     CHECK(tp_rec(0, 0).claimed == 1 && tp_rec(0, 0).draws == 0 && tp_rec(0, 1).draws == 1);
-    TP_WHY(tp_sk(0, 0), INTERP_SKIN_LERPED, -1);   /* no claimed draw: not paired */
+    TP_WHY(tp_sk(0, 0), INTERP_SKIN_SNAP_MISMATCH, -1);   /* no claimed draw: not paired */
     TP_WHY(tp_sk(0, 1), INTERP_SKIN_LERPED, INTERP_SKIN_LERPED);
+    /* the palette at c40: an unskinned stale draw reads none of it (c25..c27 only) - not the skeleton's, nothing snaps;
+       a skinned one (-ss) reads it - the skeleton snaps */
+    const TStep nst[] = {S_PAL(0, 40), {TS_VSF_DIRECT, 0, 0, 45, junk}, S_DRAW, S_PAL(1, 25), S_DRAW, S_END};
+    const TStep kst[] = {S_PAL(0, 40), {TS_VSF_DIRECT, 0, 0, 45, junk}, S_DRAWV(H3D_VARIANT(H3D_SKIN_SS, 0, 0)), S_PAL(1, 25),
+                         S_DRAW, S_END};
+    for (int k = 0; k < 2; k++) {
+        interp_perf_get(&q0);
+        TP_TWO(k ? kst : nst, k ? kst : nst, sk, 2, 0.2f, 0.25f);
+        interp_perf_get(&q1);
+        tp_pdelta(&q0, &q1, inval, pair);
+        CHECK(q1.pal_stale - q0.pal_stale == 2 && tp_only(inval, k ? INTERP_SKIN_SNAP_MISMATCH : 0, k ? 2 : 0));
+        TP_WHY(tp_sk(0, 0), k ? INTERP_SKIN_SNAP_MISMATCH : INTERP_SKIN_LERPED, -1);
+        TP_WHY(tp_sk(0, 1), INTERP_SKIN_LERPED, INTERP_SKIN_LERPED);
+    }
 }
 
 static void test_pal_overwritten(void) {
@@ -8056,14 +8074,30 @@ static void test_pal_overwritten(void) {
     CHECK(tp_rec(0, 0).claimed == 1 && tp_rec(0, 0).draws == 0);
     /* (no draw took a claim of it: not paired, and its draws show the current palette either way) */
     CHECK(tp_sk(0, 0).why == INTERP_SKIN_SNAP_OVERWRITTEN);
-    /* the same write after the palette's draw (the next mesh's): nothing */
+    /* the same write after the palette's draw, then a draw that still reads the palette's registers (an unskinned one:
+       c25..c27; a skinned one: any): that draw shows the current palette while the first is patched - the skeleton snaps
+       (adjudication 2F.2 Opus 1, never a partial skeleton) */
     const TStep after[] = {S_PAL(0, 25), S_DRAW, {TS_VSF, 0, 1, 79, junk}, S_DRAW, S_END};
+    const TStep afterk[] = {S_PAL(0, 25), S_DRAW, {TS_VSF, 0, 1, 79, junk}, S_DRAWV(H3D_VARIANT(H3D_SKIN_SS, 0, 0)), S_END};
+    for (int k = 0; k < 2; k++) {
+        interp_perf_get(&q0);
+        TP_TWO(k ? afterk : after, k ? afterk : after, &sk, 1, 0.1f, 0.12f);
+        interp_perf_get(&q1);
+        tp_pdelta(&q0, &q1, inval, pair);
+        CHECK(tp_only(inval, INTERP_SKIN_SNAP_OVERWRITTEN, 2) && tp_only(pair, INTERP_SKIN_SNAP_OVERWRITTEN, 1));
+        CHECK(tp_rec(0, 0).draws == 1);
+        TP_WHY(tp_sk(0, 0), INTERP_SKIN_SNAP_OVERWRITTEN, INTERP_SKIN_SNAP_OVERWRITTEN);
+    }
+    /* an untagged matrix over c25..c27 after the palette's draw (the wall strip, func_00171510), then an unskinned draw:
+       it reads only that matrix, none of the palette - nothing */
+    float y[12];
+    tm_mtx(y, 0.5f, 1.0f, 2.0f, 3.0f);
+    const TStep wall[] = {S_PAL(0, 25), S_DRAW, {TS_VSF, 0, 0, 25, y}, S_DRAW, S_END};
     interp_perf_get(&q0);
-    TP_TWO(after, after, &sk, 1, 0.1f, 0.12f);
+    TP_TWO(wall, wall, &sk, 1, 0.1f, 0.12f);
     interp_perf_get(&q1);
     tp_pdelta(&q0, &q1, inval, pair);
     CHECK(tp_only(inval, 0, 0) && tp_only(pair, INTERP_SKIN_LERPED, 1));
-    CHECK(tp_rec(0, 0).draws == 1);
     TP_WHY(tp_sk(0, 0), INTERP_SKIN_LERPED, INTERP_SKIN_LERPED);
 }
 
@@ -8087,10 +8121,19 @@ static void test_pal_overwrite_model(void) {
     CHECK(tp_only(inval, 0, 0) && q1.pal_overwrite_model - q0.pal_overwrite_model == 2);
     CHECK(q1.model_owned - q0.model_owned == 2 && tp_rec(0, 0).claimed == 1 && tp_rec(0, 0).draws == 0);
     CHECK(tp_sk(0, 0).why == INTERP_SKIN_LERPED);
-    /* the same matrix written untagged (the draw takes no model claim): the palette was overwritten before a draw */
+    /* the same matrix written untagged (the wall strip's h3d_rec_matrix34: the draw takes no model claim) and an unskinned
+       draw: it reads only that matrix, none of the palette left - not the skeleton's, nothing snaps (adjudication 2F.2
+       Opus 3); a skinned draw reads the rest of the palette - overwritten before its draw, the skeleton snaps */
     const TStep un[] = {S_PAL(0, 25), {TS_VSF, 0, 0, 25, y}, S_DRAW, S_END};
+    const TStep unk[] = {S_PAL(0, 25), {TS_VSF, 0, 0, 25, y}, S_DRAWV(H3D_VARIANT(H3D_SKIN_SS, 0, 0)), S_END};
     interp_perf_get(&q0);
     TP_TWO(un, un, &sk, 1, 0.1f, 0.12f);
+    interp_perf_get(&q1);
+    tp_pdelta(&q0, &q1, inval, pair);
+    CHECK(tp_only(inval, 0, 0) && q1.pal_overwrite_model == q0.pal_overwrite_model);
+    CHECK(tp_sk(0, 0).why == INTERP_SKIN_LERPED);
+    interp_perf_get(&q0);
+    TP_TWO(unk, unk, &sk, 1, 0.1f, 0.12f);
     interp_perf_get(&q1);
     tp_pdelta(&q0, &q1, inval, pair);
     CHECK(tp_only(inval, INTERP_SKIN_SNAP_OVERWRITTEN, 2) && q1.pal_overwrite_model == q0.pal_overwrite_model);
@@ -8246,12 +8289,18 @@ static void test_skel_identity_reuse(void) {
     const TStep s0[] = {S_PAL(0, 25), S_DRAW, S_END}, s1[] = {S_PAL(1, 25), S_DRAW, S_END}, s2[] = {S_PAL(2, 25), S_DRAW, S_END};
     const TStep s3[] = {S_PAL(3, 25), S_DRAW, S_END};
     const TStep sm[] = {S_PAL(0, 25), S_DRAW, S_PAL(1, 25), S_DRAW, S_END};   /* two ResModels in one frame (RES_MULTI) */
+    uint32_t r3 = tp_res(8), r4 = tp_res(8);
+    g_tpal[4] = tp_pal(sk, tp_mesh(r3, 1, sub), ma, 0, 0);
+    g_tpal[5] = tp_pal(sk, tp_mesh(r4, 1, sub), ma, 0, 0);
+    g_tpal[6] = tp_pal(sk, m2, ma, 0, 0);
+    const TStep sd[] = {S_PAL(4, 25), S_DRAW, S_PAL(5, 25), S_DRAW, S_END};   /* two other ResModels (adjudication 2F.2 Codex 3) */
+    const TStep so[] = {S_PAL(6, 25), S_DRAW, S_PAL(4, 25), S_DRAW, S_END};   /* one shared with sm (r2), one not */
     uint32_t par = tp_r32(sk + 4);
-    for (int c = 0; c < 9; c++) {
+    for (int c = 0; c < 11; c++) {
         const TStep *p = s0, *q = s0;
         InterpSkinResult want = INTERP_SKIN_SNAP_IDENTITY;
         tp_pose(sk, 0.1f);
-        CHECK(tm_frame(g_tm_id++, c == 7 || c == 8 ? sm : s0) == 1);
+        CHECK(tm_frame(g_tm_id++, c >= 7 ? sm : s0) == 1);
         tp_pose(sk, 0.12f);
         switch (c) {
         case 0: tp_w32(sk + 8, 7); break;                                    /* the bone count */
@@ -8263,6 +8312,8 @@ static void test_skel_identity_reuse(void) {
         case 6: q = sm; break;                                               /* several ResModels now, one before */
         case 7: q = sm; want = INTERP_SKIN_LERPED; break;                    /* several at both ends */
         case 8: break;                                                       /* one now, several before */
+        case 9: q = sd; break;                                               /* several at both ends, disjoint */
+        case 10: q = so; want = INTERP_SKIN_LERPED; break;                   /* several at both ends, one shared */
         }
         (void)p;
         CHECK(tm_frame(g_tm_id++, q) == 1);
@@ -8304,6 +8355,17 @@ static void test_skel_prev_invalid(void) {
     interp_perf_get(&q1);
     tp_pdelta(&q0, &q1, inval, pair);
     CHECK(pair[INTERP_SKIN_SNAP_NO_PREV] == 1 && pair[INTERP_SKIN_LERPED] == 1);
+    TP_WHY(tp_sk(0, 1), INTERP_SKIN_LERPED, INTERP_SKIN_SNAP_NO_PREV);
+    /* a skeleton the previous frame snapshotted and validated but drew nothing of (its palette written, no draw): the
+       previous picture did not show that pose - no previous (adjudication 2F.2 Opus 2) */
+    const TStep undrawn[] = {S_PAL(0, 25), S_DRAW, S_PAL(2, 40), S_END};
+    interp_perf_get(&q0);
+    TP_TWO(undrawn, two, sk, 2, 0.1f, 0.12f);
+    interp_perf_get(&q1);
+    tp_pdelta(&q0, &q1, inval, pair);
+    CHECK(tp_only(inval, 0, 0) && pair[INTERP_SKIN_SNAP_NO_PREV] == 1 && pair[INTERP_SKIN_LERPED] == 1);
+    CHECK(tp_rec(1, 1).claimed == 1 && tp_rec(1, 1).draws == 0);
+    TP_WHY(tp_sk(1, 1), INTERP_SKIN_LERPED, -1);
     TP_WHY(tp_sk(0, 1), INTERP_SKIN_LERPED, INTERP_SKIN_SNAP_NO_PREV);
     /* the guards: a 10-unit jump of the whole skeleton under a still model cuts it (TELEPORT) */
     interp_perf_get(&q0);
@@ -8729,6 +8791,45 @@ static void pal_verify_endpoint_child(void) {
 }
 static void test_pal_verify_endpoint(void) { run_child(pal_verify_endpoint_child); }
 
+/* adjudication 2F.2 (Codex 5, 6): VERIFY compares a current record only with a twin the previous frame DREW (a palette
+   written and superseded before any draw is not what the previous picture showed), and a twin whose kind changed (the
+   same mesh, sub-mesh and register) fails instead of dropping out of the comparison */
+static void pal_verify_twin_child(void) {
+    interp_debug_set_producer_modes(1, -1, NULL);
+    tp_reset();
+    uint32_t sk = tp_skel(8, 0, 0.1f), res = tp_res(8), md = tp_model(0.5f);
+    TPSub sub[2] = {{1, 6, {0, 1, 2, 3, 4, 5}}, {1, 3, {1, 2, 3}}};
+    uint32_t me = tp_mesh(res, 2, sub);
+    g_tpal[0] = tp_pal(sk, me, md, 0, 0);
+    g_tpal[1] = tp_pal(sk, me, md, 1, 0);
+    const TStep pv[] = {S_PAL(0, 25), S_PAL(1, 25), S_DRAW, S_END};   /* sub-mesh 0's palette never drawn */
+    const TStep st[] = {S_PAL(0, 25), S_DRAW, S_PAL(1, 25), S_DRAW, S_END};
+    InterpProducerStats s0, s1;
+    tp_pose(sk, 0.1f);
+    CHECK(tp_frame(pv) == 1);
+    tp_pose(sk, 0.2f);
+    CHECK(tp_frame(st) == 1);
+    interp_producer_stats(&s0);
+    tp_replay();
+    interp_producer_stats(&s1);
+    CHECK(tp_rec(1, 0).claimed == 1 && tp_rec(1, 0).draws == 0 && tp_rec(0, 0).draws == 1);
+    CHECK(s1.skin_checked - s0.skin_checked == 1 && s1.skin_failed == s0.skin_failed);
+    /* sub-mesh 0 turns rigid (kind 2) between two frames: its twin fails */
+    uint32_t sm0 = tp_r32(me + 0x10);
+    tp_pose(sk, 0.3f);
+    CHECK(tp_frame(st) == 1);
+    *(uint8_t *)tp_ptr(sm0) = 2;
+    tp_pose(sk, 0.4f);
+    CHECK(tp_frame(st) == 1);
+    interp_producer_stats(&s0);
+    tp_replay();
+    interp_producer_stats(&s1);
+    CHECK(tp_rec(0, 0).status == INTERP_PALCAP_OK && tp_rec(0, 0).draws == 1 && tp_sk(0, 0).pair == INTERP_SKIN_LERPED);
+    CHECK(s1.skin_checked - s0.skin_checked == 2 && s1.skin_failed - s0.skin_failed == 1);
+    *(uint8_t *)tp_ptr(sm0) = 1;
+}
+static void test_pal_verify_twin(void) { run_child(pal_verify_twin_child); }
+
 static void test_palette_scope_replay(void) {
     tp_map();
     if (!g_tpm) return;
@@ -8742,6 +8843,7 @@ static void test_palette_scope_replay(void) {
     test_pal_eval_overflow();
     test_pal_kill_switch_replay();   /* forks */
     test_pal_verify_endpoint();      /* forks */
+    test_pal_verify_twin();          /* forks */
     h3d_debug_set_game_range(0, 0);
     g_tp_heap = NULL;
     interp_reset();

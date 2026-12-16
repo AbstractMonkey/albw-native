@@ -243,36 +243,43 @@ const char *interp_palcap_name(InterpPalCap s);
  * claimed floats. An RPROG_H3D_DEFAULT draw takes the active palette claim when every register of it is still the
  * claim's and its captured registers there equal the claimed writes (else "stale"). A skeleton is invalid for the frame
  * (all its draws then show the current palette) on any of its records' capture refusals (bounds, budget, kind; a bone
- * range refusal of a single-entry record only keeps that record's draws current), a validation mismatch, a palette
- * partly overwritten before its own draw (unless the overwriting draw is an unskinned model's tagged matrix), or a draw
+ * range refusal of a single-entry record only keeps that record's draws current), a validation mismatch, a draw that
+ * reads registers of the active claim without taking it (stale, or the claim partly overwritten before or after another
+ * draw took it; a skinned draw reads c25..c84, an unskinned one c25..c27 only, so an unskinned draw whose c25..c27
+ * another write replaced - an unskinned model's matrix, the wall strip - is not the skeleton's), or a draw
  * that reads its palette registers as vertex lights too (b12, a variant that runs vertex_lights: c[85 - 6 n .. 84] with
  * n = min(i0.x, 7) + 1 lights; render.c never uploads i0, so i0.x is 0 and the range is c79..c84). A paired replay
- * pairs each skeleton with a claimed draw with the previous frame's skeleton at the same address (equal bone count,
- * mode, parents, ResModel or both several, model when both are known and single) and prepares the pair once
+ * pairs each skeleton with a claimed draw with the previous frame's skeleton at the same address that the previous
+ * picture drew (equal bone count, mode, parents, ResModel or both several sharing one, model when both are known and
+ * single) and prepares the pair once
  * (interp_skel_prepare_ex): the result per skeleton is InterpSkinResult.
  * Per paired replay (2F.2 S4) each LERPED skeleton is evaluated at alpha (interp_skel_eval_ex) and every palette record of
  * it is rebuilt from the in-between skeleton (interp_skin_palette, finite and in range) BEFORE any draw is patched: one
  * failure snaps the whole skeleton for that replay (INTERP_SKIN_SNAP_EVAL_NONFINITE). A draw of a record of a lerped
  * skeleton gets its palette as one more InterpPatch span over c[start .. start + 3 nb - 1] (patch key entry: the record),
  * every other palette draw is the current frame's (verbatim). A main-camera cut (E13) patches nothing. With
- * ALBW_INTERP_VERIFY=1 each paired replay also rebuilds, from the alpha 0 evaluation, every current record that has a
- * validated twin (same mesh, sub-mesh / bone, path, start register) in the previous frame's skeleton and compares it bit
- * for bit with the floats the previous frame really drew there. At alpha 0 interp_skel_eval_ex is a copy of the previous
- * skeleton, so this checks the pairing, the snapshots and the static bones / inverse binds across frames - an alpha 0
- * record / pairing consistency check, not the interpolation (interp_sandbox_test and the screenshots check that).
+ * ALBW_INTERP_VERIFY=1 each paired replay also rebuilds, from the alpha 0 evaluation, every drawn current record that has
+ * a drawn twin (same mesh, sub-mesh / bone, path, start register) in the previous frame's skeleton and compares it bit
+ * for bit with the floats the previous frame really drew there (a twin of another kind or matrix count fails). At alpha 0
+ * interp_skel_eval_ex is a copy of the previous skeleton and the twin is looked up in that same skeleton, so this checks
+ * the snapshots against what was drawn and the static bones / inverse binds / kind across frames - an alpha 0 record
+ * consistency check. It does not check which previous skeleton the pairing chose (an address reused by another instance
+ * of the same mesh passes) nor the interpolation (interp_sandbox_test and the screenshots check that).
  * Counted InterpProducerStats.skin_checked / skin_failed: any failure makes the verify verdict FAIL. */
 typedef enum {
     INTERP_SKIN_LERPED = 0,          /* paired and prepared: interpolates */
     INTERP_SKIN_SAME,                /* paired, bit-identical: the current palette (nothing to patch) */
-    INTERP_SKIN_SNAP_NO_PREV,        /* no skeleton at that address in the previous frame */
+    INTERP_SKIN_SNAP_NO_PREV,        /* no skeleton at that address in the previous frame, or none of it drawn there */
     INTERP_SKIN_SNAP_PREV_INVALID,   /* the previous frame's skeleton failed its own walk (what it showed is not its
                                         snapshot) */
-    INTERP_SKIN_SNAP_IDENTITY,       /* the address names another skeleton (bone count, mode, parents, ResModel, model) */
+    INTERP_SKIN_SNAP_IDENTITY,       /* the address names another skeleton (bone count, mode, parents, ResModel(s),
+                                        model) */
     INTERP_SKIN_SNAP_BOUNDS,         /* a record refused at capture: bounds (or a canonical palette out of range) */
     INTERP_SKIN_SNAP_BUDGET,         /* ... the skin store's budget (or a tag with no record) */
     INTERP_SKIN_SNAP_KIND,           /* ... the tag disagrees with the sub-mesh */
-    INTERP_SKIN_SNAP_MISMATCH,       /* the claimed floats differ from the snapshot's palette, or the tag found no write */
-    INTERP_SKIN_SNAP_OVERWRITTEN,    /* a palette partly overwritten before its own draw */
+    INTERP_SKIN_SNAP_MISMATCH,       /* the claimed floats differ from the snapshot's palette, the tag found no write, or
+                                        a draw reads the palette's registers changed by a writer the stream does not show */
+    INTERP_SKIN_SNAP_OVERWRITTEN,    /* a draw reads what is left of a partly overwritten palette */
     INTERP_SKIN_SNAP_VERTL,          /* a draw reads palette registers as vertex lights too */
     INTERP_SKIN_SNAP_BONE_RANGE,     /* a bone >= the bone count in a record of more than one entry */
     INTERP_SKIN_SNAP_CUT,            /* interp_skel_prepare_ex's guards (InterpPerf.skin_cut_bits) */
@@ -671,7 +678,7 @@ typedef struct {
     uint64_t perf_admit[INTERP_ADMIT_COUNT];          /* ... replayed, by admission */
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
-    uint64_t skin_checked, skin_failed;               /* ALBW_INTERP_VERIFY: palette records the alpha 0 record / pairing
+    uint64_t skin_checked, skin_failed;               /* ALBW_INTERP_VERIFY: palette records the alpha 0 record
                                                          consistency check compared (see the skin scope above), failed */
     uint32_t last_id;
 } InterpProducerStats;
