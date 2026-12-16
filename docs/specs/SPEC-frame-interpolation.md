@@ -869,13 +869,24 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        tick of such a scene came back past the pacer's vblank; only the ones that showed an in-between picture are
        judged, so a judged late tick dropped the next one, which was not judged, and so on: every other in-between
        picture, 90 pictures a second (what the overlay showed).
-     - *Mechanism (confirmed).* In those scenes the game waits for the guest vblank inside its frame
-       (`wait_vblank_paced` with nothing presented yet), then works and presents. The pacer's late-now start never
-       sleeps there, so the game's wait ends at the pacer's own vblank and the tick ends its post-wait work (4-6 ms)
-       past it, every tick. Work alone cannot explain it: perf's `work99` (waits excluded) read 6.8-8.9 ms in the same
-       windows while the pacer's work estimate (waits included) sat at its 16.67 ms ceiling, the game ran at 59.9-60.0
-       ticks a second, and the longest frame of the t=50 window was `gfx_wait` (the scope of that wait). The presents
-       of such ticks keep a steady 2:1 cadence one vblank apart: nothing to catch up.
+     - *Mechanism (confirmed).* The game's frame waits for the vblank itself when none has passed since its last
+       wait: USA 00322880 (the frame's `vtbl+0x7C`) presents in its first `nngxCheckVSync` (`present_maybe`), then
+       calls the display context's wait (`vtbl+0x4C`, `wait_vblank_paced` with nothing presented) while the count
+       still equals `this+0xA0`, the count at the end of its last wait. With frame_rate 60 on the desktop the pacer
+       sleeps to the next vblank after every present (a late frame too: late-now is off there), so a vblank has
+       always passed and the game never waits. Frame_rate 120 starts a late tick at once (`pace_soft(speed, 1)`), so
+       after one late tick the pacer stops sleeping and the game's wait paces every tick: it ends at the vblank that
+       is the pacer's deadline, the game works, and its present lands 4-6 ms past that deadline, tick after tick. The
+       state holds until something changes the phase (an area change in the log), which is why whole scenes drop and
+       others none. Work alone cannot explain the lateness: perf's `work99` (waits excluded) read 6.8-8.9 ms in the
+       same windows while the pacer's work estimate (waits included) sat at its 16.67 ms ceiling, the game ran at
+       59.9-60.0 ticks a second, and the longest frame of the t=50 window was `gfx_wait` (the scope of that wait). The
+       presents keep a steady 2:1 cadence one vblank apart and land exactly where the pacer would have put them (the
+       game's work after a vblank): nothing to catch up. Seen in a run too (Linux, software GL, `ALBW_FPS=120
+       ALBW_FPS_FORCE=1`, boot to the first load, build with the fix): 247 of 432 ticks had the game's wait reach the
+       pacer's vblank, and 245 sub-frame ticks back more than 4 ms past it were in time after the wait (each a drop of
+       the next in-between picture before), 0 dropped. A software-GL run whose ticks all take longer than a vblank
+       never waits (a vblank has passed): 1 tick in 600 in another boot.
      - *Fix (F2 option (c)).* `sdk/gfx.c` `wait_vblank_paced` on the presenting thread reports the vblank it waited for
        (`plat_vblank_waited`; a weak no-op elsewhere). `pace_sub_frame` gives such a tick the vblank after the one it
        waited for as its deadline, the same budget a tick the pacer woke at that vblank has; the drop rule, the present
