@@ -454,6 +454,16 @@ static int degenerate3(const float s[3])
     return !(fabsf(s[0]) >= INTERP_MIN_SCALE && fabsf(s[1]) >= INTERP_MIN_SCALE && fabsf(s[2]) >= INTERP_MIN_SCALE);
 }
 
+/* the 3x3 part's column lengths (the accumulated scale of a mode-2 world matrix) differ by more than 1e-3 relative */
+static int nonuniform3(const float m[12])
+{
+    float l[3];
+    for (int j = 0; j < 3; j++)
+        l[j] = sqrtf(m[j] * m[j] + m[4 + j] * m[4 + j] + m[8 + j] * m[8 + j]);
+    float lo = fminf(l[0], fminf(l[1], l[2])), hi = fmaxf(l[0], fmaxf(l[1], l[2]));
+    return !(hi - lo <= 1e-3f * hi);
+}
+
 /* |M t| <= INTERP_RIGID_MAX_DIST for the 3x3 part of m: a local offset change measured in world units */
 static int offset_ok(const float m[12], const InterpTRS *a, const InterpTRS *b)
 {
@@ -794,8 +804,12 @@ InterpResult interp_skel_prepare_ex(const InterpSkel *s, InterpBone *bones, Inte
             }
         } else if (e->attach == INTERP_ATTACH_PARENT) {
             float inv0[12], inv1[12], l0[12], l1[12];
-            if (!(fabsf(interp_mtx34_inverse(s->w0 + p * 12, inv0)) >= INTERP_MIN_PARENT_DET) ||
-                !(fabsf(interp_mtx34_inverse(s->w1 + p * 12, inv1)) >= INTERP_MIN_PARENT_DET)) {
+            if (s->mode == 2 && (nonuniform3(s->w0 + p * 12) || nonuniform3(s->w1 + p * 12))) {
+                /* mode 2 (Softimage) composes unscaled world x accumulated scale: under a non-uniform accumulated parent
+                 * scale W[p]^-1 W is not the local the game interpolates, even when it decomposes cleanly at both ends */
+                r = INTERP_CUT_SHEAR;
+            } else if (!(fabsf(interp_mtx34_inverse(s->w0 + p * 12, inv0)) >= INTERP_MIN_PARENT_DET) ||
+                       !(fabsf(interp_mtx34_inverse(s->w1 + p * 12, inv1)) >= INTERP_MIN_PARENT_DET)) {
                 r = INTERP_CUT_SINGULAR;
             } else {
                 interp_mtx34_mul(inv0, m0, l0);

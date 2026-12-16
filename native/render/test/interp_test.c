@@ -1697,6 +1697,38 @@ static void test_hierarchy_mode2_counted(void)
     CHECK(interp_skel_prepare_ex(&s, bones, &info) == 0 && info.ssc == 0);
 }
 
+/* adjudication 2F.2 (Codex F7): mode 2 under a constant non-uniform parent scale (2, 1, 1) whose child turns 0 -> 90
+ * degrees: both ends' W[p]^-1 W decompose cleanly (orthogonal columns, scale ratio 2), yet their midpoint is not the
+ * game's (the plain hierarchy shears it). Mode 2 cuts on the parent's non-uniform accumulated scale itself; a uniform
+ * one interpolates */
+static void test_hierarchy_mode2_axis_aligned(void)
+{
+    const uint16_t par[2] = {0xFFFF, 0};
+    const double sp[3] = {2, 1, 1}, su[3] = {1.5, 1.5, 1.5}, tc[3] = {1, 0, 0};
+    float w0[24], w1[24];
+    InterpBone bones[2];
+    InterpSkelInfo info;
+    InterpBoneRec r0[2], r1[2];
+    for (int c = 0; c < 2; c++) {
+        const double *s = c ? su : sp;
+        /* Softimage: W = [R_p R_c | t] diag(S_p (.) S_c), S_c = 1 */
+        mk(w0, 0, 0, 1, 0, s, ZERO);
+        memcpy(w1, w0, 48);
+        mk(w0 + 12, 0, 0, 1, 0, s, tc);
+        mk(w1 + 12, 0, 0, 1, 90, s, tc);
+        r0[0] = r1[0] = brec(0, s, 0, 0, 1, 0, ZERO);
+        r0[1] = brec(0, ONE, 0, 0, 1, 0, tc);
+        r1[1] = brec(0, ONE, 0, 0, 1, 90, tc);
+        InterpSkel sk = skel_in(2, par, 2, w0, w1, r0, r1, NULL, NULL);
+        InterpResult r = interp_skel_prepare_ex(&sk, bones, &info);
+        if (!c) {
+            CHECK(r == INTERP_CUT_SHEAR && info.cut_bone == 1);
+        } else {
+            CHECK(r == 0);
+        }
+    }
+}
+
 /* regression: the interp_skel_prepare / _eval wrappers equal _ex without records or model, and _ex with
  * consistent mode-0 records of a skeleton without degenerate scales equals both, bit for bit. (The wrappers
  * against the merged a48fdeb2 code: a differential fuzz of 100k random skeletons, 32- and 64-bit, gave 0
@@ -2698,6 +2730,7 @@ int main(void)
     test_virtual_root();
     test_virtual_root_callback();
     test_hierarchy_mode2_counted();
+    test_hierarchy_mode2_axis_aligned();
     test_hierarchy_ex_plain_equivalence();
     test_view_and_cuts();
     test_light_orbit();
