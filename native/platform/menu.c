@@ -856,7 +856,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_INTEGER: return "Snap screen sizes to integer multiples of 3DS native resolution.";
     case MI_VSYNC: return "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays.";
     case MI_FRAME_RATE: return "120 Hz: on a 120 Hz display with VSync, an in-between picture is shown between game frames, so the "
-                               "camera and objects move smoother. Animated characters still update at 60 Hz; the game itself "
+                               "camera, characters and objects move smoother. Particles still update at 60 Hz; the game itself "
                                "always runs at 60.";
     case MI_UI_SCALE: return "Scale pause menu typography and workspace geometry (80% to 150%).";
     case MI_STYLE: return "Pause overlay layout style: full Workspace panel or Compact layout.";
