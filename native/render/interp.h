@@ -215,8 +215,8 @@ int interp_tags_wanted(void);
  * (INTERP_SKIN_MAX_*: a capture past it keeps a fixed-size refused record, the skeleton snaps later, never the frame).
  * A skeleton named by two models (or two ResModels) in one submission is flagged INTERP_SKEL_MODEL_MULTI (no virtual root
  * at either end of a pair) / INTERP_SKEL_RES_MULTI, whichever tag came first. ALBW_INTERP_SKIN=0 is the kill switch:
- * no palette tag is recorded (the command stream is exactly 2E's), nothing is captured. The ownership walk does not use
- * the palette tags yet (2F.2 S3). */
+ * no palette tag is recorded (the command stream is exactly 2E's), nothing is captured. The walk and the pairing are
+ * below (InterpSkinResult); no palette is patched yet (2F.2 S4). */
 /* any thread: interp_tags_wanted() and not ALBW_INTERP_SKIN=0 (sdk/h3d.c's palette tags) */
 int interp_skin_tags_wanted(void);
 /* GL thread: interpolation on and not ALBW_INTERP_SKIN=0 (palette tags captured) */
@@ -237,6 +237,39 @@ const char *interp_palcap_name(InterpPalCap s);
 #define INTERP_SKIN_MAX_BONES 1024          /* a skeleton's bone count (more: INTERP_PALCAP_BOUNDS) */
 #define INTERP_SKEL_MODEL_MULTI 1u          /* snapshot flags */
 #define INTERP_SKEL_RES_MULTI 2u
+/* Skinned-palette scope, walk and pairing (2F.2 S3). The ownership walk gives each palette tag the registers its palette
+ * ops just wrote (a post-write claim of 3 nb registers, linked to its palette record by the tag's arena offset) and
+ * checks that rebuilding the palette from the record and its skeleton's snapshot (interp_skin_palette) gives exactly the
+ * claimed floats. An RPROG_H3D_DEFAULT draw takes the active palette claim when every register of it is still the
+ * claim's and its captured registers there equal the claimed writes (else "stale"). A skeleton is invalid for the frame
+ * (all its draws then show the current palette) on any of its records' capture refusals (bounds, budget, kind; a bone
+ * range refusal of a single-entry record only keeps that record's draws current), a validation mismatch, a palette
+ * partly overwritten before its own draw (unless the overwriting draw is an unskinned model's tagged matrix), or a draw
+ * that reads its palette registers as vertex lights too (b12, a variant that runs vertex_lights: c[85 - 6 n .. 84] with
+ * n = min(i0.x, 7) + 1 lights; render.c never uploads i0, so i0.x is 0 and the range is c79..c84). A paired replay
+ * pairs each skeleton with a claimed draw with the previous frame's skeleton at the same address (equal bone count,
+ * mode, parents, ResModel or both several, model when both are known and single) and prepares the pair once
+ * (interp_skel_prepare_ex): the result per skeleton is InterpSkinResult. */
+typedef enum {
+    INTERP_SKIN_LERPED = 0,          /* paired and prepared: interpolates */
+    INTERP_SKIN_SAME,                /* paired, bit-identical: the current palette (nothing to patch) */
+    INTERP_SKIN_SNAP_NO_PREV,        /* no skeleton at that address in the previous frame */
+    INTERP_SKIN_SNAP_PREV_INVALID,   /* the previous frame's skeleton failed its own walk (what it showed is not its
+                                        snapshot) */
+    INTERP_SKIN_SNAP_IDENTITY,       /* the address names another skeleton (bone count, mode, parents, ResModel, model) */
+    INTERP_SKIN_SNAP_BOUNDS,         /* a record refused at capture: bounds (or a canonical palette out of range) */
+    INTERP_SKIN_SNAP_BUDGET,         /* ... the skin store's budget (or a tag with no record) */
+    INTERP_SKIN_SNAP_KIND,           /* ... the tag disagrees with the sub-mesh */
+    INTERP_SKIN_SNAP_MISMATCH,       /* the claimed floats differ from the snapshot's palette, or the tag found no write */
+    INTERP_SKIN_SNAP_OVERWRITTEN,    /* a palette partly overwritten before its own draw */
+    INTERP_SKIN_SNAP_VERTL,          /* a draw reads palette registers as vertex lights too */
+    INTERP_SKIN_SNAP_BONE_RANGE,     /* a bone >= the bone count in a record of more than one entry */
+    INTERP_SKIN_SNAP_CUT,            /* interp_skel_prepare_ex's guards (InterpPerf.skin_cut_bits) */
+    INTERP_SKIN_SNAP_EVAL_NONFINITE, /* an in-between skeleton or palette left the range (per replay, 2F.2 S4) */
+    INTERP_SKIN_COUNT
+} InterpSkinResult;
+const char *interp_skin_result_name(InterpSkinResult r);
+#define INTERP_SKIN_CUT_BITS 18      /* InterpResult bit positions 0 .. 17 (INTERP_SAME .. INTERP_CUT_DEGENERATE_SSC) */
 
 /* Camera scope (Phase 1, Wave 2E; see the top of this file): what a paired replay did with one camera instance */
 typedef enum {
@@ -446,6 +479,18 @@ typedef struct {
     uint64_t pal_budget_dropped;
     uint64_t skel_per_frame_max, nbones_max, skin_bytes_max;
     uint64_t skin_model_multi, skin_res_multi;
+    /* ... walk (frames walked): palette tags claimed, tags without a record or without their write (orphans), draws
+       that took a palette claim (owned) or found its registers changed by a writer the op stream does not show (stale),
+       palettes partly overwritten by an unskinned model's tagged matrix before any draw (no snap), single-entry bone
+       range records left current; skeletons invalidated, by reason (once per skeleton per walked frame) */
+    uint64_t pal_tags, pal_orphans, pal_owned, pal_stale, pal_overwrite_model, pal_bone_range;
+    uint64_t skin_inval[INTERP_SKIN_COUNT];
+    /* ... pairing (once per frame pair): skeletons with a claimed draw by result, the cut bits of the SNAP_CUT ones (bit
+       position), cuts of mode 2 (Softimage) skeletons, interp_skel_prepare_ex's InterpSkelInfo counters summed */
+    uint64_t skin_pair[INTERP_SKIN_COUNT];
+    uint64_t skin_cut_bits[INTERP_SKIN_CUT_BITS];
+    uint64_t skin_mode2;
+    uint64_t skin_ssc, skin_ssc_uframe, skin_collapsed, skin_vroot_fallback, skin_cb_root, skin_cb_world, skin_cb_cut;
 } InterpPerf;
 int interp_perf_enabled(void);
 void interp_perf_get(InterpPerf *out);
@@ -625,6 +670,10 @@ void interp_debug_set_producer_modes(int verify, int perf_probe, const char *has
 uint64_t render_display_write_seq(uintptr_t mem);
 /* render.c (render.h): 1 when render_scanout would draw display `mem` (a copy into its current image succeeded) */
 int render_display_shown(const void *mem);
+/* render.c: the RPROG_H3D_DEFAULT variant (render_set_program_variant) a draw's captured state block (INTERP_BLK_STATE,
+   at least render_cap_state_size() bytes) names: the one its program was built from (0 for one out of range) */
+int render_cap_state_variant(const void *state_blk);
+size_t render_cap_state_size(void);
 /* render.c (debug readback, GL thread): RGBA8 rows, bottom row first. which 0: the currently bound draw framebuffer
    (a screen target; never framebuffer 0) at plat_screen_size(screen); 1: the replay's replay_screen[screen]. Waits for
    the render lock; restores the read framebuffer binding; refuses with a pixel-pack buffer bound or non-default pack
@@ -653,6 +702,8 @@ typedef struct {
     uint32_t nrm_cands;                   /* NormMtx OTHER candidate cameras stored for the frame's draws */
     uint32_t skels, pal_records;          /* skinned-palette scope: skeletons snapshotted, palette records (any status) */
     size_t skin_bytes;                    /* ... their payload in the skin store (not in the arena) */
+    uint32_t skels_valid, pal_claims, pal_draws;   /* ... (0 until scoped) snapshots the walk left valid, palette claims,
+                                                      draws that took one (all, kept or pruned) */
     size_t arena_bytes, vtx_bytes, idx_bytes;
     uint64_t last_replay_fence;           /* fence point after the last replay that used this frame (0 none) */
 } InterpFrameInfo;
@@ -668,6 +719,14 @@ typedef struct {
     const void *rec;                      /* nbones InterpBoneRec (render/interp_math.h) */
     const float *w;                       /* nbones world mtx34 */
     const float *model_mtx;               /* the model's world matrix (model + 0x104), NULL when the model is unknown */
+    /* the walk (0 / INTERP_SKIN_LERPED until scoped): */
+    InterpSkinResult why;                 /* INTERP_SKIN_LERPED: valid; else the first reason it was invalidated */
+    uint32_t draws;                       /* draws that took a claim of one of its records */
+    /* the pairing with the previous frame (after a paired replay of this frame as the current one): */
+    int pair;                             /* InterpSkinResult, -1: not paired (no claimed draw, or no paired replay yet) */
+    int32_t prev_ix;                      /* the previous frame's snapshot it pairs with, -1 */
+    uint32_t cut_bits;                    /* SNAP_CUT: interp_skel_prepare_ex's result */
+    int32_t cut_bone;                     /* ... InterpSkelInfo.cut_bone */
 } InterpSkinSkelInfo;
 typedef struct {
     int32_t skel_ix;                      /* its snapshot (-1: none: refused before it, or the budget) */
@@ -677,6 +736,10 @@ typedef struct {
     InterpPalCap status;
     const uint16_t *bones;                /* nb palette bones (NULL unless OK) */
     const float *inv_bind;                /* nb inverse-bind mtx34 in palette order (NULL unless OK and smooth) */
+    /* the walk (0 until scoped): */
+    int claimed;                          /* its tag claimed its palette's registers */
+    uint32_t draws;                       /* draws that took the claim */
+    int verbatim;                         /* a single-entry bone-range record: its draws stay current, the skeleton not */
 } InterpSkinPalInfo;
 int interp_debug_skin_skel(int which, uint32_t i, InterpSkinSkelInfo *out);
 int interp_debug_skin_pal(int which, uint32_t i, InterpSkinPalInfo *out);
