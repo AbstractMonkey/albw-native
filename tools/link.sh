@@ -87,6 +87,8 @@ bc_key() {        # bc_key VAR <buildcache.py key arguments>: VAR = the key of t
     local -n bc_key_var=$1   # now is recorded in $BCIN/VAR, for bc_store)
     local bc_key_rec=$BCIN/$1
     shift
+    bc_key_var=
+    bc_locked || return 0   # lock gone: no record written (another build may own $BCIN now), no key
     mkdir -p "$BCIN"
     bc_key_var=$(python3 tools/buildcache.py key --record "$bc_key_rec" "$@")
 }

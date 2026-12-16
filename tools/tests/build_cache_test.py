@@ -1418,27 +1418,61 @@ class TreeLock(unittest.TestCase):
             self.fail("link.sh's compile loop waited for its own build-lock holder")
         self.assertEqual(out.strip(), "done")
 
-    def test_link_sh_caches_nothing_once_its_lock_helper_is_gone(self):
+    # kill only link.sh's lock helper, then wait until link.sh's own liveness probe sees it gone
+    KILL_HELPER = 'h=$BC_LOCK_PID; kill -9 "$h"; while kill -0 "$h" 2>/dev/null; do sleep 0.05; done\n'
+
+    def helper_gone_run(self, rest, expect):
+        """`rest` (KILL_HELPER at %s) prints `expect`; the link goes on and warns once"""
+        write(os.path.join(self.tmp.name, "in.txt"), "1\n")
+        p = self.link_sh(textwrap.dedent(rest % self.KILL_HELPER))
+        out, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(out.split(), expect, err)
+        self.assertEqual(err.count("lock helper"), 1, err)
+        self.assertIn("no step is restored or stored", err)
+
+    def test_link_sh_restores_nothing_once_its_lock_helper_is_gone(self):
         """(Codex review, #2; Sean: option b) only link.sh's lock helper killed: the tree is unlocked, so
         link.sh restores and stores no step for the rest of the run, says so, and the link goes on"""
-        write(os.path.join(self.tmp.name, "in.txt"), "1\n")
-        p = self.link_sh(textwrap.dedent("""
+        self.helper_gone_run("""
             bc_key K --file in.txt
             bc_log_start s; echo made | bc_tee s > out.txt
             bc_store s "$K" K out.txt
-            kill -9 "$BC_LOCK_PID"; sleep 0.5
+            bc_restore s "$K" > /dev/null && echo PRE-RESTORED || echo PRE-MISS
+            %s
             bc_restore s "$K" > /dev/null && echo RESTORED || echo NOT-RESTORED
             echo 2 > in.txt; bc_key K2 --file in.txt
             bc_log_start s; echo made2 | bc_tee s > out.txt
             bc_store s "$K2" K2 out.txt
             python3 tools/buildcache.py restore s "$K2" > /dev/null && echo STORED || echo NOT-STORED
             echo done
-        """))
-        out, err = p.communicate(timeout=30)
-        self.assertEqual(p.returncode, 0, err)
-        self.assertEqual(out.split(), ["NOT-RESTORED", "NOT-STORED", "done"], err)
-        self.assertEqual(err.count("lock helper"), 1, err)
-        self.assertIn("no step is restored or stored", err)
+        """, ["PRE-RESTORED", "NOT-RESTORED", "NOT-STORED", "done"])
+
+    def test_link_sh_stores_nothing_once_its_lock_helper_is_gone(self):
+        """(Codex review of #2 (b), #4) the helper killed while a step runs (its key taken, no restore since):
+        bc_store itself checks, and stores nothing"""
+        self.helper_gone_run("""
+            bc_key K --file in.txt
+            bc_log_start s
+            %s
+            echo made | bc_tee s > out.txt
+            bc_store s "$K" K out.txt
+            python3 tools/buildcache.py restore s "$K" > /dev/null && echo STORED || echo NOT-STORED
+            echo done
+        """, ["NOT-STORED", "done"])
+
+    def test_link_sh_keys_nothing_once_its_lock_helper_is_gone(self):
+        """(Codex review of #2 (b), #2) bc_key writes the step's input record (build/.cache/inputs/VAR), which
+        another build that took the unlocked tree may be using: with the helper gone it writes none and
+        leaves the key empty (no restore, no store)"""
+        self.helper_gone_run("""
+            %s
+            bc_key K --file in.txt
+            [[ -e build/.cache/inputs/K ]] && echo RECORDED || echo NOT-RECORDED
+            echo "key=[$K]"
+            bc_restore s "$K" > /dev/null && echo RESTORED || echo NOT-RESTORED
+            echo done
+        """, ["NOT-RECORDED", "key=[]", "NOT-RESTORED", "done"])
 
     def test_lock_handshake_is_lf_terminated(self):
         """(Codex review, #6) link.sh reads `<state> <path>` from the holder and exports the path: native
