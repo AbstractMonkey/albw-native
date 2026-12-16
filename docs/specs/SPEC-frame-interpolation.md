@@ -757,7 +757,8 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      `g_separate`), then the canonical picture (`plat_sub_present`, inside the app-core block before the canonical
      swap). The guest clock is the software grid with late-now (`pace_soft(speed, 1)`): no present re-anchors it, the
      vsync lock is not used. `PaceSub` (pacing.h) drops the next in-between picture when a sub-frame tick came back more
-     than 4 ms past the next guest vblank, loses the schedule after 3 such ticks within 60 whose presents made them late
+     than 4 ms past the next guest vblank (past the vblank after the one the game itself waited for inside the tick,
+     when it did: `pace_sub_frame`, the r3 run below), loses the schedule after 3 such ticks within 60 whose presents made them late
      (`pace_sub_late_present`: how far the canonical swap's return is past both the next guest vblank and the tick's
      submit; a tick whose own work already ran past the vblank, an area load, or whose work after the swap ran long, the
      Esc menu or `plat_qol_frame`, still drops but does not count), and while lost presents the canonical picture alone
@@ -829,13 +830,13 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        60 and 120 ticks, about 3.5 s in area 1:32) came with exec spikes up to 38.75 ms, so its first loss was likely a
        hitch's; whether the later ones were the area's texture-pack uploads or that area being GPU-bound at internal scale 8
        with two renders a tick, the log cannot tell (no per-tick swap waits). Either way it now costs at most 5 s.
-     - *Kept as it was.* The drop rule (a sub-frame tick back more than 4 ms past the vblank drops the next in-between
-       picture) still uses the vblank: dropping is how the presentation catches up after a lag, and a lag of 12-16 ms
-       looks like the game's own vblank wait to the pacer (a submit just past the vblank, swaps within a refresh). So
-       at the title, with a driver whose second swap blocks (queue depth 1), every other in-between picture is
-       dropped at most display phases (`test_sub_sim_vblank_wait` with queue depth 1: 1800 of 3600; queue depth 2: none):
-       90 pictures a second there instead of a lost schedule. Telling the two apart needs the game's vblank wait
-       measured per tick (a follow-up if it matters off the title).
+     - *Kept as it was (until r3, below).* The drop rule (a sub-frame tick back more than 4 ms past the vblank drops
+       the next in-between picture) still used the pacer's vblank: dropping is how the presentation catches up after a
+       lag, and a lag of 12-16 ms looks like the game's own vblank wait to the pacer (a submit just past the vblank,
+       swaps within a refresh). So at the title, with a driver whose second swap blocks (queue depth 1), every other
+       in-between picture was dropped at most display phases (`test_sub_sim_vblank_wait` with queue depth 1: 1800 of
+       3600; queue depth 2: none): 90 pictures a second there instead of a lost schedule. Telling the two apart needed
+       the game's vblank wait measured per tick: done after r3.
      - *Overlay.* The FPS pill counted game frames only (the second composite of a tick is skipped), so it read 60
        while 120 pictures a second were shown, and the owner took that for 120 failing. With frame rate 120 active it
        now reads `60.0 FPS | 120 Hz`: game frames, then pictures presented a second (in-between and canonical; 60 while
@@ -855,7 +856,40 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        tick submitted past the vblank has one refresh plus the usual 4 ms tolerance for its presents (the same
        tolerance an on-time tick has past the vblank); a display whose presents need between a refresh and a refresh
        plus 4 ms after such a submit keeps the schedule at about 90 pictures a second (every other in-between picture
-       dropped) rather than losing it. Whether that should count is the same vblank-wait ambiguity as the drop rule.
+       dropped) rather than losing it. Whether that should count is the same vblank-wait ambiguity as the drop rule
+       (resolved after r3 for ticks whose game waited for the vblank itself; a submit past the vblank without such a
+       wait is judged as here).
+   - **Drop rule after the owner's r3 run (2026-12-15; RTX 3090, 120 Hz, G-Sync on, 234 s, `albw.log` of build r3).**
+     "Mostly 120 Hz, with 90 Hz dips." Losses 0 for the whole run (the r2 loss policy holds), but 4033 of 13866 ticks
+     showed the canonical picture alone because of a drop, every one after a late tick (4033 late ticks, 0 of them
+     late from the presents, swap waits p99 0.11-0.13 ms: the driver queued both presents).
+     - *Where.* The drops came in whole scenes at exactly 300 per 600 ticks: ticks 0-5400 (the title, the file select,
+       areas 1:17 and 1:26; the cumulative late p50 of the sub-frame ticks 3.9-5.8 ms) and ticks about 10200-13400
+       (areas 1:31, 1:24, 1:23), and none in areas 1:32 (ticks 5400-9960, late p50 down to 0.01 ms) and 1:15. Every
+       tick of such a scene came back past the pacer's vblank; only the ones that showed an in-between picture are
+       judged, so a judged late tick dropped the next one, which was not judged, and so on: every other in-between
+       picture, 90 pictures a second (what the overlay showed).
+     - *Mechanism (confirmed).* In those scenes the game waits for the guest vblank inside its frame
+       (`wait_vblank_paced` with nothing presented yet), then works and presents. The pacer's late-now start never
+       sleeps there, so the game's wait ends at the pacer's own vblank and the tick ends its post-wait work (4-6 ms)
+       past it, every tick. Work alone cannot explain it: perf's `work99` (waits excluded) read 6.8-8.9 ms in the same
+       windows while the pacer's work estimate (waits included) sat at its 16.67 ms ceiling, the game ran at 59.9-60.0
+       ticks a second, and the longest frame of the t=50 window was `gfx_wait` (the scope of that wait). The presents
+       of such ticks keep a steady 2:1 cadence one vblank apart: nothing to catch up.
+     - *Fix (F2 option (c)).* `sdk/gfx.c` `wait_vblank_paced` on the presenting thread reports the vblank it waited for
+       (`plat_vblank_waited`; a weak no-op elsewhere). `pace_sub_frame` gives such a tick the vblank after the one it
+       waited for as its deadline, the same budget a tick the pacer woke at that vblank has; the drop rule, the present
+       lateness (`pace_sub_late_present`) and the hitch test (`pace_sub_work_late`) all use it. A lag of the game's work
+       (no wait, or a wait that ended before the pacer's vblank) is judged from the pacer's vblank as before and drops
+       the next in-between picture; a lag of the draws after the wait is judged from the vblank after the waited one,
+       or presents a vblank late and shows the canonical picture alone (a gap): either way a slot is given back.
+       `test_sub_sim_vblank_wait_drops`: the game waiting at the start of its frame, then 4.5-6.5 ms of work, at four
+       display phases and driver queue depths 1-3, dropped 1800 of 3600 in-between pictures before (exactly every
+       other), none after, each in-between picture latched a refresh before its canonical one; the controls (22 ms of
+       work without the wait, 25 ms of draws after it, every 5 s) still give their slot back (a drop, a gap).
+     - *Telemetry.* The pace-sub line adds `game's vblank wait: N ticks, M drops excused` (ticks whose game waited for
+       the pacer's vblank or a later one; sub-frame ticks back more than 4 ms past the pacer's vblank but in time for
+       the one after the game's wait). The late histogram is now the lateness past the deadline the rule judges.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
