@@ -762,7 +762,9 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      submit; a tick whose own work already ran past the vblank, an area load, or whose work after the swap ran long, the
      Esc menu or `plat_qol_frame`, still drops but does not count), and while lost presents the canonical picture alone
      at the same swap interval 1 on the same software grid (`pace_sub_asks_interval1`: no interval change, no vsync
-     lock, no clock re-anchor at a loss or a retry; retried after 60 << fails ticks). Only ticks that may show an
+     lock, no clock re-anchor at a loss or a retry; retried after 60, 120, 240, then 300 ticks at most, forgiven after
+     300 ticks in the schedule; a tick submitted past the vblank gives its presents one display refresh, and a hitch or
+     a snapped replay opens a 60-tick grace: see the r2 loss policy below). Only ticks that may show an
      in-between picture forgive the failures (not a minimized window's or Debug > Speed's), and the schedule active
      again after a pause in it, or the primary window on another monitor, ends a loss from before (a new trial; a move
      to another monitor also forgets the backoff). Until the 2026-12-15 fix
@@ -797,6 +799,48 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      p99 8.73 / 16.87 / 18.29 ms, the canonical swap waiting up to a refresh for the in-between one (p99 6.83 ms), no
      drop after the loading phase. The 120 Hz histogram itself, Linux X11 / Wayland / gamescope, Android, gate (1)
      (record / replay, rumble, audio) and gate (3) are still open.
+   - **Loss policy after the owner's r2 run (2026-12-15; RTX 3090, 120 Hz, G-Sync on, 205 s, `albw.log` of build r2).**
+     The 2:1 schedule worked when it ran: swap-to-swap p50 8.33 ms, 5967 of 6132 ticks with an in-between picture,
+     work99 6-8 ms in play. But it was lost 10 times for 4228 ticks (70 s), mostly in the first 95 s (title, file select,
+     first area loads), and the doubling backoff reached 1920 ticks (32 s) before the first play area had 120.
+     - *Cause at the title and the file select (fixed).* There the tick's submit lands at or just past the next guest
+       vblank: the pacer's work estimate (pacer return to submit, waits included) sat at its 16.67 ms ceiling while
+       perf's `work99` (waits excluded) read 9-10 ms in the same windows, sub-frame ticks came back 2.2 ms past the
+       vblank at p50 (0.01 ms in play), and 130 of the first 440 ticks were late with only 6 of them from the presents.
+       The game waits for the vblank inside its frame (`wait_vblank_paced` with nothing presented yet: `gfx_wait` is
+       named as the longest frame's cause in the t=35 and t=55 windows), then draws. The two presents then start at the
+       deadline, and the canonical swap's ordinary wait for the in-between picture's refresh (canonical swap wait p99
+       7.55-7.87 ms early on) was counted as lateness from the presents. `pace_sub_late_present` now gives a tick
+       submitted past the vblank one display refresh (`1e9 / hz`) for its presents; what the swaps add beyond that
+       still counts. `pacing_test`'s `test_sub_sim_vblank_wait` models it: with queue depth 1, four of six display
+       phases lost the schedule 6 times in 60 s (3571 of 3600 ticks at 60) before, none after.
+     - *Loads (excused).* A hitch (a tick whose own work ran more than 4 ms past the vblank: an area load, a texture
+       decode, a shader compile) or a snapped replay (the scene changed: `prev-gens` / `cfg-gen` snaps preceded the
+       area changes in the log) clears the loss window and opens `PACE_SUB_GRACE` (60) ticks whose late presents still
+       drop the next in-between picture but do not count (`pace_sub_grace`, reported as "excused"). The queued
+       pictures of a hitch and its uploads waited for in the following swaps are the load's, not the display's.
+       `test_sub_sim_load_gpu`: a 30 ms hitch then 20 ticks of 18 ms swap waits every 20 s lost the schedule 6 times
+       before, none after; the same swap waits without a hitch before them still lose it.
+     - *Backoff (capped).* 60, 120, 240, then 300 ticks (5 s) at most (was up to 3840), forgiven after 300 ticks in
+       the schedule (was 600). A display really too slow for two presents a tick still loses at every try, now every
+       5 s instead of every 32-64 s: about three late ticks and their drops each time, the price of getting 120 back
+       within 5 s after a load episode the rules above do not recognize.
+     - *Not explained by the log.* The episode after the area change at frame 5987 (lost, retried and lost again at
+       60 and 120 ticks, about 3.5 s in area 1:32) came with exec spikes up to 38.75 ms, so its first loss was likely a
+       hitch's; whether the later ones were the area's texture-pack uploads or that area being GPU-bound at internal scale 8
+       with two renders a tick, the log cannot tell (no per-tick swap waits). Either way it now costs at most 5 s.
+     - *Kept as it was.* The drop rule (a sub-frame tick back more than 4 ms past the vblank drops the next in-between
+       picture) still uses the vblank: dropping is how the presentation catches up after a lag, and a lag of 12-16 ms
+       looks like the game's own vblank wait to the pacer (a submit just past the vblank, swaps within a refresh). So
+       at the title, with a driver whose second swap blocks (queue depth 1), every other in-between picture is
+       dropped at most display phases (`test_sub_sim_vblank_wait` with queue depth 1: 1800 of 3600; queue depth 2: none):
+       90 pictures a second there instead of a lost schedule. Telling the two apart needs the game's vblank wait
+       measured per tick (a follow-up if it matters off the title).
+     - *Overlay.* The FPS pill counted game frames only (the second composite of a tick is skipped), so it read 60
+       while 120 pictures a second were shown, and the owner took that for 120 failing. With frame rate 120 active it
+       now reads `60.0 FPS | 120 Hz`: game frames, then pictures presented a second (in-between and canonical; 60 while
+       lost, 90 while every other one is dropped). `pace_rate_note` / `pace_rate_label` (pacing.h, `test_rate`); the
+       window title's Show FPS says the same.
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
