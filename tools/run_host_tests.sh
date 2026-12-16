@@ -897,6 +897,11 @@ suite_runtime_ss_compile() {
         clang "${cf[@]}" "${SDL_CFLAGS[@]}" -fms-extensions -ffunction-sections -fdata-sections -Wl,--gc-sections \
             native/arabic/state_test.c native/sdk/fs.c native/runtime/pmem.c -o "$TMP/arabic_state_$m" || return 1
         "$TMP/arabic_state_$m" || return 1
+        # save files: backups, repair, no reset over existing saves (GitHub #139, sdk/save_guard.h)
+        clang "${cf[@]}" "${SDL_CFLAGS[@]}" -DSG_READ_TRIES=2 -Wno-unused-function -fms-extensions -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            native/sdk/test/save_guard_test.c native/sdk/fs.c native/runtime/pmem.c -o "$TMP/save_guard_$m" || return 1
+        rm -rf "$TMP/saves_$m"; mkdir "$TMP/saves_$m" || return 1
+        "$TMP/save_guard_$m" "$TMP/saves_$m" || return 1
         # --defsym aliases take their function's size, not the padding span (GitHub #79); a
         # misaligned typed access traps (the SYMS trailer is unaligned)
         clang "${cf[@]}" -Werror -fsanitize=alignment -fsanitize-trap=alignment \
@@ -942,6 +947,14 @@ suite_ghidra_alt() {
 # (tools/gen_data.py), sret calls into Ghidra / native callees (tools/matched_abi.py) ---
 suite_decomp_tools() {
     python3 tools/tests/decomp_tools_test.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]]
+}
+
+# --- 5c3. incremental-build caches: invalidation rules of tools/buildcache.py, build_decomp's JobCache
+# (headers, native/albw_native.h, flags, addresses, scripts, compiler), link.sh's native objects (command
+# records) and cached steps (their keys name every script they run), extract_code's ROM key ---
+suite_build_cache() {
+    python3 tools/tests/build_cache_test.py 2>&1 | tail -4
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
@@ -1117,6 +1130,7 @@ run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_
 run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args, sdk env statics)" suite_snapshot_hygiene
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
 run_suite "decomp_tools (operator new size, gen_data not-functions, matched_abi sret calls)" suite_decomp_tools
+run_suite "build_cache (incremental-build cache invalidation: content keys, headers, flags, tools)" suite_build_cache
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
 run_suite "indirect_args (indirect_args_scan.py CFG reaching writes, BOOT_LOG 228)" suite_indirect_args
 run_suite "native/core" suite_core

@@ -19,6 +19,7 @@ static void user_cfg(LayoutConfig *c) {
     c->separate = 0;
     c->single_screen = 1;
     c->widescreen = 1;
+    c->ss_start = 0;
     c->render_scale = 8;
     c->custom_front = 1;
     c->vsync = LAYOUT_VSYNC_OFF;
@@ -34,6 +35,7 @@ static void check_same(const LayoutConfig *a, const LayoutConfig *b) {
     CHECK(a->separate == b->separate);
     CHECK(a->single_screen == b->single_screen);
     CHECK(a->widescreen == b->widescreen);
+    CHECK(a->ss_start == b->ss_start);
     CHECK(a->render_scale == b->render_scale);
     CHECK(a->custom_front == b->custom_front);
     CHECK(a->vsync == b->vsync);

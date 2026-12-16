@@ -52,6 +52,8 @@
  *                             ALBW_NO_STARTUP_PREWARM=1 forces play for a run; older builds ignore the key
  *   single_screen 0           1 = show one screen: the top one, and the bottom one in its place while
  *                             the SCREEN binding (Tab / right-stick click) has it toggled up
+ *   ss_start 1                single_screen: Start opens the Items menu, Select the game's Pause menu
+ *                             (0: only SCREEN, Tab / right-stick click, opens the bottom menu)
  *   ss_items 1                single_screen: the equipped items (X / Y / B) as round icons in the
  *                             bottom-right corner of the top screen, cut out of the bottom screen
  *   update_check 1            1 / on: the launcher (ALBW.exe, the AppImage) looks for a newer release on every
@@ -158,7 +160,10 @@ typedef struct {
     int cvd;                 /* colour-vision correction: LAYOUT_CVD_OFF (default) / _PROTAN / _DEUTAN / _TRITAN */
     int volume;              /* master volume percent 0..100 (default 100) */
     char audio_device[128];  /* playback device name, "" = the system default */
-    int gamepad_led;         /* 1 = health colours on a controller light bar (default 0) */
+    /* two shorts in one int: the Esc menu keeps copies of this struct on plat_end_frame's stack, where save
+     * states are taken. A struct that grows changes that frame, and every older state is refused */
+    short gamepad_led;       /* 1 = health colours on a controller light bar (default 0) */
+    short ss_start;          /* single_screen: 1 (default) Start opens Items and Select the game's Pause; 0: Start is the game's */
 } LayoutConfig;
 
 /* A computed layout for one window size. */

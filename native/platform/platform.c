@@ -2774,6 +2774,13 @@ __attribute__((weak)) int albw_menu_input(PlatInput *p, int blocked) {
     return 0;
 }
 
+/* Start opens Items in single-screen mode (sdk/menu_control.c) */
+__attribute__((weak)) void albw_menu_start(PlatInput *p, int context, int on) {
+    (void)p;
+    (void)context;
+    (void)on;
+}
+
 static void plat_ss_reset_ui(void) {
     rb_invalidate_all();
     g_title_prompt = 0;
@@ -2951,6 +2958,9 @@ int plat_poll(void) {
     }
     if (!replaying) {
         if (!title_ui && (paused || g_ss_front || g_menu_open)) context = MENU_BLOCKED;
+        /* the Pause: Select keeps acting as Start, so it also closes what it opened */
+        albw_menu_start(&in, context, ss_active && g_layout_cfg.ss_start && !g_layout_cfg.show_bottom &&
+                                      !g_ss_front && !g_menu_open);
         g_menu_overlay = albw_menu_input(&in, context);
         plat_qol_rec_menu(g_menu_overlay || albw_strip_active());   /* ALBW_RECORD: not in the recording */
     }

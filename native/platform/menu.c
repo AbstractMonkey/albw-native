@@ -37,7 +37,7 @@ enum {
     MI_ABOUT_VER, MI_ABOUT_BUILD, MI_ABOUT_SITE,
     MI_SET_SEL, MI_SET_LOAD, MI_LANG,
     MI_WARP_COURSE, MI_WARP_ROOM, MI_WARP_GO, MI_SPAWN_SEL, MI_SPAWN_GO,
-    MI_ZOOM, MI_ZOOM_PREVIEW, MI_SS_ITEMS, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST,
+    MI_ZOOM, MI_ZOOM_PREVIEW, MI_SS_ITEMS, MI_SS_START, MI_TOUCH, MI_SCREEN2, MI_BRIGHT, MI_CONTRAST,
     MI_VSYNC, MI_SHADERS, MI_UPD_INSTALL, MI_UPD_STATUS, MI_UPD_CHECK,
     MI_RUMBLE, MI_RUMBLE_SUSTAIN, MI_RUMBLE_LOW_HP, MI_UI_SCALE,
     MI_CVD, MI_VOLUME, MI_AUDIO_DEV, MI_WALK_SPEED, MI_LED,
@@ -676,6 +676,7 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
     case MI_STYLE: mod = g_layout_cfg.menu_centered != def.menu_centered; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Workspace"); break;
     case MI_WINDOWS: mod = g_separate != def.separate; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Two windows"); break;
     case MI_SINGLE: mod = g_layout_cfg.single_screen != def.single_screen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
+    case MI_SS_START: mod = g_layout_cfg.ss_start != def.ss_start; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Start"); break;
     case MI_SS_ITEMS: mod = g_layout_cfg.ss_items != def.ss_items; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
     case MI_PRESET:
         if (g_separate) { mod = (!layout_separate_visible(&g_layout_cfg, SCREEN_TOP) || !layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM)); if (mod && def_buf) snprintf(def_buf, def_n, "Default: Both"); }
@@ -760,6 +761,7 @@ static MENU_NOINLINE int menu_reset_item(int i) {
     case MI_STYLE: g_layout_cfg.menu_centered = def.menu_centered; plat_layout_changed(); break;
     case MI_WINDOWS: if (g_layout_cfg.single_screen) plat_single_screen_set(0); if (g_separate != def.separate) plat_set_windows(def.separate, 1); break;
     case MI_SINGLE: plat_single_screen_set(def.single_screen); break;
+    case MI_SS_START: g_layout_cfg.ss_start = def.ss_start; plat_layout_changed(); break;
     case MI_SS_ITEMS: g_layout_cfg.ss_items = def.ss_items; plat_layout_changed(); break;
     case MI_PRESET:
         if (g_separate) { g_layout_cfg.preset = LAYOUT_DEFAULT; plat_layout_changed(); plat_windows_visibility(); }
@@ -826,6 +828,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_FULLSCREEN: return "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).";
     case MI_RES: return "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.";
     case MI_SINGLE: return "Focus on one 3DS screen (F9). Tab / Right-Stick opens the bottom menu.";
+    case MI_SS_START: return "Start: opens Items and pauses, Select opens the Pause menu. Tab: Tab or right-stick click opens the bottom menu.";
     case MI_SS_ITEMS: return "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.";
     case MI_WIDE: return "Render top screen at true 16:9 widescreen field of view without stretching (F10).";
     case MI_ZOOM: return "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.";
@@ -1076,6 +1079,11 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Single-screen mode (F9)");
         snprintf(val, vn, "%s", g_layout_cfg.single_screen ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        break;
+    case MI_SS_START:
+        snprintf(lbl, ln, "Open Items with");
+        snprintf(val, vn, "%s", g_layout_cfg.ss_start ? "Start" : "Tab / right stick");
+        spec->kind = UI_ROW_CYCLE;
         break;
     case MI_SS_ITEMS:
         snprintf(lbl, ln, "Corner X/Y/B HUD items");
@@ -1347,7 +1355,7 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
         if (!g_gamescope) ADD(MI_WINDOWS);
 #endif
         ADD(MI_SINGLE);
-        if (g_layout_cfg.single_screen) ADD(MI_SS_ITEMS);
+        if (g_layout_cfg.single_screen) { ADD(MI_SS_START); ADD(MI_SS_ITEMS); }
         ADD(MI_PRESET);
         if (!g_separate && !g_layout_cfg.single_screen) ADD(MI_SWAP);
 #ifdef ALBW_ANDROID
@@ -1525,6 +1533,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         plat_layout_changed();
         break;
     case MI_SINGLE: plat_single_screen_set(!g_layout_cfg.single_screen); break;
+    case MI_SS_START: g_layout_cfg.ss_start ^= 1; plat_layout_changed(); break;
     case MI_SS_ITEMS: g_layout_cfg.ss_items ^= 1; plat_layout_changed(); break;
     case MI_LANG:
         menu_preview_language((menu_language() + (dir < 0 ? 6 : 1)) % 7);
