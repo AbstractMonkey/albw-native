@@ -960,6 +960,35 @@ InterpResult interp_skel_eval(int nbones, const InterpBone *bones, const float *
     return interp_skel_eval_ex(&s, bones, &info, alpha, out);
 }
 
+/* ---------------------------------------------------------------- skinned bone palette */
+
+/* func_005683D0's per-sub-mesh palette (sdk/h3d.c): same branch on the skinning byte, same product, checked before it
+ * reaches out (interp_math.h) */
+int interp_skin_palette(int kind, int nb, const uint16_t *bones, const float *inv_bind, const float *w, int nbones,
+                        float *out)
+{
+    if (!bones || !w || !out || nb < 1 || nb > INTERP_PALETTE_MAX || nbones < 1)
+        return INTERP_PAL_REFUSED;
+    const int n = (kind & 3) ? nb : 1, smooth = (kind & 3) && (kind & 1);
+    if (smooth && !inv_bind)
+        return INTERP_PAL_REFUSED;
+    for (int i = 0; i < n; i++)
+        if (bones[i] >= nbones)
+            return INTERP_PAL_REFUSED;
+    float pal[INTERP_PALETTE_MAX * 12];
+    for (int i = 0; i < n; i++) {
+        const float *wb = w + (size_t)bones[i] * 12;
+        if (smooth)
+            interp_mtx34_mul(wb, inv_bind + i * 12, pal + i * 12);
+        else
+            memcpy(pal + i * 12, wb, M34_BYTES);
+    }
+    if (!finite_n(pal, n * 12))
+        return INTERP_PAL_NONFINITE;
+    memcpy(out, pal, (size_t)n * M34_BYTES);
+    return n;
+}
+
 /* ---------------------------------------------------------------- lights */
 
 static void to_world_pos(const float v[12], const float p[3], float w[3]) /* R^T (p - t) */
