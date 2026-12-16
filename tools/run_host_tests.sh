@@ -614,15 +614,19 @@ suite_platform_standalone() {
     # vsync auto: plat_apply_vsync asks pace_vsync_auto for the build's own rule (one refresh on Windows, PR #159)
     grep -q 'pace_vsync_auto(hz, PACE_VSYNC_AUTO_ONE_REFRESH)' native/platform/platform.c \
         || { echo "platform.c: plat_apply_vsync must call pace_vsync_auto(hz, PACE_VSYNC_AUTO_ONE_REFRESH)" >&2; return 1; }
-    # capped vsync auto shows late frames at once (PR #159 F1 C, pacing_test test_vsync_auto_late_now): the flag
-    # from the build's own rule, and the software pacer asking pace_late_now_on with it
-    grep -q 'g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO, hz, PACE_VSYNC_AUTO_ONE_REFRESH);' \
-        native/platform/platform.c \
-        || { echo "platform.c: plat_apply_vsync must set g_vsync_auto_capped from pace_vsync_auto_capped" >&2; return 1; }
-    awk '/^static __attribute__\(\(noinline\)\) void pace_soft\(/ { f = 1 } f && /^}/ { exit }
-         f && /pace_late_now_on\(g_pcfg\.late_now, g_pcfg\.late_now_set, g_vsync_auto_capped\)/ { ok = 1 }
+    # capped vsync auto starts the next frame at once after a late one (PR #159 F1 C, pacing_test
+    # test_vsync_auto_late_now): plat_apply_vsync sets the flag from the build's own rule and the interval the driver
+    # runs, in code (not a comment), and pace_soft's late-now call is guarded by pace_late_now_on itself (not negated,
+    # not and-ed with anything)
+    awk '/^static void plat_apply_vsync\(void\) \{/ { f = 1 } f && /^}/ { exit }
+         f && /^[ \t]+g_vsync_auto_capped = pace_vsync_auto_capped\(mode == LAYOUT_VSYNC_AUTO, hz, PACE_VSYNC_AUTO_ONE_REFRESH, got\);/ { ok = 1 }
          END { exit !ok }' native/platform/platform.c \
-        || { echo "platform.c: pace_soft must ask pace_late_now_on(g_pcfg.late_now, g_pcfg.late_now_set, g_vsync_auto_capped)" >&2; return 1; }
+        || { echo "platform.c: plat_apply_vsync must set g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO, hz, PACE_VSYNC_AUTO_ONE_REFRESH, got)" >&2; return 1; }
+    awk '/^static __attribute__\(\(noinline\)\) void pace_soft\(/ { f = 1 } f && /^}/ { exit }
+         f && g { if ($0 ~ /^[ \t]+target = pace_soft_late_now\(&g_clk, &g_clk_frame, t, ev, target\);/) ok = 1; g = 0; next }
+         f && /^[ \t]+if \(pace_late_now_on\(g_pcfg\.late_now, g_pcfg\.late_now_set, g_vsync_auto_capped\)\)/ { g = 1 }
+         END { exit !ok }' native/platform/platform.c \
+        || { echo "platform.c: pace_soft must run pace_soft_late_now under if (pace_late_now_on(g_pcfg.late_now, g_pcfg.late_now_set, g_vsync_auto_capped))" >&2; return 1; }
     for m in "${ARCHES[@]}"; do
         bash native/sdk/test/menu_control_test.sh "$m" || return 1
         if [[ "$m" == 32 ]]; then

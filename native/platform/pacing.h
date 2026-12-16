@@ -215,10 +215,12 @@ static inline int pace_vsync_auto(float hz, int one_refresh) {
 #endif
 
 /* VSync Auto (auto_mode) was capped to one refresh per swap: pace_vsync_auto asks for fewer refreshes than the
- * display's 60 Hz multiple (Windows at 120 / 180 / 240 Hz). 0 for VSync On / Off, 60 Hz, 144 / 165 Hz, an unknown
- * rate, and every rate on other builds (one_refresh 0). */
-static inline int pace_vsync_auto_capped(int auto_mode, float hz, int one_refresh) {
-    return auto_mode && pace_vsync_auto(hz, one_refresh) < pace_vsync_multiple(hz);
+ * display's 60 Hz multiple (Windows at 120 / 180 / 240 Hz) and the driver runs that interval (got, the |interval|
+ * it reports). 0 for VSync On / Off, 60 Hz, 144 / 165 Hz, an unknown rate, a refused interval (got 0: no vsync,
+ * the pacer alone, as VSync Off), and every rate on other builds (one_refresh 0). */
+static inline int pace_vsync_auto_capped(int auto_mode, float hz, int one_refresh, int got) {
+    int want = pace_vsync_auto(hz, one_refresh);
+    return auto_mode && got >= 1 && got == want && want < pace_vsync_multiple(hz);
 }
 
 /* whether the software pacer shows a LATE frame at once (pace_soft_late_now). flag: ALBW_PACE_LATE_NOW, or the

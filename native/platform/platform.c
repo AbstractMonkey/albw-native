@@ -1372,8 +1372,9 @@ static void plat_place_bottom(void) {
  *   auto  a display at about k x 60 Hz (|refresh / k - 60| < 0.75 Hz, about 1 %: 59.94, 60, 119.88, 120,
  *         180, 240 ...): adaptive -k, else k, else 0, so one swap waits k refreshes = one 60 Hz game frame.
  *         Windows: k is at most 1 (pace_vsync_auto), so 120 / 180 / 240 Hz run as VSync On does: interval 1
- *         plus the 60 Hz pacer, never the interval-k lock. Capped so (g_vsync_auto_capped), a late frame is
- *         shown at once (pace_late_now_on): a swap that blocks to the next refresh would otherwise hold it.
+ *         plus the 60 Hz pacer, never the interval-k lock. Capped so, with the driver running interval 1
+ *         (g_vsync_auto_capped), the frame after a late swap starts at once (pace_late_now_on): with a swap
+ *         that blocks to the next refresh, waiting for the next 60 Hz vblank would hold 10-16 ms frames to 30 fps.
  *         Any other rate (144, 165, 75, 50 Hz) or k refused: interval 0, the pacer alone (vsync there shows
  *         frames for 2 then 3 refreshes: judder). An unknown rate counts as 60 Hz.
  * The interval the driver reports back (SDL_GL_GetSwapInterval; GLX reads it from the drawable) is the
@@ -1382,7 +1383,7 @@ static void plat_place_bottom(void) {
  * g_vsync_k x 60 Hz (or unknown), so the swap alone can pace the game at 60 Hz (pace_to). */
 static int g_vsync_k, g_vsync_lock;
 static float g_vsync_hz;   /* the primary window's display refresh rate at the last apply, 0 = unknown */
-static int g_vsync_auto_capped;   /* vsync auto asked for 1 refresh, not k (Windows): late frames at once (pace_soft) */
+static int g_vsync_auto_capped;   /* vsync auto runs 1 refresh, not k (Windows): no wait after a late frame (pace_soft) */
 /* pace_to: last = the previous call's time (0: none, the next call measures nothing); fast = frames in a
  * row faster than the panel; ok = frames on the panel's clock since the last failure (pacing.h) */
 static PaceLock g_pace;
@@ -1421,7 +1422,7 @@ static void plat_apply_vsync(void) {
     }
     SDL_GL_MakeCurrent(win, ctx);
     int lock = pace_vsync_lockable(got, want, hz);
-    g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO, hz, PACE_VSYNC_AUTO_ONE_REFRESH);
+    g_vsync_auto_capped = pace_vsync_auto_capped(mode == LAYOUT_VSYNC_AUTO, hz, PACE_VSYNC_AUTO_ONE_REFRESH, got);
     if (got != g_vsync_k || lock != g_vsync_lock || hz != g_vsync_hz) {
         static const char *const MODE[3] = {"off", "on", "auto"};
         if (got) fprintf(stderr, "platform: vsync %s: %.2f Hz display, swap interval %s%d (%s)\n", MODE[mode],
@@ -1431,7 +1432,7 @@ static void plat_apply_vsync(void) {
         if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
         if (g_vsync_auto_capped)
             fprintf(stderr, "platform: vsync auto: asks for one refresh per swap on Windows (not %d: a VRR panel can "
-                            "stretch a longer swap wait and slow the game); a late frame is shown at once "
+                            "stretch a longer swap wait and slow the game); after a late frame the next starts at once "
                             "(ALBW_PACE_LATE_NOW=0: it waits for the next 60 Hz vblank)\n", pace_vsync_multiple(hz));
     }
     g_vsync_k = got;
@@ -3149,7 +3150,8 @@ static __attribute__((noinline)) void pace_cfg_load(void) {
      * vblank of the 60 Hz grid. On by default on Android only: its panels (90 / 120 Hz) give no 60 Hz vblank
      * to wait for, and a phone that needs 20 ms for a busy frame then runs at ~50 fps, not a locked 30
      * (half-speed movement). Frames that make the deadline are paced on the grid as before. Unset, it is on
-     * for Windows VSync Auto at 120 / 180 / 240 Hz too (pace_late_now_on, g_vsync_auto_capped); =0 turns that off. */
+     * for Windows VSync Auto at 120 / 180 / 240 Hz too, when the driver runs interval 1 (pace_late_now_on,
+     * g_vsync_auto_capped); =0 turns that off. */
     const char *late_now = getenv("ALBW_PACE_LATE_NOW");
     g_pcfg.late_now_set = late_now && *late_now;
 #ifdef ALBW_ANDROID
