@@ -200,7 +200,7 @@ static inline int pace_vsync_lockable(int got, int want, float hz) {
 
 /* vsync auto's swap interval (plat_apply_vsync): k refreshes per swap on a display at about k x 60 Hz, so
  * the swap paces 60 Hz (pace_vsync_lockable), 0 on any other rate (the software pacer alone).
- * one_refresh (the Windows build, PLAT_VSYNC_AUTO_ONE_REFRESH): at most 1, so 120 / 180 / 240 Hz run one
+ * one_refresh (the Windows build, PACE_VSYNC_AUTO_ONE_REFRESH): at most 1, so 120 / 180 / 240 Hz run one
  * refresh per swap plus the 60 Hz software pacer, as VSync On does. Interval 2 there came back every
  * 20.8 ms (Windows 11, NVIDIA, G-Sync: a 48 Hz VRR floor) and the lock, which drops only on swaps that are
  * too fast, kept the game at 48 fps and about 80 % speed. Linux keeps k until there is data. */
@@ -208,6 +208,11 @@ static inline int pace_vsync_auto(float hz, int one_refresh) {
     int k = pace_vsync_multiple(hz);
     return one_refresh && k > 1 ? 1 : k;
 }
+#ifdef ALBW_WINDOWS
+#define PACE_VSYNC_AUTO_ONE_REFRESH 1
+#else
+#define PACE_VSYNC_AUTO_ONE_REFRESH 0
+#endif
 
 /* one locked swap: k refreshes */
 static inline uint64_t pace_lock_period(int k, float hz) {

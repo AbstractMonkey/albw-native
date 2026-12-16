@@ -342,6 +342,15 @@ static void test_vsync_auto(void) {
         CHECK(pace_vsync_lockable(wk, wk, hz) == t[i].win_lock, "windows auto at %.2f Hz: lock %d, want %d", (double)hz,
               pace_vsync_lockable(wk, wk, hz), t[i].win_lock);
     }
+    /* the build's own rule (plat_apply_vsync passes PACE_VSYNC_AUTO_ONE_REFRESH; tools/run_host_tests.sh builds
+     * this test with and without -DALBW_WINDOWS and checks that call) */
+#ifdef ALBW_WINDOWS
+    CHECK(PACE_VSYNC_AUTO_ONE_REFRESH == 1, "the Windows build caps vsync auto at one refresh");
+    CHECK(pace_vsync_auto(120.0f, PACE_VSYNC_AUTO_ONE_REFRESH) == 1, "windows build: 120 Hz auto asks for interval 1");
+#else
+    CHECK(PACE_VSYNC_AUTO_ONE_REFRESH == 0, "other builds keep k refreshes");
+    CHECK(pace_vsync_auto(120.0f, PACE_VSYNC_AUTO_ONE_REFRESH) == 2, "this build: 120 Hz auto asks for interval 2");
+#endif
 }
 
 static void test_lock_machine(void) {

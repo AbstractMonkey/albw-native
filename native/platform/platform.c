@@ -1394,17 +1394,11 @@ static float plat_refresh_hz(SDL_Window *w) {
     const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
     return m && m->refresh_rate > 0 ? m->refresh_rate : 0.0f;
 }
-/* vsync auto on Windows: at most one refresh per swap (pace_vsync_auto) */
-#ifdef ALBW_WINDOWS
-#define PLAT_VSYNC_AUTO_ONE_REFRESH 1
-#else
-#define PLAT_VSYNC_AUTO_ONE_REFRESH 0
-#endif
 static void plat_apply_vsync(void) {
     SDL_Window *primary = plat_vsync_window();
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
     float hz = plat_refresh_hz(primary);
-    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : pace_vsync_auto(hz, PLAT_VSYNC_AUTO_ONE_REFRESH);
+    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : pace_vsync_auto(hz, PACE_VSYNC_AUTO_ONE_REFRESH);
     int got = 0, adaptive = 0;
     SDL_Window *ws[2] = {win, win_bottom};
     for (int i = 0; i < 2; i++) {

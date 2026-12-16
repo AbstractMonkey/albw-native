@@ -611,6 +611,9 @@ suite_platform_standalone() {
     awk '/case SDL_EVENT_MOUSE_MOTION:/ { m = 1 } m && /layout_edit_update\(/ { u = 1 } m && u && /interp_note_cfg_event\(INTERP_CFG_RESIZE\)/ { ok = 1 }
          m && /return 1;/ && u { exit } END { exit !ok }' native/platform/platform.c \
         || { echo "platform.c: the layout drag (MOUSE_MOTION) must bump INTERP_CFG_RESIZE" >&2; return 1; }
+    # vsync auto: plat_apply_vsync asks pace_vsync_auto for the build's own rule (one refresh on Windows, PR #159)
+    grep -q 'pace_vsync_auto(hz, PACE_VSYNC_AUTO_ONE_REFRESH)' native/platform/platform.c \
+        || { echo "platform.c: plat_apply_vsync must call pace_vsync_auto(hz, PACE_VSYNC_AUTO_ONE_REFRESH)" >&2; return 1; }
     for m in "${ARCHES[@]}"; do
         bash native/sdk/test/menu_control_test.sh "$m" || return 1
         if [[ "$m" == 32 ]]; then
@@ -625,6 +628,10 @@ suite_platform_standalone() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/test/pacing_test.c -o "$TMP/pacing_test$m" || return 1
         "$TMP/pacing_test$m" || return 1
+        # the Windows build's rules (-DALBW_WINDOWS, windows/build_windows.sh): vsync auto at most one refresh
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DALBW_WINDOWS \
+            native/platform/test/pacing_test.c -o "$TMP/pacing_test_win$m" || return 1
+        "$TMP/pacing_test_win$m" || return 1
         # perf metrics: window statistics, attribution, state machine, output strings (SPEC-perf-metrics 6)
         clang -m"$m" -std=gnu11 -O1 -msse2 -mfpmath=sse -ffp-contract=off -Wall -Wextra -Werror \
             native/platform/test/perfstats_test.c -lm -o "$TMP/perfstats_test$m" || return 1
