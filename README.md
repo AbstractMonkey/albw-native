@@ -203,10 +203,12 @@ starts to show in the in-between picture and is complete one refresh (about 8 ms
 
 What to expect:
 
-- **Smoother:** the camera, and objects that move as a whole (props, platforms, carried items, most
-  scenery motion). Lights follow the camera.
-- **Still 60 Hz:** animated characters (Link, enemies, NPCs) and particles update once per game frame
-  for now, so they keep 60 Hz motion while the camera around them is smooth.
+- **Smoother:** the camera, animated characters (Link, enemies, NPCs: their poses are blended joint by
+  joint), and objects that move as a whole (props, platforms, carried items, most scenery motion). Lights
+  follow the camera. A character whose pose jumps (a teleport, a cut in its animation) shows the game frame
+  for that frame instead.
+- **Still 60 Hz:** particles and some texture animation (flowing water, scrolling surfaces) update once per
+  game frame for now.
 - **Needs** a display running at about 120 Hz (119.88 or 120) with VSync `Auto` or `On`, and the
   desktop (SDL) build; not on Android. Elsewhere (60, 144 or 240 Hz, VSync off, Debug > Speed other
   than 100 %, two windows on Wayland) the setting stays saved but the game paces at 60 Hz as usual; the menu shows
@@ -218,7 +220,7 @@ What to expect:
   each frame is presented once for now.
 - It costs some CPU and GPU time per frame (the capture and one replay). The 60 Hz default costs nothing.
 
-For smoothing of the whole picture, including animated characters, external frame generation works
+For smoothing of the whole picture, including particles, external frame generation works
 on top of the 60 Hz game: for example Lossless Scaling (Windows), AMD Fluid Motion Frames (AFMF) or
 NVIDIA Smooth Motion, where your GPU and driver support them. Those generate the in-between pictures
 from the finished image, with their own trade-offs (added latency, artefacts around moving edges).

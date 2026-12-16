@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7). Owner decisions 2026-12-14 (D5–D10, section 9): Pre-Phase runtime gates recorded after the fact on `0701b6f7` (section 8.1), latency A/B moved to SPEC-perf-metrics Phase 2; light pairing key; no pending-cut game hook; Phase 2 ships 120 Hz, locked 144 Hz cut, VRR later; SDL frontend only |
+| Status | DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7). Owner decisions 2026-12-14 (D5–D10, section 9): Pre-Phase runtime gates recorded after the fact on `0701b6f7` (section 8.1), latency A/B moved to SPEC-perf-metrics Phase 2; light pairing key; no pending-cut game hook; Phase 2 ships 120 Hz, locked 144 Hz cut, VRR later; SDL frontend only. Wave 2F.2 (2026-12-16/17): skinned-palette scope - capture-time skeleton snapshots from post-write identity tags, hierarchy-exact palettes at every in-between picture (section 8.3) |
 | Base | `origin/master` @ `2939443d` |
 | Related | [ISSUES_TRIAGE.md](../../ISSUES_TRIAGE.md) Issue #3 ("120+ FPS"), PR #49 (unified 60 Hz pacing & dual-motor rumble), PR #71 (MTSDF pause UI & OSD), PR #80/#88 (`ss_convert` & RomFS protection), v0.4.1 (`GL_HIDDEN` `.dynsym` & `video_driver.h`), `qol_plat.c` (`ALBW_RECORD` / `ALBW_REPLAY`) |
 | Decision owner | Sean |
@@ -399,11 +399,35 @@ from `c79..c84` down to `c37..c42` overlap bone palettes and straddle 16-registe
   2. **Model scope:** Tagged at `func_00170558`, `func_00387E58`, `func_002C3870`, `func_00171510`,
      explicitly carrying inherited model identity across `00170558`'s `prev`-element skip
      ([sdk/h3d.c:2015](../../native/sdk/h3d.c)).
-  3. **Skinned palette write provenance (W2-M6):** Tagged directly at `func_005683D0`
-     ([sdk/h3d.c:1830](../../native/sdk/h3d.c)) and `func_00568224` ([sdk/h3d.c:1804](../../native/sdk/h3d.c))
-     with exact `(model, skel, mesh, submesh_idx, start_reg = G8(loc, 2), bone_count, kind)` +
-     skeleton snapshot into the submission host arena — completely immune to `c79`-down vertex
-     light overlap and 16-reg chunk boundaries!
+  3. **Skinned palette write provenance (W2-M6; built in Wave 2F.2, section 8.3):** a post-write
+     identity tag (`H3D_INTERP_TAG`, `render/h3d.h` `H3D_TAG_PALETTE | H3D_TAG_POST`, packed by
+     `h3d_pal_tag_pack`) right after each palette write of `func_005683D0` (`skinned_mesh_rec`,
+     [sdk/h3d.c:1875](../../native/sdk/h3d.c)) and `func_00568224` (`list_mesh_rec`,
+     [sdk/h3d.c:1843](../../native/sdk/h3d.c)): skeleton, mesh, sub-mesh index (or the cull bone of the
+     list path), matrix count, kind, path, start register `G8(loc, 2)`, and the model instance, plumbed
+     from the two callers `func_00170558` / `func_00387E58` (the Ghidra-prototype entry points pass 0:
+     unknown). A static identity, so equal tags intern into one op-pool entry; recorded only while
+     `interp_skin_tags_wanted()` (off, or `ALBW_INTERP_SKIN=0`: the command stream is unchanged).
+     The skeleton snapshot is taken by value when the kick executes the tag inside a capture
+     (`render/h3d.c` `h3d_cap_palette`; no frame exists while Draw records), once per skeleton per
+     submission: parents, the 0x40-byte bone records, world matrices and the model's world matrix.
+     Every read is first range-checked against the **committed** heap / device memory
+     (`albw_mem_ss_region`, not the `PROT_NONE` reservations), with `1 <= nbones <= 1024`, mode `<= 2`,
+     bones `< nbones`, the tag's kind and count equal to the sub-mesh's, and finite inverse binds; a
+     failure reads nothing further and refuses that record (bounds, bone range, kind). Snapshots and
+     palette records (bones, kind, the copied inverse binds) live in a **separate, bounded per-frame skin
+     store** beside the frame arena (512 skeletons, 4096 records, 4 MiB or `ALBW_INTERP_ARENA_MB / 8`):
+     past it a record is refused as budget and the skeleton snaps, never the frame (no
+     `INTERP_FB_OVERFLOW` from skin data). The ownership walk links each tag to the `3 nb` registers its
+     palette ops just wrote and **validates** it: the palette rebuilt from the snapshot
+     (`interp_skin_palette`, the same `mtx34` product order as `sdk/h3d.c`, both `-ffp-contract=off`)
+     must equal the claimed floats bit for bit, else the skeleton snaps (mismatch). The 16-register
+     chunks do not matter (one claim spans them); a palette partly overwritten before its own draw
+     snaps the skeleton (the overwrite rule, 6.2.4). The `c79`-down vertex-light overlap is **detected
+     per draw, not made immune**: a draw that takes a palette claim, has `B(12)` and a variant that runs
+     `vertex_lights`, and whose palette reaches the light registers (`c[85 - 6 n .. 84]`; `i0` is never
+     uploaded, so `n = 1`, `c79..c84`) reads those registers as lights too, so its skeleton snaps
+     (`VERTL_OVERLAP`; 0 on the route).
   4. **Material / Light-Set scope:** Tracked independently on `func_00565204` (`TexMtx`/`TexTran`)
      and `ROP_FL(FL_POS)` (emitted at [sdk/light.c:204](../../native/sdk/light.c)). Lights pair
      between `prev` and `curr` by the render-side key `(pass, light id, ordinal in draw order)`
@@ -458,6 +482,35 @@ in `native/render/test/interp_test.c`:
        and child-local offset jumps (more than 4.0 world units through $W_1[\text{parent}]$, an animation
        discontinuity) by snapping the skeleton group cleanly.
    - **Result:** Watertight joints AND rigid, zero-shrinkage 60° sword swings / spin attacks!
+   - **Implementation (2F.2, `render/interp.c` `ip_skin_pair` / `ip_skin_eval` / `ip_patch_for`):**
+     - *Pairing key.* A current skeleton with a claimed draw pairs with the previous frame's skeleton at
+       the same address when both are valid and their bone count, scale mode, parent array, ResModel (or
+       both named by several ResModels in their submission) and, when both are known and neither is
+       named by several models (`MODEL_MULTI`), the model instance are equal. Palette records are not
+       paired: a record's palette is a function of the skeleton pair and its own static bones and inverse
+       binds, so draw order, pass count and sub-mesh culling do not matter. `interp_skel_prepare_ex` runs
+       once per pair (the 2F.1 mode-1-exact path), with the model's world matrix as a virtual root only
+       when both sides have one known model; `interp_skel_eval_ex` runs once per paired replay at alpha.
+     - *Snaps (the whole skeleton, never part of it: every draw of it shows the current palette, counted
+       by reason, `InterpSkinResult`).* Capture: bounds, budget, kind (any record of the skeleton).
+       Walk: validation mismatch (or a tag with no write before it), a palette partly overwritten before
+       its own draw (unless the overwriting draw takes an unskinned model's intact tagged matrix:
+       `overwrite-by-model`, nothing snaps), a vertex-light overlap (6.1 item 3). Pairing: no previous
+       skeleton at that address, the previous skeleton invalid (what it showed is not its snapshot),
+       identity (the key above differs). Prepare: the guards above and 2F.1's (teleport, shear,
+       singular, hierarchy, non-finite, handedness, scale jump, SSC flip / mismatch / degenerate frame;
+       mode 2 under a non-uniform parent scale cuts, counted apart). Evaluate: the in-between skeleton
+       or **any rebuilt palette product** non-finite or beyond 1e12 (`interp_skin_palette` returns -2;
+       all records of the skeleton are rebuilt before any draw is patched): `SNAP_EVAL_NONFINITE` for
+       that replay. A main-camera cut (E13) patches nothing.
+     - *Bone range.* A bone `>= nbones` refuses its record. A record with a single entry (the list
+       path's cull bone `0xFFFF`, a kind-0 matrix) blends with nothing, so only its own draws stay
+       current (`bone-range-verbatim`); a record with more entries snaps the whole skeleton.
+     - *Patch.* A draw of a record of a lerped skeleton gets the rebuilt palette as one more
+       `InterpPatch` span over `c[start .. start + 3 nb - 1]` (the record index is in the patch key, so
+       two draws sharing a VSF block and camera but not a palette never share an upload); any other
+       palette draw is the current frame's. `ALBW_INTERP_SKIN=0` turns the whole scope off (no tag,
+       capture or patch).
 5. **World-Recovered Fragment Lights (W2-M7 — Zero `sdk/light.c` Hooks, Zero Chord Error):**
    - For each `FL_POS` light recorded under pass `p` with known orthonormal producing view
      $V_{\text{prod}} = [R_p \mid t_p]$, paired with its `prev` light by `(pass, light id, ordinal
@@ -747,6 +800,57 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      mode 2 stays cut and counted (no model uses it). Census of the EU RomFS (3.72 M sampled animation
      frames): a zero bone scale in 0.31 %, a visible SSC child of a zero-scale parent in 0.086 % (mostly
      `Link_MMabsorb`, the wall merge).
+   - *Status (Wave 2F.2, 2026-12-16): the skinned-palette scope.* Skinned characters (Link, enemies, NPCs) are drawn in
+     an in-between pose in every in-between picture. Built in four steps, each red-first: `interp_skin_palette`
+     (`interp_math`: the palette as `func_005683D0` builds it, bit-exact against a copy of `sdk/h3d.c`'s `mtx34_mul` over
+     10,000 products, refusing bad bones and returning -2 for a non-finite or out-of-range product; on a 3-bone arm with a
+     60 degree elbow swing the joint opens by at most 2.75e-7 and the forearm length changes by at most 1.76e-7, where
+     interpolating each palette entry on its own shrinks it by 13.4 %); the palette tag, the range-checked capture
+     and the skin store (6.1 item 3); the walk's palette claims, validation, overwrite and vertex-light rules and the
+     skeleton pairing; the per-replay evaluation, the patch span and the VERIFY check (6.2.4). Host tests:
+     `interp_test` (six palette tests) and `interp_sandbox_test` section 32 (capture, walk, pairing and replay tests
+     with synthetic game memory in the committed range, including an unreadable tail); deliberate breakages of the
+     implementation (28 over the four steps) each failed a test.
+     Real game (Linux, software GL, SDL offscreen, `ALBW_SPEED=0`, `ALBW_FPS=120 ALBW_FPS_FORCE=1`):
+     - *Full 26-press route to frame 11000* with `ALBW_INTERP_PERF=1` (the producer's final report): 168,236 palette
+       claims, 0 orphans, 0 stale; every capture refusal 0 (bounds, bone range, kind, budget), at most 13 skeletons, 33
+       bones and 14 KiB of skin store per submission, model-multi 0, res-multi 0; invalid 0 for every reason (mismatch,
+       overwritten, vertex-light overlap, bone range). Skeleton pairs: 16,001 lerped, 7,653 bit-identical, 47 with no
+       previous skeleton, 0 previous-invalid, 0 identity, 1 cut (a teleport of the virtual root, the model pair, of a
+       17-bone mode-1 skeleton); per replay 15,998 lerped, 0 evaluation non-finite. Palette draws of paired replays
+       84,100: 73,357 patched, 10,743 current (bit-identical, new or cut skeletons). Changed SSC children decomposed
+       against the parent's unscaled frame 168,261 (summed per pair), of them rebuilt from a zero-scale parent's record
+       0; collapsed 0, virtual-root fallbacks 0, callback roots 0, mode 2 0.
+     - *Cost* (the same route on PR #157's binary, run beside it; the 512 paired replays before submission 10,799):
+       skin (pair + evaluate + palettes) p50 / p95 / p99 0.019 / 0.028 / 0.041 ms per paired replay (plan budget 0.25);
+       scope evaluation p95 0.035 ms (#157: 0.008), scope walk p95 0.103 ms (0.081); submit (capture included) p50 /
+       p95 40.41 / 50.95 ms against 40.45 / 50.99, so the capture's cost is inside the run-to-run noise of software GL.
+       `ops_pooled` at frame 7000: 170,745, against 170,696 with `ALBW_INTERP_SKIN=0` (+49 palette tag identities).
+     - *Gates* (first 21 presses): route to 7000 off twice, 120, and 120 + `ALBW_INTERP_VERIFY=1` + `ALBW_PACE_TRACE=1`:
+       all four hash files class A (`eb91ab3735`); `verified=7001 mismatched=0 skin=78578/0 status=PASS`; 6998 of 7002
+       ticks with an in-between picture (4 snapped). Same-process save 5600 / load 6000, off and 120 + VERIFY: both
+       `da042c1eeb` (class A), VERIFY 6400 / 6400, `skin=65926/0`. Fresh-process load at 300 to 1000 of both states in
+       both modes: all four `c7c6174120` (both states were saved in class A), VERIFY 1000 / 1000, `skin=13388/0`. Kill
+       switch `ALBW_INTERP_SKIN=0` + VERIFY to 7000: class A, `skin=0/0`, PASS.
+     - *What the skin VERIFY shows.* Each paired replay also evaluates the pair at alpha 0, rebuilds every current
+       record that has a validated twin in the previous frame (same mesh, sub-mesh or bone, path, start register) and
+       compares it bit for bit with the floats the previous frame drew there; a failure makes the verdict FAIL. At alpha
+       0 `interp_skel_eval_ex` copies the previous skeleton, so this checks the pairing key, the snapshots and the static
+       bones / inverse binds across frames, not the interpolation itself (the sandbox's replay tests and the
+       screenshots do that). The alpha 1 compare (`verified=N mismatched=0`) still runs before the patched replay;
+       that patched uploads do not leak into a later alpha 1 replay is shown by the sandbox (`pal_patch_paired`).
+     - *Screenshots.* A state saved at frame 8990 of the full route, loaded at 300 in two fresh processes (normal and
+       `ALBW_INTERP_SKIN=0`), Link walking right then down, `ALBW_WIN_SHOT` at f - 1 and f for every 4th f in 320..640:
+       all 81 triples present in both runs, the canonical pictures identical between them, and the two runs'
+       in-between pictures differ only in a small box per frame (Link, about 1,000-4,000 pixels). Once the camera
+       settles (f >= 544) the control's in-between picture equals `win_<f>` (0 or 16 pixels) while the normal one
+       differs from both neighbours (Link's idle animation). In the crops read (f 340, 400, 440, 548, 604) the walking
+       limbs of the normal in-between lie between the two endpoints, the control shows the current pose, and no joint
+       opens and no triangle stretches. Link has no sword at that point of the story, so swings and attachments
+       (sword, shield) are left to the owner's playtest.
+     The Phase 1 visual gate (Link run / roll / spin attack, enemies, NPCs) now has everything but the material scope
+     (2G) and is the owner's playtest. `ALBW_INTERP_SKIN=0` (read once per process) turns the skin scope off for an A/B
+     look: no palette tag is recorded (the command stream is #157's), nothing is captured or patched.
 4. **Phase 2 PR — Independent Guest/Display Scheduling (Locked 120 Hz) & Menu UI:**
    - Deliverables (D8): decoupled 60 Hz guest clock + Locked 120 Hz (`2:1`) scheduler in
      `pacing.h` + `pacing_test.c`, resumable maintenance with guaranteed progress, top-window-only
@@ -764,7 +868,7 @@ cross-build save states are best-effort, AGENTS.md section 2.)
      combat (not covered by the 2026-12-14 measurement; dynamic font sheets are the likeliest
      CPU-written textures).
    - **Status (2026-12-15): locked 120 Hz only, scoped by the owner to judging camera and rigid-model interpolation by
-     eye** (skinning 2F.2 and the material scope 2G on hold: skinned characters show the current frame). `frame_rate 60 |
+     eye** (skinning: 2F.2, 2026-12-16, section 8.3; the material scope 2G on hold). `frame_rate 60 |
      120` (layout.cfg, Esc > Display > Frame rate, `ALBW_FPS` for one run; 60 by default; SDL desktop only, not Android).
      At 120, on a display at about 120 Hz (`pace_vsync_multiple(hz) == 2`) with vsync and plain swap interval 1 (not
      adaptive: a missed refresh waits, so a late tick is seen and dropped), with the early-render producer
@@ -1002,13 +1106,15 @@ cross-build save states are best-effort, AGENTS.md section 2.)
        and how many waited half a refresh or more (`pace_hist_over`, to its 0.02 ms bin: a wait in the bin that holds
        half a refresh counts), so a change of regime like s119's shows within one line instead of being diluted by the run
        so far. The loss message names the new numbers ("6 ticks within 120").
-     - *Known limit (until 2F.2).* Skinned characters are not interpolated: the camera of an in-between picture is
-       interpolated, but a skinned model's bone matrices are the current tick's (the skinning program builds the
-       vertex position from them, `render/h3d.c:155`; the camera scope patches the H3D view registers only,
-       `render/interp.c:1428-1433` and `1866-1870`; the bone matrices are uploaded by `sdk/h3d.c:2047-2052` and not
-       paired). A moving character is therefore drawn at its current pose under the halfway camera, and at 120 it can
-       look like it vibrates (each pose shown twice, the view moving between them). Rigid models, the world and the
-       camera are interpolated.
+     - *Skinned characters (2F.2).* Interpolated since 2F.2 (section 8.3): a skinned model's bone palette is rebuilt
+       from the in-between skeleton in every in-between picture; a skeleton snaps to its current pose for the whole
+       tick on the counted reasons of 6.2.4 (on the route: 1 cut in about 23,700 skeleton pairs). Remaining:
+       separate rigid attachments (sword, shield) are interpolated as rigid models (2D), not through the hand bone, so
+       on a fast swing they can lag the hand by the chord error of their own interpolation (2F.3 attachment parenting,
+       not built; to be judged in the owner's playtest); particles step at 60 Hz (Phase 3); TexMtx animation, the wall
+       strip and vertex lights stay current (2G); mode 2 (Softimage) skeletons under a non-uniform parent scale cut (no
+       model uses mode 2); palette tags share the op pool with canonical ops, as model tags do (at `POOL_MAX` a tag can
+       take the slot of the canonical op after it; `interp.h`).
 5. **Phase 3 PR (Follow-on Polish) — Per-Particle Motion & Animated 2D HUD/Minimap:**
    - Per-particle instanced interpolation (`c[1+10n..10+10n]` keyed by emitter + slot + monotonic
      age + bounded velocity fallback) and animated `nw::lyt` pane interpolation (`c32..c95`).
@@ -1030,6 +1136,13 @@ cross-build save states are best-effort, AGENTS.md section 2.)
 - **No pending-cut game hook (`func_00120FBC`)** unless Phase 1's visual gate shows a cut that gets
   through the geometric guards and `INTERP_CUT_NONCONSEC` (D7).
 - **No hook in `sdk/light.c`** for light identity (D6: render-side key).
+- **No attachment parenting (2F.3)** - a sword or shield following the hand bone instead of its own rigid
+  interpolation - unless the skinning visual gate (the owner's playtest) shows hand / weapon separation.
+- **No mode-2-exact skinning:** a Softimage (mode 2) skeleton under a non-uniform parent scale cuts and is
+  counted (0 of the 1294 models in the EU RomFS use mode 2; 0 on the route).
+- **No separate op pool for interpolation tags:** model and palette tags share the canonical op pool (a
+  bounded static set: +49 entries on the route to 7000, far below `POOL_MAX`); a separate or reclaimable
+  metadata pool is built only if a run shows the pool filling.
 
 ### Multi-Wave Review Adjudication Log
 - **Wave 1 (Claude Fable 5.2 Max, rev 1 -> rev 2):** Accepted all 5 Critical (C1–C5), 10 Major
