@@ -79,6 +79,7 @@ CODE_BIN=${ALBW_CODE_BIN:-build/rom/eu_code.bin}; [[ -f $CODE_BIN ]] || CODE_BIN
 # running; anything else runs it. Entries of several variants are kept side by side (build/.cache/steps).
 # ALBW_BUILD_CACHE=0: every step runs.
 BC=0
+BC_LOCKED=0   # 1: this run took the tree lock (bc_locked checks its helper)
 [[ $ARCH == x86 && "${ALBW_BUILD_CACHE:-1}" != 0 ]] && BC=1
 BCLOG=$B/.cache/log
 BCIN=$B/.cache/inputs
@@ -89,8 +90,15 @@ bc_key() {        # bc_key VAR <buildcache.py key arguments>: VAR = the key of t
     mkdir -p "$BCIN"
     bc_key_var=$(python3 tools/buildcache.py key --record "$bc_key_rec" "$@")
 }
+bc_locked() {     # true while this run's lock helper lives (and so holds the tree's lock). Once it is gone
+    (( BC_LOCKED )) || return 0   # (killed on its own), the tree is unlocked and another build may write
+    [[ -n ${BC_LOCK_PID:-} ]] && kill -0 "$BC_LOCK_PID" 2>/dev/null && return 0   # any output: no step
+    echo "link: WARNING: the build lock helper (tools/buildcache.py lock) has ended: no step is restored or stored for the rest of this link" >&2
+    BC=0 BC_LOCKED=0     # is restored or stored for the rest of the run (bash unsets BC_LOCK_PID once it
+    return 1             # has reaped the helper)
+}
 bc_restore() {    # bc_restore STEP KEY: true when STEP's outputs for KEY were restored
-    (( BC )) && [[ -n $2 ]] && python3 tools/buildcache.py restore "$1" "$2"
+    (( BC )) && [[ -n $2 ]] && bc_locked && python3 tools/buildcache.py restore "$1" "$2"
 }
 bc_log_start() {  # bc_log_start STEP: a fresh console-output record for STEP's run
     if (( BC )); then mkdir -p "$BCLOG"; : > "$BCLOG/$1"; fi
@@ -102,6 +110,7 @@ bc_store() {      # bc_store STEP KEY RECORD OUT...: remember STEP's outputs (an
     local s=$1 k=$2 r=$3   # KEY, unless an input changed while the step ran: RECORD = the VAR of the
     shift 3                # bc_key taken before the step (its inputs then; a step only reads its inputs
     (( BC )) || return 0   # once it runs, so an edit after the key was taken may or may not be in its outputs)
+    bc_locked || return 0
     python3 tools/buildcache.py store --record "$BCIN/$r" "$s" "$k" "$BCLOG/$s" "$@"
 }
 # ---- one build at a time in this tree (cache on): another link.sh or tools/build_decomp.py of this tree
@@ -118,7 +127,7 @@ if [[ "${ALBW_BUILD_CACHE:-1}" != 0 ]]; then
     BC_LOCK_STATE=
     read -r BC_LOCK_STATE BC_LOCK_PATH <&"$BC_LOCK_OUT" || true
     case $BC_LOCK_STATE in
-        locked) export ALBW_TREE_LOCK=$BC_LOCK_PATH ;;
+        locked) export ALBW_TREE_LOCK=$BC_LOCK_PATH; BC_LOCKED=1 ;;
         held | unlocked) ;;
         *) echo "link: could not take the build lock (tools/buildcache.py lock)" >&2; exit 1 ;;
     esac
