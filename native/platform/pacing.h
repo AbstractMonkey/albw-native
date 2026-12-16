@@ -410,7 +410,10 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
 #define PACE_SUB_RETRY_CAP    300          /* ... at most 5 s (60, 120, 240, 300, 300 ...) */
 #define PACE_SUB_GRACE        60           /* ticks after a hitch or a snap whose late presents do not count */
 #define PACE_SUB_GRACE_MAX    180          /* one episode's grace at most, however many hitches renew it (3 s) */
-#define PACE_SUB_GRACE_COOL   60           /* judged ticks after a grace before the next episode may open one */
+/* judged ticks after a grace before the next episode may open one: a whole loss window, so that the late ticks a
+   next episode would clear can reach PACE_SUB_LOST_DROPS first (Codex 2026-12-15, loss persistence, F1: 60 with a
+   120-tick window let a snap every 30 ticks hide a display slipping 5 times a second) */
+#define PACE_SUB_GRACE_COOL   PACE_SUB_LOST_WINDOW
 #define PACE_SUB_ALPHA        0.5f         /* the in-between picture: halfway between the previous tick and this one */
 
 /* pace_sub_eligible: why the 2:1 schedule cannot run (PACE_SUB_OK: it can) */
@@ -544,6 +547,7 @@ typedef struct PaceSub {
 
 _Static_assert(PACE_SUB_LOST_WINDOW > 0 && PACE_SUB_LOST_WINDOW <= 128, "PaceSub.drops_win holds 128 ticks");
 _Static_assert(PACE_SUB_LOST_DROPS > 0 && PACE_SUB_LOST_DROPS <= PACE_SUB_LOST_WINDOW, "PACE_SUB_LOST_DROPS");
+_Static_assert(PACE_SUB_GRACE_COOL >= PACE_SUB_LOST_WINDOW, "a grace's cool-down judges a whole loss window");
 
 /* the loss window (drops_win): clear it, age it by a judged tick, count the late ticks in its PACE_SUB_LOST_WINDOW */
 static inline void pace_sub_win_clear(PaceSub *s) { s->drops_win[0] = s->drops_win[1] = 0; }

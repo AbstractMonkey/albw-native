@@ -3298,7 +3298,8 @@ void plat_vblank_waited(uint64_t n, uint64_t blocked_ns) {
    swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past its deadline
    (sub-frame ticks; the next guest vblank, or the one after the game's own wait: pace_sub_frame) */
 static PaceHist g_swap_hist, g_swapa_hist, g_swapb_hist, g_late_hist;
-/* the in-between and canonical swaps' waits since the last pace-sub line (the cumulative ones above hid the r4 run's
+/* the in-between and canonical swaps' waits since the last pace-sub line (canonical: those after an in-between picture,
+   as g_swapb_hist; one shown alone is not sampled) (the cumulative ones above hid the r4 run's
    change of regime: from about s119 the canonical swap waited a refresh, and its cumulative p99 moved only once enough
    of those had piled up) */
 static PaceHist g_swapa_win, g_swapb_win;

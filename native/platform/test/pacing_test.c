@@ -1166,6 +1166,25 @@ static void test_sub_grace_bounded(void) {
         CHECK(lost_at >= 0 && lost_at < 300, "%s every 30 ticks hid a display too slow for two presents (lost at tick %d, "
               "excused %llu)", snap ? "a snap" : "a hitch", lost_at, (unsigned long long)s.excused);
     }
+    /* Codex 2026-12-15 (loss persistence) F1: the cool-down between two episodes must judge a whole loss window. A snap
+       every 30 ticks renews a grace to its 180-tick cap; a display slipping every 12 ticks (5 a second) then had 60
+       judged ticks to reach 6 slips within 120 before the next snap cleared the window, so it reached 5 and was never
+       lost */
+    for (int snap = 0; snap < 2; snap++) {
+        PaceSub s;
+        pace_sub_reset(&s, 1, 0);
+        uint64_t n = 1;
+        int lost_at = -1;
+        for (int i = 0; i < 2400 && lost_at < 0; i++) {
+            int sh = pace_sub_show(&s, snap && i % 30 == 0 ? 0 : 1, n++, 1);
+            if (!snap && i % 30 == 0) pace_sub_note_work(&s, 20000000);
+            uint64_t lt = sh && i % 12 == 3 ? 8333333ull : 0;
+            if (pace_sub_end(&s, sh, lt, lt) == PACE_SUB_EV_LOST) lost_at = i;
+        }
+        CHECK(lost_at >= 0 && lost_at < 600, "%s every 30 ticks hid slips every 12 ticks (lost at tick %d, excused %llu, "
+              "late from the presents %llu)", snap ? "a snap" : "a hitch", lost_at, (unsigned long long)s.excused,
+              (unsigned long long)s.present_late);
+    }
     /* F4: ticks in a grace (their late presents excused) do not forgive the failures: lose once, then a hitch whose
        grace excuses late presents, then clean ticks - 300 counted ticks in all, but not 300 judged ones */
     PaceSub g;
@@ -1278,6 +1297,16 @@ static void test_sub_transient_slips(void) {
         CHECK(lost_at >= 0 && lost_at <= (every == 2 ? 15 : PACE_SUB_LOST_WINDOW), "a slip every %d ticks: lost at %d",
               every, lost_at);
     }
+    /* the window's far edge (Codex 2026-12-15, loss persistence, F6: drops_win's upper word): 6 slips spanning
+       PACE_SUB_LOST_WINDOW ticks lose the schedule, the same 6 spanning one tick more do not */
+    static const int edge_in[] = {0, 24, 48, 72, 96, PACE_SUB_LOST_WINDOW - 1, -1};
+    static const int edge_out[] = {0, 24, 48, 72, 96, PACE_SUB_LOST_WINDOW, -1};
+    pace_sub_reset(&s, 1, 0);
+    CHECK(sub_run(&s, &n, 200, edge_in) == 1, "6 slips within %d ticks: losses %llu", PACE_SUB_LOST_WINDOW,
+          (unsigned long long)s.losses);
+    pace_sub_reset(&s, 1, 0);
+    CHECK(sub_run(&s, &n, 200, edge_out) == 0, "6 slips within %d ticks: losses %llu", PACE_SUB_LOST_WINDOW + 1,
+          (unsigned long long)s.losses);
 }
 
 /* PR #157 r2: the FPS overlay counted game frames only, so it read 60 while 120 pictures a second were shown. It
