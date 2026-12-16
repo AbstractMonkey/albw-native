@@ -1371,6 +1371,8 @@ static void plat_place_bottom(void) {
  *   on    adaptive (-1) if the driver has it, else 1, else 0 (at any refresh rate)
  *   auto  a display at about k x 60 Hz (|refresh / k - 60| < 0.75 Hz, about 1 %: 59.94, 60, 119.88, 120,
  *         180, 240 ...): adaptive -k, else k, else 0, so one swap waits k refreshes = one 60 Hz game frame.
+ *         Windows: k is at most 1 (pace_vsync_auto), so 120 / 180 / 240 Hz run as VSync On does: interval 1
+ *         plus the 60 Hz pacer, never the interval-k lock.
  *         Any other rate (144, 165, 75, 50 Hz) or k refused: interval 0, the pacer alone (vsync there shows
  *         frames for 2 then 3 refreshes: judder). An unknown rate counts as 60 Hz.
  * The interval the driver reports back (SDL_GL_GetSwapInterval; GLX reads it from the drawable) is the
@@ -1392,14 +1394,17 @@ static float plat_refresh_hz(SDL_Window *w) {
     const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
     return m && m->refresh_rate > 0 ? m->refresh_rate : 0.0f;
 }
-/* k >= 1 with |hz / k - 60| < 0.75 (the game's speed within about 1 % of 60 Hz when the swap paces it),
- * 1 for an unknown rate, 0 for none */
-static int vsync_multiple(float hz) { return pace_vsync_multiple(hz); }
+/* vsync auto on Windows: at most one refresh per swap (pace_vsync_auto) */
+#ifdef ALBW_WINDOWS
+#define PLAT_VSYNC_AUTO_ONE_REFRESH 1
+#else
+#define PLAT_VSYNC_AUTO_ONE_REFRESH 0
+#endif
 static void plat_apply_vsync(void) {
     SDL_Window *primary = plat_vsync_window();
     int mode = cfg.vsync ? g_layout_cfg.vsync : LAYOUT_VSYNC_OFF;
     float hz = plat_refresh_hz(primary);
-    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : vsync_multiple(hz);
+    int want = mode == LAYOUT_VSYNC_OFF ? 0 : mode == LAYOUT_VSYNC_ON ? 1 : pace_vsync_auto(hz, PLAT_VSYNC_AUTO_ONE_REFRESH);
     int got = 0, adaptive = 0;
     SDL_Window *ws[2] = {win, win_bottom};
     for (int i = 0; i < 2; i++) {
@@ -1427,6 +1432,9 @@ static void plat_apply_vsync(void) {
         else fprintf(stderr, "platform: vsync %s: %.2f Hz display, no vsync%s: the 60 Hz software pacer\n", MODE[mode],
                      (double)hz, want ? " (swap interval refused)" : mode == LAYOUT_VSYNC_AUTO ? " (not a multiple of 60 Hz)" : "");
         if (got && got != want) fprintf(stderr, "platform: vsync: asked for swap interval %d, the driver runs %d\n", want, got);
+        if (mode == LAYOUT_VSYNC_AUTO && want == 1 && pace_vsync_multiple(hz) > 1)
+            fprintf(stderr, "platform: vsync auto: one refresh per swap on Windows (not %d: a VRR panel can stretch a "
+                            "longer swap wait and slow the game)\n", pace_vsync_multiple(hz));
     }
     g_vsync_k = got;
     g_vsync_lock = lock;

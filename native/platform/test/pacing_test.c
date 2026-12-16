@@ -314,6 +314,36 @@ static void test_vsync_multiple(void) {
     CHECK(pace_lock_period(1, 0.0f) == PACE_PERIOD_NS, "unknown period");
 }
 
+/* vsync auto at frame rate 60 (plat_apply_vsync): the interval asked for, and whether the swap then paces the
+ * game (the vsync lock) if the driver runs it. Windows (one_refresh): never more than one refresh per swap, so a
+ * 120 / 180 / 240 Hz display runs interval 1 plus the 60 Hz software pacer, as VSync On does: an interval-2
+ * swap there came back every 20.8 ms (a 48 Hz VRR floor) and the lock, which only catches swaps that are too
+ * fast, held the game at 48 fps and ~80 % speed. Linux and the rest keep k refreshes and the lock. */
+static void test_vsync_auto(void) {
+    static const struct { float hz; int linux_k, linux_lock, win_k, win_lock; } t[] = {
+        {  60.00f, 1, 1, 1, 1 },   /* one refresh either way: unchanged, the lock at 60 Hz */
+        {  59.94f, 1, 1, 1, 1 },
+        { 119.88f, 2, 1, 1, 0 },
+        { 120.00f, 2, 1, 1, 0 },   /* Sean's 48 fps report: interval 2 + the lock on Windows */
+        { 180.00f, 3, 1, 1, 0 },
+        { 240.00f, 4, 1, 1, 0 },
+        { 144.00f, 0, 0, 0, 0 },   /* not a multiple of 60: no vsync, the software pacer (unchanged) */
+        { 165.00f, 0, 0, 0, 0 },
+        {  75.00f, 0, 0, 0, 0 },
+        {   0.00f, 1, 1, 1, 1 },   /* unknown rate counts as 60 */
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        float hz = t[i].hz;
+        int lk = pace_vsync_auto(hz, 0), wk = pace_vsync_auto(hz, 1);
+        CHECK(lk == t[i].linux_k, "linux auto at %.2f Hz: interval %d, want %d", (double)hz, lk, t[i].linux_k);
+        CHECK(pace_vsync_lockable(lk, lk, hz) == t[i].linux_lock, "linux auto at %.2f Hz: lock %d, want %d", (double)hz,
+              pace_vsync_lockable(lk, lk, hz), t[i].linux_lock);
+        CHECK(wk == t[i].win_k, "windows auto at %.2f Hz: interval %d, want %d", (double)hz, wk, t[i].win_k);
+        CHECK(pace_vsync_lockable(wk, wk, hz) == t[i].win_lock, "windows auto at %.2f Hz: lock %d, want %d", (double)hz,
+              pace_vsync_lockable(wk, wk, hz), t[i].win_lock);
+    }
+}
+
 static void test_lock_machine(void) {
     PaceLock p;
     memset(&p, 0, sizeof p);
@@ -777,6 +807,7 @@ int main(void) {
     test_late_now();
     test_restart();
     test_vsync_multiple();
+    test_vsync_auto();
     test_lock_machine();
     test_clock_lock();
     test_sleep_split();
