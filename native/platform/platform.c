@@ -3285,9 +3285,16 @@ static int g_sub_ever;                    /* the schedule ran in this process (t
 static int g_sub_tick;                    /* this tick showed its in-between picture (plat_end_frame -> frame_pace) */
 static int g_sub_dropped;                 /* ... its in-between slot was given back (a drop; telemetry) */
 static uint64_t g_sub_a_call, g_sub_a_ret, g_sub_b_call;   /* this tick's in-between swap, the canonical swap's call */
+static uint64_t g_sub_waited;             /* the guest vblank the game's own wait waited for this tick (0: none) */
+/* sdk/gfx.c wait_vblank_paced: the presenting thread (this one: plat_end_frame's) waited, with nothing presented, for
+ * guest vblank n - the game's own wait inside its frame (the title, the file select, some areas). frame_rate 120's
+ * schedule judges this tick from the vblank after it (pacing.h pace_sub_frame); frame_pace takes it once a tick */
+void plat_vblank_waited(uint64_t n) {
+    if (n > g_sub_waited) g_sub_waited = n;
+}
 /* swap-timing histograms (SPEC 8.4 gate (2): swap returns, no platform gives presentation times): consecutive primary
-   swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past the next guest
-   vblank (sub-frame ticks) */
+   swap returns, the in-between (A) and canonical (B) swaps' waits, and how late the tick came back past its deadline
+   (sub-frame ticks; the next guest vblank, or the one after the game's own wait: pace_sub_frame) */
 static PaceHist g_swap_hist, g_swapa_hist, g_swapb_hist, g_late_hist;
 static PaceSwapSeries g_swap_series;      /* the primary swaps' returns (pacing.h: none across a pause) */
 static unsigned g_sub_report_n;
@@ -3604,7 +3611,7 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
     char p[9][16];
     fprintf(f, "pace-sub: %sframe rate 120 %s | ticks %llu: in-between %llu, canonical only %llu (snapped %llu, gap %llu, "
             "dropped %llu) | late ticks %llu (%llu from the presents, %llu of them excused after a hitch or a scene "
-            "change), losses %llu (%llu ticks lost) | swaps %llu: "
+            "change), losses %llu (%llu ticks lost) | game's vblank wait: %llu ticks, %llu drops excused | swaps %llu: "
             "interval p50 %s p95 %s p99 %s ms (min %.3f "
             "max %.3f) | swap wait in-between p50 %s p99 %s, canonical p50 %s p99 %s ms | late p50 %s p99 %s "
             "max %.3f ms\n", tag,
@@ -3614,7 +3621,8 @@ static __attribute__((noinline)) void plat_sub_report(FILE *f, const char *tag) 
             (unsigned long long)g_sub.snaps, (unsigned long long)g_sub.gaps, (unsigned long long)g_sub.drops,
             (unsigned long long)g_sub.late_ticks, (unsigned long long)g_sub.present_late, (unsigned long long)g_sub.excused,
             (unsigned long long)g_sub.losses,
-            (unsigned long long)g_sub.lost_ticks, (unsigned long long)h->n,
+            (unsigned long long)g_sub.lost_ticks, (unsigned long long)g_sub.vwait_ticks,
+            (unsigned long long)g_sub.vwait_kept, (unsigned long long)h->n,
             plat_pct_ms(p[0], 16, h, 50), plat_pct_ms(p[1], 16, h, 95), plat_pct_ms(p[2], 16, h, 99), h->min / 1e6,
             h->max / 1e6, plat_pct_ms(p[3], 16, a, 50), plat_pct_ms(p[4], 16, a, 99), plat_pct_ms(p[5], 16, b, 50),
             plat_pct_ms(p[6], 16, b, 99), plat_pct_ms(p[7], 16, lt, 50), plat_pct_ms(p[8], 16, lt, 99), lt->max / 1e6);
@@ -3627,8 +3635,9 @@ static void plat_sub_final_report(void) {
  * same swap interval 1 (pace_sub_asks_interval1), the canonical picture alone, while the retry counts down - a loss or a
  * retry changes neither the interval nor the clock. Debug > Speed other than 100 %: pace_to (the software pacer: interval
  * 1 at ~120 Hz never locks). now: as frame_pace's; g_swap_ret: the canonical swap's return; g_work.end: the tick's
- * submit (its last composite before the swaps) */
-static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
+ * submit (its last composite before the swaps); waited: the guest vblank the game's own wait inside this tick waited for
+ * (plat_vblank_waited; 0: none): the tick is judged from the vblank after it when that is later (pace_sub_frame) */
+static __attribute__((noinline)) void plat_sub_pace(uint64_t now, uint64_t waited) {
     int ev, sub = g_sub_tick && g_swap_ret;   /* (no primary window presented: nothing was shown) */
     if (g_dbg_speed != 100 && !g_sub_force) {
         /* Debug > Speed (no in-between pictures): the normal pacer, as with frame_rate 60 (the swap interval stays 1 at
@@ -3644,11 +3653,15 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
             /* one refresh of the display: what the canonical swap of a tick submitted past the vblank may wait for the
                in-between picture's (pace_sub_late_present; unknown rate: half a tick) */
             uint64_t refresh = g_vsync_hz > 1.0f ? (uint64_t)(1e9 / g_vsync_hz) : PACE_PERIOD_NS / 2;
-            late = pace_sub_late(&g_clk, g_clk_frame, now);
+            /* the deadline: the vblank after the pacer's frame, or after the one the game itself waited for inside
+               the tick (PR #157 r3: that wait is not a lag) */
+            uint64_t fr = pace_sub_frame(g_clk_frame, waited);
+            late = pace_sub_late(&g_clk, fr, now);
             /* up to the canonical swap's return: not the work after it (Codex 2026-12-15 F2) */
-            late_present = pace_sub_late_present(&g_clk, g_clk_frame, g_work.end, ret, refresh);
+            late_present = pace_sub_late_present(&g_clk, fr, g_work.end, ret, refresh);
             /* a hitch (an area load, a decode, a compile): its late presents are excused for a while (pacing.h) */
-            if (g_work.end && g_work.end <= ret) pace_sub_note_work(&g_sub, pace_sub_work_late(&g_clk, g_clk_frame, g_work.end));
+            if (g_work.end && g_work.end <= ret) pace_sub_note_work(&g_sub, pace_sub_work_late(&g_clk, fr, g_work.end));
+            pace_sub_note_vwait(&g_sub, sub, fr != g_clk_frame, pace_sub_late(&g_clk, g_clk_frame, now), late);
         }
         g_pace.locked = 0;   /* as pace_to without the lock */
         g_pace.last = 0;
@@ -3678,8 +3691,10 @@ static __attribute__((noinline)) void plat_sub_pace(uint64_t now) {
 /* plat_end_frame's pacing (Debug > Speed), out of its stack frame. swap_ret: the primary swap's return (0: no
  * primary swap), for pace_to's fast-swap test only (the Esc menu's own pace_to calls see 0) */
 static __attribute__((noinline)) void frame_pace(uint64_t now, uint64_t swap_ret) {
+    uint64_t waited = g_sub_waited;   /* the game's own vblank wait in this tick (taken once a tick) */
+    g_sub_waited = 0;
     g_swap_ret = swap_ret;
-    if (g_sub.active) plat_sub_pace(now);   /* frame_rate 120's schedule (also while lost: its retry) */
+    if (g_sub.active) plat_sub_pace(now, waited);   /* frame_rate 120's schedule (also while lost: its retry) */
     else pace_to(now, g_dbg_speed);
     g_swap_ret = 0;
     pace_frame_after();

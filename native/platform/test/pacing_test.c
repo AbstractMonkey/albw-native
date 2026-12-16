@@ -1011,6 +1011,46 @@ static void test_sub_late_present(void) {
     CHECK(pace_sub_work_late(&c, 10, next + 7000000) == 7000000, "submit 7 ms past the vblank");
 }
 
+/* PR #157 r3: the tick's deadline follows the game's own vblank wait. waited: the guest vblank the game waited for inside
+ * the tick (platform.c plat_vblank_waited; 0: none). A wait that ended before the pacer's vblank changes nothing; one
+ * that ran to it (or past it) gives the tick until the vblank after it, as a tick the pacer woke there has */
+static void test_sub_vwait(void) {
+    CHECK(pace_sub_frame(10, 0) == 10 && pace_sub_frame(10, 7) == 10 && pace_sub_frame(10, 10) == 10,
+          "no wait, or one before the pacer's vblank: the pacer's frame");
+    CHECK(pace_sub_frame(10, 11) == 11, "the game waited for the pacer's vblank: its deadline is the next one (got %llu)",
+          (unsigned long long)pace_sub_frame(10, 11));
+    CHECK(pace_sub_frame(10, 12) == 12, "a wait past it (the game's work before it ran over): from the one it waited for");
+    PaceClock c = {1000, 10, 100};
+    uint64_t v11 = pace_clock_time(&c, 11);
+    /* back 5.5 ms past the pacer's vblank after waiting for it: in time for the next one */
+    CHECK(pace_sub_late(&c, pace_sub_frame(10, 11), v11 + 5500000) == 0, "after the game's wait: in time");
+    CHECK(pace_sub_late(&c, pace_sub_frame(10, 0), v11 + 5500000) == 5500000, "no wait: 5.5 ms late");
+    /* the count: a sub-frame tick past the pacer's vblank, in time after the game's wait (a drop excused) */
+    PaceSub s;
+    pace_sub_reset(&s, 1, 0);
+    CHECK(pace_sub_show(&s, 1, 5, 1) == 1, "shows its in-between picture");
+    pace_sub_note_vwait(&s, 1, 1, 5500000, 0);
+    CHECK(pace_sub_end(&s, 1, 0, 0) == PACE_SUB_EV_NONE && !s.drop_next, "no drop");
+    CHECK(s.vwait_ticks == 1 && s.vwait_kept == 1, "counted: %llu waits, %llu kept", (unsigned long long)s.vwait_ticks,
+          (unsigned long long)s.vwait_kept);
+    /* a genuine lag after the wait (late even from the vblank after it): dropped, not counted as kept */
+    CHECK(pace_sub_show(&s, 1, 6, 1) == 1, "shows its in-between picture (2)");
+    pace_sub_note_vwait(&s, 1, 1, 22000000, 5300000);
+    CHECK(pace_sub_end(&s, 1, 5300000, 0) == PACE_SUB_EV_DROP && s.vwait_kept == 1 && s.vwait_ticks == 2,
+          "a lag after the wait still drops (kept %llu)", (unsigned long long)s.vwait_kept);
+    /* the dropped tick (no in-between picture) and a lost schedule count nothing as kept */
+    CHECK(pace_sub_show(&s, 1, 7, 1) == 0, "dropped");
+    pace_sub_note_vwait(&s, 0, 1, 5500000, 0);
+    pace_sub_end(&s, 0, 0, 0);
+    CHECK(s.vwait_kept == 1 && s.vwait_ticks == 3, "a tick without an in-between picture keeps none");
+    s.lost = 1;
+    s.wait = 100;
+    pace_sub_show(&s, 1, 8, 1);
+    pace_sub_note_vwait(&s, 1, 1, 5500000, 0);
+    pace_sub_end(&s, 1, 0, 0);
+    CHECK(s.vwait_kept == 1 && s.vwait_ticks == 3, "lost: nothing counted");
+}
+
 /* PR #157 r2: transient episodes (an area load, a texture decode, a scene change) do not count toward a loss. A tick
  * whose own work ran more than PACE_SUB_LATE_DROP_NS past the vblank (a hitch), or a snapped replay (the scene
  * changed), clears the loss window and opens PACE_SUB_GRACE ticks in which late presents still drop the next
@@ -1351,6 +1391,7 @@ typedef struct {
                                menu, plat_qol_frame, a render-scale change), this tick */
     uint64_t vbl_wait;      /* 0, or the game waits for the next guest vblank inside its frame (wait_vblank_paced with
                                nothing presented yet: the title, the file select) and draws for this long after it */
+    uint64_t late_vblank_ticks;   /* ticks of the schedule back more than PACE_SUB_LATE_DROP_NS past the pacer's vblank */
 } Sim120;
 
 static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
@@ -1375,10 +1416,11 @@ static void sim120_init(Sim120 *m, double hz, uint64_t phase, int Q) {
  * at the swap's return, pace_clock_lock) where that interval paces 60 Hz by itself, else the software grid */
 static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall) {
     int want = pace_sub_want_next(&m->s), lost = m->s.lost;
-    uint64_t e0 = m->c.epoch_ns, b0 = m->c.base, t0 = m->now;
+    uint64_t e0 = m->c.epoch_ns, b0 = m->c.base, t0 = m->now, waited = 0;
     m->now += work;
     if (m->vbl_wait) {   /* the game's own vblank wait, then its draws: the submit lands just past the guest vblank */
         uint64_t vn = pace_clock_count(&m->c, m->now);
+        waited = vn + 1;   /* platform.c plat_vblank_waited: the vblank it waited for */
         m->now = pace_clock_time(&m->c, vn + 1) + m->vbl_wait;
     }
     uint64_t submit = m->now + 300000;   /* the composite: the tick's submit (platform.c g_work.end) */
@@ -1404,10 +1446,13 @@ static void sim120_tick(Sim120 *m, uint64_t work, int replay_ok, uint64_t stall)
     m->now += m->post;
     uint64_t late = 0, late_present = 0;
     int ev = PACE_SOFT_WAIT;
-    if (!lock) {
-        late = pace_sub_late(&m->c, m->frame, m->now);
-        late_present = pace_sub_late_present(&m->c, m->frame, submit, swap_ret, m->d.R);
-        pace_sub_note_work(&m->s, pace_sub_work_late(&m->c, m->frame, submit));
+    if (!lock) {   /* (platform.c plat_sub_pace) */
+        uint64_t fr = pace_sub_frame(m->frame, waited), late_vblank = pace_sub_late(&m->c, m->frame, m->now);
+        late = pace_sub_late(&m->c, fr, m->now);
+        late_present = pace_sub_late_present(&m->c, fr, submit, swap_ret, m->d.R);
+        pace_sub_note_work(&m->s, pace_sub_work_late(&m->c, fr, submit));
+        pace_sub_note_vwait(&m->s, shown, waited > m->frame, late_vblank, late);
+        if (!lost && late_vblank > PACE_SUB_LATE_DROP_NS) m->late_vblank_ticks++;
         if (!lost && late > m->max_late) m->max_late = late;
         uint64_t t = pace_soft_step(&m->c, &m->frame, m->now, 100, &ev);
         t = pace_soft_late_now(&m->c, &m->frame, m->now, ev, t);
@@ -1659,6 +1704,70 @@ static void test_sub_sim_vblank_wait(void) {
         }
 }
 
+/* PR #157 r3, Sean's log (RTX 3090, 120 Hz, G-Sync): 4033 of 13866 ticks dropped their in-between picture, every one
+ * after a late tick, 0 of them late from the presents, exactly 300 per 600 ticks in whole scenes (the title, the file
+ * select, areas 1:17, 1:26, 1:31, 1:24, 1:23; none in 1:32 or 1:15): 90 pictures a second. In those scenes the game
+ * waits for the guest vblank at the start of its frame and works about 5 ms after it (late p50 3.9-5.8 ms; swap waits
+ * 0.03 ms: the driver queues both presents), so every tick ends past the pacer's vblank; only the ones that showed an
+ * in-between picture are judged, so every other one dropped. That is the game's own wait, not a lag: the presents keep
+ * a steady 2:1 cadence. The deadline follows the vblank the game waited for (pace_sub_frame): no drop at any display
+ * phase or queue depth, each in-between picture latched a refresh before its canonical one. Controls: a lag of the
+ * game's work (22 ms without the wait, or 25 ms of draws after it) still drops the next in-between picture */
+static void test_sub_sim_vblank_wait_drops(void) {
+    static const int qs[] = {1, 2, 3};
+    static const uint64_t phases[] = {0, 2100000, 4200000, 6300000};
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++)
+        for (unsigned pi = 0; pi < sizeof phases / sizeof *phases; pi++) {
+            Sim120 m;
+            sim120_init(&m, 120.0, phases[pi], qs[qi]);
+            for (int t = 0; t < 3600; t++) {
+                m.vbl_wait = 4500000 + (uint64_t)(t % 5) * 500000;   /* 4.5-6.5 ms after the wait */
+                sim120_tick(&m, 1500000, 1, 0);
+            }
+            uint64_t bad, rep;
+            uint64_t n = sim120_cadence(&m.d, &bad, &rep);
+            CHECK(m.late_vblank_ticks >= 3000, "Q %d phase %llu: the model: ticks back past the pacer's vblank (%llu)",
+                  qs[qi], (unsigned long long)phases[pi], (unsigned long long)m.late_vblank_ticks);
+            CHECK(m.s.drops == 0 && m.s.subs >= 3599, "Q %d phase %llu: the game's vblank wait dropped %llu of %llu "
+                  "in-between pictures (%llu shown)", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.s.drops, (unsigned long long)m.s.ticks, (unsigned long long)m.s.subs);
+            CHECK(m.s.vwait_ticks >= 3599 && m.s.vwait_kept >= 3599,
+                  "Q %d phase %llu: counted %llu waits, %llu kept of %llu", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.s.vwait_ticks, (unsigned long long)m.s.vwait_kept,
+                  (unsigned long long)m.late_vblank_ticks);
+            CHECK(n >= 3599 && bad == 0, "Q %d phase %llu: 2:1 cadence on the display: %llu of %llu not", qs[qi],
+                  (unsigned long long)phases[pi], (unsigned long long)bad, (unsigned long long)n);
+            CHECK(m.s.losses == 0 && m.c.epoch_ns == m.epoch0 && m.max_step == 1 && m.d.qmax <= qs[qi],
+                  "Q %d phase %llu: losses %llu, clock, queue", qs[qi], (unsigned long long)phases[pi],
+                  (unsigned long long)m.s.losses);
+            sim120_free(&m);
+        }
+    /* controls: genuine lags in the same scene still give a slot back, so the presentation catches up. A lag of the
+       work (22 ms, no vblank wait in that tick) is judged late and drops the next in-between picture; a lag of the draws
+       after the wait (25 ms) presents a vblank later than the one after the last present, so that tick shows its
+       canonical picture alone (a gap) */
+    for (unsigned qi = 0; qi < sizeof qs / sizeof *qs; qi++) {
+        Sim120 m;
+        sim120_init(&m, 120.0, 2100000, qs[qi]);
+        uint64_t lag_work_n = 0, lag_draw_n = 0;
+        for (int t = 0; t < 3600; t++) {
+            int k = t % 300, lag_work = t && k == 100, lag_draw = k == 200;
+            m.vbl_wait = lag_work ? 0 : lag_draw ? 25000000 : 5000000;
+            sim120_tick(&m, lag_work ? 22000000 : 1500000, 1, 0);
+            lag_work_n += (uint64_t)lag_work;
+            lag_draw_n += (uint64_t)lag_draw;
+        }
+        CHECK(m.s.drops == lag_work_n && m.s.late_ticks == lag_work_n, "Q %d: %llu lags of the work: %llu drops, %llu "
+              "late", qs[qi], (unsigned long long)lag_work_n, (unsigned long long)m.s.drops,
+              (unsigned long long)m.s.late_ticks);
+        CHECK(m.s.gaps == lag_draw_n, "Q %d: %llu lags of the draws after the wait: %llu gaps", qs[qi],
+              (unsigned long long)lag_draw_n, (unsigned long long)m.s.gaps);
+        CHECK(m.s.losses == 0 && m.s.subs == 3600 - m.s.drops - m.s.gaps, "Q %d: losses %llu, in-between %llu", qs[qi],
+              (unsigned long long)m.s.losses, (unsigned long long)m.s.subs);
+        sim120_free(&m);
+    }
+}
+
 /* PR #157 r2, Sean's log: an area change (a hitch of 30 ms of work), then 20 ticks whose swaps wait 18 ms for the GPU
  * (the new area's texture uploads), every 20 s: the schedule must ride it out (drops, no loss). The same swap waits
  * without a hitch or scene change before them are a display too slow, and still lose it (test_sub_sim_heavy) */
@@ -1723,6 +1832,7 @@ int main(void) {
     test_sub_state();
     test_sub_late();
     test_sub_late_present();
+    test_sub_vwait();
     test_sub_grace();
     test_sub_grace_bounded();
     test_rate();
@@ -1741,6 +1851,7 @@ int main(void) {
     test_sub_sim_load_bursts();
     test_sub_sim_post_swap();
     test_sub_sim_vblank_wait();
+    test_sub_sim_vblank_wait_drops();
     test_sub_sim_load_gpu();
     test_sub_sim_hitch_slow();
     if (g_fail) {

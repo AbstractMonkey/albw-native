@@ -369,8 +369,9 @@ static inline int pace_late_allowed(int legacy, int low_latency, int locked, int
  * Because the two run on different crystals (an exact 60 Hz grid, a 119.88 or 120.0x Hz panel), the presentation slips
  * by a refresh now and then. A display slower than two refreshes per tick makes the tick's presents come back later
  * and later (the second swap waits for the first picture's refresh); once a tick that showed an in-between picture
- * comes back more than PACE_SUB_LATE_DROP_NS past the next guest vblank, the next tick drops its in-between picture
- * (one present: a slot is given back). The drop is decided at the end of a tick for the next one, so the tick that came
+ * comes back more than PACE_SUB_LATE_DROP_NS past the next guest vblank (or, when the game itself waited inside the tick
+ * for that vblank or a later one, past the vblank after the one it waited for: pace_sub_frame), the next tick drops its
+ * in-between picture (one present: a slot is given back). The drop is decided at the end of a tick for the next one, so the tick that came
  * back late is late by up to about a refresh (the 119.88 Hz simulation in pacing_test bounds it below half a tick);
  * the guest never steps twice, and the driver's queue does not grow. A faster display shows the canonical picture for
  * an extra refresh now and then. PACE_SUB_LOST_DROPS such ticks within PACE_SUB_LOST_WINDOW ticks whose presents made
@@ -527,6 +528,11 @@ typedef struct PaceSub {
     int grace_run;         /* ticks of the current episode's grace so far (at most PACE_SUB_GRACE_MAX) */
     int grace_cool;        /* ticks before another episode may open a grace (judged ticks: PACE_SUB_LOST_WINDOW) */
     uint64_t excused;      /* late-from-the-presents ticks in a grace (a hitch's or a scene change's: not counted) */
+    /* the game's own vblank wait (pace_sub_frame): ticks of the schedule whose game waited inside the tick for the
+       pacer's vblank or a later one, and sub-frame ticks back past the pacer's vblank by more than
+       PACE_SUB_LATE_DROP_NS but in time for the one after the game's wait (their next in-between picture kept: the
+       drops it excused) */
+    uint64_t vwait_ticks, vwait_kept;
 } PaceSub;
 
 static inline void pace_sub_reset(PaceSub *s, int active, int force) {
@@ -668,6 +674,29 @@ static inline int pace_sub_end(PaceSub *s, int showed_sub, uint64_t late, uint64
         s->ok = 0;
     }
     return ev;
+}
+
+/* the frame a tick's deadline follows (pace_sub_late, pace_sub_late_present, pace_sub_work_late: the guest vblank after
+ * it): the pacer's last frame or, when the game itself waited inside the tick for a later guest vblank, that one.
+ * waited: the vblank the game's own wait waited for (platform.c plat_vblank_waited: sdk/gfx.c wait_vblank_paced with
+ * nothing presented, on the presenting thread; 0: none this tick). Such a tick's frame began at that vblank, as a tick
+ * the pacer wakes there does, and it has until the next one (plus PACE_SUB_LATE_DROP_NS): its submit just past the
+ * pacer's vblank is the game's own wait, not a lag, and its presents keep a steady 2:1 cadence. PR #157 r3, Sean's log
+ * (120 Hz, G-Sync): in the scenes where the game waits for the vblank at the start of its frame (the title, the file
+ * select, several areas) every tick came back 4-6 ms past the pacer's vblank, so every tick that showed an in-between
+ * picture dropped the next one - 4033 of 13866, exactly 300 per 600 ticks there, 90 pictures a second. A lag of the work
+ * is still judged from the pacer's vblank (no wait, or one that ended before it), and a lag of the draws after the wait
+ * from the vblank after the one it waited for (or it presents a vblank late: a gap, pace_sub_show) */
+static inline uint64_t pace_sub_frame(uint64_t frame, uint64_t waited) { return waited > frame ? waited : frame; }
+
+/* telemetry, before pace_sub_end: waited_past = the game's wait this tick ran to the pacer's vblank or past it
+ * (pace_sub_frame moved the deadline); late_vblank = how far the tick came back past the pacer's vblank, late = past
+ * the deadline pace_sub_frame gave it. A sub-frame tick late from the first and not from the second kept its next
+ * in-between picture: a drop the game's wait excused */
+static inline void pace_sub_note_vwait(PaceSub *s, int showed_sub, int waited_past, uint64_t late_vblank, uint64_t late) {
+    if (!s->active || s->lost || !s->counted) return;
+    if (waited_past) s->vwait_ticks++;
+    if (showed_sub && late_vblank > PACE_SUB_LATE_DROP_NS && late <= PACE_SUB_LATE_DROP_NS) s->vwait_kept++;
 }
 
 /* how far `now` is past the guest vblank after `frame` (the pacer's last frame): 0 in time */

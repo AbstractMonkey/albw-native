@@ -301,6 +301,10 @@ static pthread_once_t g_once = PTHREAD_ONCE_INIT;
  * struct G (the "GFX1" save-state section is sizeof G). */
 __attribute__((weak)) uint64_t plat_vblank_count(void);
 __attribute__((weak)) uint64_t plat_vblank_until(uint64_t n);
+/* wait_vblank_paced on the presenting thread waited, with nothing presented, for guest vblank n (the game's own wait
+ * inside its frame): platform.c's frame_rate 120 schedule judges that tick's lateness from the vblank after it
+ * (pacing.h pace_sub_frame). The default does nothing (the Qt frontend, host tools) */
+__attribute__((weak)) void plat_vblank_waited(uint64_t n) { (void)n; }
 static int g_vbl_legacy;             /* ALBW_PACING_LEGACY=1 */
 static PaceClock g_vbl_clk = {0, 0, 100};   /* no plat_vblank_*: epoch at init */
 
@@ -1734,7 +1738,8 @@ static __attribute__((noinline)) void wait_vblank_paced(void) {
         wait_vblank();
         return;
     }
-    if (on_gl_thread() && present_maybe_ret()) return;
+    bool gl = on_gl_thread();
+    if (gl && present_maybe_ret()) return;
     uint64_t n = vbl_count();
     for (;;) {
         pump(false);   /* outside gfx_wait: an os.c wait it reaches (an ALBW_ROUTE step) is counted once */
@@ -1744,6 +1749,7 @@ static __attribute__((noinline)) void wait_vblank_paced(void) {
         sleep_ns(left < PUMP_NS ? left : PUMP_NS);
         albw_perf_scope_end(PS_GFX_WAIT);
     }
+    if (gl) plat_vblank_waited(n + 1);   /* the game's own wait inside its frame (frame_rate 120's deadline) */
 }
 
 /* USA 005FF6E4  nngxCheckVSync(display) -> vblank counter of 0x400 / 0x401 (0x402: the older of
