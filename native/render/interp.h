@@ -215,8 +215,8 @@ int interp_tags_wanted(void);
  * (INTERP_SKIN_MAX_*: a capture past it keeps a fixed-size refused record, the skeleton snaps later, never the frame).
  * A skeleton named by two models (or two ResModels) in one submission is flagged INTERP_SKEL_MODEL_MULTI (no virtual root
  * at either end of a pair) / INTERP_SKEL_RES_MULTI, whichever tag came first. ALBW_INTERP_SKIN=0 is the kill switch:
- * no palette tag is recorded (the command stream is exactly 2E's), nothing is captured. The walk and the pairing are
- * below (InterpSkinResult); no palette is patched yet (2F.2 S4). */
+ * no palette tag is recorded (the command stream is exactly 2E's), nothing is captured and nothing is patched. The walk,
+ * the pairing and the patch are below (InterpSkinResult). */
 /* any thread: interp_tags_wanted() and not ALBW_INTERP_SKIN=0 (sdk/h3d.c's palette tags) */
 int interp_skin_tags_wanted(void);
 /* GL thread: interpolation on and not ALBW_INTERP_SKIN=0 (palette tags captured) */
@@ -249,7 +249,18 @@ const char *interp_palcap_name(InterpPalCap s);
  * n = min(i0.x, 7) + 1 lights; render.c never uploads i0, so i0.x is 0 and the range is c79..c84). A paired replay
  * pairs each skeleton with a claimed draw with the previous frame's skeleton at the same address (equal bone count,
  * mode, parents, ResModel or both several, model when both are known and single) and prepares the pair once
- * (interp_skel_prepare_ex): the result per skeleton is InterpSkinResult. */
+ * (interp_skel_prepare_ex): the result per skeleton is InterpSkinResult.
+ * Per paired replay (2F.2 S4) each LERPED skeleton is evaluated at alpha (interp_skel_eval_ex) and every palette record of
+ * it is rebuilt from the in-between skeleton (interp_skin_palette, finite and in range) BEFORE any draw is patched: one
+ * failure snaps the whole skeleton for that replay (INTERP_SKIN_SNAP_EVAL_NONFINITE). A draw of a record of a lerped
+ * skeleton gets its palette as one more InterpPatch span over c[start .. start + 3 nb - 1] (patch key entry: the record),
+ * every other palette draw is the current frame's (verbatim). A main-camera cut (E13) patches nothing. With
+ * ALBW_INTERP_VERIFY=1 each paired replay also rebuilds, from the alpha 0 evaluation, every current record that has a
+ * validated twin (same mesh, sub-mesh / bone, path, start register) in the previous frame's skeleton and compares it bit
+ * for bit with the floats the previous frame really drew there. At alpha 0 interp_skel_eval_ex is a copy of the previous
+ * skeleton, so this checks the pairing, the snapshots and the static bones / inverse binds across frames - an alpha 0
+ * record / pairing consistency check, not the interpolation (interp_sandbox_test and the screenshots check that).
+ * Counted InterpProducerStats.skin_checked / skin_failed: any failure makes the verify verdict FAIL. */
 typedef enum {
     INTERP_SKIN_LERPED = 0,          /* paired and prepared: interpolates */
     INTERP_SKIN_SAME,                /* paired, bit-identical: the current palette (nothing to patch) */
@@ -410,6 +421,7 @@ enum {
     INTERP_PCT_GUEST_DELAY,    /* Phase 2: guest-tick delay of a presented frame */
     INTERP_PCT_WALK,           /* Phase 1: a frame's scope build (the ownership walk), at its first paired replay */
     INTERP_PCT_SCOPE,          /* Phase 1: a paired replay's scope pairing + evaluation */
+    INTERP_PCT_SKIN,           /* Phase 1: ... of which the palette scope's (pairing, evaluation, palettes; 2F.2) */
     INTERP_PCT_COUNT
 };
 #define INTERP_PERF_RING 512
@@ -491,6 +503,12 @@ typedef struct {
     uint64_t skin_cut_bits[INTERP_SKIN_CUT_BITS];
     uint64_t skin_mode2;
     uint64_t skin_ssc, skin_ssc_uframe, skin_collapsed, skin_vroot_fallback, skin_cb_root, skin_cb_world, skin_cb_cut;
+    /* ... paired replays (counted when the replay succeeds; none in a main-camera cut): skeletons with a claimed draw by
+       their result in that replay (the pair's, or SNAP_EVAL_NONFINITE), palette draws replayed / patched / left current,
+       and the CPU time of the scope (pairing + evaluation + palettes; INTERP_PCT_SKIN) */
+    uint64_t skin[INTERP_SKIN_COUNT];
+    uint64_t skin_draws, skin_draws_patched, skin_draws_verbatim;
+    uint64_t skin_ns;
 } InterpPerf;
 int interp_perf_enabled(void);
 void interp_perf_get(InterpPerf *out);
@@ -653,11 +671,14 @@ typedef struct {
     uint64_t perf_admit[INTERP_ADMIT_COUNT];          /* ... replayed, by admission */
     uint64_t fallback[INTERP_FB_COUNT];               /* ineligible seals and probe fallbacks, by reason (once a frame) */
     uint64_t cfg_events[INTERP_CFG_EVENT_COUNT];
+    uint64_t skin_checked, skin_failed;               /* ALBW_INTERP_VERIFY: palette records the alpha 0 record / pairing
+                                                         consistency check compared (see the skin scope above), failed */
     uint32_t last_id;
 } InterpProducerStats;
 void interp_producer_stats(InterpProducerStats *out);
 void interp_producer_report(FILE *f);
-/* "PASS" (verified > 0, nothing failed) / "FAIL" (a mismatch) / "INCOMPLETE"; "COMPLETE" / "INCOMPLETE" */
+/* "PASS" (verified > 0, nothing failed) / "FAIL" (a mismatch, or a failed skin check) / "INCOMPLETE"; "COMPLETE" /
+   "INCOMPLETE" */
 const char *interp_producer_verify_status(const InterpProducerStats *s);
 const char *interp_producer_hash_status(const InterpProducerStats *s);
 /* at exit (gfx.c quit_now): the verify / hash summaries, when those probes were on. A sealed submission still waiting
@@ -743,6 +764,10 @@ typedef struct {
 } InterpSkinPalInfo;
 int interp_debug_skin_skel(int which, uint32_t i, InterpSkinSkelInfo *out);
 int interp_debug_skin_pal(int which, uint32_t i, InterpSkinPalInfo *out);
+#ifdef ALBW_TEST_HOOKS
+/* overwrite float k of snapshot i's world matrices in frame `which` (a corrupted snapshot); 0: no such float */
+int interp_debug_skin_poke_w(int which, uint32_t i, uint32_t k, float v);
+#endif
 /* seed version-0 attachments at their first touch (default on) */
 void interp_debug_set_seeding(int on);
 #ifdef ALBW_TEST_HOOKS   /* host tests only (native/render/test/build.sh, tools/run_host_tests.sh): never in the game */
