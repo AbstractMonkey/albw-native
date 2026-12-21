@@ -4,7 +4,8 @@
 #
 #   ./ALBW-native-x86_64.AppImage [--rom /path/to/game.3ds] [game options]
 #   ALBW_ROM=/path/to/game.3ds ./ALBW-native-x86_64.AppImage
-# The ROM path is remembered in ~/.config/albw-port/rom_path (the same file build.sh writes).
+# The ROM path is remembered in ~/.config/albw-port/rom_path (the same file build.sh writes), in portable
+# mode in albw-data/config/albw-port/rom_path.
 HERE="$(dirname "$(readlink -f "$0")")"
 # the arguments and environment as started: an update starts the new version with them; and the identity of
 # the AppImage file now, before anything can wait (albw-update.sh upd_save_env)
@@ -14,10 +15,24 @@ if [[ -f "$HERE/albw-update.sh" ]]; then
     # shellcheck source=albw-update.sh
     source "$HERE/albw-update.sh" && upd_save_env && UPD_LIB=1
 fi
-CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
-# ALBW_DATA_DIR (portable mode, a launcher such as RecompLauncher): the game puts config / state under it
-# (runtime/entry.c albw_portable_dirs), so the remembered ROM path and the log go there too
-[[ -n ${ALBW_DATA_DIR:-} ]] && CFG="$ALBW_DATA_DIR/config/albw-port"
+# ALBW_DATA_PATHS_BEGIN (tools/tests/apprun_portable_test.sh runs this block)
+# Portable mode, as the game decides it (runtime/entry.c albw_portable_dirs; albw-update.sh upd_cfg_dir):
+# ALBW_DATA_DIR (a launcher such as RecompLauncher), else a folder named albw-data next to the AppImage file.
+# The game puts its config and state there, so the remembered ROM path (CFG) and the log folder (LOGDIR) go
+# there too: portable mode writes nothing outside that folder.
+portable_base() {
+    if [[ -n ${ALBW_DATA_DIR:-} ]]; then printf '%s\n' "$ALBW_DATA_DIR"
+    elif [[ -n ${APPIMAGE:-} && -d "$(dirname "$APPIMAGE")/albw-data" ]]; then printf '%s\n' "$(dirname "$APPIMAGE")/albw-data"
+    else return 1; fi
+}
+if PBASE=$(portable_base); then
+    CFG="$PBASE/config/albw-port"
+    LOGDIR="$PBASE/state/albw-port"
+else
+    CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
+    LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
+fi
+# ALBW_DATA_PATHS_END
 
 msg() {   # terminal, else a desktop dialog
     if [[ -t 2 ]]; then printf '%s\n' "$*" >&2
@@ -221,8 +236,6 @@ upd_after_exit42() {   # the game exited with 42: install the release it asked f
 # Esc > Support > Copy diagnostic log in the game puts it on the clipboard (ALBW_LOG_FILE). If the game stops with an error before
 # a window exists, show the end of the log and put it on the clipboard where a tool for that exists.
 if [[ ! -t 2 ]]; then
-    LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
-    [[ -n ${ALBW_DATA_DIR:-} ]] && LOGDIR="$ALBW_DATA_DIR/state/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
         UPD_LOG=$ALBW_LOG_FILE

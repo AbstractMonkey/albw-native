@@ -1,6 +1,8 @@
 A Link Between Worlds - native PC port (Windows)
 ================================================
 
+Needs Windows 10 version 1903 or later, or Windows 11.
+
 You need your own decrypted dump of the European or the American (USA) release. No game data
 is included. The European file:
 
@@ -22,13 +24,15 @@ file there (and delete rom_path if it names the European one).
 1. Unzip this folder anywhere (keep all files together).
 2. Put your .3ds file in the "roms" folder inside it (or next to ALBW.exe).
 3. Double-click ALBW.exe. If no .3ds file is found there, it asks for one the first time; the
-   choice is remembered (in %USERPROFILE%\.config\albw-port\rom_path - delete that file to choose again).
+   choice is remembered (in %USERPROFILE%\.config\albw-port\rom_path, or %XDG_CONFIG_HOME%\albw-port\rom_path
+   if XDG_CONFIG_HOME is set - delete that file to choose again).
 
 Saves and save states live in %USERPROFILE%\.local\share\albw-port\ (saves: save\, with
 automatic copies in save\backup\; save states: states\ for the European ROM, states-usa\ for the
 American one). Settings live in %USERPROFILE%\.config\albw-port\ (layout.cfg, input.cfg).
 The game's log is albw.log, next to ALBW.exe (or in %USERPROFILE%\.local\share\albw-port\ if
-this folder cannot be written) - attach it when reporting a problem.
+this folder cannot be written; in portable mode in albw-data\state\albw-port\) - attach it when
+reporting a problem.
 
 Controls: keyboard or any controller (Xbox, PlayStation, Switch Pro ...).
 Esc opens the menu (controls, screen layout, save states, reset).
@@ -85,7 +89,8 @@ if you no longer want them:
                                            (or ALBW_CONSOLE=1)
   %USERPROFILE%\.config\albw-port\        settings, the remembered game file (rom_path), compiled
                                            shaders (programs.cache, programs.bin), update.cache
+                                           (%XDG_CONFIG_HOME%\albw-port\ if XDG_CONFIG_HOME is set)
 Deleting the save folder deletes your saves for good: copy it somewhere first if you may play again.
 The game never changes or deletes your .3ds file (but deleting this folder deletes one kept in it).
-With an albw-data folder next to ALBW.exe (portable mode), the first two folders are inside it
-instead, except rom_path.
+With an albw-data folder next to ALBW.exe (portable mode), these folders are inside it instead,
+rom_path included, and albw.log is in albw-data\state\albw-port\.

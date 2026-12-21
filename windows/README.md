@@ -1,10 +1,15 @@
 # Windows build
 
 `bash windows/build_windows.sh` (run on Linux after `./build.sh`) makes `build/windows-release/`
-and `build/ALBW-windows.zip`: a self-contained folder that runs on 64-bit and 32-bit Windows 10 / 11
-by double-clicking `ALBW.exe`. It needs the MinGW-w64 i686 toolchain, including
+and `build/ALBW-windows.zip`: a self-contained folder that runs on 64-bit and 32-bit Windows 10 version
+1903 or later and Windows 11 by double-clicking `ALBW.exe`. It needs the MinGW-w64 i686 toolchain, including
 `i686-w64-mingw32-windres` (binutils): `ALBW.exe` embeds `windows/albw.manifest` and a VERSIONINFO
 filled from `VERSION`, both compiled by `windows/resources.sh` into `build/win/albw_res.o`.
+
+**Requirements:** Windows 10 version 1903 or later, or Windows 11. Older Windows is not supported: the
+UTF-8 code page in the manifest (below) needs 1903, and without it names outside the system code page (a
+user folder such as `C:\Users\Zoë`) break. The loader keeps its fallbacks for a legacy code page (an older
+`rom_path`), but it is not rewritten to the wide (`W`) API for older Windows.
 
 **Status:** Fully playable on real Windows 10 / 11 hardware (NVIDIA and AMD GPUs verified). Release
 zips are named `ALBW-windows-v<version>.zip` (`-experimental.zip` up to v0.6.1; the one-click updater
@@ -92,10 +97,13 @@ Command-line flags handled by `ALBW.exe` (and matching environment variables):
 
 - **ROM discovery:** `roms\*.3ds` / `*.cci` or a `.3ds` next to `ALBW.exe` is picked up
   automatically; otherwise a file dialog asks on the first start and remembers the choice in
-  `%USERPROFILE%\.config\albw-port\rom_path`.
+  `%USERPROFILE%\.config\albw-port\rom_path`, or `%XDG_CONFIG_HOME%\albw-port\rom_path` when `XDG_CONFIG_HOME`
+  is set (a file an older version left in `%USERPROFILE%\.config\albw-port\` is moved there on the first start;
+  portable mode: `albw-data\config\albw-port\rom_path`).
 - **Saves, save states, settings, screenshots:** `%USERPROFILE%\.local\share\albw-port\` and
   `%USERPROFILE%\.config\albw-port\` (same layout as on Linux). Create an `albw-data\` folder next
-  to `ALBW.exe` (or set `ALBW_DATA_DIR`) for portable mode.
+  to `ALBW.exe` (or set `ALBW_DATA_DIR`) for portable mode: then everything the game keeps, `rom_path` and
+  `albw.log` included, is in that folder (an update still replaces the files next to `ALBW.exe`).
 - **Texture packs:** place a Citra/Azahar new-hash pack in `texture-pack\` next to `ALBW.exe` (or
   set `ALBW_TEXTURE_PACK`).
 - **RecompLauncher:** `recomplauncher.json` is shipped at the root of the zip.
@@ -107,7 +115,7 @@ Command-line flags handled by `ALBW.exe` (and matching environment variables):
   and `Skip vX`. In a folder the game cannot write (`Program Files`) it offers `Get vX from
   GitHub` instead. More: [README Updates](../README.md#updates).
 - **Log & crashes:** `albw.log` next to `ALBW.exe` (or `%USERPROFILE%\.local\share\albw-port\albw.log`
-  if that folder is not writable), not written when started from a console (`--console`). On a crash
+  if that folder is not writable; in portable mode `albw-data\state\albw-port\albw.log`), not written when started from a console (`--console`). On a crash
   or fatal error, the loader logs the faulting address and game stack frames and copies the log to
   the clipboard; in-game bug-report bundles are created via `Esc > Support > Create bug report`.
 
@@ -116,7 +124,7 @@ Command-line flags handled by `ALBW.exe` (and matching environment variables):
 `windows/albw.manifest` sets one thing only: `activeCodePage` UTF-8. On Windows 10
 1903 and later every narrow (`A`) Win32 call and the C library then take and return UTF-8, as the game's
 Linux code and SDL3 expect, so a user name or folder outside the system code page works; older Windows
-ignores it. It has no `dpiAware` (SDL3 sets the window's DPI mode), no `requestedExecutionLevel` (it
+ignores it, which is why 1903 is the minimum supported version. It has no `dpiAware` (SDL3 sets the window's DPI mode), no `requestedExecutionLevel` (it
 would turn off the UAC file virtualization an install in `Program Files` relies on), no `supportedOS`
 (it changes what version checks report to SDL3.dll and Mesa; untested) and no `longPathAware`: with it
 (and `LongPathsEnabled` set), `GetTempPathA`, `GetTempPathW` and `GetTempPath2W` never return when `TMP` /
@@ -156,3 +164,13 @@ With Wine (32-bit support) and a virtual display:
     WINEPREFIX=/tmp/wp xvfb-run -a wine build/windows-release/ALBW.exe
 
 `ALBW_ROUTE`, `ALBW_SHOT` and the other debug variables work as on Linux (paths as `Z:/...`).
+
+From WSL, `bash tools/tests/win_probe_test.sh` (also run by `tools/run_host_tests.sh`) builds a small MinGW
+probe with ALBW.exe's manifest and runs it on the Windows host, with the loader's own code cut out of
+`loader.c`: `O_EXCL` opens next to symbolic links (GitHub #122), the save format's folder walk on a junction, and,
+under a user folder named `Zoë\データ`, `rom_path` written and read as `pick_rom` does (including the move of an
+older one to `XDG_CONFIG_HOME`) and `albw.log` opened as `main` does (next to `ALBW.exe`, the user-folder
+fallback, portable mode with its folders and XDG variables). `pick_rom`'s ROM search and file dialog and the rest
+of `main` are not covered. The probe works in a new folder under `%TEMP%` (removed afterwards); `HOME`,
+`USERPROFILE`, `APPDATA` and `LOCALAPPDATA` are set for the probe's process only (through `WSLENV`), and it
+checks all four arrive as UTF-8. It skips without MinGW or WSL interop, and names any case it skips.

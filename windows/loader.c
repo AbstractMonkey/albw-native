@@ -1374,14 +1374,47 @@ static void lx_qsort(void *base, size_t n, size_t sz, void *cmp) {
 }
 
 /* --- files (Linux flag values) --- */
-static int lx_open(const char *path, int flags, ...) {
-    if (!strcmp(path, "/proc/self/exe")) path = g_elf_path;
+/* ALBW_OPEN_BLOCK_BEGIN (tools/tests/win_probe_test.sh builds this block into a Windows probe) */
+/* open(path, O_CREAT | O_EXCL ...): CREATE_NEW with FILE_FLAG_OPEN_REPARSE_POINT, so anything at the name counts as
+   taken and a link there is never followed: the C library's _open(_O_EXCL) followed a dangling symbolic link and
+   created its target (GitHub #122; as windows/update_install.h's probe file). An existing folder is EEXIST, as on
+   Linux. Binary mode, as _O_BINARY; the handle is not inherited by programs the game starts. */
+static int open_excl(const char *path, int flags) {
+    DWORD access = (flags & 3) == 1 ? GENERIC_WRITE : (flags & 3) == 2 ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
+    HANDLE h = CreateFileA(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) errno = EEXIST;
+        else if (e == ERROR_ACCESS_DENIED) errno = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES ? EEXIST : EACCES;
+        else if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND || e == ERROR_INVALID_NAME) errno = ENOENT;
+        else if (e == ERROR_SHARING_VIOLATION || e == ERROR_WRITE_PROTECT) errno = EACCES;
+        else if (e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL) errno = ENOSPC;
+        else if (e == ERROR_FILENAME_EXCED_RANGE) errno = ENAMETOOLONG;
+        else errno = EIO;
+        return -1;
+    }
+    int fd = _open_osfhandle((intptr_t)h, ((flags & 3) == 0 ? _O_RDONLY : 0) | (flags & 0x400 ? _O_APPEND : 0));
+    if (fd < 0) {
+        CloseHandle(h);
+        errno = EMFILE;
+    }
+    return fd;
+}
+/* open(path, flags) with Linux flag values */
+static int open_linux(const char *path, int flags) {
+    if ((flags & 0xC0) == 0xC0) return open_excl(path, flags);   /* O_CREAT | O_EXCL (O_TRUNC: nothing to cut) */
     int f = _O_BINARY | ((flags & 3) == 1 ? _O_WRONLY : (flags & 3) == 2 ? _O_RDWR : _O_RDONLY);
     if (flags & 0x40) f |= _O_CREAT;
     if (flags & 0x80) f |= _O_EXCL;
     if (flags & 0x200) f |= _O_TRUNC;
     if (flags & 0x400) f |= _O_APPEND;
     return _open(path, f, _S_IREAD | _S_IWRITE);
+}
+/* ALBW_OPEN_BLOCK_END */
+static int lx_open(const char *path, int flags, ...) {
+    if (!strcmp(path, "/proc/self/exe")) path = g_elf_path;
+    return open_linux(path, flags);
 }
 static int lx_close(int fd) { return _close(fd); }
 static int lx_read(int fd, void *b, size_t n) { return _read(fd, b, n > 0x7fffffffu ? 0x7fffffffu : (unsigned)n); }
@@ -1565,6 +1598,7 @@ static int dir_is_link(DWORD attr, DWORD tag) {
 }
 /* ALBW_DIRLIST_BLOCK_END */
 
+/* ALBW_NFTW_BLOCK_BEGIN (tools/tests/win_probe_test.sh builds this block, after ALBW_DIRLIST, into a Windows probe) */
 /* remove(path) as the C library's, except that a link to a folder (a junction, a folder symbolic link: what nftw
    reports as FTW_SL) is removed as a link, as POSIX remove() unlinks a symbolic link, never what it points to (Codex
    re-review 1, PR #180). Other folders are refused as before. */
@@ -1631,11 +1665,47 @@ static int nftw_walk(const char *path, void *cb, int level, int *skipped) {
     uintptr_t a[4] = {(uintptr_t)path, (uintptr_t)st, 5 /* FTW_DP */, (uintptr_t)ftw};
     return call_elf(cb, 4, a) ? -1 : 0;
 }
+/* path itself (not what it points to) is a link (dir_is_link): 1; 0 when it is not; -1 when that cannot be told.
+   Its own attributes and reparse tag through a handle to the entry (FILE_FLAG_OPEN_REPARSE_POINT), which needs no
+   listing of the folder it is in: FindFirstFileW on its name fails in a folder that may not be listed, though the
+   link itself still lists its target (Codex review R1). A file system that does not know FileAttributeTagInfo (FAT,
+   exFAT, some network drivers) has its attributes read on the same handle instead: no reparse point there is no link;
+   a reparse point whose tag cannot be read could be one (-1) (Codex review S1). */
+static int path_is_link(const char *path) {
+    WCHAR wp[ALBW_PATH_MAX];
+    if (strpbrk(path, "*?") || MultiByteToWideChar(CP_ACP, MB_ERR_INVALID_CHARS, path, -1, wp, ALBW_PATH_MAX) <= 0)
+        return -1;
+    for (size_t n = wcslen(wp); n > 3 && (wp[n - 1] == L'/' || wp[n - 1] == L'\\'); n--) wp[n - 1] = 0;
+    HANDLE h = CreateFileW(wp, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    FILE_ATTRIBUTE_TAG_INFO t;
+    BY_HANDLE_FILE_INFORMATION bi;
+    int r = -1;
+    if (GetFileInformationByHandleEx(h, FileAttributeTagInfo, &t, sizeof t)) r = dir_is_link(t.FileAttributes, t.ReparseTag);
+    else if (GetFileInformationByHandle(h, &bi) && !(bi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) r = 0;
+    CloseHandle(h);
+    return r;
+}
+/* The top folder is a link (savedata made a junction by the user): reported once as FTW_SL at level 0 and not
+   listed, as Linux nftw with FTW_PHYS reports a symbolic link it is given; listing it would list the target, and
+   wipe_dir's callback would delete the target's files (Codex review F2). A top folder that cannot be looked at
+   could be such a link: -1, nothing walked (Codex review R1). */
 static int lx_nftw(const char *dir, void *cb, int fds, int flags) {
     (void)fds; (void)flags;
+    int link = path_is_link(dir);
+    if (link < 0) return -1;
+    if (link) {
+        uint8_t st[88] = {0};
+        const char *base = strrchr(dir, '/');
+        int32_t ftw[2] = {base ? (int32_t)(base + 1 - dir) : 0, 0};
+        uintptr_t a[4] = {(uintptr_t)dir, (uintptr_t)st, 4 /* FTW_SL */, (uintptr_t)ftw};
+        return call_elf(cb, 4, a) ? -1 : 0;
+    }
     int skipped = 0;
     return nftw_walk(dir, cb, 0, &skipped) || skipped ? -1 : 0;
 }
+/* ALBW_NFTW_BLOCK_END */
 
 /* --- time (32-bit time_t, Linux timespec {int32 sec, int32 nsec}) --- */
 typedef struct { int32_t sec, nsec; } LxTs;
@@ -2422,12 +2492,154 @@ static int rom_from_legacy(const char *s, char *out, size_t n) {
     return WideCharToMultiByte(CP_UTF8, 0, w, -1, out, (int)n, NULL, NULL) > 0 ? 0 : -1;
 }
 
+/* ALBW_DATAPATHS_BLOCK_BEGIN (tools/run_host_tests.sh compiles this block into native/platform/test/loader_datapaths_test.c) */
+/* Where ALBW.exe keeps its own files: the remembered game file (rom_path) and albw.log. Portable mode is decided as
+   the game decides it (native/runtime/entry.c albw_portable_dirs): ALBW_DATA_DIR (data_dir), else a folder named
+   albw-data next to ALBW.exe (is_dir). Then nothing goes outside that folder: env holds the XDG_DATA_HOME /
+   XDG_CONFIG_HOME / XDG_STATE_HOME values the game sets (its share, config and state folders), which the loader sets
+   before it opens the log, rom_path is config/albw-port/rom_path (where native/sdk/fs.c rom_open_locked reads and
+   rom_forget forgets it) and the log is in state/albw-port (as the AppImage's). Otherwise rom_path is
+   XDG_CONFIG_HOME/albw-port/rom_path, else HOME/.config/albw-port/rom_path (fs.c's order), and log_dir is empty (the
+   log goes next to ALBW.exe, else in HOME/.local/share/albw-port). With XDG_CONFIG_HOME set, rom_legacy is
+   HOME/.config/albw-port/rom_path, where v0.7.0 and older kept it whatever XDG_CONFIG_HOME said: pick_rom moves it to
+   rom_cfg when that is missing (Codex review F4); else rom_legacy is empty. 0, or -1 when a name does not fit (never
+   cut). */
+typedef struct {
+    int portable;
+    char base[ALBW_PATH_MAX];
+    char env[3][ALBW_PATH_MAX + 24];
+    char rom_cfg[ALBW_PATH_MAX];
+    char rom_legacy[ALBW_PATH_MAX];
+    char log_dir[ALBW_PATH_MAX];
+} WinDataPaths;
+static int win_data_paths(WinDataPaths *p, const char *data_dir, const char *exe_dir, int (*is_dir)(const char *),
+                          const char *xdg_config, const char *home) {
+    static const char *const var[3][2] = {{"XDG_DATA_HOME", "share"}, {"XDG_CONFIG_HOME", "config"}, {"XDG_STATE_HOME", "state"}};
+    memset(p, 0, sizeof *p);
+    if (data_dir && *data_dir) {
+        p->portable = 1;   /* first: a name that does not fit must stop main, never fall back to the user's folders (F5) */
+        if (snprintf(p->base, sizeof p->base, "%s", data_dir) >= (int)sizeof p->base) {
+            p->base[0] = 0;
+            return -1;
+        }
+    } else if (snprintf(p->base, sizeof p->base, "%s/albw-data", exe_dir) < (int)sizeof p->base && is_dir(p->base)) {
+        p->portable = 1;
+    } else {
+        p->base[0] = 0;
+    }
+    if (p->portable) {
+        for (int i = 0; i < 3; i++)
+            if (snprintf(p->env[i], sizeof p->env[i], "%s=%s/%s", var[i][0], p->base, var[i][1]) >= (int)sizeof p->env[i])
+                return -1;
+        return snprintf(p->rom_cfg, sizeof p->rom_cfg, "%s/config/albw-port/rom_path", p->base) >= (int)sizeof p->rom_cfg ||
+               snprintf(p->log_dir, sizeof p->log_dir, "%s/state/albw-port", p->base) >= (int)sizeof p->log_dir ? -1 : 0;
+    }
+    int r = xdg_config && *xdg_config ? snprintf(p->rom_cfg, sizeof p->rom_cfg, "%s/albw-port/rom_path", xdg_config)
+                                      : snprintf(p->rom_cfg, sizeof p->rom_cfg, "%s/.config/albw-port/rom_path", home ? home : ".");
+    if (xdg_config && *xdg_config) {
+        int l = snprintf(p->rom_legacy, sizeof p->rom_legacy, "%s/.config/albw-port/rom_path", home ? home : ".");
+        if (l < 0 || l >= (int)sizeof p->rom_legacy || !strcmp(p->rom_legacy, p->rom_cfg)) p->rom_legacy[0] = 0;
+    }
+    if (r >= 0 && r < (int)sizeof p->rom_cfg) return 0;
+    p->rom_cfg[0] = 0;   /* no remembered game file */
+    return -1;
+}
+/* ALBW_DATAPATHS_BLOCK_END */
+static WinDataPaths g_paths;   /* set in main, before the log is opened */
+static int win_is_dir(const char *p) {
+    DWORD a = GetFileAttributesA(p);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* ALBW_LOADERFILES_BLOCK_BEGIN (tools/tests/win_probe_test.sh builds this block, after ALBW_DATAPATHS, into a Windows
+   probe that writes rom_path and albw.log with it) */
+/* portable mode: the data folder and the game's XDG folders made, the XDG variables set (p->env stays in place:
+   _putenv keeps the string) */
+static void win_data_apply(const WinDataPaths *p) {
+    if (!p->portable) return;
+    _mkdir(p->base);
+    for (int i = 0; i < 3; i++) {
+        _mkdir(strchr(p->env[i], '=') + 1);
+        _putenv(p->env[i]);
+    }
+}
+/* stderr into log, the previous run's log kept as log.1 (bug reports); 0, or -1 (stderr unchanged) when it cannot be
+   written */
+static int log_to(const char *log) {
+    char old[ALBW_PATH_MAX + 24];
+    snprintf(old, sizeof old, "%s.1", log);
+    const char *mode = "w";
+    if (GetFileAttributesA(log) != INVALID_FILE_ATTRIBUTES && !MoveFileExA(log, old, MOVEFILE_REPLACE_EXISTING))
+        mode = "a";   /* rotation failed: preserve the existing log instead of truncating it */
+    FILE *probe = fopen(log, mode);   /* a failed freopen would leave stderr closed */
+    if (!probe) return -1;
+    fclose(probe);
+    return freopen(log, mode, stderr) ? 0 : -1;
+}
+/* stderr into albw.log: in portable mode in the data folder (p->log_dir, as everything else); otherwise next to
+   ALBW.exe (exe_dir: easy to find and send), else in HOME/.local/share/albw-port when that is not writable. log (n
+   bytes) is its path, empty when no log could be opened (stderr unchanged). */
+static void log_open(const WinDataPaths *p, const char *exe_dir, const char *home, char *log, size_t n) {
+    if (p->portable) {
+        _mkdir(p->log_dir);
+        snprintf(log, n, "%s/albw.log", p->log_dir);
+        if (log_to(log)) log[0] = 0;
+        return;
+    }
+    snprintf(log, n, "%s/albw.log", exe_dir);
+    if (!log_to(log)) return;
+    char dir[ALBW_PATH_MAX];
+    snprintf(dir, sizeof dir, "%s/.local", home); _mkdir(dir);
+    snprintf(dir, sizeof dir, "%s/.local/share", home); _mkdir(dir);
+    snprintf(dir, sizeof dir, "%s/.local/share/albw-port", home); _mkdir(dir);
+    snprintf(log, n, "%s/albw.log", dir);
+    if (log_to(log)) log[0] = 0;
+}
+/* the remembered game file (rom_path) for reading, NULL when there is none. On an upgrade with XDG_CONFIG_HOME set,
+   the file an older loader kept in HOME/.config (p->rom_legacy) is moved to p->rom_cfg first (Codex review F4), on
+   another volume too (copied, then deleted). Never read where it is: fs.c forgets a rejected game file only in
+   p->rom_cfg (rom_forget), and one left in HOME/.config would be tried on every start; when it cannot be moved
+   (or a copy was made but the older file stays), nothing is read and the start asks again (Codex review R3). A
+   read-only older file is moved writable: rom_forget could not delete a read-only rom_cfg, nor this function a
+   read-only copy it must take back; one that is not moved stays read-only (Codex review S2). One that cannot be made
+   writable (an ACL that permits the rename but denies FILE_WRITE_ATTRIBUTES) is not moved, and one still read-only
+   once moved is moved back: either way nothing is read and the start asks again (Codex review T1) */
+static FILE *rom_cfg_open(const WinDataPaths *p) {
+    FILE *f = fopen(p->rom_cfg, "r");
+    DWORD la;
+    if (!f && *p->rom_cfg && *p->rom_legacy && (la = GetFileAttributesA(p->rom_legacy)) != INVALID_FILE_ATTRIBUTES) {
+        if ((la & FILE_ATTRIBUTE_READONLY) && !SetFileAttributesA(p->rom_legacy, la & ~FILE_ATTRIBUTE_READONLY))
+            return NULL;   /* stays read-only: not moved, nothing read */
+        albw_win_upd_mkdirs(p->rom_cfg, 1);
+        if (MoveFileExA(p->rom_legacy, p->rom_cfg, MOVEFILE_COPY_ALLOWED)) {
+            DWORD ca = GetFileAttributesA(p->rom_cfg);
+            if (ca == INVALID_FILE_ATTRIBUTES ||
+                ((ca & FILE_ATTRIBUTE_READONLY) && !SetFileAttributesA(p->rom_cfg, ca & ~FILE_ATTRIBUTE_READONLY)))
+                MoveFileExA(p->rom_cfg, p->rom_legacy, MOVEFILE_COPY_ALLOWED);   /* still read-only: back, nothing read */
+            else if (GetFileAttributesA(p->rom_legacy) == INVALID_FILE_ATTRIBUTES) f = fopen(p->rom_cfg, "r");
+            else DeleteFileA(p->rom_cfg);   /* copied, but the older one could not be deleted: no second copy */
+        }
+        if ((la & FILE_ATTRIBUTE_READONLY) && GetFileAttributesA(p->rom_legacy) != INVALID_FILE_ATTRIBUTES)
+            SetFileAttributesA(p->rom_legacy, la);   /* not moved: as it was */
+    }
+    return f;
+}
+/* the game file chosen in the dialog, remembered in rom_path (its folders made: in portable mode inside the data
+   folder); 0, or -1 when it cannot be written */
+static int rom_cfg_write(const WinDataPaths *p, const char *line) {
+    if (!*p->rom_cfg) return -1;
+    albw_win_upd_mkdirs(p->rom_cfg, 1);
+    FILE *f = fopen(p->rom_cfg, "w");
+    if (!f) return -1;
+    int ok = fprintf(f, "%s\n", line) >= 0;
+    return fclose(f) == 0 && ok ? 0 : -1;
+}
+/* ALBW_LOADERFILES_BLOCK_END */
+
 static void pick_rom(void) {
     if (getenv("ALBW_ROM") && *getenv("ALBW_ROM")) return;
-    char cfg[ALBW_PATH_MAX], line[ALBW_PATH_MAX] = "";
-    const char *home = getenv("HOME");
-    snprintf(cfg, sizeof cfg, "%s/.config/albw-port/rom_path", home);
-    FILE *f = fopen(cfg, "r");
+    char line[ALBW_PATH_MAX] = "";
+    FILE *f = rom_cfg_open(&g_paths);
     if (f) { if (fgets(line, sizeof line, f)) line[strcspn(line, "\r\n")] = 0; fclose(f); }
     rom_path_resolve(line, sizeof line, rom_readable, rom_from_legacy);
     if (!*line || _access(line, 4)) {
@@ -2473,10 +2685,7 @@ static void pick_rom(void) {
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
         if (!GetOpenFileNameA(&ofn)) ExitProcess(0);
         slashes(line);
-        char dir[ALBW_PATH_MAX];
-        snprintf(dir, sizeof dir, "%s/.config", home); _mkdir(dir);
-        snprintf(dir, sizeof dir, "%s/.config/albw-port", home); _mkdir(dir);
-        if ((f = fopen(cfg, "w"))) { fprintf(f, "%s\n", line); fclose(f); }
+        rom_cfg_write(&g_paths, line);
     }
     static char env[ALBW_PATH_MAX + 16];
     snprintf(env, sizeof env, "ALBW_ROM=%s", line);
@@ -2613,6 +2822,13 @@ int main(int argc, char **argv) {
         slashes(env);
         _putenv(env);
     }
+    /* portable mode (ALBW_DATA_DIR or an albw-data folder): the loader's own files (rom_path, albw.log) stay in the
+       data folder too, and the game's XDG folders are set now, before the log is opened (ALBW_DATAPATHS block) */
+    if (win_data_paths(&g_paths, getenv("ALBW_DATA_DIR"), g_exe_dir, win_is_dir, getenv("XDG_CONFIG_HOME"), getenv("HOME")) &&
+        g_paths.portable)   /* (installed: a user folder too long for rom_path only means no remembered game file) */
+        fatal("The data folder's path is too long (ALBW_DATA_DIR or the albw-data folder).\n"
+              "Move the game folder, or set ALBW_DATA_DIR, to a shorter path, for example C:\\Games\\ALBW.");
+    win_data_apply(&g_paths);
     /* ALBW_VERSION from the VERSION file next to ALBW.exe, in console mode too (Esc > Support and the
        clipboard copy name it) */
     if (vb[0]) {
@@ -2628,34 +2844,14 @@ int main(int argc, char **argv) {
             freopen("CONOUT$", "w", stderr); freopen("CONOUT$", "w", stdout);
         }
     } else if (!getenv("ALBW_CONSOLE") && !GetConsoleWindow()) {
-        char dir[ALBW_PATH_MAX], log[ALBW_PATH_MAX];
-        snprintf(dir, sizeof dir, "%s/.local", getenv("HOME")); _mkdir(dir);
-        snprintf(dir, sizeof dir, "%s/.local/share", getenv("HOME")); _mkdir(dir);
-        snprintf(dir, sizeof dir, "%s/.local/share/albw-port", getenv("HOME")); _mkdir(dir);
-        snprintf(log, sizeof log, "%s/albw.log", dir);
-        /* the log goes next to ALBW.exe (easy to find and send); the user folder if that is not writable */
-        char beside[ALBW_PATH_MAX];
-        snprintf(beside, sizeof beside, "%s/albw.log", g_exe_dir);
-        char old[ALBW_PATH_MAX + 4];   /* the previous run's log stays as albw.log.1 (bug reports) */
-        snprintf(old, sizeof old, "%s.1", beside);
-        const char *bmode = "w";
-        if (GetFileAttributesA(beside) != INVALID_FILE_ATTRIBUTES &&
-            !MoveFileExA(beside, old, MOVEFILE_REPLACE_EXISTING))
-            bmode = "a";   /* rotation failed: preserve the existing log instead of truncating it */
-        FILE *probe = fopen(beside, bmode);   /* a failed freopen would leave stderr closed */
-        if (probe) { fclose(probe); freopen(beside, bmode, stderr); snprintf(log, sizeof log, "%s", beside); }
-        else {   /* the user folder's log keeps its previous run as well */
-            snprintf(old, sizeof old, "%s.1", log);
-            const char *lmode = "w";
-            if (GetFileAttributesA(log) != INVALID_FILE_ATTRIBUTES &&
-                !MoveFileExA(log, old, MOVEFILE_REPLACE_EXISTING))
-                lmode = "a";
-            freopen(log, lmode, stderr);
-        }
+        char log[ALBW_PATH_MAX + 16] = "";
+        log_open(&g_paths, g_exe_dir, getenv("HOME"), log, sizeof log);
         snprintf(g_log_path, sizeof g_log_path, "%s", log);
-        static char env_log[ALBW_PATH_MAX + 20];
-        snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);
-        _putenv(env_log);   /* Esc > Support > Copy diagnostic log copies this file */
+        if (log[0]) {
+            static char env_log[ALBW_PATH_MAX + 40];
+            snprintf(env_log, sizeof env_log, "ALBW_LOG_FILE=%s", log);
+            _putenv(env_log);   /* Esc > Support > Copy diagnostic log copies this file */
+        }
     }
     setvbuf(stderr, NULL, _IONBF, 0);   /* a game that hangs never flushes: every line must reach the log at once */
     if (vb[0]) fprintf(stderr, "albw: version %s\n", vb);

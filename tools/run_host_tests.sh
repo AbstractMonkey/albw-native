@@ -125,13 +125,16 @@ appimagetool_pin_check() {
 suite_scripts_and_metadata() {
     local sh
     for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun \
-              packaging/appimage/albw-update.sh tools/tests/appimage_update_test.sh tools/tests/apk_arm64_check_test.sh \
-              windows/build_windows.sh windows/resources.sh tools/tests/win_resources_test.sh; do
+              packaging/appimage/albw-update.sh tools/tests/appimage_update_test.sh tools/tests/apprun_portable_test.sh tools/tests/apk_arm64_check_test.sh \
+              windows/build_windows.sh windows/resources.sh tools/tests/win_resources_test.sh tools/tests/win_probe_test.sh; do
         bash -n "$sh" || return 1
     done
     # ALBW.exe's resources: the manifest (UTF-8 code page; no longPathAware, supportedOS, DPI or execution-level
     # setting) compiles with windres and is embedded as RT_MANIFEST 1 (skipped without MinGW windres)
     bash tools/tests/win_resources_test.sh || return 1
+    # windows/loader.c open_linux: O_CREAT | O_EXCL never follows a link at the name (GitHub #122); the Windows leg runs
+    # a MinGW probe on the host Windows through WSL interop (skipped without it)
+    bash tools/tests/win_probe_test.sh || return 1
     # code-page conversions that can run as CP_UTF8 under that manifest (CP_ACP, CP_THREAD_ACP, a variable) pass
     # NULL default-char pointers and UTF-8-legal flags: anything else fails the call on Windows 10 1903+
     python3 tools/tests/win_codepage_test.py || return 1
@@ -881,6 +884,26 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP/romcode" \
             native/platform/test/loader_utf8_test.c -o "$TMP/loader_utf8_test$m" || return 1
         "$TMP/loader_utf8_test$m" || return 1
+        # windows/loader.c win_data_paths: in portable mode (ALBW_DATA_DIR or an albw-data folder) ALBW.exe's own files
+        # (rom_path, albw.log) are in the data folder and the XDG folders it sets are the game's (entry.c)
+        sed -n '/ALBW_DATAPATHS_BLOCK_BEGIN/,/ALBW_DATAPATHS_BLOCK_END/p' windows/loader.c > "$TMP/romcode/loader_datapaths_block.inc" || return 1
+        grep -q 'static int win_data_paths(WinDataPaths \*p' "$TMP/romcode/loader_datapaths_block.inc" \
+            || { echo "windows/loader.c: ALBW_DATAPATHS block with win_data_paths() not found" >&2; return 1; }
+        local xdg_tab='{"XDG_DATA_HOME", "share"}, {"XDG_CONFIG_HOME", "config"}, {"XDG_STATE_HOME", "state"}'
+        grep -qF "$xdg_tab" native/runtime/entry.c && grep -qF "$xdg_tab" "$TMP/romcode/loader_datapaths_block.inc" \
+            || { echo "windows/loader.c win_data_paths and entry.c albw_portable_dirs must set the same XDG folders" >&2; return 1; }
+        if sed '/ALBW_DATAPATHS_BLOCK_BEGIN/,/ALBW_DATAPATHS_BLOCK_END/d' windows/loader.c | grep -q 'albw-port/rom_path'; then
+            echo "windows/loader.c: rom_path named outside win_data_paths (portable mode would miss it)" >&2; return 1
+        fi
+        local dp_line apply_line log_line
+        dp_line=$(grep -n 'win_data_paths(&g_paths' windows/loader.c | head -1 | cut -d: -f1)
+        apply_line=$(grep -n 'win_data_apply(&g_paths)' windows/loader.c | head -1 | cut -d: -f1)
+        log_line=$(grep -n 'log_open(&g_paths' windows/loader.c | head -1 | cut -d: -f1)
+        [[ -n $dp_line && -n $apply_line && -n $log_line && $dp_line -lt $apply_line && $apply_line -lt $log_line ]] \
+            || { echo "windows/loader.c: win_data_paths and win_data_apply must run before the log is opened" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP/romcode" \
+            native/platform/test/loader_datapaths_test.c -o "$TMP/loader_datapaths_test$m" || return 1
+        "$TMP/loader_datapaths_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/qol.c native/platform/test/qol_test.c -lm -lz -o "$TMP/qol_test$m" || return 1
         "$TMP/qol_test$m" || return 1
@@ -1038,6 +1061,9 @@ suite_linux_launch() {
     echo "  AppRun driver choice: 10 cases ok"
     # AppImage update check and one-click update (SPEC-update-flow 5.4): stubbed requests, local "downloads"
     bash tools/tests/appimage_update_test.sh || return 1
+    # the launchers' portable mode (AppRun, the armhf bundle's albw.sh): the remembered ROM path and the log folder
+    # inside albw-data / ALBW_DATA_DIR
+    bash tools/tests/apprun_portable_test.sh || return 1
     # run.sh's ROM choice: --usa / --eu, rom_path_usa, ALBW_ROM; the other region's file refused (PR #168 review)
     bash tools/tests/run_sh_region_test.sh || return 1
     for m in "${ARCHES[@]}"; do
@@ -1296,6 +1322,30 @@ suite_runtime_ss_compile() {
             native/sdk/test/save_guard_test.c native/sdk/fs.c native/runtime/pmem.c -o "$TMP/save_guard_$m" || return 1
         rm -rf "$TMP/saves_$m"; mkdir "$TMP/saves_$m" || return 1
         "$TMP/save_guard_$m" "$TMP/saves_$m" || return 1
+        # folders named outside ASCII (Zoë/データ): saves, backups, save states and layout.cfg land under HOME, or in
+        # portable mode under albw-data with HOME left as it was, names byte for byte. Each run is a child with a fresh
+        # environment (env -i): HOME is that child's only.
+        clang "${cf[@]}" "${SDL_CFLAGS[@]}" -Wno-unused-function -fms-extensions -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -I"$TMP/state_dir_$m/inc" native/sdk/test/nonascii_home_test.c native/sdk/fs.c native/runtime/pmem.c \
+            native/platform/layout.c -o "$TMP/nonascii_home_$m" || return 1
+        local mode na
+        for mode in installed portable; do
+            na="$TMP/nonascii_${m}_$mode"
+            rm -rf "$na"; mkdir -p "$na/Zo"$'\xc3\xab'"/"$'\xe3\x83\x87\xe3\x83\xbc\xe3\x82\xbf' || return 1
+            env -i PATH=/usr/bin:/bin LANG=C HOME="$na/Zo"$'\xc3\xab'"/"$'\xe3\x83\x87\xe3\x83\xbc\xe3\x82\xbf' \
+                "$TMP/nonascii_home_$m" "$mode" "$na" 2>/dev/null || return 1
+        done
+        # run by hand inside an AppImage's environment: APPIMAGE names a folder of the user's that holds albw-data,
+        # which portable setup would take as the data folder; the test ends before any folder is made in it
+        # (Codex review R4)
+        na="$TMP/nonascii_${m}_appimage"
+        rm -rf "$na"; mkdir -p "$na/Zo"$'\xc3\xab'"/"$'\xe3\x83\x87\xe3\x83\xbc\xe3\x82\xbf' "$na/user/albw-data" || return 1
+        if env -i PATH=/usr/bin:/bin LANG=C HOME="$na/Zo"$'\xc3\xab'"/"$'\xe3\x83\x87\xe3\x83\xbc\xe3\x82\xbf' \
+                APPIMAGE="$na/user/albw.AppImage" "$TMP/nonascii_home_$m" portable "$na" >/dev/null 2>&1 \
+                || [[ -n $(ls -A "$na/user/albw-data") ]]; then
+            echo "nonascii_home_test: with APPIMAGE set it ran, or made folders in the AppImage's albw-data" >&2
+            return 1
+        fi
         # --defsym aliases take their function's size, not the padding span (GitHub #79); a
         # misaligned typed access traps (the SYMS trailer is unaligned)
         clang "${cf[@]}" -Werror -fsanitize=alignment -fsanitize-trap=alignment \

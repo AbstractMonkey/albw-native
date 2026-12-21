@@ -38,12 +38,12 @@ after 1.0 the port moves to maintenance.
 | # | State | What is missing |
 |---|---|---|
 | 1 | Not met | Open: #175 (Windows: crash on Continue after a Game Over). The route gate is in progress on its own branch, not on `master` |
-| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over is tracked in #175 |
+| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over is tracked in #175. PR #189 (after v0.7.0): a format keeps folders inside `savedata/` and never deletes through a link |
 | 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created. No stress route yet |
 | 4 | Partly met | `tools/release.sh` builds the AppImage and the Windows zip only; the APK is built by hand (`packaging/android/build_apk.sh`). A non-ASCII folder probe passed on Windows 11 (PR #180, [windows/README.md](windows/README.md)); Windows 10 1903-22H2 is untested and there is no non-ASCII account smoke run in the release steps |
 | 5 | Not met | The route gate is not built |
 | 6 | Not met | No floor measured or published. Reports: #184 (Samsung Galaxy A03 Core, PowerVR GE8322: low FPS), #163 (Celeron N5100: FPS drops) |
-| 7 | Not met | Portable mode keeps saves, states, settings and logs in `albw-data`, but the remembered ROM path, the AppImage's log folder and, on Windows, `albw.log` (with its rotation and bug reports) next to `ALBW.exe` stay outside it (README "Portable mode"), and no test checks the whole set |
+| 7 | Partly met | PR #189 (after v0.7.0) moved the last game files into `albw-data`: the remembered ROM path, the AppImage's logs and `albw.log` on Windows. Host tests and a Windows probe check those paths; no test yet runs the whole game and lists everything it wrote. What still goes outside (temporary files, updates) is in README "Portable mode" |
 | 8 | Partly met | Freeze and cadence below. Every SPEC has a 1.0 disposition in the table below, but the route gate is still in progress and perf-metrics, matched-coverage-scaling and release-flow have 1.0 work left |
 
 ### Feature freeze (until 1.0)
@@ -232,7 +232,6 @@ memory budget for the full 4K pack.
 | #150 | Controller menu: a forced close with A held on a tab activates the tab | Low impact |
 | #110 | Ravio's item symbol shows the wrong icon with the 4K texture pack | Texture-pack only |
 | #100 | Walked into a wall | Reported 2026-12-10 with screenshots; not yet reproduced; retest on v0.7.0 requested 2026-12-20 |
-| #122 | Windows loader `lx_open(O_EXCL)` follows dangling symlinks | Review follow-up |
 | #102, #151 | Renderer GL-failure-path follow-ups (frame-interpolation Phase 0 review); Ghidra callers of `func_0052F7F4` / `0051D960` can read stale upper `%eax` bits | Review / decomp follow-ups |
 | #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
 | #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
@@ -308,6 +307,6 @@ The order follows [Road to 1.0](#road-to-10); feature requests wait until after 
 3. The armv7 APK, its checksum and an armv7 device row in `tools/release.sh` and the release checklist;
    a non-ASCII Windows account smoke run.
 4. The low-end floor: measure an N5100-class PC and one budget phone, publish the numbers (#184, #117).
-5. Portable mode: keep everything in `albw-data` and add the test.
+5. Portable mode: a test that runs the game and proves nothing is written outside `albw-data`.
 6. Remaining bugs (#75, #68, #63, #70, #74), the paused Tower of Hera floating-block merge camera and
    other visual polish.

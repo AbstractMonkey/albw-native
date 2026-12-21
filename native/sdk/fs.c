@@ -1373,17 +1373,36 @@ const char *albw_save_root(void) {
     return r;
 }
 
+/* What a format deletes in <save>/savedata: the game keeps 4 files there (003C7C84: 4 files, 1 folder, the folder
+ * being savedata itself), so its files and links (a link as a link: FTW_PHYS) go. A folder in it is not the game's
+ * (a save set copied to the wrong place): it stays, with everything in it. Deleting it lost those files on Linux; on
+ * Windows remove() refuses a folder, so the format failed after deleting savedata.format, and every start formatted
+ * and failed again. fs_lock held. */
+static struct { int top, failed; } rm_walk;
 static int rm_entry(const char *p, const struct stat *st, int flag, struct FTW *ftw) {
-    (void)st; (void)flag;
-    if (ftw->level == 0) return 0;   /* dir itself stays (Windows' remove() refuses a folder: the format then failed) */
-    return remove(p);
+    (void)st;
+    if (ftw->level == 0) { rm_walk.top = 1; return 0; }   /* the folder itself stays */
+    if (ftw->level > 1) return 0;                         /* inside a folder that stays */
+    if (flag == FTW_D || flag == FTW_DP || flag == FTW_DNR) {   /* the Windows loader's walk reports folders as FTW_DP */
+        fs_warn("format: %s is not the game's: kept", p);
+        return 0;
+    }
+    if (remove(p) == 0) return 0;
+    rm_walk.failed = 1;
+    return -1;
 }
 
-/* delete everything under dir (dir itself is kept / recreated) */
+/* delete the files and links in dir (dir itself is kept / recreated, folders in it are kept: rm_entry) */
 static int wipe_dir(const char *dir) {
     struct stat st;
-    if (lstat(dir, &st) == 0 && nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) != 0)
-        return -1;
+    if (lstat(dir, &st) == 0) {
+        /* nftw's result is not the test: the Windows loader's walk returns -1 when it skipped an entry it could not
+         * visit (windows/loader.c lx_nftw), which can only be inside a kept folder. Done when the walk reached dir
+         * itself (reported last, FTW_DEPTH) and every remove worked. */
+        rm_walk.top = rm_walk.failed = 0;
+        nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS);
+        if (!rm_walk.top || rm_walk.failed) return -1;
+    }
     return mkdir_p(dir);
 }
 

@@ -39,7 +39,20 @@ cat > "$OUT/albw.sh" <<'EOF'
 # Starts the 32-bit ARM build with its own libraries (tools/make_armhf_bundle.sh).
 D=$(dirname "$(readlink -f "$0")")
 # the game file: --rom PATH, ALBW_ROM or the remembered path, as packaging/appimage/AppRun does
-CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
+# ALBW_DATA_PATHS_BEGIN (tools/tests/apprun_portable_test.sh runs this block)
+# Portable mode, as the game decides it (runtime/entry.c albw_portable_dirs, ALBW_EXE below): ALBW_DATA_DIR, else a
+# folder named albw-data next to albw. The remembered ROM path (CFG) and the log folder (LOGDIR) go there too.
+if [ -n "${ALBW_DATA_DIR:-}" ]; then PBASE=$ALBW_DATA_DIR
+elif [ -d "$D/albw-data" ]; then PBASE=$D/albw-data
+else PBASE=""; fi
+if [ -n "$PBASE" ]; then
+    CFG="$PBASE/config/albw-port"
+    LOGDIR="$PBASE/state/albw-port"
+else
+    CFG="${XDG_CONFIG_HOME:-$HOME/.config}/albw-port"
+    LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
+fi
+# ALBW_DATA_PATHS_END
 ARGS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -58,7 +71,6 @@ export ALBW_ROM
 # no terminal (Steam Game Mode, desktop launchers): the output goes to a log file, as
 # packaging/appimage/AppRun does. Esc > Support > Copy diagnostic log copies it (ALBW_LOG_FILE).
 if [ ! -t 2 ]; then
-    LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/albw-port"
     if mkdir -p "$LOGDIR" 2>/dev/null; then
         export ALBW_LOG_FILE="$LOGDIR/last-run.log"
         [ -f "$ALBW_LOG_FILE" ] && mv -f "$ALBW_LOG_FILE" "$ALBW_LOG_FILE.1" 2>/dev/null || true   # the previous run's log (bug reports)

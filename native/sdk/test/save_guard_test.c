@@ -1,6 +1,9 @@
 /* Save files survive a lost format record, a damaged / missing file, a format and a full disk (GitHub #139).
  * Drives the fs:USER functions of sdk/fs.c that the game calls, one process per case. No ROM needed. */
+#define _GNU_SOURCE
 #include <assert.h>
+#include <dlfcn.h>
+#include <ftw.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -32,6 +35,25 @@ int32_t func_003C9764(const uint32_t *, uint32_t *, uint32_t, uint32_t, const vo
 int32_t func_003C97F4(const uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint8_t *, uint32_t, uint32_t, const void *, uint32_t);
 int32_t func_003C98E4(const uint32_t *, uint32_t, uint32_t, uint32_t, uint32_t, const void *, uint32_t, void *, uint32_t);
 int32_t func_003C9950(const uint32_t *, uint32_t, uint32_t, const void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+
+/* the Windows build's remove() and nftw (windows/loader.c lx_remove, lx_nftw), for fs.c's format: remove() refuses a
+ * real folder (msvcrt's, EACCES), and the walk returns -1 when it skipped an entry it could not visit (a path too long,
+ * a name the code page cannot spell) even though it visited the rest. These definitions take the place of the C
+ * library's for fs.c (the program's own come first); off, they behave as POSIX remove() and the C library's nftw. */
+static int win_remove, win_walk_skips;
+int remove(const char *p) {
+    struct stat st;
+    if (lstat(p, &st)) return -1;
+    if (!S_ISDIR(st.st_mode)) return unlink(p);
+    if (win_remove) { errno = EACCES; return -1; }
+    return rmdir(p);
+}
+int nftw(const char *dir, int (*fn)(const char *, const struct stat *, int, struct FTW *), int fds, int flags) {
+    int (*real)(const char *, int (*)(const char *, const struct stat *, int, struct FTW *), int, int) =
+        (int (*)(const char *, int (*)(const char *, const struct stat *, int, struct FTW *), int, int))dlsym(RTLD_NEXT, "nftw");
+    int r = real(dir, fn, fds, flags);
+    return r == 0 && win_walk_skips ? -1 : r;
+}
 
 static char root[PATH_MAX], data[PATH_MAX];
 static const char *at(const char *rel) { static char b[4][PATH_MAX]; static int i; char *p = b[i++ & 3]; snprintf(p, PATH_MAX, "%s/%s", root, rel); return p; }
@@ -124,6 +146,26 @@ static void t_empty_slots(void) {   /* three slots made at once have different i
     assert(id[0] != id[1] && id[0] != id[2] && id[1] != id[2]);
 }
 static void t_format_keeps_copy(void) { put_all(1); record(); assert(!mount() && !format()); char d[PATH_MAX]; assert(find("reset-", d) == 1 && all(d, 1)); SgFile s; sg_read(data, 0, &s); assert(s.st == SG_MISSING); }
+/* a folder in savedata/ is not the game's (it makes 4 files there): someone put it there, say a save set copied in
+ * the wrong place. A format keeps it and what is in it, and succeeds: on Windows it failed after deleting the format
+ * record (remove() refuses a folder), so every start formatted and failed again; on Linux it deleted the folder. */
+static void t_format_subfolder(void) {
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/old", data);
+    assert(!mkdir(p, 0755));
+    put(p, 0, 7);
+    assert(!format() && !info() && is(p, 0, 7));
+}
+static void t_format_subfolder_win(void) { win_remove = win_walk_skips = 1; t_format_subfolder(); }
+static void t_format_files_win(void) {   /* the game's files and stray files are still removed under the Windows walk */
+    win_remove = win_walk_skips = 1;
+    put_all(1); record();
+    fclose(fopen(at("savedata/stray.tmp"), "w"));
+    assert(!mount() && !format() && !info());
+    SgFile s;
+    for (int f = 0; f < SG_FILES; f++) { sg_read(data, f, &s); assert(s.st == SG_MISSING); }
+    assert(access(at("savedata/stray.tmp"), F_OK) != 0);
+}
 static void t_format_refused(void) {   /* no room for the copy: nothing is deleted */
     put_all(1); record();
     fclose(fopen(at("backup"), "w"));
@@ -158,6 +200,8 @@ int main(int argc, char **argv) {
         {"new player", t_new_player}, {"lost format record", t_lost_record}, {"empty format record", t_empty_record},
         {"cut and missing slots", t_cut_slot}, {"older backup", t_older_backup}, {"SaveCommon rebuilt", t_common_rebuilt},
         {"no backup", t_no_backup}, {"empty slots", t_empty_slots}, {"format keeps a copy", t_format_keeps_copy}, {"format refused", t_format_refused},
+        {"format keeps a folder", t_format_subfolder}, {"format keeps a folder (Windows)", t_format_subfolder_win},
+        {"format removes files (Windows)", t_format_files_win},
         {"unreadable file", t_unreadable}, {"partial commit", t_commit_partial}, {"rotation", t_rotation}};
     int bad = 0, n = sizeof t / sizeof *t;
     for (int i = 0; i < n; i++) {
