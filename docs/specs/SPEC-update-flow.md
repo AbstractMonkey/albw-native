@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | IMPLEMENTED rev 3 (2026-12-11): Codex SPEC review applied (section 8); implementation notes in section 9 |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): IMPLEMENTED** (PR #115, shipped in v0.6.1; tests `update_ui_test`, `update_flow_test`, `appimage_update_test` in `tools/run_host_tests.sh`). Covers the Windows zip and the Linux AppImage; source builds, armhf and Android do not check, by design (section 4). IMPLEMENTED rev 3 (2026-12-11): Codex SPEC review applied (section 8); implementation notes in section 9 |
 | Base | `master` @ `1ad40974` (v0.5.0 + #109..#112) |
 | Related | GitHub #38 (update notifier, phases 1 and 2), PR #71 (menu overhaul), [SPEC-release-flow.md](SPEC-release-flow.md), [AGENTS.md](../../AGENTS.md) sections 2, 5, 7, 8 |
 | Decision owner | Sean |
@@ -357,7 +357,7 @@ Codex `gpt-6.2-sol` (high, web search on) reviewed the branch, 12 findings (C1 t
 
 Follow-ups logged, not done here: N1 (the Windows loader's `open(O_EXCL)` maps to the CRT, which follows a dangling symlink; harden `lx_open` for every caller, `layout.c` included) and the comment-only old menu paths (5.6).
 
-### 9.2 Test evidence (`2026-12-12`, WSL `mac-recomp`, `ALBW_LLVM=23`)
+### 9.2 Test evidence (`2026-12-12`, WSL, `ALBW_LLVM=23`)
 
 - `tools/run_host_tests.sh`: `host tests summary: 21 passed, 0 failed (arches: 32 64)`, including `update_ui_test` 435/0, `update_flow_test` 140/0 (32 and 64 bit), `readback_test` all passed and `appimage_update_test` 143/0 as root (145/0 as an unprivileged user, where the read-only-folder cases also run).
 - `./build.sh`: `never_blocks: 582 entries (539 defined, 43 inlined/platform, 0 dups, 0 collisions)`. `bash windows/build_windows.sh`: `270 imports, all provided`.

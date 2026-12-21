@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 1 (2026-12-19), design and source review only. **Not implemented:** PR #152 merged (`090ecbd5`) with the two fixed layouts this SPEC starts from (`native/runtime/arm64_layout.h`, default and `ALBW_ODIN_LAYOUT=1`); no boot-time selector exists |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): not a 1.0 item.** Owned by the experimental ARM64 target's maintainer; ARM64 Android stays experimental through 1.0. DRAFT rev 1 (2026-12-19), design and source review only. **Not implemented:** PR #152 merged (`090ecbd5`) with the two fixed layouts this SPEC starts from (`native/runtime/arm64_layout.h`, default and `ALBW_ODIN_LAYOUT=1`); no boot-time selector exists |
 | Base | [PR #152](https://github.com/spacestate1/albw-native/pull/152), [OTPR26/android-arm64 at da843823](https://github.com/OTPR26/albw-native/tree/da843823dc913f178270da64dfc460c36f038c35) |
 | Related | `native/SAVESTATES.md`, `tools/arm64/README.md`, `AGENTS.md` sections 1, 2, 4, 6, 7, 9 and 10 |
 | Decision owner | Sean, with OTPR26 maintaining the experimental ARM64 target |

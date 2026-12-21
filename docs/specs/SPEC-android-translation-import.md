@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 1 (2026-12-18). Not reviewed. Recommendation (section 11): build it as its own PR **after** #152 merges, not as a #152 blocker. Decisions D1-D6 are open (section 10). #152 merged on 2026-12-19 (`090ecbd5`); this import is **not implemented** |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): PARKED until after 1.0.** Not implemented. DRAFT rev 1 (2026-12-18). Not reviewed. Recommendation (section 11): build it as its own PR **after** #152 merges, not as a #152 blocker. Decisions D1-D6 are open (section 10). #152 merged on 2026-12-19 (`090ecbd5`); this import is **not implemented** |
 | Base | `pr152-own` @ `ccc12b90` (#152 + `origin/master` @ `d29988a7`, so #176 and #177 are in) |
 | Related | [SPEC-texture-pack-manager.md](SPEC-texture-pack-manager.md) (atomic install, staging, disk-space rules), PR #152 (Android ARM64), #169 / #176 (translation packs and their hardening), #165 (the Chinese pack), README "Language" and "Texture packs", [AGENTS.md](../../AGENTS.md) |
 | Decision owner | Sean |
@@ -396,7 +396,7 @@ portrait card (the same measurement as `5ae835c9`).
 Java: no host JVM test harness exists. Keep the Java logic dumb (pre-scan caps, copy, status), and test the limits on
 the device (8.3). D5 asks whether to add a plain-`javac` host test for the name and cap rules.
 
-### 8.2 Builds (WSL `mac-recomp`, `ALBW_JOBS=6`, `setsid -f`)
+### 8.2 Builds (WSL, `ALBW_JOBS=6`, `setsid -f`)
 
 `tools/run_host_tests.sh`; `./build.sh` (desktop unaffected; never_blocks and stubs checks as in GATES.md);
 `windows/build_windows.sh`; armv7 `build_decomp --arch android` + `build_apk.sh`; arm64 `build_decomp --arch

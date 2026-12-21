@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 2 (2026-12-12): Gemini 4 Neon cross-family review applied (section 12). Waiting for Sean's decisions (section 9) |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): RETIRED.** Not built and not planned. Its read-only save decoder (`tools/save_inspect.py`, section 5.4) may later move into `tools/save_compare.py`, the save compare planned in [SPEC-route-gate.md](SPEC-route-gate.md). Earlier status: DRAFT rev 2 (2026-12-12): Gemini 4 Neon cross-family review applied (section 12). Waiting for Sean's decisions (section 9) |
 | Base | `master` @ `e661675b` (v0.6.0); line numbers checked at `21d2ced6` |
 | Related | [save-layout-notes.md](../research/save-layout-notes.md) (the facts this SPEC relies on), [AGENTS.md](../../AGENTS.md) sections 1–2 (weak symbols, save-state guardrails), PR #76 (save sets, atomic writes), [SPEC-update-flow.md](SPEC-update-flow.md) (house style) |
 | Decision owner | Sean |

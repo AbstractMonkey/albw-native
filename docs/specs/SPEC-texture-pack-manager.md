@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | DRAFT rev 3 (2026-12-12): Codex SPEC review applied in rev 2, Gemini review applied in rev 3 (section 11). Phase 1 trimmed to a lean core (5.1). **Blocked on D1:** the in-app download (Phase 2) waits for Henriko Magnifico's OK. Phase 1 needs no permission and is ready to implement once Sean approves it |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): RETIRED.** Not built and not planned: an in-app HD pack download is a feature race with albs, and HD packs need VRAM that the low-end devices this port targets lack. Loading a pack by hand (README "Texture packs") is unchanged. Earlier status: DRAFT rev 3 (2026-12-12): Codex SPEC review applied in rev 2, Gemini review applied in rev 3 (section 11). Phase 1 trimmed to a lean core (5.1). **Blocked on D1:** the in-app download (Phase 2) waits for Henriko Magnifico's OK. Phase 1 needs no permission and is ready to implement once Sean approves it |
 | Base | `master` @ `b08b34d3` (v0.6.0 + #130) |
 | Related | README "Texture packs", GitHub #121 (texture-pack start-up log), [SPEC-update-flow.md](SPEC-update-flow.md) (#115: launcher-side networking, SHA-256, zip safety, atomic swap), [AGENTS.md](../../AGENTS.md) sections 1, 2, 3, 5, 6, 7 |
 | Decision owner | Sean |

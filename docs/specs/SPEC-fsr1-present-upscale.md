@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Researched; recommendation: do not build now.** Rev 1 (2026-12-19), research only. Nothing is built. |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): PARKED.** Already "do not build now"; not a 1.0 item. **Researched; recommendation: do not build now.** Rev 1 (2026-12-19), research only. Nothing is built. |
 | Base | `origin/master` @ `090ecbd5`. Every repo claim below was read with `git show origin/master:<path>`. |
 | Reference | world-across (MIT, read only, never built or run): `src/runtime/albw_window.c`, `src/shaders/fsr_easu.frag`, `src/shaders/fsr_rcas.frag`, `third_party/fsr1/` |
 | Upstream algorithm | [GPUOpen-Effects/FidelityFX-FSR](https://github.com/GPUOpen-Effects/FidelityFX-FSR) v1.0.2 (MIT) |

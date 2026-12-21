@@ -84,7 +84,8 @@ with `./build.sh`.
    the file dialog on first start).
 3. Double-click `ALBW.exe` (or start with `ALBW.exe --rom path\to\game.3ds`).
 
-The Windows build is fully playable on Windows 10 / 11 hardware (releases up to v0.6.1 named the
+The Windows build is fully playable on Windows 10 version 1903 or later and Windows 11 (the minimum:
+older Windows 10 can pass a non-ASCII user or folder name to the game only if every character is in the system code page; releases up to v0.6.1 named the
 package `-experimental.zip`). It includes dual-motor
 controller rumble, HD texture-pack support, RecompLauncher metadata (`recomplauncher.json`), a
 one-click updater in `Esc > Support` ([Updates](#updates)), and a bundled Mesa software OpenGL fallback for systems
@@ -543,7 +544,7 @@ the pause menu and QoL features, Wayland + X11 automatic fallback, and Steam Dec
 overlay support. Android: the 32-bit APK in each release since v0.6.1; the ARM64 build is experimental and only on
 `master` (see [Android](#android)).
 
-Known problems: blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
+Known problems: a crash on Continue after a Game Over on Windows (#175); blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
 short splash sound effects (#63); miscellaneous minor visual bugs (#70); and PICA fog follow-ups
 (#74). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md).
 Please report what you find.

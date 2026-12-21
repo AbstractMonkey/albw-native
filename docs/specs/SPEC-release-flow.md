@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **IMPLEMENTED** in PR #111 (`948cf0dc`: `tools/release.sh`, `tools/smoke_release.sh`, `tools/smoke_release_windows.ps1`, `tools/pr_dump.py`, the `release` skill), with PR #128 (system clang of the pinned major). DRAFT rev 1 (2026-12-11), written after the v0.5.0 release |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): IMPLEMENTED for the AppImage and the Windows zip; one planned addition for 1.0:** `tools/release.sh` builds, checks and checksums only `ALBW-native-v<X.Y.Z>-x86_64.AppImage` and `ALBW-windows-v<X.Y.Z>.zip`, and smoke-tests the AppImage; the Windows zip is smoke-tested separately on Windows (`tools/smoke_release_windows.ps1`). **Planned:** the armv7 Android APK built by `tools/release.sh` (today `packaging/android/build_apk.sh`, run by hand) with its checksum in `SHA256SUMS`, and an armv7 device row in the release checklist. **IMPLEMENTED** in PR #111 (`948cf0dc`: `tools/release.sh`, `tools/smoke_release.sh`, `tools/smoke_release_windows.ps1`, `tools/pr_dump.py`, the `release` skill), with PR #128 (system clang of the pinned major). DRAFT rev 1 (2026-12-11), written after the v0.5.0 release |
 | Base | `master` @ `1d29b8f8` (v0.5.0) |
 | Related | PR #108 (v0.5.0 bump), PR #109 (LLVM pin), GitHub #81 / #82 (the v0.4.1 hotfix), [AGENTS.md](../../AGENTS.md) sections 3, 5, 6, 7 |
 | Decision owner | Sean |

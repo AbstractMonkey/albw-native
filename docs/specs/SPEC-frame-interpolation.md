@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Pre-Phase and Phases 0-2 implemented; Phase 2 (frame rate 120, locked 2:1) shipped in v0.7.0** (PRs #96, #97, #103, #104, #136, #147, #148, #153, #154, #157, #164, #166, #172; `Esc > Display > Frame rate`, `frame_rate` in `layout.cfg`, `ALBW_FPS`). Phase 3 (particles, animated 2D HUD) not started; beyond fixed ~120 Hz panels see [SPEC-high-refresh.md](SPEC-high-refresh.md). DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7). Owner decisions 2026-12-14 (D5–D10, section 9): Pre-Phase runtime gates recorded after the fact on `0701b6f7` (section 8.1), latency A/B moved to SPEC-perf-metrics Phase 2; light pairing key; no pending-cut game hook; Phase 2 ships 120 Hz, locked 144 Hz cut, VRR later; SDL frontend only. Wave 2F.2 (2026-12-16/17): skinned-palette scope - capture-time skeleton snapshots from post-write identity tags, hierarchy-exact palettes at every in-between picture (section 8.3) |
+| Status | **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): complete for 1.0.** Phases 0-2 as shipped in v0.7.0 are the 1.0 feature. **Phase 3 (particles, animated 2D HUD) and 2F.3 (attachment parenting) are PARKED until after 1.0.** **Pre-Phase and Phases 0-2 implemented; Phase 2 (frame rate 120, locked 2:1) shipped in v0.7.0** (PRs #96, #97, #103, #104, #136, #147, #148, #153, #154, #157, #164, #166, #172; `Esc > Display > Frame rate`, `frame_rate` in `layout.cfg`, `ALBW_FPS`). Phase 3 (particles, animated 2D HUD) not started; beyond fixed ~120 Hz panels see [SPEC-high-refresh.md](SPEC-high-refresh.md). DRAFT rev 3 (2026-12-10): audited against `origin/master` @ `2939443d`; Wave 1 (Claude Fable 5.2 Max) and Wave 2 (GPT 6.2 Sol xhigh) adversarial first-principles reviews adjudicated. Wave 2C (2026-12-14): alpha admission + `ALBW_INTERP_ALPHA` debug present; gate (3) and the 5.2.3 presentation half met under the debug present (section 8.2); line references refreshed (sections 5.3, 6, 7). Owner decisions 2026-12-14 (D5–D10, section 9): Pre-Phase runtime gates recorded after the fact on `0701b6f7` (section 8.1), latency A/B moved to SPEC-perf-metrics Phase 2; light pairing key; no pending-cut game hook; Phase 2 ships 120 Hz, locked 144 Hz cut, VRR later; SDL frontend only. Wave 2F.2 (2026-12-16/17): skinned-palette scope - capture-time skeleton snapshots from post-write identity tags, hierarchy-exact palettes at every in-between picture (section 8.3) |
 | Base | `origin/master` @ `2939443d` |
 | Related | [ISSUES_TRIAGE.md](../../ISSUES_TRIAGE.md) Issue #3 ("120+ FPS"), PR #49 (unified 60 Hz pacing & dual-motor rumble), PR #71 (MTSDF pause UI & OSD), PR #80/#88 (`ss_convert` & RomFS protection), v0.4.1 (`GL_HIDDEN` `.dynsym` & `video_driver.h`), `qol_plat.c` (`ALBW_RECORD` / `ALBW_REPLAY`) |
 | Decision owner | Sean |
@@ -206,7 +206,7 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
      `param_1[0x49] = (i + 1) % 3`.
 
 ### 4.3 Latency Impact & Pre-Phase Verification Gates
-| Pipeline *(illustrated: `W = 4 ms`, `2.5 ms` headroom; unmeasured: SPEC-perf-metrics Phase 2 measures it, D5)* | First visible response | Full response |
+| Pipeline *(illustrated: `W = 4 ms`, `2.5 ms` headroom; unmeasured: SPEC-perf-metrics Phase 2 would measure it, but that phase is dropped for 1.0, D5)* | First visible response | Full response |
 |---|---|---|
 | Today: 60 Hz VSync lock + late start | ≈ 23 ms | ≈ 23 ms |
 | Today: 60 Hz software pacing | ≈ 21 ms | ≈ 21 ms |
@@ -218,7 +218,8 @@ Wrap `func_0032259C` via [native/wraps.txt](../../native/wraps.txt) (strong `fun
 in section 8.1):
 1. End-to-end input latency (`ALBW_RENDER_EARLY=0` vs default): moved to
    [SPEC-perf-metrics](SPEC-perf-metrics.md) Phase 2 (input-to-present latency, its section 4.5), since
-   no latency instrumentation exists yet (D5). The table above stays an estimate until then.
+   no latency instrumentation exists yet (D5). Phase 2 is dropped for 1.0 (STATUS.md, Road to 1.0), so the
+   table above stays an estimate.
 2. Audit `func_0049AD24` (`vtbl+0x8C`, GPU-done tick callback) firing ~16 ms earlier and the
    save-state parking of `0032259C` (same-build save / load safety: PR #96 found that it can park a
    saved thread, during player-name keyboard entry `00458E18 -> 0032274C -> 00322BF0 -> vtbl+0x7C`, so

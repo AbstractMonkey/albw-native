@@ -1,6 +1,6 @@
 # SPEC: Route gate (one-command real-game regression check) and game-save compare
 
-Status: **Researched; not implemented.** Draft of 2026-12-19: research and one experiment only; no code is
+Status: **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): IN PROGRESS.** The route gate is a 1.0 requirement: it must pass before every release. Nothing is merged to `master` yet. Originally: **Researched; not implemented.** Draft of 2026-12-19: research and one experiment only; no code is
 checked in.
 
 Line references: code at master `9d00a063` (the build used for the experiment); the three specs
@@ -316,7 +316,8 @@ read / render side (gate cannot catch, needs a device check).
   Python module that `item_save.py` can import later.
 - **`tools/save_inspect.py`** (planned, `SPEC-progress-tracker.md:158-168`): the compare is a mode
   of it if it lands first; otherwise `save_compare.py` is its first piece (read-only decoder + CRC
-  checks) and `save_inspect.py` grows on it.
+  checks) and `save_inspect.py` grows on it. SPEC-progress-tracker was retired on 2026-12-20
+  ([STATUS.md](../../STATUS.md#road-to-10)), so `save_compare.py` comes first; the decoder may move into it.
 - **`tools/route_vane.sh`**: its route becomes `tools/routes/vane.route`; the script keeps working
   and can read the route file.
 

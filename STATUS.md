@@ -1,7 +1,83 @@
 # Where the port stands
 
-Last updated 2026-12-18 (release **v0.7.0**). Details of every fix:
+Last updated 2026-12-20 (latest release **v0.7.0**; Road to 1.0 added). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
+
+## Road to 1.0
+
+The project's niche is low-end performance. 1.0 means "finished and dependable", not "most features";
+after 1.0 the port moves to maintenance.
+
+### What 1.0 means
+
+1.0 ships when all eight hold:
+
+1. **No known crash or softlock on the main path**, including death, Game Over and Continue. The route
+   gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) covers that path: its first routes in the SPEC are
+   `r7000` and `vane`, so a death -> Game Over -> Continue route is added to it for 1.0 (in progress).
+2. **In-game saves survive a crash or power loss** (`native/sdk/save_guard.h` and its host test
+   `native/sdk/test/save_guard_test.c`), and formatting the save works with a `backup/` folder present.
+3. **Save states never corrupt anything:** a state that cannot load fails with a clear message, and a
+   32-bit stress route passes.
+4. **Tier 1 platforms**, all built by `tools/release.sh`:
+   - Windows x86 zip, **Windows 10 version 1903 or later** (or Windows 11), including a smoke run under a
+     Windows account whose name is not ASCII;
+   - Linux x86-64 AppImage;
+   - Android armv7 (`armeabi-v7a`) APK.
+
+   ARM64 Android stays experimental.
+5. **The route gate passes before every release.**
+6. **A measured, published low-end floor:** one N5100-class PC and one budget phone. Devices below the
+   floor are documented, not chased.
+7. **Portable mode writes nothing outside `albw-data`,** with a test that proves it.
+8. **Process:** the feature freeze and release cadence below are written here, and every SPEC under
+   [docs/specs/](docs/specs/) is marked implemented, parked or retired (table below).
+
+### Where it stands (2026-12-20)
+
+| # | State | What is missing |
+|---|---|---|
+| 1 | Not met | Open: #175 (Windows: crash on Continue after a Game Over). The route gate is in progress on its own branch, not on `master` |
+| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over is tracked in #175 |
+| 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created. No stress route yet |
+| 4 | Partly met | `tools/release.sh` builds the AppImage and the Windows zip only; the APK is built by hand (`packaging/android/build_apk.sh`). A non-ASCII folder probe passed on Windows 11 (PR #180, [windows/README.md](windows/README.md)); Windows 10 1903-22H2 is untested and there is no non-ASCII account smoke run in the release steps |
+| 5 | Not met | The route gate is not built |
+| 6 | Not met | No floor measured or published. Reports: #184 (Samsung Galaxy A03 Core, PowerVR GE8322: low FPS), #163 (Celeron N5100: FPS drops) |
+| 7 | Not met | Portable mode keeps saves, states, settings and logs in `albw-data`, but the remembered ROM path, the AppImage's log folder and, on Windows, `albw.log` (with its rotation and bug reports) next to `ALBW.exe` stay outside it (README "Portable mode"), and no test checks the whole set |
+| 8 | Partly met | Freeze and cadence below. Every SPEC has a 1.0 disposition in the table below, but the route gate is still in progress and perf-metrics, matched-coverage-scaling and release-flow have 1.0 work left |
+
+### Feature freeze (until 1.0)
+
+Only these are accepted until 1.0:
+
+- bug fixes;
+- performance work for low-end devices;
+- work already in flight: Arabic (PRs #182, #183), player names in the supported languages (SPEC being
+  written), and the route gate.
+
+New languages beyond those already supported are out of scope until after 1.0.
+
+### Release cadence
+
+A release every two weeks from `master`, when the route gate passes. Between them, hotfix releases only for
+crashes and for lost saves.
+
+### SPECs and their 1.0 disposition
+
+| SPEC | Disposition |
+|---|---|
+| [SPEC-release-flow](docs/specs/SPEC-release-flow.md) | Implemented (PR #111, #128) for the AppImage and the Windows zip. Planned for 1.0: the armv7 APK built by `tools/release.sh` with its checksum in `SHA256SUMS`, and an armv7 device row in the release checklist |
+| [SPEC-update-flow](docs/specs/SPEC-update-flow.md) | Implemented (PR #115, v0.6.1): Windows zip and Linux AppImage |
+| [SPEC-perf-metrics](docs/specs/SPEC-perf-metrics.md) | Phase 1a implemented (PR #114). Phase 2 (latency) dropped. Phase 3 (GPU timers) and Phase 4 (benchmark) kept, to measure the area-transition stutter (#117); not started |
+| [SPEC-frame-interpolation](docs/specs/SPEC-frame-interpolation.md) | Complete for 1.0 (Phases 0-2, frame rate 120, v0.7.0). Phase 3 and 2F.3 parked until after 1.0 |
+| [SPEC-route-gate](docs/specs/SPEC-route-gate.md) | In progress (a 1.0 requirement) |
+| [SPEC-matched-coverage-scaling](docs/specs/SPEC-matched-coverage-scaling.md) | Waves 1-2 and W0.1 dropped (coverage % has no player value). Kept: the L1, L5 and L7 fixes only, not done yet |
+| [SPEC-high-refresh](docs/specs/SPEC-high-refresh.md) | Parked until after 1.0 |
+| [SPEC-fsr1-present-upscale](docs/specs/SPEC-fsr1-present-upscale.md) | Parked ("do not build now") |
+| [SPEC-android-translation-import](docs/specs/SPEC-android-translation-import.md) | Parked until after 1.0 |
+| [SPEC-arm64-runtime-layout](docs/specs/SPEC-arm64-runtime-layout.md) | Not a 1.0 item; owned by the ARM64 target's maintainer |
+| [SPEC-texture-pack-manager](docs/specs/SPEC-texture-pack-manager.md) | Retired: a feature race, and HD packs need VRAM low-end devices lack |
+| [SPEC-progress-tracker](docs/specs/SPEC-progress-tracker.md) | Retired; its read-only save decoder may move into the route gate's planned `tools/save_compare.py` later |
 
 ## Releases
 
@@ -62,7 +138,9 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
   X11 (issue #81), and keeps GL function pointers hidden from `.dynsym` so Steam's overlay works in
   Steam Deck Game Mode and Desktop Mode (issue #82).
 - **Windows (`ALBW-windows-v<version>.zip`; `-experimental.zip` up to v0.6.1):** Fully playable on Windows
-  10 / 11 hardware (NVIDIA and AMD GPUs verified); the final post-boss cutscene crash (issue #69)
+  10 version 1903 or later and Windows 11 (NVIDIA and AMD GPUs verified). 1903 is the minimum because
+  `ALBW.exe` runs with the UTF-8 code page (`windows/albw.manifest`); older Windows 10 ignores it, so a
+  user or folder name outside the system code page fails. The final post-boss cutscene crash (issue #69)
   was fixed in v0.5.0. Earlier Windows boot/thread/save-state/pread/memory-reservation
   issues are all resolved; includes opt-in one-click updates (`Esc > Support`), dual-motor rumble,
   HD texture packs, RecompLauncher support, and a Mesa software fallback for systems without OpenGL
@@ -71,6 +149,10 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
   including gamescope DRM-lease bottom-panel support on the Thor.
 - **Android (32-bit `armeabi-v7a`):** Source build (`packaging/android/build_apk.sh`);
   prebuilt APK again since v0.6.1 (none in v0.3.0–v0.5.0).
+- **Android ARM64 (`arm64-v8a`, experimental):** on `master` since PR #152 (after v0.7.0), in no release
+  yet; build it with `ALBW_ANDROID_ABI=arm64-v8a` ([tools/arm64/README.md](tools/arm64/README.md)). Two
+  fixed address layouts (default and `ALBW_ODIN_LAYOUT=1`, `native/runtime/arm64_layout.h`). Maintained
+  by its contributor; stays experimental through 1.0.
 
 ## What works
 
@@ -138,10 +220,20 @@ memory budget for the full 4K pack.
 
 ## Open issues
 
-See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active bugs as of v0.7.0:
+[ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) is an older snapshot (v0.4.1, 2026-12-08); GitHub is the current list. Open bugs on 2026-12-20
+(GitHub, after v0.7.0), the 1.0 blockers first:
 
 | Ref | Issue | Notes |
 |---|---|---|
+| #175 | Windows: the game crashes on Continue after a Game Over | **1.0 blocker** (main path, item 1); log attached to the issue |
+| #163 | Opened as "Bow of Light unusable in the final battle" (v0.6.1, Celeron N5100); the reporter found that was not a bug (Link must merge into the wall first) | Still open for two follow-ups from the same reporter: FPS drops on the N5100 (input for item 6) and save states that stop being created after overwriting one slot about ten times (unconfirmed, item 3) |
+| #170 | A save state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets | 1.0 item 3 (fail with a clear message) |
+| #184 | Android 32-bit: low FPS on a Samsung Galaxy A03 Core (PowerVR GE8322, 2 GB) | Input for the low-end floor (item 6) |
+| #150 | Controller menu: a forced close with A held on a tab activates the tab | Low impact |
+| #110 | Ravio's item symbol shows the wrong icon with the 4K texture pack | Texture-pack only |
+| #100 | Walked into a wall | Reported 2026-12-10 with screenshots; not yet reproduced; retest on v0.7.0 requested 2026-12-20 |
+| #122 | Windows loader `lx_open(O_EXCL)` follows dangling symlinks | Review follow-up |
+| #102, #151 | Renderer GL-failure-path follow-ups (frame-interpolation Phase 0 review); Ghidra callers of `func_0052F7F4` / `0051D960` can read stale upper `%eax` bits | Review / decomp follow-ups |
 | #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
 | #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
 | #63 | Water entry / exit splash sound effects cut off short | Audio / SFX |
@@ -151,9 +243,10 @@ See [ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) for the full GitHub issue table. Active
 | – | Fire Rod ball still dark olive instead of orange (Tornado Rod fixed in v0.2.24, BOOT_LOG 202) | Needs a Fire Rod save state |
 | – | Misc older visual/scene items | Dust effect leaving Link's house, graveyard gravestone occlusion, rods on bushes, sage pink aura, slot 4 close-up, dream nebula / stripe PTCL programs (see [MISSING.md](MISSING.md)) |
 
-Open feature requests: stereoscopic 3D (#1), ARM64 Linux / iOS (#2, #64), 120+ FPS beyond ~120 Hz displays (#3; 120 on 120 Hz shipped in v0.7.0), launcher
-window (#6), ultrawide 21:9 / 32:9 (#22), cheats (#28), compressed ROMs (#32), saturation slider
-(#40), hide HUD hearts/energy for OLED (#65).
+Open feature requests (all frozen until 1.0, see Road to 1.0): compressed ROMs (#32), hide HUD hearts/energy for OLED
+(#65), Play Coins for the Hint Glasses (#99), camera limited to the original game's boundaries (#162). Requests
+closed on 2026-12-20 as delivered or not planned: #1, #2, #3, #6, #22, #28, #38, #40, #64, #141, #167 (duplicate of #32). Area-transition stutter (#117) is performance work
+and allowed under the freeze.
 
 Not bugs, but old save states: states saved by much older builds can carry stale data; playing from
 an in-game save fixes it.
@@ -161,12 +254,13 @@ an in-game save fixes it.
 ## Working notes
 
 - **Host test suite (no ROM required):** `bash tools/run_host_tests.sh` (or
-  `ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh` on hosts without multilib). Runs 13
-  standalone / compile / regression suites (including raw ARM pointer tripwire, `.gitattributes` LF
-  check, `gen_ssmap` / `gen_stubs` checks, GL `.dynsym` export + `LD_PRELOAD` interposition test
-  for #82, SDL3 video-driver retry test for #81, render/platform/layout/savestate tests, and
-  `native/{core,framework,gameplay,hot,refs/lms}` tests) plus 2 optional differential tests when
-  `build/decomp/shared/include` and commit `fed0c5f3` are present.
+  `ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh` on hosts without multilib). Runs 22
+  always-on suites, the ones CI runs on pushes to `master` and on pull requests (`.github/workflows/host-ci.yml`):
+  tripwires, script and metadata checks, render / platform / layout / save-state / build-cache /
+  ARM64-tool tests, and `native/{core,framework,gameplay,hot,refs/lms,audio}`; the list is in
+  [AGENTS.md](AGENTS.md) section 6. Locally it also runs 2 optional differential suites
+  (`tools/tests/link_walk_test.sh`, `tools/tests/view_projection_test.sh`) when `-m32`,
+  `build/decomp/shared/include` and commit `fed0c5f3` are present; CI skips them.
 - **Check a release before publishing it:**
   - `windows/build_windows.sh` enforces that every undefined non-weak dynamic symbol in
     `build/win/albw` is provided by `windows/loader.c` or `SDL3.dll` (`imports, all provided`).
@@ -191,10 +285,14 @@ an in-game save fixes it.
   `ALBW_RECORD` / `ALBW_REPLAY` (they do not capture the item strip or the bottom menu: README).
   `python3 tools/contact_sheet.py <ALBW_SHOT_DIR> sheet.png [columns] [scale]` puts every
   `shot_<frame>_top/bottom.ppm` on one labelled PNG in frame order (standard library only).
-- **Releases:** bump `VERSION`, commit, then build `tools/make_release_appimage.sh` (podman/docker,
-  Ubuntu 22.04 container) and `ALBW_JOBS=2 bash windows/build_windows.sh` (→ `build/ALBW-windows.zip`);
-  optional Android APK via `ALBW_JOBS=2 packaging/android/build_apk.sh`; copy artifacts into
-  `build/release/` with the version in the name; push, tag, `gh release create`.
+- **Releases** ([SPEC-release-flow.md](docs/specs/SPEC-release-flow.md), the `release` skill in
+  `.claude/skills/release/`): a version-bump PR first; then `tools/release.sh <X.Y.Z>` in the Linux
+  release checkout builds with the pinned LLVM, runs the host tests, builds the release AppImage
+  (container) and the Windows zip, checks `VERSION` in both, smoke-tests the AppImage
+  (`tools/smoke_release.sh`) and writes `SHA256SUMS` into `build/release/v<X.Y.Z>/`. The Windows zip is
+  smoke-tested on the real GPU with `tools/smoke_release_windows.ps1`; tagging and publishing wait for
+  the owner. The armv7 APK is still built by hand (`ALBW_JOBS=2 packaging/android/build_apk.sh`) and
+  is not in `SHA256SUMS`; adding it to `tools/release.sh` is a 1.0 item.
 - **`./run.sh` does not relink:** it notes when sources are newer; `./run.sh --link` relinks. Check
   `pgrep -a albw` before relinking `build/albw`.
 - **Speedrun save sets** (`Hyrule`, `IceThiefDesert`, `SkullSwampDark`, `TurtleLCastle`) are in
@@ -202,9 +300,14 @@ an in-game save fixes it.
 
 ## Next steps
 
-1. Fix open gameplay, controller-UI, audio, and render bugs (#75 blank floor labels, #68 fairy-revive blackout, #63 splash SFX, #70 misc
-   graphical bugs, #74 PICA fog follow-ups).
-3. Resume the paused Tower of Hera floating-block merge camera and remaining lost-stack-store /
-   visual polish items.
-4. Evaluate top open feature requests (#65 HUD hide, #40 saturation,
-   #22 ultrawide, #3 120 on 144 Hz+ VRR (plan in SPEC, PR #171), #2 / #64 ARM64).
+The order follows [Road to 1.0](#road-to-10); feature requests wait until after 1.0.
+
+1. Main-path crashes: #175 (Continue after a Game Over).
+2. The route gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)), then a 32-bit save-state
+   stress route, #170 and the repeated-overwrite report in #163.
+3. The armv7 APK, its checksum and an armv7 device row in `tools/release.sh` and the release checklist;
+   a non-ASCII Windows account smoke run.
+4. The low-end floor: measure an N5100-class PC and one budget phone, publish the numbers (#184, #117).
+5. Portable mode: keep everything in `albw-data` and add the test.
+6. Remaining bugs (#75, #68, #63, #70, #74), the paused Tower of Hera floating-block merge camera and
+   other visual polish.
