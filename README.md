@@ -540,7 +540,7 @@ the pause menu and QoL features, Wayland + X11 automatic fallback, and Steam Dec
 overlay support. Android: the 32-bit APK in each release since v0.6.1; the ARM64 build is experimental and only on
 `master` (see [Android](#android)).
 
-Known problems: a crash on Continue after a Game Over on Windows (#175); blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
+Known problems: a crash on Continue after a Game Over in v0.5.0 to v0.7.0 (#175, fixed in the next release); blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
 short splash sound effects (#63); miscellaneous minor visual bugs (#70); and PICA fog follow-ups
 (#74). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md).
 Please report what you find.

@@ -37,8 +37,8 @@ after 1.0 the port moves to maintenance.
 
 | # | State | What is missing |
 |---|---|---|
-| 1 | Not met | Open: #175 (Windows: crash on Continue after a Game Over). The route gate is in progress on its own branch, not on `master` |
-| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over is tracked in #175. PR #189 (after v0.7.0): a format keeps folders inside `savedata/` and never deletes through a link |
+| 1 | Partly met | #175 (crash on Continue after a Game Over, every platform, v0.5.0 to v0.7.0) is fixed after v0.7.0 (BOOT_LOG 235). Open: the route gate that replays this path is in progress on its own branch, not on `master` |
+| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over was #175, fixed after v0.7.0. PR #189 (after v0.7.0): a format keeps folders inside `savedata/` and never deletes through a link |
 | 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created. No stress route yet |
 | 4 | Partly met | `tools/release.sh` builds the AppImage and the Windows zip only; the APK is built by hand (`packaging/android/build_apk.sh`). A non-ASCII folder probe passed on Windows 11 (PR #180, [windows/README.md](windows/README.md)); Windows 10 1903-22H2 is untested and there is no non-ASCII account smoke run in the release steps |
 | 5 | Not met | The route gate is not built |
@@ -225,7 +225,6 @@ memory budget for the full 4K pack.
 
 | Ref | Issue | Notes |
 |---|---|---|
-| #175 | Windows: the game crashes on Continue after a Game Over | **1.0 blocker** (main path, item 1); log attached to the issue |
 | #163 | Opened as "Bow of Light unusable in the final battle" (v0.6.1, Celeron N5100); the reporter found that was not a bug (Link must merge into the wall first) | Still open for two follow-ups from the same reporter: FPS drops on the N5100 (input for item 6) and save states that stop being created after overwriting one slot about ten times (unconfirmed, item 3) |
 | #170 | A save state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets | 1.0 item 3 (fail with a clear message) |
 | #184 | Android 32-bit: low FPS on a Samsung Galaxy A03 Core (PowerVR GE8322, 2 GB) | Input for the low-end floor (item 6) |
@@ -301,7 +300,7 @@ an in-game save fixes it.
 
 The order follows [Road to 1.0](#road-to-10); feature requests wait until after 1.0.
 
-1. Main-path crashes: #175 (Continue after a Game Over).
+1. Main-path crashes: none open since the fix for #175 (Continue after a Game Over); the route gate below keeps it so.
 2. The route gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)), then a 32-bit save-state
    stress route, #170 and the repeated-overwrite report in #163.
 3. The armv7 APK, its checksum and an armv7 device row in `tools/release.sh` and the release checklist;
