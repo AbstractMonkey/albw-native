@@ -16,7 +16,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        # v7 runs on Node.js 24 (v4 targets Node.js 20, which GitHub is retiring); pinned to the v7.0.1 commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The LLVM major that builds releases (tools/llvm_version), from apt.llvm.org: Ubuntu 24.04's own
       # clang is 18, which build.sh refuses for the game, and newer majors add warnings (-Werror) that
