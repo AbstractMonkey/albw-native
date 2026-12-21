@@ -9,6 +9,7 @@
 
 #include "layout.h"
 #include "menu_font.h"
+#include "menu_font_ar.h"
 #include "ui_layout.h"
 
 static int g_fail;
@@ -65,6 +66,38 @@ static void test_font_and_typography(void) {
 
     /* Real GPOS kerning pair exists for proportional Latin uppercase */
     CHECK(ui_font_kern('A', 'V') < -0.01f || ui_font_kern('T', 'o') < -0.01f);
+
+    /* Name Entry's Arabic atlas: every Arabic Presentation Forms-B letter form (U+FE80..U+FEFC: hamza .. yaa and the
+     * lam-alef ligatures) and alef maksura's initial and medial forms (U+FBE8, U+FBE9), all rtl_visual_line gives for
+     * the letters Name Entry takes (arabic/test.cpp), have an outline inside the atlas; nothing else is in it */
+    for (uint32_t i = 0; i < 2 + 0xFEFDu - 0xFE80u; i++) {
+        uint32_t cp = i < 2 ? 0xFBE8u + i : 0xFE80u + i - 2;
+        const UiGlyph *g = ui_font_ar_glyph(cp);
+        CHECK(g && g->cp == cp && g->adv > 0.1f && g->adv < 2.0f);
+        CHECK(g && g->al >= 0.0f && g->ar <= 1.0f && g->at >= 0.0f && g->ab <= 1.0f && g->ar > g->al && g->ab > g->at);
+    }
+    CHECK(MENU_FONT_AR_GLYPH_COUNT == 0xFEFC - 0xFE80 + 1 + 2);
+    CHECK(ui_font_ar_glyph(0x0627u) == NULL && ui_font_ar_glyph('A') == NULL && ui_font_ar_glyph(0xFEFDu) == NULL);
+    CHECK(ui_font_ar_glyph(0xFBE7u) == NULL && ui_font_ar_glyph(0xFBEAu) == NULL);
+    int ar_bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H * 4;
+    uint8_t *ar = (uint8_t *)malloc((size_t)ar_bytes);
+    CHECK(ar != NULL);
+    CHECK(ui_font_ar_decompress_rgba(ar, ar_bytes - 1) == 0);
+    CHECK(ui_font_ar_decompress_rgba(ar, ar_bytes) == 1);
+    long ar_ink = 0, ar_same = 1;
+    for (int i = 0; i < ar_bytes; i += 4) {
+        ar_ink += ar[i] > 128;
+        ar_same &= ar[i] == ar[i + 1] && ar[i] == ar[i + 2] && ar[i] == ar[i + 3];
+    }
+    CHECK(ar_ink > 10000 && ar_same);
+    /* the alef's isolated form is inked (its atlas rectangle holds distances above the edge) */
+    const UiGlyph *alef = ui_font_ar_glyph(0xFE8Du);
+    int ink_alef = 0;
+    for (int y = (int)(alef->at * MENU_FONT_AR_ATLAS_H); y < (int)(alef->ab * MENU_FONT_AR_ATLAS_H); y++)
+        for (int x = (int)(alef->al * MENU_FONT_AR_ATLAS_W); x < (int)(alef->ar * MENU_FONT_AR_ATLAS_W); x++)
+            ink_alef += ar[(y * MENU_FONT_AR_ATLAS_W + x) * 4] > 128;
+    CHECK(ink_alef > 20);
+    free(ar);
 
     /* Wrapping respects max width */
     const char *para = "A Link Between Worlds native port workspace wraps clean prose onto lines.";
@@ -339,6 +372,43 @@ static void test_responsive_breakpoints_and_hit(void) {
             CHECK(rects_disjoint(nl.space_btn, nl.del_btn));
             CHECK(rects_disjoint(nl.del_btn, nl.cancel_btn));
             CHECK(rects_disjoint(nl.cancel_btn, nl.ok_btn));
+            CHECK(nl.lang_btn.w == 0.0f && nl.key_cp[0] == 'A' && nl.key_cp[66] == '?');
+
+            /* with the Arabic letters: the switch key in front of the four buttons, same rows */
+            for (int page = UI_NE_LATIN_SWITCH; page <= UI_NE_ARABIC; page++) {
+                UiNeLayout al;
+                ui_ne_layout_compute_page(&al, &nm, page, NULL);
+                CHECK(rect_inside(al.outer, vp));
+                CHECK(al.nkeys == (page == UI_NE_ARABIC ? 51 : 67));
+                for (int k = 0; k < al.nkeys; k++) {
+                    CHECK(al.keys[k].w > 2.0f && al.keys[k].h > 2.0f);
+                    CHECK(rect_inside(al.keys[k], al.outer) && rect_inside(al.keys[k], vp));
+                    for (int j = 0; j < k; j++) CHECK(rects_disjoint(al.keys[j], al.keys[k]));
+                    CHECK(rects_disjoint(al.keys[k], al.lang_btn));
+                }
+                UiRect btn[5] = { al.lang_btn, al.space_btn, al.del_btn, al.cancel_btn, al.ok_btn };
+                for (int b = 0; b < 5; b++) {
+                    CHECK(btn[b].w > 2.0f && rect_inside(btn[b], al.outer) && rect_inside(btn[b], vp));
+                    if (b) CHECK(rects_disjoint(btn[b - 1], btn[b]) && btn[b - 1].x < btn[b].x);
+                }
+                /* the same rows, unless the Arabic legend takes two hint lines or the note its own row (round 2) */
+                if (al.hint_lines == nl.hint_lines && al.note.y == al.title.y)
+                    CHECK(al.outer.h == nl.outer.h && al.ok_btn.y == nl.ok_btn.y);
+                UiNeLayout sw;   /* both Arabic-language pages: one layout */
+                ui_ne_layout_compute_page(&sw, &nm, UI_NE_LATIN_SWITCH, NULL);
+                CHECK(al.outer.h == sw.outer.h && al.ok_btn.y == sw.ok_btn.y && al.hint.h == sw.hint.h);
+                if (page == UI_NE_ARABIC) {
+                    /* alef .. zay from the right; hamza ends the third row; the digits row as on the Latin keypad */
+                    CHECK(al.key_cp[0] == 0x0627 && al.key_cp[10] == 0x0632 && al.keys[0].x > al.keys[10].x);
+                    CHECK(al.key_cp[30] == 0x0621 && al.key_cp[31] == 0x0623 && al.key_cp[35] == 0x0626);
+                    CHECK(al.key_cp[36] == '0' && al.key_cp[50] == '?' && al.keys[36].x < al.keys[50].x);
+                    for (int k = 0; k < 36; k++)
+                        CHECK((al.key_cp[k] >= 0x0621 && al.key_cp[k] <= 0x063A) ||
+                              (al.key_cp[k] >= 0x0641 && al.key_cp[k] <= 0x064A));
+                } else {
+                    for (int k = 0; k < 67; k++) CHECK(al.key_cp[k] == nl.key_cp[k]);
+                }
+            }
         }
     }
 }
@@ -434,6 +504,456 @@ static void test_reset_prompt_scope_fits(void) {
     CHECK(ui_fit_line(all, 2, 36.0f, 12.0f, 20.0f, &fpx) == 1 && fpx == 12.0f);
 }
 
+/* Codex review F4: Name Entry's controller legend fits its hint line uncut (ui_text_clipped_left elides it) with
+ * every controller's button names, where the panel is at its widest. Codex SPEC review F6: at every UI scale too;
+ * at 80% on 1280x720 the hint is 406.4 px while the text stays 11 px. ui_ne_legend takes a shorter legend there,
+ * at full size; with no controller it keeps the keyboard keys, and from 100% every legend is whole on one line */
+static void test_name_entry_legend_fits(void) {
+    static const char *const names[][3] = {   /* confirm, cancel, alt (input.c in_label_text) */
+        { "A", "B", "Y" },   /* keyboard: no controller, input_menu_labels gives the Xbox names */
+        { "A", "B", "Y" }, { "B", "A", "X" }, { "Cross", "Circle", "Triangle" }, { "Circle", "Cross", "Square" },
+    };
+    static const int sizes[][2] = { { 1280, 720 }, { 1920, 1080 }, { 3840, 2160 } };
+    static const int scales[] = { 80, 100, 125, 150 };
+    int bad = 0;
+    for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
+        for (size_t u = 0; u < sizeof scales / sizeof scales[0]; u++) {
+            UiMetrics m;
+            ui_compute_metrics(&m, sizes[s][0], sizes[s][1], 1.0f, 1.0f, scales[u], 0, 0, 0, 0, 0, 0);
+            float px = m.scale * 11.0f > 11.0f ? m.scale * 11.0f : 11.0f;   /* menu.c: uid_maxf(11.0f * dp, 11.0f) */
+            for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+                for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+                    UiNeLayout l;
+                    ui_ne_layout_compute_page(&l, &m, page, k ? names[k] : NULL);
+                    CHECK(l.hint.h > 0.0f);
+                    char buf[200];
+                    float fpx = 0.0f;
+                    int lines = 0;
+                    int v = ui_ne_legend(buf, sizeof buf, page != UI_NE_LATIN, k != 0, names[k][0], names[k][1],
+                                         names[k][2], px, l.hint.w, l.hint_lines, &fpx, &lines);
+                    float w = ui_text_width(buf, fpx);
+                    int keys = page == UI_NE_LATIN ? strstr(buf, "Enter OK") && strstr(buf, "Esc Cancel")
+                                                   : strstr(buf, "Tab Letters") != NULL;
+                    if (w > l.hint.w || fpx != px || lines != 1 || l.hint_lines != 1 || (k == 0 && !keys) ||
+                        (scales[u] >= 100 && v != 0)) {
+                        fprintf(stderr, "legend %d: %.1f px at %.2f > hint %.1f px (%dx%d, %d%%): %s\n", v, w, fpx,
+                                l.hint.w, sizes[s][0], sizes[s][1], scales[u], buf);
+                        bad++;
+                    }
+                }
+        }
+    CHECK(bad == 0);
+}
+
+/* Codex review F2: with the Arabic language, Name Entry says in its title row that an Arabic name shows only in
+ * Arabic, whole and beside the title, at every UI scale; a phone in portrait at 150% takes the short note */
+static void test_name_entry_note_fits(void) {
+    static const int sizes[][2] = { { 1280, 720 }, { 1920, 1080 }, { 3840, 2160 } };
+    static const int scales[] = { 80, 100, 125, 150 };
+    for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
+        for (size_t u = 0; u < sizeof scales / sizeof scales[0]; u++) {
+            UiMetrics m;
+            ui_compute_metrics(&m, sizes[s][0], sizes[s][1], 1.0f, 1.0f, scales[u], 0, 0, 0, 0, 0, 0);
+            float tpx = m.scale * 16.0f > 14.0f ? m.scale * 16.0f : 14.0f;   /* menu.c ne_draw */
+            float hpx = m.scale * 11.0f > 11.0f ? m.scale * 11.0f : 11.0f;
+            for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++) {
+                UiNeLayout l;
+                ui_ne_layout_compute_page(&l, &m, page, NULL);
+                if (page == UI_NE_LATIN) { CHECK(l.note.w == 0.0f); continue; }   /* Latin only: no note */
+                float w = ui_text_width(UI_NE_NOTE_AR, hpx);
+                if (w > l.note.w) fprintf(stderr, "note %.1f px > %.1f px (%dx%d, %d%%)\n", w, l.note.w, sizes[s][0], sizes[s][1], scales[u]);
+                CHECK(w <= l.note.w);
+                CHECK(l.note.x >= l.title.x + ui_text_width(UI_NE_TITLE, tpx));   /* clear of the title */
+                CHECK(l.note.x + l.note.w <= l.title.x + l.title.w + 0.01f && l.note.y == l.title.y);
+            }
+        }
+    UiMetrics m;
+    ui_compute_metrics(&m, 1080, 2400, 2.625f, 1.0f, 150, 1, 1, 0, 0, 0, 0);
+    UiNeLayout l;
+    ui_ne_layout_compute_page(&l, &m, UI_NE_ARABIC, NULL);
+    static const char *const note[2] = { UI_NE_NOTE_AR, UI_NE_NOTE_AR_SHORT };
+    float hpx = m.scale * 11.0f, npx = 0.0f;
+    int k = ui_fit_line(note, 2, hpx, 9.0f, l.note.w, &npx);
+    CHECK(l.note.w > 0.0f && k == 1 && ui_text_width(note[k], npx) <= l.note.w && npx >= 9.0f);
+}
+
+/* Name Entry's compact viewports (the layout bounds cases above, phones, a small window at 2x density and 150%) */
+static const struct { int w, h; float pd; int scale, touch, sl, st, sr, sb; } ne_views[] = {
+    { 390, 844, 1.0f, 100, 1, 0, 0, 0, 0 },      { 390, 844, 1.0f, 100, 1, 10, 20, 10, 12 },
+    { 400, 240, 1.0f, 100, 1, 0, 0, 0, 0 },      { 800, 240, 1.0f, 100, 1, 10, 20, 10, 12 },
+    { 400, 480, 2.0f, 150, 0, 0, 0, 0, 0 },      { 400, 480, 2.0f, 150, 1, 0, 0, 0, 0 },
+    { 360, 800, 1.0f, 100, 1, 0, 0, 0, 0 },      { 360, 800, 1.0f, 150, 1, 0, 0, 0, 0 },
+    { 1080, 2400, 2.625f, 100, 1, 0, 0, 0, 0 },  { 1080, 2400, 2.625f, 150, 1, 0, 0, 0, 0 },
+    { 1080, 2400, 2.625f, 80, 1, 0, 0, 0, 0 },   { 2400, 1080, 2.625f, 100, 1, 80, 0, 80, 0 },
+    { 720, 1600, 2.0f, 150, 1, 0, 0, 0, 0 },     { 1280, 720, 1.0f, 80, 0, 0, 0, 0, 0 },
+    { 400, 288, 2.0f, 150, 0, 0, 0, 0, 0 },      { 400, 288, 2.0f, 150, 1, 0, 0, 0, 0 },
+};
+#define NE_VIEWS (sizeof ne_views / sizeof ne_views[0])
+
+static void ne_view_metrics(UiMetrics *m, size_t i) {
+    ui_compute_metrics(m, ne_views[i].w, ne_views[i].h, ne_views[i].pd, 1.0f, ne_views[i].scale, ne_views[i].touch, 0,
+                       ne_views[i].sl, ne_views[i].st, ne_views[i].sr, ne_views[i].sb);
+}
+
+/* Codex review round 2 R1 / R2: on the compact viewports too, the legend is drawn whole at 10 px or more (R2: on
+ * two lines where one cannot hold it), and with no controller it keeps the keyboard keys (R1: at 390x844 with 10 px
+ * insets the controller-only legend won). The Latin page keeps its one hint line. */
+static void test_name_entry_legend_compact(void) {
+    static const char *const names[][3] = {   /* the first: no controller (input_menu_labels: the Xbox names) */
+        { "A", "B", "Y" }, { "A", "B", "Y" }, { "B", "A", "X" }, { "Cross", "Circle", "Triangle" },
+        { "Circle", "Cross", "Square" },
+    };
+    int bad = 0, hints = 0, two = 0, keys_only = 0;
+    for (size_t i = 0; i < NE_VIEWS; i++) {
+        UiMetrics m;
+        ne_view_metrics(&m, i);
+        float px = m.scale * 11.0f > 11.0f ? m.scale * 11.0f : 11.0f;
+        UiRect vp = { m.safe_l, m.safe_t, (float)m.fb_w - m.safe_l - m.safe_r, (float)m.fb_h - m.safe_t - m.safe_b };
+        for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+            for (size_t k = 0; k < sizeof names / sizeof names[0]; k++) {
+                UiNeLayout l;
+                ui_ne_layout_compute_page(&l, &m, page, k ? names[k] : NULL);
+                CHECK(rect_inside(l.outer, vp) && rect_inside(l.ok_btn, l.outer));
+                /* the Latin page keeps its one hint line, and with no controller every page (verifier N1) */
+                CHECK((page != UI_NE_LATIN && k != 0) || l.hint_lines == 1);
+                if (l.hint.h <= 0.0f) continue;
+                hints++;
+                CHECK(rect_inside(l.hint, l.outer) && l.hint.y >= l.ok_btn.y + l.ok_btn.h);
+                char buf[200];
+                float fpx = 0.0f;
+                int lines = 0;
+                int v = ui_ne_legend(buf, sizeof buf, page != UI_NE_LATIN, k != 0, names[k][0], names[k][1],
+                                     names[k][2], px, l.hint.w, l.hint_lines, &fpx, &lines);
+                char *nl = strchr(buf, '\n');
+                float w = ui_text_width(buf, fpx), w2 = nl ? ui_text_width(nl + 1, fpx) : 0.0f;
+                int keys = page == UI_NE_LATIN ? strstr(buf, "Enter OK") && strstr(buf, "Esc Cancel")
+                                               : strstr(buf, "Tab Letters") != NULL;
+                int ok = w <= l.hint.w && w2 <= l.hint.w && fpx >= 10.0f && lines >= 1 && lines <= l.hint_lines &&
+                         (lines == 2) == (nl != NULL) &&
+                         (float)lines * fpx * ui_font_line_height_em() <= l.hint.h + 0.5f &&
+                         (k == 0 ? keys : strstr(buf, "Start OK") != NULL);
+                if (!ok) {
+                    fprintf(stderr, "legend %d (%d lines) %.1f / %.1f px at %.2f, hint %.1f x %.1f px "
+                            "(%dx%d @%.3g %d%%, page %d, pad %zu): %s\n", v, lines, w, w2, fpx, l.hint.w, l.hint.h,
+                            ne_views[i].w, ne_views[i].h, ne_views[i].pd, ne_views[i].scale, page, k, buf);
+                    bad++;
+                }
+                two += lines == 2;
+                keys_only += k == 0 && v == 2;
+            }
+    }
+    CHECK(hints > 0 && two > 0 && keys_only > 0);   /* the two lines and the keyboard legend are exercised */
+    CHECK(bad == 0);
+}
+
+/* Codex review round 2 R3: the Arabic-names note fits at 9 px or more on the compact viewports, clear of the title
+ * and inside the panel (at 400x480, 2x density, 150% the title row left it 3.9 px) */
+static void test_name_entry_note_compact(void) {
+    static const char *const note[2] = { UI_NE_NOTE_AR, UI_NE_NOTE_AR_SHORT };
+    int bad = 0, omitted = 0;
+    for (size_t i = 0; i < NE_VIEWS; i++) {
+        UiMetrics m;
+        ne_view_metrics(&m, i);
+        float tpx = m.scale * 16.0f > 14.0f ? m.scale * 16.0f : 14.0f;
+        float hpx = m.scale * 11.0f > 11.0f ? m.scale * 11.0f : 11.0f;
+        for (int page = UI_NE_LATIN_SWITCH; page <= UI_NE_ARABIC; page++) {
+            UiNeLayout l;
+            ui_ne_layout_compute_page(&l, &m, page, NULL);
+            float npx = 0.0f;
+            int k = ui_fit_line(note, 2, hpx, 9.0f, l.note.w, &npx);
+            int ok = l.note.w > 0.0f && ui_text_width(note[k], npx) <= l.note.w && npx >= 9.0f &&
+                     rect_inside(l.note, l.outer) && rects_disjoint(l.note, l.field) &&
+                     (l.note.y > l.title.y || l.note.x >= l.title.x + ui_text_width(UI_NE_TITLE, tpx));
+            /* round 3 Q1: no note only where the title row cannot hold the short one at 9 px and a row of its own
+             * (16 or 18 dp: the short or tall layout) would leave the keys under 12 px */
+            float row_h = (l.title.h < 20.0f * m.scale ? 16.0f : 18.0f) * m.scale;
+            float vp_h = (float)m.fb_h - m.safe_t - m.safe_b;
+            if (l.note.w == 0.0f && l.note.h == 0.0f && ++omitted)
+                ok = l.title.w - ui_text_width(UI_NE_TITLE, tpx) - 12.0f * m.scale < ui_text_width(note[1], 9.0f) &&
+                     l.outer.h - 6.0f * l.keys[0].h + row_h + 6.0f * 12.0f > vp_h;
+            if (!ok) {
+                fprintf(stderr, "note %.1f px at %.2f in %.1f px (%dx%d @%.3g %d%%)\n", ui_text_width(note[k], npx),
+                        npx, l.note.w, ne_views[i].w, ne_views[i].h, ne_views[i].pd, ne_views[i].scale);
+                bad++;
+            }
+        }
+    }
+    CHECK(bad == 0 && omitted > 0);   /* 400x288 at 2x density, 150%: no room for the note */
+}
+
+/* Codex review round 3 Q1: the action row (the letter switch, Space, Delete, Cancel, OK) stays on screen with the
+ * Arabic letters. At 400x288, 2x density, 150% the note's own row pushed it to y 315-327 of 288. Checked on the
+ * compact viewports, and across a sweep of viewports wherever the Latin page's row (master's) is on screen. */
+static int ne_actions_inside(const UiNeLayout *l, UiRect vp) {
+    const UiRect b[5] = { l->lang_btn, l->space_btn, l->del_btn, l->cancel_btn, l->ok_btn };
+    for (int i = l->lang_btn.w > 0.0f ? 0 : 1; i < 5; i++)
+        if (b[i].w <= 0.0f || !rect_inside(b[i], vp)) return 0;
+    return 1;
+}
+
+static void test_name_entry_actions_on_screen(void) {
+    static const char *const names[][3] = { { "A", "B", "Y" }, { "Cross", "Circle", "Triangle" } };
+    static const float pds[] = { 1.0f, 1.5f, 2.0f, 3.0f };
+    static const int scales[] = { 80, 100, 125, 150 };
+    int bad = 0;
+    long swept = 0;
+    for (size_t i = 0; i < NE_VIEWS; i++) {
+        UiMetrics m;
+        ne_view_metrics(&m, i);
+        UiRect vp = { m.safe_l, m.safe_t, (float)m.fb_w - m.safe_l - m.safe_r, (float)m.fb_h - m.safe_t - m.safe_b };
+        for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+            for (int k = -1; k < 2; k++) {
+                UiNeLayout l;
+                ui_ne_layout_compute_page(&l, &m, page, k >= 0 ? names[k] : NULL);
+                if (!ne_actions_inside(&l, vp)) {
+                    fprintf(stderr, "action row y %.1f-%.1f off %.0f px (%dx%d @%.3g %d%%, page %d, pad %d)\n",
+                            l.ok_btn.y, l.ok_btn.y + l.ok_btn.h, vp.y + vp.h, ne_views[i].w, ne_views[i].h,
+                            ne_views[i].pd, ne_views[i].scale, page, k);
+                    bad++;
+                }
+            }
+    }
+    for (int w = 80; w <= 2600; w += w < 480 ? 16 : 74)
+        for (int h = 80; h <= 2600; h += h < 480 ? 11 : 106)
+            for (size_t a = 0; a < sizeof pds / sizeof pds[0]; a++)
+                for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++)
+                    for (int touch = 0; touch <= 1; touch++) {
+                        UiMetrics m;
+                        ui_compute_metrics(&m, w, h, pds[a], 1.0f, scales[s], touch, 0, 0, 0, 0, 0);
+                        UiRect vp = { 0.0f, 0.0f, (float)w, (float)h };
+                        UiNeLayout l;
+                        ui_ne_layout_compute(&l, &m);
+                        if (!ne_actions_inside(&l, vp)) continue;   /* master's row is off screen here too */
+                        swept++;
+                        for (int page = UI_NE_LATIN_SWITCH; page <= UI_NE_ARABIC; page++)
+                            for (int k = -1; k < 2; k++) {
+                                ui_ne_layout_compute_page(&l, &m, page, k >= 0 ? names[k] : NULL);
+                                if (!ne_actions_inside(&l, vp)) {
+                                    if (bad < 8)
+                                        fprintf(stderr, "action row y %.1f-%.1f off %d px (%dx%d @%.3g %d%% touch "
+                                                "%d, page %d, pad %d)\n", l.ok_btn.y, l.ok_btn.y + l.ok_btn.h, h, w,
+                                                h, pds[a], scales[s], touch, page, k);
+                                    bad++;
+                                }
+                            }
+                    }
+    CHECK(swept > 10000);
+    if (bad) fprintf(stderr, "action row off screen: %d case(s)\n", bad);
+    CHECK(bad == 0);
+}
+
+/* Codex review round 3 Q2: with the letter switch the action row has five buttons. At 300x400, 150% "Delete"
+ * (55.4 px) and "Cancel" (59.8 px) at 18 px overlapped by 7.2 px in buttons 44.4 px wide. Round 4 W1: the labels
+ * fitted only across, and at 800x288, 2x density, 150% the buttons are 10.5 px tall but the labels stayed 36 px: the
+ * final ya's dots of the switch's Arabic label landed at y 290.7-293.3 of 288. Each label's ink box, centred at
+ * ui_ne_button_px as menu.c ne_draw draws it and decoded from the atlases, lies inside its button (so clear of its
+ * neighbours) and, where the row is on screen, inside the viewport; the Latin page's four keep master's size (and
+ * so master's overflow where its buttons are short). */
+typedef struct { float x0, y0, x1, y1; } NeInk;   /* em, from the pen's start on the baseline; x0 > x1: no ink */
+
+/* the median of a texel's RGB in glyph g's atlas box (x0..x1, y0..y1 inclusive), 0 outside it */
+static int ne_texel(const uint8_t *atlas, int aw, int x, int y, const int box[4]) {
+    if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) return 0;
+    const uint8_t *t = atlas + ((size_t)y * (size_t)aw + (size_t)x) * 4u;
+    int lo = t[0] < t[1] ? t[0] : t[1], hi = t[0] < t[1] ? t[1] : t[0];
+    return hi < t[2] ? hi : (lo > t[2] ? lo : t[2]);
+}
+
+/* glyph g's ink in the Inter (ar 0) or Arabic (ar 1) atlas: where the text shader draws (ui_draw.c: the median of
+ * RGB at or over 0.5 less its bias, at most 0.035), the edge interpolated between a texel in and its neighbour out */
+static NeInk ne_glyph_ink(const UiGlyph *g, int ar) {
+    static uint8_t *atlas[2];
+    const int thr = 118;   /* (0.5 - 0.035) * 255 */
+    NeInk k = { 1e9f, 1e9f, -1e9f, -1e9f };
+    if (!(g->ar > g->al && g->ab > g->at)) return k;
+    int aw = ar ? MENU_FONT_AR_ATLAS_W : MENU_FONT_ATLAS_W, ah = ar ? MENU_FONT_AR_ATLAS_H : MENU_FONT_ATLAS_H;
+    if (!atlas[ar]) {
+        atlas[ar] = (uint8_t *)malloc((size_t)aw * (size_t)ah * 4u);
+        CHECK(atlas[ar] != NULL);
+        if (!atlas[ar]) return k;
+        int bytes = aw * ah * 4;
+        CHECK((ar ? ui_font_ar_decompress_rgba(atlas[ar], bytes) : ui_font_decompress_rgba(atlas[ar], bytes)) == 1);
+    }
+    /* the texels whose centres lie in the glyph's atlas bounds */
+    const int box[4] = { (int)ceilf(g->al * (float)aw - 0.5f), (int)floorf(g->ar * (float)aw - 0.5f),
+                         (int)ceilf(g->at * (float)ah - 0.5f), (int)floorf(g->ab * (float)ah - 0.5f) };
+    float tx = (g->pr - g->pl) / ((g->ar - g->al) * (float)aw), ty = (g->pb - g->pt) / ((g->ab - g->at) * (float)ah);
+    for (int y = box[2]; y <= box[3]; y++)
+        for (int x = box[0]; x <= box[1]; x++) {
+            int med = ne_texel(atlas[ar], aw, x, y, box);
+            if (med < thr) continue;
+            float ex = g->pl + (((float)x + 0.5f) / (float)aw - g->al) / (g->ar - g->al) * (g->pr - g->pl);
+            float ey = g->pt + (((float)y + 0.5f) / (float)ah - g->at) / (g->ab - g->at) * (g->pb - g->pt);
+            static const int d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
+            float e[4] = { 0.0f, 0.0f, 0.0f, 0.0f };   /* how far the ink reaches toward each neighbour, in texels */
+            for (int i = 0; i < 4; i++) {
+                int nb = ne_texel(atlas[ar], aw, x + d[i][0], y + d[i][1], box);
+                e[i] = nb >= thr ? 1.0f : (float)(med - thr) / (float)(med - nb);
+            }
+            k.x0 = fminf(k.x0, ex - e[0] * tx); k.x1 = fmaxf(k.x1, ex + e[1] * tx);
+            k.y0 = fminf(k.y0, ey - e[2] * ty); k.y1 = fmaxf(k.y1, ey + e[3] * ty);
+        }
+    return k;
+}
+
+/* label b (ne_labels_fit's order) of the page: its ink box and its advance (*adv), in em */
+static NeInk ne_label_ink(int b, int page, float *adv) {
+    static const char *const s[5] = { UI_NE_BTN_LATIN, UI_NE_BTN_SPACE, UI_NE_BTN_DELETE, UI_NE_BTN_CANCEL,
+                                      UI_NE_BTN_OK };
+    NeInk k = { 1e9f, 1e9f, -1e9f, -1e9f };
+    float pen = 0.0f;
+    if (b == 0 && page == UI_NE_LATIN_SWITCH) {   /* "Arabic" on the Latin letters: the Arabic atlas' glyphs */
+        static const uint16_t ar[] = UI_NE_BTN_ARABIC_VIS;
+        for (size_t i = 0; i < sizeof ar / sizeof ar[0]; i++) {
+            const UiGlyph *g = ui_font_ar_glyph(ar[i]);
+            CHECK(g != NULL);
+            if (!g) continue;
+            NeInk gk = ne_glyph_ink(g, 1);
+            if (gk.x0 <= gk.x1) {
+                k.x0 = fminf(k.x0, pen + gk.x0); k.x1 = fmaxf(k.x1, pen + gk.x1);
+                k.y0 = fminf(k.y0, gk.y0); k.y1 = fmaxf(k.y1, gk.y1);
+            }
+            pen += g->adv;
+        }
+    } else {   /* menu.c's ui_text: Inter, kerned */
+        uint32_t prev = 0u;
+        for (const char *p = s[b]; *p; p++) {
+            uint32_t cp = (unsigned char)*p;
+            pen += ui_font_kern(prev, cp);
+            const UiGlyph *g = ui_font_glyph(cp);
+            NeInk gk = ne_glyph_ink(g, 0);
+            if (gk.x0 <= gk.x1) {
+                k.x0 = fminf(k.x0, pen + gk.x0); k.x1 = fmaxf(k.x1, pen + gk.x1);
+                k.y0 = fminf(k.y0, gk.y0); k.y1 = fmaxf(k.y1, gk.y1);
+            }
+            pen += g->adv;
+            prev = cp;
+        }
+    }
+    *adv = pen;
+    return k;
+}
+
+/* 1 where every label of the page's action row fits as above; *text: the first that does not, for a report */
+static int ne_labels_fit(const UiMetrics *m, int page, char *text, size_t n) {
+    UiNeLayout l;
+    ui_ne_layout_compute_page(&l, m, page, NULL);
+    float kpx = m->scale * 12.0f > 12.0f ? m->scale * 12.0f : 12.0f;   /* menu.c ne_draw */
+    float bpx = ui_ne_button_px(&l, kpx);
+    if (page == UI_NE_LATIN) return bpx == kpx;
+    UiRect vp = { m->safe_l, m->safe_t, (float)m->fb_w - m->safe_l - m->safe_r,
+                  (float)m->fb_h - m->safe_t - m->safe_b };
+    int on_screen = ne_actions_inside(&l, vp);
+    const UiRect r[5] = { l.lang_btn, l.space_btn, l.del_btn, l.cancel_btn, l.ok_btn };
+    for (int b = 0; b < 5; b++) {
+        float adv;
+        NeInk k = ne_label_ink(b, page, &adv);
+        CHECK(k.x0 < k.x1 && k.y0 < k.y1);
+        float x = r[b].x + (r[b].w - adv * bpx) * 0.5f;                                 /* centred */
+        float base = r[b].y + r[b].h * 0.5f + ui_font_cap_height_em() * 0.5f * bpx;   /* ui_baseline_center_y */
+        const float aa = 0.5f;   /* the shader's antialiasing reaches half a pixel out */
+        float ix0 = x + k.x0 * bpx - aa, ix1 = x + k.x1 * bpx + aa;
+        float iy0 = base + k.y0 * bpx - aa, iy1 = base + k.y1 * bpx + aa;
+        int in_btn = ix0 >= r[b].x - 0.01f && iy0 >= r[b].y - 0.01f && ix1 <= r[b].x + r[b].w + 0.01f &&
+                     iy1 <= r[b].y + r[b].h + 0.01f;
+        int in_vp = !on_screen || (ix0 >= vp.x - 0.01f && iy0 >= vp.y - 0.01f && ix1 <= vp.x + vp.w + 0.01f &&
+                                   iy1 <= vp.y + vp.h + 0.01f);
+        if (!in_btn || !in_vp) {
+            snprintf(text, n, "at %.2f px label %d ink x %.1f-%.1f y %.1f-%.1f, button x %.1f-%.1f y %.1f-%.1f, "
+                     "viewport to y %.0f", bpx, b, ix0, ix1, iy0, iy1, r[b].x, r[b].x + r[b].w, r[b].y,
+                     r[b].y + r[b].h, vp.y + vp.h);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_name_entry_action_labels_fit(void) {
+    static const float pds[] = { 1.0f, 1.5f, 2.0f, 3.0f };
+    static const int scales[] = { 80, 100, 125, 150 };
+    int bad = 0;
+    char text[400];
+    /* and Codex's: round 3 Q2's 300x400, 150%; round 4 W1's 800x288, 2x density, 150% */
+    static const struct { int w, h; float pd; int scale; } codex[] = {
+        { 300, 400, 1.0f, 150 }, { 800, 288, 2.0f, 150 },
+    };
+    for (size_t i = 0; i < NE_VIEWS + sizeof codex / sizeof codex[0]; i++) {
+        UiMetrics m;
+        size_t c = i - NE_VIEWS;
+        if (i < NE_VIEWS) ne_view_metrics(&m, i);
+        else ui_compute_metrics(&m, codex[c].w, codex[c].h, codex[c].pd, 1.0f, codex[c].scale, 0, 0, 0, 0, 0, 0);
+        for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+            if (!ne_labels_fit(&m, page, text, sizeof text)) {
+                fprintf(stderr, "action labels (%dx%d @%.3g %d%%, page %d) %s\n", m.fb_w, m.fb_h,
+                        i < NE_VIEWS ? ne_views[i].pd : codex[c].pd, i < NE_VIEWS ? ne_views[i].scale : codex[c].scale,
+                        page, text);
+                bad++;
+            }
+    }
+    for (int w = 80; w <= 2600; w += w < 480 ? 8 : 74)
+        for (int h = 80; h <= 2600; h += h < 480 ? 50 : 212)
+            for (size_t a = 0; a < sizeof pds / sizeof pds[0]; a++)
+                for (size_t s = 0; s < sizeof scales / sizeof scales[0]; s++)
+                    for (int touch = 0; touch <= 1; touch++) {
+                        UiMetrics m;
+                        ui_compute_metrics(&m, w, h, pds[a], 1.0f, scales[s], touch, 0, 0, 0, 0, 0);
+                        for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+                            if (!ne_labels_fit(&m, page, text, sizeof text)) {
+                                if (bad < 8)
+                                    fprintf(stderr, "action labels (%dx%d @%.3g %d%% touch %d, page %d) %s\n", w, h,
+                                            pds[a], scales[s], touch, page, text);
+                                bad++;
+                            }
+                    }
+    if (bad) fprintf(stderr, "action labels' ink outside their buttons or the viewport: %d case(s)\n", bad);
+    CHECK(bad == 0);
+}
+
+/* Round 2 verifier N1: with no controller the Latin page draws the keyboard legend, which fits one hint line or,
+ * on the narrowest windows, cannot be split (no ", "), so narrow windows keep master's (9d00a063) layout: no second
+ * hint line taken from the keys' height. The values are master's ui_ne_layout_compute at these viewports. */
+static void test_name_entry_latin_no_pad_matches_master(void) {
+    static const struct { int w, h; float pd; int scale; float outer_h, key_h, ok_y, hint_y, hint_h; } c[] = {
+        { 360, 800, 2.0f, 150, 788.0f, 83.8333f, 631.207f, 727.040f, 48.0f },
+        { 300, 400, 1.0f, 150, 394.0f, 41.9167f, 315.603f, 363.520f, 24.0f },
+        /* windows this narrow cannot fit the keyboard legend on one line either, and it has no ", " to split at:
+         * a second line it can never use stays unreserved */
+        { 160, 400, 1.0f, 100, 352.0f, 36.0f, 302.160f, 346.160f, 18.0f },
+        { 80, 201, 1.0f, 80, 197.8f, 20.3f, 158.044f, 181.544f, 12.8f },
+    };
+    for (size_t i = 0; i < sizeof c / sizeof c[0]; i++)
+        for (int touch = 0; touch <= 1; touch++) {
+            UiMetrics m;
+            ui_compute_metrics(&m, c[i].w, c[i].h, c[i].pd, 1.0f, c[i].scale, touch, 0, 0, 0, 0, 0);
+            UiNeLayout l;
+            ui_ne_layout_compute(&l, &m);   /* Latin, no controller */
+            int ok = l.hint_lines == 1 && fabsf(l.outer.h - c[i].outer_h) < 0.01f &&
+                     fabsf(l.keys[0].h - c[i].key_h) < 0.01f && fabsf(l.ok_btn.y - c[i].ok_y) < 0.01f &&
+                     fabsf(l.hint.y - c[i].hint_y) < 0.01f && fabsf(l.hint.h - c[i].hint_h) < 0.01f;
+            if (!ok)
+                fprintf(stderr, "Latin, no controller (%dx%d @%.3g %d%% touch %d): %d hint lines, key h %.4f "
+                        "(master %.4f), ok y %.3f (%.3f), hint y %.3f h %.3f (%.3f, %.3f)\n", c[i].w, c[i].h, c[i].pd,
+                        c[i].scale, touch, l.hint_lines, l.keys[0].h, c[i].key_h, l.ok_btn.y, c[i].ok_y, l.hint.y,
+                        l.hint.h, c[i].hint_y, c[i].hint_h);
+            CHECK(ok);
+        }
+}
+
+/* Round 2 R2 follow-up (470c44b5; verifier N2): a two-line legend splits at the comma that leaves its longer line
+ * the shortest, not at the last comma whose first line fits (here "..., Left/Circle del," / "Triangle Letters,
+ * Start OK") */
+static void test_name_entry_legend_split_balanced(void) {
+    char buf[200];
+    float fpx = 0.0f;
+    int lines = 0;
+    int v = ui_ne_legend(buf, sizeof buf, 1, 1, "Cross", "Circle", "Triangle", 11.0f, 326.0f, 2, &fpx, &lines);
+    const char *want = "Up/Down letter, Right/Cross add,\nLeft/Circle del, Triangle Letters, Start OK";
+    if (v != 2 || lines != 2 || strcmp(buf, want))
+        fprintf(stderr, "Arabic PlayStation legend in 326 px: legend %d, %d lines at %.2f px:\n%s\n", v, lines, fpx,
+                buf);
+    CHECK(v == 2 && lines == 2 && !strcmp(buf, want) && fpx >= 10.0f);
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -441,6 +961,14 @@ int main(void) {
     test_responsive_breakpoints_and_hit();
     test_layout_ui_config_roundtrip(dir);
     test_reset_prompt_scope_fits();
+    test_name_entry_legend_fits();
+    test_name_entry_note_fits();
+    test_name_entry_legend_compact();
+    test_name_entry_note_compact();
+    test_name_entry_actions_on_screen();
+    test_name_entry_action_labels_fit();
+    test_name_entry_latin_no_pad_matches_master();
+    test_name_entry_legend_split_balanced();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);

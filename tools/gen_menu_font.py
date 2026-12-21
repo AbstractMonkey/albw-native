@@ -8,6 +8,13 @@ extracts tabular digit centering and OpenType GPOS kerning pairs via Pillow
 
 Usage:
   python3 tools/gen_menu_font.py [font_path] [--fallback-sdf] [--preview /path.png]
+  python3 tools/gen_menu_font.py --arabic [font_path] [--preview /path.png]
+
+--arabic generates native/platform/menu_font_ar.h instead: the Arabic letters' presentation forms (isolated,
+final, initial, medial, lam-alef) for the Name Entry overlay, from Noto Kufi Arabic (SIL Open Font License 1.1;
+Debian / Ubuntu: fonts-noto-core). The forms are the font's own contextual glyphs, chosen by its GSUB through
+Pillow's raqm layout (a zero-width joiner on the joining side), which msdf-atlas-gen's charset cannot select:
+the atlas is a single-channel SDF (the --fallback-sdf renderer), 512x512, stored as one LZ4-block plane.
 """
 
 import json
@@ -254,11 +261,20 @@ def run_msdf_atlas_gen(font_path: str, cps: list[int], tmpdir: str):
     return img, meta
 
 
-def run_fallback_sdf(font_path: str, cps: list[int]):
-    """Pure-Python Pillow + NumPy signed distance fallback (R=G=B=A single-channel SDF)."""
+def run_fallback_sdf(font_path: str, cps: list[int], items=None, atlas_w=ATLAS_W, atlas_h=ATLAS_H,
+                     layout_engine=None):
+    """Pure-Python Pillow + NumPy signed distance fallback (R=G=B=A single-channel SDF).
+
+    items: (key code point, text to render) pairs; default: each code point rendered on its own."""
     import numpy as np
 
-    pil_font = ImageFont.truetype(font_path, EM_SIZE * 4)
+    if items is None:
+        items = [(cp, chr(cp)) for cp in cps]
+    if layout_engine is None:
+        pil_font = ImageFont.truetype(font_path, EM_SIZE * 4)
+    else:
+        pil_font = ImageFont.truetype(font_path, EM_SIZE * 4, layout_engine=layout_engine)
+    ATLAS_W, ATLAS_H = atlas_w, atlas_h  # noqa: N806 (this atlas' size)
     img = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 0))
     arr = np.zeros((ATLAS_H, ATLAS_W, 4), dtype=np.uint8)
 
@@ -305,8 +321,7 @@ def run_fallback_sdf(font_path: str, cps: list[int]):
     asc, desc = pil_font.getmetrics()
     scale = 1.0 / (EM_SIZE * 4.0)
 
-    for cp in cps:
-        ch = chr(cp)
+    for cp, ch in items:
         adv = pil_font.getlength(ch) * scale
         bbox = pil_font.getbbox(ch, anchor="ls")
         if not bbox or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
@@ -333,7 +348,7 @@ def run_fallback_sdf(font_path: str, cps: list[int]):
             cur_y += row_h + OUTER_PADDING * 2
             row_h = 0
         if cur_y + ah + OUTER_PADDING >= ATLAS_H:
-            raise RuntimeError("fallback atlas overflowed 512x256")
+            raise RuntimeError(f"fallback atlas overflowed {ATLAS_W}x{ATLAS_H}")
         for c in range(4):
             arr[cur_y : cur_y + ah, cur_x : cur_x + aw, c] = sd_small
         glyphs.append({
@@ -355,7 +370,7 @@ def run_fallback_sdf(font_path: str, cps: list[int]):
         cur_x += aw + OUTER_PADDING * 2
         row_h = max(row_h, ah)
 
-    img = Image.fromarray(arr, mode="RGBA")
+    img = Image.fromarray(arr)  # (h, w, 4) uint8: RGBA
     meta = {
         "metrics": {
             "ascender": -asc * scale,
@@ -401,14 +416,148 @@ def pick_font_path(argv_font: str | None) -> str:
     raise FileNotFoundError(f"Inter Medium font not found in {FONT_CANDIDATES}")
 
 
+ARABIC_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/noto/NotoKufiArabic-Regular.ttf",
+    "/usr/share/fonts/noto/NotoKufiArabic-Regular.ttf",
+    "/usr/share/fonts/google-noto/NotoKufiArabic-Regular.ttf",
+]
+# The letters Name Entry accepts (platform/menu.c ne_is_arabic): hamza .. ghain, faa .. yaa
+ARABIC_LETTERS = set(range(0x0621, 0x063B)) | set(range(0x0641, 0x064B))
+AR_ATLAS_W = 512
+AR_ATLAS_H = 512
+
+
+def arabic_items() -> list[tuple[int, str]]:
+    """(presentation form, text that makes the font draw it) for every Arabic presentation form (FE80..FEFC, FBE8, FBE9) whose
+    letters Name Entry accepts: the form's letter(s) with a zero-width joiner on each joining side."""
+    import unicodedata
+
+    zwj = "\u200d"
+    context = {"<isolated>": "{}", "<final>": zwj + "{}", "<initial>": "{}" + zwj, "<medial>": zwj + "{}" + zwj}
+    items = []
+    # alef maksura's Presentation Forms-A initial and medial forms are drawn too, though rtl_core.h no longer uses them
+    for cp in [0xFBE8, 0xFBE9, *range(0xFE80, 0xFEFD)]:
+        d = unicodedata.decomposition(chr(cp)).split()
+        if len(d) < 2 or d[0] not in context:
+            continue
+        base = "".join(chr(int(h, 16)) for h in d[1:])
+        if all(ord(b) in ARABIC_LETTERS for b in base):
+            items.append((cp, context[d[0]].format(base)))
+    return items
+
+
+def main_arabic(font_arg: str | None, preview_path: str | None):
+    from PIL import features
+
+    if not features.check("raqm"):
+        raise RuntimeError("Pillow without raqm (libraqm / HarfBuzz / FriBiDi): it cannot choose the contextual forms")
+    font_path = font_arg
+    if not font_path:
+        font_path = next((p for p in ARABIC_FONT_CANDIDATES if os.path.exists(p)), None)
+    if not font_path or not os.path.exists(font_path):
+        raise FileNotFoundError(f"Noto Kufi Arabic not found in {ARABIC_FONT_CANDIDATES}")
+    items = arabic_items()
+    img, meta = run_fallback_sdf(font_path, [], items=items, atlas_w=AR_ATLAS_W, atlas_h=AR_ATLAS_H,
+                                 layout_engine=ImageFont.Layout.RAQM)
+    if preview_path:
+        img.save(preview_path)
+
+    # every form must be a real, distinct glyph: a missing GSUB form would repeat the isolated letter
+    shapes = {}
+    for g in meta["glyphs"]:
+        if "atlasBounds" not in g:
+            raise RuntimeError(f"U+{g['unicode']:04X} has no outline")
+    pil = ImageFont.truetype(font_path, 128, layout_engine=ImageFont.Layout.RAQM)
+    for cp, text in items:
+        box = pil.getbbox(text, anchor="ls")
+        ink = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
+        ImageDraw.Draw(ink).text((-box[0], -box[1]), text, font=pil, fill=255, anchor="ls")
+        key = (ink.size, ink.tobytes())
+        if key in shapes:
+            raise RuntimeError(f"U+{cp:04X} draws like U+{shapes[key]:04X}: the font has no separate form")
+        shapes[key] = cp
+
+    rows = []
+    for g in sorted(meta["glyphs"], key=lambda g: g["unicode"]):
+        pb, ab = g["planeBounds"], g["atlasBounds"]
+        rows.append((g["unicode"], g["advance"], pb["left"], pb["top"], pb["right"], pb["bottom"],
+                     ab["left"] / AR_ATLAS_W, ab["top"] / AR_ATLAS_H, ab["right"] / AR_ATLAS_W,
+                     ab["bottom"] / AR_ATLAS_H))
+
+    plane = img.tobytes("raw", "R")   # R = G = B = A in this atlas: one plane, copied to all four on upload
+    compressed = lz4_compress_block(plane)
+    if lz4_decompress_block(compressed, len(plane)) != plane:
+        raise AssertionError("LZ4 round-trip verification failed")
+
+    font_name = os.path.basename(font_path)
+    lines = [
+        f"/* Generated by tools/gen_menu_font.py --arabic from {font_name}: do not edit.",
+        " * Font: Noto Kufi Arabic (SIL Open Font License 1.1, packaging/licenses/NotoKufiArabic-OFL.txt).",
+        " * The Arabic letters' presentation forms for the Name Entry overlay, drawn as the font's own contextual",
+        " * glyphs (its GSUB, through HarfBuzz). Keys: Arabic Presentation Forms-B code points (U+FE80..U+FEFC) and",
+        " * alef maksura's initial and medial forms (U+FBE8, U+FBE9), unused: rtl_core.h gives alef maksura only its",
+        " * isolated and final forms, as the game's fonts have no others.",
+        f" * Atlas: {AR_ATLAS_W}x{AR_ATLAS_H} single-channel SDF ({EM_SIZE}px em, pxrange={PX_RANGE}, "
+        f"padding={OUTER_PADDING}), R = G = B = A.",
+        f" * Payload: one LZ4-block plane, {len(compressed)} B (raw {len(plane)} B).",
+        " */",
+        "#pragma once",
+        "#include <stdint.h>",
+        "",
+        f"#define MENU_FONT_AR_ATLAS_W      {AR_ATLAS_W}",
+        f"#define MENU_FONT_AR_ATLAS_H      {AR_ATLAS_H}",
+        f"#define MENU_FONT_AR_PX_RANGE     {PX_RANGE}.0f",
+        f"#define MENU_FONT_AR_GLYPH_COUNT  {len(rows)}",
+        f"#define MENU_FONT_AR_PLANE_BYTES  {len(plane)}",
+        f"#define MENU_FONT_AR_LZ4_BYTES    {len(compressed)}",
+        "",
+        "#ifndef UI_FONT_TYPES_DEFINED",
+        "#define UI_FONT_TYPES_DEFINED",
+        "typedef struct {",
+        "    uint32_t cp;",
+        "    float adv;",
+        "    float pl, pt, pr, pb;",
+        "    float al, at, ar, ab;",
+        "} UiGlyph;",
+        "",
+        "typedef struct {",
+        "    uint32_t pair;",
+        "    float kern;",
+        "} UiKern;",
+        "#endif",
+        "",
+        f"static const UiGlyph ui_font_ar_glyphs[{len(rows)}] = {{",
+    ]
+    for cp, adv, pl, pt, pr, pb_y, al, at, ar, ab_v in rows:
+        lines.append(
+            f"    {{ 0x{cp:04X}u, {adv:.6f}f, "
+            f"{pl:.6f}f, {pt:.6f}f, {pr:.6f}f, {pb_y:.6f}f, "
+            f"{al:.6f}f, {at:.6f}f, {ar:.6f}f, {ab_v:.6f}f }},"
+        )
+    lines.append("};")
+    lines.append("")
+    lines.append(f"static const unsigned char ui_font_ar_atlas_lz4[{len(compressed)}] = {{")
+    for off in range(0, len(compressed), 16):
+        lines.append("    " + ", ".join(f"0x{b:02x}" for b in compressed[off : off + 16]) + ",")
+    lines.append("};")
+    lines.append("")
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out_path = os.path.join(repo_root, "native", "platform", "menu_font_ar.h")
+    with open(out_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines))
+    print(f"wrote {out_path}: {len(rows)} forms, {len(compressed)} B lz4 ({len(compressed)/1024:.1f} KiB)")
+
+
 def main():
     args = sys.argv[1:]
     fallback = "--fallback-sdf" in args
+    arabic = "--arabic" in args
     preview_path = None
     font_arg = None
     i = 0
     while i < len(args):
-        if args[i] == "--fallback-sdf":
+        if args[i] in ("--fallback-sdf", "--arabic"):
             i += 1
         elif args[i] == "--preview" and i + 1 < len(args):
             preview_path = args[i + 1]
@@ -417,6 +566,9 @@ def main():
             font_arg = args[i]
             i += 1
 
+    if arabic:
+        main_arabic(font_arg, preview_path)
+        return
     font_path = pick_font_path(font_arg)
     cps = expand_charset()
 

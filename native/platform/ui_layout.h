@@ -2,6 +2,7 @@
  * Zero GL / SDL / libm dependencies so host tests and standalone tools compile cleanly.
  */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -163,14 +164,50 @@ typedef struct {
     UiRect title;
     UiRect field;
     UiRect keys[68];
-    char   key_ch[68];
+    uint16_t key_cp[68];   /* the letter each key types (UTF-16 code unit) */
     int    nkeys;
     UiRect space_btn;
     UiRect del_btn;
     UiRect cancel_btn;
     UiRect ok_btn;
+    UiRect lang_btn;       /* switches Latin / Arabic letters; zero size on UI_NE_LATIN */
+    UiRect note;           /* UI_NE_NOTE_AR, right of the title, else in its own row under it (where the title row
+                            * cannot hold the short note at 9 px); zero size on UI_NE_LATIN, and where that row would
+                            * leave the keys under 12 px (round 3 Q1) */
     UiRect hint;
+    int    hint_lines;     /* 2 where the last legend ui_ne_legend draws (the controller's, with its button names;
+                            * the keys' with none) cannot fit one line at 10 px and splits into two at a ", ": the
+                            * hint is two lines tall; else 1 */
 } UiNeLayout;
+
+/* Name Entry keypads: Latin only (no switch key), Latin or Arabic letters with the switch key */
+enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
+#define UI_NE_TITLE "Enter Name"
+/* With the Arabic language (the switch key), right of the title at the hint's size: the game draws an Arabic
+ * name only in Arabic (blank in any other language; the save keeps it). The short one is for narrow panels. */
+#define UI_NE_NOTE_AR       "Arabic names show only in Arabic"
+#define UI_NE_NOTE_AR_SHORT "Shown only in Arabic"
+/* Name Entry's action buttons' labels (menu.c ne_draw). The letter switch names the other keypad: "ABC" on the Arabic
+ * letters; on the Latin ones Arabic "عربي", here in visual order (rtl_visual_line: native/arabic/test.cpp checks). */
+#define UI_NE_BTN_SPACE   "Space"
+#define UI_NE_BTN_DELETE  "Delete"
+#define UI_NE_BTN_CANCEL  "Cancel"
+#define UI_NE_BTN_OK      "OK"
+#define UI_NE_BTN_LATIN   "ABC"
+#define UI_NE_BTN_ARABIC_VIS { 0xFEF2, 0xFE91, 0xFEAE, 0xFECB }
+/* Name Entry's legend in its hint line (ui_ne_legend; ui_layout_test checks that it fits the hint whole at 10 px
+ * or more with every controller's button names at every UI scale and on the compact viewports): %s confirm, cancel
+ * and, with the Arabic letters, alt. The middle one drops "Pad:". The last one with a controller drops the keys
+ * (the on-screen OK, Cancel and letter switch buttons stand for Enter, Esc and Tab); with no controller it keeps
+ * them and drops the pad's buttons instead (Codex review round 2 R1). */
+#define UI_NE_LEGEND        "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK"
+#define UI_NE_LEGEND_MID    "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK"
+#define UI_NE_LEGEND_PAD    "Up/Down letter, Right/%s add, Left/%s del, Start OK"
+#define UI_NE_LEGEND_KEYS   "Type name / Enter OK / Esc Cancel"
+#define UI_NE_LEGEND_AR     "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+#define UI_NE_LEGEND_AR_MID "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+#define UI_NE_LEGEND_AR_PAD "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+#define UI_NE_LEGEND_AR_KEYS "Enter OK / Esc Cancel / Tab Letters"
 
 /* Font atlas decompression & UTF-8 text measurement */
 int ui_lz4_decode_block(const uint8_t *src, int slen, uint8_t *dst, int dst_len);
@@ -179,6 +216,10 @@ uint32_t ui_utf8_next_n(const char **p, const char *end);
 uint32_t ui_utf8_next(const char **p);
 const UiGlyph *ui_font_glyph(uint32_t cp);
 float ui_font_kern(uint32_t prev_cp, uint32_t cp);
+/* Name Entry's Arabic atlas (menu_font_ar.h): the glyph of an Arabic presentation form, else NULL; the atlas
+ * as RGBA8 (MENU_FONT_AR_ATLAS_W x _H) */
+const UiGlyph *ui_font_ar_glyph(uint32_t cp);
+int ui_font_ar_decompress_rgba(uint8_t *dst_rgba, int dst_bytes);
 float ui_font_cap_height_em(void);
 float ui_font_line_height_em(void);
 float ui_font_tab_adv_em(void);
@@ -188,6 +229,14 @@ void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out);
 /* One line in max_w: the first of the n strings that fits at px, else the last (the shortest) at the size that
  * fits it, but not below min_px (there it is still cut). Returns its index; *fit_px: the size to draw it at. */
 int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w, float *fit_px);
+/* Name Entry's legend (UI_NE_LEGEND*, the _AR ones with the Arabic letters) with the active controller's button
+ * names (pad: a controller is connected; else the _KEYS one is the last), written to buf: the longest that fits
+ * max_w at px (ui_fit_line; the last at down to 10 px). Where the last cannot fit one line at 10 px and max_lines
+ * is 2, it is split after a comma into two lines ('\n' between them) at the largest size from px down to 10 px
+ * that fits both; else it is cut. Returns its index (0 the whole legend); *fit_px: the size to draw it at;
+ * *lines: 1 or 2. */
+int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel, const char *alt,
+                 float px, float max_w, int max_lines, float *fit_px, int *lines);
 
 /* Responsive metrics & workspace geometry */
 void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
@@ -199,7 +248,14 @@ void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           const UiRowSpec *specs, int row_count,
                           float scroll_y, int preview_mask);
 
-void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m);
+void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m);   /* UI_NE_LATIN, no controller */
+/* pad_names: the connected controller's button names for the legend (confirm, cancel, alt; input_menu_labels),
+ * NULL with none: they decide whether the hint takes two lines (hint_lines) */
+void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page, const char *const *pad_names);
+/* The size Name Entry's action buttons' labels are drawn at (centred), from px: with the letter switch's five
+ * buttons the largest up to px at which every label (the switch's both) fits its button, across (round 3 Q2) and
+ * up and down (round 4 W1); the Latin page's four keep px */
+float ui_ne_button_px(const UiNeLayout *l, float px);
 
 UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my);
 

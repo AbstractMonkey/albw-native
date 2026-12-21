@@ -318,6 +318,9 @@ font and title artwork with your ROM in memory, European or American. No separat
 The 29 translated archives take precedence over loose files at those paths while Arabic is active.
 If the ROM does not match the supported archives, the port logs a warning and falls back to English.
 Use the same Arabic setting when loading a save state. Regular game saves can change languages.
+A player name in Arabic letters shows only while the game language is Arabic. In any other language,
+including the English the port falls back to (a ROM without Arabic support, or Arabic files that fail
+to load), the name appears blank. The save keeps it, and it shows again in Arabic.
 
 **Portuguese (Brazil)** and **Simplified Chinese** use fan translations that are not included: they are
 their makers' work, so you add the files yourself. Put them in the folder below, then choose the language

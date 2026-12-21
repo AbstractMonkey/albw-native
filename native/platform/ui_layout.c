@@ -1,7 +1,9 @@
 /* Pure-C implementation of adaptive UI layout, MTSDF atlas unpacking, and hit-testing. */
 #include "ui_layout.h"
 #include "menu_font.h"
+#include "menu_font_ar.h"   /* Name Entry's Arabic letters */
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -183,6 +185,36 @@ float ui_font_cap_height_em(void)  { return MENU_FONT_CAP_HEIGHT; }
 float ui_font_line_height_em(void) { return MENU_FONT_LINE_HEIGHT; }
 float ui_font_tab_adv_em(void)     { return MENU_FONT_TAB_ADV; }
 
+const UiGlyph *ui_font_ar_glyph(uint32_t cp) {
+    int lo = 0;
+    int hi = MENU_FONT_AR_GLYPH_COUNT - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        uint32_t mcp = ui_font_ar_glyphs[mid].cp;
+        if (mcp == cp) return &ui_font_ar_glyphs[mid];
+        if (mcp < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return NULL;
+}
+
+UI_NOINLINE int ui_font_ar_decompress_rgba(uint8_t *dst_rgba, int dst_bytes) {
+    const int npx = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H;
+    if (!dst_rgba || dst_bytes < npx * 4 || npx != MENU_FONT_AR_PLANE_BYTES) return 0;
+    /* the plane goes in the last quarter, then spreads forward: pixel i reads plane byte i at 3 * npx + i,
+     * which the writes of pixels 0 .. i - 1 (bytes 0 .. 4 * i - 1) have not reached */
+    uint8_t *plane = dst_rgba + (size_t)npx * 3;
+    if (!ui_lz4_decode_block(ui_font_ar_atlas_lz4, MENU_FONT_AR_LZ4_BYTES, plane, npx)) return 0;
+    for (int i = 0; i < npx; i++) {
+        uint8_t v = plane[i];
+        dst_rgba[i * 4 + 0] = v;
+        dst_rgba[i * 4 + 1] = v;
+        dst_rgba[i * 4 + 2] = v;
+        dst_rgba[i * 4 + 3] = v;
+    }
+    return 1;
+}
+
 float ui_text_width_n(const char *s, int max_bytes, float px) {
     if (!s || max_bytes == 0 || px <= 0.0f) return 0.0f;
     const char *end = max_bytes > 0 ? s + max_bytes : NULL;
@@ -212,6 +244,53 @@ UI_NOINLINE int ui_fit_line(const char *const *s, int n, float px, float min_px,
     if (w > max_w && w > 0.0f)   /* width scales with the size: just under it, for float rounding */
         *fit_px = ui_maxf(px * (max_w / w) * 0.995f, ui_minf(min_px, px));
     return n - 1;
+}
+
+/* s split after the ", " that leaves both lines within max_w at px, the longer one the shortest: the length of
+ * the first line (with the comma), else -1 */
+static int ui_ne_split2(const char *s, float px, float max_w) {
+    int best = -1;
+    float best_w = max_w;
+    for (const char *p = strstr(s, ", "); p; p = strstr(p + 2, ", ")) {
+        int cut = (int)(p - s) + 1;
+        float w = ui_maxf(ui_text_width_n(s, cut, px), ui_text_width(s + cut + 1, px));
+        if (w <= best_w) best = cut, best_w = w;
+    }
+    return best;
+}
+
+UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel,
+                             const char *alt, float px, float max_w, int max_lines, float *fit_px, int *lines) {
+    char v[3][200];
+    if (arabic) {
+        snprintf(v[0], sizeof v[0], UI_NE_LEGEND_AR, confirm, cancel, alt);
+        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_AR_MID, confirm, cancel, alt);
+        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_AR_PAD, confirm, cancel, alt);
+        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_AR_KEYS);
+    } else {
+        snprintf(v[0], sizeof v[0], UI_NE_LEGEND, confirm, cancel);
+        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_MID, confirm, cancel);
+        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_PAD, confirm, cancel);
+        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_KEYS);
+    }
+    const char *const all[3] = { v[0], v[1], v[2] };
+    float min_px = ui_minf(10.0f, px);
+    int k = ui_fit_line(all, 3, px, min_px, max_w, fit_px);
+    *lines = 1;
+    if (max_lines >= 2 && ui_text_width(all[k], *fit_px) > max_w) {   /* two lines rather than cut (round 2 R2) */
+        for (float q = px;; q = ui_maxf(q * 0.95f, min_px)) {
+            int cut = ui_ne_split2(all[k], q, max_w);
+            if (cut >= 0) {
+                if (n) snprintf(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
+                *fit_px = q;
+                *lines = 2;
+                return k;
+            }
+            if (q <= min_px) break;
+        }
+    }
+    if (n) snprintf(buf, n, "%s", all[k]);
+    return k;
 }
 
 UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out) {
@@ -792,14 +871,43 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
     return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
 }
 
+/* the hint lines the last legend ui_ne_legend draws needs in max_w (with no controller, pad NULL, the keys', else
+ * the pad's with its button names: confirm, cancel, alt): 2 where it cannot fit one line at 10 px but splits into
+ * two at its ", "; else 1 (the keys' legends have no ", ", so a second line they could never use is not reserved:
+ * verifier N1) */
+static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
+    char b[200];
+    if (!pad) snprintf(b, sizeof b, "%s", arabic ? UI_NE_LEGEND_AR_KEYS : UI_NE_LEGEND_KEYS);
+    else if (arabic) snprintf(b, sizeof b, UI_NE_LEGEND_AR_PAD, pad[0], pad[1], pad[2]);
+    else snprintf(b, sizeof b, UI_NE_LEGEND_PAD, pad[0], pad[1]);
+    if (ui_text_width(b, 10.0f) <= max_w) return 1;
+    return ui_ne_split2(b, 10.0f, max_w) >= 0 ? 2 : 1;
+}
+
 UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
-    static const char *const NE_ROWS[5] = {
-        "ABCDEFGHIJKLM",
-        "NOPQRSTUVWXYZ",
-        "abcdefghijklm",
-        "nopqrstuvwxyz",
-        "0123456789.-'!?"
+    ui_ne_layout_compute_page(out, m, UI_NE_LATIN, NULL);
+}
+
+UI_NOINLINE void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page,
+                                           const char *const *pad_names) {
+    static const uint16_t NE_ROWS[2][5][16] = {
+        {
+            u"ABCDEFGHIJKLM",
+            u"NOPQRSTUVWXYZ",
+            u"abcdefghijklm",
+            u"nopqrstuvwxyz",
+            u"0123456789.-'!?"
+        },
+        {   /* in alphabetical order, laid out from the right */
+            { 0x0627, 0x0628, 0x062A, 0x062B, 0x062C, 0x062D, 0x062E, 0x062F, 0x0630, 0x0631, 0x0632 },
+            { 0x0633, 0x0634, 0x0635, 0x0636, 0x0637, 0x0638, 0x0639, 0x063A, 0x0641, 0x0642, 0x0643 },
+            { 0x0644, 0x0645, 0x0646, 0x0647, 0x0648, 0x064A, 0x0629, 0x0649, 0x0621 },
+            { 0x0623, 0x0625, 0x0622, 0x0624, 0x0626 },
+            u"0123456789.-'!?"
+        },
     };
+    int arabic = page == UI_NE_ARABIC;
+    int has_switch = page != UI_NE_LATIN;
     memset(out, 0, sizeof(*out));
     out->fb_w = m->fb_w;
     out->fb_h = m->fb_h;
@@ -827,9 +935,29 @@ UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
     float hint_gap  = show_hint ? (short_h ? 4.0f : 8.0f) * dp : 0.0f;
     float hint_h    = show_hint ? (short_h ? 16.0f : 18.0f) * dp : 0.0f;
     float bot_pad   = (short_h ? 6.0f  : 8.0f)  * dp;
+    float inner_w   = ui_maxf(pw - pad * 2.0f, 20.0f);
 
-    float fixed_v = top_pad + title_h + gap1 + field_h + gap2 +
+    /* round 2 R2: two hint lines where the last legend drawn (with this controller's names, or the keys' with none)
+     * cannot fit one at 10 px and can use two; with no controller the keys' fits or cannot split, and the keys keep
+     * master's height (verifier N1) */
+    int hint_lines = show_hint ? ui_ne_hint_lines(has_switch, pad_names, inner_w) : 1;
+    hint_h *= (float)hint_lines;
+    /* round 2 R3: the note in its own row under the title where the title row (after the title at menu.c ne_draw's
+     * size and a gap) cannot hold the short one at 9 px */
+    float title_tw = ui_text_width(UI_NE_TITLE, ui_maxf(16.0f * dp, 14.0f)) + 12.0f * dp;
+    int note_row = has_switch && pw - pad * 2.0f - title_tw < ui_text_width(UI_NE_NOTE_AR_SHORT, 9.0f);
+    float note_h = note_row ? (short_h ? 16.0f : 18.0f) * dp : 0.0f;
+
+    float fixed_v = top_pad + title_h + note_h + gap1 + field_h + gap2 +
                     4.0f * kgap + act_gap + hint_gap + hint_h + bot_pad;
+    /* round 3 Q1: that row only where the keys keep their least height (12 px) under it; else no note (the README
+     * says it), as at 400x288, 2x density, 150%, where the row pushed the action row off the screen */
+    int note_off = note_row && fixed_v + 6.0f * 12.0f > avail_h;
+    if (note_off) {
+        fixed_v -= note_h;
+        note_row = 0;
+        note_h = 0.0f;
+    }
     float max_ph = ui_maxf(avail_h - (short_h ? 4.0f : 16.0f) * dp, avail_h * 0.96f);
     float kh = ui_clampf((max_ph - fixed_v) / 6.0f, 12.0f, 36.0f * dp);
     if (fixed_v + 6.0f * kh > avail_h && avail_h > fixed_v + 24.0f)
@@ -843,13 +971,18 @@ UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
 
     out->outer = (UiRect){ px, py, pw, ph };
     out->title = (UiRect){ px + pad, py + top_pad, pw - pad * 2.0f, title_h };
-    out->field = (UiRect){ px + pad, out->title.y + title_h + gap1, pw - pad * 2.0f, field_h };
+    if (note_row)   /* its own row, the panel's width */
+        out->note = (UiRect){ out->title.x, out->title.y + title_h, out->title.w, note_h };
+    else if (has_switch && !note_off)   /* the rest of the title row, after the title and a gap */
+        out->note = (UiRect){ out->title.x + title_tw, out->title.y, out->title.w - title_tw, title_h };
+    out->field = (UiRect){ px + pad, out->title.y + title_h + note_h + gap1, pw - pad * 2.0f, field_h };
 
     float ky = out->field.y + field_h + gap2;
-    float inner_w = ui_maxf(pw - pad * 2.0f, 20.0f);
     for (int row = 0; row < 5; row++) {
-        const char *rs = NE_ROWS[row];
-        int len = (int)strlen(rs);
+        const uint16_t *rs = NE_ROWS[arabic][row];
+        int len = 0;
+        while (len < 16 && rs[len]) len++;
+        int rtl = arabic && row < 4;   /* the Arabic letters start at the right; digits keep their order */
         float max_kw = (inner_w - (float)(len - 1) * kgap) / (float)len;
         if (max_kw < 2.0f) max_kw = inner_w / (float)len;
         float kw = ui_minf(kh, max_kw);
@@ -857,19 +990,78 @@ UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
         float kx = px + (pw - rw_tot) * 0.5f;
         for (int col = 0; col < len && out->nkeys < 68; col++) {
             int idx = out->nkeys++;
-            out->keys[idx] = (UiRect){ kx + (float)col * (kw + kgap), ky, kw, kh };
-            out->key_ch[idx] = rs[col];
+            int slot = rtl ? len - 1 - col : col;
+            out->keys[idx] = (UiRect){ kx + (float)slot * (kw + kgap), ky, kw, kh };
+            out->key_cp[idx] = rs[col];
         }
         ky += kh + (row < 4 ? kgap : act_gap);
     }
 
+    /* Space, Delete, Cancel, OK; with the letter switch in front of them */
     float bgap = (pw < 340.0f * dp) ? 4.0f * dp : 8.0f * dp;
-    float bw = (inner_w - 3.0f * bgap) / 4.0f;
-    out->space_btn  = (UiRect){ px + pad, ky, bw, kh };
-    out->del_btn    = (UiRect){ px + pad + (bw + bgap), ky, bw, kh };
-    out->cancel_btn = (UiRect){ px + pad + 2.0f * (bw + bgap), ky, bw, kh };
-    out->ok_btn     = (UiRect){ px + pad + 3.0f * (bw + bgap), ky, bw, kh };
+    int nb = has_switch ? 5 : 4;
+    /* round 3 Q1: the five buttons' gaps at most a fifth of the row (at 80 px wide and 4.5 dp they took all of it,
+     * the buttons none); the four keep master's */
+    if (has_switch && 4.0f * bgap > inner_w * 0.2f) bgap = inner_w * 0.05f;
+    float bw = (inner_w - (float)(nb - 1) * bgap) / (float)nb;
+    float bx = px + pad;
+    if (has_switch) {
+        out->lang_btn = (UiRect){ bx, ky, bw, kh };
+        bx += bw + bgap;
+    }
+    out->space_btn  = (UiRect){ bx, ky, bw, kh };
+    out->del_btn    = (UiRect){ bx + (bw + bgap), ky, bw, kh };
+    out->cancel_btn = (UiRect){ bx + 2.0f * (bw + bgap), ky, bw, kh };
+    out->ok_btn     = (UiRect){ bx + 3.0f * (bw + bgap), ky, bw, kh };
 
     if (show_hint)
         out->hint = (UiRect){ px + pad, ky + kh + hint_gap, inner_w, hint_h };
+    out->hint_lines = hint_lines;
+}
+
+/* a glyph's ink inside its plane bounds: they hold half the atlas' distance range and its padding around it, 2 + 2 px
+ * of the 27 px em in both atlases (tools/gen_menu_font.py) */
+#define UI_GLYPH_INK_INSET_EM ((MENU_FONT_PX_RANGE * 0.5f + 2.0f) / MENU_FONT_SIZE)
+
+/* the extent of glyph g's ink above (*up) and below (*down) the baseline, in em, folded into *up / *down */
+static void ui_glyph_ink_y(const UiGlyph *g, float *up, float *down) {
+    if (!g || g->pb <= g->pt) return;   /* no ink: a space */
+    *up = ui_maxf(*up, -(g->pt + UI_GLYPH_INK_INSET_EM));
+    *down = ui_maxf(*down, g->pb - UI_GLYPH_INK_INSET_EM);
+}
+
+/* round 3 Q2: at 300x400, 150% the five buttons were 44.4 px wide and "Delete" and "Cancel" at 18 px overlapped by
+ * 7.2 px; one size for every label (the switch's both, so it holds across a page switch), each within 2 px a side.
+ * Round 4 W1: and within 1 px of its button's top and bottom, the ink as drawn (centred on the cap height:
+ * ui_baseline_center_y); at 800x288, 2x density, 150% the buttons are 10.5 px tall and the switch's Arabic label at
+ * 36 px put the final ya's dots at y 290.7-293.3 of 288. The Latin page's four keep px, as on master, short buttons
+ * or not. */
+UI_NOINLINE float ui_ne_button_px(const UiNeLayout *l, float px) {
+    if (l->lang_btn.w <= 0.0f) return px;   /* the Latin page's four: master's */
+    static const uint16_t arabic[] = UI_NE_BTN_ARABIC_VIS;
+    float ar_em = 0.0f, up = 0.0f, down = 0.0f;
+    for (size_t i = 0; i < sizeof arabic / sizeof arabic[0]; i++) {
+        const UiGlyph *g = ui_font_ar_glyph(arabic[i]);
+        if (!g) g = ui_font_glyph(arabic[i]);
+        ar_em += g->adv;
+        ui_glyph_ink_y(g, &up, &down);
+    }
+    const struct { const char *s; UiRect r; } b[5] = {
+        { UI_NE_BTN_LATIN, l->lang_btn }, { UI_NE_BTN_SPACE, l->space_btn }, { UI_NE_BTN_DELETE, l->del_btn },
+        { UI_NE_BTN_CANCEL, l->cancel_btn }, { UI_NE_BTN_OK, l->ok_btn },
+    };
+    float fit = px;
+    for (int i = 0; i < 5; i++) {
+        float em = ui_text_width(b[i].s, 1.0f);   /* widths scale with the size */
+        if (i == 0) em = ui_maxf(em, ar_em);
+        float avail = ui_maxf(b[i].r.w - 4.0f, b[i].r.w * 0.5f);
+        if (em > 0.0f && em * fit > avail) fit = avail / em * 0.995f;
+        for (const char *c = b[i].s; *c; c++) ui_glyph_ink_y(ui_font_glyph((unsigned char)*c), &up, &down);
+    }
+    /* the ink from the button's middle: the baseline lies half the cap height under it */
+    float half_cap = ui_font_cap_height_em() * 0.5f;
+    float reach = ui_maxf(up - half_cap, down + half_cap);
+    float half_h = ui_maxf(l->space_btn.h * 0.5f - 1.0f, l->space_btn.h * 0.25f);   /* the five are one height */
+    if (reach > 0.0f && reach * fit > half_h) fit = half_h / reach * 0.995f;
+    return fit;
 }

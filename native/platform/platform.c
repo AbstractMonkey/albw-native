@@ -29,6 +29,15 @@ __attribute__((weak)) void render_set_widescreen(int rows) { (void)rows; }
 __attribute__((weak)) void prof_frame(void) {}
 /* sdk/fs.c: 1 = the American ROM (menu.c's language choice); no game, the European one */
 __attribute__((weak)) int albw_rom_usa(void) { return 0; }
+/* sdk/services.c: the game runs in Arabic (Name Entry then takes Arabic letters); arabic/hooks.cpp: a line of text
+ * as the glyphs to draw (shaped, visual order). Without them: no Arabic, the text as it is */
+__attribute__((weak)) int albw_arabic;
+__attribute__((weak)) int rtl_visual_line(const uint16_t *s, int n, uint16_t *out, int cap, int *rtl) {
+    int k = 0;
+    for (; s && out && k < n && k < cap; k++) out[k] = s[k];
+    if (rtl) *rtl = 0;
+    return k;
+}
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <time.h>

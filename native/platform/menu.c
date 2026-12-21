@@ -61,6 +61,7 @@ static int g_slot_preview_shown;
 static void plat_qol_slot_preview(const UiWorkspaceLayout *wl, int slot, int row);
 static void plat_qol_menu_drawn(int fb_w, int fb_h);
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);   /* below (Name Entry) */
+int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len);   /* below (Name Entry) */
 
 static int g_bind_pad;
 static int g_bind_wait = -1;
@@ -2535,7 +2536,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 /* PR #152 D1: the controller legends name the buttons that really confirm, cancel, reset and do the
  * alternate action (input_menu_labels: the effective mapping, as the active controller prints them), so a
  * Nintendo-layout game on an Xbox pad (Android: east confirms) says "B Restart   A Cancel". */
-enum { LEG_MAIN, LEG_COMPACT, LEG_ZOOM, LEG_LANG, LEG_NAME };
+enum { LEG_MAIN, LEG_COMPACT, LEG_ZOOM, LEG_LANG };   /* Name Entry's: ne_draw (ui_ne_legend) */
 static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which) {
     InputMenuLabels L;
     input_menu_labels(input_active_pad(NULL, 0), &L);
@@ -2549,10 +2550,6 @@ static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which)
         break;
     case LEG_LANG:
         snprintf(buf, n, "Unsaved progress will be lost!   %s Restart   %s Cancel", L.confirm, L.cancel);
-        break;
-    case LEG_NAME:
-        snprintf(buf, n, "Type name / Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK",
-                 L.confirm, L.cancel);
         break;
     default:
         snprintf(buf, n, "D-Pad Nav / Adjust   |   LB/RB Sections   |   %s Activate   |   %s Reset Default   |   "
@@ -3130,37 +3127,106 @@ draw:
 }
 
 /* ------------------------------------------------------------------ Name Entry (MTSDF + On-screen Keypad) */
-static char g_ne_text[64], g_ne_old[64];
+/* The text is UTF-8; g_ne_max counts letters (code points: every letter Name Entry takes is one UTF-16 unit,
+ * the unit the game's limit counts). The game's own name (plat_name_entry) with the Arabic language also takes
+ * the Arabic letters: typed on the keyboard, or from the Arabic keypad (shown first) or the D-pad cycle; the
+ * switch key, Tab or the alternate face button toggles the keypad. Everything else stays Latin only. */
+static char g_ne_text[128], g_ne_old[128];
 static unsigned g_ne_max;
 static volatile int g_ne_state;
 static int g_ne_ok, g_ne_fresh;
+static int g_ne_arabic_ok, g_ne_page;   /* Arabic letters allowed; the keypad shows them (UI_NE_ARABIC) */
 static SDL_Mutex *g_ne_mu;
 static SDL_Condition *g_ne_cv;
-static const char ne_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .-'!?";
-
 static UiNeLayout g_ne_layout;
 static int g_ne_open;
+/* ALBW_NE_EDIT_BLOCK_BEGIN: the name's editing, to ALBW_NE_EDIT_BLOCK_END (platform/test/name_entry_test.c) */
+static const char ne_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .-'!?";
+/* the Arabic keypad's letters in the D-pad cycle's order (hamza .. yaa, then the hamza and madda forms) */
+static const uint16_t ne_ar_chars[] = {
+    0x0627, 0x0628, 0x062A, 0x062B, 0x062C, 0x062D, 0x062E, 0x062F, 0x0630, 0x0631, 0x0632, 0x0633, 0x0634,
+    0x0635, 0x0636, 0x0637, 0x0638, 0x0639, 0x063A, 0x0641, 0x0642, 0x0643, 0x0644, 0x0645, 0x0646, 0x0647,
+    0x0648, 0x064A, 0x0629, 0x0649, 0x0621, 0x0623, 0x0625, 0x0622, 0x0624, 0x0626,
+};
 
-static void ne_add(char c) {
+/* the letters the game's font draws with the Arabic language (rtl_core.h shapes them): hamza .. ghain, faa .. yaa */
+static int ne_is_arabic(uint32_t cp) { return (cp >= 0x0621u && cp <= 0x063Au) || (cp >= 0x0641u && cp <= 0x064Au); }
+
+static unsigned ne_letters(const char *s) {
+    unsigned n = 0;
+    while (*s) { ui_utf8_next(&s); n++; }
+    return n;
+}
+
+/* the start of the last letter of s (s itself when empty) */
+static char *ne_last(char *s) {
+    size_t n = strlen(s);
+    while (n && ((unsigned char)s[n - 1] & 0xC0u) == 0x80u) n--;
+    return s + (n ? n - 1 : 0);
+}
+
+static void ne_add(uint32_t c) {
     if (g_ne_fresh) g_ne_text[0] = 0, g_ne_fresh = 0;
+    if (!((c >= 0x20 && c < 0x7F) || (g_ne_arabic_ok && ne_is_arabic(c)))) return;
     size_t n = strlen(g_ne_text);
-    if (n < g_ne_max && n + 1 < sizeof g_ne_text && c >= 0x20 && c < 0x7F)
-        g_ne_text[n] = c, g_ne_text[n + 1] = 0;
+    if (ne_letters(g_ne_text) >= g_ne_max) return;
+    if (c < 0x80) {
+        if (n + 1 < sizeof g_ne_text) g_ne_text[n] = (char)c, g_ne_text[n + 1] = 0;
+    } else if (n + 2 < sizeof g_ne_text) {   /* U+0621..U+064A: two bytes */
+        g_ne_text[n] = (char)(0xC0 | (c >> 6)), g_ne_text[n + 1] = (char)(0x80 | (c & 0x3F)), g_ne_text[n + 2] = 0;
+    }
 }
 
 static void ne_del(void) {
     if (g_ne_fresh) { g_ne_text[0] = 0, g_ne_fresh = 0; return; }
-    size_t n = strlen(g_ne_text);
-    if (n) g_ne_text[n - 1] = 0;
+    *ne_last(g_ne_text) = 0;
 }
 
 static void ne_cycle(int d) {
     g_ne_fresh = 0;
-    size_t n = strlen(g_ne_text);
-    if (!n) { ne_add(d > 0 ? 'A' : '!'); return; }
-    const char *p = strchr(ne_chars, g_ne_text[n - 1]);
+    if (!g_ne_text[0]) {
+        if (g_ne_page == UI_NE_ARABIC)
+            ne_add(ne_ar_chars[d > 0 ? 0 : (int)(sizeof ne_ar_chars / sizeof *ne_ar_chars) - 1]);
+        else
+            ne_add(d > 0 ? 'A' : '!');
+        return;
+    }
+    char *last = ne_last(g_ne_text);
+    const char *q = last;
+    uint32_t cp = ui_utf8_next(&q);
+    if (g_ne_page == UI_NE_ARABIC) {
+        int m = (int)(sizeof ne_ar_chars / sizeof *ne_ar_chars), k = 0;
+        while (k < m && ne_ar_chars[k] != cp) k++;
+        if (k == m) k = 0;
+        *last = 0;
+        ne_add(ne_ar_chars[((k + d) % m + m) % m]);
+        return;
+    }
+    const char *p = cp < 0x80 ? strchr(ne_chars, (int)cp) : NULL;
     int k = p ? (int)(p - ne_chars) : 0, m = (int)sizeof ne_chars - 1;
-    g_ne_text[n - 1] = ne_chars[((k + d) % m + m) % m];
+    *last = 0;
+    ne_add((uint32_t)(unsigned char)ne_chars[((k + d) % m + m) % m]);
+}
+
+static void ne_switch_page(void) {
+    if (g_ne_arabic_ok) g_ne_page = g_ne_page == UI_NE_ARABIC ? UI_NE_LATIN_SWITCH : UI_NE_ARABIC;
+}
+/* ALBW_NE_EDIT_BLOCK_END */
+
+/* text (UTF-8, Name Entry's letters) -> the glyphs to draw (rtl_visual_line); *rtl: an RTL paragraph */
+static int ne_visual(const char *s, uint16_t *out, int cap, int *rtl) {
+    uint16_t logical[64];
+    int n = 0;
+    while (*s && n < (int)(sizeof logical / sizeof *logical)) {
+        uint32_t cp = ui_utf8_next(&s);
+        logical[n++] = (uint16_t)(cp <= 0xFFFFu ? cp : '?');
+    }
+    return rtl_visual_line(logical, n, out, cap, rtl);
+}
+
+static int ne_has_arabic(const char *s) {
+    while (*s) if (ne_is_arabic(ui_utf8_next(&s))) return 1;
+    return 0;
 }
 
 static void ne_finish(int ok) {
@@ -3175,8 +3241,9 @@ static int ne_in_rect(UiRect r, float x, float y) {
 
 static MENU_NOINLINE void ne_hit_tap(float mx, float my) {
     for (int k = 0; k < g_ne_layout.nkeys; k++) {
-        if (ne_in_rect(g_ne_layout.keys[k], mx, my)) { ne_add(g_ne_layout.key_ch[k]); return; }
+        if (ne_in_rect(g_ne_layout.keys[k], mx, my)) { ne_add(g_ne_layout.key_cp[k]); return; }
     }
+    if (g_ne_layout.lang_btn.w > 0.0f && ne_in_rect(g_ne_layout.lang_btn, mx, my)) { ne_switch_page(); return; }
     if (ne_in_rect(g_ne_layout.space_btn, mx, my)) { ne_add(' '); return; }
     if (ne_in_rect(g_ne_layout.del_btn, mx, my)) { ne_del(); return; }
     if (ne_in_rect(g_ne_layout.ok_btn, mx, my)) { ne_finish(1); return; }
@@ -3192,7 +3259,7 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         g_quit_req = 1; ne_finish(0); return;
     case SDL_EVENT_TEXT_INPUT:
-        for (const char *t = e->text.text; *t; t++) ne_add(*t);
+        for (const char *t = e->text.text; t && *t;) ne_add(ui_utf8_next(&t));
         return;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
@@ -3210,16 +3277,20 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
         case SDLK_BACKSPACE: ne_del(); break;
         case SDLK_UP: ne_cycle(-1); break;
         case SDLK_DOWN: ne_cycle(1); break;
+        case SDLK_TAB: if (!e->key.repeat) ne_switch_page(); break;
         default: break;
         }
         return;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-        input_handle_event(e);   /* the active controller, whose buttons LEG_NAME names (as menu_event) */
+        input_handle_event(e);   /* the active controller, whose buttons the legend names (as menu_event) */
         switch (input_menu_button(e->gbutton.which, e->gbutton.button)) {
         case SDL_GAMEPAD_BUTTON_DPAD_UP: ne_cycle(-1); break;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN: ne_cycle(1); break;
-        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_SOUTH: ne_add('A'); break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_SOUTH:
+            ne_add(g_ne_page == UI_NE_ARABIC ? ne_ar_chars[0] : 'A');
+            break;
+        case SDL_GAMEPAD_BUTTON_NORTH: ne_switch_page(); break;
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_EAST: ne_del(); break;
         case SDL_GAMEPAD_BUTTON_START: ne_finish(1); break;
         case SDL_GAMEPAD_BUTTON_BACK: ne_finish(0); break;
@@ -3258,7 +3329,12 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     SDL_Window *tw = menu_window();
     UiMetrics m;
     ui_get_window_metrics(tw, ww, wh, &m);
-    ui_ne_layout_compute(&g_ne_layout, &m);
+    InputMenuLabels L;
+    uint32_t pad_id = input_active_pad(NULL, 0);   /* none: the legend keeps the keyboard's keys (round 2 R1) */
+    input_menu_labels(pad_id, &L);
+    const char *const pad_names[3] = { L.confirm, L.cancel, L.alt };   /* the hint's lines follow the legend (N1) */
+    ui_ne_layout_compute_page(&g_ne_layout, &m, g_ne_arabic_ok ? g_ne_page : UI_NE_LATIN,
+                              pad_id ? pad_names : NULL);
     float dp = m.scale;
 
     if (!ui_begin(ww, wh)) return;
@@ -3266,38 +3342,105 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     ui_round_rect(g_ne_layout.outer, 12.0f * dp, UI_COL_PANEL);
     ui_round_rect_outline(g_ne_layout.outer, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
-    ui_text_clipped_left(g_ne_layout.title, 0.0f, uid_maxf(16.0f * dp, 14.0f), UI_COL_GOLD, "Enter Name");
+    float tpx = uid_maxf(16.0f * dp, 14.0f), hpx = uid_maxf(11.0f * dp, 11.0f);
+    ui_text_clipped_left(g_ne_layout.title, 0.0f, tpx, UI_COL_GOLD, UI_NE_TITLE);
+    if (g_ne_layout.note.w > 0.0f) {   /* Arabic names show only in Arabic: right-aligned on the title's baseline,
+                                        * or in its own row under the title (ui_ne_layout_compute_page) */
+        static const char *const note[2] = { UI_NE_NOTE_AR, UI_NE_NOTE_AR_SHORT };
+        UiRect r = g_ne_layout.note;
+        float npx = hpx;
+        const char *s = note[ui_fit_line(note, 2, hpx, 9.0f, r.w, &npx)];
+        int own_row = r.y > g_ne_layout.title.y;
+        ui_push_scissor(r);
+        ui_text(own_row ? r.x : r.x + r.w - ui_text_width(s, npx),
+                own_row ? ui_baseline_center_y(r, npx) : ui_baseline_center_y(g_ne_layout.title, tpx), npx,
+                UI_COL_INK_DIM, s);
+        ui_pop_scissor();
+    }
 
     ui_round_rect(g_ne_layout.field, 8.0f * dp, UI_COL_BEZEL);
     ui_round_rect_outline(g_ne_layout.field, 8.0f * dp, 1.2f * dp, UI_COL_GOLD);
-    char box[80];
-    snprintf(box, sizeof box, "%s%s", g_ne_text, (SDL_GetTicks() / 500) % 2 ? "_" : " ");
-    ui_text_clipped_left(g_ne_layout.field, 12.0f * dp, uid_maxf(16.0f * dp, 14.0f),
-                         g_ne_fresh ? UI_COL_INK_MUTED : UI_COL_INK, box);
+    const char *caret = (SDL_GetTicks() / 500) % 2 ? "_" : " ";
+    float fpx = uid_maxf(16.0f * dp, 14.0f);
+    UiCol ink = g_ne_fresh ? UI_COL_INK_MUTED : UI_COL_INK;
+    if (ne_has_arabic(g_ne_text)) {
+        /* joined letters in visual order; an Arabic name is right-aligned with the caret at its left end */
+        uint16_t vis[64];
+        int rtl = 0, nv = ne_visual(g_ne_text, vis, 64, &rtl);
+        float pad = 12.0f * dp, w = ui_text_u16_width(vis, nv, fpx), cw = ui_text_width("_", fpx);
+        UiRect f = g_ne_layout.field;
+        float by = ui_baseline_center_y(f, fpx);
+        float x = rtl ? uid_maxf(f.x + pad + cw, f.x + f.w - pad - w) : f.x + pad;
+        ui_push_scissor(f);
+        ui_text_u16(x, by, fpx, ink, vis, nv);
+        ui_text(rtl ? x - cw : x + w, by, fpx, ink, caret);
+        ui_pop_scissor();
+    } else {
+        char box[160];
+        snprintf(box, sizeof box, "%s%s", g_ne_text, caret);
+        ui_text_clipped_left(g_ne_layout.field, 12.0f * dp, fpx, ink, box);
+    }
 
     float kpx = uid_maxf(12.0f * dp, 12.0f);
     for (int k = 0; k < g_ne_layout.nkeys; k++) {
-        char chs[2] = { g_ne_layout.key_ch[k], 0 };
-        ui_round_rect(g_ne_layout.keys[k], 5.0f * dp, UI_COL_SURFACE);
-        ui_round_rect_outline(g_ne_layout.keys[k], 5.0f * dp, 0.8f * dp, UI_COL_BORDER);
-        ui_text_centered_y(g_ne_layout.keys[k], 0, 1.0f, kpx, UI_COL_INK, chs);
+        uint16_t cp = g_ne_layout.key_cp[k];
+        UiRect r = g_ne_layout.keys[k];
+        ui_round_rect(r, 5.0f * dp, UI_COL_SURFACE);
+        ui_round_rect_outline(r, 5.0f * dp, 0.8f * dp, UI_COL_BORDER);
+        if (cp < 0x80) {
+            char chs[2] = { (char)cp, 0 };
+            ui_text_centered_y(r, 0, 1.0f, kpx, UI_COL_INK, chs);
+        } else {
+            uint16_t form;   /* the letter's isolated form */
+            int rtl, nf = rtl_visual_line(&cp, 1, &form, 1, &rtl);
+            ui_text_u16(r.x + (r.w - ui_text_u16_width(&form, nf, kpx * 1.15f)) * 0.5f,
+                        ui_baseline_center_y(r, kpx), kpx * 1.15f, UI_COL_INK, &form, nf);
+        }
+    }
+
+    float bpx = ui_ne_button_px(&g_ne_layout, kpx);   /* five buttons: the labels fit them (round 3 Q2) */
+    if (g_ne_layout.lang_btn.w > 0.0f) {   /* names the other keypad: "ABC" / "عربي" */
+        UiRect r = g_ne_layout.lang_btn;
+        ui_round_rect(r, 6.0f * dp, UI_COL_SURFACE_ALT);
+        ui_round_rect_outline(r, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
+        if (g_ne_page == UI_NE_ARABIC) {
+            ui_text_centered_y(r, 0, 2.0f, bpx, UI_COL_GOLD, UI_NE_BTN_LATIN);
+        } else {
+            static const uint16_t vis[] = UI_NE_BTN_ARABIC_VIS;   /* visual order, as ui_ne_button_px measures */
+            int nv = (int)(sizeof vis / sizeof vis[0]);
+            ui_text_u16(r.x + (r.w - ui_text_u16_width(vis, nv, bpx)) * 0.5f, ui_baseline_center_y(r, bpx), bpx,
+                        UI_COL_GOLD, vis, nv);
+        }
     }
 
     ui_round_rect(g_ne_layout.space_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
-    ui_text_centered_y(g_ne_layout.space_btn, 0, 2.0f, kpx, UI_COL_INK_MUTED, "Space");
+    ui_text_centered_y(g_ne_layout.space_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, UI_NE_BTN_SPACE);
     ui_round_rect(g_ne_layout.del_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
-    ui_text_centered_y(g_ne_layout.del_btn, 0, 2.0f, kpx, UI_COL_CRIMSON, "Delete");
+    ui_text_centered_y(g_ne_layout.del_btn, 0, 2.0f, bpx, UI_COL_CRIMSON, UI_NE_BTN_DELETE);
     ui_round_rect(g_ne_layout.cancel_btn, 6.0f * dp, UI_COL_SURFACE);
     ui_round_rect_outline(g_ne_layout.cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
-    ui_text_centered_y(g_ne_layout.cancel_btn, 0, 2.0f, kpx, UI_COL_INK_MUTED, "Cancel");
+    ui_text_centered_y(g_ne_layout.cancel_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, UI_NE_BTN_CANCEL);
     ui_round_rect(g_ne_layout.ok_btn, 6.0f * dp, UI_COL_EMERALD_SOFT);
     ui_round_rect_outline(g_ne_layout.ok_btn, 6.0f * dp, 1.1f * dp, UI_COL_EMERALD);
-    ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, kpx, UI_COL_EMERALD, "OK");
+    ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, bpx, UI_COL_EMERALD, UI_NE_BTN_OK);
 
-    if (g_ne_layout.hint.h > 0.0f) {
+    if (g_ne_layout.hint.h > 0.0f) {   /* with the Arabic letters, Tab / the alternate button switch the keypad */
         char padleg[200];
-        ui_text_clipped_left(g_ne_layout.hint, 0.0f, uid_maxf(11.0f * dp, 11.0f), UI_COL_INK_DIM,
-                             menu_pad_legend(padleg, sizeof padleg, LEG_NAME));
+        float lpx = hpx;
+        int lines = 1;
+        ui_ne_legend(padleg, sizeof padleg, g_ne_arabic_ok, pad_id != 0, L.confirm, L.cancel, L.alt, hpx,
+                     g_ne_layout.hint.w, g_ne_layout.hint_lines, &lpx, &lines);
+        UiRect r = g_ne_layout.hint;
+        char *nl = lines == 2 ? strchr(padleg, '\n') : NULL;
+        if (nl) {   /* two lines, each in half of the hint */
+            *nl = 0;
+            r.h *= 0.5f;
+            ui_text_clipped_left(r, 0.0f, lpx, UI_COL_INK_DIM, padleg);
+            r.y += r.h;
+            ui_text_clipped_left(r, 0.0f, lpx, UI_COL_INK_DIM, nl + 1);
+        } else {
+            ui_text_clipped_left(r, 0.0f, lpx, UI_COL_INK_DIM, padleg);
+        }
     }
     ui_end();
 }
@@ -3348,15 +3491,17 @@ static void ne_service(void) {
     SDL_UnlockMutex(g_ne_mu);
 }
 
-int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+static int ne_open(const char *initial, char *out, size_t n, unsigned max_len, int arabic) {
     if (!win || !ctx || !n) return -1;
     if (!g_ne_mu) { g_ne_mu = SDL_CreateMutex(); g_ne_cv = SDL_CreateCondition(); }
     if (!g_ne_mu || !g_ne_cv) return -1;
-    g_ne_max = max_len && max_len < sizeof g_ne_text - 1 ? max_len : sizeof g_ne_text - 1;
+    g_ne_max = max_len && max_len < 63 ? max_len : 63;
     snprintf(g_ne_old, sizeof g_ne_old, "%s", initial ? initial : "");
     snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
     g_ne_fresh = 1;
-    fprintf(stderr, "name entry: open (\"%s\", up to %u letters)\n", g_ne_old, g_ne_max);
+    g_ne_arabic_ok = arabic;
+    g_ne_page = arabic ? UI_NE_ARABIC : UI_NE_LATIN;
+    fprintf(stderr, "name entry: open (\"%s\", up to %u letters%s)\n", g_ne_old, g_ne_max, arabic ? ", Arabic" : "");
     if (SDL_GL_GetCurrentContext() == ctx) {
         ne_run();
     } else {
@@ -3370,4 +3515,14 @@ int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) 
     }
     snprintf(out, n, "%s", g_ne_text);
     return g_ne_ok;
+}
+
+/* Latin text (the settings search) */
+int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    return ne_open(initial, out, n, max_len, 0);
+}
+
+/* the game's player name (sdk/services.c, the software keyboard): with the Arabic language, Arabic letters too */
+int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    return ne_open(initial, out, n, max_len, albw_arabic != 0);
 }

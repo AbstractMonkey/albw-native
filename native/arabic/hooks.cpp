@@ -573,3 +573,57 @@ extern "C" float func_0068010C(Writer* w, const u16* s, u32 len, float arg) {
     if (layout) rtl_textbox_end(w, tb);
     return result;
 }
+
+// ------------------------------------------------------------- one line for the port's own UI
+
+static u32 mirror_of(u32 c) {
+    switch (c) {
+    case '(': return ')';      case ')': return '(';
+    case '[': return ']';      case ']': return '[';
+    case '{': return '}';      case '}': return '{';
+    case '<': return '>';      case '>': return '<';
+    case 0x00AB: return 0x00BB; case 0x00BB: return 0x00AB;
+    case 0x2039: return 0x203A; case 0x203A: return 0x2039;
+    }
+    return c;
+}
+
+// The Name Entry overlay (platform/menu.c) draws the typed name with the port's own font, which has the
+// presentation forms but no shaping: s[0..n) (logical order, no MSBT tags) becomes the glyphs to draw from left
+// to right in out[0..cap): contextual forms with lam-alef ligatures, harakat dropped, bidi visual order (the
+// paragraph direction from the first strong character, RTL when there is none, as reorder() above), mirrored
+// brackets in RTL runs swapped. Returns the glyph count; *rtl: 1 for an RTL paragraph.
+extern "C" int rtl_visual_line(const u16* s, int n, u16* out, int cap, int* rtl) {
+    enum { kMax = 128 };
+    u16 src[kMax + 1], shaped[kMax], codes[kMax], order[kMax];
+    u8 types[kMax], levels[kMax];
+    if (rtl) *rtl = 0;
+    if (!s || !out || n <= 0 || cap <= 0) return 0;
+    if (n > kMax) n = kMax;
+    // shape_at looks ahead until a NUL (it reads the game's terminated strings); Name Entry's text is not
+    // terminated, so shape a terminated copy of s[0..n). Name Entry's text has no MSBT tags: a control unit (a
+    // crafted save name, initial text or ALBW_PLAYER_NAME) becomes U+FFFD, or 0x0E / 0x0F would be read as a tag
+    // and the look-ahead would jump by its size word past the copy
+    for (int i = 0; i < n; ++i) src[i] = s[i] < 0x20 ? 0xFFFD : s[i];
+    src[n] = 0;
+    s = src;
+    static const ShapeOptions opt = {1, 0, 1};
+    shape_string(s, (u32)n, shaped, opt);
+    int m = 0;
+    for (int i = 0; i < n; ++i)
+        if (shaped[i] != kZwsp || s[i] == kZwsp) codes[m++] = shaped[i];   // keep a typed U+200B, drop marks / alefs
+    int para = first_strong(codes, m) == 0 ? 0 : 1;
+    if (rtl) *rtl = para;
+    int maxl = m ? resolve_levels(codes, m, para, types, levels) : 0;
+    if (maxl == 0) {
+        for (int i = 0; i < m && i < cap; ++i) out[i] = codes[i];
+        return m < cap ? m : cap;
+    }
+    visual_order(levels, m, maxl, order);
+    int k = 0;
+    for (int v = 0; v < m && k < cap; ++v) {
+        int i = order[v];
+        out[k++] = (u16)((levels[i] & 1) ? mirror_of(codes[i]) : codes[i]);
+    }
+    return k;
+}

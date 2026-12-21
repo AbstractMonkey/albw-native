@@ -122,6 +122,7 @@ inline u32 shape_at(ReaderState& st, const u16* p, u32 c, const ShapeOptions& op
     st.skip_alef = 0;
 
     int jt = join_type(c);
+    if (c == 0x0649) jt = 1;            // alef maksura: the game's fonts have no initial / medial form (U+FBE8 / U+FBE9)
     if (jt == 0) {                      // hamza: isolated form (the deco fonts only map PF-B)
         st.prev_joins = 0;
         const ShapeRow* r = row(c);

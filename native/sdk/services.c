@@ -56,19 +56,91 @@
 /* native os layer (native/sdk/os.c, see os.md) */
 uint32_t albw_os_create_event(uint32_t *out, int32_t reset_type);
 
+/* ALBW_SWKBD_TEXT_BLOCK_BEGIN: the game's UTF-16 text <-> the platform's UTF-8 (sdk/test/swkbd_text_test.c) */
 static void put_u16le(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)v;
     p[1] = (uint8_t)(v >> 8);
 }
 
-/* ASCII -> UTF-16LE into a byte buffer of max_units code units (NUL included) */
+/* the code point at *s (advanced past it); a malformed or overlong sequence or a surrogate is one '?' per byte */
+static uint32_t utf8_next(const char **s) {
+    const unsigned char *p = (const unsigned char *)*s;
+    uint32_t c = p[0];
+    int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+    static const uint32_t min[5] = {0, 0, 0x80, 0x800, 0x10000};
+    if (len == 0) { *s += 1; return '?'; }
+    if (len > 1) {
+        c &= 0x7Fu >> len;
+        for (int i = 1; i < len; i++) {
+            if ((p[i] & 0xC0) != 0x80) { *s += 1; return '?'; }
+            c = (c << 6) | (p[i] & 0x3Fu);
+        }
+        if (c < min[len] || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) { *s += 1; return '?'; }
+    }
+    *s += len;
+    return c;
+}
+
+static size_t utf16_units(uint32_t c) { return c > 0xFFFF ? 2 : 1; }
+
+/* UTF-8 -> UTF-16LE into a byte buffer of max_units code units (NUL included); returns the units written.
+ * A character that does not fit whole is left out with everything after it. */
 static size_t put_utf16(uint8_t *dst, size_t max_units, const char *s) {
     size_t n = 0;
     if (!max_units) return 0;
-    for (; s[n] && n + 1 < max_units; n++) put_u16le(dst + 2 * n, (uint8_t)s[n]);
+    while (*s) {
+        uint32_t c = utf8_next(&s);
+        if (n + utf16_units(c) + 1 > max_units) break;
+        if (c > 0xFFFF) {
+            c -= 0x10000;
+            put_u16le(dst + 2 * n++, (uint16_t)(0xD800 + (c >> 10)));
+            put_u16le(dst + 2 * n++, (uint16_t)(0xDC00 + (c & 0x3FF)));
+        } else {
+            put_u16le(dst + 2 * n++, (uint16_t)c);
+        }
+    }
     put_u16le(dst + 2 * n, 0);
     return n;
 }
+
+/* Cuts s (UTF-8) after max_units UTF-16 code units, between characters. */
+static void utf8_cut_units(char *s, size_t max_units) {
+    const char *p = s;
+    size_t n = 0;
+    while (*p) {
+        const char *at = p;
+        n += utf16_units(utf8_next(&p));
+        if (n > max_units) { s[at - s] = 0; return; }
+    }
+}
+
+/* UTF-16LE (src: units code units at most, up to a NUL) -> UTF-8 in out[0..size); an unpaired surrogate is '?'.
+ * A character that does not fit whole is left out with everything after it. */
+static void get_utf16(const uint8_t *src, size_t units, char *out, size_t size) {
+    size_t k = 0;
+    if (!size) return;
+    for (size_t i = 0; i < units; i++) {
+        uint32_t c = (uint32_t)src[2 * i] | (uint32_t)src[2 * i + 1] << 8;
+        if (!c) break;
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < units) {
+            uint32_t lo = (uint32_t)src[2 * i + 2] | (uint32_t)src[2 * i + 3] << 8;
+            if (lo >= 0xDC00 && lo <= 0xDFFF) { c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00); i++; }
+        }
+        if (c >= 0xD800 && c <= 0xDFFF) c = '?';
+        unsigned char b[4];
+        size_t len = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        if (len == 1) b[0] = (unsigned char)c;
+        else {
+            for (size_t j = len - 1; j > 0; j--) { b[j] = (unsigned char)(0x80 | (c & 0x3F)); c >>= 6; }
+            b[0] = (unsigned char)((len == 2 ? 0xC0 : len == 3 ? 0xE0 : 0xF0) | c);
+        }
+        if (k + len + 1 > size) break;
+        memcpy(out + k, b, len);
+        k += len;
+    }
+    out[k] = 0;
+}
+/* ALBW_SWKBD_TEXT_BLOCK_END */
 
 static int env_int(const char *name, int def, int lo, int hi) {
     const char *v = getenv(name);
@@ -365,7 +437,10 @@ uint32_t func_003E5B40(uint32_t app_id) { return RESULT_OK; }
  * is the CTR swkbd parameter block (cross-checked: the game reads the result at cfg+0x138 =
  * 0x674+0x138 = 0x7AC in USA 0019AAFC, checks filter flags at +0x18 and the shared-memory size at
  * +0x130, and sets max text length at +0x20 = 10 in USA 0019ACC8).
- * Text: ALBW_PLAYER_NAME (ASCII), else the initial text if one was given, else "Link".
+ * Text: ALBW_PLAYER_NAME (UTF-8), else the initial text if one was given, else "Link"; at most max text
+ * length UTF-16 code units. The platform's name box works in UTF-8 and, with the Arabic language, also takes
+ * Arabic letters: the game keeps the name as plain UTF-16 (logical order, unshaped), and its text hooks
+ * (arabic/hooks.cpp) shape and reorder it wherever it is drawn, as they do every other text.
  * Confidence: medium (layout from the public swkbd parameter format + the cross-checks above). */
 enum {
     SWKBD_NUM_BUTTONS_M1 = 0x004, SWKBD_MAX_TEXT_LEN = 0x020, SWKBD_INITIAL_TEXT_OFFSET = 0x120,
@@ -374,7 +449,7 @@ enum {
 };
 
 /* platform/menu.c (weak here: builds without the platform layer confirm at once) */
-__attribute__((weak)) int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+__attribute__((weak)) int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len) {
     (void)initial, (void)out, (void)n, (void)max_len;
     return -1;
 }
@@ -399,22 +474,19 @@ uint32_t func_003E426C(uint8_t *out_home_requested, uint8_t *cfg, uint8_t *share
     if (name && *name) {
         snprintf(text, sizeof text, "%s", name);
     } else if (shared_mem && init_off >= 0 && (uint32_t)init_off + 2 <= shared_size) {
-        size_t n = 0;  /* initial text is UTF-16; keep its ASCII subset */
-        while (n + 1 < sizeof text && (uint32_t)init_off + 2 * n + 2 <= shared_size) {
-            uint16_t c = rd_u16(shared_mem + init_off + 2 * n);
-            if (!c) break;
-            text[n++] = c < 0x80 ? (char)c : '?';
-        }
-        text[n] = 0;
+        get_utf16(shared_mem + init_off, (shared_size - (uint32_t)init_off) / 2, text, sizeof text);   /* UTF-16 */
     }
     if (!text[0]) snprintf(text, sizeof text, "Link");
-    if (strlen(text) > max_len) text[max_len] = 0;
+    utf8_cut_units(text, max_len);
     /* ask the player (platform/menu.c: a name box over the paused game; GitHub #39); cancel keeps
      * the text. Automated runs (ALBW_PLAYER_NAME, ALBW_NO_POPUP, ALBW_ROUTE) confirm at once. */
     const char *force = getenv("ALBW_NAME_ENTRY");   /* debug: 1 = ask even in an automated run */
     if (!(name && *name) && ((force && *force == '1') || (!getenv("ALBW_NO_POPUP") && !getenv("ALBW_ROUTE")))) {
         char typed[sizeof text];
-        if (plat_text_entry(text, typed, sizeof typed, max_len) == 1 && typed[0]) snprintf(text, sizeof text, "%s", typed);
+        if (plat_name_entry(text, typed, sizeof typed, max_len) == 1 && typed[0]) {
+            snprintf(text, sizeof text, "%s", typed);
+            utf8_cut_units(text, max_len);
+        }
     }
 
     size_t len = 0;

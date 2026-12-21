@@ -14,6 +14,7 @@ Other parts:
   stb_image (public domain / MIT)            stb_image.txt
   Inter, the menu font (OFL 1.1)             Inter-OFL.txt
   Beiruti, the Arabic font (OFL 1.1)         Beiruti-OFL.txt
+  Noto Kufi Arabic, Name Entry (OFL 1.1)     NotoKufiArabic-OFL.txt
   Mesa (Windows: the mesa folder)            Mesa-MIT.txt
   LLVM (Windows: part of Mesa)               LLVM.txt
   Linux AppImage: the bundled libraries      the folder system-libraries

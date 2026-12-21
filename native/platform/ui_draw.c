@@ -45,6 +45,9 @@ typedef struct {
 static UiVtx  g_ui_vtx[UI_MAX_VTX];
 static int    g_ui_nv;
 static GLuint g_ui_prog, g_ui_vao, g_ui_vbo, g_ui_font_tex;
+static GLuint g_ui_ar_tex;        /* Name Entry's Arabic letters (menu_font_ar.h), loaded on first use */
+static int    g_ui_ar_state;      /* 0 not loaded yet, 1 loaded, -1 failed (Inter's '?' instead) */
+static int    g_ui_atlas;         /* the atlas the pending glyphs sample: 0 Inter, 1 Arabic (only inside ui_text_u16) */
 static GLint  g_ui_res_loc = -1, g_ui_font_loc = -1, g_ui_unit_loc = -1;
 static int    g_ui_gl_ready, g_ui_in_pass;
 static GLint  g_ui_saved_eq_rgb = 0x8006, g_ui_saved_eq_a = 0x8006;
@@ -178,6 +181,9 @@ static UI_DRAW_NOINLINE int ui_gl_init(void) {
 
 static UI_DRAW_NOINLINE void ui_gl_reset(void) {
     if (g_ui_font_tex) { glDeleteTextures(1, &g_ui_font_tex); g_ui_font_tex = 0; }
+    if (g_ui_ar_tex) { glDeleteTextures(1, &g_ui_ar_tex); g_ui_ar_tex = 0; }
+    g_ui_ar_state = 0;
+    g_ui_atlas = 0;
     if (g_ui_vbo) { glDeleteBuffers(1, &g_ui_vbo); g_ui_vbo = 0; }
     g_ui_vao = 0; /* VAO owned by context destroyed in plat_shutdown */
     if (g_ui_prog) { gl_delete_program(g_ui_prog); g_ui_prog = 0; }
@@ -195,13 +201,19 @@ static UI_DRAW_NOINLINE void ui_flush(void) {
     glUseProgram(g_ui_prog);
     glUniform2f(g_ui_res_loc, (float)g_ui_fb_w, (float)g_ui_fb_h);
     glUniform1i(g_ui_font_loc, 0);
+    int ar = g_ui_atlas && g_ui_ar_tex;
     if (g_ui_unit_loc >= 0) {
-        glUniform2f(g_ui_unit_loc,
-                    (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_W,
-                    (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_H);
+        if (ar)
+            glUniform2f(g_ui_unit_loc,
+                        (float)MENU_FONT_AR_PX_RANGE / (float)MENU_FONT_AR_ATLAS_W,
+                        (float)MENU_FONT_AR_PX_RANGE / (float)MENU_FONT_AR_ATLAS_H);
+        else
+            glUniform2f(g_ui_unit_loc,
+                        (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_W,
+                        (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_H);
     }
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
+    glBindTexture(GL_TEXTURE_2D, ar ? g_ui_ar_tex : g_ui_font_tex);
     glBindVertexArray(g_ui_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_ui_vbo);
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t)g_ui_nv * sizeof(UiVtx)), g_ui_vtx);
@@ -373,6 +385,86 @@ static UI_DRAW_NOINLINE void ui_text_mode_n(float x, float baseline_y, float px,
         pen_x += g->adv * px;
         prev = cp;
     }
+}
+
+/* ---- Name Entry's Arabic letters: a second atlas, drawn in batches of its own (ui_flush binds the atlas the
+ * pending glyphs sample). Everything outside ui_text_u16 samples Inter's: it switches back before it returns. */
+static UI_DRAW_NOINLINE int ui_ar_atlas_ready(void) {
+    if (g_ui_ar_state) return g_ui_ar_state > 0;
+    g_ui_ar_state = -1;
+    int bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H * 4;
+    uint8_t *rgba = (uint8_t *)malloc((size_t)bytes);
+    if (!rgba || !ui_font_ar_decompress_rgba(rgba, bytes)) {
+        free(rgba);
+        fprintf(stderr, "ui: Arabic letters unavailable (atlas did not unpack)\n");
+        return 0;
+    }
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &g_ui_ar_tex);
+    glBindTexture(GL_TEXTURE_2D, g_ui_ar_tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MENU_FONT_AR_ATLAS_W, MENU_FONT_AR_ATLAS_H,
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    free(rgba);
+    glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
+    g_ui_ar_state = 1;
+    return 1;
+}
+
+static void ui_use_atlas(int a) {
+    if (a != g_ui_atlas) {
+        ui_flush();
+        g_ui_atlas = a;
+    }
+}
+
+/* the glyph for code unit cp: an Arabic presentation form from the Arabic atlas (*ar = 1), else Inter's */
+static const UiGlyph *ui_glyph_u16(uint32_t cp, int *ar) {
+    const UiGlyph *g = (cp >= 0xFB50u && cp <= 0xFEFCu) ? ui_font_ar_glyph(cp) : NULL;
+    *ar = g != NULL;
+    return g ? g : ui_font_glyph(cp);
+}
+
+static float ui_text_u16_width(const uint16_t *v, int n, float px) {
+    float w = 0.0f;
+    uint32_t prev = 0u;
+    for (int i = 0; i < n; i++) {
+        int ar;
+        const UiGlyph *g = ui_glyph_u16(v[i], &ar);
+        if (!ar) w += ui_font_kern(prev, v[i]) * px;
+        w += g->adv * px;
+        prev = ar ? 0u : v[i];
+    }
+    return w;
+}
+
+/* Draws v[0..n), glyphs in visual order (rtl_visual_line), from x to the right. */
+static UI_DRAW_NOINLINE void ui_text_u16(float x, float baseline_y, float px, UiCol c, const uint16_t *v, int n) {
+    if (!v || n <= 0 || px <= 0.0f) return;
+    int have_ar = 0;
+    for (int i = 0; i < n && !have_ar; i++) have_ar = v[i] >= 0xFB50u && v[i] <= 0xFEFCu;
+    if (have_ar) ui_ar_atlas_ready();
+    float pen_x = x;
+    uint32_t prev = 0u;
+    for (int i = 0; i < n; i++) {
+        int ar;
+        const UiGlyph *g = ui_glyph_u16(v[i], &ar);
+        if (ar && g_ui_ar_state <= 0) { g = ui_font_glyph('?'); ar = 0; }
+        if (!ar) pen_x += ui_font_kern(prev, v[i]) * px;
+        if (g->ar > g->al && g->ab > g->at) {
+            ui_use_atlas(ar);
+            ui_push_quad(pen_x + g->pl * px, baseline_y + g->pt * px,
+                         pen_x + g->pr * px, baseline_y + g->pb * px,
+                         g->al, g->at, g->ar, g->ab,
+                         c, 0.0f, 0.0f, 0.0f, 3.0f);
+        }
+        pen_x += g->adv * px;
+        prev = ar ? 0u : v[i];
+    }
+    ui_use_atlas(0);
 }
 
 static void ui_text_n(float x, float baseline_y, float px, UiCol c, const char *s, int max_bytes) {
