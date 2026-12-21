@@ -24,7 +24,7 @@ int albw_arabic, albw_files_lang;
 uint8_t *region_archive(const uint8_t *f, size_t n, const uint8_t *r, size_t m, size_t *o) { (void)f; (void)n; (void)r; (void)m; (void)o; return NULL; }
 const char *region_archive_check(const uint8_t *f, size_t n) { (void)f; (void)n; return NULL; }
 int cfg_language(void) { return 1; }
-size_t arabic_archive_count(void) { return 0; }
+size_t arabic_archive_count(int usa) { (void)usa; return 0; }
 size_t arabic_archive_size(const char *path) { (void)path; return 0; }
 uint8_t *arabic_archive(const char *path, const uint8_t *src, size_t *size) { (void)path; (void)src; (void)size; return NULL; }
 bool SDL_ShowSimpleMessageBox(uint32_t flags, const char *title, const char *text, void *window) { (void)flags; (void)title; (void)text; (void)window; return false; }

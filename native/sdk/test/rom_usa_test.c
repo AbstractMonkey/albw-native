@@ -19,7 +19,7 @@ uint8_t *region_archive(const uint8_t *f, size_t n, const uint8_t *r, size_t m, 
 const char *region_archive_check(const uint8_t *f, size_t n) { (void)f; (void)n; return NULL; }
 static int arabic_chosen;                 /* layout.cfg `language ar`: what services.c's cfg_language sets */
 int cfg_language(void) { albw_arabic |= arabic_chosen; return 1; }
-size_t arabic_archive_count(void) { return 0; }
+size_t arabic_archive_count(int usa) { (void)usa; return 0; }
 size_t arabic_archive_size(const char *path) { (void)path; return 0; }
 uint8_t *arabic_archive(const char *path, const uint8_t *src, size_t *size) { (void)path; (void)src; (void)size; return NULL; }
 bool SDL_ShowSimpleMessageBox(uint32_t flags, const char *title, const char *text, void *window) { (void)flags; (void)title; (void)text; (void)window; return false; }
@@ -95,12 +95,17 @@ static void usa(void) {
     states("FRPT", (const char *const[]){"FRAU", NULL}, "Portuguese off");
     states("FRPT", (const char *const[]){"FRCU", NULL}, "Chinese on");
     states("FRPT", (const char *const[]){"FRA1", "FRAA", "FRPE", "FRCE", NULL}, "European");
+    albw_files_lang = 0;
+    albw_arabic = 1;                     /* mounted: the American ROM's Arabic states have their own tag */
+    states("FRUA", (const char *const[]){"FRAU", NULL}, "Arabic off");
+    states("FRUA", (const char *const[]){"FRPT", NULL}, "Portuguese on");
+    states("FRUA", (const char *const[]){"FRA1", "FRAA", NULL}, "European");
 }
 static void eur(void) {
     assert(albw_rom_usa() == 0);
     folders(2, "EU", "EU_German", 2);
     folders(1, "EU", "EU_English", 1);
-    states("FRA1", (const char *const[]){"FRAU", "FRPT", "FRCU", NULL}, "American");
+    states("FRA1", (const char *const[]){"FRAU", "FRUA", "FRPT", "FRCU", NULL}, "American");
     states("FRA1", (const char *const[]){"FRCE", NULL}, "Chinese on");
     albw_files_lang = 2;
     states("FRCE", (const char *const[]){"FRA1", NULL}, "Chinese off");
@@ -108,8 +113,9 @@ static void eur(void) {
 /* Portuguese chosen without its files: back to English */
 static void no_files(void) { albw_files_lang = 1; albw_rom_usa(); assert(!albw_files_lang); }
 static void rejected(void) { albw_rom_usa(); }
-/* Arabic chosen with the American ROM: its archives are the European ones, so English, said plainly, and no
- * attempt to build the Arabic overlay from US_ files (which ends in "missing translation inputs") */
+/* Arabic chosen with the American ROM: its US/ and US_English/ archives are rebuilt like the European ones
+ * (arabic/archive.c has recipes for both). This made-up ROM has none, so the attempt fails and the game is in English,
+ * said plainly */
 static void usa_arabic(void) {
     char log[4096], text[4096] = "";
     snprintf(log, sizeof log, "%s.log", rom_file);
@@ -123,7 +129,8 @@ static void usa_arabic(void) {
     assert(f);
     text[fread(text, 1, sizeof text - 1, f)] = 0;
     fclose(f);
-    if (usa != 1 || albw_arabic || !strstr(text, "Arabic: not mounted (it needs the European ROM)") || strstr(text, "not mounted (invalid")) {
+    if (usa != 1 || albw_arabic || !strstr(text, "Arabic: not mounted (") || !strstr(text, "using English") ||
+        strstr(text, "European ROM")) {
         fprintf(stdout, "rom_usa_test: Arabic + USA ROM: usa %d, albw_arabic %d, log:\n%s", usa, albw_arabic, text);
         fflush(stdout);
         _exit(1);

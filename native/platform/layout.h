@@ -205,8 +205,8 @@ const char *layout_preset_name(int preset);   /* human-readable, e.g. "Side by s
 const char *layout_preset_key(int preset);    /* config-file key, e.g. "side_by_side" */
 const char *layout_cvd_key(int cvd);          /* layout.cfg color_vision: "off" / "protan" / "deutan" / "tritan" */
 int layout_preset_from_key(const char *key);  /* -1 if unknown */
-/* LayoutConfig.language (0 System .. 8 Chinese) that works with the ROM: the American one (usa 1) has no German,
- * Italian or Arabic; Portuguese and Chinese are the player's files, for either. The Esc menu's next choice from `lang` in direction dir (+1 / -1), skipping the rest. */
+/* LayoutConfig.language (0 System .. 8 Chinese) that works with the ROM: the American one (usa 1) has no German or
+ * Italian (they get English); Arabic has recipes for both ROMs; Portuguese and Chinese are the player's files, for either. The Esc menu's next choice from `lang` in direction dir (+1 / -1), skipping the rest. */
 int layout_language_available(int lang, int usa);
 int layout_language_next(int lang, int dir, int usa);
 void layout_native_size(int screen, int *w, int *h);

@@ -524,8 +524,8 @@ static int lang_code(const char *s) {
  * sets LANG from the user's language), English. The EU game has English, French, German, Italian and Spanish
  * text: any other language falls back to English. The text archive loads at start-up, so a change needs a restart. */
 extern const char *layout_default_path(void);
-/* A port-only selection. The guest must still ask for the EU English paths.
- * Keep locale detection and all numeric 3DS overrides unchanged. */
+/* A port-only selection. The guest must still ask for the English paths (EU_English; US_English with the American
+ * ROM). Keep locale detection and all numeric 3DS overrides unchanged. */
 enum { LANGUAGE_ARABIC = 12, LANGUAGE_PORTUGUESE = 13, LANGUAGE_CHINESE = 14 };
 int albw_arabic;
 int albw_files_lang;   /* 1 Portuguese, 2 Chinese: translation files the player supplies, over English (arabic/archive.h) */

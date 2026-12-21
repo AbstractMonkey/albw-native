@@ -1082,12 +1082,18 @@ suite_linux_launch() {
 # --- 4b. Screen layout / layout.cfg (native/platform/layout.c & ui_layout.c) ---
 suite_layout() {
     python3 native/arabic/check_recipes.py || return 1
+    # the recipes' decoder (archive.c apply_ops), FROM_EU copies included, on made-up streams (PR #183 review F2)
+    local m
+    for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror -fno-strict-aliasing \
+            native/arabic/test/archive_ops_test.c native/assets/yaz0.c -lz -o "$TMP/archive_ops_test$m" || return 1
+        "$TMP/archive_ops_test$m" || return 1
+    done
     if [[ "$NO_32BIT" != 1 ]]; then
         clang -m32 -std=c++17 -O2 -fno-strict-aliasing -fno-exceptions -fno-rtti -Wall -Werror \
             native/arabic/test.cpp -o "$TMP/arabic_test" || return 1
         "$TMP/arabic_test" || return 1
     fi
-    local m
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1

@@ -549,7 +549,7 @@ static int layout_onoff(const char *arg, int cur) {
 
 int layout_language_available(int lang, int usa) {
     if ((unsigned)lang >= 9) return 0;
-    return !usa || (lang != 3 && lang != 4 && lang != 6);   /* sdk/rom_region.c gives those English */
+    return !usa || (lang != 3 && lang != 4);   /* sdk/rom_region.c gives those English */
 }
 int layout_language_next(int lang, int dir, int usa) {
     if ((unsigned)lang >= 9) lang = 0;

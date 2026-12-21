@@ -1,6 +1,6 @@
 /* Translation files the player supplies (sdk/fs.c): which folder is used, and which files of the other release are
- * converted or checked. A made-up RomFS; region_archive and region_archive_check are stand-ins that refuse files starting
- * with "BAD". No ROM needed.
+ * converted or checked, and Arabic's archives with either ROM. A made-up RomFS; region_archive and region_archive_check
+ * are stand-ins that refuse files starting with "BAD", arabic_archive* stand-ins for its recipes. No ROM needed.
  *   files_lang_test <scratch folder> */
 #define _GNU_SOURCE
 #include <SDL3/SDL.h>
@@ -18,9 +18,24 @@ _Noreturn void runtime_fatal(const char *fmt, ...) {   /* albw_fs_ss_load's save
     abort();
 }
 int cfg_language(void) { return 1; }
-size_t arabic_archive_count(void) { return 0; }
-size_t arabic_archive_size(const char *path) { (void)path; return 0; }
-uint8_t *arabic_archive(const char *path, const uint8_t *src, size_t *size) { (void)path; (void)src; (void)size; return NULL; }
+/* stand-ins for Arabic's recipes (arabic/archive.c): both releases' region archives in this made-up RomFS (4 bytes each),
+ * the European set for the European ROM and the American set for the American one; refuse_arabic = the player's
+ * archives do not match */
+static int counted = -1, refuse_arabic;
+size_t arabic_archive_count(int usa) { counted = usa; return 2; }
+size_t arabic_archive_size(const char *path) {
+    static const char *const known[] = {"EU/RegionBoot.szs", "EU_English/LanguageBoot.szs", "US/RegionBoot.szs",
+                                        "US_English/LanguageBoot.szs"};
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++)
+        if (!strcmp(path, known[i])) return 4;
+    return 0;
+}
+uint8_t *arabic_archive(const char *path, const uint8_t *src, size_t *size) {
+    (void)path; (void)src;
+    uint8_t *p = refuse_arabic ? NULL : malloc(4);
+    if (p) memcpy(p, "ARAB", 4), *size = 4;
+    return p;
+}
 static int converted;
 uint8_t *region_archive(const uint8_t *f, size_t n, const uint8_t *r, size_t m, size_t *o) {
     (void)r; (void)m;
@@ -253,6 +268,55 @@ static void states(const char *scratch, const char *own, const char *own_en, int
     unmount();
 }
 
+/* Arabic with either ROM: that ROM's region archives are rebuilt (EU/ and EU_English/, or US/ and US_English/), the
+ * French ones are not, the count asked for is that ROM's, and save states carry their own tag; archives that do not
+ * match leave the game in English */
+static void arabic(const char *scratch, int usa) {
+    char why[160], want[2][32];
+    start(scratch, usa ? "arabic1" : "arabic0");
+    albw_files_lang = FILES_LANG_NONE;
+    albw_arabic = 1;
+    counted = -1;
+    vrom_init_locked();
+    assert(albw_arabic && vrom.active && vrom.n_extents == 2 && counted == usa);
+    snprintf(want[0], sizeof want[0], "%s/RegionBoot.szs", usa ? "US" : "EU");
+    snprintf(want[1], sizeof want[1], "%s_English/LanguageBoot.szs", usa ? "US" : "EU");
+    for (int k = 0; k < 2; k++) {
+        size_t i = 0;
+        while (i < vrom.n_extents && strcmp(vrom.extents[i].path, want[k])) i++;
+        assert(i < vrom.n_extents && vrom.extents[i].memory && !memcmp(vrom.extents[i].memory, "ARAB", 4));
+    }
+    SsBuf s = {0};
+    albw_fs_ss_write(&s);
+    assert(!s.err && !memcmp(s.p, usa ? "FRUA" : "FRAA", 4));
+    assert(!albw_fs_ss_check(&s, why, sizeof why) && s.rd == s.n);
+    s.rd = 0;
+    memcpy(s.p, usa ? "FRAA" : "FRUA", 4);   /* the other ROM's Arabic state */
+    assert(albw_fs_ss_check(&s, why, sizeof why) < 0 && strstr(why, usa ? "European" : "American"));
+    s.rd = 0;
+    memcpy(s.p, usa ? "FRAU" : "FRA1", 4);   /* this ROM's without Arabic */
+    assert(albw_fs_ss_check(&s, why, sizeof why) < 0 && strstr(why, "Arabic off"));
+    free(s.p);
+
+    unmount();
+    refuse_arabic = 1;
+    vrom_init_locked();
+    assert(!albw_arabic && !vrom.active);
+    refuse_arabic = 0;
+    unmount();
+
+    /* the other release's region archives in place of this ROM's (only a rebuilt RomFS has them): their recipes are
+     * not this ROM's, so its own count is not met and the game stays in English (Codex review F1) */
+    make_romfs(scratch, usa ? "EU" : "US");
+    rom.usa = usa;
+    albw_arabic = 1;
+    vrom_init_locked();
+    assert(!albw_arabic && !vrom.active);
+    unmount();
+    make_romfs(scratch, usa ? "US" : "EU");
+    albw_files_lang = FILES_LANG_CHINESE;
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     char saves[PATH_MAX];
@@ -426,6 +490,7 @@ int main(int argc, char **argv) {
         start(argv[1], name);
         assert(files_lang_root(root, sizeof root, &convert));
         states(argv[1], own, own_en, usa);
+        arabic(argv[1], usa);
     }
     puts("files_lang_test: ok");
     return 0;
