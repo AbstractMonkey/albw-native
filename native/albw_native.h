@@ -12,7 +12,7 @@
 #define __value_in_regs
 #define __softfp
 #ifndef __OBJC__
-#define __packed
+#define __packed             __attribute__((packed))   /* armcc: the field unaligned (0056F89C: a u64 at offset 4) */
 #endif
 #define __nop()              ((void)0)
 #define __rev(x)             __builtin_bswap32((unsigned)(x))
