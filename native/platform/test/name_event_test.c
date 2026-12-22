@@ -141,7 +141,8 @@ static void pace_to(uint64_t now, int percent) {
     else g_menu_open = 0;
 }
 
-/* ---- the menu: one section with one row (menu_row), "Save state" if a test does not say another */
+/* ---- the menu: one row (menu_row) in every section, "Save state" if a test does not say another; a search for "-" finds
+ * none */
 enum { MI_SS_SAVE, MI_ZOOM, MI_ZOOM_PREVIEW, MI_LANG, MI_BIND_BASE };
 typedef enum { IN_ACTION_COUNT = 1 } InAction;
 enum { IN_TOGGLE_ACTIONS = 1, INTERP_CFG_PAUSE = 0 };
@@ -170,7 +171,7 @@ static void menu_draw(int ww, int wh) {
 }
 static void interp_note_cfg_event(int why) { (void)why; }
 static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return 0; }
-static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = menu_row; return 1; }
+static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = menu_row; return g_search_on && !strcmp(g_search_q, "-") ? 0 : 1; }
 static int menu_find_item(int mi, int *sec, int *row) { (void)mi; *sec = *row = 0; found++; return 1; }
 static void menu_enter_zoom_preview(void) { g_zoom_preview_active = 1, g_menu_open = 0; }
 static void menu_activate(int mi, int dir) {
@@ -211,7 +212,6 @@ static int unexpected(const char *what, ...) {
 }
 #define UNEXPECTED(...) unexpected(__func__, ##__VA_ARGS__)
 #define menu_adjust UNEXPECTED
-#define menu_switch UNEXPECTED
 #define menu_reset_item UNEXPECTED
 #define menu_exec_confirm UNEXPECTED
 #define menu_confirm_click_ready UNEXPECTED
@@ -549,6 +549,24 @@ int main(void) {
     MENU(EVENTS(KEY(SLASH), TEXT(Q60), TEXT("b\xE2\x82\xACz")), 0, 0, Q60 "b");
     MENU(EVENTS(KEY(SLASH), TEXT(Q60 "bc\xC3\xA9z")), 0, 0, Q60 "bc");
     MENU(EVENTS(KEY(SLASH), TEXT(Q60), TEXT("\xE2\x82\xAC"), TEXT("z")), 0, 0, Q60 "\xE2\x82\xAC");
+
+    /* ... Tab and Shift+Tab switch the section and leave the search, as the shoulder buttons do; also without a result */
+    for (int k = 0; k < 4; k++) {
+        const char *query = k & 1 ? "-" : "v";
+        int back = k >> 1;
+        const SDL_Event tab = {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_TAB, .mod = back ? SDL_KMOD_SHIFT : 0}};
+        const SDL_Event shoulder = {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN,
+                                    .gbutton = {0, back ? SDL_GAMEPAD_BUTTON_LEFT_SHOULDER : SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}};
+        for (int by_pad = 0; by_pad < 2; by_pad++) {
+            g_menu_cur = UI_SEC_SCREENS;
+            MENU(EVENTS(KEY(SLASH), TEXT(query), by_pad ? shoulder : tab), 0, 0, "");
+            CHECK(!g_search_on && !text_input && g_menu_cur == (back ? UI_SEC_DISPLAY : UI_SEC_CONTROLS));
+        }
+    }
+    g_menu_cur = 0;
+    MENU(EVENTS(KEY(TAB)), 0, 0, "");   /* and outside the search */
+    CHECK(g_menu_cur == 1);
+    g_menu_cur = 0;
 
     /* the zoom preview stays up: Escape after P is not the menu's */
     menu_row = MI_ZOOM_PREVIEW, g_menu_cur = UI_SEC_DISPLAY;

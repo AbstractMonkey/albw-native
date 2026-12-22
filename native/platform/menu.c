@@ -1881,7 +1881,7 @@ static MENU_NOINLINE void menu_move(int d) {
 }
 
 static MENU_NOINLINE void menu_switch(int d) {
-    if (g_search_on) menu_search_open(0);   /* a section tab / LB / RB leaves the search for that section */
+    if (g_search_on) menu_search_open(0);   /* a section tab / Tab / LB / RB leaves the search for that section */
     menu_disarm_confirm();
     g_menu_wl_valid = 0;
     g_menu_cur = ((g_menu_cur + d) % UI_SEC_COUNT + UI_SEC_COUNT) % UI_SEC_COUNT;
@@ -2135,8 +2135,8 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n) menu_search_jump(items[g_menu_sel]);
             return 1;
         }
-        /* arrows, page keys, F11 / Alt+Enter: as usual; letters only type (TEXT_INPUT) */
-        return !(k == SDLK_UP || k == SDLK_DOWN || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN || k == SDLK_F11 ||
+        /* arrows, page keys, F11 / Alt+Enter: as usual, and Tab (menu_switch closes the search); letters only type (TEXT_INPUT) */
+        return !(k == SDLK_UP || k == SDLK_DOWN || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN || k == SDLK_F11 || k == SDLK_TAB ||
                  ((e->key.mod & SDL_KMOD_ALT) && (k == SDLK_RETURN || k == SDLK_KP_ENTER)));
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:

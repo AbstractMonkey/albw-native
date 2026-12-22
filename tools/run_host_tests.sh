@@ -1195,10 +1195,11 @@ suite_layout() {
             -lm -o "$TMP/name_entry_test$m" || return 1
         "$TMP/name_entry_test$m" || return 1
         # ... its events: typed text, one answer (ALBW_NE_EVENT_BLOCK: ne_event and its loop), nothing left for the Esc
-        # menu it was opened from (ALBW_MENU_EVENT_BLOCK: menu_search_pad, menu_event and menu_run)
+        # menu it was opened from (ALBW_MENU_EVENT_BLOCK: menu_search_pad, menu_event and menu_run; menu_switch)
         sed -n '/ALBW_NE_EVENT_BLOCK_BEGIN/,/ALBW_NE_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_event_block.inc" || return 1
         grep -q '^static void ne_run(void)' "$TMP/ne_event_block.inc" || return 1
-        sed -n '/ALBW_MENU_EVENT_BLOCK_BEGIN/,/ALBW_MENU_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_event_block.inc" || return 1
+        sed -n -e '/^static MENU_NOINLINE void menu_switch(int d) {/,/^}/p' \
+            -e '/ALBW_MENU_EVENT_BLOCK_BEGIN/,/ALBW_MENU_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_event_block.inc" || return 1
         grep -q '^static void menu_run(void)' "$TMP/menu_event_block.inc" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
             native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
