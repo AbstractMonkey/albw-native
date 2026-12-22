@@ -389,6 +389,12 @@ waits, swap, pacing). While either is on, each area change prints a
 32-bit NVIDIA OpenGL library: Arch `lib32-nvidia-utils`, Ubuntu / Debian `libnvidia-gl-<version>:i386`).
 `ALBW_GPU=integrated` keeps the built-in GPU.
 
+**Right eye:** the 3DS draws the top screen twice, once per eye. The port shows only the left picture and
+leaves the right eye's scene out, which saves nearly half of the 3D drawing. `ALBW_RIGHT_EYE=1` draws it in full
+again: if a scene, a menu backdrop or an effect looks wrong, please try that and say in the report whether
+it helps. `ALBW_RIGHT_EYE_TRACE=1` logs the frames with a screen capture waiting (on those the right-eye
+pass always runs as the 3DS has it).
+
 ## Texture packs
 
 On Android (an APK built from current source; not in v0.7.0), open **Menu → Display → Azahar textures → Choose folder**. Select the shared

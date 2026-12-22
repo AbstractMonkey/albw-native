@@ -783,6 +783,9 @@ EOF
     # single-screen SCREEN flip decision (ALBW_SSFLIP_BLOCK: a bottom screen shown by hand goes back in the field)
     sed -n '/ALBW_SSFLIP_BLOCK_BEGIN/,/ALBW_SSFLIP_BLOCK_END/p' native/platform/platform.c > "$TMP/ssflip_block.inc" || return 1
     grep -q 'static int ss_screen_flips' "$TMP/ssflip_block.inc" || return 1
+    # right-eye pass switch and trace (ALBW_RIGHT_EYE_BLOCK; right_eye_trace_test below)
+    sed -n '/ALBW_RIGHT_EYE_BLOCK_BEGIN/,/ALBW_RIGHT_EYE_BLOCK_END/p' native/sdk/gfx.c > "$TMP/right_eye_block.inc" || return 1
+    grep -q '^void albw_gfx_right_eye_trace' "$TMP/right_eye_block.inc" || return 1
     # Android: plat_poll hands the on-screen SCREEN button (vpad.c) to the SCREEN binding's path, after
     # input_update (which rewrites in.screen) and before the single-screen flip decision (vpad_test below)
     awk '/^int plat_poll\(void\)/,/^}/' native/platform/platform.c > "$TMP/plat_poll.c" || return 1
@@ -847,6 +850,15 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/sdk/render_early.c native/sdk/test/render_early_test.c -o "$TMP/render_early_test$m" || return 1
         "$TMP/render_early_test$m" || return 1
+        # right-eye pass wrapper of 0014C804 (sdk/right_eye.c; SPEC-low-end-rendering 4.1)
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            native/sdk/right_eye.c native/sdk/test/right_eye_test.c -o "$TMP/right_eye_test$m" || return 1
+        "$TMP/right_eye_test$m" || return 1
+        # its switch and trace (sdk/gfx.c ALBW_RIGHT_EYE_BLOCK): the trace never follows an odd capture queue
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
+            -fsanitize=signed-integer-overflow -fsanitize-trap=signed-integer-overflow -I"$TMP" \
+            native/sdk/test/right_eye_trace_test.c -o "$TMP/right_eye_trace_test$m" || return 1
+        "$TMP/right_eye_trace_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/test/pacing_test.c -o "$TMP/pacing_test$m" || return 1
         "$TMP/pacing_test$m" || return 1
@@ -1621,7 +1633,7 @@ suite_lms() {
 run_suite "check_arm_ptrs" suite_arm_ptrs
 run_suite "scripts_and_metadata" suite_scripts_and_metadata
 run_suite "render_standalone (spec_key, prog_cache, fogcmd, interp, fraglight_lut, render_shadow, interp_sandbox, texpack_async)" suite_render_standalone
-run_suite "platform_standalone (render_early, pacing, perfstats, update_ui, update_flow, update_install, rumble, readback)" suite_platform_standalone
+run_suite "platform_standalone (render_early, right_eye, pacing, perfstats, update_ui, update_flow, update_install, rumble, readback)" suite_platform_standalone
 run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81, AppImage update)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
