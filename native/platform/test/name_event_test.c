@@ -259,7 +259,7 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
     memcpy(queue, e, (size_t)n * sizeof *e);
     queued = n;
     g_quit_req = g_menu_sel = g_search_on = still_open = saves = boxes = found = quit_frames = 0;
-    g_zoom_preview_active = moves = slides = binds = input_events = geom_events = focus_events = 0;
+    g_zoom_preview_active = moves = slides = binds = qol_events = input_events = geom_events = focus_events = 0;
     keys_off = pads_off = 0;
     g_search_q[0] = 0;
     g_menu_open = 1;
@@ -482,6 +482,10 @@ int main(void) {
     CHECK(input_events == 5 && geom_events == 1 && focus_events == 1 && !g_quit_req);
     MENU(EVENTS(KEY(ESCAPE), CLOSE), 0, 0, "");
     CHECK(g_quit_req);
+    /* the presses it drops too: cursor auto-hide sees each once, the first touch is noted */
+    g_ui_touch_seen = 0;
+    MENU(EVENTS(KEY(ESCAPE), KEY(RETURN), PAD(SOUTH), CLICK(50, 50), FINGER(0.5f, 0.5f), STICK(0)), 0, 0, "");
+    CHECK(qol_events == 6 && g_ui_touch_seen);
 
     /* the search: closed with the menu, no jump and nothing typed */
     MENU(EVENTS(KEY(SLASH), NEXT_FRAME, TEXT("v"), PAD(START), PAD(SOUTH), TEXT("x"), KEY(RETURN)), 0, 0, "v");
