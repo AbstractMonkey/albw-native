@@ -4,7 +4,8 @@
  * poll, so the menu it was opened from never acts on what came with the answer; the menu acts on nothing after the event
  * that closed it. SDL, the window, the drawing and the menu's rows are stand-ins; its queue is a list of frames, as
  * SDL_PollEvent ends one poll at the events pumped for it. Built a second time with ALBW_ANDROID: the touch bridge and
- * the real vpad.c with it, and what the game's fingers hold after the box or the menu. */
+ * the real vpad.c with it, and what the game's fingers hold after the box, the menu or a background pause
+ * (qol_plat.c ALBW_BG_PAUSE_BLOCK). */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,13 +21,17 @@
 /* ---- SDL, as far as the box uses it */
 enum {
     FRAME_END,   /* (not SDL's) */
-    SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED, SDL_EVENT_TEXT_INPUT, SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP,
+    SDL_EVENT_QUIT, SDL_EVENT_TEXT_INPUT, SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP,
     SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_UP, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_FINGER_DOWN,
-    SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_DISPLAY_CHANGED,
-    SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, SDL_EVENT_WINDOW_FOCUS_LOST, SDL_EVENT_WINDOW_FOCUS_GAINED,
-    SDL_EVENT_WINDOW_MINIMIZED, SDL_EVENT_WINDOW_RESTORED,
-    /* the menu's */
-    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED,
+    SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED,
+    SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_DISPLAY_CHANGED, SDL_EVENT_WINDOW_FOCUS_LOST,
+    SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_MINIMIZED, SDL_EVENT_WINDOW_RESTORED,
+    SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE,
+    SDL_EVENT_WINDOW_EXPOSED, SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+    SDL_EVENT_DISPLAY_FIRST = SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, SDL_EVENT_DISPLAY_LAST = SDL_EVENT_DISPLAY_FIRST,
+    SDL_EVENT_WINDOW_FIRST = SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_LAST = SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+    /* the menu's and the background pause's */
+    SDL_EVENT_AUDIO_DEVICE_ADDED, SDL_EVENT_AUDIO_DEVICE_REMOVED, SDL_EVENT_JOYSTICK_REMOVED, SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED,
     SDL_EVENT_GAMEPAD_REMAPPED, SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_UP,
     SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED,
 };
@@ -46,6 +51,7 @@ enum { SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY };
 enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_BUTTON_X1, SDL_BUTTON_X2, SDL_BUTTON_LMASK = 1, SDL_TOUCH_MOUSEID = -1 };
 typedef int SDL_Window, SDL_WindowID, SDL_Keycode, SDL_Keymod;
 typedef uint64_t SDL_FingerID;
+typedef uint32_t Uint32;
 typedef struct {
     int type;
     struct { const char *text; } text;
@@ -58,6 +64,7 @@ typedef struct {
     struct { int windowID; float y; } wheel;
     struct { int windowID; float x, y; SDL_FingerID fingerID; } tfinger;
     struct { int windowID; } window;
+    struct { int displayID; } display;
 } SDL_Event;
 
 static SDL_Event queue[32];
@@ -85,11 +92,11 @@ static void vpad_follow(const SDL_Event *e);
 enum { SCREEN_TOP, SCREEN_BOTTOM };
 typedef struct { int ww, wh; } Layout;
 static Layout g_layout;
-static struct { int single_screen; } g_layout_cfg;
+static struct { int single_screen, bg_pause; } g_layout_cfg;
 static void plat_layout_update(void) {}
 static int layout_separate_visible(const void *cfg, int s) { (void)cfg, (void)s; return 1; }
 #endif
-enum { RMB_PAUSE_NE, RMB_PAUSE_MENU };
+enum { RMB_PAUSE_NE, RMB_PAUSE_MENU, RMB_PAUSE_FOCUS };
 static int window = 1, context, *win = &window, *ctx = &context, g_separate, g_quit_req, g_ui_touch_seen;
 static int g_menu_open, g_menu_sel, g_menu_cur;
 static int rumble_paused, fresh_press, qol_events, input_events, geom_events, focus_events, drawn;
@@ -100,7 +107,11 @@ static SDL_Window *plat_window_of(int s) { (void)s; return win; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
 static void plat_composite(const Layout *l) { (void)l; }
 static void menu_gl_init(void) {}
-static void plat_qol_event(const SDL_Event *e) { (void)e; qol_events++; }
+static struct { int focused, muted; } g_qol = {1, 0};
+static void plat_qol_event(const SDL_Event *e) {
+    if (e->type == SDL_EVENT_WINDOW_FOCUS_GAINED) g_qol.focused = 1;
+    qol_events++;
+}
 static void plat_fullscreen_toggle(int sc) { (void)sc; }
 static void plat_window_geom_event(int id) { (void)id; geom_events++; }
 static void plat_check_display_vsync(void) {}
@@ -129,6 +140,19 @@ static int g_ne_ok, g_ne_fresh, g_ne_font, g_ne_base, g_ne_arabic_ok, g_ne_page,
 static UiNeLayout g_ne_layout;
 static void ne_draw(int ww, int wh) { (void)ww, (void)wh; drawn++; }
 
+/* the background pause: it ends with the focus, or (an error, still_open) with the last event */
+enum { INTERP_CFG_PAUSE };
+static void interp_note_cfg_event(int why) { (void)why; }
+static void aud_out_set_mute(int on) { (void)on; }
+static void plat_qol_bg_sync(void) { plat_rumble_pause_set(RMB_PAUSE_FOCUS, !g_qol.focused); }
+static bool SDL_PushEvent(SDL_Event *e) { queue[queued++] = *e; return true; }
+static bool SDL_WaitEventTimeout(SDL_Event *e, int ms) {
+    (void)e, (void)ms;
+    if (!queued && !g_quit_req) still_open++, g_quit_req = 1;
+    return true;
+}
+#include "bg_pause_block.inc"
+
 #include "ne_edit_block.inc"
 #include "ne_event_block.inc"
 
@@ -145,7 +169,7 @@ static void pace_to(uint64_t now, int percent) {
  * none */
 enum { MI_SS_SAVE, MI_ZOOM, MI_ZOOM_PREVIEW, MI_LANG, MI_BIND_BASE };
 typedef enum { IN_ACTION_COUNT = 1 } InAction;
-enum { IN_TOGGLE_ACTIONS = 1, INTERP_CFG_PAUSE = 0 };
+enum { IN_TOGGLE_ACTIONS = 1 };
 #define MENU_R3_GRACE_NS 250000000ull
 static int g_bind_pad, g_bind_wait, g_confirm_mi = -1, g_menu_wl_valid, g_slider_drag_mi, g_scroll_drag;
 static int g_slot_preview_shown, g_hover_row, g_search_on;
@@ -169,7 +193,6 @@ static void menu_draw(int ww, int wh) {
     if (menu_row == MI_ZOOM) g_menu_wl.rows[0].slider_track = (UiRect){50, 40, 30, 20};
     g_menu_wl_valid = 1;
 }
-static void interp_note_cfg_event(int why) { (void)why; }
 static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return 0; }
 static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = menu_row; return g_search_on && !strcmp(g_search_q, "-") ? 0 : 1; }
 static int menu_find_item(int mi, int *sec, int *row) { (void)mi; *sec = *row = 0; found++; return 1; }
@@ -276,10 +299,25 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
     }
     assert(!rumble_paused);
 }
+/* the background pause over these events; then how many it kept for the game's next poll (taken here) */
+static void bg_pause(const SDL_Event *e, int n, int want_kept) {
+    memcpy(queue, e, (size_t)n * sizeof *e);
+    queued = n;
+    g_quit_req = still_open = input_events = g_qol.focused = 0;
+    g_layout_cfg.bg_pause = 1;
+    qol_bg_pause_wait();
+    if (queued != want_kept || still_open) {
+        fprintf(stderr, "name_event_test.c:%d: %d event(s) kept (want %d)%s\n", line, queued, want_kept, still_open ? ", still paused" : "");
+        fails++;
+    }
+    queued = g_layout_cfg.bg_pause = rumble_paused = 0, g_qol.focused = 1;
+}
 #define EVENTS(...) (const SDL_Event[]){__VA_ARGS__}, (int)(sizeof((const SDL_Event[]){__VA_ARGS__}) / sizeof(SDL_Event))
 #define CHECK(x) do { if (!(x)) fprintf(stderr, "name_event_test.c:%d: not so: %s\n", __LINE__, #x), fails++; } while (0)
 #define BOX line = __LINE__, box
 #define MENU line = __LINE__, menu
+#define BG_PAUSE line = __LINE__, bg_pause
+#define FOCUS {.type = SDL_EVENT_WINDOW_FOCUS_GAINED}
 #define CLOSE {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED}
 #define FINGER(fx, fy) {.type = SDL_EVENT_FINGER_DOWN, .tfinger = {.x = fx, .y = fy}}
 #define CLICK(cx, cy) {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, .x = cx, .y = cy}}
@@ -349,6 +387,19 @@ static void test_held_fingers(void) {
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, UP3, KEY(ESCAPE), KEY(ESCAPE)), 0, 0, "");
     HELD(0, 0, 0, 0);
     menu_row = MI_SS_SAVE;
+    /* lifted during a background pause, also in the poll that ends it; moved there; put down there: not the game's */
+    DOWN3;
+    BG_PAUSE(EVENTS(NEXT_FRAME, UP3, NEXT_FRAME, FOCUS), 1);
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    BG_PAUSE(EVENTS(FOCUS, UP3), 1);
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    BG_PAUSE(EVENTS(FINGER_EV(MOTION, 1, lx, py), FINGER_EV(UP, 3, tx, ty), NEXT_FRAME, FOCUS), 1);
+    HELD(2, KEY_A, -1, 0);
+    BG_PAUSE(EVENTS(FINGER_EV(DOWN, 1, px, py), FINGER_EV(MOTION, 1, lx, py), FOCUS), 1);
+    GAME(EVENTS(FINGER_EV(MOTION, 1, px, py)));
+    HELD(0, 0, 0, 0);
 
     /* a tap on the bottom screen opens the box: the same finger number then types and answers */
     GAME(&down[2], 1);
@@ -585,6 +636,11 @@ int main(void) {
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, CLOSE, KEY(T)), 0, 0, "");
     CHECK(!binds && g_quit_req);
     test_bind_wait_ends();
+    /* a background pause: a key let go reaches input.c, a mouse button let go the game's next poll, a press nothing */
+    BG_PAUSE(EVENTS(KEY(T), KEY_UP(T), NEXT_FRAME, CLICK(50, 50), MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), FOCUS), 2);
+    CHECK(input_events == 1);
+    BG_PAUSE(EVENTS(CLOSE), 1);
+    CHECK(g_quit_req);
 #ifdef ALBW_ANDROID
     /* touch: a tap beside the menu closes it while a binding waits: nothing is bound any more */
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f), KEY(T)), 0, 0, "");

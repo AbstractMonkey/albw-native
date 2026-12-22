@@ -219,6 +219,7 @@ static __attribute__((noinline)) void plat_qol_event(const SDL_Event *e) {
     }
 }
 
+/* ALBW_BG_PAUSE_BLOCK_BEGIN: to ALBW_BG_PAUSE_BLOCK_END, run by platform/test/name_event_test.c */
 /* input topology and release events handled live during background pause so controller hotplug,
  * remaps, and key/button releases are never dropped by a full replay buffer */
 static int qol_is_input_bookkeeping(Uint32 t) {
@@ -253,6 +254,9 @@ static __attribute__((noinline)) void qol_bg_pause_wait(void) {
             /* either window closed (separate windows send no SDL_EVENT_QUIT), as in plat_poll */
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) g_quit_req = 1;
             plat_qol_event(&e);
+#ifdef ALBW_ANDROID
+            vpad_follow(&e);   /* a finger the game still holds */
+#endif
             if (qol_is_input_bookkeeping(e.type)) {
                 input_handle_event(&e);
                 continue;
@@ -283,6 +287,7 @@ static __attribute__((noinline)) void qol_bg_pause_wait(void) {
     interp_note_cfg_event(INTERP_CFG_PAUSE);
     fprintf(stderr, "background: resumed\n");
 }
+/* ALBW_BG_PAUSE_BLOCK_END */
 
 /* ------------------------------------------------------------------ record / replay */
 static __attribute__((noinline)) void qol_rec_write(const char *line) {
