@@ -56,7 +56,10 @@ ph.remove(stack[0])
 b[phoff:phoff + num * size] = b"".join([low] + ph)
 open(sys.argv[2], "wb").write(b)
 PY
-"$re" -lW "$T/low.so" 2>/dev/null | grep -m1 LOAD | grep -q 'LOAD *0x[0-9a-f]* 0x0000000000000000 ' \
+# (read whole first: with pipefail, grep -m1 closing the pipe on a readelf still writing failed about 1 run in 20
+# on a busy machine)
+lw=$("$re" -lW "$T/low.so" 2>/dev/null) || true
+grep -m1 LOAD <<<"$lw" | grep -q 'LOAD *0x[0-9a-f]* 0x0000000000000000 ' \
     || { echo "apk_arm64_check_test: low.so has no LOAD segment at address 0" >&2; "$re" -lW "$T/low.so" >&2; exit 1; }
 
 fail=0

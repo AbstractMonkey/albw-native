@@ -7,7 +7,9 @@
   - tools/gen_data.py load_fn_of: switch-case fragments (tools/not_functions.py) are never
     relocated as function pointers;
   - tools/matched_abi.py check: a struct-returning (sret) call into a Ghidra / native callee is
-    flagged (needs clang with an i686 target; skipped without one).
+    flagged (needs clang with an i686 target; skipped without one);
+  - native/albw_native.h __packed: armcc's field qualifier keeps its layout on 32-bit ARM (compile
+    only; skipped without clang).
 
     python3 tools/tests/decomp_tools_test.py"""
 import json
@@ -1158,6 +1160,29 @@ class ExtraFunctionsNoMapCollision(unittest.TestCase):
         eus = [int(e, 16) for e in extra.values()]
         self.assertEqual(len(eus), len(set(eus)), "duplicate EU starts inside native/extra_functions.json")
         self.assertFalse(set(extra) & set(emap), "an extra USA name is also a map USA name")
+
+
+class PackedFieldTest(unittest.TestCase):
+    """0056F89C writes { u32 a; __packed u64 b; } into its callers' stack (0067FB90, 0068010C read the
+    pointer at offset 4). An x86 compiler puts b at 4 anyway; ARM aligns a u64 to 8 unless __packed
+    is honoured, which broke all text there (PR #187)."""
+
+    def test_out_layout_of_0056F89C(self):
+        clang = shutil.which("clang")
+        if not clang:
+            self.skipTest("no clang")
+        src = os.path.join(ROOT, "decomp", "src", "src", "work8", "lead", "matched_1020", "0056F89C.c")
+        text = ('#include "%s"\n'
+                '_Static_assert(__builtin_offsetof(struct Out, b) == 4, "Out.b offset");\n'
+                '_Static_assert(sizeof(struct Out) == 12, "Out size");\n'
+                '_Static_assert(_Alignof(struct Out) == 4, "Out alignment");\n' % src.replace(os.sep, "/"))
+        for target in ("armv7-linux-gnueabihf", "i686-linux-gnu"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "t.c")
+                write(p, text)
+                r = subprocess.run([clang, "--target=" + target, "-std=gnu11", "-w", "-ffreestanding", "-nostdlibinc", "-fsyntax-only", "-include",
+                                    os.path.join(ROOT, "native", "albw_native.h"), p], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

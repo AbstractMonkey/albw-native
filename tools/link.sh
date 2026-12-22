@@ -462,7 +462,7 @@ if [[ $ARCH == android ]]; then python3 tools/armpatch.py $OUT || exit 1; fi
 CHECK_KEY=
 if (( BC )); then
     bc_key CHECK_KEY --str "checks 1" --file tools/link.sh --file tools/fallthrough_bin.py --file tools/gen_ssmap.py \
-        --file tools/check_never_blocks.py \
+        --file tools/check_never_blocks.py --file tools/link_checks.py \
         --file native/runtime/ss_convert.c --file "$OUT" --file "$OUT.map" \
         --env ALBW_STRICT_FALLTHROUGH --env ALBW_NO_STRICT_SSMAP --env ALBW_SANITIZE --env ALBW_NO_NEVER_BLOCKS_CHECK \
         --env LLVM_OBJDUMP ${LLVM_OBJDUMP:+--tool "$LLVM_OBJDUMP"} \
@@ -534,6 +534,14 @@ elif [[ -z "$NM" ]]; then
     echo "link: WARNING: never_blocks check skipped (llvm-nm not found)" | bc_tee checks >&2
 else
     python3 tools/check_never_blocks.py "$NM" "$OUT" native/runtime/ss_convert.c | bc_tee checks || exit 1
+fi
+# stale thunk aliases: a weak func_A (an ARM `b func_B` thunk) on its object's local stale copy of func_B
+# while func_B is defined elsewhere (a fix of func_B misses func_A: GitHub #175, BOOT_LOG 235 / 236;
+# tools/link_checks.py, shared with tools/arm64/link.py)
+if [[ -z "$NM" ]]; then
+    echo "link: WARNING: stale thunk alias check skipped (llvm-nm not found)" | bc_tee checks >&2
+else
+    python3 tools/link_checks.py thunks "$NM" "$OUT" | bc_tee checks || exit 1
 fi
 # (a run whose save-state map failed in a non-strict build, or whose fall-through check could not
 # disassemble the program, is not remembered: it runs again)

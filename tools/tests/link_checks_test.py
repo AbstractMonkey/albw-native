@@ -252,6 +252,98 @@ class FallThroughScan(unittest.TestCase):
             self.assertFalse(ft.NORETURN.search(op), op)
 
 
+# llvm-nm (BSD format) of a linked program, cut down from the real i386 build/albw before BOOT_LOG 236:
+# func_00217C80 is a weak alias (W) of its object's local copy (t) of func_004F68AC, the global strong
+# func_004F68AC (T) is native/compilefix's; func_0019D018 the same with the returns-this thunk
+# func_004A1520; func_0012C790's twin is a strong native forwarder (no W left at the local copy);
+# func_0010A000 / 0010B000: a local copy whose global is only another weak decomp copy (W); func_0010C000:
+# a weak export of its own body (local func_0010C000__impl at the same address is the same function)
+NM_STALE = """\
+085c9e00 T func_004F68AC
+08bb4c80 W func_00217C80
+08bb4c80 t func_004F68AC
+08745230 T func_004A1520
+08dd69f0 W func_0019D018
+08dd69f0 t func_004A1520
+08dd6a40 t func_004A1520
+0872c6a0 T func_0012C790
+08771b30 t func_0012C790
+08771c00 T func_004441E4
+08800000 W func_0010A000
+08800000 t func_0010B000
+08800100 W func_0010B000
+08800200 W func_0010C000
+08800200 t func_0010C000__impl
+08800300 t func_00900000
+         U func_00900000
+"""
+
+
+class StaleThunkAliases(unittest.TestCase):
+    """tools/link_checks.py thunks: a weak func_A at the address of a local copy of func_B whose global strong
+    definition is elsewhere (an ARM `b` thunk the snapshot built from a stale copy of its target; a fix of
+    func_B misses func_A, GitHub #175, BOOT_LOG 235 / 236)"""
+
+    def test_found(self):
+        import link_checks
+        self.assertEqual(link_checks.stale_thunk_aliases(NM_STALE, allow=()),
+                         [("func_0019D018", 0x08dd69f0, "func_004A1520", 0x08745230),
+                          ("func_00217C80", 0x08bb4c80, "func_004F68AC", 0x085c9e00)])
+
+    def test_allow_list(self):
+        import link_checks
+        self.assertEqual(link_checks.stale_thunk_aliases(NM_STALE, allow=("func_0019D018",)),
+                         [("func_00217C80", 0x08bb4c80, "func_004F68AC", 0x085c9e00)])
+
+    def test_default_allow_list_is_audited(self):
+        """every allow-list entry names a func_<ADDR> and says why (link_checks.STALE_THUNK_ALLOW: name -> reason)"""
+        import link_checks
+        for name, why in link_checks.STALE_THUNK_ALLOW.items():
+            self.assertRegex(name, r"^func_[0-9A-F]{8}$")
+            self.assertTrue(why.strip(), name)
+
+    def test_forwarded_is_clean(self):
+        """a strong forwarder replaces the weak alias: no W func_A is left at the stale copy"""
+        import link_checks
+        text = NM_STALE.replace("08bb4c80 W func_00217C80", "085d0000 T func_00217C80") \
+                       .replace("08dd69f0 W func_0019D018", "085d0010 T func_0019D018")
+        self.assertEqual(link_checks.stale_thunk_aliases(text, allow=()), [])
+
+    def test_lowercase_weak_and_suffixes_ignored(self):
+        """a weak object (V), an undefined weak (w) and non-address names are no function aliases"""
+        import link_checks
+        text = "08000000 V func_00100000\n08000000 t func_00200000\n08000010 T func_00200000\n" \
+               "         w func_00300000\n08000020 W albw_hook\n08000020 t func_00200000\n"
+        self.assertEqual(link_checks.stale_thunk_aliases(text, allow=()), [])
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as t:
+            listing = os.path.join(t, "nm.txt")
+            nm = os.path.join(t, "nm")
+            with open(nm, "w") as fh:
+                fh.write('#!/bin/sh\ncat "%s"\n' % listing)
+            os.chmod(nm, 0o755)
+            with open(listing, "w") as fh:
+                fh.write(NM_STALE)
+            cmd = [sys.executable, os.path.join(ROOT, "tools", "link_checks.py"), "thunks", nm, "build/albw"]
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("func_00217C80", r.stdout + r.stderr)
+            self.assertIn("func_004F68AC", r.stdout + r.stderr)
+            with open(listing, "w") as fh:
+                fh.write("085c9e00 T func_004F68AC\n085d0000 T func_00217C80\n08bb4c80 t func_004F68AC\n")
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            with open(listing, "w") as fh:
+                fh.write("")
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, "an empty symbol listing is no pass: " + r.stdout + r.stderr)
+
+    def test_both_link_paths_run_it(self):
+        self.assertIn('python3 tools/link_checks.py thunks "$NM" "$OUT"', read(LINK_SH))
+        self.assertIn("link_checks.stale_thunk_aliases(", read(LINK_PY))
+
+
 class NeverBlocksParser(unittest.TestCase):
     """tools/check_never_blocks.py parses native/runtime/ss_convert.c's list (no binary: --list)"""
 

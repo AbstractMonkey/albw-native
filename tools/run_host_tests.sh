@@ -1158,6 +1158,14 @@ suite_layout() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -I"$TMP" \
             native/sdk/test/swkbd_text_test.c -o "$TMP/swkbd_text_test$m" || return 1
         "$TMP/swkbd_text_test$m" || return 1
+        # sead::Thread::~Thread (os.c ALBW_THREAD_DTOR_BLOCK); 4-byte pointers only
+        if [[ $m == 32 ]]; then
+            sed -n '/ALBW_THREAD_DTOR_BLOCK_BEGIN/,/ALBW_THREAD_DTOR_BLOCK_END/p' native/sdk/os.c > "$TMP/thread_dtor_block.inc" || return 1
+            grep -q 'void \*func_0049C008(' "$TMP/thread_dtor_block.inc" || return 1
+            clang -m32 -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -I"$TMP" \
+                native/sdk/test/thread_dtor_test.c -o "$TMP/thread_dtor_test" || return 1
+            "$TMP/thread_dtor_test" || return 1
+        fi
         # Name Entry's editing: the Arabic gate, the letter limit, delete, cycle (menu.c ALBW_NE_EDIT_BLOCK)
         sed -n '/ALBW_NE_EDIT_BLOCK_BEGIN/,/ALBW_NE_EDIT_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_edit_block.inc" || return 1
         grep -q 'static void ne_add(' "$TMP/ne_edit_block.inc" || return 1

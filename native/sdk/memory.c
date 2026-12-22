@@ -309,6 +309,19 @@ void func_0058FA5C(void *p) {
     func_0058FA08(p);
 }
 
+/* `b` thunks to the two operator delete copies (one ARM instruction each, EU address -> branch target
+ * checked in build/rom/eu_code.bin). The snapshot builds each from a stale copy of the target's Ghidra body
+ * and exported it as a weak alias of that copy, so the definitions above did not cover them
+ * (tools/link_checks.py thunks, BOOT_LOG 236). The copies did what the code above does; forwarding keeps it
+ * that way when the code above changes. Callers: function-pointer words (static destructors registered by
+ * native/game/func_00490988.c and func_00494104.c, literal pools, vtables). Confidence: high. */
+void func_00490970(void *p) { func_0058FA08(p); }   /* EU 00490948: b 58F9E0 */
+void func_00490A00(void *p) { func_0058FA08(p); }   /* EU 004909D8: b 58F9E0 */
+void func_0049417C(void *p) { func_0058FA08(p); }   /* EU 00494154: b 58F9E0 */
+void func_0048CF70(void *p) { func_0058FA5C(p); }   /* EU 0048CF48: b 58FA34 */
+void func_00493EDC(void *p) { func_0058FA5C(p); }   /* EU 00493EB4: b 58FA34 */
+void func_0049A68C(void *p) { func_0058FA5C(p); }   /* EU 0049A664: b 58FA34 */
+
 /* USA 0x0058FA4C (EU 0x0058FA24) deleting destructor: p = dtor 0x0048FBB4(self), then falls into
  * the operator delete copy above (NULL check included). Kept with the delete family because it
  * shares that code. Confidence: high. */

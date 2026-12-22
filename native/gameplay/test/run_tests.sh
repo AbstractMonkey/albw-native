@@ -57,34 +57,37 @@ run selfret161 $G/test/selfret161_test.c native/compilefix/func_00161178.c
 P32=1 run rtclear -Idecomp/include $G/test/rtclear_test.c native/game/func_002FF4C0.c
 P32=1 run indirect_args -Idecomp/include $G/test/indirect_args_test.c native/compilefix/func_003103B4.c \
     native/robust/func_00625804.c native/robust/func_0060BC9C.c native/robust/func_0063A680.c
-# #175: a decomp object exporting a thunk as a weak alias of a stale local copy (tools/build_decomp.py's
-# flags and objcopy steps for that job), linked with the native/compilefix files of both addresses
+# #175 / BOOT_LOG 236: a decomp object exporting a thunk as a weak alias of a stale local copy of its target
+# (tools/build_decomp.py's flags and objcopy steps for that job), linked with the native/compilefix files of
+# both addresses that exist.   thunk_alias NAME SNAPSHOT_SOURCE TARGET THUNK TEST
 thunk_alias() {
-    local d=$OUT/thunk_alias src=decomp/src/ghidra_fallback/ghidra_analyzed5_v4/004/func_004CE004.c oc nm syms fix=()
-    oc=$(command -v llvm-objcopy || command -v objcopy) || { echo "BUILD FAILED: thunk_alias (no objcopy)"; fail=1; return; }
-    nm=$(command -v llvm-nm || command -v nm) || { echo "BUILD FAILED: thunk_alias (no nm)"; fail=1; return; }
+    local name=$1 src=decomp/src/ghidra_fallback/ghidra_analyzed5_v4/$2 b=$3 a=$4 test=$5 d oc nm syms fix=() f
+    d=$OUT/$name
+    oc=$(command -v llvm-objcopy || command -v objcopy) || { echo "BUILD FAILED: $name (no objcopy)"; fail=1; return; }
+    nm=$(command -v llvm-nm || command -v nm) || { echo "BUILD FAILED: $name (no nm)"; fail=1; return; }
     mkdir -p "$d"
-    for f in native/compilefix/func_004CD4D4.c native/compilefix/func_004CE004.c; do [ -f "$f" ] && fix+=("$f"); done
+    for f in native/compilefix/$b.c native/compilefix/$a.c; do [ -f "$f" ] && fix+=("$f"); done
     if ! clang --target=i686-linux-gnu -c -O1 -g0 -w -ffunction-sections -fdata-sections -fno-common \
             -fno-strict-aliasing -fwrapv -fno-exceptions -include native/albw_native.h -msse2 -mfpmath=sse \
             -ffp-contract=off -Idecomp/include -I"$(dirname "$src")" -fstack-protector-strong -DALBW_V4 \
             -ftrivial-auto-var-init=zero -std=gnu11 -Wno-error=implicit-function-declaration \
             -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wno-error=incompatible-function-pointer-types \
             -Wno-error=return-type "$src" -o "$d/stale.o" ||
-       ! "$oc" --weaken-symbol=func_004CD4D4 --add-symbol func_004CE004=.text.func_004CD4D4:0,weak,function \
-            --localize-symbol=func_004CD4D4 "$d/stale.o" "$d/stale.final.o" ||
+       ! "$oc" --weaken-symbol=$b --add-symbol $a=.text.$b:0,weak,function \
+            --localize-symbol=$b "$d/stale.o" "$d/stale.final.o" ||
        ! clang -m32 -no-pie -fno-pic -O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -msse2 -mfpmath=sse \
             -ffp-contract=off -w -Wno-error=int-conversion -DALBW_V4 -fwrapv -ftrivial-auto-var-init=zero \
             -include native/albw_native.h -Inative/include -Idecomp/include -Inative/compilefix \
-            $G/test/thunk_alias_test.c "${fix[@]}" "$d/stale.final.o" -o "$d/thunk_alias32"; then
-        echo "BUILD FAILED: thunk_alias"; fail=1; return
+            $G/test/$test "${fix[@]}" "$d/stale.final.o" -o "$d/${name}32"; then
+        echo "BUILD FAILED: $name"; fail=1; return
     fi
-    # still the shape under test: 004CE004 a weak alias at the address of a local 004CD4D4
-    syms=$("$nm" "$d/stale.final.o" | awk '$3 == "func_004CD4D4" || $3 == "func_004CE004" { print $1, $2, $3 }' | sort -k3)
-    if ! awk 'NR == 1 { a = $1; ok = $2 == "t" } NR == 2 { ok = ok && $2 == "W" && $1 == a } END { exit !(ok && NR == 2) }' <<<"$syms"; then
-        echo "TEST FAILED: thunk_alias: the stale object is not a weak func_004CE004 on a local func_004CD4D4:"; echo "$syms"; fail=1
+    # still the shape under test: the thunk a weak alias at the address of a local copy of its target
+    syms=$("$nm" "$d/stale.final.o" | awk -v a="$a" -v b="$b" '$3 == a || $3 == b')
+    if ! awk -v a="$a" -v b="$b" '$3 == a { wa = $1 $2 } $3 == b { tb = $1 $2 } END { exit !(wa ~ /W$/ && tb ~ /t$/ && substr(wa, 1, length(wa) - 1) == substr(tb, 1, length(tb) - 1)) }' <<<"$syms"; then
+        echo "TEST FAILED: $name: the stale object is not a weak $a on a local $b:"; echo "$syms"; fail=1
     fi
-    "$d/thunk_alias32" || { echo "TEST FAILED: thunk_alias -m32"; fail=1; }
+    "$d/${name}32" || { echo "TEST FAILED: $name -m32"; fail=1; }
 }
-thunk_alias
+thunk_alias thunk_alias 004/func_004CE004.c func_004CD4D4 func_004CE004 thunk_alias_test.c
+thunk_alias thunk_alias_004F68AC 002/func_00217C80.c func_004F68AC func_00217C80 thunk_alias_004F68AC_test.c
 exit $fail

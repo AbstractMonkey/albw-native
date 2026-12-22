@@ -1039,6 +1039,10 @@ void func_003E3F14(void) { unlock(); }
  * it is exact for pointer-typed callers and for int-typed ones (low 32 bits). Confidence: high. */
 uintptr_t func_001139F8(uintptr_t va) { return va; }
 uintptr_t func_001139FC(uintptr_t va) { return va; }
+/* USA 00601918 (EU 006018F0) `b 1139FC`: the snapshot built it from a stale copy of the Ghidra 001139FC (the
+ * 3DS ranges, so a host pointer became 0) and exported it as a weak alias of that copy (stale thunk alias,
+ * tools/link_checks.py thunks, BOOT_LOG 236). No caller in the build references it. Confidence: high. */
+uintptr_t func_00601918(uintptr_t va) { return func_001139FC(va); }
 
 /* USA 00600660  nngxGetVramStartAddr(area) -> addr: 0x20000 VRAM-A 0x1F000000 (0x1F180000 when
  * the system reserves part of it, flag 0x00715918+1), 0x30000 VRAM-B 0x1F300000 (0x1F380000),

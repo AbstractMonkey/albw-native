@@ -16,7 +16,7 @@ from data_fixups import rewrite
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import buildcache  # noqa: E402  (tools/buildcache.py: the tree lock tools/link.sh and build_decomp.py take)
-import link_checks  # noqa: E402  (tools/link_checks.py: the forbidden-stub list tools/link.sh uses too)
+import link_checks  # noqa: E402  (tools/link_checks.py: the forbidden-stub list and the stale thunk alias check tools/link.sh uses too)
 
 TREE_LOCK = None
 
@@ -281,6 +281,13 @@ def main():
     else:
         run([sys.executable, 'tools/check_never_blocks.py', LLVM / 'llvm-nm', out,
              ROOT / 'native/runtime/ss_convert.c'])
+    # stale thunk aliases (a weak func_A on a local stale copy of func_B, func_B defined elsewhere: BOOT_LOG 236)
+    symbols = output([LLVM / 'llvm-nm', out])
+    if not symbols.strip():
+        raise SystemExit(f'link: ERROR: stale thunk alias check not run (llvm-nm {out}: no symbols)')
+    stale = link_checks.stale_thunk_aliases(symbols)
+    if stale:
+        raise SystemExit(link_checks.stale_thunk_report(stale))
     with open(str(out) + '.ssmap', 'w') as stream:
         run([sys.executable, 'tools/gen_ssmap.py', str(out) + '.map', out], stdout=stream)
     marker.write_text('odin' if ODIN_LAYOUT else 'default')
