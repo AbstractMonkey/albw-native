@@ -1204,6 +1204,12 @@ suite_layout() {
             native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test$m" || return 1
         "$TMP/name_event_test$m" || return 1
+        # ... and as on Android: the touch bridge and the real vpad.c
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -DALBW_ANDROID \
+            -Inative/platform -Inative/platform/test -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \
+            native/platform/name_chars.c native/platform/test/name_event_test.c \
+            -lm -o "$TMP/name_event_test_android$m" || return 1
+        "$TMP/name_event_test_android$m" || return 1
         # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
         sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
         grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1

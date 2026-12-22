@@ -1928,6 +1928,8 @@ static MENU_NOINLINE void menu_sync_scroll(void);
 static MENU_NOINLINE void menu_search_jump(int mi);
 static MENU_NOINLINE void menu_search_pad(void);
 
+/* ALBW_MENU_EVENT_BLOCK_BEGIN: the menu's events, to ALBW_MENU_EVENT_BLOCK_END, and the loop that takes them
+ * (menu_run, below): platform/test/name_event_test.c runs Name Entry inside it */
 static int menu_hit_search_pill(float mx, float my) {
     return g_search_pill.w > 0.0f && mx >= g_search_pill.x && mx < g_search_pill.x + g_search_pill.w &&
            my >= g_search_pill.y && my < g_search_pill.y + g_search_pill.h;
@@ -2036,8 +2038,6 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
 
 /* ------------------------------------------------------------------ Event Handling */
 /* ------------------------------------------------------------------ Settings search & hold-to-toggle */
-/* ALBW_MENU_EVENT_BLOCK_BEGIN: the menu's events, to ALBW_MENU_EVENT_BLOCK_END, and the loop that takes them
- * (menu_run, below): platform/test/name_event_test.c runs Name Entry inside it */
 static MENU_NOINLINE void menu_search_open(int on) {
     g_search_on = on;
     g_search_q[0] = 0;
@@ -2067,9 +2067,8 @@ static MENU_NOINLINE void menu_search_pad(void) {
      * controller's removal too) do not pass menu_event: a prompt armed for a controller unplugged there would
      * otherwise survive a cancelled search */
     menu_disarm_confirm();
-    /* no box once the window is closed: menu_run still hands over the rest of that poll's events */
-    int ok = !g_quit_req && plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
-    if (g_quit_req) {   /* a window closed before or during Name Entry (ne_event ate the event): leave the menu too */
+    int ok = plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
+    if (g_quit_req) {   /* a window closed during Name Entry (ne_event ate the event): leave the menu too */
         g_menu_open = 0;
         return;
     }
@@ -2175,7 +2174,30 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
     }
 }
 
+/* menu_run hands over every event of the poll that closed the menu too. They keep the books, as in ne_event, but press
+ * nothing: not the selected row (Return after Escape would save a state), nor, while still held, the game's buttons.
+ * 1: the event is done */
+static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
+    g_bind_wait = -1;   /* a touch can close the menu while a binding waits for its key */
+    switch (e->type) {
+    case SDL_EVENT_KEY_DOWN:   /* a repeat: held since before, the game's */
+        if (!e->key.repeat) input_suppress_scancode_until_release((int)e->key.scancode);
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        input_handle_event(e);   /* the active controller */
+        input_suppress_pad_button_until_release(e->gbutton.button);
+        break;
+    case SDL_EVENT_FINGER_DOWN: g_ui_touch_seen = 1; break;
+    case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_WHEEL: break;
+    default: return 0;   /* quit, releases, sticks (see menu_event), controllers, the window */
+    }
+    plat_qol_event(e);
+    return 1;
+}
+
 static MENU_NOINLINE void menu_event(const SDL_Event *e) {
+    if (!g_menu_open && menu_closed_event(e)) return;
 #ifdef ALBW_ANDROID
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
         g_bind_wait = -1;
@@ -2403,7 +2425,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             int dir = (v > 20000) ? 1 : (v < -20000 ? -1 : 0);
             int bit = (ax == SDL_GAMEPAD_AXIS_LEFTX ? 2 : 1);
             if (!dir) { pad_axis_lock &= ~bit; return; }
-            if (pad_axis_lock & bit) return;
+            if (!g_menu_open || (pad_axis_lock & bit)) return;
             pad_axis_lock |= bit;
             g_input_hint_kind = 1;
             if (ax == SDL_GAMEPAD_AXIS_LEFTY) menu_move(dir);

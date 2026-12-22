@@ -1,8 +1,10 @@
 /* Name Entry's events (menu.c ALBW_NE_EVENT_BLOCK, the box's own loop included, with ALBW_NE_EDIT_BLOCK) and the Esc
  * menu around it (ALBW_MENU_EVENT_BLOCK: menu_event, menu_search_pad and menu_run's loop), extracted by
  * tools/run_host_tests.sh. Typed text reaches the name; the box's first answer stands; the box takes all events of a
- * poll, so the menu it was opened from never acts on what came with the answer. SDL, the window, the drawing and the
- * menu's rows are stand-ins; its queue is a list of frames, as SDL_PollEvent ends one poll at the events pumped for it. */
+ * poll, so the menu it was opened from never acts on what came with the answer; the menu acts on nothing after the event
+ * that closed it. SDL, the window, the drawing and the menu's rows are stand-ins; its queue is a list of frames, as
+ * SDL_PollEvent ends one poll at the events pumped for it. Built a second time with ALBW_ANDROID: the touch bridge and
+ * the real vpad.c with it. */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -26,7 +28,7 @@ enum {
     /* the menu's */
     SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED,
     SDL_EVENT_GAMEPAD_REMAPPED, SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_UP,
-    SDL_EVENT_MOUSE_WHEEL,
+    SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED,
 };
 enum {
     SDLK_RETURN = 1, SDLK_KP_ENTER, SDLK_ESCAPE, SDLK_AC_BACK, SDLK_BACKSPACE, SDLK_UP, SDLK_DOWN, SDLK_TAB, SDLK_F11,
@@ -43,6 +45,7 @@ enum {
 enum { SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY };
 enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_RIGHT, SDL_BUTTON_LMASK = 1, SDL_TOUCH_MOUSEID = -1 };
 typedef int SDL_Window, SDL_WindowID, SDL_Keycode, SDL_Keymod;
+typedef uint64_t SDL_FingerID;
 typedef struct {
     int type;
     struct { const char *text; } text;
@@ -53,7 +56,7 @@ typedef struct {
     struct { int which, button, windowID; float x, y; } button;
     struct { int windowID, state; float x, y; } motion;
     struct { int windowID; float y; } wheel;
-    struct { int windowID; float x, y; } tfinger;
+    struct { int windowID; float x, y; SDL_FingerID fingerID; } tfinger;
     struct { int windowID; } window;
 } SDL_Event;
 
@@ -74,32 +77,45 @@ static void SDL_GL_MakeCurrent(SDL_Window *w, int *c) { (void)w, (void)c; }
 static void SDL_GL_SwapWindow(SDL_Window *w) { (void)w; }
 
 /* ---- the platform layer */
+#ifdef ALBW_ANDROID   /* the layout and what vpad.c needs */
+#define VPAD_SHIM_MENU
+#include "vpad_shim.inc"
+#else
 enum { SCREEN_TOP, SCREEN_BOTTOM };
-enum { RMB_PAUSE_NE, RMB_PAUSE_MENU };
 typedef struct { int ww, wh; } Layout;
 static Layout g_layout;
 static struct { int single_screen; } g_layout_cfg;
+static void plat_layout_update(void) {}
+static int layout_separate_visible(const void *cfg, int s) { (void)cfg, (void)s; return 1; }
+#endif
+enum { RMB_PAUSE_NE, RMB_PAUSE_MENU };
 static int window = 1, context, *win = &window, *ctx = &context, g_separate, g_quit_req, g_ui_touch_seen;
 static int g_menu_open, g_menu_sel, g_menu_cur;
-static int rumble_paused, fresh_press, qol_events, input_events, geom_events, drawn;
+static int rumble_paused, fresh_press, qol_events, input_events, geom_events, focus_events, drawn;
+static unsigned keys_off, pads_off;   /* scancodes and buttons the game does not see until they are let go (bit masks) */
+static int captured;                  /* input_capture: a key or button pressed since */
 static SDL_Window *menu_window(void) { return win; }
 static SDL_Window *plat_window_of(int s) { (void)s; return win; }
-static int layout_separate_visible(const void *cfg, int s) { (void)cfg, (void)s; return 1; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
-static void plat_layout_update(void) {}
 static void plat_composite(const Layout *l) { (void)l; }
 static void menu_gl_init(void) {}
 static void plat_qol_event(const SDL_Event *e) { (void)e; qol_events++; }
 static void plat_fullscreen_toggle(int sc) { (void)sc; }
 static void plat_window_geom_event(int id) { (void)id; geom_events++; }
 static void plat_check_display_vsync(void) {}
-static void plat_rumble_focus_sync(void) {}
+static void plat_rumble_focus_sync(void) { focus_events++; }
 static void plat_rumble_pause_set(int why, int on) { rumble_paused = on ? rumble_paused | 1 << why : rumble_paused & ~(1 << why); }
-static void input_suppress_scancode_until_release(int sc) { (void)sc; }
-static void input_handle_event(const SDL_Event *e) { (void)e; input_events++; }
+static void input_suppress_scancode_until_release(int sc) { keys_off |= 1u << sc; }
+static void input_suppress_pad_button_until_release(int b) { pads_off |= 1u << b; }
+static void input_handle_event(const SDL_Event *e) {
+    input_events++;
+    if (e->type == SDL_EVENT_KEY_UP) keys_off &= ~(1u << e->key.scancode);
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_UP) pads_off &= ~(1u << e->gbutton.button);
+    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) captured = 1;
+}
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
-static uint64_t plat_ticks_ns(void) { return 0; }
+uint64_t plat_ticks_ns(void) { return 0; }
 static void pace_restart(void) {}
 static int boxes, still_open;   /* boxes opened from the menu; ones still open after the last event */
 static int quit_frames;         /* frames the menu went on for with the window closed */
@@ -123,7 +139,7 @@ static void pace_to(uint64_t now, int percent) {
     else g_menu_open = 0;
 }
 
-/* ---- the menu: one section with one row, "Save state" */
+/* ---- the menu: one section with one row (menu_row), "Save state" if a test does not say another */
 enum { MI_SS_SAVE, MI_ZOOM, MI_ZOOM_PREVIEW, MI_LANG, MI_BIND_BASE };
 typedef enum { IN_ACTION_COUNT = 1 } InAction;
 enum { IN_TOGGLE_ACTIONS = 1, INTERP_CFG_PAUSE = 0 };
@@ -136,18 +152,45 @@ static uint32_t g_confirm_pad;
 static uint64_t g_menu_opened_ns;
 static char g_search_q[64];
 static UiWorkspaceLayout g_menu_wl;
-static int saves, found;
+static UiRect g_search_pill;
+static int menu_row, saves, found, moves, slides, binds;
+static int line, fails;
 static void menu_disarm_confirm(void) { g_confirm_mi = -1; }
 static void menu_update_sync(void) {}
-static void menu_draw(int ww, int wh) { (void)ww, (void)wh; }
+/* 100 x 100 pixels: the menu with the row in its middle, a slider in the row's right half for MI_ZOOM */
+static void menu_draw(int ww, int wh) {
+    (void)ww, (void)wh;
+    g_menu_wl = (UiWorkspaceLayout){.m = {.fb_w = 100, .fb_h = 100}, .outer = {10, 10, 80, 80}, .body_clip = {10, 10, 80, 80}, .row_count = 1};
+    g_menu_wl.rows[0].active = 1;
+    g_menu_wl.rows[0].row = (UiRect){20, 40, 60, 20};
+    if (menu_row == MI_ZOOM) g_menu_wl.rows[0].slider_track = (UiRect){50, 40, 30, 20};
+    g_menu_wl_valid = 1;
+}
 static void interp_note_cfg_event(int why) { (void)why; }
 static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return 0; }
-static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = MI_SS_SAVE; return 1; }
+static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = menu_row; return 1; }
 static int menu_find_item(int mi, int *sec, int *row) { (void)mi; *sec = *row = 0; found++; return 1; }
-static void menu_accept(int mi, int dir) {   /* (menu_activate's MI_SS_SAVE) */
+static void menu_enter_zoom_preview(void) { g_zoom_preview_active = 1, g_menu_open = 0; }
+static void menu_activate(int mi, int dir) {
     (void)dir;
     if (mi == MI_SS_SAVE) saves++, g_menu_open = 0;
+    if (mi == MI_ZOOM_PREVIEW) menu_enter_zoom_preview();
+    if (mi == MI_BIND_BASE) g_bind_wait = captured = 0;
 }
+static void menu_accept(int mi, int dir) { menu_activate(mi, dir); }
+static void menu_move(int d) { (void)d; moves++; }
+static int zoom = 50;
+static int *slider_ptr(int i, int *lo, int *hi, int *step) { *lo = 0, *hi = 100, *step = 1; return i == MI_ZOOM ? &zoom : NULL; }
+static void menu_slider_set(int i, int v) { (void)i; zoom = v, slides++; }
+static float uid_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int input_capture(char *out, size_t n, uint32_t *id) {
+    int r = captured;
+    captured = 0, *id = 0;
+    snprintf(out, n, "x");
+    return r;
+}
+static int input_check_binding(const char *name, int kb, InAction a, char *err, size_t n) { (void)name, (void)kb, (void)a, (void)err, (void)n; return 0; }
+static void bind_set(int a, const char *name) { (void)a, (void)name; binds++; }
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {   /* (ne_open, on the thread that draws) */
     boxes++;
     ne_begin(initial, max_len, NAME_FONT_NONE);
@@ -156,27 +199,20 @@ int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) 
     return g_ne_ok;
 }
 /* what else menu_event calls: these events reach none of it */
-static int unexpected(const char *what, ...) { fprintf(stderr, "name_event_test: %s\n", what); exit(1); }
+static int unexpected(const char *what, ...) {
+    fprintf(stderr, "name_event_test.c:%d: unexpected call in %s\n", line, what);
+    fails++;
+    return 0;
+}
 #define UNEXPECTED(...) unexpected(__func__, ##__VA_ARGS__)
-#define menu_move UNEXPECTED
 #define menu_adjust UNEXPECTED
 #define menu_switch UNEXPECTED
-#define menu_activate UNEXPECTED
 #define menu_reset_item UNEXPECTED
 #define menu_exec_confirm UNEXPECTED
 #define menu_confirm_click_ready UNEXPECTED
-#define menu_enter_zoom_preview UNEXPECTED
-#define menu_hit_search_pill UNEXPECTED
 #define menu_wheel_scroll UNEXPECTED
-#define menu_slider_set UNEXPECTED
 #define menu_set_note UNEXPECTED
-#define slider_ptr UNEXPECTED
-#define uid_clampf UNEXPECTED
-#define bind_set UNEXPECTED
-#define input_capture UNEXPECTED
-#define input_check_binding UNEXPECTED
 #define input_active_pad_left UNEXPECTED
-#define input_suppress_pad_button_until_release UNEXPECTED
 #define input_toggle_actions UNEXPECTED
 #define input_set_toggle_actions UNEXPECTED
 #define input_toggle_reset UNEXPECTED
@@ -186,16 +222,23 @@ static int unexpected(const char *what, ...) { fprintf(stderr, "name_event_test:
 #define plat_single_screen_flip UNEXPECTED
 static const char *bind_action_label(int a) { (void)a; UNEXPECTED(); return ""; }
 static const char *input_last_error(void) { UNEXPECTED(); return ""; }
+static void menu_search_open(int on);
+static void menu_search_jump(int mi);
+static void menu_search_pad(void);
 #include "menu_event_block.inc"
+#ifdef ALBW_ANDROID
+#include "vpad.c"
+#endif
 
 #define ACUTE "\xCC\x81"   /* U+0301 */
-#define KEY(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k}}
-#define KEY_UP(k) {.type = SDL_EVENT_KEY_UP, .key = {.key = SDLK_##k}}
+#define KEY(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
+#define KEY_UP(k) {.type = SDL_EVENT_KEY_UP, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
 #define TEXT(s) {.type = SDL_EVENT_TEXT_INPUT, .text = {s}}
 #define PAD(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {0, SDL_GAMEPAD_BUTTON_##b}}
+#define PAD_UP(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_UP, .gbutton = {0, SDL_GAMEPAD_BUTTON_##b}}
+#define STICK(v) {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .gaxis = {SDL_GAMEPAD_AXIS_LEFTY, v}}
 #define NEXT_FRAME {.type = FRAME_END}
 
-static int line, fails;
 /* the box over these events; then its answer, and how many events it left (those of a later poll) */
 static void box(const SDL_Event *e, int n, int ok, const char *want, int left) {
     memcpy(queue, e, (size_t)n * sizeof *e);
@@ -210,11 +253,13 @@ static void box(const SDL_Event *e, int n, int ok, const char *want, int left) {
     }
     assert(!text_input && !rumble_paused && fresh_press == 1);
 }
-/* the Esc menu over these events, "Save state" selected; then the saves asked for, the boxes opened, the search */
+/* the Esc menu over these events, its one row selected; then the saves asked for, the boxes opened, the search */
 static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, const char *query) {
     memcpy(queue, e, (size_t)n * sizeof *e);
     queued = n;
     g_quit_req = g_menu_sel = g_search_on = still_open = saves = boxes = found = quit_frames = 0;
+    g_zoom_preview_active = moves = slides = binds = input_events = geom_events = focus_events = 0;
+    keys_off = pads_off = 0;
     g_search_q[0] = 0;
     g_menu_open = 1;
     menu_run();
@@ -231,8 +276,11 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
 #define BOX line = __LINE__, box
 #define MENU line = __LINE__, menu
 #define CLOSE {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED}
-#define FINGER(fx, fy) {.type = SDL_EVENT_FINGER_DOWN, .tfinger = {0, fx, fy}}
+#define FINGER(fx, fy) {.type = SDL_EVENT_FINGER_DOWN, .tfinger = {.x = fx, .y = fy}}
 #define CLICK(cx, cy) {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, .x = cx, .y = cy}}
+#define DRAG(cx, cy) {.type = SDL_EVENT_MOUSE_MOTION, .motion = {.windowID = 1, .state = SDL_BUTTON_LMASK, .x = cx, .y = cy}}
+#define FINGER_EV(what, id, fx, fy) {.type = SDL_EVENT_FINGER_##what, .tfinger = {.fingerID = id, .x = fx, .y = fy}}
+#define ONE(k) (1u << (k))
 
 int main(void) {
     /* typed text, also in several frames */
@@ -293,7 +341,90 @@ int main(void) {
     MENU(EVENTS(CLOSE, PAD(BACK)), 0, 0, "");
     CHECK(g_quit_req);
 
+    /* what comes in the poll that closed the menu presses nothing in it, and a key or button still held not the game */
+    MENU(EVENTS(KEY(ESCAPE), KEY(RETURN)), 0, 0, "");
+    CHECK(keys_off == ONE(SDLK_RETURN) && !pads_off);
+    MENU(EVENTS(KEY(ESCAPE), KEY(RETURN), KEY_UP(RETURN)), 0, 0, "");
+    CHECK(!keys_off);
+    MENU(EVENTS(KEY(ESCAPE), KEY(ESCAPE), KEY(KP_ENTER), KEY(SPACE)), 0, 0, "");
+    MENU(EVENTS(PAD(EAST), PAD(SOUTH)), 0, 0, "");
+    CHECK(pads_off == ONE(SDL_GAMEPAD_BUTTON_SOUTH) && !keys_off && input_events == 2);
+    MENU(EVENTS(PAD(START), PAD(SOUTH), PAD_UP(SOUTH)), 0, 0, "");
+    CHECK(!pads_off);
+    MENU(EVENTS(PAD(LEFT_STICK), PAD(SOUTH)), 0, 0, "");
+    CHECK(pads_off == (ONE(SDL_GAMEPAD_BUTTON_LEFT_STICK) | ONE(SDL_GAMEPAD_BUTTON_SOUTH)));
+    MENU(EVENTS(CLOSE, KEY(RETURN)), 0, 0, "");
+    CHECK(g_quit_req);
+    MENU(EVENTS({.type = SDL_EVENT_QUIT}, PAD(SOUTH)), 0, 0, "");
+    CHECK(g_quit_req);
+    MENU(EVENTS(NEXT_FRAME, CLICK(5, 5), CLICK(50, 50)), 0, 0, "");   /* beside the menu, then its row */
+    MENU(EVENTS(NEXT_FRAME, KEY(ESCAPE), CLICK(50, 50)), 0, 0, "");
+    MENU(EVENTS(KEY(ESCAPE), KEY(UP), KEY(TAB), KEY(LEFT), KEY(BACKSPACE), KEY(DELETE), KEY(F9), KEY(T), KEY(SLASH), TEXT("/")), 0, 0, "");
+    CHECK(!moves && !g_search_on);
+    MENU(EVENTS(PAD(EAST), PAD(DPAD_DOWN), PAD(DPAD_LEFT), PAD(WEST), PAD(RIGHT_SHOULDER), PAD(BACK), STICK(30000),
+                {.type = SDL_EVENT_MOUSE_WHEEL, .wheel = {.windowID = 1, .y = 1}}), 0, 0, "");
+    CHECK(!moves);
+    MENU(EVENTS(KEY(ESCAPE), {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_UP, .scancode = SDLK_UP, .repeat = true}}), 0, 0, "");
+    CHECK(!moves && !keys_off);   /* a key held since before (Link walks): the game's again */
+    /* one press saves once, and what closes the menu still does its work */
+    MENU(EVENTS(KEY(RETURN), KEY(RETURN)), 1, 0, "");
+    MENU(EVENTS(PAD(SOUTH), PAD(SOUTH)), 1, 0, "");
+    MENU(EVENTS(NEXT_FRAME, CLICK(50, 50), CLICK(50, 50)), 1, 0, "");
+
+    /* the bookkeeping goes on: the stick let go, the window, focus, controllers, the window closed */
+    MENU(EVENTS(STICK(30000), KEY(ESCAPE), STICK(0)), 0, 0, "");
+    MENU(EVENTS(STICK(30000)), 0, 0, "");
+    CHECK(moves == 1);
+    MENU(EVENTS(STICK(0), KEY(ESCAPE), STICK(30000)), 0, 0, "");   /* let go in the game */
+    MENU(EVENTS(STICK(30000), STICK(0)), 0, 0, "");
+    CHECK(moves == 1);
+    MENU(EVENTS(KEY(ESCAPE), {.type = SDL_EVENT_GAMEPAD_REMOVED}, {.type = SDL_EVENT_GAMEPAD_ADDED}, KEY_UP(ESCAPE),
+                {.type = SDL_EVENT_WINDOW_MOVED}, {.type = SDL_EVENT_WINDOW_FOCUS_LOST}), 0, 0, "");
+    CHECK(input_events == 5 && geom_events == 1 && focus_events == 1 && !g_quit_req);
+    MENU(EVENTS(KEY(ESCAPE), CLOSE), 0, 0, "");
+    CHECK(g_quit_req);
+
+    /* the search: closed with the menu, no jump and nothing typed */
+    MENU(EVENTS(KEY(SLASH), NEXT_FRAME, TEXT("v"), PAD(START), PAD(SOUTH), TEXT("x"), KEY(RETURN)), 0, 0, "v");
+
+    /* the zoom preview stays up: Escape after P is not the menu's */
+    menu_row = MI_ZOOM_PREVIEW, g_menu_cur = UI_SEC_DISPLAY;
+    MENU(EVENTS(KEY(P), KEY(ESCAPE)), 0, 0, "");
+    CHECK(g_zoom_preview_active);
+    MENU(EVENTS(KEY(RETURN), PAD(EAST)), 0, 0, "");
+    CHECK(g_zoom_preview_active);
+    /* a slider let go by Escape stays where it was */
+    menu_row = MI_ZOOM;
+    MENU(EVENTS(NEXT_FRAME, CLICK(65, 50), NEXT_FRAME, DRAG(71, 50), KEY(ESCAPE), DRAG(50, 50)), 0, 0, "");
+    CHECK(slides == 2 && zoom == 70);
+    /* a key binding: the key after the window was closed is not bound */
+    menu_row = MI_BIND_BASE, g_menu_cur = UI_SEC_CONTROLS;
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, KEY(T)), 0, 0, "");
+    CHECK(binds == 1);
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, CLOSE, KEY(T)), 0, 0, "");
+    CHECK(!binds && g_quit_req);
+#ifdef ALBW_ANDROID
+    /* touch: a tap beside the menu closes it while a binding waits: nothing is bound any more */
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f), KEY(T)), 0, 0, "");
+    CHECK(!binds);
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f), PAD(SOUTH), PAD_UP(SOUTH)), 0, 0, "");
+    CHECK(!binds);
+    menu_row = MI_ZOOM, g_menu_cur = UI_SEC_DISPLAY;
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.65f, 0.5f), NEXT_FRAME, KEY(AC_BACK), FINGER_EV(MOTION, 1, 0.5f, 0.5f)), 0, 0, "");
+    CHECK(slides == 1 && zoom == 50);
+    MENU(EVENTS(NEXT_FRAME, KEY(AC_BACK), FINGER_EV(DOWN, 1, 0.65f, 0.5f)), 0, 0, "");
+    CHECK(!slides);
+    menu_row = MI_SS_SAVE, g_menu_cur = 0;
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), NEXT_FRAME, FINGER_EV(UP, 1, 0.5f, 0.5f)), 1, 0, "");
+    MENU(EVENTS(KEY(AC_BACK), KEY(RETURN)), 0, 0, "");
+    CHECK(keys_off == ONE(SDLK_RETURN));
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), NEXT_FRAME, KEY(AC_BACK), FINGER_EV(UP, 1, 0.5f, 0.5f)), 0, 0, "");
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f),
+                FINGER_EV(DOWN, 1, 0.5f, 0.5f), FINGER_EV(UP, 1, 0.5f, 0.5f)), 0, 0, "");
+#endif
+    menu_row = MI_SS_SAVE, g_menu_cur = 0;
+
     if (fails) return 1;
-    puts("name events: typed text, one answer, none of its poll's events left for the menu: passed");
+    puts("name events: typed text, one answer, none of its poll's events left for the menu; none after the menu closed: passed");
     return 0;
 }
