@@ -462,6 +462,10 @@ static void test_bind_wait_ends(void) {
         MENU(EVENTS(NEXT_FRAME, CLICK(50, 50), NEXT_FRAME, MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), press[pad]), 0, 0, "");
         CHECK(binds == 1);
     }
+    /* a PlayStation controller's touchpad button on Linux: the same press is a mouse click too, and that comes first */
+    bind_target(1);
+    MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, CLICK(50, 50), PAD(NORTH), NEXT_FRAME, MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), PAD(DPAD_DOWN)), 0, 0, "");
+    CHECK(binds == 1 && moves == 1);
     /* a controller target: every button is bound, the one that cancels elsewhere too */
     for (int b = SDL_GAMEPAD_BUTTON_SOUTH; b <= SDL_GAMEPAD_BUTTON_RIGHT_STICK; b++) {
         MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {0, b}}, PAD(DPAD_DOWN)), 0, 0, "");

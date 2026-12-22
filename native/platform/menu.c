@@ -2203,6 +2203,7 @@ static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
     return 1;
 }
 
+static int g_bind_click;   /* a mouse button went down while a binding waits */
 static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 #ifdef ALBW_ANDROID
     vpad_follow(e);   /* a finger the game still holds */
@@ -2236,6 +2237,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     }
     plat_qol_event(e);   /* background mute while the menu is open too */
 
+    if (g_bind_wait < 0) g_bind_click = 0;
     if (g_bind_wait >= 0) {
         if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return;
@@ -2246,8 +2248,11 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_DELETE) {
             bind_set(g_bind_wait, ""); g_bind_wait = -1; return;
         }
-        /* a click (never a binding: input.c) cancels, for who has neither Esc nor the target device; it does only that */
-        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_wait = -1; return; }
+        /* a click cancels, for who has neither Esc nor the target device, and does only that. On its release: Linux reports
+         * a PlayStation controller's touchpad button as a click too, and its button event binds it before that.
+         * (Android: the left button comes as a finger, vpad_menu_event; Back cancels) */
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_click = 1; return; }
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_UP && g_bind_click) { g_bind_wait = -1; return; }
         input_handle_event(e);
 #ifndef ALBW_ANDROID   /* (there a controller's button is bound whatever the target: below) */
         if (!g_bind_pad && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
