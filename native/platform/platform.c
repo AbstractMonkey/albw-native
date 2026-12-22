@@ -505,7 +505,6 @@ static int g_dbg_show_fps, g_dbg_speed = 100;
 __attribute__((weak)) void albw_ss_request(int op, int slot);
 __attribute__((weak)) void albw_ss_frame_point(void);
 __attribute__((weak)) int albw_ss_slot_when(int slot, int64_t *when, int *older);
-__attribute__((weak)) int albw_ss_slot_info(int slot, char *buf, size_t n);
 __attribute__((weak)) int albw_ss_slot_path(int slot, char *buf, size_t n);
 __attribute__((weak)) const char *albw_ss_note(void);
 __attribute__((weak)) uint32_t albw_ss_note_seq(void) { return 0; }
