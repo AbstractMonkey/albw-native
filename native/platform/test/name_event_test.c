@@ -539,6 +539,17 @@ int main(void) {
     /* the search: closed with the menu, no jump and nothing typed */
     MENU(EVENTS(KEY(SLASH), NEXT_FRAME, TEXT("v"), PAD(START), PAD(SOUTH), TEXT("x"), KEY(RETURN)), 0, 0, "v");
 
+    /* ... Backspace deletes, and the query's length cuts, whole characters */
+#define Q60 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    MENU(EVENTS(KEY(SLASH), TEXT("a\xC3\xA9"), KEY(BACKSPACE)), 0, 0, "a");
+    MENU(EVENTS(KEY(SLASH), TEXT("a\xE2\x82\xAC"), KEY(BACKSPACE)), 0, 0, "a");
+    MENU(EVENTS(KEY(SLASH), TEXT("a\xF0\x9F\x98\x80"), KEY(BACKSPACE), KEY(BACKSPACE), KEY(BACKSPACE)), 0, 0, "");
+    CHECK(!g_search_on);   /* the third one, in an empty query, closed the search */
+    MENU(EVENTS(KEY(SLASH), TEXT(Q60), TEXT("bcde")), 0, 0, Q60 "bcd");
+    MENU(EVENTS(KEY(SLASH), TEXT(Q60), TEXT("b\xE2\x82\xACz")), 0, 0, Q60 "b");
+    MENU(EVENTS(KEY(SLASH), TEXT(Q60 "bc\xC3\xA9z")), 0, 0, Q60 "bc");
+    MENU(EVENTS(KEY(SLASH), TEXT(Q60), TEXT("\xE2\x82\xAC"), TEXT("z")), 0, 0, Q60 "\xE2\x82\xAC");
+
     /* the zoom preview stays up: Escape after P is not the menu's */
     menu_row = MI_ZOOM_PREVIEW, g_menu_cur = UI_SEC_DISPLAY;
     MENU(EVENTS(KEY(P), KEY(ESCAPE)), 0, 0, "");

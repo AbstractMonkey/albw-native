@@ -2104,13 +2104,18 @@ static MENU_NOINLINE void menu_toggle_hold(int mi) {
     ui_osd_toast(bind_action_label(a), on ? "Hold-to-toggle" : "Hold", 1, 1400);
 }
 
+static char *ne_last(char *s);   /* below (Name Entry) */
 /* 1 = the event was the search's */
 static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items, int n) {
     switch (e->type) {
     case SDL_EVENT_TEXT_INPUT: {
         size_t len = strlen(g_search_q);
-        for (const char *t = e->text.text; t && *t && len + 1 < sizeof g_search_q; t++)
-            if ((unsigned char)*t >= 0x20) g_search_q[len++] = *t;
+        for (const char *t = e->text.text, *c = t; t && *t; c = t) {   /* whole characters: none is cut by the end */
+            ui_utf8_next(&t);
+            size_t k = (size_t)(t - c);
+            if (len + k >= sizeof g_search_q) break;
+            if ((unsigned char)*c >= 0x20) memcpy(g_search_q + len, c, k), len += k;
+        }
         g_search_q[len] = 0;
         g_menu_sel = 0;
         g_menu_scroll_y = 0.0f;
@@ -2121,8 +2126,7 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
         SDL_Keycode k = e->key.key;
         if (k == SDLK_ESCAPE) { if (!e->key.repeat) menu_search_open(0); return 1; }
         if (k == SDLK_BACKSPACE) {
-            size_t len = strlen(g_search_q);
-            if (len) g_search_q[len - 1] = 0;
+            if (g_search_q[0]) *ne_last(g_search_q) = 0;
             else if (!e->key.repeat) menu_search_open(0);
             g_menu_sel = 0;
             return 1;
