@@ -43,7 +43,7 @@ enum {
     SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK,
 };
 enum { SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY };
-enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_RIGHT, SDL_BUTTON_LMASK = 1, SDL_TOUCH_MOUSEID = -1 };
+enum { SDL_BUTTON_LEFT = 1, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_BUTTON_X1, SDL_BUTTON_X2, SDL_BUTTON_LMASK = 1, SDL_TOUCH_MOUSEID = -1 };
 typedef int SDL_Window, SDL_WindowID, SDL_Keycode, SDL_Keymod;
 typedef uint64_t SDL_FingerID;
 typedef struct {
@@ -94,7 +94,7 @@ static int window = 1, context, *win = &window, *ctx = &context, g_separate, g_q
 static int g_menu_open, g_menu_sel, g_menu_cur;
 static int rumble_paused, fresh_press, qol_events, input_events, geom_events, focus_events, drawn;
 static unsigned keys_off, pads_off;   /* scancodes and buttons the game does not see until they are let go (bit masks) */
-static int captured;                  /* input_capture: a key or button pressed since */
+static int captured;                  /* input_capture: a key (1) or button (2) pressed since */
 static SDL_Window *menu_window(void) { return win; }
 static SDL_Window *plat_window_of(int s) { (void)s; return win; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
@@ -112,7 +112,8 @@ static void input_handle_event(const SDL_Event *e) {
     input_events++;
     if (e->type == SDL_EVENT_KEY_UP) keys_off &= ~(1u << e->key.scancode);
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_UP) pads_off &= ~(1u << e->gbutton.button);
-    if (e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) captured = 1;
+    if (e->type == SDL_EVENT_KEY_DOWN) captured = 1;
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) captured = 2;
 }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
@@ -186,11 +187,14 @@ static void menu_slider_set(int i, int v) { (void)i; zoom = v, slides++; }
 static float uid_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int input_capture(char *out, size_t n, uint32_t *id) {
     int r = captured;
-    captured = 0, *id = 0;
-    snprintf(out, n, "x");
-    return r;
+    captured = 0, *id = r == 2;
+    snprintf(out, n, r == 2 ? "south" : "X");
+    return r != 0;
 }
-static int input_check_binding(const char *name, int kb, InAction a, char *err, size_t n) { (void)name, (void)kb, (void)a, (void)err, (void)n; return 0; }
+static int input_check_binding(const char *name, int kb, InAction a, char *err, size_t n) {   /* refuses the other device's */
+    (void)a, (void)err, (void)n;
+    return strcmp(name, kb ? "X" : "south") ? -1 : 0;
+}
 static void bind_set(int a, const char *name) { (void)a, (void)name; binds++; }
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {   /* (ne_open, on the thread that draws) */
     boxes++;
@@ -279,6 +283,8 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
 #define CLOSE {.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED}
 #define FINGER(fx, fy) {.type = SDL_EVENT_FINGER_DOWN, .tfinger = {.x = fx, .y = fy}}
 #define CLICK(cx, cy) {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, .x = cx, .y = cy}}
+#define MOUSE(b, cx, cy) {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = b, .windowID = 1, .x = cx, .y = cy}}
+#define MOUSE_UP(b, cx, cy) {.type = SDL_EVENT_MOUSE_BUTTON_UP, .button = {.button = b, .windowID = 1, .x = cx, .y = cy}}
 #define DRAG(cx, cy) {.type = SDL_EVENT_MOUSE_MOTION, .motion = {.windowID = 1, .state = SDL_BUTTON_LMASK, .x = cx, .y = cy}}
 #define FINGER_EV(what, id, fx, fy) {.type = SDL_EVENT_FINGER_##what, .tfinger = {.fingerID = id, .x = fx, .y = fy}}
 #define ONE(k) (1u << (k))
@@ -380,6 +386,49 @@ static void test_held_fingers(void) {
     menu_row = MI_SS_SAVE;
 }
 #endif
+
+/* a key binding's wait ends without the target device; the Down after it moves in the menu: the wait is over, the menu
+ * still open, its row not pressed again */
+static void bind_target(int pad) {
+#ifdef ALBW_ANDROID
+    t_pads = pad;   /* the target as the menu opens: a controller that is there */
+#else
+    g_bind_pad = pad;
+#endif
+}
+static void test_bind_wait_ends(void) {
+    menu_row = MI_BIND_BASE, g_menu_cur = UI_SEC_CONTROLS;
+    /* the mouse alone, for either target: any button, on the row or beside the menu; the click that began it does not */
+    const SDL_Event press[2] = {KEY(T), PAD(NORTH)};
+    for (int pad = 0; pad < 2; pad++) {
+        bind_target(pad);
+        for (int b = SDL_BUTTON_LEFT; b <= SDL_BUTTON_X2; b++)
+            for (int at = 5; at <= 50; at += 45) {
+                MENU(EVENTS(NEXT_FRAME, CLICK(50, 50), MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), NEXT_FRAME, MOUSE(b, at, at),
+                            MOUSE_UP(b, at, at), KEY(DOWN)), 0, 0, "");
+                CHECK(!binds && moves == 1);
+            }
+        MENU(EVENTS(NEXT_FRAME, CLICK(50, 50), NEXT_FRAME, MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), press[pad]), 0, 0, "");
+        CHECK(binds == 1);
+    }
+    /* a controller target: every button is bound, the one that cancels elsewhere too */
+    for (int b = SDL_GAMEPAD_BUTTON_SOUTH; b <= SDL_GAMEPAD_BUTTON_RIGHT_STICK; b++) {
+        MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {0, b}}, PAD(DPAD_DOWN)), 0, 0, "");
+        CHECK(binds == 1 && moves == 1);
+    }
+    /* a keyboard target: the controller's cancel button ends it, no other (Android binds any of them instead) */
+    bind_target(0);
+#ifndef ALBW_ANDROID
+    MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, PAD(EAST), PAD_UP(EAST), PAD(DPAD_DOWN)), 0, 0, "");
+    CHECK(!binds && moves == 1);
+    MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, PAD(DPAD_DOWN), PAD(SOUTH), PAD(START), KEY(T), PAD(DPAD_DOWN)), 0, 0, "");
+    CHECK(binds == 1 && moves == 1);
+#else
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, PAD(EAST)), 0, 0, "");
+    CHECK(binds == 1);
+#endif
+    bind_target(0);
+}
 
 int main(void) {
     /* typed text, also in several frames */
@@ -506,6 +555,7 @@ int main(void) {
     CHECK(binds == 1);
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, CLOSE, KEY(T)), 0, 0, "");
     CHECK(!binds && g_quit_req);
+    test_bind_wait_ends();
 #ifdef ALBW_ANDROID
     /* touch: a tap beside the menu closes it while a binding waits: nothing is bound any more */
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f), KEY(T)), 0, 0, "");

@@ -151,7 +151,8 @@ In the Android pause menu, open **Controls → Target device**. A connected cont
 is selected automatically. **Button layout** switches between Nintendo (A right),
 Xbox (A below), and Labels (as reported by the controller). The menu follows that
 layout. Select an action and press a physical button to rebind it. Manual bindings
-take priority over layout presets. Android Back cancels a pending rebind. (Button layout is in
+take priority over layout presets. Android Back cancels a pending rebind; on desktop, Esc or a mouse
+click does, and with the keyboard as target the controller's B (east) too. (Button layout is in
 APKs built from current source, not in v0.7.0.)
 
 Keyboard (rebind anything in `Esc > Controls`); controllers work too, with the buttons where they

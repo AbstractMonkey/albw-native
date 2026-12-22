@@ -2242,7 +2242,15 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_DELETE) {
             bind_set(g_bind_wait, ""); g_bind_wait = -1; return;
         }
+        /* a click (never a binding: input.c) cancels, for who has neither Esc nor the target device; it does only that */
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_wait = -1; return; }
         input_handle_event(e);
+#ifndef ALBW_ANDROID   /* (there a controller's button is bound whatever the target: below) */
+        if (!g_bind_pad && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+            input_menu_button(e->gbutton.which, e->gbutton.button) == SDL_GAMEPAD_BUTTON_EAST) {
+            g_bind_wait = -1; return;
+        }
+#endif
         char nm[48];
         uint32_t id;
         if (input_capture(nm, sizeof nm, &id)) {
