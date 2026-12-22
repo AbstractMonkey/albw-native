@@ -128,6 +128,7 @@ static void input_handle_event(const SDL_Event *e) {
 }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
+static void input_capture_reset(void) { captured = 0; }
 uint64_t plat_ticks_ns(void) { return 0; }
 static void pace_restart(void) {}
 static int boxes, still_open;   /* boxes opened from the menu; ones still open after the last event */
@@ -171,7 +172,7 @@ enum { MI_SS_SAVE, MI_ZOOM, MI_ZOOM_PREVIEW, MI_LANG, MI_BIND_BASE };
 typedef enum { IN_ACTION_COUNT = 1 } InAction;
 enum { IN_TOGGLE_ACTIONS = 1 };
 #define MENU_R3_GRACE_NS 250000000ull
-static int g_bind_pad, g_bind_wait, g_confirm_mi = -1, g_menu_wl_valid, g_slider_drag_mi, g_scroll_drag;
+static int g_bind_pad, g_bind_wait, g_bind_click, g_confirm_mi = -1, g_menu_wl_valid, g_slider_drag_mi, g_scroll_drag;
 static int g_slot_preview_shown, g_hover_row, g_search_on;
 int g_input_hint_kind, g_menu_ensured_sec, g_menu_ensured_sel, g_zoom_preview_active, g_hover_sec;   /* set here, read by the drawing */
 float g_menu_scroll_y;
@@ -196,12 +197,13 @@ static void menu_draw(int ww, int wh) {
 static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return 0; }
 static int menu_collect_items(int sec, int *out, int max_n) { (void)sec, (void)max_n; out[0] = menu_row; return g_search_on && !strcmp(g_search_q, "-") ? 0 : 1; }
 static int menu_find_item(int mi, int *sec, int *row) { (void)mi; *sec = *row = 0; found++; return 1; }
+static void bind_wait_begin(int a);
 static void menu_enter_zoom_preview(void) { g_zoom_preview_active = 1, g_menu_open = 0; }
 static void menu_activate(int mi, int dir) {
     (void)dir;
     if (mi == MI_SS_SAVE) saves++, g_menu_open = 0;
     if (mi == MI_ZOOM_PREVIEW) menu_enter_zoom_preview();
-    if (mi == MI_BIND_BASE) g_bind_wait = captured = 0;
+    if (mi == MI_BIND_BASE) bind_wait_begin(0);
 }
 static void menu_accept(int mi, int dir) { menu_activate(mi, dir); }
 static void menu_move(int d) { (void)d; moves++; }
@@ -463,6 +465,22 @@ static void test_bind_wait_ends(void) {
         MENU(EVENTS(NEXT_FRAME, CLICK(50, 50), NEXT_FRAME, MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), press[pad]), 0, 0, "");
         CHECK(binds == 1);
     }
+    /* a click is one button's: the release of another, held since before the wait, does not end it (the
+     * touchpad button again) */
+    bind_target(1);
+    MENU(EVENTS(NEXT_FRAME, MOUSE(SDL_BUTTON_MIDDLE, 5, 5), PAD(SOUTH), NEXT_FRAME, CLICK(50, 50),
+                MOUSE_UP(SDL_BUTTON_MIDDLE, 5, 5), PAD(NORTH), PAD(DPAD_DOWN)), 0, 0, "");
+    CHECK(binds == 1 && moves == 1);
+    bind_target(0);
+    /* one that began in an earlier wait (Escape ended it; on Android Back, and a tap on the row begins the next) */
+#ifdef ALBW_ANDROID
+    MENU(EVENTS(NEXT_FRAME, KEY(RETURN), MOUSE(SDL_BUTTON_RIGHT, 50, 50), KEY(AC_BACK), FINGER_EV(DOWN, 1, 0.5f, 0.5f),
+                FINGER_EV(UP, 1, 0.5f, 0.5f), MOUSE_UP(SDL_BUTTON_RIGHT, 50, 50), KEY(T)), 0, 0, "");
+    CHECK(binds == 1);
+#endif
+    MENU(EVENTS(NEXT_FRAME, KEY(RETURN), MOUSE(SDL_BUTTON_RIGHT, 50, 50), KEY(ESCAPE), KEY(RETURN),
+                MOUSE_UP(SDL_BUTTON_RIGHT, 50, 50), KEY(T)), 0, 0, "");
+    CHECK(binds == 1);
     /* a PlayStation controller's touchpad button on Linux: the same press is a mouse click too, and that comes first */
     bind_target(1);
     MENU(EVENTS(PAD(SOUTH), NEXT_FRAME, CLICK(50, 50), PAD(NORTH), NEXT_FRAME, MOUSE_UP(SDL_BUTTON_LEFT, 50, 50), PAD(DPAD_DOWN)), 0, 0, "");

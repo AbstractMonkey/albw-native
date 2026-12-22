@@ -66,6 +66,7 @@ int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len);
 
 static int g_bind_pad;
 static int g_bind_wait = -1;
+static int g_bind_click;         /* the mouse button that went down while a binding waits */
 static int g_confirm_mi = -1;
 static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was armed (0: none) */
 /* F8: "Reset controls to default" as armed: the device, and for a controller its target and scope
@@ -1572,6 +1573,12 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
     }
 }
 
+static void bind_wait_begin(int a) {
+    g_bind_wait = a;
+    g_bind_click = 0;
+    input_capture_reset();
+}
+
 static MENU_NOINLINE void menu_activate(int i, int dir) {
     g_menu_note[0] = 0;
     g_menu_note_live[0] = 0;
@@ -1581,7 +1588,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
 
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
         if (dir < 0) bind_set(i - MI_BIND_BASE, "");
-        else { g_bind_wait = i - MI_BIND_BASE; input_capture_reset(); }
+        else bind_wait_begin(i - MI_BIND_BASE);
         return;
     }
 
@@ -2203,7 +2210,6 @@ static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
     return 1;
 }
 
-static int g_bind_click;   /* a mouse button went down while a binding waits */
 static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 #ifdef ALBW_ANDROID
     vpad_follow(e);   /* a finger the game still holds */
@@ -2237,7 +2243,6 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     }
     plat_qol_event(e);   /* background mute while the menu is open too */
 
-    if (g_bind_wait < 0) g_bind_click = 0;
     if (g_bind_wait >= 0) {
         if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             g_bind_wait = -1; g_quit_req = 1; g_menu_open = 0; return;
@@ -2251,8 +2256,8 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         /* a click cancels, for who has neither Esc nor the target device, and does only that. On its release: Linux reports
          * a PlayStation controller's touchpad button as a click too, and its button event binds it before that.
          * (Android: the left button comes as a finger, vpad_menu_event; Back cancels) */
-        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_click = 1; return; }
-        if (e->type == SDL_EVENT_MOUSE_BUTTON_UP && g_bind_click) { g_bind_wait = -1; return; }
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_click = e->button.button; return; }
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_UP && e->button.button == g_bind_click) { g_bind_wait = -1; return; }
         input_handle_event(e);
 #ifndef ALBW_ANDROID   /* (there a controller's button is bound whatever the target: below) */
         if (!g_bind_pad && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
