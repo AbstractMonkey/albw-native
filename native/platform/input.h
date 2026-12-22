@@ -253,8 +253,9 @@ int input_capture(char *out, size_t n, uint32_t *id);
 void input_capture_reset(void);
 /* Hide a physical key scancode from input_update() until its release (e.g. Alt+Enter vs Return). */
 void input_suppress_scancode_until_release(int scancode);
-/* Hide a physical gamepad button from input_update() until its release (e.g. zoom preview B/D-Pad). */
-void input_suppress_pad_button_until_release(int button);
+/* Hide a controller's physical button from input_update() until its release there or the controller's removal (e.g.
+ * zoom preview B/D-Pad); the same button on another controller works on. */
+void input_suppress_pad_button_until_release(uint32_t id, int button);
 /* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
  * release before it fires again, and a SCREEN button held across it does not flip on release. */
 void input_require_fresh_press(void);

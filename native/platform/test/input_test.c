@@ -14,7 +14,7 @@
 
 /* ------------------------------------------------------------------ SDL3 mocks */
 static bool g_keys[SDL_SCANCODE_COUNT];
-static bool g_pad_btn[SDL_GAMEPAD_BUTTON_COUNT];
+static bool g_pad_btn[SDL_GAMEPAD_BUTTON_COUNT], g_pad2_btn[SDL_GAMEPAD_BUTTON_COUNT];
 static int16_t g_pad_axis[SDL_GAMEPAD_AXIS_COUNT];
 static int g_pad_open_ok = 1;
 static char g_pad_obj;
@@ -55,7 +55,7 @@ float SDL_sqrtf(float x) { return sqrtf(x); }
 long SDL_lroundf(float x) { return lroundf(x); }
 const char *SDL_GetError(void) { return "mock error"; }
 void SDL_free(void *mem) { free(mem); }
-/* a second controller (GUID 02...), only for the two-controller cases (test_pad_reset) */
+/* a second controller (GUID 02...), only for the two-controller cases (test_pad_reset, test_pad_suppression) */
 static char g_pad2_obj;
 #define MOCK_PAD2 ((SDL_Gamepad *)(void *)&g_pad2_obj)
 #define MOCK_PAD2_ID ((SDL_JoystickID)2)
@@ -108,7 +108,7 @@ SDL_GamepadButtonLabel SDL_GetGamepadButtonLabel(SDL_Gamepad *g, SDL_GamepadButt
     }
 }
 bool SDL_GetGamepadButton(SDL_Gamepad *g, SDL_GamepadButton b) {
-    return g == MOCK_PAD && (unsigned)b < SDL_GAMEPAD_BUTTON_COUNT ? g_pad_btn[b] : false;
+    return (unsigned)b < SDL_GAMEPAD_BUTTON_COUNT && (g == MOCK_PAD ? g_pad_btn[b] : g == MOCK_PAD2 && g_pad2_btn[b]);
 }
 Sint16 SDL_GetGamepadAxis(SDL_Gamepad *g, SDL_GamepadAxis a) {
     return g == MOCK_PAD && (unsigned)a < SDL_GAMEPAD_AXIS_COUNT ? g_pad_axis[a] : 0;
@@ -419,7 +419,7 @@ static void test_l3_r3_and_suppression(void) {
     /* Closing pause menu with L3 suppresses L3 until release so holding L3 across close cannot
      * immediately re-open the menu (even when in_menu_prev == 0, e.g. opened via keyboard Esc). */
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
-    input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    input_suppress_pad_button_until_release(MOCK_PAD_ID, SDL_GAMEPAD_BUTTON_LEFT_STICK);
     step_frame(&pi);
     CHECK(pi.menu == 0);
     step_frame(&pi);
@@ -434,10 +434,9 @@ static void test_l3_r3_and_suppression(void) {
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
     step_frame(&pi);
 
-    /* A second controller releasing L3 does not lift the suppression while this one still holds it
-     * (the bit is shared: the held controller would re-open the menu on the next poll) */
+    /* A second controller releasing L3 does not lift the suppression while this one still holds it */
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
-    input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+    input_suppress_pad_button_until_release(MOCK_PAD_ID, SDL_GAMEPAD_BUTTON_LEFT_STICK);
     memset(&ev, 0, sizeof ev);
     ev.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
     ev.gbutton.which = (SDL_JoystickID)2;
@@ -449,7 +448,7 @@ static void test_l3_r3_and_suppression(void) {
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
     ev.gbutton.which = MOCK_PAD_ID;
     input_handle_event(&ev);
-    CHECK((in_suppressed.btn & (1ull << SDL_GAMEPAD_BUTTON_LEFT_STICK)) == 0);
+    CHECK(!in_pads[0].hidden);
     step_frame(&pi);
     CHECK(pi.menu == 0);
 
@@ -708,7 +707,7 @@ static void pad_event(Uint32 type, SDL_JoystickID id) {
     SDL_Event ev;
     memset(&ev, 0, sizeof ev);
     ev.type = type;
-    if (type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) ev.gbutton.which = id, ev.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
+    if (type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || type == SDL_EVENT_GAMEPAD_BUTTON_UP) ev.gbutton.which = id, ev.gbutton.button = SDL_GAMEPAD_BUTTON_SOUTH;
     else ev.gdevice.which = id;
     input_handle_event(&ev);
 }
@@ -874,6 +873,62 @@ static void test_armed_pad_hotplug(void) {
     input_shutdown();
 }
 
+/* a button hidden until its release is that controller's: the same button on another one stays the game's (menu.c
+ * menu_closed_event: controller 2's South went down in the poll that closed the Esc menu) */
+static void test_pad_suppression(void) {
+    const int S = SDL_GAMEPAD_BUTTON_SOUTH;
+    uint32_t kb, gp, cp;
+    PlatInput pi;
+    memset(g_keys, 0, sizeof g_keys);
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    memset(g_pad_axis, 0, sizeof g_pad_axis);
+    input_shutdown();
+    InputConfig def;
+    input_defaults(&def);
+    for (int multi = 0; multi < 2; multi++) {
+        def.multi = multi ? IN_MULTI_ANY : IN_MULTI_ACTIVE;
+        CHECK(input_set_config(&def) == 0);
+        pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD_ID);
+        pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD2_ID);
+        g_pad2_btn[S] = true;
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_DOWN, MOCK_PAD2_ID);
+        input_suppress_pad_button_until_release(MOCK_PAD2_ID, S);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !gp);
+        g_pad_btn[S] = true;   /* controller 1 in the game */
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_DOWN, MOCK_PAD_ID);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && gp == KEY_B);
+        g_pad_btn[S] = false;
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_UP, MOCK_PAD_ID);
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_DOWN, MOCK_PAD2_ID);   /* active again, still held: still hidden */
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !gp);
+        g_pad_btn[S] = true;   /* both held: controller 2's release and new press are the game's at once */
+        g_pad2_btn[S] = false;
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_UP, MOCK_PAD2_ID);
+        g_pad2_btn[S] = true;
+        pad_event(SDL_EVENT_GAMEPAD_BUTTON_DOWN, MOCK_PAD2_ID);
+        g_pad_btn[S] = false;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && gp == KEY_B);
+        /* a release whose event was lost ends it too */
+        input_suppress_pad_button_until_release(MOCK_PAD2_ID, S);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !gp);
+        g_pad2_btn[S] = false;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !gp);
+        g_pad2_btn[S] = true;
+        CHECK(input_update(&pi, &kb, &gp, &cp) && gp == KEY_B);
+        /* and so does its removal: not the controller's that takes its place in the list, nor its own when it is back */
+        input_suppress_pad_button_until_release(MOCK_PAD_ID, S);
+        g_pad_btn[S] = true;
+        pad_event(SDL_EVENT_GAMEPAD_REMOVED, MOCK_PAD_ID);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && gp == KEY_B);
+        pad_event(SDL_EVENT_GAMEPAD_REMOVED, MOCK_PAD2_ID);
+        pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD_ID);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && gp == KEY_B);
+        g_pad_btn[S] = g_pad2_btn[S] = false;
+        input_suppress_pad_button_until_release(MOCK_PAD2_ID, S);   /* not connected: nothing */
+        input_shutdown();
+    }
+}
+
 /* Codex F4 (PR #180): a config folder whose UTF-8 path is over 512 bytes (a long non-ASCII portable or profile
  * folder under ALBW.exe's UTF-8 code page) keeps input.cfg's path whole through config_path, save, load, reload
  * and the gamecontrollerdb.txt next to it. Runs last: it sets the default path once. */
@@ -922,6 +977,7 @@ int main(void) {
     test_pad_reset();
     test_axis_active_switch();
     test_armed_pad_hotplug();
+    test_pad_suppression();
     test_long_utf8_config_dir();
     printf("input: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
     return g_fail != 0;

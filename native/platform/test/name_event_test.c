@@ -100,7 +100,7 @@ enum { RMB_PAUSE_NE, RMB_PAUSE_MENU, RMB_PAUSE_FOCUS };
 static int window = 1, context, *win = &window, *ctx = &context, g_separate, g_quit_req, g_ui_touch_seen;
 static int g_menu_open, g_menu_sel, g_menu_cur;
 static int rumble_paused, fresh_press, qol_events, input_events, geom_events, focus_events, drawn;
-static unsigned keys_off, pads_off;   /* scancodes and buttons the game does not see until they are let go (bit masks) */
+static unsigned keys_off, pads_off, pad2_off;   /* scancodes and buttons (controllers 0 and 1) the game does not see until they are let go (bit masks) */
 static int captured;                  /* input_capture: a key (1) or button (2) pressed since */
 static SDL_Window *menu_window(void) { return win; }
 static SDL_Window *plat_window_of(int s) { (void)s; return win; }
@@ -118,11 +118,11 @@ static void plat_check_display_vsync(void) {}
 static void plat_rumble_focus_sync(void) { focus_events++; }
 static void plat_rumble_pause_set(int why, int on) { rumble_paused = on ? rumble_paused | 1 << why : rumble_paused & ~(1 << why); }
 static void input_suppress_scancode_until_release(int sc) { keys_off |= 1u << sc; }
-static void input_suppress_pad_button_until_release(int b) { pads_off |= 1u << b; }
+static void input_suppress_pad_button_until_release(uint32_t id, int b) { *(id ? &pad2_off : &pads_off) |= 1u << b; }
 static void input_handle_event(const SDL_Event *e) {
     input_events++;
     if (e->type == SDL_EVENT_KEY_UP) keys_off &= ~(1u << e->key.scancode);
-    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_UP) pads_off &= ~(1u << e->gbutton.button);
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_UP) *(e->gbutton.which ? &pad2_off : &pads_off) &= ~(1u << e->gbutton.button);
     if (e->type == SDL_EVENT_KEY_DOWN) captured = 1;
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) captured = 2;
 }
@@ -263,6 +263,7 @@ static void menu_search_pad(void);
 #define KEY_UP(k) {.type = SDL_EVENT_KEY_UP, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
 #define TEXT(s) {.type = SDL_EVENT_TEXT_INPUT, .text = {s}}
 #define PAD(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {0, SDL_GAMEPAD_BUTTON_##b}}
+#define PAD2(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {1, SDL_GAMEPAD_BUTTON_##b}}
 #define PAD_UP(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_UP, .gbutton = {0, SDL_GAMEPAD_BUTTON_##b}}
 #define STICK(v) {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION, .gaxis = {SDL_GAMEPAD_AXIS_LEFTY, v}}
 #define NEXT_FRAME {.type = FRAME_END}
@@ -287,7 +288,7 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
     queued = n;
     g_quit_req = g_menu_sel = g_search_on = still_open = saves = boxes = found = quit_frames = 0;
     g_zoom_preview_active = moves = slides = binds = qol_events = input_events = geom_events = focus_events = 0;
-    keys_off = pads_off = 0;
+    keys_off = pads_off = pad2_off = 0;
     g_search_q[0] = 0;
     g_menu_open = 1;
     menu_run();
@@ -554,6 +555,10 @@ int main(void) {
     CHECK(pads_off == ONE(SDL_GAMEPAD_BUTTON_SOUTH) && !keys_off && input_events == 2);
     MENU(EVENTS(PAD(START), PAD(SOUTH), PAD_UP(SOUTH)), 0, 0, "");
     CHECK(!pads_off);
+    MENU(EVENTS(PAD(EAST), PAD2(SOUTH)), 0, 0, "");   /* another controller's: hidden there only */
+    CHECK(pad2_off == ONE(SDL_GAMEPAD_BUTTON_SOUTH) && !pads_off);
+    MENU(EVENTS(PAD2(LEFT_STICK)), 0, 0, "");
+    CHECK(pad2_off == ONE(SDL_GAMEPAD_BUTTON_LEFT_STICK) && !pads_off);
     MENU(EVENTS(PAD(LEFT_STICK), PAD(SOUTH)), 0, 0, "");
     CHECK(pads_off == (ONE(SDL_GAMEPAD_BUTTON_LEFT_STICK) | ONE(SDL_GAMEPAD_BUTTON_SOUTH)));
     MENU(EVENTS(CLOSE, KEY(RETURN)), 0, 0, "");

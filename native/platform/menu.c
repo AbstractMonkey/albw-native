@@ -2192,7 +2192,7 @@ static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         input_handle_event(e);   /* the active controller */
-        input_suppress_pad_button_until_release(e->gbutton.button);
+        input_suppress_pad_button_until_release(e->gbutton.which, e->gbutton.button);
         break;
     case SDL_EVENT_FINGER_DOWN: g_ui_touch_seen = 1; break;
     case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: case SDL_EVENT_TEXT_INPUT:
@@ -2426,7 +2426,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         case SDL_GAMEPAD_BUTTON_LEFT_STICK:
             if (g_confirm_mi >= 0) menu_disarm_confirm();
             else {
-                input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+                input_suppress_pad_button_until_release(e->gbutton.which, SDL_GAMEPAD_BUTTON_LEFT_STICK);
                 g_zoom_preview_active = 0;
                 g_menu_open = 0;
             }
