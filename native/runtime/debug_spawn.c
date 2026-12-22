@@ -267,6 +267,33 @@ int albw_debug_event(const char *name) {
     return ok;
 }
 
+/* Link's hearts and action, for the route steps hp / waitdeath / waitalive and the route's death and revive
+ * lines (platform.c): the pointer walk of rumble_hooks.c. PlayerData (*data_0070FB60) +0x10 = the player actor
+ * (+0x598 u8 live quarter-hearts, +0x599 u8 max), +0x14 = the action component (+0x42 s16 action id: 0x98 / 0x99
+ * / 0x9B death, 0x9A fairy revive, rumble_hooks.c). set >= 0 writes the live quarter-hearts (at most max).
+ * Returns 0 with *hp / *max_hp / *action filled (action -1 when there is no action component), -1 with no
+ * player (title, file select, between scenes). Debug only: nothing calls it without ALBW_ROUTE. */
+int albw_debug_player_hp(int set, int *hp, int *max_hp, int *action) {
+    uint32_t pd = 0, actor = 0, act = 0;
+    memcpy(&pd, data_0070FB60, 4);
+    const uint8_t *pp = dbg_guest_ptr(pd, 0x18u);
+    if (!pp) return -1;
+    memcpy(&actor, pp + 0x10, 4);
+    memcpy(&act, pp + 0x14, 4);
+    uint8_t *ap = (uint8_t *)dbg_guest_ptr(actor, 0x59Au);
+    if (!ap) return -1;
+    int mx = ap[0x599];
+    if (mx < 0x0C || mx > 0x50) return -1;   /* not a player actor (yet) */
+    if (set >= 0) ap[0x598] = (uint8_t)(set > mx ? mx : set);
+    *hp = ap[0x598];
+    *max_hp = mx;
+    const uint8_t *cp = dbg_guest_ptr(act, 0x44u);
+    int16_t id = -1;
+    if (cp) memcpy(&id, cp + 0x42, 2);
+    *action = id;
+    return 0;
+}
+
 /* robust_pmf.h guard: a delegate whose target is not code (BOOT_LOG 160e). Logged, never fatal. */
 void albw_delegate_bad(const char *dlg, const void *fn) {
     static int n;

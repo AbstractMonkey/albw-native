@@ -1,0 +1,8 @@
+# Outcome classes of this route's ALBW_INTERP_HASH file (tools/route_gate.py, SPEC-route-gate 4.2), per GL
+# renderer (the log's "GL: vendor | renderer" without the version). prefix: md5 (10 hex) of hash-file lines
+# 1..N, shared by every class; then NAME LINES md5-of-the-whole-file first-line-it-differs-from-the-previous.
+# Written by `tools/route_gate.sh save NAME --accept-class X | --rebaseline`.
+renderer Mesa | llvmpipe
+prefix 2667 b9ec047fed
+A 6400 da042c1eeb -
+B 6400 1a755fde19 2668

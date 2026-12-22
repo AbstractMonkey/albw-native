@@ -1,0 +1,11 @@
+# ssfresh: a fresh process loads ss's state (slot 1) at frame 300 and runs to 1000. No timing class before the
+# load matters here (the state carries the game), so the whole file is compared (prefix 0).
+desc=fresh-process load of ss's state at 300, to 1000
+state=ss:1
+route=at 1000;quit
+env=ALBW_SS_AT=300:load:1
+hash=classes
+lines=1000
+prefix=0
+timeout=600
+expect=^savestate: Loaded state 1

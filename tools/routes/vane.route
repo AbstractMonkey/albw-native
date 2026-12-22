@@ -1,0 +1,22 @@
+# vane: route-7000, then Gulley's lines, the walk to the weather vane (closed loop: goto steers by Link's real
+# position) and an in-game Save of file 1 (SPEC-route-gate section 3). The real-game gate: hash classes and the
+# game's own save files. Its save is the input of the death routes (from=vane).
+desc=new game to the weather vane and an in-game save (the gate)
+press=@tools/overnight/route_press.txt:21
+route=at 10300
+route=press A;wait 244;press A;wait 244;press A;wait 244;press A;wait 244;press A;wait 244
+route=press A;wait 244;press A;wait 244;press A;wait 244;press A;wait 244;press A;wait 244
+route=log
+route=at 12950
+route=goto 5.55 50.5 0.1;goto 5.55 48.6 0.1;press CUP 3;wait 20;press A;wait 240
+route=log
+route=press A;wait 200;press A;wait 400;press A;wait 200;log;quit
+shots=7000,11000,12900,13500,14000
+hash=classes
+lines=14105
+prefix=2667
+save=compare
+timeout=2400
+expect=^route: reached \(5\.55, 48\.60\)
+expect=^route: quit at f=14105$
+forbid=^route: blocked

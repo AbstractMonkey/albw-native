@@ -13,8 +13,8 @@ after 1.0 the port moves to maintenance.
 1.0 ships when all eight hold:
 
 1. **No known crash or softlock on the main path**, including death, Game Over and Continue. The route
-   gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) covers that path: its first routes in the SPEC are
-   `r7000` and `vane`, so a death -> Game Over -> Continue route is added to it for 1.0 (in progress).
+   gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) covers part of that path: `r7000` and `vane`
+   (boot, title, a new game, an in-game save) and `death` / `death_quit` (Game Over, then Continue or Quit game).
 2. **In-game saves survive a crash or power loss** (`native/sdk/save_guard.h` and its host test
    `native/sdk/test/save_guard_test.c`), and formatting the save works with a `backup/` folder present.
 3. **Save states never corrupt anything:** a state that cannot load fails with a clear message, and a
@@ -37,14 +37,14 @@ after 1.0 the port moves to maintenance.
 
 | # | State | What is missing |
 |---|---|---|
-| 1 | Partly met | #175 (crash on Continue after a Game Over, every platform, v0.5.0 to v0.7.0) is fixed after v0.7.0 (BOOT_LOG 235). Open: the route gate that replays this path is in progress on its own branch, not on `master` |
+| 1 | Partly met | #175 (crash on Continue after a Game Over, every platform, v0.5.0 to v0.7.0) is fixed after v0.7.0 (PR #190, BOOT_LOG 235), and the route gate's `death` route replays that path. Open: the gate runs a few fixed routes, not the whole main path |
 | 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over was #175, fixed after v0.7.0. PR #189 (after v0.7.0): a format keeps folders inside `savedata/` and never deletes through a link |
-| 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created. No stress route yet |
+| 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created; the reporter could not reproduce it on v0.6.2 (2026-12-21), and the route gate's 31-save stress route passes on 32-bit Linux. Not run on 32-bit Windows |
 | 4 | Partly met | `tools/release.sh` builds the AppImage and the Windows zip only; the APK is built by hand (`packaging/android/build_apk.sh`). A non-ASCII folder probe passed on Windows 11 (PR #180, [windows/README.md](windows/README.md)); Windows 10 1903-22H2 is untested and there is no non-ASCII account smoke run in the release steps |
-| 5 | Not met | The route gate is not built |
+| 5 | Partly met | The route gate is built (`tools/route_gate.sh`, SPEC-route-gate); no release has gone through it yet |
 | 6 | Not met | No floor measured or published. Reports: #184 (Samsung Galaxy A03 Core, PowerVR GE8322: low FPS), #163 (Celeron N5100: FPS drops) |
 | 7 | Partly met | PR #189 (after v0.7.0) moved the last game files into `albw-data`: the remembered ROM path, the AppImage's logs and `albw.log` on Windows. Host tests and a Windows probe check those paths; no test yet runs the whole game and lists everything it wrote. What still goes outside (temporary files, updates) is in README "Portable mode" |
-| 8 | Partly met | Freeze and cadence below. Every SPEC has a 1.0 disposition in the table below, but the route gate is still in progress and perf-metrics, matched-coverage-scaling and release-flow have 1.0 work left |
+| 8 | Partly met | Freeze and cadence below. Every SPEC has a 1.0 disposition in the table below, but perf-metrics, matched-coverage-scaling and release-flow have 1.0 work left |
 
 ### Feature freeze (until 1.0)
 
@@ -53,7 +53,7 @@ Only these are accepted until 1.0:
 - bug fixes;
 - performance work for low-end devices;
 - work already in flight: Arabic (PRs #182, #183), player names in the supported languages (SPEC being
-  written), and the route gate.
+  written), the route gate, and the experimental ARM64 Linux build (PR #188, non-blocking).
 
 New languages beyond those already supported are out of scope until after 1.0.
 
@@ -70,14 +70,14 @@ crashes and for lost saves.
 | [SPEC-update-flow](docs/specs/SPEC-update-flow.md) | Implemented (PR #115, v0.6.1): Windows zip and Linux AppImage |
 | [SPEC-perf-metrics](docs/specs/SPEC-perf-metrics.md) | Phase 1a implemented (PR #114). Phase 2 (latency) dropped. Phase 3 (GPU timers) and Phase 4 (benchmark) kept, to measure the area-transition stutter (#117); not started |
 | [SPEC-frame-interpolation](docs/specs/SPEC-frame-interpolation.md) | Complete for 1.0 (Phases 0-2, frame rate 120, v0.7.0). Phase 3 and 2F.3 parked until after 1.0 |
-| [SPEC-route-gate](docs/specs/SPEC-route-gate.md) | In progress (a 1.0 requirement) |
+| [SPEC-route-gate](docs/specs/SPEC-route-gate.md) | Implemented; must pass before every release (a 1.0 requirement) |
 | [SPEC-matched-coverage-scaling](docs/specs/SPEC-matched-coverage-scaling.md) | Waves 1-2 and W0.1 dropped (coverage % has no player value). Kept: the L1, L5 and L7 fixes only, not done yet |
 | [SPEC-high-refresh](docs/specs/SPEC-high-refresh.md) | Parked until after 1.0 |
 | [SPEC-fsr1-present-upscale](docs/specs/SPEC-fsr1-present-upscale.md) | Parked ("do not build now") |
 | [SPEC-android-translation-import](docs/specs/SPEC-android-translation-import.md) | Parked until after 1.0 |
 | [SPEC-arm64-runtime-layout](docs/specs/SPEC-arm64-runtime-layout.md) | Not a 1.0 item; owned by the ARM64 target's maintainer |
 | [SPEC-texture-pack-manager](docs/specs/SPEC-texture-pack-manager.md) | Retired: a feature race, and HD packs need VRAM low-end devices lack |
-| [SPEC-progress-tracker](docs/specs/SPEC-progress-tracker.md) | Retired; its read-only save decoder may move into the route gate's planned `tools/save_compare.py` later |
+| [SPEC-progress-tracker](docs/specs/SPEC-progress-tracker.md) | Retired; its read-only save decoder may move into the route gate's `tools/save_compare.py` later |
 
 ## Releases
 
@@ -252,7 +252,7 @@ an in-game save fixes it.
 ## Working notes
 
 - **Host test suite (no ROM required):** `bash tools/run_host_tests.sh` (or
-  `ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh` on hosts without multilib). Runs 22
+  `ALBW_HOST_TESTS_NO_32BIT=1 bash tools/run_host_tests.sh` on hosts without multilib). Runs 23
   always-on suites, the ones CI runs on pushes to `master` and on pull requests (`.github/workflows/host-ci.yml`):
   tripwires, script and metadata checks, render / platform / layout / save-state / build-cache /
   ARM64-tool tests, and `native/{core,framework,gameplay,hot,refs/lms,audio}`; the list is in
@@ -301,8 +301,7 @@ an in-game save fixes it.
 The order follows [Road to 1.0](#road-to-10); feature requests wait until after 1.0.
 
 1. Main-path crashes: none open since the fix for #175 (Continue after a Game Over); the route gate below keeps it so.
-2. The route gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)), then a 32-bit save-state
-   stress route, #170 and the repeated-overwrite report in #163.
+2. Run the route gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) before the next release; then #170 and the repeated-overwrite report in #163.
 3. The armv7 APK, its checksum and an armv7 device row in `tools/release.sh` and the release checklist;
    a non-ASCII Windows account smoke run.
 4. The low-end floor: measure an N5100-class PC and one budget phone, publish the numbers (#184, #117).

@@ -126,7 +126,8 @@ suite_scripts_and_metadata() {
     local sh
     for sh in tools/link.sh tools/run_host_tests.sh packaging/android/build_apk.sh packaging/appimage/AppRun \
               packaging/appimage/albw-update.sh tools/tests/appimage_update_test.sh tools/tests/apprun_portable_test.sh tools/tests/apk_arm64_check_test.sh \
-              windows/build_windows.sh windows/resources.sh tools/tests/win_resources_test.sh tools/tests/win_probe_test.sh; do
+              windows/build_windows.sh windows/resources.sh tools/tests/win_resources_test.sh tools/tests/win_probe_test.sh \
+              tools/route_gate.sh; do
         bash -n "$sh" || return 1
     done
     # ALBW.exe's resources: the manifest (UTF-8 code page; no longPathAware, supportedOS, DPI or execution-level
@@ -186,7 +187,7 @@ suite_scripts_and_metadata() {
 import os, subprocess, sys
 
 TEXT_EXT = {".c", ".h", ".cpp", ".hpp", ".sh", ".py", ".yml", ".yaml", ".txt", ".md", ".html",
-            ".json", ".xml", ".cfg", ".desktop", ".s", ".patch", ".java", ".svg"}
+            ".json", ".xml", ".cfg", ".desktop", ".s", ".patch", ".java", ".svg", ".route", ".classes", ".save"}
 TEXT_NAMES = {"VERSION", "AppRun", ".gitattributes", ".gitignore", "LICENSE", "LICENSE.MIT"}
 SHOW = 50
 
@@ -280,7 +281,8 @@ PY
         tools/build_decomp.py tools/pmf_call_fix.py tools/export_snapshot.py tools/tests/snapshot_hygiene.py \
         tools/tests/stack_arg_hazard.py tools/tests/pmf_snapshot_test.py tools/tests/ghidra_alt_test.py \
         tools/tests/test_ctor_sweep.py tools/indirect_args_scan.py tools/tests/test_indirect_args_scan.py \
-        tools/contact_sheet.py tools/tests/contact_sheet_test.py <<'PY' || return 1
+        tools/contact_sheet.py tools/tests/contact_sheet_test.py tools/route_gate.py tools/save_compare.py \
+        tools/tests/route_gate_test.py <<'PY' || return 1
 import os, py_compile, sys
 tmp = sys.argv[1]
 for i, src in enumerate(sys.argv[2:]):
@@ -934,6 +936,11 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -DALBW_WINDOWS -I"$TMP" \
             native/platform/test/mkdirs_test.c -o "$TMP/mkdirs_test_win$m" || return 1
         "$TMP/mkdirs_test_win$m" || return 1
+        # the route step "mem" (memstat.h): Linux reads its own /proc, the Windows build answers "unavailable"
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror native/platform/test/memstat_test.c -o "$TMP/memstat_test$m" &&
+            "$TMP/memstat_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -DALBW_WINDOWS native/platform/test/memstat_test.c \
+            -o "$TMP/memstat_test_win$m" && "$TMP/memstat_test_win$m" || return 1
         # Android: the folders a player fills over USB / adb (save sets, texture pack, Portuguese and Chinese
         # translations) exist from the first start, group-writable (android.c ALBW_ANDROID_SHARED_DIRS block)
         sed -n '/ALBW_ANDROID_SHARED_DIRS_BEGIN/,/ALBW_ANDROID_SHARED_DIRS_END/p' native/platform/android.c \
@@ -1433,6 +1440,13 @@ suite_contact_sheet() {
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 
+# --- 5g. tools/route_gate.py + tools/save_compare.py: route files, outcome-class verdicts, log checks, the
+# save-state stress verdict, isolation, the game-save compare (synthetic files; no ROM, no build, no game run) ---
+suite_route_gate() {
+    python3 tools/tests/route_gate_test.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]]
+}
+
 # --- 6. native/core tests ---
 suite_core() {
     if [[ "$NO_32BIT" != 1 ]]; then
@@ -1597,6 +1611,7 @@ run_suite "arm64_tools (layout bridge rebuild rules, link.py retry records, gold
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
 run_suite "indirect_args (indirect_args_scan.py CFG reaching writes, BOOT_LOG 228)" suite_indirect_args
 run_suite "contact_sheet (tools/contact_sheet.py on generated ALBW_SHOT PPMs)" suite_contact_sheet
+run_suite "route_gate (tools/route_gate.py classes / log / stress verdicts, tools/save_compare.py)" suite_route_gate
 run_suite "native/core" suite_core
 run_suite "native/framework" suite_framework
 run_suite "native/gameplay" suite_gameplay

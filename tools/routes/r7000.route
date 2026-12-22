@@ -1,0 +1,11 @@
+# route-7000: boot, title, intro and a new file "Link" up to frame 7000 (quit on 7001), open loop (the first 21 presses of
+# tools/overnight/route_press.txt; SPEC-frame-interpolation.md 641-645). The quick check while iterating: a vane
+# run's first 7001 hash lines are this route, so `check vane` answers it too (SPEC-route-gate 4.2).
+desc=boot to frame 7000 (open loop), the quick check
+press=@tools/overnight/route_press.txt:21
+route=at 7000;quit
+hash=classes
+lines=7001
+prefix=2667
+timeout=1200
+expect=^route: quit at f=7001$

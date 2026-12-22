@@ -1,0 +1,28 @@
+# vane: masked md5 (10 hex) of each save file and decoded facts after the route
+# (tools/save_compare.py; written by `tools/route_gate.sh save vane`)
+md5 savedata.format 4ab01b96d7
+md5 savedata/SaveCommon.bin 07b5472d34
+md5 savedata/Save_0.bin 06476732ce
+md5 savedata/Save_1.bin 47ab0a3e3c
+md5 savedata/Save_2.bin 47ab0a3e3c
+fact savedata/Save_0.bin 0x0000 00000000  # course id of the last save
+fact savedata/Save_0.bin 0x0004 1a000000  # scene of the last save
+fact savedata/Save_0.bin 0x0008 06000000  # entry point of the last save
+fact savedata/Save_0.bin 0x0040 0222  # event flag bit 0..7
+fact savedata/Save_0.bin 0x00c0 0c0c  # current hearts (quarter hearts)
+fact savedata/Save_0.bin 0x00e7 02  # item level slot 0x1f
+fact savedata/Save_0.bin 0x018e 0000  # rupees (u16)
+fact savedata/Save_1.bin 0x0000 08000000  # course id of the last save
+fact savedata/Save_1.bin 0x0004 00000000  # scene of the last save
+fact savedata/Save_1.bin 0x0008 00000000  # entry point of the last save
+fact savedata/Save_1.bin 0x0040 0000  # event flag bit 0..7
+fact savedata/Save_1.bin 0x00c0 0c0c  # current hearts (quarter hearts)
+fact savedata/Save_1.bin 0x00e7 02  # item level slot 0x1f
+fact savedata/Save_1.bin 0x018e 0000  # rupees (u16)
+fact savedata/Save_2.bin 0x0000 08000000  # course id of the last save
+fact savedata/Save_2.bin 0x0004 00000000  # scene of the last save
+fact savedata/Save_2.bin 0x0008 00000000  # entry point of the last save
+fact savedata/Save_2.bin 0x0040 0000  # event flag bit 0..7
+fact savedata/Save_2.bin 0x00c0 0c0c  # current hearts (quarter hearts)
+fact savedata/Save_2.bin 0x00e7 02  # item level slot 0x1f
+fact savedata/Save_2.bin 0x018e 0000  # rupees (u16)

@@ -1,0 +1,21 @@
+# death_quit (the Game Over "Quit game" path, BOOT_LOG 159e: it crashed on the way to the title once): as death,
+# then "Quit game" (LEFT, A), the "You'll lose all progress since your last save" confirmation (cursor on Cancel:
+# RIGHT, A = OK), and the title. Passes when the game reaches the title without a crash and the save files are
+# what the route started from.
+desc=death, Game Over, Quit game -> title from the vane save
+from=vane
+press=1800:START,2200:A,2700:A
+route=at 3200;log;hp 0;waitdeath 600;wait 400
+route=press LEFT;wait 30;press A;wait 60;press RIGHT;wait 30;press A;wait 1200;log;quit
+shots=3600,3640,3700,3800,3900,4000,4200,4400,4600,4800,4900
+save=unchanged
+hash=record
+timeout=1200
+expect=^route: death at f=
+# at the title the game's player stands at (1000, 1000, 1000) with 13 hearts (observed 2026-12-20; the field
+# behind the title logo is course 0 scene 26 again, so the course line does not tell). So, in order: Link in
+# the field (not at the title) before the game's own death action (Game Over: 0 hearts alone satisfies
+# waitdeath); after it, the last log block is the title with a living player, right before quit (other
+# game's other lines, perf ones, may come between)
+expect=^route: f=\d+ pos (?!1000\.000 1000\.000 1000\.000$)[-\d.]+ [-\d.]+ [-\d.]+$[\s\S]*^route: player death \(action 0x98
+expect=^route: player death \(action 0x98[\s\S]*^route: f=(\d+) pos 1000\.000 1000\.000 1000\.000$(?:\n(?!route: )[^\n]*)*\nroute: f=\1 hp [1-9]\d*/\d+ action [^\n]*$(?:\n(?!route: )[^\n]*)*\nroute: quit at f=

@@ -1,9 +1,14 @@
 # SPEC: Route gate (one-command real-game regression check) and game-save compare
 
-Status: **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): IN PROGRESS.** The route gate is a 1.0 requirement: it must pass before every release. Nothing is merged to `master` yet. Originally: **Researched; not implemented.** Draft of 2026-12-19: research and one experiment only; no code is
-checked in.
+Status: **1.0 disposition (2026-12-20, [STATUS.md](../../STATUS.md#road-to-10)): IMPLEMENTED (built 2026-12-20);
+it must pass before every release.** `tools/route_gate.sh` (shim) and `tools/route_gate.py`,
+`tools/save_compare.py`, `tools/routes/`, host suite `route_gate`, the `hp` / `waitdeath` / `waitalive` route
+steps. Section 10 records where the build departs from this draft and the first real runs (it reproduced #175).
+Sections 1 to 9 are the research draft of 2026-12-19, kept as written apart from the line references of
+section 2.
 
-Line references: code at master `9d00a063` (the build used for the experiment); the three specs
+Line references: section 2 at branch `route-gate` (`native/platform/platform.c` after the route steps of
+section 10); elsewhere code at master `9d00a063` (the build used for the experiment); the three specs
 `SPEC-frame-interpolation.md`, `SPEC-high-refresh.md` and `SPEC-perf-metrics.md` at `origin/master`
 `090ecbd5` (the high-refresh spec is not on local master). World-across (MIT, read only, never run)
 at `acfa406`.
@@ -37,10 +42,10 @@ Two gaps follow:
 
 | Piece | Where | What it gives the gate |
 |---|---|---|
-| `ALBW_PRESS` | `native/platform/platform.c:2492-2524` | Open-loop button presses by presented frame. The route-7000 input (`tools/overnight/route_press.txt:1`, first 21 presses). |
-| `ALBW_ROUTE` | `native/platform/platform.c:2526-2551` (doc), `:2581-2757` (`route_step`) | Closed-loop steps: `at`, `wait`, `press`, `goto` (steers by Link's real position, prints `route: reached` / `blocked` / `FAILED`, `:2701-2733`), `save`/`load` state (`:2735-2738`), `log` (course / scene / position, `:2739-2749`), `quit` (`:2750-2753`). Setting it also skips name entry (`native/sdk/services.c:413`). |
-| `ALBW_SHOT` | `native/platform/platform.c:2983-3030` | Both canonical screen targets as PPM at chosen frames. |
-| `ALBW_INTERP_HASH` | `native/render/interp.h:446-452`, `native/render/interp.c:109-110`, `:2816-2830`, summary `:2957` | One line per sealed frame, `<submission> <top hash> <bottom hash>` (FNV-1a over RGBA, `interp.c:2810-2813`), works without `ALBW_INTERP`; `hash-summary ... status=COMPLETE|INCOMPLETE`. |
+| `ALBW_PRESS` | `native/platform/platform.c:2670-2702` | Open-loop button presses by presented frame. The route-7000 input (`tools/overnight/route_press.txt:1`, first 21 presses). |
+| `ALBW_ROUTE` | `native/platform/platform.c:2704-2734` (doc), `:2765-2981` (`route_step`) | Closed-loop steps: `at`, `wait`, `press`, `goto` (steers by Link's real position, prints `route: reached` / `blocked` / `FAILED`, `:2898-2931`), `save`/`load` state (`:2932-2935`), `hp` / `waitdeath` / `waitalive` (`:2936-2955`, section 10), `log` (course / scene / position / hearts, `:2956-2969`), `quit` (`:2970-2973`). Setting it also skips name entry (`native/sdk/services.c:413`). |
+| `ALBW_SHOT` | `native/platform/platform.c:3208-3254` | Both canonical screen targets as PPM at chosen frames. |
+| `ALBW_INTERP_HASH` | `native/render/interp.h:446-452`, `native/render/interp.c:109-110`, `:2816-2830` (at `9d00a063`), summary `:4001` | One line per sealed frame, `<submission> <top hash> <bottom hash>` (FNV-1a over RGBA, `interp.c:2810-2813`), works without `ALBW_INTERP`; `hash-summary ... status=COMPLETE|INCOMPLETE`. |
 | `tools/route_vane.sh` | `:1-17` (doc), `:31` walk, `:37-43` slow path from a new game | The only checked-in closed-loop route that reaches an **in-game save** (answers "Save" at the weather vane, `:43`). Not isolated: its fixture lives under `$HOME` (`:22`); an existing fixture is copied to a temp save folder (`:33-36`), and the fixture is created there only when absent (`:55-58`). It sets no `HOME` / `XDG_*` / `ALBW_STATE_DIR`, so the save state it makes lands in the user's own save-state folder (`~/.local/share/albw-port/states`). |
 | `tools/robust_battery.sh` | `:10-21` | Crash battery from a fixture save. Reads `~/.config/albw-port/rom_path` (`:10`), no `HOME` / `XDG_*` isolation, prints crashes only; no reference. |
 | `tools/item_save.py` | `:7-17` | `Save_0.bin` layout (5636 bytes; item offsets, rupees, block-1 CRC at `0xDFC`). A writer of test saves, not a reader / comparer. |
@@ -143,8 +148,10 @@ tools/route_gate.sh save  [ROUTE ...] [--accept-class NAME]
   never reads `~/.config/albw-port` except `rom_path` when `ALBW_ROM` is unset.
 - **Per run it keeps** the `ALBW_INTERP_HASH` file, the shots, the save folder and the log.
 - **Verdict per run**, in this order: process exit 0 and `route: quit` reached; every `expect=`
-  line; `hash-summary ... status=COMPLETE` (`interp.c:2957`) with the route's line count; then the
-  class (4.2) and the save compare (4.3).
+  line; `hash-summary ... status=COMPLETE` (`interp.c:4001`) with the route's line count; then the
+  class (4.2) and the save compare (4.3). As built: `interp-verify-fail:` is a default forbid as well,
+  and a run given `ALBW_INTERP_VERIFY` (by `env=` or `--variant`) needs a last `verify-summary ...
+  status=PASS` line: a verification that never ran (no summary) or did not pass FAILs it.
 - **`--variant`** runs the baseline and the variant at the same time (`SPEC-frame-interpolation`'s
   "run the off and on variants at the same time" practice) `N` times each (default 2): PASS when
   every run of both is in a known class; `--strict-class` also needs one baseline and one variant
@@ -205,7 +212,8 @@ layout):
 
 1. **Validity first**: each `Save_N.bin` is 0x1604 bytes and its three block CRCs hold
    (`save-layout-notes.md:21-22`), `SaveCommon.bin` is 0x200 with its CRC; `backup/latest/` equals
-   `savedata/` (`save_guard.h:6-7`).
+   `savedata/` (`save_guard.h:6-7`). As built: `SaveCommon.bin`, `Save_0..2.bin` and `backup/latest/`
+   must all be there (every committed save writes them; a folder missing one is invalid, not skipped).
 2. **Masked byte compare** of `SaveCommon.bin` and every `Save_N.bin`. Masked: the bytes section
    3 found varying, and the CRC words (`0xDFC`, `0x13FC`, `0x15FC`, `0x1FC`), which are validated
    in step 1 instead, since they change with any masked byte. `gamecoin.dat` is not compared:
@@ -243,7 +251,7 @@ as `tools/routes_check.sh:95-97` does).
 
 On FAIL / UNDECIDED the script writes a contact sheet of the run's shots next to the reference's
 (the world-across idea, `tools/contact_sheet.py:22-41`, re-implemented: the frame naming differs,
-`shot_<frame>_top.ppm`, `platform.c:3018`). Pillow is optional; without it the script prints the
+`shot_<frame>_top.ppm`, `platform.c:3243`). Pillow is optional; without it the script prints the
 paths.
 
 ## 5. Runtime cost and where it runs
@@ -353,3 +361,145 @@ doing as one PR; not worth more until a route reaches a story point a bug depend
 3. What `Save_N.bin` `0x260..0x261` is (written by `func_00584740` from `func_004C3BB8`,
    `decomp/src/ghidra_fallback/ghidra_analyzed5_v4/004/func_004C3BB8.c:47`; varies in every slot,
    untouched slots included, so set when the slot is created). Masking it is safe either way.
+
+## 10. As built (2026-12-20)
+
+### 10.1 Where the build departs from the draft
+
+1. **Python core.** `tools/route_gate.py` (standard library) does the work; `tools/route_gate.sh` is a
+   three-line shim so the command of 4.1 works. "About 300 lines of bash" (section 8) was for less than
+   class logic, save decoding and their tests.
+2. **Renderer blocks can be rebuilt.** A renderer with no block is exit 2 (setup), not FAIL.
+   `save NAME --rebaseline [--runs N]` writes a block from fresh runs (they must agree on the prefix; the
+   distinct files become classes A, B, ...): the path for an intentional render change or a Mesa update,
+   so a prefix that differs from the renderer's old block is no obstacle (runs that differ from each other
+   before the prefix ends, or have another line count, are refused).
+   `--accept-class` adds one class from the newest UNDECIDED run (or `--run DIR`).
+3. **`expect=` / `forbid=` are regexes** (frame numbers vary on closed-loop routes), matched anywhere in the
+   log. What a route must *end* with is checked in order: `end_after=REGEX` names the last line of the log
+   the end starts after, `expect_end=` / `forbid_end=` are matched only in the lines after it (`death`:
+   after the last `route: alive at`, one log block with course 2 scene 0 (Link's house), a position other
+   than the title's and hearts above 0, and no `no player`).
+4. **Hash checks are per route:** `hash=classes` (r7000, vane, ss, ssfresh), `record` (fingerprint kept,
+   no verdict: death, death_quit) or `off` (ssstress); `prefix=` per route (ssfresh: 0, it is
+   deterministic and compared whole).
+5. **Isolation** adds the bundled SDL3 (`LD_LIBRARY_PATH=build/deps/sdl3-i686/lib`) and `--rom`, which
+   section 3's runs used; a route's `env=` (or `--variant`) cannot set a variable the isolation owns (it
+   owns `ALBW_INPUT_CFG` too). A path-valued game variable (`ALBW_PROFILE`, `ALBW_LOG_FILE`,
+   `ALBW_CRASH_LOG`, `ALBW_RECORD`, `ALBW_INTERP_VERIFY_DUMP`, ...: `PATH_VARS`) names a path in the run
+   folder (a relative one is taken from there); any other value with `/` or `~` must be an absolute path in
+   the run folder; anything else is refused (exit 2). Only a Linux ELF
+   binary is launched (`--bin` / `ALBW_GATE_BIN` naming a Windows `ALBW.exe` is refused: WSL interop would
+   run it without the isolated folders, on the signed-in user's profile), with `WSLENV` empty. One check or
+   save per tree at a time (`flock` on `build/route-gate/.lock`; a second one exits 2) and one save per
+   reference store (`ALBW_GATE_REF/.lock`); each invocation creates its own `build/route-gate/<stamp>[-N]/`
+   and never removes a folder it did not create.
+6. **Reference store** default `${XDG_DATA_HOME:-~/.local/share}/albw-route-gate/`, a sibling of the
+   game's `albw-port` folder, not inside it.
+7. **`--variant`** runs one baseline / variant pair by default (`--pairs N`); four concurrent llvmpipe
+   processes invite the class splits the gate manages.
+8. **`route: blocked` is not a default forbid** (it is `goto`'s designed soft-continue); `vane` forbids it.
+9. **Inputs between routes:** `from=ROUTE` (that route's save folder) and `state=ROUTE:SLOT` (its save
+   state): a passing run of the same invocation (its own file or exit 2, never an older reference; with
+   `--variant`, each run takes the file of the same run of the route before it: `ssfresh` `var2` loads the
+   state of `ss` `var2`), else
+   `ALBW_GATE_REF/ROUTE/`, else exit 2. Routes run in dependency order.
+10. **A failed route step or a crash stops the run 10 s later** (the runner reads the log as it grows): the
+    half of `SPEC-matched-coverage-scaling.md` L7 that needs no game change. `ALBW_SMOKE_EXIT` was not
+    added.
+11. **`save_compare.py` skips `backup/auto-NN/`**, the start-up copies a run that begins from a save makes.
+12. **Sets:** `quick` = r7000, `states` = ss ssfresh, `bugs` = death death_quit ssstress, `all` = every
+    route not marked `experimental=1`; default `vane`. A set never shares a route's name.
+13. **`tools/route_vane.sh` is unchanged** (section 7's change to read `vane.route` is deferred: no gate
+    value). `tools/contact_sheet.py` (standard library) draws the run's shots on FAIL / UNDECIDED, so 4.5's
+    Pillow question is moot.
+14. **New route steps** (debug, `native/platform/platform.c`): `hp N` (Link's live quarter-hearts),
+    `waitdeath [T]` / `waitalive [T]` (FAILED after T frames), the lines `route: player death (action
+    0x98 ...)` and `route: revive` (the fairy's `RESURGE` 0x9A) while a route runs, hearts and the action
+    id in `log`; `mem` (`native/platform/memstat.h`): `route: f=N mem vm=<kB> rss=<kB> peak=<kB> fds=<n>`, the
+    process's own `VmSize`, `VmRSS`, `VmPeak` and open files at that frame (`mem unavailable` on Windows).
+    `albw_debug_player_hp` (`native/runtime/debug_spawn.c`) walks the pointers of
+    `rumble_hooks.c`. Reads only, except `hp`.
+
+### 10.2 Routes and the first runs
+
+WSL (Ryzen 7 5800X3D), Mesa 25.2.8 llvmpipe (LLVM 20.1.2), branch `route-gate` built on master
+`6515ba66`; runs under `/root/.albw-build.lock`, other agents' work on the host (load 2 to 9).
+
+| Route | What | Runs | Result |
+|---|---|---|---|
+| `r7000` | 21 presses, `at 7000;quit` (quits on f=7001) | 2 | class A `eb91ab3735` (the route-7000 note's) both; the first FAILED on the draft's `quit at f=7000` expectation, since fixed |
+| `vane` | section 3's route, in-game save | 3 | class A `873c6dcef3` every run; the save equals `vane.save` (section 3's facts: course 0, scene 0x1A, entry 6, `02 22`, hearts `0C 0C`) |
+| `ss` | `ALBW_SS_AT=5600:save:1,6000:load:1`, to 6400 | 2 | class A `da042c1eeb` both (the note's) |
+| `ssfresh` | fresh process loads ss's state at 300, to 1000 | 4 | `c7c6174120` every run: deterministic, recorded as its only class |
+| `death` | vane save, `hp 0` at the vane, Game Over, Continue | 3 | **the same crash every run** (#175, 10.3); hash `71e1d80c3f` up to it in both gate runs. Since PR #190: PASS, hash `d05f81e7ab` |
+| `death_quit` | the same, Quit game, OK | 2 | title reached, no crash, saves unchanged; hash `396a7cade2` both |
+| `ssstress` | a save and a load, then 31 states to slot 1 with a load before the last | 1 | every save, load and reading in order, no temp file, address space and open files flat (10.4) |
+
+No run landed in class B or later: the host load stayed at 2 to 9 (the SPEC's B run was at 15 to 30).
+
+Wall time: vane 421 to 428 s, r7000 206 to 209 s, ss 196 to 198 s, ssfresh 39 s, death 153 s (to the
+crash), death_quit 200 to 206 s, ssstress 214 to 295 s; `check all` about 25 minutes.
+
+### 10.3 #175 reproduced on Linux: Continue after a Game Over crashed (fixed in PR #190)
+
+**Since the fix (PR #190, BOOT_LOG 235) `death` passes:** Link comes back in his house (course 2 IndoorLight,
+scene 0) with 12 of 12 quarter-hearts, as BOOT_LOG 159d describes. The route checks the course, the scene, that
+he is not at the title's position and that he has hearts left (not how many). What follows is the record of the
+runs before the fix.
+
+Every `death` run (three: one experiment, two through the gate) crashes about 60 frames after
+Continue, while the screen is black (Continue pressed at f=3604..3609, the Game Over screen fades out by
+3660):
+
+```
+==== ALBW crash: SIGSEGV (invalid memory access)
+  fault address 0x4654c5cc  pc 0x4654c5cc  sp 0x5900fa1c  frame 3668
+  bad pc: jumped to memory that is not code
+  return address [sp+0] (the caller): func_002FDCEC+0x33
+  return address candidates on the stack: func_002FDCEC+0xc, func_0030C88C+0x6f, func_004CE004+0x131,
+  func_004C77C8+0xc, func_004AD918+0x9, func_004EFCE8+0xd9, func_00518BCC+0x33, func_0049DA04+0x121,
+  func_0049D774+0x7c, func_00556AE0+0x18, func_0048DD08+0xfa, func_0012ED94+0x97, func_0068AEE0+0x87
+```
+
+The same fault address and stack in every run: an indirect call from `func_002FDCEC` to a heap address
+(not code), so the bug is in shared game code, not a Windows path. Not fixed here (the gate's job is to
+catch it; the fix is PR #190). The death is made with `hp 0`; the game takes it as an
+ordinary death (action 0x98 on the next frame, the normal Game Over menu), and the reporter's deaths were
+in play, so the shortcut is unlikely to matter, but a death by damage was not tried (a spawned
+`EnemySoldierGreen` next to Link did not attack within 2000 frames).
+
+### 10.4 #163 and #68
+
+- **#163 (save states stop being created, 32-bit Windows):** not reproduced on Linux i386: every save and
+  load works, no failed or refused request, no temp file, no leak. `ssstress` reads the process's memory with
+  the route step `mem`, taken by the game itself 10 frames after each save, when the save has freed its
+  buffers, so every reading is like the others (a sampler outside the process could not tell a sample taken
+  during a save from one after it; it is gone). The route warms up with one save and one load, takes a baseline
+  reading, then saves 31 times (a load before the last) with one reading each. The run fails when the log's
+  save, load and `mem` lines are not the route's steps in order (slots included), when any reading is more than
+  `vm_growth_mb` over the lowest before it, when a quarter of the readings set a new high since the lowest (a slow leak that stays under
+  the limit), or when one more file is open.
+  - Seen (kB), a run without the warm-up: 1746988 before the first save, 1786792 after it, and exactly 1786792
+    after each of the next 29. A load keeps the state it read until the next load, once: +101 MB (1890680).
+    Later loads and the frames after them add 0 to 6 MB. The route itself: 1899132 at the baseline and after
+    each of 30 saves, 1905060 after the second load and the last save (+5.8 MB); 8 open files throughout.
+  - The limit is 16 MB: above the 6 MB a clean run can add after a load, far below the two big buffers
+    of a save (about 100 MB each). A leak that starts at any of the 31 saves is seen, also
+    at the last. Not seen: one that stays under 16 MB in total and grows at fewer than 8 of the saves.
+    A build with a deliberate leak (one compression buffer kept at the 11th judged save, one file at the 21st)
+    fails: "address space grew 106 MB (limit 16 MB), from judged save 11 on", "open files grew from judged
+    save 21 on".
+  - While it saves, the game needs about 230 MB more for a moment (`VmPeak`: the uncompressed state and the
+    `compressBound` buffer, about 100 MB each, and the picture), and after a load the 101 MB above on top. A
+    32-bit process near its limit on Windows (2 GB of user space without `/3GB`, or a fragmented 4 GB one) can
+    fail those allocations; `do_save` then says `Save state N failed: compression` or `cannot write state` in
+    the log. The next step is the reporter's `albw.log`; `ssstress` prints `ALBW_PRESS` / `ALBW_ROUTE` to replay
+    the stress by hand on Windows.
+- **#68 (fairy revive / death wipe):** the death route's shots every 4 frames show the iris closing on
+  Link from about f=3220 to a small circle at 3244 and to full black by 3252, 48 frames after the death,
+  then GAME OVER from about 3460: it does not stop on Link, which matches the issue's comment ("goes too
+  far and blanks out the whole screen"). A person has to judge it against the original game; the gate
+  only provides the frames. The fairy revive itself could not be driven: a vane save patched with a fairy
+  in bottle 1 (`0xC3` = 1, `0xDA` = 1, CRCs fixed) still went to Game Over with no `RESURGE`, so there is
+  no `death_fairy` route yet (the bottle bytes, or the bottle owned flag, need checking first).

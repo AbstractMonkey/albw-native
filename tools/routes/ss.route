@@ -1,0 +1,13 @@
+# ss: route-7000's input with a same-process save state at 5600 (busy 3D) and its load at 6000, to 6400
+# (SPEC-high-refresh.md 953). Its state is the input of ssfresh, so it must load in a fresh process: a state
+# saved with "- this run only" at the end of the line (no fixed addresses) does not.
+desc=same-process save state 5600 / load 6000
+press=@tools/overnight/route_press.txt:21
+route=at 6400;quit
+env=ALBW_SS_AT=5600:save:1,6000:load:1
+hash=classes
+lines=6400
+prefix=2667
+timeout=1200
+expect=^savestate: Saved state 1 \(\d+ MB\)$
+expect=^savestate: Loaded state 1
