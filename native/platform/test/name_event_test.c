@@ -604,6 +604,9 @@ int main(void) {
     MENU(EVENTS(STICK(0), KEY(ESCAPE), STICK(30000)), 0, 0, "");   /* let go in the game */
     MENU(EVENTS(STICK(30000), STICK(0)), 0, 0, "");
     CHECK(moves == 1);
+    MENU(EVENTS(STICK(30000), KEY(ESCAPE)), 0, 0, "");   /* let go in the game, unseen here */
+    MENU(EVENTS(STICK(30000)), 0, 0, "");
+    CHECK(moves == 1);
     MENU(EVENTS(KEY(ESCAPE), {.type = SDL_EVENT_GAMEPAD_REMOVED}, {.type = SDL_EVENT_GAMEPAD_ADDED}, KEY_UP(ESCAPE),
                 {.type = SDL_EVENT_WINDOW_MOVED}, {.type = SDL_EVENT_WINDOW_FOCUS_LOST}), 0, 0, "");
     CHECK(input_events == 5 && geom_events == 1 && focus_events == 1 && !g_quit_req);
