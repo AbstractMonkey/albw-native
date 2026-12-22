@@ -854,6 +854,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l);
 /* on-screen controls (vpad.c, #included after menu.c) */
 static void vpad_layout(int ww, int wh, Layout *l);
 static int vpad_event(const SDL_Event *e);
+static void vpad_follow(const SDL_Event *e);
 static uint32_t vpad_keys(void);
 static int vpad_stick(int16_t *sx, int16_t *sy);
 static int vpad_touch(int *tx, int *ty);

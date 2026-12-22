@@ -2067,6 +2067,9 @@ static MENU_NOINLINE void menu_search_pad(void) {
      * controller's removal too) do not pass menu_event: a prompt armed for a controller unplugged there would
      * otherwise survive a cancelled search */
     menu_disarm_confirm();
+#ifdef ALBW_ANDROID
+    vpad_menu_reset();   /* a finger on the menu lifts over the box, unseen here */
+#endif
     int ok = plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
     if (g_quit_req) {   /* a window closed during Name Entry (ne_event ate the event): leave the menu too */
         g_menu_open = 0;
@@ -2197,6 +2200,9 @@ static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
 }
 
 static MENU_NOINLINE void menu_event(const SDL_Event *e) {
+#ifdef ALBW_ANDROID
+    vpad_follow(e);   /* a finger the game still holds */
+#endif
     if (!g_menu_open && menu_closed_event(e)) return;
 #ifdef ALBW_ANDROID
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
@@ -3330,6 +3336,9 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     SDL_Window *tw = menu_window();
     float pd = SDL_GetWindowPixelDensity(tw);
     plat_qol_event(e);   /* background mute and cursor auto-hide while Name Entry is up, as in menu_event */
+#ifdef ALBW_ANDROID
+    vpad_follow(e);   /* a finger the game still holds */
+#endif
     if (!g_ne_open) {   /* answered */
         switch (e->type) {
         case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; return;

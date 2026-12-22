@@ -4,7 +4,7 @@
  * poll, so the menu it was opened from never acts on what came with the answer; the menu acts on nothing after the event
  * that closed it. SDL, the window, the drawing and the menu's rows are stand-ins; its queue is a list of frames, as
  * SDL_PollEvent ends one poll at the events pumped for it. Built a second time with ALBW_ANDROID: the touch bridge and
- * the real vpad.c with it. */
+ * the real vpad.c with it, and what the game's fingers hold after the box or the menu. */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -80,6 +80,7 @@ static void SDL_GL_SwapWindow(SDL_Window *w) { (void)w; }
 #ifdef ALBW_ANDROID   /* the layout and what vpad.c needs */
 #define VPAD_SHIM_MENU
 #include "vpad_shim.inc"
+static void vpad_follow(const SDL_Event *e);
 #else
 enum { SCREEN_TOP, SCREEN_BOTTOM };
 typedef struct { int ww, wh; } Layout;
@@ -282,6 +283,104 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
 #define FINGER_EV(what, id, fx, fy) {.type = SDL_EVENT_FINGER_##what, .tfinger = {.fingerID = id, .x = fx, .y = fy}}
 #define ONE(k) (1u << (k))
 
+#ifdef ALBW_ANDROID
+/* fingers in the game (vpad_event, as plat_poll does), then the box or the menu over e; n_held: the fingers still held
+ * in the game after it, keys / pad / pen: what they hold */
+static void game(const SDL_Event *e, int n) {
+    for (int i = 0; i < n; i++) CHECK(vpad_event(&e[i]) == 1);
+}
+static void held(int n_held, uint32_t keys, int pad, int pen) {
+    int16_t sx = 0, sy = 0;
+    int tx, ty, p = vpad_stick(&sx, &sy) ? (sx > 0 ? 1 : -1) : 0, t = vpad_touch(&tx, &ty);
+    if (vp_nf != n_held || vpad_keys() != keys || p != pad || t != pen) {
+        fprintf(stderr, "name_event_test.c:%d: in the game after it %d finger(s) (want %d), keys %#x (want %#x), circle pad %d (want %d), stylus %d (want %d)\n",
+                line, vp_nf, n_held, vpad_keys(), keys, p, pad, t, pen);
+        fails++;
+    }
+    vp_nf = 0;
+}
+#define GAME line = __LINE__, game
+#define HELD line = __LINE__, held
+
+static void test_held_fingers(void) {
+    layout_defaults(&g_layout_cfg);
+    g_layout_cfg.touch_controls = LAYOUT_TOUCH_ON;
+    t_ww = 1920, t_wh = 1080;
+    plat_layout_update();
+    float ax = 0, ay = 0, bx = 0, by = 0;   /* A, B, the circle pad's right and left, the bottom screen */
+    for (int i = 0; i < vp_nbtn; i++) {
+        if (vp_btn[i].key == KEY_A) ax = vp_btn[i].x / t_ww, ay = vp_btn[i].y / t_wh;
+        if (vp_btn[i].key == KEY_B) bx = vp_btn[i].x / t_ww, by = vp_btn[i].y / t_wh;
+    }
+    float px = (vp_px + vp_pr * 0.8f) / t_ww, lx = (vp_px - vp_pr * 0.8f) / t_ww, py = vp_py / t_wh;
+    const LayoutRect *b = &g_layout.r[SCREEN_BOTTOM];
+    float tx = (b->x + b->w / 2.0f) / t_ww, ty = (b->y + b->h / 2.0f) / t_wh;
+    const SDL_Event down[] = {FINGER_EV(DOWN, 1, px, py), FINGER_EV(DOWN, 2, ax, ay), FINGER_EV(DOWN, 3, tx, ty)};
+#define DOWN3 GAME(down, 3)
+#define UP3 FINGER_EV(UP, 1, px, py), FINGER_EV(UP, 2, ax, ay), FINGER_EV(CANCELED, 3, tx, ty)
+    DOWN3;
+    HELD(3, KEY_A, 1, 1);
+
+    /* lifted while the menu, the name box, or the search's box over the menu is open; also after what closed it */
+    DOWN3;
+    MENU(EVENTS(NEXT_FRAME, UP3, NEXT_FRAME, KEY(ESCAPE)), 0, 0, "");
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    MENU(EVENTS(NEXT_FRAME, KEY(AC_BACK), UP3), 0, 0, "");
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    BOX(EVENTS(TEXT("a"), UP3, NEXT_FRAME, KEY(RETURN)), 1, "a", 0);
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    BOX(EVENTS(TEXT("a"), KEY(RETURN), UP3), 1, "a", 0);
+    HELD(0, 0, 0, 0);
+    DOWN3;
+    MENU(EVENTS(PAD(BACK), NEXT_FRAME, UP3, KEY(ESCAPE), NEXT_FRAME, KEY(ESCAPE)), 0, 1, "");
+    HELD(0, 0, 0, 0);
+    /* while a key binding waits */
+    menu_row = MI_BIND_BASE;
+    DOWN3;
+    MENU(EVENTS(KEY(RETURN), NEXT_FRAME, UP3, KEY(ESCAPE), KEY(ESCAPE)), 0, 0, "");
+    HELD(0, 0, 0, 0);
+    menu_row = MI_SS_SAVE;
+
+    /* a tap on the bottom screen opens the box: the same finger number then types and answers */
+    GAME(&down[2], 1);
+    BOX(EVENTS(TEXT("a"), FINGER_EV(UP, 3, tx, ty), NEXT_FRAME, FINGER_EV(DOWN, 3, 0.75f, 0.75f)), 1, "a", 0);
+    GAME(EVENTS(FINGER_EV(MOTION, 3, tx, ty)));
+    HELD(0, 0, 0, 0);
+
+    /* still held: still held in the game, where it is now */
+    DOWN3;
+    MENU(EVENTS(NEXT_FRAME, KEY(ESCAPE)), 0, 0, "");
+    HELD(3, KEY_A, 1, 1);
+    DOWN3;
+    BOX(EVENTS(FINGER_EV(MOTION, 1, lx, py), FINGER_EV(MOTION, 2, bx, by), KEY(RETURN)), 1, "Link", 0);
+    HELD(3, KEY_B, -1, 1);
+    DOWN3;
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(MOTION, 1, lx, py), FINGER_EV(MOTION, 2, bx, by), KEY(ESCAPE)), 0, 0, "");
+    GAME(EVENTS(FINGER_EV(UP, 2, bx, by)));
+    HELD(2, 0, -1, 1);
+
+    /* a finger that goes down over the menu or the box is theirs: nothing in the game, also when lifted there */
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, px, py), FINGER_EV(MOTION, 1, lx, py), KEY(ESCAPE)), 0, 0, "");
+    GAME(EVENTS(FINGER_EV(MOTION, 1, px, py)));
+    HELD(0, 0, 0, 0);
+    BOX(EVENTS(FINGER_EV(DOWN, 1, px, py), FINGER_EV(DOWN, 2, ax, ay)), 0, "Link", 0);   /* (the first on Cancel) */
+    GAME(EVENTS(FINGER_EV(MOTION, 1, px, py), FINGER_EV(UP, 1, px, py), FINGER_EV(UP, 2, ax, ay)));
+    HELD(0, 0, 0, 0);
+
+    /* the menu's own finger, lifted while the search's box is up: the next finger is taken, and drags nothing */
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), PAD(BACK), NEXT_FRAME, FINGER_EV(UP, 1, 0.5f, 0.5f), KEY(ESCAPE),
+                NEXT_FRAME, FINGER_EV(DOWN, 2, 0.5f, 0.5f), FINGER_EV(UP, 2, 0.5f, 0.5f)), 1, 1, "");
+    menu_row = MI_ZOOM;
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.65f, 0.5f), PAD(BACK), NEXT_FRAME, FINGER_EV(UP, 1, 0.65f, 0.5f), KEY(ESCAPE),
+                NEXT_FRAME, FINGER_EV(DOWN, 1, 0.3f, 0.5f), FINGER_EV(MOTION, 1, 0.31f, 0.5f), KEY(ESCAPE)), 0, 1, "");
+    CHECK(slides == 1);
+    menu_row = MI_SS_SAVE;
+}
+#endif
+
 int main(void) {
     /* typed text, also in several frames */
     BOX(EVENTS(TEXT("Zo\xC3\xAB"), KEY(RETURN)), 1, "Zo\xC3\xAB", 0);
@@ -421,6 +520,7 @@ int main(void) {
     MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), NEXT_FRAME, KEY(AC_BACK), FINGER_EV(UP, 1, 0.5f, 0.5f)), 0, 0, "");
     MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f),
                 FINGER_EV(DOWN, 1, 0.5f, 0.5f), FINGER_EV(UP, 1, 0.5f, 0.5f)), 0, 0, "");
+    test_held_fingers();
 #endif
     menu_row = MI_SS_SAVE, g_menu_cur = 0;
 
