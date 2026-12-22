@@ -449,8 +449,9 @@ const char *albw_trf(const char *en) __attribute__((format_arg(1)));    /* the s
 #define TRF(slot, en)       albw_trf(en)              /* a printf format: conversions compared, %% for the sign */
 #define TRC(slot, ctx, en)  albw_trc(ctx "\004" en)   /* one English word that needs two translations */
 #define N_(slot, en)        en                        /* plain text in a table; TRV(p) where it is shown */
+#define NC_(slot, ctx, en)  ctx "\004" en             /* the same with a context (the values of "vibration", "show fps") */
 #define NF_(slot, en)       en                        /* a format in a table or header; TRFV(p) where it is used */
-#define TRV(p)              albw_tr(p)
+#define TRV(p)              albw_trc(p)               /* plain text too: without a "\004" the whole text is the key */
 #define TRFV(p)             albw_trf(p)
 
 void menu_lang_set(int lang);            /* ML_EN .. ML_ZH */
@@ -596,7 +597,7 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, unavailable. The toast says the outcome in the menu's language and adds the English reason. `g_note`, the log and the window title stay as they are |
 | "Updated to ..." | the three texts the launchers send (`Updated to X`, `Rolled back to X`, `Update to X failed to start - went back to Y`) are recognised and shown translated; others as they come. Launchers keep sending ASCII English |
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
-| `snprintf` into them | `ui_fmt()`: the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
+| `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
 | Search | each row is matched in the menu's language **and** in English; accents are folded (`resolution` finds `Résolution`) |
 | Bug report | `qol_report_text` runs under `menu_lang_force_english(1)`, which also makes the two language rows give English names (4.3), and adds `menu language: zh (set)` |
 
