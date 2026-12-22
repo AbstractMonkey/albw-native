@@ -332,6 +332,43 @@ static void test_layout_roundtrip(void) {
 static char g_opened[512];
 static int g_open_ok = 1;
 static int mock_open(const char *url) { snprintf(g_opened, sizeof g_opened, "%s", url); return g_open_ok; }
+/* the launchers' messages (windows/update_install.h, albw-update.sh, AppRun): found among the known ones, their words
+ * taken out, and written again as they came; any other goes through as it is */
+static void test_startup_text(void) {
+    static const struct { const char *status, *a, *b; } T[] = {
+        {"Updated to v0.8.0 (backup in backup-0.7.0/)", "v0.8.0", "backup-0.7.0/"},
+        {"Updated to v0.8.0", "v0.8.0", ""},
+        {"Rolled back to 0.7.0", "0.7.0", ""},
+        {"Update to v0.8.0 failed to start - went back to v0.7.0", "v0.8.0", "v0.7.0"},
+        {"Updated to v0.8.0 (backup in backup-0.7.0/) twice", NULL, NULL},
+        {"Updated to ", NULL, NULL},
+        {"Update failed: 100% of %s", NULL, NULL},
+        {"", NULL, NULL},
+    };
+    static const char *const known[] = {"Updated to %s (backup in %s)", "Updated to %s", "Rolled back to %s",
+                                        "Update to %s failed to start - went back to %s"};
+    char s[160], v[2][80];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        setenv(ALBW_UPD_STATUS_ENV, T[i].status, 1);
+        update_ui_init(g_dir, "0.8.0");
+        update_ui_startup_text(s, sizeof s);
+        CHECK_STR(s, T[i].status);
+        for (size_t k = 0; k < sizeof known / sizeof *known; k++) {
+            v[1][0] = 0;
+            int hit = update_ui_match(T[i].status, known[k], v);
+            CHECK(hit == (T[i].a && i == k));
+            if (hit) { CHECK_STR(v[0], T[i].a); CHECK_STR(v[1], T[i].b); }
+        }
+    }
+    char word[120];   /* longer than the room for a word: not one of the known messages */
+    memset(word, 'v', sizeof word - 1);
+    word[sizeof word - 1] = 0;
+    snprintf(s, sizeof s, "Updated to %s", word);
+    CHECK(!update_ui_match(s, known[1], v));
+    unsetenv(ALBW_UPD_STATUS_ENV);
+    update_ui_init(g_dir, "0.8.0");
+}
+
 static void force_poll(void) { g_upd.last_poll = 0; g_upd.last_read = 0; }
 
 static void test_ui(void) {
@@ -778,6 +815,7 @@ int main(void) {
     test_cfg_enabled();
     test_layout_roundtrip();
     test_ui();
+    test_startup_text();
     test_phase2_validators_and_json();
     test_long_utf8_cfg_dir();
     char cmd[300];

@@ -193,17 +193,22 @@ typedef struct {
 
 /* Name Entry keypads: Latin only (no switch key), Latin or Arabic letters with the switch key */
 enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
-#define UI_NE_TITLE "Enter Name"
+/* TR: title of the box in which the player types a name */
+#define UI_NE_TITLE N_(NAME, "Enter Name")
 /* With the Arabic language (the switch key), right of the title at the hint's size: the game draws an Arabic
  * name only in Arabic (blank in any other language; the save keeps it). The short one is for narrow panels. */
-#define UI_NE_NOTE_AR       "Arabic names show only in Arabic"
-#define UI_NE_NOTE_AR_SHORT "Shown only in Arabic"
+/* TR: a name in Arabic letters is seen only while the game's language is Arabic */
+#define UI_NE_NOTE_AR       N_(NAME, "Arabic names show only in Arabic")
+/* TR: the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic */
+#define UI_NE_NOTE_AR_SHORT N_(NAME, "Shown only in Arabic")
 /* Name Entry's action buttons' labels (menu.c ne_draw). The letter switch names the other keypad: "ABC" on the Arabic
  * letters; on the Latin ones Arabic "عربي", here in visual order (rtl_visual_line: native/arabic/test.cpp checks). */
-#define UI_NE_BTN_SPACE   "Space"
-#define UI_NE_BTN_DELETE  "Delete"
-#define UI_NE_BTN_CANCEL  "Cancel"
-#define UI_NE_BTN_OK      "OK"
+/* TR: button that types a space */
+#define UI_NE_BTN_SPACE   N_(BUTTON, "Space")
+/* TR: button that deletes the last letter */
+#define UI_NE_BTN_DELETE  N_(BUTTON, "Delete")
+#define UI_NE_BTN_CANCEL  N_(BUTTON, "Cancel")
+#define UI_NE_BTN_OK      N_(BUTTON, "OK")
 #define UI_NE_BTN_LATIN   "ABC"
 #define UI_NE_BTN_ARABIC_VIS { 0xFEF2, 0xFE91, 0xFEAE, 0xFECB }
 /* Name Entry's legend in its hint line (ui_ne_legend; ui_layout_test checks that it fits the hint whole at 10 px
@@ -211,14 +216,28 @@ enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
  * and, with the Arabic letters, alt. The middle one drops "Pad:". The last one with a controller drops the keys
  * (the on-screen OK, Cancel and letter switch buttons stand for Enter, Esc and Tab); with no controller it keeps
  * them and drops the pad's buttons instead (Codex review round 2 R1). */
-#define UI_NE_LEGEND        "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_MID    "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_PAD    "Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_KEYS   "Type name / Enter OK / Esc Cancel"
-#define UI_NE_LEGEND_AR     "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_MID "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_PAD "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_KEYS "Enter OK / Esc Cancel / Tab Letters"
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B"; Pad: on a controller */
+#define UI_NE_LEGEND        NF_(NAME, "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B" */
+#define UI_NE_LEGEND_MID    NF_(NAME, "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B" */
+#define UI_NE_LEGEND_PAD    NF_(NAME, "Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: the keys: type the name, Enter is OK, Esc is Cancel */
+#define UI_NE_LEGEND_KEYS   N_(NAME, "Type name / Enter OK / Esc Cancel")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, as Tab does, e.g. "Y"; Pad: on a controller */
+#define UI_NE_LEGEND_AR     NF_(NAME, "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y" */
+#define UI_NE_LEGEND_AR_MID NF_(NAME, "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y" */
+#define UI_NE_LEGEND_AR_PAD NF_(NAME, "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters */
+#define UI_NE_LEGEND_AR_KEYS N_(NAME, "Enter OK / Esc Cancel / Tab Letters")
 
 /* Font atlas decompression & UTF-8 text measurement */
 int ui_lz4_decode_block(const uint8_t *src, int slen, uint8_t *dst, int dst_len);

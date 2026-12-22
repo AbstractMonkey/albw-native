@@ -311,15 +311,15 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
                              const char *alt, float px, float max_w, int max_lines, float *fit_px, int *lines) {
     char v[3][UI_LEGEND_BYTES];
     if (arabic) {
-        snprintf(v[0], sizeof v[0], UI_NE_LEGEND_AR, confirm, cancel, alt);
-        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_AR_MID, confirm, cancel, alt);
-        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_AR_PAD, confirm, cancel, alt);
-        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_AR_KEYS);
+        ui_fmt(v[0], sizeof v[0], TRFV(UI_NE_LEGEND_AR), confirm, cancel, alt);
+        ui_fmt(v[1], sizeof v[1], TRFV(UI_NE_LEGEND_AR_MID), confirm, cancel, alt);
+        if (pad) ui_fmt(v[2], sizeof v[2], TRFV(UI_NE_LEGEND_AR_PAD), confirm, cancel, alt);
+        else ui_fmt(v[2], sizeof v[2], "%s", TRV(UI_NE_LEGEND_AR_KEYS));
     } else {
-        snprintf(v[0], sizeof v[0], UI_NE_LEGEND, confirm, cancel);
-        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_MID, confirm, cancel);
-        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_PAD, confirm, cancel);
-        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_KEYS);
+        ui_fmt(v[0], sizeof v[0], TRFV(UI_NE_LEGEND), confirm, cancel);
+        ui_fmt(v[1], sizeof v[1], TRFV(UI_NE_LEGEND_MID), confirm, cancel);
+        if (pad) ui_fmt(v[2], sizeof v[2], TRFV(UI_NE_LEGEND_PAD), confirm, cancel);
+        else ui_fmt(v[2], sizeof v[2], "%s", TRV(UI_NE_LEGEND_KEYS));
     }
     const char *const all[3] = { v[0], v[1], v[2] };
     float min_px = ui_minf(10.0f, px);
@@ -329,7 +329,7 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
         for (float q = px;; q = ui_maxf(q * 0.95f, min_px)) {
             int cut = ui_ne_split2(all[k], q, max_w);
             if (cut >= 0) {
-                if (n) snprintf(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
+                if (n) ui_fmt(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
                 *fit_px = q;
                 *lines = 2;
                 return k;
@@ -337,7 +337,7 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
             if (q <= min_px) break;
         }
     }
-    if (n) snprintf(buf, n, "%s", all[k]);
+    if (n) ui_fmt(buf, n, "%s", all[k]);
     return k;
 }
 
@@ -1033,9 +1033,9 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
  * verifier N1) */
 static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
     char b[UI_LEGEND_BYTES];
-    if (!pad) snprintf(b, sizeof b, "%s", arabic ? UI_NE_LEGEND_AR_KEYS : UI_NE_LEGEND_KEYS);
-    else if (arabic) snprintf(b, sizeof b, UI_NE_LEGEND_AR_PAD, pad[0], pad[1], pad[2]);
-    else snprintf(b, sizeof b, UI_NE_LEGEND_PAD, pad[0], pad[1]);
+    if (!pad) ui_fmt(b, sizeof b, "%s", arabic ? TRV(UI_NE_LEGEND_AR_KEYS) : TRV(UI_NE_LEGEND_KEYS));
+    else if (arabic) ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_AR_PAD), pad[0], pad[1], pad[2]);
+    else ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_PAD), pad[0], pad[1]);
     if (ui_text_width(b, 10.0f) <= max_w) return 1;
     return ui_ne_split2(b, 10.0f, max_w) >= 0 ? 2 : 1;
 }
@@ -1100,8 +1100,8 @@ UI_NOINLINE void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, 
     hint_h *= (float)hint_lines;
     /* round 2 R3: the note in its own row under the title where the title row (after the title at menu.c ne_draw's
      * size and a gap) cannot hold the short one at 9 px */
-    float title_tw = ui_text_width(UI_NE_TITLE, ui_maxf(16.0f * dp, 14.0f)) + 12.0f * dp;
-    int note_row = has_switch && pw - pad * 2.0f - title_tw < ui_text_width(UI_NE_NOTE_AR_SHORT, 9.0f);
+    float title_tw = ui_text_width(TRV(UI_NE_TITLE), ui_maxf(16.0f * dp, 14.0f)) + 12.0f * dp;
+    int note_row = has_switch && pw - pad * 2.0f - title_tw < ui_text_width(TRV(UI_NE_NOTE_AR_SHORT), 9.0f);
     float note_h = note_row ? (short_h ? 16.0f : 18.0f) * dp : 0.0f;
 
     float fixed_v = top_pad + title_h + note_h + gap1 + field_h + gap2 +
@@ -1203,8 +1203,8 @@ UI_NOINLINE float ui_ne_button_px(const UiNeLayout *l, float px) {
         ui_glyph_ink_y(g, &up, &down);
     }
     const struct { const char *s; UiRect r; } b[5] = {
-        { UI_NE_BTN_LATIN, l->lang_btn }, { UI_NE_BTN_SPACE, l->space_btn }, { UI_NE_BTN_DELETE, l->del_btn },
-        { UI_NE_BTN_CANCEL, l->cancel_btn }, { UI_NE_BTN_OK, l->ok_btn },
+        { UI_NE_BTN_LATIN, l->lang_btn }, { TRV(UI_NE_BTN_SPACE), l->space_btn }, { TRV(UI_NE_BTN_DELETE), l->del_btn },
+        { TRV(UI_NE_BTN_CANCEL), l->cancel_btn }, { TRV(UI_NE_BTN_OK), l->ok_btn },
     };
     float fit = px;
     for (int i = 0; i < 5; i++) {

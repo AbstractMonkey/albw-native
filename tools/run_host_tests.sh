@@ -921,6 +921,14 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/qol.c native/platform/test/qol_test.c -lm -lz -o "$TMP/qol_test$m" || return 1
         "$TMP/qol_test$m" || return 1
+        # the bug report's text is English in every menu language (qol_plat.c ALBW_REPORT_BLOCK, a French test table)
+        sed -n '/ALBW_REPORT_BLOCK_BEGIN/,/ALBW_REPORT_BLOCK_END/p' native/platform/qol_plat.c > "$TMP/report_block.inc" || return 1
+        grep -q 'size_t qol_report_text(char \*buf, size_t cap)' "$TMP/report_block.inc" \
+            || { echo "qol_plat.c: no ALBW_REPORT_BLOCK with qol_report_text" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/menu_lang.c native/platform/test/report_text_test.c -o "$TMP/report_text_test$m" || return 1
+        "$TMP/report_text_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
             native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
         "$TMP/readback_test$m" || return 1

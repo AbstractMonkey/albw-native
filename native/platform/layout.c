@@ -2,6 +2,7 @@
  * Compiled into the SDL backend by platform.c (#include, so the existing build scripts need no
  * change) and as its own translation unit by the Qt frontend. */
 #include "layout.h"
+#include "menu_lang.h"   /* N_(): the names are English here; the menu translates them where it draws them */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -33,8 +34,17 @@ void layout_native_size(int screen, int *w, int *h) {
 }
 
 static const char *const NAMES[LAYOUT_PRESET_COUNT] = {
-    "Default (top above bottom)", "Side by side", "Large top + small bottom",
-    "Picture in picture", "Top screen only", "Bottom screen only", "Custom"};
+    /* TR: how the game's two screens are arranged in the window: the top one above the bottom one */
+    N_(VALUE, "Default (top above bottom)"),
+    /* TR: how the game's two screens are arranged in the window */
+    N_(VALUE, "Side by side"),
+    /* TR: how the game's two screens are arranged in the window */
+    N_(VALUE, "Large top + small bottom"),
+    /* TR: how the game's two screens are arranged in the window: the bottom one lies over a corner of the top one */
+    N_(VALUE, "Picture in picture"),
+    N_(VALUE, "Top screen only"), N_(VALUE, "Bottom screen only"),
+    /* TR: how the game's two screens are arranged in the window: as the player dragged them */
+    N_(VALUE, "Custom")};
 static const char *const KEYS[LAYOUT_PRESET_COUNT] = {
     "default", "side_by_side", "large_top", "pip", "top_only", "bottom_only", "custom"};
 

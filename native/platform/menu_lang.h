@@ -37,6 +37,7 @@ const char *albw_trf(const char *en) __attribute__((format_arg(1)));    /* the s
 
 void menu_lang_set(int lang);            /* ML_EN .. ML_ZH; anything else: English */
 int  menu_lang_get(void);
+const char *menu_lang_key(int lang);     /* "fr": the language as logs, reports and layout.cfg name it */
 int  menu_lang_force_english(int on);    /* every lookup gives English (the bug report); returns the state before */
 
 /* snprintf for a text that is shown: a character that the end of the buffer cuts through is left out whole */

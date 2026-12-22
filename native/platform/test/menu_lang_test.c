@@ -60,6 +60,11 @@ static void lookup(void) {
     num("not a language", menu_lang_get(), ML_EN);
     menu_lang_set(ML_AUTO);
     num("Auto is no language", menu_lang_get(), ML_EN);
+    is("the first key", menu_lang_key(ML_AUTO), "auto");
+    is("English's key", menu_lang_key(ML_EN), "en");
+    is("Arabic's key", menu_lang_key(ML_AR), "ar");
+    is("the last key", menu_lang_key(ML_ZH), "zh");
+    is("no language's key", menu_lang_key(ML_COUNT), "auto");
 }
 
 static void force_english(void) {

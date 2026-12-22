@@ -18,6 +18,10 @@ static int g_menu_lang_english;   /* menu_lang_force_english */
 
 void menu_lang_set(int lang) { g_menu_lang = lang > ML_AUTO && lang < ML_COUNT ? lang : ML_EN; }
 int menu_lang_get(void) { return g_menu_lang; }
+const char *menu_lang_key(int lang) {
+    static const char *const key[ML_COUNT] = { "auto", "en", "fr", "de", "it", "es", "ar", "pt", "zh" };
+    return key[lang > ML_AUTO && lang < ML_COUNT ? lang : ML_AUTO];
+}
 
 int menu_lang_force_english(int on) {
     int before = g_menu_lang_english;

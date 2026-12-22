@@ -3,6 +3,7 @@
  * The bottom screen is laid over the top one. The game also draws the selected item's description on the top
  * screen, where the menu would cover it. So a dimmed still of the game is shown behind the menu, and the
  * description is a popup (Y). A line at the bottom names the buttons. */
+#include "menu_lang.h"
 
 typedef struct {
     int page;    /* ALBW_PAGE_* */
@@ -116,14 +117,17 @@ static void info_popup(const Layout *l) {
 }
 
 static const char *pause_help_text(void) {
-    if (g_pause.info) return "Y / B: Close";
+    if (g_pause.info) return TR(PAUSE, "Y / B: Close");
     switch (g_pause.page) {
     case ALBW_PAGE_ITEMS:
-        return g_pause.pouch ? "A: Set to Y    X: Set to X    Y: Info    L / R: Page    B: Close"
-                             : "A: Set to Y    Y: Info    L / R: Page    B: Close";
-    case ALBW_PAGE_GEAR: return "Y: Info    L / R: Page    B: Close";
-    case ALBW_PAGE_MAP: return "A: Select    L / R: Page    B: Close";
-    default: return "A: Select    B: Close";   /* Warp: no page turn */
+        /* TR: the game's buttons and what they do: A puts the chosen item on the Y button, X puts it on the X button, Y
+         * describes it, L and R go to the page before or after, B closes. Four spaces between the parts */
+        return g_pause.pouch ? TR(PAUSE, "A: Set to Y    X: Set to X    Y: Info    L / R: Page    B: Close") :
+               /* TR: as the line with "X: Set to X", without it */
+               TR(PAUSE, "A: Set to Y    Y: Info    L / R: Page    B: Close");
+    case ALBW_PAGE_GEAR: return TR(PAUSE, "Y: Info    L / R: Page    B: Close");
+    case ALBW_PAGE_MAP: return TR(PAUSE, "A: Select    L / R: Page    B: Close");
+    default: return TR(PAUSE, "A: Select    B: Close");   /* Warp: no page turn */
     }
 }
 

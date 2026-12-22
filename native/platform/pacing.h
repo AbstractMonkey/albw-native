@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include "menu_lang.h"   /* N_() */
 
 #define PACE_NS_PER_S      1000000000ull
 #define PACE_PERIOD_NS     16666667ull     /* one 60 Hz frame, rounded up (the default lock period) */
@@ -465,9 +466,20 @@ enum {
 };
 
 static inline const char *pace_sub_reason_name(int r) {
-    static const char *const N[PACE_SUB_REASONS] = {"ok", "frame rate 60", "no frame interpolation here",
-                                                    "legacy pacing", "vsync off", "not a 120 Hz display",
-                                                    "swap interval 1 refused", "the top screen's window does not wait for vsync"};
+    static const char *const N[PACE_SUB_REASONS] = {   /* English for the log; the menu translates (TRV) */
+        "ok", "frame rate 60",
+        /* TR: why 120 pictures a second are not possible, after "Saved; 120 Hz is off here:": this version cannot make them */
+        N_(NOTE, "no frame interpolation here"),
+        /* TR: why 120 pictures a second are not possible: ALBW_PACING_LEGACY is set, an old way to time the pictures */
+        N_(NOTE, "legacy pacing"),
+        /* TR: why 120 pictures a second are not possible: the setting VSync is off */
+        N_(NOTE, "vsync off"),
+        /* TR: why 120 pictures a second are not possible: the display's refresh rate is another one */
+        N_(NOTE, "not a 120 Hz display"),
+        /* TR: why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display */
+        N_(NOTE, "swap interval 1 refused"),
+        /* TR: why 120 pictures a second are not possible */
+        N_(NOTE, "the top screen's window does not wait for vsync")};
     return r >= 0 && r < PACE_SUB_REASONS ? N[r] : "?";
 }
 

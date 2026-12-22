@@ -30,6 +30,7 @@ ALLOWED = {
                                                                           'Nintendo'],
     'numbers and units': ['60 Hz', '120 Hz', '24 h', '%dx (%dp)', '1x (400x240)', '%d Hz'],
     'version of a build without one': ['dev'],
+    'pace_sub_reason_name: only in the log': ['ok', 'frame rate 60'],
 }
 ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 
@@ -43,8 +44,8 @@ SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scope_suf
           'menu_bind_conflict', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_pad_legend', 'menu_draw',
           'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
           'ui_draw_prewarm_card', 'plat_qol_slot_preview', 'pause_help_text', 'qol_cvd_name', 'layout_preset_name', 'NAMES',
-          'pace_sub_reason_name', 'update_ui_status_text', 'update_ui_banner_text', 'update_ui_open_releases',
-          'ui_ne_legend', 'ui_ne_hint_lines', 'UI_NE_*')
+          'pace_sub_reason_name', 'update_ui_startup_text', 'update_ui_status_text', 'update_ui_banner_text',
+          'update_ui_open_releases', 'ui_state_date', 'ui_state_note', 'ui_ne_legend', 'ui_ne_hint_lines', 'UI_NE_*')
 # buffers of shown text: written with ui_fmt, never compared
 SHOWN = {'lbl', 'val', 'lbls', 'vals', 'def_buf', 'def_txt', 'conf_txt', 'pnote', 'zbuf', 'zval', 'sbuf', 'badge_txt',
          'padleg'}

@@ -609,7 +609,8 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
         glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
     } else {
         ui_rect(inner, UI_COL_SURFACE);
-        ui_text_centered_y(inner, 0, 4.0f * dp, 12.0f * dp, UI_COL_INK_DIM, "No frame");
+        /* TR: the game has not drawn this screen yet */
+        ui_text_centered_y(inner, 0, 4.0f * dp, 12.0f * dp, UI_COL_INK_DIM, TR(BADGE, "No frame"));
     }
 
     ui_round_rect_outline(inner, 3.0f * dp, 1.0f * dp, UI_COL_BORDER);
@@ -634,14 +635,16 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
     ui_round_rect_outline(wl->preview_card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
     UiRect card = wl->preview_card;
-    const char *live = "LIVE PREVIEW";
+    /* TR: over a small picture of the game as it looks now, in capitals */
+    const char *live = TR(BADGE, "LIVE PREVIEW");
     UiSlotBox badge, tag;
     ui_slot_box(&badge, UI_BOX_BADGE, &wl->m, card, ui_text_width(live, ui_slot_px(UI_BOX_BADGE, &wl->m, card)));
     ui_round_rect(badge.box, 5.0f * dp, UI_COL_EMERALD_SOFT);
     ui_circle(badge.box.x + 10.0f * dp, badge.box.y + badge.box.h * 0.5f, 3.5f * dp, UI_COL_EMERALD);
     ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_EMERALD, live);
 
-    const char *word = g_separate ? "Dual Windows" : is_paused_msg ? "Paused" : NULL;
+    const char *word = g_separate ? /* TR: a window for each of the game's two screens */ TR(BADGE, "Dual Windows") :
+                       is_paused_msg ? /* TR: the game waits while the menu is open */ TR(BADGE, "Paused") : NULL;
     if (word) {
         float x = badge.box.x + badge.box.w;
         ui_slot_box(&tag, UI_BOX_TAG, &wl->m, (UiRect){ x, card.y, card.x + card.w - x, card.h }, 0.0f);
@@ -774,8 +777,10 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         char zbuf[UI_LEGEND_BYTES];
         InputMenuLabels L;   /* the button that really cancels on the active controller (plat_event) */
         input_menu_labels(input_active_pad(NULL, 0), &L);
-        snprintf(zbuf, sizeof zbuf, "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu",
-                 g_layout_cfg.zoom, L.cancel);
+        /* TR: the player tries how far away the camera is, with the left and right keys; Esc or %s goes back to the
+         * menu, e.g. "B" */
+        ui_fmt(zbuf, sizeof zbuf, TRF(LEGEND, "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"),
+               g_layout_cfg.zoom, L.cancel);
         UiSlotBox z;
         ui_slot_box(&z, UI_BOX_ZOOM, &m, window, ui_text_width(zbuf, ui_slot_px(UI_BOX_ZOOM, &m, window)));
         ui_round_rect(z.box, z.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
@@ -831,13 +836,14 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
     ui_round_rect(card, 12.0f * dp, UI_COL_PANEL);
     ui_round_rect_outline(card, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
-    ui_text_clipped_left(title.text, 0.0f, title.px, UI_COL_INK, "Warming Graphics Shaders");
+    /* TR: shaders (small programs for the graphics card) are prepared before the game starts */
+    ui_text_clipped_left(title.text, 0.0f, title.px, UI_COL_INK, TR(CARD, "Warming Graphics Shaders"));
 
     int pct = total > 0 ? (done * 100) / total : 100;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     char cbuf[48];
-    snprintf(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
+    ui_fmt(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
     ui_text_centered_y(title.text, 1, 0.0f, uid_maxf(13.0f * dp, 13.0f), UI_COL_GOLD, cbuf);
 
     UiRect track = { title.text.x, card.y + 52.0f * dp, title.text.w, 16.0f * dp };
@@ -848,8 +854,9 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
         ui_round_rect(fill, track.h * 0.5f, UI_COL_GOLD);
     }
 
+    /* TR: this is done once, at the first start, so that play does not stutter */
     ui_text_clipped_left(line.text, 0.0f, line.px, UI_COL_INK_MUTED,
-                         "First run compiles shaders once for stutter-free play");
+                         TR(CARD, "First run compiles shaders once for stutter-free play"));
 
     ui_end();
 }
