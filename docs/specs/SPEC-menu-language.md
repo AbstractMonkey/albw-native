@@ -588,7 +588,7 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Now | Then |
 |---|---|
 | Label + scope suffix | whole formats: `"%s (this controller)"`, `"%s (all controllers)"`; one sentence per scope in notes |
-| 43 pills `"Default: Off"` ... | `"Default: %s"` with the row's own value text. This also ends two mismatches: "At start" / "At startup", swap "Off" / "Default" |
+| 43 pills `"Default: Off"` ... | `"Default: %s"` with the row's own value text. This also ends four mismatches: "At start" / "At startup", swap "Off" / "Default", front screen "Bottom front" / "Bottom", update check "On" / "Every launch". The 3D scale keeps "Default: 1x (400x240)" beside a row that says "1x (240p)" |
 | `"Particles %s"`, `"Fog %s"`, `"Single-screen: %s shown"`, `"%s: save here%s"`, `"Get / Skip / Update to %s"` with "the update" | a whole text per case |
 | `"Press"` (A) `"or Enter"` on the title | one text, `"Press {A} or Enter"`, split at `{A}` |
 | Conflict list joined by `", "` | the separator is a text of its own (`، ` in Arabic, `、` in Chinese) |

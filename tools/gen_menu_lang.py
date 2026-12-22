@@ -40,8 +40,8 @@ SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0,
          'ui_text_clipped_left': 0, 'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
          'ui_text_wrap': 0, 'ui_osd_toast': 0, 'menu_set_note': 0, 'ui_fmt': 2}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
-SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scope_suffix', 'menu_upd_install_label',
-          'menu_bind_conflict', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_pad_legend', 'menu_draw',
+SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
+          'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_pad_legend', 'menu_draw',
           'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
           'ui_draw_prewarm_card', 'plat_qol_slot_preview', 'pause_help_text', 'qol_cvd_name', 'layout_preset_name', 'NAMES',
           'pace_sub_reason_name', 'update_ui_startup_text', 'update_ui_status_text', 'update_ui_banner_text',

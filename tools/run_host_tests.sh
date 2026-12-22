@@ -995,8 +995,9 @@ EOF
                 grep -q 'menu_disarm_confirm();' &&
             grep -q 'g_confirm_mi == MI_BIND_RESET && reset_clipped' native/platform/menu.c &&
             grep -q 'ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx)' native/platform/menu.c &&
-            grep -q '"Reset (keyboard)?"' native/platform/menu.c && grep -q '"Reset (this controller)?"' native/platform/menu.c &&
-            grep -q '"Reset (all controllers)?"' native/platform/menu.c ||
+            grep -q 'TR(LEGEND, "Reset (keyboard)?")' native/platform/menu.c &&
+            grep -q 'TR(LEGEND, "Reset (this controller)?")' native/platform/menu.c &&
+            grep -q 'TR(LEGEND, "Reset (all controllers)?")' native/platform/menu.c ||
             { echo "menu.c: an armed prompt must disarm on another controller's axis and before the search's Name Entry," \
                    "and a clipped reset prompt must show its scope in the footer" >&2; return 1; }
         if [[ "${SDL_CFLAGS[0]:-}" != -I"$TMP/sdl_stub" ]]; then
@@ -1151,8 +1152,10 @@ suite_layout() {
             native/arabic/test.cpp "$TMP/name_insert.o" -o "$TMP/arabic_test" || return 1
         "$TMP/arabic_test" || return 1
     fi
-    # the menu's translations: the script (each rule on a file that breaks it), then the lookup on its fixture's table
+    # the menu's translations: the script (each rule on a file that breaks it), this tree by its rules (every shown text is
+    # marked), then the lookup on its fixture's table
     python3 tools/tests/gen_menu_lang_test.py || return 1
+    python3 tools/gen_menu_lang.py check || return 1
     for m in "${ARCHES[@]}"; do
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform \
             -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
@@ -1162,7 +1165,7 @@ suite_layout() {
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
         "$TMP/layout_test$m" || return 1
         # the Esc menu cycles languages through layout_language_next with the ROM's region (PR #168 review G7)
-        grep -q 'layout_language_next(menu_language(), dir, albw_rom_usa())' native/platform/menu.c \
+        grep -q 'layout_language_next(menu_game_language(), dir, albw_rom_usa())' native/platform/menu.c \
             || { echo "menu.c: MI_LANG must cycle with layout_language_next(..., albw_rom_usa())" >&2; return 1; }
         # the game (services.c ALBW_CFGLANG_BLOCK) and the Esc menu (layout.c) agree on `language arabic`
         sed -n '/ALBW_CFGLANG_BLOCK_BEGIN/,/ALBW_CFGLANG_BLOCK_END/p' native/sdk/services.c > "$TMP/cfgsvc_block.inc" || return 1
