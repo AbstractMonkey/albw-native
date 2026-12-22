@@ -1,13 +1,26 @@
 /* State byte streams (native/runtime/pmem.c, ALBW_SSBUF_BLOCK): bounds checks that a huge length from a
  * damaged or crafted state file cannot get past by wrapping size_t (GitHub #119). Built -m32 and -m64 by
- * tools/run_host_tests.sh with the block extracted into ssbuf_block.inc. */
+ * tools/run_host_tests.sh with the block extracted into ssbuf_block.inc, and with ARM's aligned copies
+ * (-DSS_PEEK_COPIES). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct { uint8_t *p; size_t n, cap, rd; int err; } SsBuf;
+#ifdef SS_PEEK_COPIES
+/* the block's allocations, counted. A state read into fixed_buf stands for one malloc put at the address of the state
+ * before it: whether malloc does that is up to it (AddressSanitizer's never does) */
+static _Alignas(8) uint8_t fixed_buf[1u << 16];
+static int copies;
+static void *test_malloc(size_t n) { copies++; return malloc(n); }
+static void test_free(void *p) { if (p != fixed_buf) { copies -= p != NULL; free(p); } }
+#define malloc test_malloc
+#define free test_free
+#endif
 #include "ssbuf_block.inc"
+#undef malloc
+#undef free
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -70,6 +83,22 @@ int main(void) {
         CHECK(ss_peek(&b, 1) == NULL && b.err);
         free(b.p);
     }
+#ifdef SS_PEEK_COPIES
+    /* ARM: a misaligned part comes as an aligned copy, load after load, though every load's buffer is at the same
+     * address: 100 parts a load, over the 256 copies there is room for at the third */
+    for (int load = 0; load < 5; load++) {
+        SsBuf b = {fixed_buf, sizeof fixed_buf, sizeof fixed_buf, 1, 0};
+        memset(b.p, load + 1, b.n);
+        for (int i = 0; i < 100; i++) {
+            const uint8_t *p = ss_peek(&b, 40);
+            CHECK(p && !((uintptr_t)p & 7) && p[0] == load + 1 && p[39] == load + 1);
+            if (fails) break;
+        }
+        CHECK(copies == 100);
+        ss_buf_free(&b);
+        CHECK(!b.p && !b.n && !b.rd && copies == 0);
+    }
+#endif
     printf("ssbuf_test (%zu-bit): %s (%d failures)\n", sizeof(size_t) * 8, fails ? "FAILED" : "ok", fails);
     return fails != 0;
 }

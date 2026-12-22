@@ -1,8 +1,8 @@
 # ssstress (#163: "after around 10 save states in a session I can no longer create new ones", 32-bit Windows):
 # route-7000's input to busy 3D at 5600, then save states to one slot (the F6 path, albw_ss_request). First the
-# warm-up: a save and a load, which allocate once what later ones use again (a load keeps the state it read,
-# about 100 MB, until the next load), and the baseline `mem`. Then 31 saves, a load before the last one, each
-# with a `mem` some frames later: the save has freed its buffers by then, so every reading is like the first.
+# warm-up: a save, which allocates once what later ones use again, and the baseline `mem`. Then a load, whose
+# unpacked state (about 100 MB) must be gone by the readings after it, and 31 saves, a load before the last one,
+# each with a `mem` some frames later: the save has freed its buffers by then, so every reading is like the first.
 # Fails on a missing, failed or refused save, a step out of order, a temp file left behind, more address space
 # than vm_growth_mb over the lowest reading before (or a slow climb below it), or one more open file. The limit: clean runs
 # read the same kB after every save and up to 6 MB more once in the frames after a load, and each of the
@@ -12,7 +12,7 @@
 desc=31 save states to one slot, a load before the last (#163)
 press=@tools/overnight/route_press.txt:21
 route=at 5600
-route=save 0;wait 10;load 0;wait 200;mem
+route=save 0;wait 10;mem;load 0;wait 200
 route=save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem
 route=save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem
 route=save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem;save 0;wait 10;mem

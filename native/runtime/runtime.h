@@ -87,7 +87,12 @@ void pmem_arena_restore(const void *bytes, size_t n);
 typedef struct { uint8_t *p; size_t n, cap, rd; int err; } SsBuf;
 void ss_put(SsBuf *b, const void *p, size_t n);
 int ss_get(SsBuf *b, void *p, size_t n);
+/* the next n bytes of b in place. On ARM a misaligned part comes as an aligned copy instead if it can (up to 4 MiB and
+ * 256 copies, memory permitting; else in place, misaligned), and there is one set of copies for the whole program: a
+ * misaligned peek into another buffer frees them. So read one buffer at a time, on one
+ * thread, and use a pointer only until ss_buf_free(b) or the first peek into another buffer, whichever comes first. */
 const void *ss_peek(SsBuf *b, size_t n);
+void ss_buf_free(SsBuf *b);
 void ss_put_u32(SsBuf *b, uint32_t v);
 uint32_t ss_get_u32(SsBuf *b);
 void ss_section(SsBuf *b, uint32_t tag, const void *p, size_t n);

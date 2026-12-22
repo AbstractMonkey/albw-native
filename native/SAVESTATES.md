@@ -65,6 +65,11 @@ Every other game thread is parked at its next wait (os.c ss_park: scheduler turn
 handle wait), capturing its stack; the sound thread is held between frames (albw_ss_host_*). Load
 writes everything back, each thread jumps back into its saved park (side stack, stack bytes copied
 back, ss_ctx.c), the main thread returns from its saved frame end, the renderer re-reads textures.
+The unpacked state (about 100 MB) is freed before the main thread jumps: every thread restores from its own small
+copy of its registers and stack (os.c `caps` / `stacks`, savestate.c `g_lmh` / `g_lmain`), never from the state.
+The main thread's saved stack must be a piece do_save can have written (savestate.c `main_stack_ok`): it ends at this
+run's main stack base, starts inside the main thread's stack slot, and matches its own length and saved stack pointer.
+Its copy replaces the last load's only once nothing can refuse the load.
 Kernel objects / scheduler records are never freed so saved pointers stay valid. A load fails
 cleanly (nothing changed) if a saved game thread has ended or the command lists changed.
 

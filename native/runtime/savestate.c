@@ -382,7 +382,7 @@ static uint32_t g_note_seq;
 static uintptr_t g_main_base;
 static uint8_t *g_main_alt;
 #define MAIN_ALT (512u << 10)
-#define REDZONE 256u
+#define REDZONE 256u   /* saved below the stack pointer; the same in every build so far, and checked on load (main_stack_ok) */
 extern long g_plat_frames __attribute__((weak));
 
 void albw_ss_set_main_base(uintptr_t base) { g_main_base = base; }
@@ -1054,16 +1054,30 @@ static int ss_resize_regions(const size_t memn[2], const uint32_t was[2], int (*
 /* ALBW_SSRESIZE_BLOCK_END */
 
 /* ---- load */
-static SsBuf g_lb;            /* the state being loaded (alive while threads restore from it) */
-static const MainHdr *g_lmh;
-static const uint8_t *g_lmain;
+/* the main thread's part of the last state that loaded, copied out of it: main_restore_tramp runs after do_load has
+ * freed the state (the other threads' parts: albw_os_ss_load's caps / stacks). Kept until the next load that is not
+ * refused (about 30 KB) */
+static MainHdr g_lmh;
+static uint8_t *g_lmain;
+
+/* the saved piece of the main thread's stack is one do_save can have written, so main_restore_tramp writes only inside
+ * that stack and jumps to a frame it has just put back. h->base is this run's (do_load checked it). Every build that
+ * had save states set these fields the same way (do_save: sp, len, REDZONE), and ss_convert changes only words that
+ * point into the binary, so no older or converted state fails here. The other registers are not checked: any value
+ * can be right. */
+static int main_stack_ok(const MainHdr *h) {
+    void *lo = NULL;
+    if (!pmem_stack_slot(0, &lo, NULL)) return 0;   /* the main thread's stack on every platform (lowmem.c) */
+    return h->sp >= (uintptr_t)lo && h->sp < h->base && h->base - h->sp == h->len &&
+           h->len > REDZONE && albw_ctx_sp(&h->ctx) - REDZONE == h->sp;
+}
 
 uintptr_t albw_os_ss_canary(void);
 static void main_restore_tramp(void *p) {
     (void)p;
     albw_canary_set(albw_os_ss_canary());   /* the restored frames carry the saving run's canary */
-    memcpy((void *)g_lmh->sp, g_lmain, g_lmh->len);
-    albw_ctx_jump(&g_lmh->ctx, 1);
+    memcpy((void *)g_lmh.sp, g_lmain, g_lmh.len);
+    albw_ctx_jump(&g_lmh.ctx, 1);
 }
 
 static int read_state(int slot, SsBuf *b, char *why, size_t whylen, int *other_build) {
@@ -1095,31 +1109,34 @@ static int read_state(int slot, SsBuf *b, char *why, size_t whylen, int *other_b
 
 static void do_load(int slot) {
     char why[200];
-    free(g_lb.p);
-    memset(&g_lb, 0, sizeof g_lb);
+    SsBuf lb = {0}, *b = &lb;   /* the unpacked state, about 100 MB: freed on every way out (GitHub #163) */
+    uint8_t *mstack = NULL;       /* the main thread's stack, copied out of it: g_lmain once nothing can refuse the load */
     int other = 0;
-    if (read_state(slot, &g_lb, why, sizeof why, &other)) { note("Cannot load state %d: %s", slot + 1, why); return; }
+    if (read_state(slot, b, why, sizeof why, &other)) { note("Cannot load state %d: %s", slot + 1, why); return; }
     if (other) {   /* another build: rewrite it for this one (ss_convert.c) */
         SsLayout lay;
         ss_layout(&lay);
         SsRangeInfo *ri = ss_range_info();
-        int bad = !ri || ss_convert(&g_lb, &lay, ri, g_nranges, why, sizeof why);
+        int bad = 1;
+        if (!ri) snprintf(why, sizeof why, "out of memory");
+        else bad = ss_convert(b, &lay, ri, g_nranges, why, sizeof why);
         free(ri);
         if (bad) {
             note("Cannot load state %d: %s", slot + 1, why);
-            free(g_lb.p);
-            memset(&g_lb, 0, sizeof g_lb);
+            ss_buf_free(b);
             return;
         }
     }
-    SsBuf *b = &g_lb;
     /* 1. check every part before anything changes */
     size_t n;
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); goto fail; } while (0)
     if (ss_get_u32(b) != TAG('M', 'A', 'I', 'N')) FAIL("damaged state");
-    g_lmh = ss_peek(b, sizeof(MainHdr));
-    if (!g_lmh || !(g_lmain = ss_peek(b, g_lmh->len))) FAIL("damaged state (main thread)");
-    if (g_lmh->base != g_main_base) FAIL("the main thread's stack differs (another build?)");
+    MainHdr mh;   /* a copy: in the state it starts at byte 4, misaligned for a 64-bit build */
+    if (ss_get(b, &mh, sizeof mh)) FAIL("damaged state (main thread)");
+    if (mh.base != g_main_base) FAIL("the main thread's stack differs (another build?)");
+    if (!main_stack_ok(&mh)) FAIL("damaged state (the main thread's stack)");
+    const void *lmain = ss_peek(b, mh.len);
+    if (!lmain) FAIL("damaged state (main thread)");
     const void *mtls = ss_get_section(b, TAG('M', 'T', 'L', 'S'), &n);
     if (!mtls || n != albw_os_ss_main_tls_size()) FAIL("damaged state (main thread)");
     if (ss_get_u32(b) != TAG('R', 'N', 'G', 'S') || ss_get_u32(b) != (uint32_t)g_nranges) FAIL("the saved data ranges differ");
@@ -1167,9 +1184,15 @@ static void do_load(int slot) {
     if (albw_fs_ss_check(b, why, sizeof why) || albw_gfx_ss_check(b, why, sizeof why)) goto fail;
     size_t os_at = b->rd;
     if (albw_os_ss_check(b, why, sizeof why)) goto fail;
+    if (!(mstack = malloc(mh.len))) FAIL("out of memory");
+    memcpy(mstack, lmain, mh.len);
     uint32_t was[2];
     for (int i = 0; i < 2; i++) { uint8_t *base; albw_mem_ss_region(i, &base, &was[i]); }
     if (ss_resize_regions(memn, was, albw_mem_ss_resize)) FAIL("memory resize failed");
+    /* nothing refuses the load from here on: the last load's copy makes way for this one's */
+    free(g_lmain);
+    g_lmain = mstack;
+    g_lmh = mh;
     /* the freshly booted effect texture blocks, for eft_texture_repair below */
     EftTex *eft[2];
     size_t neft[2];
@@ -1209,12 +1232,15 @@ static void do_load(int slot) {
     b->rd = os_at;
     albw_os_ss_load(b);   /* the other threads are back in their saved waits (still parked) */
     albw_os_ss_main_tls((void *)mtls, albw_os_ss_main_tls_size(), 1);
+    /* the state's last reader: every import above copied its part, albw_os_ss_load returned after each other
+       thread had restored itself (from its own copy) and parked again, and the main thread has its copy too */
+    ss_buf_free(b);
     if (plat_ss_loaded) plat_ss_loaded();
     albw_ctx_run_on(g_main_alt + MAIN_ALT, main_restore_tramp, NULL);   /* -> do_save's second return */
 fail:
     note("Cannot load state %d: %s", slot + 1, why);
-    free(g_lb.p);
-    memset(&g_lb, 0, sizeof g_lb);
+    free(mstack);
+    ss_buf_free(b);
 #undef FAIL
 }
 

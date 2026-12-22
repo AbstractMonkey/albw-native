@@ -472,6 +472,7 @@ class StressVerdict(unittest.TestCase):
         judged = self.STEPS[self.STEPS.index('mem') + 1:]
         self.assertEqual(judged.count('save 1'), 31)
         self.assertEqual(judged.count('mem'), 31)
+        self.assertEqual(judged[0], 'load 1')   # after the baseline: a load that keeps its state fails (#163)
         self.assertEqual(judged[-3:], ['load 1', 'save 1', 'mem'])
         for bad in ('at 9;quit', 'mem;save 0;save 0;mem;quit', 'mem;save 0;mem;mem;quit', 'save 0;mem;quit',
                     'mem;save 0;wait 9;quit', 'mem;save 0;load 0;mem;quit'):
@@ -493,7 +494,7 @@ class StressVerdict(unittest.TestCase):
             self.assertIn(f'from judged save {n} on', ''.join(probs))
 
     def test_a_drop_does_not_hide_a_later_leak(self):
-        # the raw state a load keeps (about 101 MB) freed after the baseline, then a leak of its size
+        # a buffer of a state's size (about 101 MB) freed after the baseline, then a leak of its size
         probs = self.verdict(self.log(lambda i: 0 if i < 3 or i >= 12 else -101))
         self.assertIn('address space grew 101 MB', ''.join(probs))
         self.assertIn('from judged save 12 on', ''.join(probs))
@@ -528,7 +529,7 @@ class StressVerdict(unittest.TestCase):
 
     def test_the_steps_in_order(self):
         s = self.STEPS
-        i = s.index('mem') + 9   # inside the run of saves
+        i = s.index('mem') + 10   # inside the run of saves
         self.assertEqual(s[i:i + 2], ['save 1', 'mem'])
         for name, steps in (('a save missing', s[:i] + s[i + 1:]), ('a reading missing', s[:i + 1] + s[i + 2:]),
                             ('the end missing', s[:-2]), ('another slot', s[:i] + ['save 2'] + s[i + 1:]),

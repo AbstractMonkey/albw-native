@@ -294,28 +294,41 @@ int ss_get(SsBuf *b, void *p, size_t n) {
     b->rd += n;
     return 0;
 }
+#if defined(__arm__) || defined(SS_PEEK_COPIES)   /* SS_PEEK_COPIES: ssbuf_test.c */
+#define SS_PEEK_COPIES_MAX 256
+static void *g_peek_copy[SS_PEEK_COPIES_MAX];   /* ss_peek's aligned copies of parts of the buffer at g_peek_of */
+static int g_peek_n;
+static const uint8_t *g_peek_of;
+static void ss_peek_drop(const uint8_t *next) {
+    for (int i = 0; i < g_peek_n; i++) free(g_peek_copy[i]);
+    g_peek_n = 0;
+    g_peek_of = next;
+}
+#endif
+/* a read buffer is done: its bytes and what ss_peek copied of them (a later buffer can get the same address: its
+ * copies must not add to these until none are left) */
+void ss_buf_free(SsBuf *b) {
+#ifdef SS_PEEK_COPIES_MAX
+    if (g_peek_of == b->p) ss_peek_drop(NULL);
+#endif
+    free(b->p);
+    memset(b, 0, sizeof *b);
+}
 const void *ss_peek(SsBuf *b, size_t n) {   /* the next n bytes in place (advances) */
     if (b->err || n > b->n - b->rd) { b->err = 1; return NULL; }
     const void *p = b->p + b->rd;
     b->rd += n;
-#if defined(__arm__)
+#ifdef SS_PEEK_COPIES_MAX
     /* ARM: sections sit at any byte offset of a state, and readers take structures straight from
      * them (8-byte loads fault when misaligned): a misaligned one up to 4 MiB as an aligned copy
-     * (the large ones, game memory and VRAM, are only memcpy'd). Copies live until a peek into
-     * another buffer (the next save / load). */
+     * (the large ones, game memory and VRAM, are only memcpy'd). Copies live until
+     * ss_buf_free or a peek into another buffer (runtime.h: one buffer at a time, one thread). */
     if (((uintptr_t)p & 7) && n && n <= (4u << 20)) {
-        static void *copies[256];
-        static int ncopies;
-        static const uint8_t *owner;
-        if (owner != b->p) {
-            for (int i = 0; i < ncopies; i++) free(copies[i]);
-            ncopies = 0;
-            owner = b->p;
-        }
-        void *q = ncopies < 256 ? malloc(n) : NULL;   /* malloc: 8-byte aligned */
+        if (g_peek_of != b->p) ss_peek_drop(b->p);
+        void *q = g_peek_n < SS_PEEK_COPIES_MAX ? malloc(n) : NULL;   /* malloc: 8-byte aligned */
         if (q) {
             memcpy(q, p, n);
-            copies[ncopies++] = q;
+            g_peek_copy[g_peek_n++] = q;
             p = q;
         }
     }
