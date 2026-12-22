@@ -122,7 +122,8 @@ void qol_cvd_simulate(int mode, const float in[3], float out[3]);
 const char *qol_cvd_name(int mode);
 
 /* ------------------------------------------------------------------ settings search */
-/* 1 = every whitespace-separated word of query occurs (case-insensitive) in one of fields[0..n) */
+/* 1 = every whitespace-separated word of query occurs in one of fields[0..n) (UTF-8), whatever its case and accents:
+ * "resolution" finds "Résolution" */
 int qol_search_match(const char *query, const char *const *fields, int n);
 
 /* ------------------------------------------------------------------ hold-to-toggle */

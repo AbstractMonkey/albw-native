@@ -402,12 +402,40 @@ void qol_cvd_apply(int mode, const float in[3], float out[3]) {
 }
 
 /* ------------------------------------------------------------------ search */
-static int qol_has_ci(const char *hay, const char *w, size_t n) {
+/* the next letter of [*p, end) as the search compares it: lower case, no accent; 0 at the end. A byte that is no whole
+ * UTF-8 letter counts as itself */
+static uint32_t qol_fold(const char **p, const char *end) {
+    static const char base[] = "aaaaaa*ceeeeiiii*nooooo*ouuuuy**";   /* U+00C0.. and, in lower case, U+00E0..; * keeps it */
+    for (;;) {
+        const unsigned char *s = (const unsigned char *)*p;
+        size_t left = (size_t)(end - *p);
+        if (!left) return 0;
+        uint32_t c = s[0];
+        size_t n = c >= 0xC2 && c < 0xE0 ? 2 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 1, k = 1;
+        while (k < n && k < left && (s[k] & 0xC0) == 0x80) k++;
+        if (n == 1 || k < n) {
+            *p += 1;
+            return c < 0x80 ? (uint32_t)qol_tolower((int)c) : 0x110000u + c;
+        }
+        c &= 0x7Fu >> n;
+        for (k = 1; k < n; k++) c = c << 6 | (s[k] & 0x3F);
+        *p += n;
+        if (c >= 0x300 && c <= 0x36F) continue;   /* an accent of its own, after its letter */
+        if (c == 0x178) return 'y';
+        if (c == 0x152) return 0x153;
+        if (c < 0xC0 || c > 0xFF || c == 0xD7 || c == 0xDF || c == 0xF7) return c;
+        char b = base[c & 0x1F];
+        return c == 0xFF ? 'y' : b != '*' ? (uint32_t)b : c | 0x20;
+    }
+}
+
+static int qol_has_word(const char *hay, const char *w, size_t n) {
     if (!hay) return 0;
-    for (; *hay; hay++) {
-        size_t i = 0;
-        while (i < n && hay[i] && qol_tolower((unsigned char)hay[i]) == qol_tolower((unsigned char)w[i])) i++;
-        if (i == n) return 1;
+    for (const char *end = hay + strlen(hay); hay < end; qol_fold(&hay, end)) {
+        const char *h = hay, *q = w;
+        uint32_t c;
+        while ((c = qol_fold(&q, w + n)) && qol_fold(&h, end) == c) {}
+        if (!c) return 1;
     }
     return 0;
 }
@@ -420,7 +448,7 @@ int qol_search_match(const char *query, const char *const *fields, int n) {
         size_t w = 0;
         while (q[w] && !qol_isspace((unsigned char)q[w])) w++;
         int hit = 0;
-        for (int i = 0; i < n && !hit; i++) hit = qol_has_ci(fields[i], q, w);
+        for (int i = 0; i < n && !hit; i++) hit = qol_has_word(fields[i], q, w);
         if (!hit) return 0;
         q += w;
     }
