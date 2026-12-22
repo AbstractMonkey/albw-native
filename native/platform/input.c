@@ -1675,6 +1675,7 @@ void input_require_fresh_press(void) {
     pthread_mutex_lock(&in_mu);
     in_menu_prev = in_quit_prev = 1;
     in_screen_spoiled = 1;
+    in_kb_menu_ev = in_kb_quit_ev = in_kb_screen_ev = 0;
     pthread_mutex_unlock(&in_mu);
 }
 

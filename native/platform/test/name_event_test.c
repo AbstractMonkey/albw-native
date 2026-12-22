@@ -290,7 +290,7 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
     queued = n;
     g_quit_req = g_menu_sel = g_search_on = still_open = saves = boxes = found = quit_frames = 0;
     g_zoom_preview_active = moves = slides = binds = qol_events = input_events = geom_events = focus_events = 0;
-    keys_off = pads_off = pad2_off = 0;
+    keys_off = pads_off = pad2_off = fresh_press = 0;
     g_search_q[0] = 0;
     g_menu_open = 1;
     menu_run();
@@ -300,7 +300,7 @@ static void menu(const SDL_Event *e, int n, int want_saves, int want_boxes, cons
                 still_open ? ", box still open" : "", quit_frames ? ", the menu went on after the window closed" : "");
         fails++;
     }
-    assert(!rumble_paused);
+    assert(!rumble_paused && fresh_press == 1 + boxes);
 }
 /* the background pause over these events; then how many it kept for the game's next poll (taken here) */
 static void bg_pause(const SDL_Event *e, int n, int want_kept) {

@@ -257,7 +257,8 @@ void input_suppress_scancode_until_release(int scancode);
  * zoom preview B/D-Pad); the same button on another controller works on. */
 void input_suppress_pad_button_until_release(uint32_t id, int button);
 /* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
- * release before it fires again, and a SCREEN button held across it does not flip on release. */
+ * release before it fires again, a SCREEN button held across it does not flip on release, and a MENU / QUIT /
+ * SCREEN key pressed in it is forgotten. */
 void input_require_fresh_press(void);
 /* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
 int input_key_is_bound(int scancode);

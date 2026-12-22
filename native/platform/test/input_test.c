@@ -929,6 +929,30 @@ static void test_pad_suppression(void) {
     }
 }
 
+/* a MENU / SCREEN / QUIT key pressed while a binding waits for its key or button (menu_event hands it to
+ * input_handle_event) does nothing in the game once the menu closed; the next press does */
+static void test_keys_before_close(void) {
+    static const SDL_Scancode sc[3] = {SDL_SCANCODE_F1, SDL_SCANCODE_TAB, SDL_SCANCODE_ESCAPE};
+    memset(g_keys, 0, sizeof g_keys);
+    input_shutdown();
+    for (int i = 0; i < 3; i++)
+        for (int closed = 1; closed >= 0; closed--) {
+            SDL_Event ev;
+            memset(&ev, 0, sizeof ev);
+            ev.type = SDL_EVENT_KEY_DOWN;
+            ev.key.scancode = sc[i];
+            input_handle_event(&ev);
+            ev.type = SDL_EVENT_KEY_UP;
+            input_handle_event(&ev);
+            if (closed) input_require_fresh_press();   /* menu_run_end */
+            PlatInput pi;
+            uint32_t kb, gp, cp;
+            int quit = !input_update(&pi, &kb, &gp, &cp);
+            CHECK(pi.menu == (!closed && i == 0) && pi.screen == (!closed && i == 1) && quit == (!closed && i == 2));
+        }
+    input_shutdown();
+}
+
 /* Codex F4 (PR #180): a config folder whose UTF-8 path is over 512 bytes (a long non-ASCII portable or profile
  * folder under ALBW.exe's UTF-8 code page) keeps input.cfg's path whole through config_path, save, load, reload
  * and the gamecontrollerdb.txt next to it. Runs last: it sets the default path once. */
@@ -978,6 +1002,7 @@ int main(void) {
     test_axis_active_switch();
     test_armed_pad_hotplug();
     test_pad_suppression();
+    test_keys_before_close();
     test_long_utf8_config_dir();
     printf("input: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));
     return g_fail != 0;
