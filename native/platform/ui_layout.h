@@ -249,6 +249,12 @@ int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w
 int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel, const char *alt,
                  float px, float max_w, int max_lines, float *fit_px, int *lines);
 
+/* The answers of the save-state interfaces (runtime/savestate.h) in the menu's language: a slot's date from
+ * albw_ss_slot_when ("2026-12-22 14:05", with "(older build)"), and the outcome of the last request from
+ * albw_ss_note_kind, which returns the toast's kind: 0 nothing to say, 1 done, 2 failed. */
+void ui_state_date(char *buf, size_t n, int64_t when, int older);
+int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why);
+
 /* Responsive metrics & workspace geometry */
 void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
                         float pixel_density, float display_scale,

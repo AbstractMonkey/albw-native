@@ -227,6 +227,22 @@ static __attribute__((noinline)) void run_deep(int op, int slot) {
     __asm__ volatile("" : : "r"(deep) : "memory");
 }
 
+/* the last request as the menu gets it: albw_ss_note_kind, and the slot's albw_ss_slot_when */
+static void note_is(char op, int slot, int refused) {
+    int k, got = -1, older = -1, want = refused ? SS_NOTE_LOAD_FAILED : op == 'l' ? SS_NOTE_LOADED : SS_NOTE_SAVED;
+    int64_t when = -1;
+    const char *why = NULL;
+    k = albw_ss_note_kind(&got, &why);
+    CHECK(k == want && got == slot, "step %d: note kind %d of slot %d, not %d of %d", at, k, got, want, slot);
+    if (refused) CHECK(!strcmp(why, strstr(albw_ss_note(), ": ") + 2), "step %d: reason \"%s\"", at, why);
+    else if (op == 'l') CHECK(!why[0], "step %d: reason \"%s\"", at, why);
+    else CHECK(strstr(albw_ss_note(), why) && strstr(why, " MB") && strlen(why) < 8, "step %d: size \"%s\"", at, why);
+    k = albw_ss_slot_when(slot, &when, &older);
+    if (refused && !strcmp(why, "empty")) CHECK(k == 0 && !when && !older, "step %d: an empty slot gives %d", at, k);
+    else if (k != 1 || llabs((long long)(when - time(NULL))) > 600) CHECK(0, "step %d: slot %d gives %d, date %lld", at, slot + 1, k, (long long)when);
+    else if (op != 'l') CHECK(!older, "step %d: a state just saved is another build's", at);
+}
+
 static __attribute__((noinline)) int frames(void *arg) {
     (void)arg;
     albw_ss_set_main_base((uintptr_t)__builtin_frame_address(0));
@@ -234,7 +250,12 @@ static __attribute__((noinline)) int frames(void *arg) {
         const Step *s = &cs->steps[at];
         if (s->op == 'b' || s->op == 'g') bad_renderer = s->op == 'b';
         else if (s->op == 'r' || s->op == 'R') bad_resize = s->op == 'r';
-        else if (s->op == 'o') other_build(s->slot);
+        else if (s->op == 'o') {
+            int64_t when;
+            int older = 0;
+            other_build(s->slot);
+            CHECK(albw_ss_slot_when(s->slot, &when, &older) == 1 && older, "step %d: not another build's state", at);
+        }
         else if (s->op == 'c') fail_calloc = 1;
         else if (s->op == 'm') fail_malloc = damage(s->slot, 'm');
         else if (!strchr("sSl", s->op)) damage(s->slot, s->op);
@@ -247,6 +268,7 @@ static __attribute__((noinline)) int frames(void *arg) {
             s = &cs->steps[at];   /* a load comes back here in the frame of the step that saved */
             int refused = !strncmp(s->want, "Cannot", 6);
             CHECK(!strncmp(albw_ss_note(), s->want, strlen(s->want)), "step %d: \"%s\", not \"%s\"", at, albw_ss_note(), s->want);
+            note_is(s->op, s->slot, refused);
             CHECK(game_is(refused ? 7 : slot_value[s->slot]), "step %d: the game's memory is %u", at, game_value);
             if (refused)
                 CHECK(g_lmain == kept_p && !memcmp(&g_lmh, &kept_h, sizeof kept_h) && copy_sum() == kept_sum,

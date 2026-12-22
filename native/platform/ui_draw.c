@@ -702,23 +702,6 @@ static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, 
     }
 }
 
-static int ui_strcasestr(const char *hay, const char *needle) {
-    if (!hay || !needle || !*needle) return 0;
-    size_t nl = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        size_t i = 0;
-        while (i < nl && p[i]) {
-            unsigned char ca = (unsigned char)p[i], cb = (unsigned char)needle[i];
-            if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
-            if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
-            if (ca != cb) break;
-            i++;
-        }
-        if (i == nl) return 1;
-    }
-    return 0;
-}
-
 static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     if (!l || l->ww <= 0 || l->wh <= 0) return;
 
@@ -734,22 +717,17 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     /* once per tick: frame_rate 120's second composite (g_comp_repeat) draws what the first one read and kept */
     if (!g_comp_repeat) {
 
-        /* Check save-state notification from savestate.c */
+        /* the outcome of a save-state request (savestate.c) */
         static uint32_t last_ss_seq;
-        static char last_ss_note[240];
-        if (albw_ss_note) {
-            uint32_t seq = albw_ss_note_seq();
-            const char *note = albw_ss_note();
-            if (note && ((seq != 0 && seq != last_ss_seq) || (seq == 0 && strcmp(note, last_ss_note) != 0))) {
-                last_ss_seq = seq;
-                snprintf(last_ss_note, sizeof last_ss_note, "%s", note);
-                if (note[0]) {
-                    int is_err = ui_strcasestr(note, "cannot") || ui_strcasestr(note, "fail") ||
-                                 ui_strcasestr(note, "error") || ui_strcasestr(note, "unavailable") ||
-                                 ui_strcasestr(note, "no ");
-                    ui_osd_toast("Save State", note, is_err ? 2 : 1, 2200);
-                }
-            }
+        uint32_t seq = albw_ss_note_kind ? albw_ss_note_seq() : 0;
+        if (seq != last_ss_seq) {
+            char note[UI_TOAST_VALUE_BYTES];
+            const char *why;
+            int slot, what = albw_ss_note_kind(&slot, &why);
+            last_ss_seq = seq;
+            int kind = ui_state_note(note, sizeof note, what, slot, why);
+            /* TR: the name of the message a save or load of a save state gives */
+            if (kind) ui_osd_toast(TR(TOAST, "Save State"), note, kind, 2200);
         }
 
         /* Prune expired toasts */

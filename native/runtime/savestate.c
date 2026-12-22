@@ -318,16 +318,18 @@ static __attribute__((noinline)) FILE *ss_open_tmp(const char *path, char *tmp, 
     errno = EEXIST;
     return NULL;
 }
-static void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void note(int kind, int slot, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 /* why a save could not open its file (do_save's first step: name, folder, temp file), said before any temp file
  * is opened (PR #168 F1, F3). stage 0: the name does not fit, 1: the folder cannot be made, 2: the temp file.
  * noinline: do_save's stack frame stays as it is */
 static __attribute__((noinline)) void ss_save_failed(int slot, int stage, const char *what) {
     const char *err = strerror(errno);
     if (stage == 0)
-        note("Save state %d failed: the save-state folder's name is too long (ALBW_STATE_DIR / XDG_DATA_HOME)", slot + 1);
+        note(SS_NOTE_SAVE_FAILED, slot,
+             "Save state %d failed: the save-state folder's name is too long (ALBW_STATE_DIR / XDG_DATA_HOME)", slot + 1);
     else
-        note("Save state %d failed: cannot %s %s (%s)", slot + 1, stage == 1 ? "make the folder" : "write", what, err);
+        note(SS_NOTE_SAVE_FAILED, slot, "Save state %d failed: cannot %s %s (%s)", slot + 1,
+             stage == 1 ? "make the folder" : "write", what, err);
 }
 /* slot_path out of line, for do_save (its frame stays as it was; the other callers keep theirs) */
 static __attribute__((noinline)) int ss_save_slot_path(int slot, char *out, size_t n) { return slot_path(slot, out, n); }
@@ -379,6 +381,8 @@ static __attribute__((noinline)) int ss_commit_tmp(const char *tmp, const char *
 static int g_req, g_req_slot;
 static char g_note[240];
 static uint32_t g_note_seq;
+static int g_note_kind, g_note_slot;       /* the same outcome for albw_ss_note_kind */
+static char g_note_why[sizeof g_note];
 static uintptr_t g_main_base;
 static uint8_t *g_main_alt;
 #define MAIN_ALT (512u << 10)
@@ -387,14 +391,25 @@ extern long g_plat_frames __attribute__((weak));
 
 void albw_ss_set_main_base(uintptr_t base) { g_main_base = base; }
 
-static void note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static void note(const char *fmt, ...) {
+/* the outcome of a request: kind (SS_NOTE_*) and slot for the menu, the text for the log and the window title. Why it
+ * failed is what stands after the text's first ": " (only the slot's number is filled in before that) */
+static void note(int kind, int slot, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void note(int kind, int slot, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(g_note, sizeof g_note, fmt, ap);
     va_end(ap);
+    const char *why = strstr(g_note, ": ");
+    snprintf(g_note_why, sizeof g_note_why, "%s", why ? why + 2 : "");
+    g_note_kind = kind;
+    g_note_slot = slot;
     g_note_seq++;
     fprintf(stderr, "savestate: %s\n", g_note);
+}
+static void note_saved(int slot, double mb, int run_only) {
+    note(run_only ? SS_NOTE_SAVED_RUN : SS_NOTE_SAVED, slot, "Saved state %d (%.0f MB)%s", slot + 1, mb,
+         run_only ? " - this run only" : "");
+    snprintf(g_note_why, sizeof g_note_why, "%.0f MB", mb);
 }
 
 /* ------------------------------------------------------------------ old states: effect textures
@@ -977,7 +992,7 @@ static __attribute__((noinline)) void do_save(int slot) {
     size_t tls_n = albw_os_ss_main_tls_size();
     if (albw_ctx_save(&mh.ctx) != 0) {   /* here again through a load of this state */
         render_ss_loaded();
-        note("Loaded state %d", slot + 1);
+        note(SS_NOTE_LOADED, slot, "Loaded state %d", slot + 1);
         return;
     }
     mh.sp = albw_ctx_sp(&mh.ctx) - REDZONE;
@@ -996,12 +1011,12 @@ static __attribute__((noinline)) void do_save(int slot) {
         if (ri) ss_convert_write_trailer(&b, &lay, ri, g_nranges);
         free(ri);
     }
-    if (b.err) { free(b.p); note("Save state %d failed: cannot write state", slot + 1); return; }
+    if (b.err) { free(b.p); note(SS_NOTE_SAVE_FAILED, slot, "Save state %d failed: cannot write state", slot + 1); return; }
     uLongf packed = compressBound(b.n);
     uint8_t *z = malloc(packed);
     if (!z || compress2(z, &packed, b.p, b.n, 1) != Z_OK) {
         free(z); free(b.p);
-        note("Save state %d failed: compression", slot + 1);
+        note(SS_NOTE_SAVE_FAILED, slot, "Save state %d failed: compression", slot + 1);
         return;
     }
     FileHdr h = {"ALBWSTA", build_hash(), ss_state_session(pmem_fixed(), albw_os_ss_persistent(), albw_vram_fixed(), g_session),
@@ -1016,9 +1031,9 @@ static __attribute__((noinline)) void do_save(int slot) {
     if (ok) ok = ss_commit_tmp(tmp, path);
     else unlink(tmp);
     if (ok) {   /* (ok is not live after this branch: do_save's frame stays as it was) */
-        note("Saved state %d (%.0f MB)%s", slot + 1, packed / 1048576.0, h.session ? " - this run only" : "");
+        note_saved(slot, packed / 1048576.0, h.session != 0);
         if (albw_ss_committed) albw_ss_committed(path, &h, z);
-    } else note("Save state %d failed: cannot write %s (%s)", slot + 1, path, strerror(errno));
+    } else note(SS_NOTE_SAVE_FAILED, slot, "Save state %d failed: cannot write %s (%s)", slot + 1, path, strerror(errno));
     free(z);
     free(b.p);
 }
@@ -1112,7 +1127,10 @@ static void do_load(int slot) {
     SsBuf lb = {0}, *b = &lb;   /* the unpacked state, about 100 MB: freed on every way out (GitHub #163) */
     uint8_t *mstack = NULL;       /* the main thread's stack, copied out of it: g_lmain once nothing can refuse the load */
     int other = 0;
-    if (read_state(slot, b, why, sizeof why, &other)) { note("Cannot load state %d: %s", slot + 1, why); return; }
+    if (read_state(slot, b, why, sizeof why, &other)) {
+        note(SS_NOTE_LOAD_FAILED, slot, "Cannot load state %d: %s", slot + 1, why);
+        return;
+    }
     if (other) {   /* another build: rewrite it for this one (ss_convert.c) */
         SsLayout lay;
         ss_layout(&lay);
@@ -1122,7 +1140,7 @@ static void do_load(int slot) {
         else bad = ss_convert(b, &lay, ri, g_nranges, why, sizeof why);
         free(ri);
         if (bad) {
-            note("Cannot load state %d: %s", slot + 1, why);
+            note(SS_NOTE_LOAD_FAILED, slot, "Cannot load state %d: %s", slot + 1, why);
             ss_buf_free(b);
             return;
         }
@@ -1238,7 +1256,7 @@ static void do_load(int slot) {
     if (plat_ss_loaded) plat_ss_loaded();
     albw_ctx_run_on(g_main_alt + MAIN_ALT, main_restore_tramp, NULL);   /* -> do_save's second return */
 fail:
-    note("Cannot load state %d: %s", slot + 1, why);
+    note(SS_NOTE_LOAD_FAILED, slot, "Cannot load state %d: %s", slot + 1, why);
     free(mstack);
     ss_buf_free(b);
 #undef FAIL
@@ -1253,14 +1271,18 @@ void albw_ss_frame_point(void) {
         g_ranges_ok = load_ssmap() == 0;
         while (!g_session) g_session = ((uint64_t)rand() << 32 ^ (uint64_t)time(NULL) << 16 ^ (uint64_t)getpid()) | 1;
     }
-    if (!g_ranges_ok) { note("Save states unavailable: %s", g_ranges_err); return; }
-    if (!g_main_base) { note("Save states unavailable: no main stack bounds"); return; }
-    if (!g_main_alt && !(g_main_alt = malloc(MAIN_ALT))) { note("Save states unavailable: out of memory"); return; }
+    if (!g_ranges_ok) { note(SS_NOTE_UNAVAILABLE, slot, "Save states unavailable: %s", g_ranges_err); return; }
+    if (!g_main_base) { note(SS_NOTE_UNAVAILABLE, slot, "Save states unavailable: no main stack bounds"); return; }
+    if (!g_main_alt && !(g_main_alt = malloc(MAIN_ALT))) {
+        note(SS_NOTE_UNAVAILABLE, slot, "Save states unavailable: out of memory");
+        return;
+    }
     char why[200];
     host_hold(1);
     if (albw_os_ss_park_all(3000, why, sizeof why)) {
         host_hold(0);
-        note("Cannot %s state %d now: %s", op == SS_SAVE ? "save" : "load", slot + 1, why);
+        note(op == SS_SAVE ? SS_NOTE_SAVE_FAILED : SS_NOTE_LOAD_FAILED, slot, "Cannot %s state %d now: %s",
+             op == SS_SAVE ? "save" : "load", slot + 1, why);
         return;
     }
     if (op == SS_SAVE) do_save(slot);
@@ -1294,8 +1316,9 @@ void albw_ss_request(int op, int slot) {
     int overflowed = g_ranges_overflow;
     pthread_mutex_unlock(&g_reg_m);
     if (overflowed) {
-        note("Cannot %s state %d: range table overflow (%d dropped, limit %d)",
-             op == SS_SAVE ? "save" : "load", slot + 1, overflowed, SS_MAX_RANGES);
+        note(op == SS_SAVE ? SS_NOTE_SAVE_FAILED : SS_NOTE_LOAD_FAILED, slot,
+             "Cannot %s state %d: range table overflow (%d dropped, limit %d)", op == SS_SAVE ? "save" : "load", slot + 1,
+             overflowed, SS_MAX_RANGES);
         return;
     }
     ss_state_dir();   /* named here, before the request runs inside do_save / do_load */
@@ -1303,20 +1326,28 @@ void albw_ss_request(int op, int slot) {
     g_req = op;
 }
 
-int albw_ss_slot_info(int slot, char *buf, size_t n) {
+int albw_ss_slot_when(int slot, int64_t *when, int *older) {
     char path[4200];
-    if (slot_path(slot, path, sizeof path)) { snprintf(buf, n, "folder name too long"); return 0; }
+    *when = 0;
+    *older = 0;
+    if (slot_path(slot, path, sizeof path)) return -1;
     FILE *f = fopen(path, "rb");
     FileHdr h;
-    if (!f || fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "ALBWSTA1", 8)) {
-        if (f) fclose(f);
-        snprintf(buf, n, "empty");
-        return 0;
-    }
-    fclose(f);
+    int ok = f && fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "ALBWSTA1", 8);
+    if (f) fclose(f);
+    if (!ok) return 0;
+    *when = h.when;
+    *older = g_exe[0] && h.build != build_hash();
+    return 1;
+}
+
+int albw_ss_slot_info(int slot, char *buf, size_t n) {
+    int64_t when;
+    int old, r = albw_ss_slot_when(slot, &when, &old);
+    if (r <= 0) { snprintf(buf, n, r ? "folder name too long" : "empty"); return 0; }
     struct tm tm;
-    time_t w = (time_t)h.when;
-    const char *older = g_exe[0] && h.build != build_hash() ? " (older build)" : "";
+    time_t w = (time_t)when;
+    const char *older = old ? " (older build)" : "";
     if (!localtime_r(&w, &tm)) snprintf(buf, n, "unknown date%s", older);   /* a time the C library cannot map */
     else snprintf(buf, n, "%04d-%02d-%02d %02d:%02d%s", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour,
                   tm.tm_min, older);
@@ -1330,3 +1361,8 @@ int albw_ss_slot_path(int slot, char *buf, size_t n) {
 
 const char *albw_ss_note(void) { return g_note; }
 uint32_t albw_ss_note_seq(void) { return g_note_seq; }
+int albw_ss_note_kind(int *slot, const char **reason) {
+    *slot = g_note_slot;
+    *reason = g_note_why;
+    return g_note_kind;
+}

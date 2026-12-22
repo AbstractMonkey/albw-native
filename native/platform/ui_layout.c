@@ -3,10 +3,12 @@
 #include "menu_font.h"
 #include "menu_font_ar.h"   /* Name Entry's Arabic letters */
 #include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
+#include "../runtime/savestate.h"   /* SS_NOTE_* */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 #define UI_NOINLINE __attribute__((noinline))
@@ -245,6 +247,51 @@ UI_NOINLINE int ui_fit_line(const char *const *s, int n, float px, float min_px,
     if (w > max_w && w > 0.0f)   /* width scales with the size: just under it, for float rounding */
         *fit_px = ui_maxf(px * (max_w / w) * 0.995f, ui_minf(min_px, px));
     return n - 1;
+}
+
+void ui_state_date(char *buf, size_t n, int64_t when, int older) {
+    char date[UI_VALUE_BYTES];
+    struct tm tm;
+    time_t w = (time_t)when;
+    if (localtime_r(&w, &tm))
+        ui_fmt(date, sizeof date, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+    else   /* a time the C library cannot map */
+        /* TR: when a save state was made */
+        ui_fmt(date, sizeof date, "%s", TR(VALUE, "unknown date"));
+    if (older)
+        /* TR: a save state made by an older version of the game; %s is its date, e.g. "2026-12-22 14:05" */
+        ui_fmt(buf, n, TRF(VALUE, "%s (older build)"), date);
+    else ui_fmt(buf, n, "%s", date);
+}
+
+int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
+    if (n) buf[0] = 0;
+    switch (kind) {
+    case SS_NOTE_SAVED:
+        /* TR: a save state was made; %d is its slot, %s its size, e.g. "95 MB" */
+        ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s)"), slot + 1, why);
+        return 1;
+    case SS_NOTE_SAVED_RUN:
+        /* TR: a save state that can be loaded only until the game is closed; %d is its slot, %s its size, e.g. "95 MB" */
+        ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s) - this run only"), slot + 1, why);
+        return 1;
+    case SS_NOTE_LOADED:
+        ui_fmt(buf, n, TRF(TOAST, "Loaded state %d"), slot + 1);
+        return 1;
+    case SS_NOTE_SAVE_FAILED:
+        /* TR: a save state could not be made; %d is its slot, %s the reason in English, e.g. "cannot write state" */
+        ui_fmt(buf, n, TRF(TOAST, "Save state %d failed: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_LOAD_FAILED:
+        /* TR: %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_UNAVAILABLE:
+        /* TR: %s is the reason in English, e.g. "out of memory" */
+        ui_fmt(buf, n, TRF(TOAST, "Save states unavailable: %s"), why);
+        return 2;
+    }
+    return 0;
 }
 
 /* s split after the ", " that leaves both lines within max_w at px, the longer one the shortest: the length of

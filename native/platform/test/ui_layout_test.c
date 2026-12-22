@@ -5,12 +5,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"
 #include "ui_layout.h"
+#include "../../runtime/savestate.h"   /* SS_NOTE_* */
 
 static int g_fail;
 #define CHECK(cond) do { if (!(cond)) { \
@@ -1041,6 +1043,35 @@ static void test_slot_boxes(void) {
             }
 }
 
+/* a slot's date and the outcome of a save-state request, in words (runtime/savestate.h) */
+static void test_state_texts(void) {
+    static const struct { int kind, slot; const char *why, *want; int toast; } T[] = {
+        { SS_NOTE_NONE, 0, "", "", 0 },
+        { SS_NOTE_SAVED, 0, "95 MB", "Saved state 1 (95 MB)", 1 },
+        { SS_NOTE_SAVED_RUN, 9, "95 MB", "Saved state 10 (95 MB) - this run only", 1 },
+        { SS_NOTE_LOADED, 1, "", "Loaded state 2", 1 },
+        { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
+        { SS_NOTE_LOAD_FAILED, 2, "empty", "Cannot load state 3: empty", 2 },
+        { SS_NOTE_UNAVAILABLE, 2, "out of memory", "Save states unavailable: out of memory", 2 },
+    };
+    char b[UI_TOAST_VALUE_BYTES], s[12];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        int k = ui_state_note(b, sizeof b, T[i].kind, T[i].slot, T[i].why);
+        CHECK(k == T[i].toast && !strcmp(b, T[i].want));
+        ui_state_note(s, sizeof s, T[i].kind, T[i].slot, T[i].why);
+        CHECK(strlen(s) < sizeof s && !strncmp(b, s, strlen(s)));
+    }
+    setenv("TZ", "UTC", 1);
+    ui_state_date(b, sizeof b, 1797948300, 0);
+    CHECK(!strcmp(b, "2026-12-22 14:05"));
+    ui_state_date(b, sizeof b, 1797948300, 1);
+    CHECK(!strcmp(b, "2026-12-22 14:05 (older build)"));
+    if (sizeof(time_t) == 8) {   /* a year that does not fit an int */
+        ui_state_date(b, sizeof b, INT64_MAX, 1);
+        CHECK(!strcmp(b, "unknown date (older build)"));
+    }
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -1058,6 +1089,7 @@ int main(void) {
     test_name_entry_legend_split_balanced();
     test_detail_card();
     test_slot_boxes();
+    test_state_texts();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);

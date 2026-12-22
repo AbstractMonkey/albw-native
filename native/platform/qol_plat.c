@@ -767,7 +767,8 @@ static struct {
     int slot;           /* the slot the card shows (-1: none yet) */
     int state;          /* QSP_* */
     QolFileId sid, pid; /* the state and its picture as last validated */
-    char info[96];      /* albw_ss_slot_info */
+    int64_t when;       /* albw_ss_slot_when: the state's date, and whether another build saved it */
+    int older;
     GLuint tex[2];
     int tw[2], th[2];
     uint64_t next_check;
@@ -1124,9 +1125,8 @@ static __attribute__((noinline)) void qol_ssp_refresh(int slot) {
     g_ssp.next_check = now + QOL_SSP_RECHECK_NS;
     g_ssp.sid = sid;
     g_ssp.pid = pid;
-    g_ssp.info[0] = 0;
     if (!sid.exists) { g_ssp.state = QSP_EMPTY; return; }
-    if (!albw_ss_slot_info || !albw_ss_slot_info(slot, g_ssp.info, sizeof g_ssp.info)) {
+    if (!albw_ss_slot_when || albw_ss_slot_when(slot, &g_ssp.when, &g_ssp.older) <= 0) {
         g_ssp.state = QSP_BAD;
         return;
     }
@@ -1182,8 +1182,12 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     /* badge: SLOT n · date (older build), measured and clipped to the card */
     char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
-    if (has && g_ssp.info[0]) snprintf(badge_txt, sizeof badge_txt, "SLOT %d \xc2\xb7 %s", slot + 1, g_ssp.info);
-    else snprintf(badge_txt, sizeof badge_txt, "SLOT %d", slot + 1);
+    if (has) {
+        char date[UI_VALUE_BYTES];
+        ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older);
+        /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
+        ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
+    } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
     UiSlotBox badge;
     ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card,
                 ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card)));
