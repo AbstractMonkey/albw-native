@@ -7,6 +7,7 @@
  */
 #include "../arabic/archive.h"
 #include <ctype.h>
+#include <pthread.h>
 #include <sys/stat.h>
 
 #ifndef PLAT_UPDATE_UI_SEPARATE
@@ -2035,6 +2036,8 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
 
 /* ------------------------------------------------------------------ Event Handling */
 /* ------------------------------------------------------------------ Settings search & hold-to-toggle */
+/* ALBW_MENU_EVENT_BLOCK_BEGIN: the menu's events, to ALBW_MENU_EVENT_BLOCK_END, and the loop that takes them
+ * (menu_run, below): platform/test/name_event_test.c runs Name Entry inside it */
 static MENU_NOINLINE void menu_search_open(int on) {
     g_search_on = on;
     g_search_q[0] = 0;
@@ -2057,15 +2060,16 @@ static MENU_NOINLINE void menu_search_jump(int mi) {
     }
 }
 
-/* a controller has no keyboard: type the query in the Name Entry overlay */
+/* Back / View on a controller, a tap on the search field (vpad.c, Android): type the query in the Name Entry overlay */
 static MENU_NOINLINE void menu_search_pad(void) {
     char q[64];
     /* the search leaves an armed prompt (as menu_search_open does), and before Name Entry, whose events (a
      * controller's removal too) do not pass menu_event: a prompt armed for a controller unplugged there would
      * otherwise survive a cancelled search */
     menu_disarm_confirm();
-    int ok = plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
-    if (g_quit_req) {   /* a window closed during Name Entry (ne_event ate the event): leave the menu too */
+    /* no box once the window is closed: menu_run still hands over the rest of that poll's events */
+    int ok = !g_quit_req && plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
+    if (g_quit_req) {   /* a window closed before or during Name Entry (ne_event ate the event): leave the menu too */
         g_menu_open = 0;
         return;
     }
@@ -2531,6 +2535,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         return;
     }
 }
+/* ALBW_MENU_EVENT_BLOCK_END */
 
 /* ------------------------------------------------------------------ Workspace Rendering */
 /* PR #152 D1: the controller legends name the buttons that really confirm, cancel, reset and do the
@@ -2887,6 +2892,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
+/* ALBW_MENU_EVENT_BLOCK_BEGIN (the loop) */
 /* menu_run is inlined into plat_end_frame (a fixed stack frame): its entry / exit work stays out of line */
 static MENU_NOINLINE void menu_run_begin(void) {
 #ifdef ALBW_ANDROID
@@ -2959,6 +2965,7 @@ static void menu_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_MENU, 0);
     pace_restart();
 }
+/* ALBW_MENU_EVENT_BLOCK_END */
 
 /* ------------------------------------------------------------------ Standalone Banner / Hint / Zoom Pills */
 /* Authentic floating ALBW title prompt matched to the 3DS bottom-screen styling
@@ -3128,16 +3135,17 @@ draw:
 
 /* ------------------------------------------------------------------ Name Entry (MTSDF + On-screen Keypad) */
 /* The text is UTF-8; g_ne_max counts letters (code points: every letter Name Entry takes is one UTF-16 unit,
- * the unit the game's limit counts). The game's own name (plat_name_entry) with the Arabic language also takes
+ * the unit the game's limit counts). The game's own name (plat_name_entry) takes the characters that the font the
+ * game draws it with has (name_chars.h), accented letters from the keyboard only. With the Arabic font that is also
  * the Arabic letters: typed on the keyboard, or from the Arabic keypad (shown first) or the D-pad cycle; the
- * switch key, Tab or the alternate face button toggles the keypad. Everything else stays Latin only. */
+ * switch key, Tab or the alternate face button toggles the keypad. The settings search takes plain ASCII.
+ * Only the thread that draws touches these variables; a name asked for by another thread comes as an NeRequest. */
 static char g_ne_text[128], g_ne_old[128];
 static unsigned g_ne_max;
-static volatile int g_ne_state;
 static int g_ne_ok, g_ne_fresh;
+static int g_ne_font;                   /* NAME_FONT_*: which characters may be typed */
+static int g_ne_base;                   /* the input just before appended the last letter: a combining mark may join it */
 static int g_ne_arabic_ok, g_ne_page;   /* Arabic letters allowed; the keypad shows them (UI_NE_ARABIC) */
-static SDL_Mutex *g_ne_mu;
-static SDL_Condition *g_ne_cv;
 static UiNeLayout g_ne_layout;
 static int g_ne_open;
 /* ALBW_NE_EDIT_BLOCK_BEGIN: the name's editing, to ALBW_NE_EDIT_BLOCK_END (platform/test/name_entry_test.c) */
@@ -3148,9 +3156,6 @@ static const uint16_t ne_ar_chars[] = {
     0x0635, 0x0636, 0x0637, 0x0638, 0x0639, 0x063A, 0x0641, 0x0642, 0x0643, 0x0644, 0x0645, 0x0646, 0x0647,
     0x0648, 0x064A, 0x0629, 0x0649, 0x0621, 0x0623, 0x0625, 0x0622, 0x0624, 0x0626,
 };
-
-/* the letters the game's font draws with the Arabic language (rtl_core.h shapes them): hamza .. ghain, faa .. yaa */
-static int ne_is_arabic(uint32_t cp) { return (cp >= 0x0621u && cp <= 0x063Au) || (cp >= 0x0641u && cp <= 0x064Au); }
 
 static unsigned ne_letters(const char *s) {
     unsigned n = 0;
@@ -3165,24 +3170,48 @@ static char *ne_last(char *s) {
     return s + (n ? n - 1 : 0);
 }
 
+/* A character the rule refuses changes nothing (the fresh default name stays too), except a combining mark right after
+ * the letter it belongs to (some input methods type e, then U+0301): that letter gets its accent, if a name may hold
+ * the result. Only the letter the input just before appended: in a full name the e is refused, and its mark must not
+ * land on the letter before it. */
 static void ne_add(uint32_t c) {
+    int base = g_ne_base;
+    g_ne_base = 0;
+    if (!name_cp_allowed(g_ne_font, c)) {
+        if (!base) return;
+        char *last = ne_last(g_ne_text);
+        const char *q = last;
+        c = name_compose(ui_utf8_next(&q), c);
+        if (!c || !name_cp_allowed(g_ne_font, c)) return;
+        *last = 0;
+    }
     if (g_ne_fresh) g_ne_text[0] = 0, g_ne_fresh = 0;
-    if (!((c >= 0x20 && c < 0x7F) || (g_ne_arabic_ok && ne_is_arabic(c)))) return;
     size_t n = strlen(g_ne_text);
     if (ne_letters(g_ne_text) >= g_ne_max) return;
     if (c < 0x80) {
-        if (n + 1 < sizeof g_ne_text) g_ne_text[n] = (char)c, g_ne_text[n + 1] = 0;
-    } else if (n + 2 < sizeof g_ne_text) {   /* U+0621..U+064A: two bytes */
+        if (n + 1 < sizeof g_ne_text) g_ne_text[n] = (char)c, g_ne_text[n + 1] = 0, g_ne_base = 1;
+    } else if (n + 2 < sizeof g_ne_text) {   /* every other letter a name may hold (up to U+064A): two bytes */
         g_ne_text[n] = (char)(0xC0 | (c >> 6)), g_ne_text[n + 1] = (char)(0x80 | (c & 0x3F)), g_ne_text[n + 2] = 0;
     }
 }
 
+/* typed text (one text event); a letter and its combining mark may also come in two. ui_utf8_next gives '?' for broken
+ * UTF-8, a character a name may hold: here that is U+FFFD instead, which no name takes. */
+static void ne_type(const char *t) {
+    while (t && *t) {
+        char first = *t;
+        uint32_t c = ui_utf8_next(&t);
+        ne_add(c == '?' && first != '?' ? 0xFFFDu : c);
+    }
+}
+
 static void ne_del(void) {
+    g_ne_base = 0;
     if (g_ne_fresh) { g_ne_text[0] = 0, g_ne_fresh = 0; return; }
     *ne_last(g_ne_text) = 0;
 }
 
-static void ne_cycle(int d) {
+static void ne_cycle_letter(int d) {
     g_ne_fresh = 0;
     if (!g_ne_text[0]) {
         if (g_ne_page == UI_NE_ARABIC)
@@ -3208,10 +3237,31 @@ static void ne_cycle(int d) {
     ne_add((uint32_t)(unsigned char)ne_chars[((k + d) % m + m) % m]);
 }
 
+static void ne_cycle(int d) {
+    ne_cycle_letter(d);
+    g_ne_base = 0;
+}
+
 static void ne_switch_page(void) {
+    g_ne_base = 0;
     if (g_ne_arabic_ok) g_ne_page = g_ne_page == UI_NE_ARABIC ? UI_NE_LATIN_SWITCH : UI_NE_ARABIC;
 }
+
+/* a new text: font = NAME_FONT_* (only the Arabic one has the Arabic letters and opens on their keypad) */
+static void ne_begin(const char *initial, unsigned max_len, int font) {
+    g_ne_max = max_len && max_len < 63 ? max_len : 63;
+    snprintf(g_ne_old, sizeof g_ne_old, "%s", initial ? initial : "");
+    snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
+    g_ne_fresh = 1;
+    g_ne_base = 0;
+    g_ne_font = font;
+    g_ne_arabic_ok = font == NAME_FONT_ARABIC;
+    g_ne_page = g_ne_arabic_ok ? UI_NE_ARABIC : UI_NE_LATIN;
+}
 /* ALBW_NE_EDIT_BLOCK_END */
+
+/* the letters the game's font draws with the Arabic language (rtl_core.h shapes them): hamza .. ghain, faa .. yaa */
+static int ne_is_arabic(uint32_t cp) { return (cp >= 0x0621u && cp <= 0x063Au) || (cp >= 0x0641u && cp <= 0x064Au); }
 
 /* text (UTF-8, Name Entry's letters) -> the glyphs to draw (rtl_visual_line); *rtl: an RTL paragraph */
 static int ne_visual(const char *s, uint16_t *out, int cap, int *rtl) {
@@ -3229,6 +3279,8 @@ static int ne_has_arabic(const char *s) {
     return 0;
 }
 
+/* ALBW_NE_EVENT_BLOCK_BEGIN: its events, to ALBW_NE_EVENT_BLOCK_END, and the loop that takes them (ne_run, below):
+ * platform/test/name_event_test.c */
 static void ne_finish(int ok) {
     g_ne_ok = ok;
     if (!ok) snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
@@ -3250,16 +3302,27 @@ static MENU_NOINLINE void ne_hit_tap(float mx, float my) {
     if (ne_in_rect(g_ne_layout.cancel_btn, mx, my)) { ne_finish(0); return; }
 }
 
+/* ne_run hands over every event of the poll that brought the answer too, so that none of them acts on the menu the box
+ * was opened from (Return after Escape would press its selected row). They keep the books, but the first answer stands. */
 static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     SDL_Window *tw = menu_window();
     float pd = SDL_GetWindowPixelDensity(tw);
     plat_qol_event(e);   /* background mute and cursor auto-hide while Name Entry is up, as in menu_event */
+    if (!g_ne_open) {   /* answered */
+        switch (e->type) {
+        case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; return;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: input_handle_event(e); return;
+        case SDL_EVENT_FINGER_DOWN: g_ui_touch_seen = 1; return;
+        case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_KEY_DOWN: case SDL_EVENT_MOUSE_BUTTON_DOWN: return;
+        default: break;
+        }
+    }
     switch (e->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         g_quit_req = 1; ne_finish(0); return;
     case SDL_EVENT_TEXT_INPUT:
-        for (const char *t = e->text.text; t && *t;) ne_add(ui_utf8_next(&t));
+        ne_type(e->text.text);
         return;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Keycode k = e->key.key;
@@ -3323,6 +3386,7 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
         return;
     }
 }
+/* ALBW_NE_EVENT_BLOCK_END */
 
 static MENU_NOINLINE void ne_draw(int ww, int wh) {
     if (ww <= 0 || wh <= 0) return;
@@ -3445,6 +3509,7 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     ui_end();
 }
 
+/* ALBW_NE_EVENT_BLOCK_BEGIN (the loop) */
 static void ne_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_NE, 1);
     menu_gl_init();
@@ -3453,7 +3518,7 @@ static void ne_run(void) {
     g_ne_open = 1;
     while (g_ne_open) {
         SDL_Event e;
-        while (SDL_PollEvent(&e)) ne_event(&e);
+        while (SDL_PollEvent(&e)) ne_event(&e);   /* all of them, after the answer too (see ne_event) */
         if (!g_ne_open) break;
         if (!g_separate) {
             plat_layout_update();
@@ -3480,49 +3545,71 @@ static void ne_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_NE, 0);
     pace_restart();
 }
+/* ALBW_NE_EVENT_BLOCK_END */
 
-static void ne_service(void) {
-    if (g_ne_state != 1) return;
-    g_ne_state = 2;
+/* ALBW_NE_OPEN_BLOCK_BEGIN: how the box is opened, to ALBW_NE_OPEN_BLOCK_END (platform/test/name_open_test.c) */
+/* What a thread asks for. It belongs to that thread, which waits until done, so it may point to that thread's own data;
+ * the thread that draws reads it and writes the answer. */
+typedef struct {
+    const char *initial;
+    char *out;
+    size_t n;
+    unsigned max_len;
+    int font;
+    int ok, done;
+} NeRequest;
+static NeRequest *g_ne_req;   /* the one that waits; NULL: none (set and cleared under g_ne_mu) */
+static pthread_mutex_t g_ne_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_ne_cv = PTHREAD_COND_INITIALIZER;
+
+/* the thread that draws: shows the box and answers r */
+static void ne_answer(NeRequest *r) {
+    static const char *const source[] = {"the settings search", "the ROM's font", "the Arabic font", "a replaced font"};
+    ne_begin(r->initial, r->max_len, r->font);
+    fprintf(stderr, "name entry: open (\"%s\", up to %u letters, %s)\n", g_ne_old, g_ne_max, source[r->font + 1]);
     ne_run();
-    SDL_LockMutex(g_ne_mu);
-    g_ne_state = 3;
-    SDL_BroadcastCondition(g_ne_cv);
-    SDL_UnlockMutex(g_ne_mu);
+    snprintf(r->out, r->n, "%s", g_ne_text);
+    r->ok = g_ne_ok;
 }
 
-static int ne_open(const char *initial, char *out, size_t n, unsigned max_len, int arabic) {
+/* The thread that draws, once a frame. It looks for a request without the mutex, so g_ne_req is stored with release and
+ * loaded with acquire: what the request holds is visible with it, on ARM too. */
+static void ne_service(void) {
+    NeRequest *r = __atomic_load_n(&g_ne_req, __ATOMIC_ACQUIRE);
+    if (!r) return;
+    ne_answer(r);
+    pthread_mutex_lock(&g_ne_mu);
+    __atomic_store_n(&g_ne_req, NULL, __ATOMIC_RELAXED);
+    r->done = 1;   /* r is gone once its thread sees this */
+    pthread_cond_broadcast(&g_ne_cv);   /* its thread, and one that waits to ask */
+    pthread_mutex_unlock(&g_ne_mu);
+}
+
+static int ne_open(const char *initial, char *out, size_t n, unsigned max_len, int font) {
     if (!win || !ctx || !n) return -1;
-    if (!g_ne_mu) { g_ne_mu = SDL_CreateMutex(); g_ne_cv = SDL_CreateCondition(); }
-    if (!g_ne_mu || !g_ne_cv) return -1;
-    g_ne_max = max_len && max_len < 63 ? max_len : 63;
-    snprintf(g_ne_old, sizeof g_ne_old, "%s", initial ? initial : "");
-    snprintf(g_ne_text, sizeof g_ne_text, "%s", g_ne_old);
-    g_ne_fresh = 1;
-    g_ne_arabic_ok = arabic;
-    g_ne_page = arabic ? UI_NE_ARABIC : UI_NE_LATIN;
-    fprintf(stderr, "name entry: open (\"%s\", up to %u letters%s)\n", g_ne_old, g_ne_max, arabic ? ", Arabic" : "");
-    if (SDL_GL_GetCurrentContext() == ctx) {
-        ne_run();
-    } else {
-        SDL_LockMutex(g_ne_mu);
-        g_ne_state = 1;
-        albw_sched_block_begin();
-        while (g_ne_state != 3) SDL_WaitCondition(g_ne_cv, g_ne_mu);
-        g_ne_state = 0;
-        SDL_UnlockMutex(g_ne_mu);
-        albw_sched_block_end();
+    NeRequest r = {initial, out, n, max_len, font, 0, 0};
+    if (SDL_GL_GetCurrentContext() == ctx) {   /* this thread draws */
+        ne_answer(&r);
+        return r.ok;
     }
-    snprintf(out, n, "%s", g_ne_text);
-    return g_ne_ok;
+    pthread_mutex_lock(&g_ne_mu);
+    albw_sched_block_begin();
+    while (g_ne_req) pthread_cond_wait(&g_ne_cv, &g_ne_mu);   /* another thread's request first */
+    __atomic_store_n(&g_ne_req, &r, __ATOMIC_RELEASE);
+    while (!r.done) pthread_cond_wait(&g_ne_cv, &g_ne_mu);
+    pthread_mutex_unlock(&g_ne_mu);
+    albw_sched_block_end();
+    return r.ok;
 }
 
-/* Latin text (the settings search) */
+/* plain ASCII text (the settings search) */
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
-    return ne_open(initial, out, n, max_len, 0);
+    return ne_open(initial, out, n, max_len, NAME_FONT_NONE);
 }
 
-/* the game's player name (sdk/services.c, the software keyboard): with the Arabic language, Arabic letters too */
+/* the game's player name (sdk/services.c, the software keyboard): the letters its font has. The font is asked for here,
+ * before ne_open takes a lock, and goes with the request: the box itself never waits for the file system's lock. */
 int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len) {
-    return ne_open(initial, out, n, max_len, albw_arabic != 0);
+    return ne_open(initial, out, n, max_len, albw_name_font());
 }
+/* ALBW_NE_OPEN_BLOCK_END */

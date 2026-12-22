@@ -8,6 +8,7 @@
 #define SDL_ShowSimpleMessageBox(...) ((void)0)
 #include "../fs.c"
 #include <assert.h>
+#include <stdatomic.h>
 
 int albw_arabic, albw_files_lang = FILES_LANG_CHINESE;
 _Noreturn void runtime_fatal(const char *fmt, ...) {   /* albw_fs_ss_load's save folder: not expected here */
@@ -20,7 +21,8 @@ _Noreturn void runtime_fatal(const char *fmt, ...) {   /* albw_fs_ss_load's save
 int cfg_language(void) { return 1; }
 /* stand-ins for Arabic's recipes (arabic/archive.c): both releases' region archives in this made-up RomFS (4 bytes each),
  * the European set for the European ROM and the American set for the American one; refuse_arabic = the player's
- * archives do not match */
+ * archives do not match (REFUSE_TEXT: the font does, the archive after it does not) */
+enum { REFUSE_ALL = 1, REFUSE_TEXT };
 static int counted = -1, refuse_arabic;
 size_t arabic_archive_count(int usa) { counted = usa; return 2; }
 size_t arabic_archive_size(const char *path) {
@@ -31,8 +33,9 @@ size_t arabic_archive_size(const char *path) {
     return 0;
 }
 uint8_t *arabic_archive(const char *path, const uint8_t *src, size_t *size) {
-    (void)path; (void)src;
-    uint8_t *p = refuse_arabic ? NULL : malloc(4);
+    (void)src;
+    int refuse = refuse_arabic == REFUSE_ALL || (refuse_arabic == REFUSE_TEXT && strstr(path, "LanguageBoot.szs"));
+    uint8_t *p = refuse ? NULL : malloc(4);
     if (p) memcpy(p, "ARAB", 4), *size = 4;
     return p;
 }
@@ -92,6 +95,7 @@ static void make_romfs(const char *dir, const char *region) {
     rom.romfs_l3_off = 0;
     rom.romfs_l3_size = sizeof b;
     rom.usa = region[0] == 'U';
+    rom.ready = 1;   /* open: the real accessors (albw_name_font) must not look for a ROM */
 }
 
 static char base[PATH_MAX / 2];
@@ -317,10 +321,133 @@ static void arabic(const char *scratch, int usa) {
     albw_files_lang = FILES_LANG_CHINESE;
 }
 
+/* a file of the plain override folder (no translation selected); NULL = none there */
+static void put_plain(const char *folder, const char *file, const char *text) {
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/albw-port/romfs/%s/%s", base, folder, file);
+    for (char *c = p + strlen(base) + 1; *c; c++)
+        if (*c == '/') { *c = 0; mkdir(p, 0755); *c = '/'; }
+    unlink(p);
+    if (!text) return;
+    FILE *f = fopen(p, "w");
+    assert(f && fputs(text, f) >= 0 && !fclose(f));
+}
+
+/* mount as at the game's start, for a language, and ask which font draws the player's name */
+static void font_is(int line, int lang, int arabic_on, int want) {
+    unmount();
+    albw_files_lang = lang;
+    albw_arabic = arabic_on;
+    vrom_init_locked();
+    int got = albw_name_font();
+    if (got != want) {
+        fprintf(stderr, "files_lang_test.c:%d: the font is %d, want %d (0 stock, 1 Arabic, 2 replaced)\n", line, got, want);
+        exit(1);
+    }
+}
+#define FONT_IS(lang, arabic_on, want) font_is(__LINE__, lang, arabic_on, want)
+
+/* The font that draws the player's name (albw_name_font): what is mounted at this ROM's RegionBoot.szs, also after a
+ * translation is refused. Refusals come after the font was mounted (LanguageBoot.szs is read later), so a flag kept
+ * from the refused walk shows. */
+static void fonts(const char *scratch, const char *own, const char *own_en, const char *other, const char *other_en, int usa) {
+    char name[16], target[PATH_MAX], p[PATH_MAX];
+    enum { NONE = FILES_LANG_NONE, PT = FILES_LANG_PORTUGUESE, ZH = FILES_LANG_CHINESE };
+    snprintf(name, sizeof name, "font%d", usa);
+    start(scratch, name);
+    FONT_IS(NONE, 0, NAME_FONT_STOCK);                     /* nothing mounted */
+    FONT_IS(NONE, 1, NAME_FONT_ARABIC);
+
+    albw_files_lang = PT;
+    put_file("", own_en, "text");
+    FONT_IS(PT, 0, NAME_FONT_STOCK);                       /* Portuguese text over the ROM's font */
+    albw_files_lang = PT;
+    put_font("", own, "font");
+    FONT_IS(PT, 0, NAME_FONT_REPLACED);                    /* ... and a pack that has its own */
+    assert(albw_files_lang == PT);
+    albw_files_lang = ZH;
+    put_file("", own_en, "text");
+    put_font("", own, "font");
+    FONT_IS(ZH, 0, NAME_FONT_REPLACED);
+    put_file("", own_en, "BAD");                           /* refused after its font: English, the ROM's font */
+    FONT_IS(ZH, 0, NAME_FONT_STOCK);
+    assert(albw_files_lang == NONE);
+    refuse_arabic = REFUSE_TEXT;
+    FONT_IS(NONE, 1, NAME_FONT_STOCK);
+    assert(!albw_arabic);
+    refuse_arabic = 0;
+
+    /* the plain override folder */
+    put_plain(own_en, "LanguageBoot.szs", "text");
+    FONT_IS(NONE, 0, NAME_FONT_STOCK);
+    assert(vrom.active);
+    put_plain(other, "RegionBoot.szs", "font");            /* the other release's font: not this ROM's path */
+    FONT_IS(NONE, 0, NAME_FONT_STOCK);
+    snprintf(target, sizeof target, "%s/real.szs", base);  /* a link is skipped, not mounted */
+    FILE *f = fopen(target, "w");
+    assert(f && fputs("font", f) >= 0 && !fclose(f));
+    put_plain(own, "RegionBoot.szs", NULL);
+    snprintf(p, sizeof p, "%s/albw-port/romfs/%s/RegionBoot.szs", base, own);
+    assert(!symlink(target, p));
+    FONT_IS(NONE, 0, NAME_FONT_STOCK);
+    put_plain(own, "RegionBoot.szs", "font");
+    FONT_IS(NONE, 0, NAME_FONT_REPLACED);
+    FONT_IS(NONE, 1, NAME_FONT_ARABIC);                    /* Arabic's own font wins over the folder's */
+    refuse_arabic = REFUSE_TEXT;                           /* English after a refusal reads the folder too */
+    FONT_IS(NONE, 1, NAME_FONT_REPLACED);
+    refuse_arabic = REFUSE_ALL;
+    FONT_IS(NONE, 1, NAME_FONT_REPLACED);
+    refuse_arabic = 0;
+    FONT_IS(ZH, 0, NAME_FONT_REPLACED);                    /* the damaged pack from above */
+    assert(albw_files_lang == NONE);
+
+    /* the other release's Chinese pack, converted */
+    snprintf(name, sizeof name, "fontx%d", usa);
+    start(scratch, name);
+    albw_files_lang = ZH;
+    put_file("", other_en, "text");
+    put_font("", other, "font");
+    FONT_IS(ZH, 0, NAME_FONT_REPLACED);
+    assert(converted == 2);
+    unmount();
+    albw_files_lang = ZH;
+    albw_arabic = 0;
+}
+
+/* The ROM is ready before its overlay is mounted (rom_open_locked), all of it under fs_lock: a thread that asks for the
+ * font meanwhile waits and gets the mounted one, not the stock font (Codex review F2) */
+static atomic_int asking, asked;
+static void *ask_font(void *got) {
+    atomic_store(&asking, 1);
+    *(int *)got = albw_name_font();
+    atomic_store(&asked, 1);
+    return NULL;
+}
+static void font_waits(void) {
+    pthread_t t;
+    int got = -9;
+    unmount();
+    assert(rom.ready);
+    pthread_mutex_lock(&fs_lock);
+    assert(!pthread_create(&t, NULL, ask_font, &got));
+    while (!atomic_load(&asking)) usleep(1000);
+    usleep(50000);
+    int early = atomic_load(&asked);
+    vrom.name_font = NAME_FONT_REPLACED;
+    pthread_mutex_unlock(&fs_lock);
+    assert(!pthread_join(t, NULL));
+    if (early || got != NAME_FONT_REPLACED) {
+        fprintf(stderr, "files_lang_test: albw_name_font did not wait for the mount (early %d, font %d)\n", early, got);
+        exit(1);
+    }
+    unmount();
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     char saves[PATH_MAX];
     snprintf(saves, sizeof saves, "%s/saves", argv[1]);
+    unsetenv("ALBW_ROMFS_DIR");
     setenv("ALBW_SAVE_DIR", saves, 1);   /* albw_fs_ss_load moves the saved archive roots here */
     static const char *const luma[] = {"/luma/titles/00040000000EC400/romfs", "/luma/titles/00040000000EC300/romfs"};
     for (int usa = 0; usa < 2; usa++) {
@@ -491,7 +618,9 @@ int main(int argc, char **argv) {
         assert(files_lang_root(root, sizeof root, &convert));
         states(argv[1], own, own_en, usa);
         arabic(argv[1], usa);
+        fonts(argv[1], own, own_en, other, other_en, usa);
     }
+    font_waits();
     puts("files_lang_test: ok");
     return 0;
 }

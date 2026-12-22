@@ -1,13 +1,29 @@
 /* The software keyboard's text (services.c ALBW_SWKBD_TEXT_BLOCK, extracted by tools/run_host_tests.sh): the
  * platform's name box works in UTF-8, the game in UTF-16 with a limit in code units (10 for the player's name).
  * An Arabic name goes to the game as its letters (logical order, no presentation forms), Latin text exactly as
- * before, and the game's initial text (UTF-16) comes back whole. */
+ * before, and the game's initial text (UTF-16) comes back whole. The keyboard itself (func_003E426C, ALBW_SWKBD_ASK_BLOCK)
+ * asks for a name, with the letters of the game's font, not for the settings search's plain text. */
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+/* the platform's two boxes (platform/menu.c) */
+static unsigned name_max;
+static int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    name_max = max_len;
+    snprintf(out, n, "%s+Zo\xC3\xAB", initial);
+    return 1;
+}
+static __attribute__((unused)) int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) {
+    (void)initial, (void)max_len;
+    snprintf(out, n, "search");
+    return 1;
+}
+
 #include "swkbd_block.inc"
+#include "swkbd_ask_block.inc"
 
 static size_t units_of(const uint8_t *b, const uint16_t *want, size_t n) {
     for (size_t i = 0; i < n; i++) assert(((uint16_t)(b[2 * i] | b[2 * i + 1] << 8)) == want[i]);
@@ -45,6 +61,15 @@ int main(void) {
     units_of(mem, (const uint16_t[]){'?', '(', '?', '?', '?', '?', '?', '?', 0}, 9);
     assert(put_utf16(mem, 32, "x\xD9") == 2);
 
+    /* accented and mixed names reach the game's ten-unit buffer and come back as typed (SPEC-player-names-i18n N3) */
+    static const char *const names[] = {"H\xC3\xA9l\xC3\xA8ne", "Zo\xC3\xA9 \xD8\xB9\xD9\x84\xD9\x8A"};
+    for (int i = 0; i < 2; i++) {
+        memset(mem, 0xAA, sizeof mem);
+        assert(put_utf16(mem, 11, names[i]) == (i ? 7 : 6));
+        get_utf16(mem, 11, s, sizeof s);
+        assert(!strcmp(s, names[i]));
+    }
+
     /* the limit counts UTF-16 units and cuts between characters */
     strcpy(s, "\xD8\xB9\xD8\xA8\xD8\xAF\xD8\xA7\xD9\x84\xD8\xB1\xD8\xAD\xD9\x85\xD9\x86\xD8\xA9\xD8\xA8");  /* 11 letters */
     utf8_cut_units(s, 10);
@@ -77,6 +102,17 @@ int main(void) {
     get_utf16(mem, 32, s, 4);                    /* a two-byte letter that does not fit is left out whole */
     assert(!strcmp(s, "\xD9\x87"));
 
-    puts("swkbd text: UTF-8 <-> UTF-16, limits in code units: passed");
+    /* the software keyboard: "Link", ten units, the name box's answer */
+    static const char *const automated[] = {"ALBW_PLAYER_NAME", "ALBW_NAME_ENTRY", "ALBW_NO_POPUP", "ALBW_ROUTE"};
+    for (int i = 0; i < 4; i++) unsetenv(automated[i]);
+    uint8_t cfg[0x400] = {0};
+    cfg[SWKBD_MAX_TEXT_LEN] = 10;
+    memset(cfg + SWKBD_INITIAL_TEXT_OFFSET, 0xFF, 4);   /* none */
+    memset(mem, 0xAA, sizeof mem);
+    assert(func_003E426C(NULL, cfg, mem, sizeof mem, 0, 0, 0, 0, 0) == 1);
+    assert(name_max == 10 && rd_u16(cfg + SWKBD_TEXT_LENGTH) == 8);
+    units_of(mem, (const uint16_t[]){'L', 'i', 'n', 'k', '+', 'Z', 'o', 0x00EB, 0}, 9);
+
+    puts("swkbd text: UTF-8 <-> UTF-16, limits in code units, the name box asked: passed");
     return 0;
 }

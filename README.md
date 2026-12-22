@@ -349,6 +349,22 @@ override folder is not used, and save states made with it need the same language
 Replacing these files while the game is running isn't supported: quit first. Save states made after a replacement in
 the same session may be refused or not match.
 
+**Accented letters in your name.** With a keyboard (on Android the phone's own too) the game's name box takes the
+letters that the font the game draws the name with has. The letters on screen and the controller's give plain
+letters, and the Arabic ones with Arabic. `@`, `%` and `\` are not taken.
+
+| Game language | Letters a name takes |
+|---|---|
+| English, French, German, Italian, Spanish | plain letters, digits and signs, and the accented letters of these languages and Portuguese (`é ü ñ ç ß ã õ œ` and so on; not upper-case `Ã Õ`) |
+| Portuguese | the same; if the files you added include a `RegionBoot.szs` (the archive with the font), plain letters only |
+| Arabic | plain letters, the Arabic letters, and the accented ones its font has: `À Á Ç È É Ê Í Ï Ô Ú Œ à á â ç è é ê í î ï ñ ó ô ù ú û ü œ` |
+| Chinese, or a [RomFS override](#romfs-overrides) of `RegionBoot.szs` | plain letters only: the port does not know what that font has |
+
+The save keeps the name as you typed it. After a change of language, a letter the other font lacks is blank
+(`ë`, `ß` or `ã` in Arabic) and shows again when you change back. If the ROM file itself has a translation patched in,
+the port cannot see that its font is another one: the name box takes accented letters as above, and those that font
+lacks may show as blanks or as another sign.
+
 Set `ALBW_ARABIC_TRACE=1` to log archive sizes, pane dimensions, wrap decisions and line widths.
 
 **Portable mode:** create a folder named `albw-data` next to the AppImage (or `ALBW.exe`) and
@@ -422,6 +438,10 @@ edits) override the ROM's copies at start-up. Put them in `~/.local/share/albw-p
 (portable / launcher mode: `<data>/share/albw-port/romfs/`), or point `ALBW_ROMFS_DIR=<folder>` at
 the directory (for example `EU_English/FieldLight.szs` inside it; `US_English/...` with an American ROM). Only files that already exist in
 the ROM's RomFS are replaced; `ALBW_FS_LOG=1` logs each matched override.
+
+After adding or removing overrides, start the game again and load a regular save, not a save state. A save state
+brings back the files the game had in memory when it was made, so it can show the old text or font: with
+`RegionBoot.szs`, the name box may then take letters that the font on screen does not have.
 
 ## Save sets (speed runs)
 

@@ -66,6 +66,7 @@
 #include "../runtime/runtime.h"
 #include "../include/gptr.h"
 #include "../arabic/archive.h"
+#include "../platform/name_chars.h"   /* NAME_FONT_* (albw_name_font) */
 #include "region_sarc.h"
 
 /* ---------------------------------------------------------------------------------------------
@@ -319,6 +320,7 @@ static struct {
     size_t n_extents;
     size_t cap_extents;
     uint64_t files;         /* VromWalkCtx.files of the mount */
+    int name_font;          /* VromWalkCtx.name_font of the mount; 0 = NAME_FONT_STOCK, also with nothing mounted */
 } vrom;
 
 /* Signed 32-bit off_t / Windows loader _stat64->int32_t + pread(long off) ABI ceiling, leaving
@@ -419,6 +421,7 @@ typedef struct {
     size_t translated;
     uint64_t files;         /* fingerprint of the translation files mounted (vrom_files_mix), for save states */
     int convert;            /* the folder holds the other release's files (region_sarc.h) */
+    int name_font;          /* the font for the player's name: NAME_FONT_REPLACED / _ARABIC once one is mounted */
     unsigned need_seen;     /* bit k: the translation's required file files_langs[].need[k] was mounted */
     char rel[PATH_MAX];
     char host[PATH_MAX];
@@ -436,6 +439,9 @@ static void vrom_free_extents(VromExtent *extents, size_t n_extents) {
     }
     free(extents);
 }
+
+/* the archive with the game's one text font, which draws the player's name too (SPEC-player-names-i18n 2.2) */
+static int vrom_is_font(const char *rel) { return !strcmp(rel, rom.usa ? "US/RegionBoot.szs" : "EU/RegionBoot.szs"); }
 
 static int vrom_add(VromWalkCtx *ctx, uint8_t *e, const char *rel, const char *host,
                     uint64_t fsz, uint8_t *memory) {
@@ -474,6 +480,7 @@ static int vrom_add(VromWalkCtx *ctx, uint8_t *e, const char *rel, const char *h
     ctx->extents[ctx->n_extents].path = path_copy;
     ctx->n_extents++;
     ctx->total_size = v_off + fsz;
+    if (vrom_is_font(rel)) ctx->name_font = NAME_FONT_REPLACED;   /* every mounted file passes here (Arabic's: translate_file) */
     fs_log("romfs override: %s (%llu bytes)", rel, (unsigned long long)fsz);
     return 0;
 }
@@ -709,6 +716,7 @@ static int translate_file(VromWalkCtx *ctx, uint8_t *e, size_t n) {
         return -1;
     }
     ctx->translated++;
+    if (vrom_is_font(ctx->rel)) ctx->name_font = NAME_FONT_ARABIC;
     if (albw_arabic_trace) fprintf(stderr, "arabic: %s %zu -> %zu bytes\n", ctx->rel, n, size);
     return 0;
 }
@@ -1007,6 +1015,7 @@ static const char * vrom_mount_locked(void) {
     vrom.n_extents = ctx->n_extents;
     vrom.cap_extents = ctx->cap_extents;
     vrom.files = ctx->files;
+    vrom.name_font = ctx->name_font;
     vrom.active = 1;
     free(ctx);
     fprintf(stderr, "fs: romfs override active: %zu file(s) from %s\n", vrom.n_extents, host ? root : "Arabic");
@@ -1261,6 +1270,16 @@ int albw_rom_usa(void) {
     int usa = rom.usa;
     pthread_mutex_unlock(&fs_lock);
     return usa;
+}
+
+/* the font that draws the player's name (NAME_FONT_*). Under the lock like albw_rom_usa: rom.ready is set before the
+ * overlay is mounted, so without it another thread could see the stock font while a translation is being mounted. */
+int albw_name_font(void) {
+    pthread_mutex_lock(&fs_lock);
+    rom_open_locked();
+    int font = vrom.name_font;
+    pthread_mutex_unlock(&fs_lock);
+    return font;
 }
 
 /* Find an ExeFS section by name ("icon", "banner", "logo", ".code").  fs_lock held. */

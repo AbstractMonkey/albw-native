@@ -29,9 +29,10 @@ __attribute__((weak)) void render_set_widescreen(int rows) { (void)rows; }
 __attribute__((weak)) void prof_frame(void) {}
 /* sdk/fs.c: 1 = the American ROM (menu.c's language choice); no game, the European one */
 __attribute__((weak)) int albw_rom_usa(void) { return 0; }
-/* sdk/services.c: the game runs in Arabic (Name Entry then takes Arabic letters); arabic/hooks.cpp: a line of text
- * as the glyphs to draw (shaped, visual order). Without them: no Arabic, the text as it is */
-__attribute__((weak)) int albw_arabic;
+/* sdk/fs.c: the font that draws the player's name; no game, the ROM's own */
+#include "name_chars.h"
+__attribute__((weak)) int albw_name_font(void) { return NAME_FONT_STOCK; }
+/* arabic/hooks.cpp: a line of text as the glyphs to draw (shaped, visual order). Without it: the text as it is */
 __attribute__((weak)) int rtl_visual_line(const uint16_t *s, int n, uint16_t *out, int cap, int *rtl) {
     int k = 0;
     for (; s && out && k < n && k < cap; k++) out[k] = s[k];
@@ -3988,6 +3989,7 @@ static __attribute__((noinline)) void frame_pace(uint64_t now, uint64_t swap_ret
 
 #include "ui_layout.c" /* Pure-C layout metrics & MTSDF unpacking */
 #include "ui_draw.c"   /* OpenGL 6-mode SDF/MTSDF widget kit, live preview & OSD */
+#include "name_chars.c" /* which characters a player name may hold */
 #include "menu.c"      /* Pause workspace & Name Entry overlay (pauses inside plat_end_frame) */
 #include "pause_view.c" /* single-screen Items / Gear / map: backdrop, description popup, button help */
 #include "qol_plat.c"  /* quality-of-life features: background, record / replay, report, light */

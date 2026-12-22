@@ -1127,6 +1127,7 @@ suite_linux_launch() {
 # --- 4b. Screen layout / layout.cfg (native/platform/layout.c & ui_layout.c) ---
 suite_layout() {
     python3 native/arabic/check_recipes.py || return 1
+    python3 native/arabic/test/check_recipes_test.py || return 1
     # the recipes' decoder (archive.c apply_ops), FROM_EU copies included, on made-up streams (PR #183 review F2)
     local m
     for m in "${ARCHES[@]}"; do
@@ -1167,7 +1168,10 @@ suite_layout() {
         # the software keyboard's text: the name box's UTF-8 <-> the game's UTF-16 (services.c ALBW_SWKBD_TEXT_BLOCK)
         sed -n '/ALBW_SWKBD_TEXT_BLOCK_BEGIN/,/ALBW_SWKBD_TEXT_BLOCK_END/p' native/sdk/services.c > "$TMP/swkbd_block.inc" || return 1
         grep -q 'static size_t put_utf16(' "$TMP/swkbd_block.inc" || return 1
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -I"$TMP" \
+        # ... and the keyboard itself, which asks for a name (plat_name_entry), not for plain text (plat_text_entry)
+        sed -n '/ALBW_SWKBD_ASK_BLOCK_BEGIN/,/ALBW_SWKBD_ASK_BLOCK_END/p' native/sdk/services.c > "$TMP/swkbd_ask_block.inc" || return 1
+        grep -q '^uint32_t func_003E426C(' "$TMP/swkbd_ask_block.inc" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -I"$TMP" \
             native/sdk/test/swkbd_text_test.c -o "$TMP/swkbd_text_test$m" || return 1
         "$TMP/swkbd_text_test$m" || return 1
         # sead::Thread::~Thread (os.c ALBW_THREAD_DTOR_BLOCK); 4-byte pointers only
@@ -1178,12 +1182,56 @@ suite_layout() {
                 native/sdk/test/thread_dtor_test.c -o "$TMP/thread_dtor_test" || return 1
             "$TMP/thread_dtor_test" || return 1
         fi
-        # Name Entry's editing: the Arabic gate, the letter limit, delete, cycle (menu.c ALBW_NE_EDIT_BLOCK)
+        # which characters a player name may hold, per font (name_chars.c), against the fonts' character lists
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
+            native/platform/name_chars.c native/platform/ui_layout.c native/platform/test/name_chars_test.c \
+            -lm -o "$TMP/name_chars_test$m" || return 1
+        "$TMP/name_chars_test$m" native/platform/test/data || return 1
+        # Name Entry's editing: the letters per font, the letter limit, delete, cycle (menu.c ALBW_NE_EDIT_BLOCK)
         sed -n '/ALBW_NE_EDIT_BLOCK_BEGIN/,/ALBW_NE_EDIT_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_edit_block.inc" || return 1
         grep -q 'static void ne_add(' "$TMP/ne_edit_block.inc" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
-            native/platform/ui_layout.c native/platform/test/name_entry_test.c -lm -o "$TMP/name_entry_test$m" || return 1
+            native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_entry_test.c \
+            -lm -o "$TMP/name_entry_test$m" || return 1
         "$TMP/name_entry_test$m" || return 1
+        # ... its events: typed text, one answer (ALBW_NE_EVENT_BLOCK: ne_event and its loop), nothing left for the Esc
+        # menu it was opened from (ALBW_MENU_EVENT_BLOCK: menu_search_pad, menu_event and menu_run)
+        sed -n '/ALBW_NE_EVENT_BLOCK_BEGIN/,/ALBW_NE_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_event_block.inc" || return 1
+        grep -q '^static void ne_run(void)' "$TMP/ne_event_block.inc" || return 1
+        sed -n '/ALBW_MENU_EVENT_BLOCK_BEGIN/,/ALBW_MENU_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_event_block.inc" || return 1
+        grep -q '^static void menu_run(void)' "$TMP/menu_event_block.inc" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
+            -lm -o "$TMP/name_event_test$m" || return 1
+        "$TMP/name_event_test$m" || return 1
+        # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
+        sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
+        grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1
+        local -a ne_open=(-m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP"
+            native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_open_test.c -lm -lpthread)
+        clang "${ne_open[@]}" -o "$TMP/name_open_test$m" || return 1
+        "$TMP/name_open_test$m" 2>"$TMP/name_open.log" || { cat "$TMP/name_open.log" >&2; return 1; }
+        if [[ $m == 64 ]]; then   # with ThreadSanitizer, by the first compiler here that has its runtime
+            local tsan_cc="" cc
+            local -a tsan_run=()   # without address randomization: older runtimes stop on some layouts
+            setarch -R true 2>/dev/null && tsan_run=(setarch -R)
+            echo 'int main(void) { return 0; }' > "$TMP/tsan_probe.c"
+            for cc in clang gcc; do
+                "$cc" -fsanitize=thread "$TMP/tsan_probe.c" -o "$TMP/tsan_probe" 2>/dev/null \
+                    && "${tsan_run[@]}" "$TMP/tsan_probe" 2>/dev/null && { tsan_cc=$cc; break; }
+            done
+            if [[ -n $tsan_cc ]]; then
+                "$tsan_cc" "${ne_open[@]}" -g -fsanitize=thread -o "$TMP/name_open_tsan" || return 1
+                "${tsan_run[@]}" "$TMP/name_open_tsan" 2>"$TMP/name_open.log" \
+                    || grep -q 'FATAL: ThreadSanitizer: unexpected memory mapping' "$TMP/name_open.log" \
+                    || { cat "$TMP/name_open.log" >&2; return 1; }
+            else
+                echo "name_open_test: ThreadSanitizer run skipped (no compiler here has it)"
+            fi
+        fi
+        # the rule is part of platform.c, before menu.c: left out, its functions would become fatal stubs at the link
+        awk '/^#include "name_chars.c"/ { c = NR } /^#include "menu.c"/ { m = NR } END { exit !(c && m && c < m) }' \
+            native/platform/platform.c || { echo "platform.c must include name_chars.c before menu.c" >&2; return 1; }
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
             native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_layout_test.c \
             -lm -o "$TMP/ui_layout_test$m" || return 1
@@ -1336,7 +1384,7 @@ suite_runtime_ss_compile() {
         "$TMP/rom_usa_$m" "$TMP/rom_usa_dir_$m" || return 1
         # which of the player's translation files are used, and from which folder (files_lang_root, vrom_walk_locked)
         clang "${cf[@]}" "${SDL_CFLAGS[@]}" -Wno-unused-function -fms-extensions -ffunction-sections -fdata-sections -Wl,--gc-sections \
-            native/sdk/test/files_lang_test.c native/runtime/pmem.c -o "$TMP/files_lang_$m" || return 1
+            native/sdk/test/files_lang_test.c native/runtime/pmem.c -lpthread -o "$TMP/files_lang_$m" || return 1
         rm -rf "$TMP/files_lang_dir_$m"; mkdir "$TMP/files_lang_dir_$m" || return 1
         "$TMP/files_lang_$m" "$TMP/files_lang_dir_$m" || return 1
         # the save-state folder: states (European ROM) / states-usa (American ROM), ALBW_STATE_DIR first, portable
