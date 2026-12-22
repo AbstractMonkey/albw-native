@@ -871,10 +871,10 @@ EOF
             native/platform/test/perfstats_test.c -lm -o "$TMP/perfstats_test$m" || return 1
         "$TMP/perfstats_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
         "$TMP/update_ui_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/update_flow_test.c -o "$TMP/update_flow_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/update_flow_test.c -o "$TMP/update_flow_test$m" || return 1
         "$TMP/update_flow_test$m" || return 1
         clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror \
             native/platform/test/update_install_test.c -lz -o "$TMP/update_install_test$m" || return 1
@@ -929,7 +929,7 @@ EOF
         "$TMP/ss_flip_test$m" || return 1
         # single-screen Items / Gear / map (pause_view.c, #173): the still behind the menu, X help, save-state load
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/pause_view_test.c -o "$TMP/pause_view_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/pause_view_test.c -o "$TMP/pause_view_test$m" || return 1
         "$TMP/pause_view_test$m" || return 1
         # Android on-screen controls: the SCREEN button of single-screen landscape (PR #133 A3), run through
         # the real vpad.c layout / hit / event code, layout.c and ss_screen_flips (no SDL needed)
@@ -1143,7 +1143,13 @@ suite_layout() {
             native/arabic/test.cpp "$TMP/name_insert.o" -o "$TMP/arabic_test" || return 1
         "$TMP/arabic_test" || return 1
     fi
+    # the menu's translations: the script (each rule on a file that breaks it), then the lookup on its fixture's table
+    python3 tools/tests/gen_menu_lang_test.py || return 1
     for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/menu_lang.c native/platform/test/menu_lang_test.c -o "$TMP/menu_lang_test$m" || return 1
+        "$TMP/menu_lang_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
         "$TMP/layout_test$m" || return 1
