@@ -11,14 +11,16 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 1. Translate the meaning, not the English word. Every entry needs a context note (what the row does, what `%s` can be, the widest
    place it is shown). Without it "Display", "Reset", "State", "File" and "Clear" go wrong.
 2. Labels: a noun or a short action, no full stop. Help lines: full sentences with a full stop. Status notes: short sentence.
-3. Use the glossary word every time. Two words for one thing is a fault even if both are correct.
+3. Use the glossary's word every time, inflected as the sentence needs. Two words for one thing is a fault even if both are correct.
 4. Keep as they are: ALBW, GitHub, FPS, Hz, MB, GPU, PNG, F1..F12, A B X Y L R ZL ZR, Start, Select, HOME, Xbox, Nintendo, Azahar, file and
    folder names (`input.cfg`, `save-sets/`), environment variables, `1x (400x240)`, addresses.
 5. Never build a sentence from pieces ("Particles " + "enabled", "Reset" + " (this controller)"): gender, case and word order
    differ. One full sentence per case.
 6. No jokes, no exclamation mark except where data is lost, no slang. Never "emulator".
-7. If the English is unclear, say so instead of guessing: it is repaired first, for its own readers too (SPEC 6.4 lists what already was).
-   A help line that names a value uses exactly the word the row shows.
+7. If the English is unclear, go by the entry's comment, which says what is meant; if there is none, ask for one instead of guessing.
+   English labels are not renamed. A help line that names a value uses exactly the word the row shows.
+   A value should need no agreement with its label ("Oui", not "Activé"); where that is impossible the entry has a context (`msgctxt`) that
+   names the label.
 8. In an entry marked `c-format`, keep every `%s`, `%d` and `%%`, in the same order as in the English; everywhere else `%` is a plain percent sign. If your language wants another order, rephrase. Keep `{A}`
    (a button picture) and the separators `   |   `.
 9. Type only visible characters: no direction marks, no no-break spaces, no zero-width characters. The script and the menu add
@@ -32,7 +34,7 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 | Address | **vous** (the game's system messages; its characters say tu; Microsoft p. 27) | **du** (the game's system messages). Microsoft uses Sie for adults and du for the young (p. 39) | **tu** (the game) | **tú** (the game; Microsoft p. 33-34) | avoid address; verbal nouns, or يمكن / يرجى. The masculine imperative only for a direct instruction | **você**, usually left out (Microsoft p. 31) | leave the pronoun out; if needed 你, not 您 (Microsoft p. 27) |
 | Buttons, action rows | infinitive: Sauvegarder, Annuler | infinitive last: Savestate laden | 2nd person singular: Salva, Annulla, Elimina (the game) | infinitive: Guardar, Cancelar (the game; Microsoft p. 33-34) | verbal noun: حفظ، إلغاء، حذف (as in the shipped translation) | infinitive: Salvar, Cancelar | bare verb: 保存 取消 |
 | Help line (what a row does) | infinitive: "Fermer le menu…" | 3rd person: "Schließt das Menü…" | 3rd person: "Chiude il menu…" | 3rd person: "Cierra el menú…" | verbal noun: إغلاق القائمة… | 3rd person: "Fecha o menu…" | bare verb: 关闭菜单… |
-| What the player must do | vous imperative: "Redémarrez le jeu…" | du imperative: "Starte das Spiel neu…" | "Riavvia il gioco…" | "Reinicia el juego…" | أعد تشغيل اللعبة… | "Reinicie o jogo…" | 重启游戏后生效。 |
+| What the player must do | vous imperative: "Redémarrez le jeu…" | du imperative: "Starte das Spiel neu…" | "Riavvia il gioco…" | "Reinicia el juego…" | أعد تشغيل اللعبة… | "Reinicie o jogo…" | 重新启动游戏后生效。 |
 | Capitals | first word and names only (Microsoft p. 22) | nouns, as always; after a colon a full sentence starts with a capital | first word only (p. 27-28); key names in capitals | first word only (p. 25) | none | first word only (choice: Microsoft p. 27-28 follows the English source, which the game's languages here do not) | none; Latin words as they are |
 | Before : ; ! ? | a no-break space (Microsoft p. 33). The game's American French has none, the European has one | none | none (p. 34) | none; ¿…? and ¡…! open and close (p. 35) | none | none | none |
 | Marks | « … » with no-break spaces inside; straight apostrophe ' (as in the game; easier to type than ’) | „…“ | "…" | «…» | ، ؛ ؟ (Microsoft p. 22-23); quotation « » as in the shipped translation | "…" | full width ，。、：；！？（）and “ ” (choice; Microsoft p. 27-28 uses half width : ! ? ( ) in software, full width ，。、) |
@@ -42,8 +44,10 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 | Key names | see the glossary, section 3 | the same | the same | the same | the same | the same | the same |
 | Watch | elision before %s ("d'%s"); plural of Hz none | compounds: join or hyphenate, never a gap ("Menü Größe" is wrong) | accents è / é, È not E' | agreement with ranura, pantalla (feminine) | no vowel marks (Microsoft p. 19: not needed; the font has none). Prefer يتم الحفظ to جارٍ الحفظ; dual and plural after numbers: write "العدد: %d" instead | after the colon lower case (p. 33); Brazil's words: tela, arquivo, salvar, mouse, never ecrã, ficheiro, guardar | no space before a full-width mark; no lone mark at the start of a line |
 
-The French, German and Spanish no-break spaces should not be typed by volunteers: the build script turns " :", " ;", " !", " ?", " »", "« " and
-" %" into U+00A0 in French, and " %" in German and Spanish. The menu does not break a line there.
+The French, German and Spanish no-break spaces should not be typed by volunteers: the script turns the space in " :", " ;", " !", " ?", " »" and "« "
+into U+00A0 in French, and the one before a percent sign in French, German and Spanish. **Only a literal percent sign counts:** in a
+`c-format` entry the script finds the conversions first, so "%d %%" gets it before `%%` and "Slot %d %s" stays as it is. The menu does not
+break a line there.
 
 ## 3. Reference sentences (tone)
 
@@ -53,8 +57,9 @@ All are our own words, unreviewed.
 |---|---|---|---|---|---|---|---|
 | Unsaved progress will be lost. | La progression non sauvegardée sera perdue. | Nicht gespeicherter Fortschritt geht verloren. | I progressi non salvati andranno persi. | El progreso sin guardar se perderá. | سيضيع التقدم غير المحفوظ. | O progresso não salvo será perdido. | 未保存的进度将会丢失。 |
 | Cannot save: %s | Impossible de sauvegarder : %s | Speichern nicht möglich: %s | Impossibile salvare: %s | No se puede guardar: %s | تعذر الحفظ: %s | Não foi possível salvar: %s | 无法保存：%s |
-| Restart the game to apply. | Redémarrez le jeu pour appliquer. | Starte das Spiel neu, um die Änderung zu übernehmen. | Riavvia il gioco per applicare. | Reinicia el juego para aplicar el cambio. | أعد تشغيل اللعبة لتطبيق التغيير. | Reinicie o jogo para aplicar. | 重启游戏后生效。 |
-| Save slot %d is empty | L'emplacement %d est vide | Slot %d ist leer | Lo slot %d è vuoto | La ranura %d está vacía | الخانة %d فارغة | O slot %d está vazio | 插槽 %d 是空的 |
+| Restart the game to apply. | Redémarrez le jeu pour appliquer la modification. | Starte das Spiel neu, um die Änderung zu übernehmen. | Riavvia il gioco per applicare la modifica. | Reinicia el juego para aplicar el cambio. | أعد تشغيل اللعبة لتطبيق التغيير. | Reinicie o jogo para aplicar a alteração. | 重新启动游戏后生效。 |
+| Save slot %d is empty | L'emplacement %d est vide | Slot %d ist leer | Lo slot %d è vuoto | La ranura %d está vacía | الخانة %d فارغة | O slot %d está vazio | 存档位 %d 为空 |
+| The first press starts the action and keeps it on, the second ends it. | Le premier appui lance l'action et la maintient, le second l'arrête. | Beim ersten Drücken startet die Aktion und bleibt an, beim zweiten endet sie. | La prima pressione avvia l'azione e la mantiene, la seconda la termina. | La primera pulsación inicia la acción y la mantiene; la segunda la termina. | الضغطة الأولى تبدأ الفعل وتبقيه مستمرا، والثانية تنهيه. | A primeira pressão inicia a ação e a mantém; a segunda a encerra. | 按第一次开始动作并保持，按第二次结束。 |
 | Close the menu and go back to the game. | Fermer le menu et reprendre la partie. | Schließt das Menü und setzt das Spiel fort. | Chiude il menu e riprende il gioco. | Cierra el menú y reanuda la partida. | إغلاق القائمة ومتابعة اللعب. | Fecha o menu e volta ao jogo. | 关闭菜单并返回游戏。 |
 
 ## 4. Length compared with English
@@ -82,20 +87,17 @@ yourself: say so in the pull request, and a maintainer builds the font again.
 
 ## 6. Checking quality without native speakers
 
-1. **Blind second translation.** A model of another family translates the same strings from English with the context notes and glossary, without
-   seeing the first version. Compare; every difference in meaning (not style) is looked at. Agreement proves nothing by itself: models share errors.
-2. **Blind review.** That model then gets the finished file without knowing who wrote it and lists faults by class: wrong meaning, wrong term, grammar or
-   agreement, address, punctuation, too long, unnatural. It must quote the string and give a corrected one.
-3. **Test the reviewer.** Put 10 planted errors per language in the file (Cancella for Cancel, Reiniciar for reset, 存档 for save state, a wrong
-   gender, the Arabic "province" error). If it finds fewer than 8, its silence about the rest is worth little: change the prompt or the model.
-4. **Back-translation** by a fresh session that sees only the translation and the kind of row, never the English. Good for wrong meanings
-   and lost negations; blind to stiff or unnatural wording. Compulsory for every string that warns of lost progress, deletes or overwrites.
-5. **Automatic checks** in the host test: glossary words (each English term with one of its allowed stems), printf formats, forbidden words
-   (ecrã, ficheiro, Spielstand, emulat-, 您), marks (¿ with ?, no half-width comma beside Chinese), no vowel marks in Arabic.
-6. **Look at it.** Screenshots of every section in every language at the smallest supported size. Give them to the reviewing model too: many
-   faults (Settings row reading like a command, wrong agreement with its value) only show in place.
-7. **People.** One native reader for 20 minutes beats all of the above. Ask the person who opened #193 for Chinese and the Arabic translation's contributor for
-   Arabic first; for the others put a note in the README and the release. Rank strings to read: `o` terms, warnings, section names.
+1. **Review by a second model family,** of every translation: it gets the English, the comments, the glossary and the finished file, and lists faults
+   by class: wrong meaning, wrong term, grammar or agreement, address, punctuation, too long, unnatural. It must quote the string and
+   give a corrected one. Its silence proves little: models share errors.
+2. **Back-translation** of every string about losing, deleting or overwriting progress, by a fresh session that sees only the translation and the kind
+   of row, never the English. Good for wrong meanings and lost negations; blind to stiff wording.
+3. **Automatic checks:** printf formats, forbidden words (ecrã, ficheiro, Spielstand, emulat-, 您, 插槽), marks (¿ with ?, no half-width comma beside
+   Chinese), no vowel marks in Arabic, glyphs, width. Glossary words are the reviewer's job, because they are inflected.
+4. **Look at it.** Screenshots of every section in every language go to the reviewing model too: many faults (a settings row reading like a command,
+   wrong agreement with its value) only show in place.
+5. **People.** One native reader for 20 minutes beats all of the above. Ask the person who opened #193 for Chinese and the Arabic translation's
+   contributor for Arabic first; for the others put a note in the README and the release. Rank strings to read: `o` terms, warnings, section names.
 
 What none of this shows: whether it sounds natural. Say so.
 

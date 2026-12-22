@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | **DRAFT, rev 2 (2026-12-22): two reviews answered (use, and build). Nothing is built.** Needs the owner's word that it is admitted during the feature freeze (section 11), and a review by a model family other than the author's before PR 1 |
-| Base | `origin/master` @ `6408ed38` |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in work** |
+| Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
 | Decision owner | Sean |
@@ -22,6 +22,8 @@ named symbol. *(verified)* means read in this checkout or run for this SPEC. *(m
 - A globe button with the current language's own name, at the top right of the menu on every section. It opens a list
   where each language is written in its own script. A choice applies at once, with no restart.
 - The way out of a wrong language is the way in: same button, same place, same list, same order, in every language.
+- With the menu open, a mouse alone is enough. **Opening it still takes a key, a controller button or, on a phone, a
+  finger:** no click opens the menu today (question 3).
 - Logs, the bug report and the config files stay in English.
 
 **Decided before this SPEC:** D1 own setting, Auto by default; D2 the globe and the picker; D3 a Chinese font with
@@ -157,8 +159,8 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
 |---|---|
 | Keyboard | Up from the first row (or Down from the last), then Enter or Space |
 | Controller | the same with D-pad or stick, then the confirm button |
-| Both, from anywhere | change the section first (Tab, LB or RB): it selects the first row (`menu_switch`), so one Up reaches the button |
-| Mouse, touch | click or tap it |
+| Both, from anywhere | change the section first (Tab, Shift+Tab, LB or RB): it selects the first row (`menu_switch`), so one Up reaches the button. In a search too, whether it finds something or not |
+| Mouse, touch | click or tap it, with the menu open |
 | Any | `File > Menu language`, the row above Game language; settings search finds it |
 
 - The button is one more stop in the row circle: Up/Down by one goes button, first row ... last row, button. Page keys
@@ -166,8 +168,11 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
   accept, Up, Down, section change, search and close act; Left/Right, reset, T, P and Delete do nothing. It is asked
   before the search, whose Enter would jump to a row. A section change, opening the menu or the mouse over a row clears
   it. With a search that finds nothing, Up still reaches it.
-- **How far to English** from any place and any language: two clicks or taps; by keyboard or controller at most eight
-  presses (section, Up, confirm, up to four in the nine-entry circle, confirm).
+- **How far to English** from any place in the open menu and any language: two clicks or taps; by keyboard or controller
+  at most eight presses (section, Up, confirm, up to four in the nine-entry circle, confirm). Not counted: a row that
+  waits for a key (4.3) must be left first, with Esc, the cancel button or a click.
+- **Tab in a search:** today the search swallows Tab. That Tab and Shift+Tab leave it for the next section, as LB and RB
+  do, is fixed in the menu bug PR (section 7); this SPEC builds on it.
 - No new shortcut key or trigger: the arrow and "section, then Up" do the same, and a trigger held on closing could
   open the item strip.
 
@@ -253,7 +258,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 
 - **Focus returns to where it was opened from:** the globe button or the Menu language row. A wrong pick is corrected
   with confirm, choose, confirm.
-- Opening it first disarms any confirmation (`menu_disarm_confirm`), ends a slider drag and ends a wait for a key.
+- Opening it first disarms any confirmation (`menu_disarm_confirm`), ends a slider drag and, on a phone, a wait for a
+  key.
 - Opened during a search: closing returns to the query; choosing closes the search.
 - If saving fails, the language still applies for this run, and a note says: "The menu language could not be saved. It
   lasts until you close the game."
@@ -263,12 +269,13 @@ Where one column does not fit (landscape phone, short window), two columns, fill
   same holds at start-up. A menu of question marks never appears.
 - **Fingers:** on Android they stay with `vpad_menu_event` (`vpad.c:203`), whose rules remain: act on release, not
   after a slide. While the picker is open `menu_touch_click_norm` hands the point to `menu_lang_click`, the entry must
-  be the one the finger went down on, and `menu_touch_hit_norm` and `menu_touch_scroll_px` do nothing. On desktop a
-  finger only sets `g_ui_touch_seen`, as today; the tap arrives as SDL's mouse click, so nothing acts twice.
+  be the one the finger went down on, and `menu_touch_hit_norm` and `menu_touch_scroll_px` do nothing. Opening and
+  closing the picker call `vpad_menu_reset`, so a finger that was already down does nothing until it is lifted. On
+  desktop a finger only sets `g_ui_touch_seen`, as today; the tap arrives as SDL's mouse click, so nothing acts twice.
 - Code: `g_lang_pick`, `menu_lang_open`, `menu_lang_event`, `menu_lang_click`, all inside `ALBW_MENU_EVENT_BLOCK`, so
   that `name_event_test.c` runs them. `menu_event` asks `menu_lang_event` before `AC_BACK`, the search and the rows.
 
-### 4.3 Rows, and one trap to fix
+### 4.3 Rows, and the wait for a key
 
 - **`MI_MENU_LANG` "Menu language"** in File, directly above Game language. Value: `"Auto: %s"`, or the own name.
   With a long name the value gets smaller, like a button, instead of being cut. Accept, Left or Right open the picker;
@@ -281,10 +288,9 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - **One helper for both rows,** `menu_lang_shown_name(lang)`: the own name, but the English name ("Chinese") while
   English is forced for the bug report (D5). The own names do not pass `albw_tr`, so forcing English alone would put
   "简体中文" in the report.
-- **Trap in key capture** (found by reading, not reproduced): on desktop with Target device on Keyboard, a player with
-  only a controller who presses confirm on a binding row waits for a key for ever: every button is refused
-  (`menu.c:2207-2240`). Someone who cannot read "Press key..." is stuck. Fix: with a keyboard target the controller's
-  cancel button ends the wait, and so does a mouse click (used up by that). Red test first.
+- **A row that waits for a key** ("Press key...") must let go of someone who cannot read it. The menu bug PR (section 7)
+  does that: with a keyboard target the controller's cancel button ends the wait; **a mouse click ends it for either
+  target and is used up by that,** so a click on the globe then does not also open the picker. The next one does. (A finger on a phone opens it at once: 4.2.)
 
 ## 5. Text and fonts
 
@@ -319,14 +325,18 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - Not `.incbin`: its path counts from the current folder, and `native/render/test/build.sh`, `build_h3d.sh` and
   `native/assets/build.sh` compile `platform.c` from other folders than the root.
 - Both are uploaded as `GL_R8` with `GL_TEXTURE_SWIZZLE_R/G/B/A` = red (core in GL 3.3 and ES 3.0), so the shader
-  reads them as it reads today's Arabic one. Save, reset and restore `GL_UNPACK_*` as `qol_plat.c:1021` does. One
-  loader, `ui_script_atlas_ready(which)`, replaces `ui_ar_atlas_ready`. A loaded atlas stays until the GL context goes
-  (the reset that calls `plat_qol_gl_reset`).
+  reads them as it reads today's Arabic one. One loader, `ui_script_atlas_ready(which)`, replaces `ui_ar_atlas_ready`.
+  A loaded atlas stays until the GL context goes (the reset that calls `plat_qol_gl_reset`).
+- **The loader checks what it did.** Unpack; `gl_err_drain()` (older errors are not its own); create the texture (name 0
+  is a failure), set it up and upload; `gl_err_drain()` again (`gl.h:160`: every GL error goes through these wrappers).
+  On every way out it restores the active unit, that unit's binding, the unpack buffer and `GL_UNPACK_*`
+  (`qol_plat.c:1021` shows how). On a failure it also deletes the texture, frees the memory and remembers the failure
+  until the GL context is reset; the log says whether unpacking or uploading failed.
 - **When it is loaded:** the menu language's own atlas at start-up, as soon as there is a GL context, and in
   `menu_lang_apply`, never at the first toast in the middle of play (up to 1 MB to unpack and upload). The other one
   when a text needs it: `ui_glyph` asks `ui_draw.c` (a function pointer, always "yes" in host tests) before it answers.
-  So a text is measured and drawn with the same glyphs: either the atlas is there, or both use `?`. A failed load is
-  logged once and not tried again before the next GL context; what the player sees then is in 4.2.
+  So a text is measured and drawn with the same glyphs: either the atlas is there, or both use `?`. What the
+  player sees after a failed load is in 4.2.
 - **Texture units 8 (Chinese) and 9 (Arabic)**, bound in `ui_flush` when loaded; the active unit goes back to 0. The
   renderer saves and restores units 0 to 7 only (`native/render/render.c`, `RGL_UNITS`). A sampler whose atlas is not
   loaded gets Inter's texture; no vertex uses it.
@@ -381,6 +391,12 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   for Chinese Text Layout](https://www.w3.org/TR/clreq/) (they were taken from a summary).
 - **Chinese sizes:** small text 14 dp instead of 12, values 14 instead of 13, body 15 instead of 14; at 12 px, dense
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
+- **The name box's buttons** (`ui_ne_button_px`): today the Latin page's four return the wished size unfitted, and the
+  letter switch is measured by a fixed list of Arabic glyphs. It now fits all sets, the Latin-only page included, with
+  the label's real glyphs, shaped (`ui_text_visual`), across and up and down. English labels that fit keep their size.
+- **The name box's legend** (`ui_ne_split2`): today it returns one number and takes the second line to start one byte after
+  it, which holds for `, ` only. It returns the first line's length in bytes and the second line's start: `، ` is a
+  2-byte mark and a space, `，` a 3-byte mark with no space.
 - **Section tabs** share one size: the largest at which all six fit, not under 11 px. The compact style shows them in
   two rows of three when one row would need less (today only under 420 dp, `ui_layout.c:510`): the caller passes the
   widest name's width in `UiMetrics.tab_label_em`.
@@ -468,8 +484,6 @@ const char *menu_lang_key(int lang);     /* "fr": the layout.cfg value */
   `ui_menu_check.py` and the grep in `run_host_tests.sh:1151`. Beside `LayoutConfig.menu_language` the old name would
   mean the opposite, with the same numbers, and no compiler would notice a mix-up.
 - Only the drawing thread calls this. No translated text or pointer to one is stored outside `native/platform`.
-- **New code stays out of `menu_run`,** which is inlined into `plat_end_frame` and its fixed stack frame (AGENTS.md
-  section 2, the comment above `menu_run_begin`).
 
 **`menu_lang_apply(lang)`** in `menu.c`, for start-up and the picker: load the language's atlas (5.2; if that fails, use
 English), set the language, `ui_text_set_rtl`, clear the notes and the toast queue, drop the search cache, set
@@ -517,14 +531,19 @@ msgstr "Titre"
 
 - A `TRF` or `NF_` text has the line `#, c-format`; only there are `%` signs conversions, and a percent sign is `%%`.
 - `#.` lines come from the code: the slots, then a comment `/* TR: ... */` on the line before the text. A text with
-  `%s` must have one that says what each `%s` is, with an example in quotes; the test uses the example. `#:` names
-  files without line numbers, so that the files do not change for nothing.
+  `%s` must have one that says what each `%s` is, with an example in quotes; the test uses the example. **A label or
+  value the English leaves unclear has one that says what is meant** (6.4). `#:` names files without line numbers, so
+  that the files do not change for nothing.
 - The script reads every branch of an `#if`, so the Android texts are always there.
 - No fuzzy marks, no plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
   in the text is the button picture of the title hint and must stay.
-- Contexts to start with: `"show fps"` for the value "Title", `"bug report"` for the value "Save". Another is added when a
-  language needs one: change `TR` to `TRC` and run `update`.
-- The script puts in the no-break spaces of French, German and Spanish; volunteers type normal ones.
+- **Agreement:** a value stands beside many labels, so the glossary picks words that need no agreement (French "Oui" /
+  "Non", not "Activé" / "Activée"). Where a language has no such word, the text gets a context. To start with: `"show
+  fps"` for the value "Title", `"bug report"` for the value "Save", `"save folder"` for "None", `"vibration"` for "Low",
+  "Medium", "High". Another is added when a language needs one: change `TR` to `TRC` and run `update`.
+- The script puts in the no-break spaces of French, German and Spanish; volunteers type normal ones. In a `c-format` text
+  it parses the conversions first: **only a literal percent sign (`%%`) gets a no-break space before it,** never `%s` or
+  `%d`. In a plain text every `%` is literal.
 
 | Command | Does |
 |---|---|
@@ -581,21 +600,23 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Search | each row is matched in the menu's language **and** in English; accents are folded (`resolution` finds `Résolution`) |
 | Bug report | `qol_report_text` runs under `menu_lang_force_english(1)`, which also makes the two language rows give English names (4.3), and adds `menu language: zh (set)` |
 
-**English repaired first,** in PR 1, because it is unclear in English too and seven translations would copy it. Apart
-from what the table above says, these are all the changes; a help line quotes a value in the row's own word:
+**No English label or value is renamed** (Game language showing own names, 4.3, is part of the picker). What is unclear
+in English gets a clearer help text, in PR 1, before seven languages copy it, and a `TR:` comment that tells translators
+what the label means. A help line quotes a value in the row's own word.
 
-| Label | New label | Values | New help |
-|---|---|---|---|
-| Resume game | - | - | Close the menu and go back to the game. |
-| Prewarm shaders | Prepare shaders | At startup, While playing (was "In game") | At startup: prepare all shaders before the game starts, so that play does not stutter. While playing: prepare each one when it is first needed. Takes effect at the next start. |
-| Emulation speed | Game speed | - | Speed of the game (100% is normal). |
-| Menu UI scale | Menu size | - | Size of this menu (80% to 150%). |
-| Pause menu layout | Menu layout | - | Workspace: the sections at the side. Compact: the sections in a bar on top. |
-| On-screen controls | - | - | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
-| "Warming Graphics Shaders" (the card at start-up) | Preparing shaders | - | - |
+| Label (unchanged) | New help |
+|---|---|
+| Resume game | Close the menu and go back to the game. |
+| Prewarm shaders | At startup: prepare all shaders before the game starts, so that play does not stutter. In game: prepare each one when it is first needed. Takes effect at the next start. |
+| Emulation speed | Speed of the game (100% is normal). |
+| Menu UI scale | Size of this menu (80% to 150%). |
+| Pause menu layout | Workspace: the sections at the side. Compact: the sections in a bar on top. |
+| On-screen controls | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
+| A binding row that can be hold-to-toggle | Enter / A binds a new key or button; Delete clears; Backspace / X restores default. T / right-stick click turns hold-to-toggle on or off: the first press starts the action and keeps it on, the second ends it. |
+| Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click turns hold-to-toggle on or off: the first press starts the slow walk, the second ends it. |
 
-"Camera zoom out" keeps its English label; the glossary tells translators to say "distance". The new names also go into
-`README.md` (lines 223, 224, 462) and the comment and log line at `native/render/render.c:1735`.
+`TR:` comments at least for: those labels, the value "In game", "Camera zoom out" (the distance of the camera), "Warming
+Graphics Shaders", "Shared key with: %s" (a key **or** a controller button), "(toggle)", "Hold", "Hold-to-toggle".
 
 ### 6.5 What stays in English
 
@@ -606,13 +627,12 @@ and enemy names in Advanced (developer tools; the official area names would need
 
 ### 6.6 Making and checking the translations
 
-1. Input for every translator, human or model: `GLOSSARY.md`, `STYLE-GUIDE.md`, the `.po` comments. The glossary's
-   word is used each time.
-2. A second model family translates blind; differences in meaning are looked at.
-3. That family then reviews the file, not knowing who wrote it. Ten planted faults per language test it: under eight
-   found, the review does not count.
-4. Every text about lost progress, deleting or overwriting is translated back by a fresh session and compared.
-5. Screenshots of every section and language go to the reviewer too.
+1. Input for every translator, human or model: `GLOSSARY.md`, `STYLE-GUIDE.md`, the `.po` comments. The glossary gives the
+   preferred word in its base form; it may be inflected as the sentence needs.
+2. A second model family reviews every translation against the English and the comments.
+3. Every text about losing, deleting or overwriting progress is translated back by a fresh session and compared.
+4. Screenshots of every section and language go to the reviewer too.
+5. All automatic checks (section 8).
 6. One native reader per language if one can be found: for Chinese ask the reporter of #193, for Arabic the makers of
    the shipped translation. Not a condition for merging.
 
@@ -622,11 +642,11 @@ languages no native speaker has read, and how to correct one.
 ## 7. Four PRs, by layer
 
 Each is complete by itself, passes the host tests and its own gates (section 9), and is reviewed separately. Before
-PR 3 players see only clearer English and four more letters in names, so no release mixes languages.
+PR 3 players see only clearer help texts and four more letters in names, so no release mixes languages.
 
 | PR | Contents | Language of the menu after it |
 |---|---|---|
-| 0. **Small fixes** | the capture trap (4.3); whole characters in the settings search: Backspace, and typed or pasted text (`menu.c:2110`, `:2123`) | English |
+| **Menu bugs** (branch `menu-event-order`, not part of this SPEC's work) | what happens after an event closes the menu; the wait for a key (4.3); Tab in a search (4.1); whole characters in the search: Backspace, and typed or pasted text (`menu.c:2110`, `:2123`) | English |
 | 1. **Marking** | `menu_lang.*` with an empty table, the script, `TR` everywhere, section 6.4, `ui_fmt`, `ui_detail_compute` and `ui_slot_box` (6.3), `menu_game_language`. `check` accepts no `.po` files | English |
 | 2. **Fonts and text path** | 5.1 to 5.4. The Chinese atlas holds the glossary's characters and the picker's name for now. The wider player-name rule is a commit of its own | English |
 | 3. **Languages** | setting, Auto, button, picker, rows; seven `.po` files; the Chinese atlas baked again from `zh.po`; the documents (section 10). From here `check` demands all seven, complete | all eight |
@@ -634,8 +654,7 @@ PR 3 players see only clearer English and four more letters in names, so no rele
 - All seven languages come in one PR: the search opens the name box and the F-keys reuse the menu's words, so a part of
   them would mix languages in the first minute. The translations can be made and checked (6.6) as soon as PR 1 has
   fixed the English.
-- The branch `menu-event-order` changes the same event code (what happens after an event closes the menu). It goes
-  first; PR 0 and PR 3 are built on it.
+- The menu bug PR changes the same event code. It goes first; the other three are built on it.
 
 **Not included:** everything outside the window: the wrong-ROM box (`native/sdk/fs.c:217`), Android's dialogs
 (`android.c`, `TextureFolder.java`), the Windows loader's and updater's boxes, the AppImage's dialogs, window titles,
@@ -647,15 +666,16 @@ that is taken up, because a new player sees them before any menu. The answer to 
 All in `tools/run_host_tests.sh`; every fix of an existing bug red first.
 
 **`tools/gen_menu_lang.py check`** (and `tools/tests/gen_menu_lang_test.py`, which feeds it one bad file per rule, and
-"50% to 150%" with "dal 50% al 150%" as a good one) fails on:
+"50% to 150%" with "dal 50% al 150%" as a good one, and tries the no-break space on "%d %%", "Slot %d %s" and "100 % sûr")
+fails on:
 - a text in the code that a `.po` lacks or leaves empty; a `.po` text no longer in the code; a duplicate; a file it
   cannot parse;
 - in a `TRF` / `NF_` text: other `%` conversions than the English, or another order. In plain text `%` is free;
 - a plain `TR` text used as a printf format, a `TRF` text used as anything else;
 - a lost `F1`..`F12`, `ALBW_*`, file or folder name, `{A}`;
 - a `%s` without a `TR:` comment and example;
-- a forbidden word (`ecrã`, `ficheiro`, `emulat`, `您`, `Spielstand` in a save-state text), a vowel mark in Arabic, `?`
-  without `¿` in Spanish, a half-width comma next to a Chinese character;
+- a forbidden word (`ecrã`, `ficheiro`, `emulat`, `您`, `插槽`, `Spielstand` in a save-state text), a vowel mark in Arabic,
+  `?` without `¿` in Spanish, a half-width comma next to a Chinese character;
 - a string literal passed to `ui_text*`, `ui_osd_toast`, `menu_set_note`, or written into a label, value or legend,
   without one of the macros of 6.1 and not on the allow-list;
 - `menu_lang_data.h` that differs from a fresh one.
@@ -667,6 +687,9 @@ All in `tools/run_host_tests.sh`; every fix of an existing bug red first.
   1920x1080, 1280x720, 1280x800 handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2)
   both ways round. Where the English does not fit either, the translation may be no wider (`HELP`,
   `NOTE`: no more lines) than the English;
+- the name box's buttons and legend fit in every menu language on both pages, **the Latin-only page with the Arabic and the
+  Chinese menu included,** also at 300x400 and at 800x288 with density 2, each at 150%; a legend split in Chinese and in
+  Arabic gives two valid lines with nothing lost but the space after the mark;
 - it is under its slot's `UI_*_BYTES` with the examples filled in; the conflict line with every action in it is cut but
   stays valid UTF-8;
 - Arabic wrap: every line is as wide as it is drawn and inside the box, and no base letter is ever asked of `ui_glyph`;
@@ -691,6 +714,11 @@ All in `tools/run_host_tests.sh`; every fix of an existing bug red first.
 | `aa aa: cannot write file (No space left on device)` | `cannot write file (No space left on device) :aa aa` |
 | `aa 50% aa 150%` | `%150 aa %50 aa` |
 
+**`native/platform/test/menu_atlas_test.c`** (new): the loader's block of `ui_draw.c` with a mock GL, one case each:
+unpacking fails (no GL call); `glGenTextures` gives 0; the upload reports an error; an error was pending before (not the
+loader's); all well. After each: binding, active unit and unpack state as before, no texture left over after a failure, no second try
+before the context reset, one after it.
+
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
 English); `menu_lang_force_english`.
 
@@ -700,7 +728,8 @@ English); `menu_lang_force_english`.
 |---|---|
 | `layout_test.c` | `menu_language` read, written, missing, bad |
 | `ui_layout_test.c` | glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight, inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
-| `name_event_test.c` | the picker opened, chosen from and closed by keys, controller, mouse and finger, from the rows, a search, an armed prompt and a key capture; closing it leaves the menu open and the setting alone; focus back on the button or the row it was opened from; Up from the first row, Down from the last, section and Up from the middle of Controls; nothing but accept acts on the button; Left / Right at the picker's edges; a finger that slides to another entry; an atlas that fails (English for this run, the setting kept); the capture trap; Backspace, and text cut by the query's length, on `é`, `ع`, `中` |
+| `name_event_test.c` | **The real code in place of its stand-ins:** `menu_move`, `menu_switch` (into the event block it takes from `menu.c`), a menu with all sections, `menu_touch_*`, and in the Android variant the real `vpad_menu_event`. Picker opened, chosen from and closed by keys, controller, mouse and finger; from the rows, a search with results, a search without, an armed prompt. Closing it leaves the menu open and the setting alone; focus back where it was opened from. Up from the first row, Down from the last; Tab, Shift+Tab, LB and RB, then Up, from the middle of Controls and from both searches. Nothing but accept acts on the button; Left / Right at the picker's edges. During a wait for a key, for either target, a click on the globe ends the wait and opens nothing. An atlas that fails: English for this run, the setting kept |
+| the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works |
 | `update_ui_test.c`, `update_flow_test.c`, `pause_view_test.c` | they include one source file without `ui_layout.c`: `menu_lang.c` joins their compile line, so their exact English also tests the lookup |
 | `menu_help_fit_test.c` | `ui_detail_compute` in place of its copy |
 | `name_chars_test.c`, `native/arabic/test.cpp` | `Ã Æ Õ Ÿ` and their composed forms on the stock font (5.1); `rtl_visual_line` unchanged |
@@ -709,19 +738,24 @@ English); `menu_lang_force_english`.
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
-**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved) and `langmenu` (open the picker), for screenshots.
+**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved) and `langmenu` (open the picker), for
+screenshots, and `drawtime N` (draw the open menu N times and log the median), for gate 4.
 
 ## 9. Gates before merging
 
-Each PR: 1, 7 and the parts of 8 it touches. PR 1: also 2 and 3. PR 2: also 2 and 4. PR 3: all but 2.
+Each PR: 1, 7 and the parts of 8 it touches. PR 1: also 2 and 3. PR 2: also 2. PR 3: all but 2.
 
 1. `bash tools/run_host_tests.sh`, and the Linux, Windows and Android builds, with no `albw_*` or `rtl_*` stub.
 2. **English is unchanged:** screenshots of the six sections, a toast, the name box and the slot card at 1280x720 and
-   1920x1080 on software GL, before and after PR 1 and PR 2. Only the texts named in 6.4 and the "…" at a cut
-   differ, and no other pixel by more than 2 of 255. A bigger difference is explained in the PR or fixed.
-3. `tools/route_gate.sh check vane` passes (`savestate.c` is touched).
-4. **Performance:** with the menu closed, the `perf:` line is the same in English, Chinese and Arabic. With it open,
-   the frame time in Chinese and Arabic on the weakest device at hand is within 1 ms of English.
+   1920x1080 on software GL, before and after PR 1 and PR 2. Only the texts named in 6.4, the "…" at a cut
+   and name-box labels that did not fit before (5.3) differ, and no other pixel by more than 2 of 255. A bigger difference
+   is explained in the PR or fixed.
+3. `tools/route_gate.sh check vane` passes (`savestate.c` is touched). **A state saved by a build loads in that same build:**
+   in the same process and in a fresh one; in PR 3 also in a fresh process with another menu language.
+4. **Drawing time (PR 3):** the menu's drawing alone, from before `menu_draw` to after a `glFinish`, without swap and
+   pacing, in the busiest section on the weakest device at hand (`drawtime`, section 8). Five runs of 300 draws per
+   language, in turn. The median for Chinese and for Arabic is at most 1 ms above English. If one language's own runs lie
+   more than 1 ms apart, the measurement is not good enough and is repeated.
 5. Screenshots of every section and the picker in all eight languages, desktop 1280x720 and phone portrait, in the PR;
    also the button with focus, the picker with tick and selection on different entries, and an Arabic section with a
    changed setting.
@@ -732,7 +766,8 @@ Each PR: 1, 7 and the parts of 8 it touches. PR 1: also 2 and 3. PR 2: also 2 an
 
 **By hand**
 
-Desktop, keyboard only, then controller only, then mouse only:
+Desktop, once by keyboard only and once by controller only; steps 1 to 4 also by mouse only, **with the menu opened by
+Esc** (a mouse cannot open it):
 1. Open the menu, reach the globe without the search or a row's text, choose Arabic, and get back to English from
    there without reading.
 2. From each of the six sections: the button is in the same place. Controller only, from the middle of Controls: reach it
@@ -743,8 +778,8 @@ Desktop, keyboard only, then controller only, then mouse only:
 6. Windows with a German display language and an English regional format, or the other way round: Auto follows the
    display language (the game follows the format: section 13).
 7. Menu size 150% and a 640x480 window, in French and German: tabs, buttons and legend can be read.
-8. Save and load a state in Chinese (F6, F7): the toasts are Chinese; loading a state made with an English menu leaves
-   the menu Chinese.
+8. Save and load a state in Chinese (F6, F7): the toasts are Chinese. Close the game, start it with an English menu, load
+   that state: it loads, and the menu stays English.
 9. Create a bug report in Chinese: `report.txt` is English.
 10. Two windows, single-screen mode, and Name Entry with the game in Arabic and the menu in Chinese.
 
@@ -756,7 +791,7 @@ Phone (Pixel 6 or another), no controller:
 
 ## 10. Documents to update
 
-In PR 3, except: the renamed labels (6.4) in PR 1; the player-name rule and the font licences in PR 2.
+In PR 3, except the player-name rule and the font licences, which come in PR 2.
 
 - **`translations/menu/README.md`** (new, one page): edit the `.po`, run `update` and `check`, what a missing Chinese
   character means (say so in the PR, a maintainer rebuilds the font), how to report a wrong word without any of that.
@@ -786,7 +821,7 @@ In PR 3, except: the renamed labels (6.4) in PR 1; the player-name rule and the 
   Also: "File" in "Pause menu sections" gets Menu language, `ALBW_MENU_LANGUAGE` goes next to `ALBW_LANGUAGE`, the
   player-name table loses "not upper-case `Ã Õ`".
 - **`STATUS.md`**: under "Feature freeze", "work already in flight": "the Esc menu in the supported languages
-  ([SPEC-menu-language](docs/specs/SPEC-menu-language.md); admitted by the owner on \<date\>, #193; no new game
+  ([SPEC-menu-language](docs/specs/SPEC-menu-language.md); admitted by the owner on 2026-12-22, #193; no new game
   language)". A row in the SPEC table: "Admitted during the freeze by the owner. \<state\>; does not block 1.0. Text
   outside the game window: parked until after 1.0".
 - **`docs/testing/UI-BASELINE.md`**: section 1, a row "Menu language: Up from the first row (from anywhere:
@@ -806,15 +841,16 @@ In PR 3, except: the renamed labels (6.4) in PR 1; the player-name rule and the 
 
 ## 11. Open questions for the owner
 
-Each has a default, so none stops the work, except the first line of the status table: admission during the freeze.
+Each has a default, so none stops the work.
 
 1. **Traditional Chinese systems (Taiwan, Hong Kong, Macau):** the next preferred language, else English (default;
    Android does the same), or Simplified Chinese, which some of these players read better than English? It is one line
    in `menu_lang_from_tag`.
 2. **Text and rows are small on phones** (the scale is capped at 1.2, `ui_layout.c:372`). The header row and the picker
    get finger size here (4.1, 4.2). Shall the rest of the menu follow? Default: not here; a change of its own.
-3. **A pill on the title screen** ("(globe) Menü: Esc") for players who do not know that the menu exists? Default: no.
-   It is a second feature, and Auto and the README cover most of it.
+3. **A small globe pill on the title screen** ("(globe) Menü: Esc") for players who do not know that the menu exists? New
+   fact: **a mouse alone cannot open the menu today,** so for someone with only a mouse in hand such a pill, if it can be
+   clicked, would be the only way in. Default: no. It is a second feature, and Auto and the README cover most of it.
 4. **The game's "System" language can differ from the menu's Auto:** on phones nothing sets `LANG`, so a German phone
    gets a German menu over an English game; on Windows the game follows the regional format
    (`windows/loader.c:2788`) and the menu the display language. Default: left as it is here, listed in section 13, and
@@ -848,7 +884,7 @@ Each has a default, so none stops the work, except the first line of the status 
 ## 13. Known limits and risks
 
 - **No native speaker has read the glossary or any translation.** Models share mistakes; agreement between them proves
-  little. English is two clicks or taps away, by keyboard or controller at most eight presses (4.1).
+  little. From the open menu English is two clicks or taps away, by keyboard or controller at most eight presses (4.1).
 - A menu that turns German after an update makes English guides harder to follow. Search finds English words in every
   language, and the globe is the same everywhere.
 - Every new English text now needs seven translations before the tests pass. That is D4's price.
@@ -864,7 +900,28 @@ Each has a default, so none stops the work, except the first line of the status 
 - Binding rows show key names as `input.cfg` has them ("Return"), also where the help says "Entrée".
 - The Portuguese and Chinese words for Items, Gear and Pouch may differ from the fan translations the player adds.
 
-**Not verified:** nothing was built. Not checked on a device: the Android sizes, the cost of drawing,
-`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android, the capture trap. The Chinese character count
+**Not verified:** for this SPEC nothing was built. Not checked on a device: the Android sizes, the cost of drawing,
+`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. The Chinese character count
 comes from a rough draft (490 characters), not from a translation. How an AppImage started from Steam sees `LC_ALL`
 and `LANG` was not tested. The Steam, SteamOS, Android and W3C statements come from the research and were not read again.
+
+## 14. Review record
+
+Author family: Claude (Anthropic). Reviewer family: OpenAI (Codex, GPT-6.3 Astra), on rev 2. Rulings:
+
+| Finding | Ruling | Where |
+|---|---|---|
+| F1 a mouse cannot open the menu | partly: said plainly, by-hand list corrected; the pill stays the owner's question | 1, 4.1, 9, 11 |
+| F2 Tab in a search | accepted; the eight presses exclude a wait for a key | 4.1, 8 |
+| F3 tests against stand-ins | accepted: the real handlers, the real touch bridge | 4.2, 8 |
+| F4 name-box buttons unfitted | accepted | 5.3, 8 |
+| F5 atlas upload unchecked | accepted | 5.2, 8 |
+| F6 a click during a wait for a key | accepted: cancels, for either target, and is used up | 4.3, 8 |
+| F7 legend split by bytes | accepted | 5.3, 8 |
+| F8 performance gate | accepted: PR 3, drawing alone, tolerance | 9 |
+| F9 stack-frame rule | accepted: removed; same-build save and load stays | 6.1, 9 |
+| F10 admission | given by the owner on 2026-12-22 | head |
+| F11 inflection and agreement | accepted | 6.2, 6.6, glossary |
+| F12 to F14 wording, terms | accepted, each term judged by itself | glossary, style guide, 6.4 |
+| F15 no-break space before `%` | accepted | 6.2, 8 |
+| F16 scope | partly: the PRs stay; no English label or value is renamed; planted faults and the blind second translation dropped | 6.4, 6.6, 7 |
