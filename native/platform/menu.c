@@ -90,7 +90,7 @@ static UiWorkspaceLayout g_menu_wl;
 static int g_menu_wl_valid;
 static int g_menu_ensured_sec = -1;
 static int g_menu_ensured_sel = -1;
-static char g_menu_note_live[160];
+static char g_menu_note_live[UI_NOTE_BYTES];
 
 static MENU_NOINLINE void menu_disarm_confirm(void) {
     if (g_confirm_mi >= 0) g_menu_wl_valid = 0;
@@ -136,11 +136,13 @@ static const char *bind_action_label(int a) {
     return (unsigned)a < IN_ACTION_COUNT ? L[a] : "?";
 }
 
+__attribute__((format(printf, 1, 2)))
 static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(g_menu_note, sizeof g_menu_note, fmt, ap);
     va_end(ap);
+    ui_utf8_trim(g_menu_note);
     snprintf(g_menu_note_live, sizeof g_menu_note_live, "%s", g_menu_note);
 }
 
@@ -1038,7 +1040,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     case MI_LANG: {
         int lang = menu_language();
         const char *name = language_names[(unsigned)lang < 9 ? lang : 0];
-        char shown[48];   /* German or Italian in layout.cfg with the American ROM: the game uses English */
+        char shown[UI_VALUE_BYTES];   /* German or Italian in layout.cfg with the American ROM: the game uses English */
         int english = (unsigned)lang < 9 && !layout_language_available(lang, albw_rom_usa());
         snprintf(shown, sizeof shown, "%s%s", name, english ? " (USA ROM: English)" : "");
         spec->armed = g_confirm_mi == MI_LANG;
@@ -1095,6 +1097,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Low-HP heartbeat rumble");
         snprintf(val, vn, "%s", g_layout_cfg.rumble_low_hp ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.rumble_low_hp;
         break;
     case MI_CVD:
         snprintf(lbl, ln, "Color vision");
@@ -1112,6 +1115,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Controller light health");
         snprintf(val, vn, "%s", g_layout_cfg.gamepad_led ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.gamepad_led;
         break;
     case MI_BG_PAUSE:
     case MI_BG_MUTE:
@@ -1120,6 +1124,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "%s", i == MI_BG_PAUSE ? "Pause in background" : i == MI_BG_MUTE ? "Mute in background" : "Controllers in background");
         snprintf(val, vn, "%s", on ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = on;
         break;
     }
     case MI_BIND_RESET:
@@ -1140,6 +1145,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Fullscreen (F11)");
         snprintf(val, vn, "%s", menu_fullscreen() ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = menu_fullscreen();
         break;
     case MI_TEXTURE_FOLDER:
         snprintf(lbl, ln, "Azahar textures");
@@ -1155,16 +1161,19 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Widescreen 16:9 (F10)");
         snprintf(val, vn, "%s", plat_widescreen_effective() ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = plat_widescreen_effective();
         break;
     case MI_FILTER:
         snprintf(lbl, ln, "Texture filter");
         snprintf(val, vn, "%s", g_layout_cfg.linear_filter ? "Smooth" : "Crisp");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.linear_filter;
         break;
     case MI_INTEGER:
         snprintf(lbl, ln, "Integer scale");
         snprintf(val, vn, "%s", g_layout_cfg.integer_scale ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.integer_scale;
         break;
     case MI_VSYNC: {
         static const char *const nm[] = { "Off", "On", "Auto" };
@@ -1194,6 +1203,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Single-screen mode (F9)");
         snprintf(val, vn, "%s", g_layout_cfg.single_screen ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.single_screen;
         break;
     case MI_SS_START:
         snprintf(lbl, ln, "Open Items with");
@@ -1204,6 +1214,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Corner X/Y/B HUD items");
         snprintf(val, vn, "%s", g_layout_cfg.ss_items ? "On" : "Off");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.ss_items;
         break;
     case MI_PRESET:
         if (g_separate) {
@@ -1342,11 +1353,13 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         snprintf(lbl, ln, "Particles (EFT)");
         snprintf(val, vn, "%s", g_dbg_eft_off ? "Off (Hidden)" : "On");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = !g_dbg_eft_off;
         break;
     case MI_DBG_FOG:
         snprintf(lbl, ln, "Distance fog");
         snprintf(val, vn, "%s", g_dbg_fog_off ? "Off (Hidden)" : "On");
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = !g_dbg_fog_off;
         break;
     case MI_WARP_COURSE:
         warp_init();
@@ -1406,7 +1419,7 @@ static MENU_NOINLINE int menu_search_items(int *out, int max_n) {
             int ids[UI_MAX_VISIBLE_ROWS];
             int k = menu_collect_section(s, ids, UI_MAX_VISIBLE_ROWS);
             for (int j = 0; j < k && cache_n < UI_MAX_VISIBLE_ROWS; j++) {
-                char lbl[96], val[96];
+                char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
                 UiRowSpec sp;
                 menu_describe_row(ids[j], lbl, sizeof lbl, val, sizeof val, &sp);
                 const char *f[4] = {lbl, val, menu_help(ids[j]), UI_SEC_NAMES[s]};
@@ -1916,7 +1929,7 @@ static MENU_NOINLINE void menu_adjust(int dir) {
         return;
     }
     UiRowSpec sp;
-    char lbl[96], val[96];
+    char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
     menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
     if (sp.kind == UI_ROW_TOGGLE || sp.kind == UI_ROW_CYCLE || sp.kind == UI_ROW_RESTART_CYCLE)
         menu_activate(mi, dir);
@@ -2618,8 +2631,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (ww <= 0 || wh <= 0) return;
 
     static int items[UI_MAX_VISIBLE_ROWS];
-    static char lbls[UI_MAX_VISIBLE_ROWS][96];
-    static char vals[UI_MAX_VISIBLE_ROWS][96];
+    static char lbls[UI_MAX_VISIBLE_ROWS][UI_LABEL_BYTES];
+    static char vals[UI_MAX_VISIBLE_ROWS][UI_VALUE_BYTES];
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
@@ -2805,12 +2818,12 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             if (rl->value_pill.w > 0.0f && vals[i][0]) {
                 int active_bind = (mi >= MI_BIND_BASE && (mi - MI_BIND_BASE) == g_bind_wait);
                 UiCol pbg = active_bind ? UI_COL_GOLD_SOFT :
-                            (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD_SOFT :
+                            rl->spec.on ? UI_COL_EMERALD_SOFT :
                             UI_COL_PANEL;
                 UiCol vcol = active_bind ? UI_COL_GOLD :
                              !rl->spec.enabled ? UI_COL_INK_DIM :
                              conflict ? UI_COL_CRIMSON :
-                             (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD :
+                             rl->spec.on ? UI_COL_EMERALD :
                              UI_COL_INK;
                 ui_round_rect(rl->value_pill, 6.0f * dp, pbg);
                 if (active_bind) ui_round_rect_outline(rl->value_pill, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
@@ -2832,7 +2845,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     g_slot_preview_shown = slot_row >= 0 && (g_menu_cur == UI_SEC_FILE || g_search_on) && g_menu_wl.preview_card.w > 0.0f;
     plat_qol_slot_preview(&g_menu_wl, g_ss_slot, g_slot_preview_shown ? slot_row : -1);   /* -1: hidden */
     if (!g_slot_preview_shown && g_menu_wl.preview_card.w > 0.0f) {
-        char pnote[128] = "Paused at current game frame";
+        char pnote[UI_LEGEND_BYTES] = "Paused at current game frame";
         if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW))
             snprintf(pnote, sizeof pnote, "Zoom %d%% \xc2\xb7 P / click Preview: in-game", g_layout_cfg.zoom);
         else if (g_layout_cfg.single_screen)
@@ -2843,61 +2856,31 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
     if (g_menu_wl.detail_card.w > 0.0f && g_menu_wl.detail_card.h > 30.0f) {
         UiRect dc = g_menu_wl.detail_card;
-        float ip = 10.0f * dp;
         ui_round_rect(dc, 10.0f * dp, UI_COL_SURFACE);
         ui_round_rect_outline(dc, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
-        char def_txt[64];
+        char def_txt[UI_VALUE_BYTES];
         int mod = menu_item_modified(sel_mi, def_txt, sizeof def_txt);
-        char conf_txt[96] = "";
+        char conf_txt[UI_NOTE_BYTES] = "";
         int has_conf = (sel_mi >= MI_BIND_BASE && sel_mi < MI_BIND_BASE + IN_ACTION_COUNT)
                        ? menu_bind_conflict(sel_mi - MI_BIND_BASE, conf_txt, sizeof conf_txt) : 0;
 
-        float ty = dc.y + ip;
-        if (dc.h >= 86.0f * dp) {
-            UiRect tr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
-            ui_text_clipped_left(tr, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
+        UiDetailLayout d;
+        ui_detail_compute(&d, &g_menu_wl, has_conf, mod && def_txt[0], g_menu_note_live[0] != 0);
+        if (d.title.w > 0.0f)
+            ui_text_clipped_left(d.title, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
                                  (g_menu_sel >= 0 && g_menu_sel < n) ? lbls[g_menu_sel] : "");
-            ty += 24.0f * dp;
-
-            if (has_conf) {
-                char msg[128];
-                UiRect cr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
-                snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
-                ui_round_rect(cr, 5.0f * dp, UI_COL_CRIMSON_SOFT);
-                ui_text_clipped_left(cr, 6.0f * dp, sub_px, UI_COL_CRIMSON, msg);
-                ty += 26.0f * dp;
-            } else if (mod && def_txt[0]) {
-                UiRect mr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
-                ui_round_rect(mr, 5.0f * dp, UI_COL_VIOLET_SOFT);
-                ui_text_clipped_left(mr, 6.0f * dp, sub_px, UI_COL_VIOLET, def_txt);
-                ty += 26.0f * dp;
-            }
-
-            if (g_menu_note_live[0]) {
-                UiRect nr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
-                ui_text_clipped_left(nr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
-                ty += 22.0f * dp;
-            }
-        } else {
-            if (has_conf) {
-                char msg[128];
-                UiRect cr = { dc.x + ip, ty, dc.w - ip * 2.0f, 18.0f * dp };
-                snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
-                ui_text_clipped_left(cr, 0.0f, sub_px, UI_COL_CRIMSON, msg);
-                ty += 20.0f * dp;
-            } else if (g_menu_note_live[0]) {
-                UiRect nr = { dc.x + ip, ty, dc.w - ip * 2.0f, 18.0f * dp };
-                ui_text_clipped_left(nr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
-                ty += 20.0f * dp;
-            }
+        if (d.pill.w > 0.0f) {
+            char msg[UI_NOTE_BYTES];
+            if (has_conf) snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
+            if (d.tall) ui_round_rect(d.pill, 5.0f * dp, has_conf ? UI_COL_CRIMSON_SOFT : UI_COL_VIOLET_SOFT);
+            ui_text_clipped_left(d.pill, d.tall ? 6.0f * dp : 0.0f, sub_px, has_conf ? UI_COL_CRIMSON : UI_COL_VIOLET,
+                                 has_conf ? msg : def_txt);
         }
+        if (d.note.w > 0.0f) ui_text_clipped_left(d.note, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
 
         const char *htxt = menu_help(sel_mi);
-        if (htxt && ty < dc.y + dc.h - 14.0f * dp) {
-            UiRect hb = { dc.x + ip, ty, dc.w - ip * 2.0f, (dc.y + dc.h - ip) - ty };
-            ui_draw_wrapped_text(hb, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
-        }
+        if (htxt && d.help.w > 0.0f) ui_draw_wrapped_text(d.help, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
     }
 
     /* Dynamic KB / Pad / Touch Footer Legend (or transient feedback when detail card is absent) */
@@ -2905,7 +2888,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         UiRect fr = g_menu_wl.footer;
         ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
         UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
-        char padleg[200];
+        char padleg[UI_LEGEND_BYTES];
         if (g_confirm_mi == MI_LANG) {
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD,
                 g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_LANG) :
@@ -3040,16 +3023,16 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     UiCol med_fg = { 1.000f, 0.914f, 0.722f, alpha };
 
     float cap_em = ui_font_cap_height_em();
-    /* Sized like the game's own title-screen lettering: it scales with the top screen (not a
-     * fixed UI size), so the prompt keeps its proportion from 720p up to 4K. */
-    float px = uid_clampf(rh * 0.068f, 22.0f, 112.0f);
+    UiSlotBox hint;
+    ui_slot_box(&hint, UI_BOX_HINT, &(UiMetrics){ .scale = 1.0f }, (UiRect){ rx, ry, rw, rh }, 0.0f);
+    float px = hint.px;
     float pre_w = ui_text_width(pre, px);
     float post_w = ui_text_width(post, px);
     float gap = px * 0.34f;
     float rad = cap_em * px * 0.64f;
     float total_w = pre_w + gap + rad * 2.0f + gap + post_w;
-    if (total_w > rw - 24.0f && total_w > 1.0f) {
-        float fit = (rw - 24.0f) / total_w;
+    if (total_w > hint.text.w && total_w > 1.0f) {
+        float fit = hint.text.w / total_w;
         px = uid_maxf(12.0f, px * fit);
         pre_w = ui_text_width(pre, px);
         post_w = ui_text_width(post, px);
@@ -3060,7 +3043,7 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
 
     float sc = px / 24.0f;
     float x0 = rx + (rw - total_w) * 0.5f;
-    float cap_cy = ry + rh * 0.835f;
+    float cap_cy = hint.text.y + hint.text.h * 0.5f;
     float by = cap_cy + 0.5f * cap_em * px;
     float med_cx = x0 + pre_w + gap + rad;
     float post_x = med_cx + rad + gap;
@@ -3128,7 +3111,7 @@ static int menu_upd_top_picture(void) {
 
 static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
     /* static: frame_rate 120's second composite (g_comp_repeat) draws the text the tick's first one got */
-    static char txt[96];
+    static char txt[UI_NOTE_BYTES];
     static int status_shown;
     static uint64_t status_until_ns;   /* the startup status toast is up until then: the update toast waits */
     static int pic_seen, pic_wait;     /* the game has shown a picture / frames the toast has waited for one */
@@ -3172,15 +3155,13 @@ draw:
     UiMetrics m;
     ui_get_window_metrics(win, l->ww, l->wh, &m);
     float dp = m.scale;
-    float px = uid_maxf(13.0f * dp, 13.0f);
-    float rw = l->r[SCREEN_TOP].w;
-    float pw = uid_minf(ui_text_width(txt, px) + 28.0f * dp, rw - 16.0f * dp);
-    float ph = 28.0f * dp;
-    UiRect pill = { l->r[SCREEN_TOP].x + (rw - pw) * 0.5f, l->r[SCREEN_TOP].y + 10.0f * dp, pw, ph };
+    UiRect top = { l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h };
+    UiSlotBox b;
+    ui_slot_box(&b, UI_BOX_NOTICE, &m, top, ui_text_width(txt, ui_slot_px(UI_BOX_NOTICE, &m, top)));
     if (!ui_begin(l->ww, l->wh)) return;
-    ui_round_rect(pill, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
-    ui_round_rect_outline(pill, ph * 0.5f, 1.0f * dp, UI_COL_GOLD);
-    ui_text_clipped_left(pill, 12.0f * dp, px, UI_COL_GOLD, txt);
+    ui_round_rect(b.box, b.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
+    ui_round_rect_outline(b.box, b.box.h * 0.5f, 1.0f * dp, UI_COL_GOLD);
+    ui_text_clipped_left(b.text, 0.0f, b.px, UI_COL_GOLD, txt);
     ui_end();
 }
 
@@ -3543,7 +3524,7 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, bpx, UI_COL_EMERALD, UI_NE_BTN_OK);
 
     if (g_ne_layout.hint.h > 0.0f) {   /* with the Arabic letters, Tab / the alternate button switch the keypad */
-        char padleg[200];
+        char padleg[UI_LEGEND_BYTES];
         float lpx = hpx;
         int lines = 1;
         ui_ne_legend(padleg, sizeof padleg, g_ne_arabic_ok, pad_id != 0, L.confirm, L.cancel, L.alt, hpx,

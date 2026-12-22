@@ -31,6 +31,7 @@ __attribute__((weak)) void prof_frame(void) {}
 __attribute__((weak)) int albw_rom_usa(void) { return 0; }
 /* sdk/fs.c: the font that draws the player's name; no game, the ROM's own */
 #include "name_chars.h"
+#include "ui_layout.h"      /* UI_*_BYTES; menu_lang.h: TR(), ui_fmt() */
 __attribute__((weak)) int albw_name_font(void) { return NAME_FONT_STOCK; }
 /* arabic/hooks.cpp: a line of text as the glyphs to draw (shaped, visual order). Without it: the text as it is */
 __attribute__((weak)) int rtl_visual_line(const uint16_t *s, int n, uint16_t *out, int cap, int *rtl) {
@@ -421,7 +422,7 @@ static void plat_set_windows(int separate, int save);
 static void plat_layout_changed(void);
 static void plat_layout_cursor(int which);
 static int g_menu_open, g_menu_sel, g_menu_cur, g_quit_req;   /* Esc menu bar (menu.c): open, item, menu */
-static char g_menu_note[160];
+static char g_menu_note[UI_NOTE_BYTES];
 /* quality-of-life features (qol_plat.c, #included after menu.c); noinline, so plat_end_frame's
  * stack frame stays as it is (save states record it) */
 static void plat_qol_init(void);

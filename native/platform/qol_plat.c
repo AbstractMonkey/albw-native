@@ -636,7 +636,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     if (p) QOL_PUT("Link:      %.2f %.2f %.2f\n", p[0], p[1], p[2]);
     QOL_PUT("controllers: %d\n", in.controllers);
     QOL_PUT("\nchanged settings (value, then the default):\n");
-    int any = 0, keep_pad = g_bind_pad;
+    int any = 0, keep_pad = g_bind_pad, keep_en = menu_lang_force_english(1);   /* the rows' texts, in English */
     for (int i = 0; i < MI_BIND_BASE + 2 * IN_ACTION_COUNT; i++) {
         if (i >= MI_COUNT && i < MI_BIND_BASE) continue;
         int mi = i;
@@ -644,7 +644,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
             g_bind_pad = i - MI_BIND_BASE >= IN_ACTION_COUNT;
             mi = MI_BIND_BASE + (i - MI_BIND_BASE) % IN_ACTION_COUNT;
         }
-        char def[96], lbl[96], val[160];
+        char def[UI_VALUE_BYTES], lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
         if (!menu_item_modified(mi, def, sizeof def)) continue;
         UiRowSpec sp;
         memset(&sp, 0, sizeof sp);
@@ -656,6 +656,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
         any = 1;
     }
     g_bind_pad = keep_pad;
+    menu_lang_force_english(keep_en);
     if (!any) QOL_PUT("  none\n");
 #undef QOL_PUT
     return o;
@@ -1179,16 +1180,15 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     ui_round_rect_outline(card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
     /* badge: SLOT n · date (older build), measured and clipped to the card */
-    char badge_txt[128];
+    char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
     if (has && g_ssp.info[0]) snprintf(badge_txt, sizeof badge_txt, "SLOT %d \xc2\xb7 %s", slot + 1, g_ssp.info);
     else snprintf(badge_txt, sizeof badge_txt, "SLOT %d", slot + 1);
-    float bpx = 10.5f * dp, maxw = card.w - ip * 2.0f;
-    float bw = ui_text_width(badge_txt, bpx) + 16.0f * dp;
-    if (bw > maxw) bw = maxw;
-    UiRect badge = {card.x + ip, card.y + ip, bw, 18.0f * dp};
-    ui_round_rect(badge, 5.0f * dp, UI_COL_GOLD_SOFT);
-    ui_text_clipped_left(badge, 8.0f * dp, bpx, UI_COL_GOLD, badge_txt);
+    UiSlotBox badge;
+    ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card,
+                ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card)));
+    ui_round_rect(badge.box, 5.0f * dp, UI_COL_GOLD_SOFT);
+    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_GOLD, badge_txt);
 
     UiRect note = wl->preview_note;
     UiRect area = {card.x + ip, card.y + ip + head_h, card.w - ip * 2.0f,
@@ -1220,18 +1220,18 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
         case QSP_HASHING: case QSP_NONE: t1 = "Checking\xe2\x80\xa6"; break;
         default: break;
         }
-        UiRect inner = ui_fit_aspect(area, 400.0f / 240.0f);
-        ui_round_rect(inner, 8.0f * dp, UI_COL_BEZEL);
-        ui_round_rect_outline(inner, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-        UiRect l1 = {inner.x, inner.y + inner.h * 0.5f - 9.0f * dp, inner.w, 18.0f * dp};
-        ui_text_centered_y(l1, 0, 0.0f, 13.0f * dp, UI_COL_INK_MUTED, t1);
+        UiSlotBox b;
+        ui_slot_box(&b, UI_BOX_SLOT_STATE, &wl->m, card, 0.0f);
+        ui_round_rect(b.box, 8.0f * dp, UI_COL_BEZEL);
+        ui_round_rect_outline(b.box, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
+        ui_text_centered_y(b.text, 0, 0.0f, b.px, UI_COL_INK_MUTED, t1);
     }
 
     /* what the selected row does to this slot, for the input in use */
     int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
     int full = g_ssp.state != QSP_EMPTY && g_ssp.state != QSP_BAD;
     const char *ok_key = pad ? "A" : touch ? "Tap" : "Enter";
-    char hint[128];
+    char hint[UI_LEGEND_BYTES];
     if (g_search_on)   /* a search result jumps to its row (menu_search_jump): it neither saves nor loads */
         snprintf(hint, sizeof hint, "%s: show in File", ok_key);
     else if (row == 0)
@@ -1242,7 +1242,7 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
         snprintf(hint, sizeof hint, "%s: load this state", ok_key);
     else
         snprintf(hint, sizeof hint, "Nothing to load");
-    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, 11.5f * dp, UI_COL_INK_MUTED, hint);
+    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, note), UI_COL_INK_MUTED, hint);
 }
 
 /* ------------------------------------------------------------------ ALBW_QOL_SCRIPT (debug) */

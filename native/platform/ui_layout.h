@@ -4,6 +4,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "menu_lang.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,7 +83,17 @@ typedef struct {
     int has_slider;
     int has_stepper;
     float slider_t;  /* 0..1 */
+    int on;          /* a toggle that is on: its value is drawn green */
 } UiRowSpec;
+
+/* Bytes for a shown text, by kind (menu_lang.h's slots). A Chinese character takes three, an Arabic letter two. Fill
+ * them with ui_fmt, which cuts no character in half. */
+#define UI_LABEL_BYTES       192
+#define UI_VALUE_BYTES       192   /* a value, the "Default" pill */
+#define UI_NOTE_BYTES        384
+#define UI_TOAST_LABEL_BYTES 96
+#define UI_TOAST_VALUE_BYTES 192
+#define UI_LEGEND_BYTES      400   /* footer, zoom pill, badge, name box's legend */
 
 typedef struct {
     UiRect row;
@@ -256,6 +267,42 @@ void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page, co
  * buttons the largest up to px at which every label (the switch's both) fits its button, across (round 3 Q2) and
  * up and down (round 4 W1); the Latin page's four keep px */
 float ui_ne_button_px(const UiNeLayout *l, float px);
+
+/* The detail card of the selected row (wl->detail_card), top down; a box of zero size is not shown */
+typedef struct {
+    UiRect title;   /* the row's label; tall cards only */
+    UiRect pill;    /* the conflict line, else the "Default" one */
+    UiRect note;    /* the last action's result */
+    UiRect help;    /* wrapped */
+    int    tall;    /* room for the title; the pill has a background and the note stands beside it */
+} UiDetailLayout;
+/* Which of them the row has: a key conflict, a value that is not the default, a note. A short card shows one of the
+ * conflict and the note, and no "Default" pill. */
+void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified, int note);
+
+/* The texts outside the rows, the detail card and the name box: their size and the room they have, for the code that
+ * draws them and for the tests. `in` is what the box stands in: the window, or as given here. */
+typedef enum {
+    UI_BOX_TOAST,         /* text_w: the name's width, and the value's + 12 dp */
+    UI_BOX_ZOOM,          /* "Zoom Preview" pill */
+    UI_BOX_CARD,          /* shader card (no text of its own) */
+    UI_BOX_CARD_TITLE,    /* its title; the count stands at the right end of the same line */
+    UI_BOX_CARD_LINE,     /* its line under the bar */
+    UI_BOX_NOTICE,        /* update notice; in: the top screen */
+    UI_BOX_HINT,          /* title screen's prompt, its middle line; in: the top screen */
+    UI_BOX_BADGE,         /* "LIVE PREVIEW"; in: the preview card */
+    UI_BOX_TAG,           /* the word at the card's right end; in: the preview card right of the badge */
+    UI_BOX_SLOT_BADGE,    /* the save-state slot; in: the preview card */
+    UI_BOX_SLOT_STATE,    /* "No picture" ..., in an empty frame; in: the preview card */
+    UI_BOX_PREVIEW_NOTE   /* the line under the preview; in: wl->preview_note */
+} UiBoxId;
+typedef struct {
+    UiRect box;    /* the background */
+    UiRect text;   /* the room for the text: it fits when it is no wider */
+    float  px;     /* the text's size; UI_BOX_HINT: the largest */
+} UiSlotBox;
+float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in);
+void ui_slot_box(UiSlotBox *out, UiBoxId id, const UiMetrics *m, UiRect in, float text_w);   /* text_w: at ui_slot_px */
 
 UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my);
 

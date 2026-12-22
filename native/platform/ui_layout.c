@@ -2,6 +2,7 @@
 #include "ui_layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"   /* Name Entry's Arabic letters */
+#include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,7 +262,7 @@ static int ui_ne_split2(const char *s, float px, float max_w) {
 
 UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel,
                              const char *alt, float px, float max_w, int max_lines, float *fit_px, int *lines) {
-    char v[3][200];
+    char v[3][UI_LEGEND_BYTES];
     if (arabic) {
         snprintf(v[0], sizeof v[0], UI_NE_LEGEND_AR, confirm, cancel, alt);
         snprintf(v[1], sizeof v[1], UI_NE_LEGEND_AR_MID, confirm, cancel, alt);
@@ -674,7 +675,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
 
     for (int i = 0; i < wl->row_count; i++) {
         UiRowLayout *rl = &wl->rows[i];
-        rl->spec = specs ? specs[i] : (UiRowSpec){ UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f };
+        rl->spec = specs ? specs[i] : (UiRowSpec){ UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 };
         float ry = wl->body_clip.y + bpad + (float)i * (wl->row_h + wl->row_gap) - wl->scroll_y;
         float rx = wl->body_clip.x + bpad;
         float rw = ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f);
@@ -804,6 +805,114 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     }
 }
 
+UI_NOINLINE void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified,
+                                   int note) {
+    memset(d, 0, sizeof(*d));
+    UiRect dc = wl->detail_card;
+    if (!(dc.w > 0.0f && dc.h > 30.0f)) return;
+    float dp = wl->m.scale, ip = 10.0f * dp;
+    float x = dc.x + ip, y = dc.y + ip, w = dc.w - ip * 2.0f;
+    d->tall = dc.h >= 86.0f * dp;
+    if (d->tall) {
+        d->title = (UiRect){ x, y, w, 20.0f * dp };
+        y += 24.0f * dp;
+        if (conflict || modified) {
+            d->pill = (UiRect){ x, y, w, 22.0f * dp };
+            y += 26.0f * dp;
+        }
+        if (note) {
+            d->note = (UiRect){ x, y, w, 20.0f * dp };
+            y += 22.0f * dp;
+        }
+    } else if (conflict || note) {
+        UiRect line = { x, y, w, 18.0f * dp };
+        if (conflict) d->pill = line;
+        else d->note = line;
+        y += 20.0f * dp;
+    }
+    if (y < dc.y + dc.h - 14.0f * dp) d->help = (UiRect){ x, y, w, (dc.y + dc.h - ip) - y };
+}
+
+UI_NOINLINE float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in) {
+    float dp = m->scale;
+    switch (id) {
+    case UI_BOX_TOAST: case UI_BOX_ZOOM: case UI_BOX_NOTICE: return ui_maxf(13.0f * dp, 13.0f);
+    case UI_BOX_CARD: case UI_BOX_CARD_TITLE: return ui_maxf(15.0f * dp, 15.0f);
+    case UI_BOX_CARD_LINE: return ui_maxf(12.0f * dp, 12.0f);
+    /* sized like the game's own title-screen lettering: it scales with the top screen (not a fixed UI size), so the
+     * prompt keeps its proportion from 720p up to 4K */
+    case UI_BOX_HINT: return ui_clampf(in.h * 0.068f, 22.0f, 112.0f);
+    case UI_BOX_SLOT_STATE: return 13.0f * dp;
+    case UI_BOX_PREVIEW_NOTE: return 11.5f * dp;
+    default: return 10.5f * dp;   /* the badges */
+    }
+}
+
+/* a pill as wide as its text with pad on both sides, at most max_w, in the middle of `in` */
+static UiRect ui_pill(UiRect in, float y, float w, float max_w, float h) {
+    w = ui_minf(w, max_w);
+    return (UiRect){ in.x + (in.w - w) * 0.5f, y, w, h };
+}
+static UiRect ui_inset_x(UiRect r, float left, float right) {
+    return (UiRect){ r.x + left, r.y, ui_maxf(r.w - left - right, 0.0f), r.h };
+}
+
+UI_NOINLINE void ui_slot_box(UiSlotBox *out, UiBoxId id, const UiMetrics *m, UiRect in, float text_w) {
+    float dp = m->scale, ip = 10.0f * dp;
+    memset(out, 0, sizeof(*out));
+    out->px = ui_slot_px(id, m, in);
+    switch (id) {
+    case UI_BOX_TOAST:
+        out->box = ui_pill(in, m->safe_t + 12.0f * dp, text_w + 34.0f * dp, in.w - m->safe_l - m->safe_r - 28.0f * dp,
+                           28.0f * dp);
+        out->text = ui_inset_x(out->box, 22.0f * dp, 12.0f * dp);   /* after the dot */
+        break;
+    case UI_BOX_ZOOM:
+        out->box = ui_pill(in, in.h - m->safe_b - 18.0f * dp - 32.0f * dp, text_w + 28.0f * dp,
+                           in.w - m->safe_l - m->safe_r - 24.0f * dp, 32.0f * dp);
+        out->text = ui_inset_x(out->box, 12.0f * dp, 12.0f * dp);
+        break;
+    case UI_BOX_NOTICE:
+        out->box = ui_pill(in, in.y + 10.0f * dp, text_w + 28.0f * dp, in.w - 16.0f * dp, 28.0f * dp);
+        out->text = ui_inset_x(out->box, 12.0f * dp, 12.0f * dp);
+        break;
+    case UI_BOX_HINT:
+        out->box = (UiRect){ in.x, in.y + in.h * 0.835f - out->px, in.w, out->px * 2.0f };
+        out->text = ui_inset_x(out->box, 12.0f, 12.0f);
+        break;
+    case UI_BOX_CARD: case UI_BOX_CARD_TITLE: case UI_BOX_CARD_LINE: {
+        float w = ui_clampf(420.0f * dp, 240.0f, in.w - 32.0f * dp), h = 128.0f * dp, pad = 18.0f * dp;
+        out->box = (UiRect){ (in.w - w) * 0.5f, (in.h - h) * 0.5f, w, h };
+        out->text = (UiRect){ out->box.x + pad, out->box.y + (id == UI_BOX_CARD_LINE ? 82.0f : 14.0f) * dp,
+                              w - pad * 2.0f, (id == UI_BOX_CARD_LINE ? 26.0f : 24.0f) * dp };
+        break;
+    }
+    case UI_BOX_BADGE:   /* the text after a dot; no smaller than for the English one */
+        out->box = (UiRect){ in.x + ip, in.y + ip, ui_minf(ui_maxf(104.0f * dp, text_w + 24.0f * dp), in.w - ip * 2.0f),
+                             18.0f * dp };
+        out->text = ui_inset_x(out->box, 18.0f * dp, 6.0f * dp);
+        break;
+    case UI_BOX_TAG:
+        out->box = out->text = ui_inset_x((UiRect){ in.x, in.y + ip, in.w, 18.0f * dp }, 8.0f * dp, ip);
+        break;
+    case UI_BOX_SLOT_BADGE:
+        out->box = (UiRect){ in.x + ip, in.y + ip, ui_minf(text_w + 16.0f * dp, in.w - ip * 2.0f), 18.0f * dp };
+        out->text = ui_inset_x(out->box, 8.0f * dp, 8.0f * dp);
+        break;
+    case UI_BOX_SLOT_STATE: {   /* a frame of the top screen's shape between the badge and the note */
+        float top = in.y + ip + 20.0f * dp, note = in.y + in.h - ip - 20.0f * dp;
+        UiRect f = ui_fit_aspect((UiRect){ in.x + ip, top, in.w - ip * 2.0f, ui_maxf(note - top - 6.0f * dp, 30.0f * dp) },
+                                 400.0f / 240.0f);
+        out->box = f;
+        out->text = (UiRect){ f.x, f.y + f.h * 0.5f - 9.0f * dp, f.w, 18.0f * dp };
+        break;
+    }
+    case UI_BOX_PREVIEW_NOTE:
+        out->box = out->text = in;
+        break;
+    }
+}
+
 UI_NOINLINE UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my) {
     UiHitResult res = { UI_HIT_NONE, -1, 0.0f };
     if (!ui_in_rect(wl->outer, mx, my)) {
@@ -876,7 +985,7 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
  * two at its ", "; else 1 (the keys' legends have no ", ", so a second line they could never use is not reserved:
  * verifier N1) */
 static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
-    char b[200];
+    char b[UI_LEGEND_BYTES];
     if (!pad) snprintf(b, sizeof b, "%s", arabic ? UI_NE_LEGEND_AR_KEYS : UI_NE_LEGEND_KEYS);
     else if (arabic) snprintf(b, sizeof b, UI_NE_LEGEND_AR_PAD, pad[0], pad[1], pad[2]);
     else snprintf(b, sizeof b, UI_NE_LEGEND_PAD, pad[0], pad[1]);
