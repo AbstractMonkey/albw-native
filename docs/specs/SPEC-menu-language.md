@@ -315,7 +315,7 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | | Chinese | Arabic |
 |---|---|---|
 | Font | Noto Sans SC Medium 2.004, SIL OFL 1.1 | Noto Kufi Arabic Regular, as today |
-| Characters | those in `zh.po`, the four of 简体中文, and the Chinese column of `GLOSSARY.md` | today's 127 forms and `، ؛ ؟` |
+| Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
 | Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. Expected 500 to 650 | 256 KB (1 MB today, as RGBA) |
 | File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; about 3 MB of text *(estimate)* | `menu_font_ar.h`, as today |

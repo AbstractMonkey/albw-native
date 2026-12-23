@@ -1199,6 +1199,10 @@ suite_layout() {
                 native/sdk/test/thread_dtor_test.c -o "$TMP/thread_dtor_test" || return 1
             "$TMP/thread_dtor_test" || return 1
         fi
+        # the font headers of tools/gen_menu_font.py, whole and in order
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
+            native/platform/ui_layout.c native/platform/test/menu_font_test.c -lm -o "$TMP/menu_font_test$m" || return 1
+        "$TMP/menu_font_test$m" || return 1
         # which characters a player name may hold, per font (name_chars.c), against the fonts' character lists
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
             native/platform/name_chars.c native/platform/ui_layout.c native/platform/test/name_chars_test.c \

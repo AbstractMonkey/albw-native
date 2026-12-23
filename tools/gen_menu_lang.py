@@ -8,6 +8,7 @@ of both, committed).
                                 file (a new language) is filled with every text
     gen_menu_lang.py header     write the header only
     gen_menu_lang.py check      every rule below; exit 1 with place, reason and text
+    gen_menu_lang.py chars zh   the characters one language's translations use (for gen_menu_font.py)
 
 --root DIR: another tree than this one (tools/tests/gen_menu_lang_test.py)."""
 import os
@@ -19,7 +20,7 @@ LANGS = ('fr', 'de', 'it', 'es', 'ar', 'pt', 'zh')
 SRC = 'native/platform'
 PO = 'translations/menu'
 HEADER = SRC + '/menu_lang_data.h'
-SKIP = {'menu_lang.h', 'menu_lang.c', 'menu_lang_data.h', 'menu_font.h', 'menu_font_ar.h'}
+SKIP = {'menu_lang.h', 'menu_lang.c', 'menu_lang_data.h', 'menu_font.h', 'menu_font_ar.h', 'menu_font_zh.h'}
 SLOTS = ('TAB', 'LABEL', 'VALUE', 'PILL', 'HELP', 'NOTE', 'BUTTON', 'LEGEND', 'PAUSE', 'BADGE', 'TOAST', 'ENTRY', 'CARD',
          'NAME')
 
@@ -737,6 +738,17 @@ def read_pos(root):
     return out, bad
 
 
+def chars(root, lang):
+    """the characters of the translated texts in this language's file, sorted; '' without a file"""
+    path = os.path.join(root, PO, lang + '.po')
+    if not os.path.exists(path):
+        return ''
+    po = read_po(path)
+    if po.bad:
+        raise SystemExit(f'{PO}/{lang}.po:{po.bad[0][0]}: {po.bad[0][1]}')
+    return ''.join(sorted({c for e in po.entries for c in e['msgstr'] if c >= ' '}))
+
+
 def check_pos(texts, pos):
     bad = []
     for lang, po in pos.items():
@@ -834,6 +846,9 @@ def main(argv):
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     if argv[:1] == ['--root']:
         root, argv = argv[1], argv[2:]
+    if len(argv) == 2 and argv[0] == 'chars' and argv[1] in LANGS:
+        print(chars(root, argv[1]))
+        return 0
     if len(argv) != 1 or argv[0] not in ('extract', 'update', 'header', 'check'):
         print(__doc__, file=sys.stderr)
         return 2

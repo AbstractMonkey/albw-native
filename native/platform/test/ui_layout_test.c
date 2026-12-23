@@ -51,7 +51,7 @@ static void test_font_and_typography(void) {
     CHECK(ui_utf8_next(&s) == '!');
     CHECK(ui_utf8_next(&s) == 0u);
 
-    /* All 171 glyphs resolve without crash */
+    /* Every glyph resolves without crash */
     CHECK(ui_font_glyph('A')->cp == 'A');
     CHECK(ui_font_glyph(0x2026u)->cp == 0x2026u);
     CHECK(ui_font_glyph(0x1F600u)->cp == '?');
@@ -78,7 +78,8 @@ static void test_font_and_typography(void) {
         CHECK(g && g->cp == cp && g->adv > 0.1f && g->adv < 2.0f);
         CHECK(g && g->al >= 0.0f && g->ar <= 1.0f && g->at >= 0.0f && g->ab <= 1.0f && g->ar > g->al && g->ab > g->at);
     }
-    CHECK(MENU_FONT_AR_GLYPH_COUNT == 0xFEFC - 0xFE80 + 1 + 2);
+    CHECK(ui_font_ar_glyph(0x060Cu) && ui_font_ar_glyph(0x061Bu) && ui_font_ar_glyph(0x061Fu));   /* comma, semicolon, ? */
+    CHECK(MENU_FONT_AR_GLYPH_COUNT == 0xFEFC - 0xFE80 + 1 + 2 + 3);
     CHECK(ui_font_ar_glyph(0x0627u) == NULL && ui_font_ar_glyph('A') == NULL && ui_font_ar_glyph(0xFEFDu) == NULL);
     CHECK(ui_font_ar_glyph(0xFBE7u) == NULL && ui_font_ar_glyph(0xFBEAu) == NULL);
     int ar_bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H * 4;
