@@ -117,6 +117,9 @@ static void plat_window_geom_event(int id) { (void)id; geom_events++; }
 static void plat_check_display_vsync(void) {}
 static void plat_rumble_focus_sync(void) { focus_events++; }
 static void plat_rumble_pause_set(int why, int on) { rumble_paused = on ? rumble_paused | 1 << why : rumble_paused & ~(1 << why); }
+enum { IN_MENU_STICK = 20000 };
+static int stick_held;   /* the left stick as it is when the menu opens: 1 up / down */
+static int input_menu_stick(void) { return stick_held; }
 static void input_suppress_scancode_until_release(int sc) { keys_off |= 1u << sc; }
 static void input_suppress_pad_button_until_release(uint32_t id, int b) { *(id ? &pad2_off : &pads_off) |= 1u << b; }
 static void input_handle_event(const SDL_Event *e) {
@@ -607,6 +610,13 @@ int main(void) {
     MENU(EVENTS(STICK(30000), KEY(ESCAPE)), 0, 0, "");   /* let go in the game, unseen here */
     MENU(EVENTS(STICK(30000)), 0, 0, "");
     CHECK(moves == 1);
+    MENU(EVENTS(STICK(0), STICK(30000), KEY(P)), 0, 0, "");   /* held all through the zoom preview: that was its move */
+    stick_held = 1;
+    MENU(EVENTS(STICK(29000), STICK(30000)), 0, 0, "");
+    CHECK(moves == 0);
+    MENU(EVENTS(STICK(0), STICK(30000)), 0, 0, "");
+    CHECK(moves == 1);
+    stick_held = 0;
     MENU(EVENTS(KEY(ESCAPE), {.type = SDL_EVENT_GAMEPAD_REMOVED}, {.type = SDL_EVENT_GAMEPAD_ADDED}, KEY_UP(ESCAPE),
                 {.type = SDL_EVENT_WINDOW_MOVED}, {.type = SDL_EVENT_WINDOW_FOCUS_LOST}), 0, 0, "");
     CHECK(input_events == 5 && geom_events == 1 && focus_events == 1 && !g_quit_req);

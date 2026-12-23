@@ -2450,7 +2450,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         int ax = e->gaxis.axis, v = e->gaxis.value;
         if (ax == SDL_GAMEPAD_AXIS_LEFTX || ax == SDL_GAMEPAD_AXIS_LEFTY) {
-            int dir = (v > 20000) ? 1 : (v < -20000 ? -1 : 0);
+            int dir = (v > IN_MENU_STICK) ? 1 : (v < -IN_MENU_STICK ? -1 : 0);
             int bit = (ax == SDL_GAMEPAD_AXIS_LEFTX ? 2 : 1);
             if (!dir) { g_menu_stick_lock &= ~bit; return; }
             if (!g_menu_open || (g_menu_stick_lock & bit)) return;
@@ -2948,7 +2948,7 @@ static MENU_NOINLINE void menu_run_begin(void) {
 #ifdef ALBW_ANDROID
     g_bind_pad = input_pad_count() > 0;
 #endif
-    g_menu_stick_lock = 0;   /* a stick let go in the game */
+    g_menu_stick_lock &= input_menu_stick();   /* a stick let go in the game; one held through the zoom preview made its move */
     g_menu_opened_ns = plat_ticks_ns();
     interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }

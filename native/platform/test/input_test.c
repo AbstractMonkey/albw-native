@@ -929,6 +929,59 @@ static void test_pad_suppression(void) {
     }
 }
 
+/* a key hidden until its release is no part of a MENU combination either: the other key pressed then is the game's */
+static void test_hidden_key_in_chord(void) {
+    InputConfig def;
+    PlatInput pi;
+    uint32_t kb, gp, cp;
+    SDL_Event ev;
+    memset(g_keys, 0, sizeof g_keys);
+    memset(&ev, 0, sizeof ev);
+    input_shutdown();
+    input_defaults(&def);
+    snprintf(def.key[IN_MENU], sizeof def.key[IN_MENU], "Left Shift&X");
+    snprintf(def.key[IN_A], sizeof def.key[IN_A], "X");
+    snprintf(def.key[IN_WALK], sizeof def.key[IN_WALK], "none");
+    CHECK(input_set_config(&def) == 0);
+    for (int hidden = 1; hidden >= 0; hidden--) {
+        g_keys[SDL_SCANCODE_LSHIFT] = true;
+        if (hidden) input_suppress_scancode_until_release(SDL_SCANCODE_LSHIFT);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !pi.menu);
+        g_keys[SDL_SCANCODE_X] = true;
+        ev.type = SDL_EVENT_KEY_DOWN;
+        ev.key.scancode = SDL_SCANCODE_X;
+        input_handle_event(&ev);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && pi.menu == !hidden && kb == (hidden ? KEY_A : 0));
+        g_keys[SDL_SCANCODE_LSHIFT] = g_keys[SDL_SCANCODE_X] = false;
+        ev.type = SDL_EVENT_KEY_UP;
+        input_handle_event(&ev);
+        ev.key.scancode = SDL_SCANCODE_LSHIFT;
+        input_handle_event(&ev);
+        CHECK(input_update(&pi, &kb, &gp, &cp) && !pi.menu && !kb);
+    }
+    input_defaults(&def);
+    CHECK(input_set_config(&def) == 0);
+    input_shutdown();
+}
+
+/* the left stick's axes past the menu's threshold, on any controller */
+static void test_menu_stick(void) {
+    memset(g_pad_axis, 0, sizeof g_pad_axis);
+    input_shutdown();
+    CHECK(input_menu_stick() == 0);
+    pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD_ID);
+    g_pad_axis[SDL_GAMEPAD_AXIS_RIGHTX] = 32767;
+    CHECK(input_menu_stick() == 0);
+    g_pad_axis[SDL_GAMEPAD_AXIS_LEFTY] = -20001;
+    CHECK(input_menu_stick() == 1);
+    g_pad_axis[SDL_GAMEPAD_AXIS_LEFTX] = 20001;
+    CHECK(input_menu_stick() == 3);
+    g_pad_axis[SDL_GAMEPAD_AXIS_LEFTY] = 20000;
+    CHECK(input_menu_stick() == 2);
+    memset(g_pad_axis, 0, sizeof g_pad_axis);
+    input_shutdown();
+}
+
 /* a MENU / SCREEN / QUIT key pressed while a binding waits for its key or button (menu_event hands it to
  * input_handle_event) does nothing in the game once the menu closed; the next press does */
 static void test_keys_before_close(void) {
@@ -1002,6 +1055,8 @@ int main(void) {
     test_axis_active_switch();
     test_armed_pad_hotplug();
     test_pad_suppression();
+    test_hidden_key_in_chord();
+    test_menu_stick();
     test_keys_before_close();
     test_long_utf8_config_dir();
     printf("input: %d checks, %d failed (%d-bit)\n", g_checks, g_fail, (int)(sizeof(void *) * 8));

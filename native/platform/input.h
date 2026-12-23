@@ -256,6 +256,9 @@ void input_suppress_scancode_until_release(int scancode);
 /* Hide a controller's physical button from input_update() until its release there or the controller's removal (e.g.
  * zoom preview B/D-Pad); the same button on another controller works on. */
 void input_suppress_pad_button_until_release(uint32_t id, int button);
+/* The left stick on any controller past the pause menu's threshold now: 1 up / down, 2 left / right, 3 both. */
+#define IN_MENU_STICK 20000
+int input_menu_stick(void);
 /* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
  * release before it fires again, a SCREEN button held across it does not flip on release, and a MENU / QUIT /
  * SCREEN key pressed in it is forgotten. */

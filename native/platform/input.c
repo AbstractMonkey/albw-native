@@ -583,7 +583,8 @@ void input_shutdown(void) {
     pthread_mutex_unlock(&in_mu);
 }
 
-/* key-down of sc completes an alternative of b (the other keys of a combination held) */
+/* key-down of sc completes an alternative of b (the other keys of a combination held, none of them hidden) */
+static int in_elem_held(const in_Pad *p, const in_Elem *e, const bool *ks, const in_Consumed *c);   /* below */
 static int in_key_triggers(const in_Bind *b, SDL_Scancode sc) {
     const bool *ks = in_key_state();
     for (int i = 0; i < b->n; i++) {
@@ -592,7 +593,7 @@ static int in_key_triggers(const in_Bind *b, SDL_Scancode sc) {
         for (int k = 0; k < A->n; k++) {
             if (A->e[k].kind != EL_KEY) others = 0;
             else if (A->e[k].idx == (int)sc) has = 1;
-            else others &= ks && ks[A->e[k].idx];
+            else others &= in_elem_held(NULL, &A->e[k], ks, &in_suppressed);
         }
         if (has && others) return 1;
     }
@@ -990,9 +991,9 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
 
     /* keyboard */
     in_Consumed kc = in_suppressed; /* held MENU/QUIT combos & transient suppressed keys: hidden from game */
-    in_bind_held(&in_kb_bind[IN_MENU], NULL, ks, NULL, &kc);
-    in_bind_held(&in_kb_bind[IN_QUIT], NULL, ks, NULL, &kc);
-    in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, NULL, &kc);
+    in_bind_held(&in_kb_bind[IN_MENU], NULL, ks, &in_suppressed, &kc);
+    in_bind_held(&in_kb_bind[IN_QUIT], NULL, ks, &in_suppressed, &kc);
+    in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, &in_suppressed, &kc);
     for (int a = 0; a <= IN_DRIGHT; a++)
         if (in_bind_held(&in_kb_bind[a], NULL, ks, &kc, NULL)) kb |= in_ACTION_BITS[a];
     int walk = in_bind_held(&in_kb_bind[IN_WALK], NULL, ks, &kc, NULL);
@@ -1685,6 +1686,17 @@ void input_suppress_pad_button_until_release(uint32_t id, int button) {
     in_Pad *p = in_find_pad(id);
     if (p) p->hidden |= 1ull << button;
     pthread_mutex_unlock(&in_mu);
+}
+
+int input_menu_stick(void) {
+    int axes = 0;
+    pthread_mutex_lock(&in_mu);
+    for (int i = 0; i < in_npads; i++) {
+        if (abs(SDL_GetGamepadAxis(in_pads[i].gp, SDL_GAMEPAD_AXIS_LEFTY)) > IN_MENU_STICK) axes |= 1;
+        if (abs(SDL_GetGamepadAxis(in_pads[i].gp, SDL_GAMEPAD_AXIS_LEFTX)) > IN_MENU_STICK) axes |= 2;
+    }
+    pthread_mutex_unlock(&in_mu);
+    return axes;
 }
 
 int input_key_is_bound(int scancode) {
