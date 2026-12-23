@@ -227,6 +227,18 @@ static void test_search(void) {
     const char *row2[] = {"Brightness", NULL, NULL};
     CHECK(qol_search_match("bright", row2, 3));
     CHECK(!qol_search_match("x", row2, 3));
+    /* the menu passes a row in its own language and in English: any field may hold a word; accents and case do not count */
+    const char *both[] = {"Échelle 3D interne", "2x", "Résolution de l'image", "Internal 3D scale", "Rendering scale"};
+    CHECK(qol_search_match("resolution", both, 5) && qol_search_match("RÉSOLUTION", both, 5));
+    CHECK(qol_search_match("echelle internal", both, 5));   /* a word of each language */
+    CHECK(qol_search_match("e\xCC\x81" "chelle", both, 5));    /* typed as e, then U+0301 */
+    CHECK(!qol_search_match("resolutions", both, 5) && !qol_search_match("ÿ", both, 5));
+    const char *more[] = {"Größe, Ñandú, ação, STRAßE", "屏幕布局 (F2)", "حجم القائمة"};
+    CHECK(qol_search_match("grosse", more, 1) == 0 && qol_search_match("große nandu acao straße", more, 3));
+    CHECK(qol_search_match("布局", more, 3) && qol_search_match("القائمة", more, 3));
+    CHECK(!qol_search_match("局布", more, 3));
+    const char *cut[] = {"caf\xC3", "\xE5\xB1"};   /* a letter cut in half is no letter, and nothing is read past the end */
+    CHECK(qol_search_match("caf", cut, 2) && !qol_search_match("cafe", cut, 2) && !qol_search_match("屏", cut, 2));
 }
 
 static void test_toggle(void) {

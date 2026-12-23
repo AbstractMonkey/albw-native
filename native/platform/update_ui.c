@@ -12,6 +12,7 @@
 #ifndef ALBW_UPDATE_UI_C
 #define ALBW_UPDATE_UI_C
 #include "update_ui.h"
+#include "menu_lang.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ static struct {
     char toast_ver[ALBW_UPD_VER_MAX];   /* the version the toast ran for this launch */
     int toast_frames;                   /* frames the toast was drawn for (0 = not shown yet) */
     int toast_done;
-    char err[160];
+    int err;                            /* 0 or what update_ui_open_releases returned: update_ui_last_error */
     char status[160];
     int (*open_url)(const char *url);
     long long (*now)(void);
@@ -64,7 +65,10 @@ static int update_ui_sdl_open(const char *url) { return SDL_OpenURL(url) ? 1 : 0
 void update_ui_set_url_opener(int (*fn)(const char *url)) { g_upd.open_url = fn; }
 void update_ui_set_platform(int plat) { g_upd.platform = plat; }
 void update_ui_set_clock(long long (*now)(void)) { g_upd.now = now; }
-const char *update_ui_last_error(void) { return g_upd.err; }
+const char *update_ui_last_error(void) {
+    return !g_upd.err ? "" : g_upd.err == -1 ? TR(NOTE, "Refused to open an unexpected address")
+                                             : TR(NOTE, "Cannot open the browser: github.com/spacestate1/albw-native/releases");
+}
 static long long update_ui_now(void) { return g_upd.now ? g_upd.now() : (long long)time(NULL); }
 
 static void update_ui_capture_status(void) {
@@ -356,19 +360,70 @@ int update_ui_startup_status_kind(void) {
     return albw_upd_starts(s, "Updated to ") ? 1 : 2;
 }
 
+/* s written with fmt: each %s stands for one word (no space, no closing bracket), copied to v */
+static int update_ui_match(const char *s, const char *fmt, char v[2][80]) {
+    for (int k = 0; *fmt; fmt++) {
+        if (fmt[0] != '%' || fmt[1] != 's') {
+            if (*s++ != *fmt) return 0;
+            continue;
+        }
+        size_t n = 0;
+        while (*s && *s != ' ' && *s != ')' && n + 1 < sizeof v[0]) v[k][n++] = *s++;
+        v[k++][n] = 0;
+        if (!n) return 0;
+        fmt++;
+    }
+    return !*s;
+}
+
+void update_ui_startup_text(char *buf, size_t n) {
+    /* as windows/update_install.h, packaging/appimage/albw-update.sh and AppRun write them */
+    static const char *const STARTUP_TEXTS[] = {
+        /* TR: the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one,
+         * e.g. "backup-0.7.0/" */
+        NF_(TOAST, "Updated to %s (backup in %s)"),
+        /* TR: the game was updated; %s is the new version, e.g. "v0.8.0" */
+        NF_(TOAST, "Updated to %s"),
+        /* TR: the update did not work and the old version is back; %s is that version, e.g. "v0.7.0" */
+        NF_(TOAST, "Rolled back to %s"),
+        /* TR: %s is the new version, which did not start, e.g. "v0.8.0"; the second %s the old one, which runs now,
+         * e.g. "v0.7.0" */
+        NF_(TOAST, "Update to %s failed to start - went back to %s"),
+    };
+    const char *s = update_ui_startup_status();
+    char v[2][80];
+    for (size_t i = 0; i < sizeof STARTUP_TEXTS / sizeof *STARTUP_TEXTS; i++) {
+        v[1][0] = 0;
+        if (!update_ui_match(s, STARTUP_TEXTS[i], v)) continue;
+        ui_fmt(buf, n, TRFV(STARTUP_TEXTS[i]), v[0], v[1]);
+        return;
+    }
+    ui_fmt(buf, n, "%s", s);
+}
+
 void update_ui_status_text(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     update_ui_ensure();
     if (!n) return;
-    if (!g_upd.enabled) { snprintf(buf, n, "Updates: not checked (off)"); return; }
-    if (update_ui_available(v, sizeof v)) { snprintf(buf, n, "%s available (Enter: release notes)", v); return; }
-    if (!g_upd.have_cache || !g_upd.cache.latest_ver[0]) { snprintf(buf, n, "Not checked yet (Enter: releases)"); return; }
-    AlbwUpdVer cur;
-    if (albw_upd_parse_ver(g_upd.cur_ver, &cur)) {   /* a dev build without a version: just name the latest */
-        snprintf(buf, n, "Latest release: %s (Enter: open)", g_upd.cache.latest_ver);
+    if (!g_upd.enabled) { ui_fmt(buf, n, "%s", TR(VALUE, "Updates: not checked (off)")); return; }
+    if (update_ui_available(v, sizeof v)) {
+        /* TR: a new version can be had, Enter opens its release notes; %s is the version, e.g. "v0.8.0" */
+        ui_fmt(buf, n, TRF(VALUE, "%s available (Enter: release notes)"), v);
         return;
     }
-    snprintf(buf, n, "Up to date (latest %s)", g_upd.cache.latest_ver);
+    if (!g_upd.have_cache || !g_upd.cache.latest_ver[0]) {
+        /* TR: no look for a new version yet; Enter opens the web page with all versions */
+        ui_fmt(buf, n, "%s", TR(VALUE, "Not checked yet (Enter: releases)"));
+        return;
+    }
+    AlbwUpdVer cur;
+    if (albw_upd_parse_ver(g_upd.cur_ver, &cur)) {   /* a dev build without a version: just name the latest */
+        /* TR: Enter opens its web page; %s is the newest version, e.g. "v0.8.0" */
+        ui_fmt(buf, n, TRF(VALUE, "Latest release: %s (Enter: open)"), g_upd.cache.latest_ver);
+        return;
+    }
+    /* TR: %s is the newest version, the one that runs, e.g. "v0.8.0" */
+    ui_fmt(buf, n, TRF(VALUE, "Up to date (latest %s)"), g_upd.cache.latest_ver);
 }
 
 int update_ui_banner_due(void) {
@@ -392,22 +447,17 @@ int update_ui_banner_text(char *buf, size_t n) {
         return 0;
     }
     g_upd.toast_frames++;
-    if (buf && n) snprintf(buf, n, "Update %s is out - open the menu (Esc / L3) > Support", v);
+    /* TR: a new version can be had: open the menu, section Support. L3 is a press of the left stick; %s is the
+     * version, e.g. "v0.8.0" */
+    if (buf && n) ui_fmt(buf, n, TRF(CARD, "Update %s is out - open the menu (Esc / L3) > Support"), v);
     return 1;
 }
 
 int update_ui_open_releases(void) {
     update_ui_ensure();
-    g_upd.err[0] = 0;
     const char *url = g_upd.have_cache && g_upd.cache.release_url[0] ? g_upd.cache.release_url : ALBW_UPD_RELEASES_LATEST;
-    if (!albw_upd_url_ok(url, ALBW_UPD_REPO_URL)) {
-        snprintf(g_upd.err, sizeof g_upd.err, "Refused to open an unexpected address");
-        return -1;
-    }
-    if (!g_upd.open_url || !g_upd.open_url(url)) {
-        snprintf(g_upd.err, sizeof g_upd.err, "Cannot open the browser: github.com/spacestate1/albw-native/releases");
-        return -2;
-    }
-    return 0;
+    if (!albw_upd_url_ok(url, ALBW_UPD_REPO_URL)) g_upd.err = -1;
+    else g_upd.err = g_upd.open_url && g_upd.open_url(url) ? 0 : -2;
+    return g_upd.err;
 }
 #endif /* ALBW_UPDATE_UI_C */

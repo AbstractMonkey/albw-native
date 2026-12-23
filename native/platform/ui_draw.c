@@ -609,7 +609,8 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
         glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
     } else {
         ui_rect(inner, UI_COL_SURFACE);
-        ui_text_centered_y(inner, 0, 4.0f * dp, 12.0f * dp, UI_COL_INK_DIM, "No frame");
+        /* TR: the game has not drawn this screen yet */
+        ui_text_centered_y(inner, 0, 4.0f * dp, 12.0f * dp, UI_COL_INK_DIM, TR(BADGE, "No frame"));
     }
 
     ui_round_rect_outline(inner, 3.0f * dp, 1.0f * dp, UI_COL_BORDER);
@@ -633,19 +634,21 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
     ui_round_rect(wl->preview_card, 10.0f * dp, UI_COL_SURFACE);
     ui_round_rect_outline(wl->preview_card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
-    float ip = 10.0f * dp;
-    UiRect badge = { wl->preview_card.x + ip, wl->preview_card.y + ip, 104.0f * dp, 18.0f * dp };
-    ui_round_rect(badge, 5.0f * dp, UI_COL_EMERALD_SOFT);
-    ui_circle(badge.x + 10.0f * dp, badge.y + badge.h * 0.5f, 3.5f * dp, UI_COL_EMERALD);
-    ui_text(badge.x + 18.0f * dp, ui_baseline_center_y(badge, 10.5f * dp), 10.5f * dp,
-            UI_COL_EMERALD, "LIVE PREVIEW");
+    UiRect card = wl->preview_card;
+    /* TR: over a small picture of the game as it looks now, in capitals */
+    const char *live = TR(BADGE, "LIVE PREVIEW");
+    UiSlotBox badge, tag;
+    ui_slot_box(&badge, UI_BOX_BADGE, &wl->m, card, ui_text_width(live, ui_slot_px(UI_BOX_BADGE, &wl->m, card)));
+    ui_round_rect(badge.box, 5.0f * dp, UI_COL_EMERALD_SOFT);
+    ui_circle(badge.box.x + 10.0f * dp, badge.box.y + badge.box.h * 0.5f, 3.5f * dp, UI_COL_EMERALD);
+    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_EMERALD, live);
 
-    if (g_separate) {
-        UiRect dual = { wl->preview_card.x + wl->preview_card.w - ip - 90.0f * dp, badge.y, 90.0f * dp, badge.h };
-        ui_text_centered_y(dual, 1, 0.0f, 10.5f * dp, UI_COL_INK_DIM, "Dual Windows");
-    } else if (is_paused_msg) {
-        UiRect ptag = { wl->preview_card.x + wl->preview_card.w - ip - 70.0f * dp, badge.y, 70.0f * dp, badge.h };
-        ui_text_centered_y(ptag, 1, 0.0f, 10.5f * dp, UI_COL_INK_DIM, "Paused");
+    const char *word = g_separate ? /* TR: a window for each of the game's two screens */ TR(BADGE, "Dual Windows") :
+                       is_paused_msg ? /* TR: the game waits while the menu is open */ TR(BADGE, "Paused") : NULL;
+    if (word) {
+        float x = badge.box.x + badge.box.w;
+        ui_slot_box(&tag, UI_BOX_TAG, &wl->m, (UiRect){ x, card.y, card.x + card.w - x, card.h }, 0.0f);
+        ui_text_centered_y(tag.text, 1, 0.0f, tag.px, UI_COL_INK_DIM, word);
     }
 
     if (wl->top_shown)
@@ -654,70 +657,67 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
         ui_blit_preview_target(SCREEN_BOTTOM, wl->preview_bot_frame, wl->m.fb_w, wl->m.fb_h, dp, zoom_pct);
 
     if (note_text && *note_text && wl->preview_note.w > 20.0f) {
-        ui_text_clipped_left(wl->preview_note, 0.0f, 11.5f * dp, UI_COL_INK_MUTED, note_text);
+        ui_text_clipped_left(wl->preview_note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, wl->preview_note),
+                             UI_COL_INK_MUTED, note_text);
     }
 }
 
 /* ------------------------------------------------------------------ Unified OSD Toast Queue & FPS Pill */
+/* ALBW_TOAST_BLOCK_BEGIN: to ALBW_TOAST_BLOCK_END (platform/test/menu_rows_test.c) */
 #define UI_OSD_MAX 4
 typedef struct {
-    char label[48];
-    char value[64];
+    const char *name;   /* the label in English, a string literal: two names may be one word in the menu's language */
+    char label[UI_TOAST_LABEL_BYTES];
+    char value[UI_TOAST_VALUE_BYTES];
     uint64_t expire_ns;
     int kind; /* 0=info(gold), 1=ok(emerald), 2=warn(crimson) */
 } UiOsdToast;
 
 static UiOsdToast g_osd_toasts[UI_OSD_MAX];
 static int g_osd_count;
-static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
 
-static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms) {
-    if (!label) label = "";
+/* name: a string literal in English (N_); it is translated here. value: as shown */
+static UI_DRAW_NOINLINE void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms) {
+    if (!name) name = "";
     if (!value) value = "";
     uint64_t exp = plat_ticks_ns() + (uint64_t)(duration_ms > 0 ? duration_ms : 1800) * 1000000ull;
 
-    /* Update existing matching label in place to avoid clutter on repeated key presses */
-    for (int i = 0; i < g_osd_count; i++) {
-        if (!strcmp(g_osd_toasts[i].label, label)) {
-            snprintf(g_osd_toasts[i].value, sizeof g_osd_toasts[i].value, "%s", value);
-            g_osd_toasts[i].expire_ns = exp;
-            g_osd_toasts[i].kind = kind;
-            return;
-        }
-    }
-    if (g_osd_count < UI_OSD_MAX) {
-        UiOsdToast *t = &g_osd_toasts[g_osd_count++];
-        snprintf(t->label, sizeof t->label, "%s", label);
-        snprintf(t->value, sizeof t->value, "%s", value);
-        t->expire_ns = exp;
-        t->kind = kind;
-    } else {
+    /* Update an existing toast of this name in place to avoid clutter on repeated key presses */
+    int i = 0;
+    while (i < g_osd_count && strcmp(g_osd_toasts[i].name, name)) i++;
+    if (i == UI_OSD_MAX) {
         memmove(&g_osd_toasts[0], &g_osd_toasts[1], (UI_OSD_MAX - 1) * sizeof(UiOsdToast));
-        UiOsdToast *t = &g_osd_toasts[UI_OSD_MAX - 1];
-        snprintf(t->label, sizeof t->label, "%s", label);
-        snprintf(t->value, sizeof t->value, "%s", value);
-        t->expire_ns = exp;
-        t->kind = kind;
-    }
+        i--;
+    } else if (i == g_osd_count) g_osd_count++;
+    UiOsdToast *t = &g_osd_toasts[i];
+    t->name = name;
+    ui_fmt(t->label, sizeof t->label, "%s", TRV(name));
+    ui_fmt(t->value, sizeof t->value, "%s", value);
+    t->expire_ns = exp;
+    t->kind = kind;
 }
 
-static int ui_strcasestr(const char *hay, const char *needle) {
-    if (!hay || !needle || !*needle) return 0;
-    size_t nl = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        size_t i = 0;
-        while (i < nl && p[i]) {
-            unsigned char ca = (unsigned char)p[i], cb = (unsigned char)needle[i];
-            if (ca >= 'A' && ca <= 'Z') ca += 'a' - 'A';
-            if (cb >= 'A' && cb <= 'Z') cb += 'a' - 'A';
-            if (ca != cb) break;
-            i++;
-        }
-        if (i == nl) return 1;
-    }
-    return 0;
+/* a setting that was switched on or off */
+static void ui_osd_on_off(const char *name, int on) {
+    ui_osd_toast(name, on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
 }
 
+/* the outcome of a save-state request (savestate.c), once */
+static UI_DRAW_NOINLINE void ui_osd_state_toast(void) {
+    static uint32_t last_seq;
+    uint32_t seq = albw_ss_note_seq();   /* 0 without save states */
+    if (seq == last_seq) return;
+    char note[UI_TOAST_VALUE_BYTES];
+    const char *why;
+    int slot, what = albw_ss_note_kind(&slot, &why);
+    last_seq = seq;
+    int kind = ui_state_note(note, sizeof note, what, slot, why);
+    /* TR: the name of the message a save or load of a save state gives */
+    if (kind) ui_osd_toast(N_(TOAST, "Save State"), note, kind, 2200);
+}
+/* ALBW_TOAST_BLOCK_END */
+
+static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
 static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     if (!l || l->ww <= 0 || l->wh <= 0) return;
 
@@ -732,24 +732,7 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     pace_rate_note(&g_osd_rate, now, g_comp_repeat);
     /* once per tick: frame_rate 120's second composite (g_comp_repeat) draws what the first one read and kept */
     if (!g_comp_repeat) {
-
-        /* Check save-state notification from savestate.c */
-        static uint32_t last_ss_seq;
-        static char last_ss_note[240];
-        if (albw_ss_note) {
-            uint32_t seq = albw_ss_note_seq();
-            const char *note = albw_ss_note();
-            if (note && ((seq != 0 && seq != last_ss_seq) || (seq == 0 && strcmp(note, last_ss_note) != 0))) {
-                last_ss_seq = seq;
-                snprintf(last_ss_note, sizeof last_ss_note, "%s", note);
-                if (note[0]) {
-                    int is_err = ui_strcasestr(note, "cannot") || ui_strcasestr(note, "fail") ||
-                                 ui_strcasestr(note, "error") || ui_strcasestr(note, "unavailable") ||
-                                 ui_strcasestr(note, "no ");
-                    ui_osd_toast("Save State", note, is_err ? 2 : 1, 2200);
-                }
-            }
-        }
+        ui_osd_state_toast();
 
         /* Prune expired toasts */
         int live = 0;
@@ -770,7 +753,8 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     UiMetrics m;
     ui_get_window_metrics(cur_win, l->ww, l->wh, &m);
     float dp = m.scale;
-    float px = uid_maxf(13.0f * dp, 13.0f);
+    UiRect window = { 0.0f, 0.0f, (float)l->ww, (float)l->wh };
+    float px = ui_slot_px(UI_BOX_TOAST, &m, window);
 
     if (!ui_begin(l->ww, l->wh)) return;
 
@@ -791,39 +775,41 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
 
     /* Interactive Zoom "Preview in game" live HUD pill */
     if (show_zoom) {
-        char zbuf[128];
+        char zbuf[UI_LEGEND_BYTES];
         InputMenuLabels L;   /* the button that really cancels on the active controller (plat_event) */
         input_menu_labels(input_active_pad(NULL, 0), &L);
-        snprintf(zbuf, sizeof zbuf, "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu",
-                 g_layout_cfg.zoom, L.cancel);
-        float tw = ui_text_width(zbuf, px);
-        float pw = uid_minf(tw + 28.0f * dp, (float)l->ww - m.safe_l - m.safe_r - 24.0f * dp);
-        float ph = 32.0f * dp;
-        UiRect zr = { ((float)l->ww - pw) * 0.5f, (float)l->wh - m.safe_b - 18.0f * dp - ph, pw, ph };
-        ui_round_rect(zr, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
-        ui_round_rect_outline(zr, ph * 0.5f, 1.2f * dp, UI_COL_GOLD);
-        ui_text_clipped_left(zr, 12.0f * dp, px, UI_COL_INK, zbuf);
+        /* TR: the player tries how far away the camera is, with the left and right keys; Esc or %s goes back to the
+         * menu, e.g. "B" */
+        ui_fmt(zbuf, sizeof zbuf, TRF(LEGEND, "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"),
+               g_layout_cfg.zoom, L.cancel);
+        UiSlotBox z;
+        ui_slot_box(&z, UI_BOX_ZOOM, &m, window, ui_text_width(zbuf, ui_slot_px(UI_BOX_ZOOM, &m, window)));
+        ui_round_rect(z.box, z.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
+        ui_round_rect_outline(z.box, z.box.h * 0.5f, 1.2f * dp, UI_COL_GOLD);
+        ui_text_clipped_left(z.text, 0.0f, z.px, UI_COL_INK, zbuf);
     }
 
     /* Unified OSD toasts: stacked cleanly at top-center */
-    float ty = m.safe_t + 12.0f * dp;
+    float down = 0.0f;
     for (int i = 0; i < g_osd_count; i++) {
         const UiOsdToast *t = &g_osd_toasts[i];
         UiCol acol = t->kind == 1 ? UI_COL_EMERALD : (t->kind == 2 ? UI_COL_CRIMSON : UI_COL_GOLD);
         float lw = ui_text_width(t->label, px);
         float vw = t->value[0] ? ui_text_width(t->value, px) + 12.0f * dp : 0.0f;
-        float pw = uid_minf(lw + vw + 34.0f * dp, (float)l->ww - m.safe_l - m.safe_r - 28.0f * dp);
-        float ph = 28.0f * dp;
-        UiRect tr = { ((float)l->ww - pw) * 0.5f, ty, pw, ph };
+        UiSlotBox b;
+        ui_slot_box(&b, UI_BOX_TOAST, &m, window, lw + vw);
+        UiRect tr = b.box;
+        tr.y += down;
+        float ph = tr.h;
         ui_round_rect(tr, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
         ui_round_rect_outline(tr, ph * 0.5f, 1.0f * dp, UI_COL_BORDER_HI);
         ui_circle(tr.x + 12.0f * dp, tr.y + ph * 0.5f, 4.0f * dp, acol);
-        ui_text(tr.x + 22.0f * dp, ui_baseline_center_y(tr, px), px, UI_COL_INK, t->label);
+        ui_text(b.text.x, ui_baseline_center_y(tr, px), px, UI_COL_INK, t->label);
         if (t->value[0]) {
-            UiRect vr = { tr.x + 22.0f * dp + lw + 8.0f * dp, tr.y, tr.w - (28.0f * dp + lw), ph };
+            UiRect vr = { b.text.x + lw + 8.0f * dp, tr.y, tr.w - (28.0f * dp + lw), ph };
             ui_text_clipped_left(vr, 2.0f * dp, px, acol, t->value);
         }
-        ty += ph + 6.0f * dp;
+        down += ph + 6.0f * dp;
     }
 
     ui_end();
@@ -843,24 +829,25 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
     glClear(GL_COLOR_BUFFER_BIT);
 
     if (!ui_begin(ww, wh)) return;
-    float cw = uid_clampf(420.0f * dp, 240.0f, (float)ww - 32.0f * dp);
-    float ch = 128.0f * dp;
-    UiRect card = { ((float)ww - cw) * 0.5f, ((float)wh - ch) * 0.5f, cw, ch };
+    UiRect window = { 0.0f, 0.0f, (float)ww, (float)wh };
+    UiSlotBox title, line;
+    ui_slot_box(&title, UI_BOX_CARD_TITLE, &m, window, 0.0f);
+    ui_slot_box(&line, UI_BOX_CARD_LINE, &m, window, 0.0f);
+    UiRect card = title.box;
     ui_round_rect(card, 12.0f * dp, UI_COL_PANEL);
     ui_round_rect_outline(card, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
-    float pad = 18.0f * dp;
-    UiRect title_r = { card.x + pad, card.y + 14.0f * dp, cw - pad * 2.0f, 24.0f * dp };
-    ui_text_clipped_left(title_r, 0.0f, uid_maxf(15.0f * dp, 15.0f), UI_COL_INK, "Warming Graphics Shaders");
+    /* TR: shaders (small programs for the graphics card) are prepared before the game starts */
+    ui_text_clipped_left(title.text, 0.0f, title.px, UI_COL_INK, TR(CARD, "Warming Graphics Shaders"));
 
     int pct = total > 0 ? (done * 100) / total : 100;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
     char cbuf[48];
-    snprintf(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
-    ui_text_centered_y(title_r, 1, 0.0f, uid_maxf(13.0f * dp, 13.0f), UI_COL_GOLD, cbuf);
+    ui_fmt(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
+    ui_text_centered_y(title.text, 1, 0.0f, uid_maxf(13.0f * dp, 13.0f), UI_COL_GOLD, cbuf);
 
-    UiRect track = { card.x + pad, card.y + 52.0f * dp, cw - pad * 2.0f, 16.0f * dp };
+    UiRect track = { title.text.x, card.y + 52.0f * dp, title.text.w, 16.0f * dp };
     ui_round_rect(track, track.h * 0.5f, UI_COL_SURFACE_ALT);
     float frac = total > 0 ? uid_clampf((float)done / (float)total, 0.0f, 1.0f) : 1.0f;
     if (frac > 0.0f) {
@@ -868,9 +855,9 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
         ui_round_rect(fill, track.h * 0.5f, UI_COL_GOLD);
     }
 
-    UiRect sub = { card.x + pad, card.y + 82.0f * dp, cw - pad * 2.0f, 26.0f * dp };
-    ui_text_clipped_left(sub, 0.0f, uid_maxf(12.0f * dp, 12.0f), UI_COL_INK_MUTED,
-                         "First run compiles shaders once for stutter-free play");
+    ui_text_clipped_left(line.text, 0.0f, line.px, UI_COL_INK_MUTED,
+                         /* TR: this is done once, at the first start, so that play does not stutter */
+                         TR(CARD, "First run compiles shaders once for stutter-free play"));
 
     ui_end();
 }

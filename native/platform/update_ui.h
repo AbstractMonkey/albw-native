@@ -999,6 +999,9 @@ int update_ui_skip(int on);
 void update_ui_toast_end(void);
 /* 0 none, 1 good news (green), 2 a failure or rollback (red) for update_ui_startup_status() */
 int update_ui_startup_status_kind(void);
+/* update_ui_startup_status() for the player: the messages the launchers send are shown in the menu's language, any
+ * other as it came. The log keeps the English one. */
+void update_ui_startup_text(char *buf, size_t n);
 /* positive first-frame boot-ok handshake: writes ALBW_UPD_BOOT_TOKEN to ALBW_UPD_BOOT_MARKER once */
 void update_ui_confirm_boot(void);
 /* one-shot install request token: writes ALBW_UPD_REQ_TOKEN to ALBW_UPD_REQ_FILE before exit 42; 0 = ok */

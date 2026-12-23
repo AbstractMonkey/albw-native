@@ -871,10 +871,10 @@ EOF
             native/platform/test/perfstats_test.c -lm -o "$TMP/perfstats_test$m" || return 1
         "$TMP/perfstats_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/update_ui_test.c -o "$TMP/update_ui_test$m" || return 1
         "$TMP/update_ui_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/update_flow_test.c -o "$TMP/update_flow_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/update_flow_test.c -o "$TMP/update_flow_test$m" || return 1
         "$TMP/update_flow_test$m" || return 1
         clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror \
             native/platform/test/update_install_test.c -lz -o "$TMP/update_install_test$m" || return 1
@@ -921,6 +921,14 @@ EOF
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
             native/platform/qol.c native/platform/test/qol_test.c -lm -lz -o "$TMP/qol_test$m" || return 1
         "$TMP/qol_test$m" || return 1
+        # the bug report's text is English in every menu language (qol_plat.c ALBW_REPORT_BLOCK, a French test table)
+        sed -n '/ALBW_REPORT_BLOCK_BEGIN/,/ALBW_REPORT_BLOCK_END/p' native/platform/qol_plat.c > "$TMP/report_block.inc" || return 1
+        grep -q 'size_t qol_report_text(char \*buf, size_t cap)' "$TMP/report_block.inc" \
+            || { echo "qol_plat.c: no ALBW_REPORT_BLOCK with qol_report_text" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/menu_lang.c native/platform/test/report_text_test.c -o "$TMP/report_text_test$m" || return 1
+        "$TMP/report_text_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -I"$TMP" \
             native/platform/test/readback_test.c -o "$TMP/readback_test$m" || return 1
         "$TMP/readback_test$m" || return 1
@@ -929,7 +937,7 @@ EOF
         "$TMP/ss_flip_test$m" || return 1
         # single-screen Items / Gear / map (pause_view.c, #173): the still behind the menu, X help, save-state load
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror \
-            native/platform/test/pause_view_test.c -o "$TMP/pause_view_test$m" || return 1
+            native/platform/menu_lang.c native/platform/test/pause_view_test.c -o "$TMP/pause_view_test$m" || return 1
         "$TMP/pause_view_test$m" || return 1
         # Android on-screen controls: the SCREEN button of single-screen landscape (PR #133 A3), run through
         # the real vpad.c layout / hit / event code, layout.c and ss_screen_flips (no SDL needed)
@@ -987,8 +995,9 @@ EOF
                 grep -q 'menu_disarm_confirm();' &&
             grep -q 'g_confirm_mi == MI_BIND_RESET && reset_clipped' native/platform/menu.c &&
             grep -q 'ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx)' native/platform/menu.c &&
-            grep -q '"Reset (keyboard)?"' native/platform/menu.c && grep -q '"Reset (this controller)?"' native/platform/menu.c &&
-            grep -q '"Reset (all controllers)?"' native/platform/menu.c ||
+            grep -q 'TR(LEGEND, "Reset (keyboard)?")' native/platform/menu.c &&
+            grep -q 'TR(LEGEND, "Reset (this controller)?")' native/platform/menu.c &&
+            grep -q 'TR(LEGEND, "Reset (all controllers)?")' native/platform/menu.c ||
             { echo "menu.c: an armed prompt must disarm on another controller's axis and before the search's Name Entry," \
                    "and a clipped reset prompt must show its scope in the footer" >&2; return 1; }
         if [[ "${SDL_CFLAGS[0]:-}" != -I"$TMP/sdl_stub" ]]; then
@@ -1143,12 +1152,20 @@ suite_layout() {
             native/arabic/test.cpp "$TMP/name_insert.o" -o "$TMP/arabic_test" || return 1
         "$TMP/arabic_test" || return 1
     fi
+    # the menu's translations: the script (each rule on a file that breaks it), this tree by its rules (every shown text is
+    # marked), then the lookup on its fixture's table
+    python3 tools/tests/gen_menu_lang_test.py || return 1
+    python3 tools/gen_menu_lang.py check || return 1
     for m in "${ARCHES[@]}"; do
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/menu_lang.c native/platform/test/menu_lang_test.c -o "$TMP/menu_lang_test$m" || return 1
+        "$TMP/menu_lang_test$m" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/platform/layout.c native/platform/test/layout_test.c -o "$TMP/layout_test$m" || return 1
         "$TMP/layout_test$m" || return 1
         # the Esc menu cycles languages through layout_language_next with the ROM's region (PR #168 review G7)
-        grep -q 'layout_language_next(menu_language(), dir, albw_rom_usa())' native/platform/menu.c \
+        grep -q 'layout_language_next(menu_game_language(), dir, albw_rom_usa())' native/platform/menu.c \
             || { echo "menu.c: MI_LANG must cycle with layout_language_next(..., albw_rom_usa())" >&2; return 1; }
         # the game (services.c ALBW_CFGLANG_BLOCK) and the Esc menu (layout.c) agree on `language arabic`
         sed -n '/ALBW_CFGLANG_BLOCK_BEGIN/,/ALBW_CFGLANG_BLOCK_END/p' native/sdk/services.c > "$TMP/cfgsvc_block.inc" || return 1
@@ -1214,6 +1231,27 @@ suite_layout() {
             native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test_android$m" || return 1
         "$TMP/name_event_test_android$m" || return 1
+        # what the Esc menu's rows and the toasts say, the green of a toggle, the search in two languages
+        sed -n '/ALBW_MENU_ROWS_BLOCK_BEGIN/,/ALBW_MENU_ROWS_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_rows_block.inc" || return 1
+        sed -n '/ALBW_TOAST_BLOCK_BEGIN/,/ALBW_TOAST_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/toast_block.inc" || return 1
+        grep -q 'void menu_describe_row(int i, char \*lbl, size_t ln, char \*val, size_t vn,$' "$TMP/menu_rows_block.inc" \
+            && grep -q 'void ui_osd_state_toast(void)' "$TMP/toast_block.inc" \
+            || { echo "menu.c ALBW_MENU_ROWS_BLOCK or ui_draw.c ALBW_TOAST_BLOCK not found" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-pointer-bool-conversion \
+            -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
+            -lm -lz -o "$TMP/menu_rows_test$m" || return 1
+        "$TMP/menu_rows_test$m" || return 1
+        # ... and in a program without savestate.c: platform.c's own bodies of its functions (AGENTS.md section 1)
+        sed -n '/ALBW_SS_HOOKS_BLOCK_BEGIN/,/ALBW_SS_HOOKS_BLOCK_END/p' native/platform/platform.c > "$TMP/ss_hooks_block.inc" || return 1
+        grep -q 'albw_ss_slot_when(int slot' "$TMP/ss_hooks_block.inc" || { echo "platform.c: no ALBW_SS_HOOKS_BLOCK" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -fno-strict-aliasing \
+            -DNO_SAVE_STATES -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
+            -lm -lz -o "$TMP/menu_rows_nostate$m" || return 1
+        "$TMP/menu_rows_nostate$m" || return 1
         # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
         sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
         grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1
@@ -1322,8 +1360,8 @@ suite_runtime_ss_compile() {
         for san in "${sans[@]}"; do
             echo "ss_load_mem_test -m$m $san"
             clang "${cf[@]}" ${san:+"$san" -fsanitize-trap=alignment} -no-pie -Wno-unused-function -Wno-pointer-bool-conversion \
-                -I"$TMP/ssbuf" native/runtime/test/ss_load_mem_test.c native/runtime/ss_ctx.c native/runtime/lowmem.c \
-                native/assets/romfs.c native/assets/sarc.c native/assets/yaz0.c -lz -lpthread -o "$TMP/ss_load_mem_test_$m" || return 1
+                -I"$TMP/ssbuf" native/runtime/test/ss_load_mem_test.c native/runtime/ss_ctx.c native/runtime/lowmem.c native/platform/ui_layout.c \
+                native/assets/romfs.c native/assets/sarc.c native/assets/yaz0.c -lz -lm -lpthread -o "$TMP/ss_load_mem_test_$m" || return 1
             rm -rf "$TMP/ss_load_mem_$m"; mkdir "$TMP/ss_load_mem_$m" || return 1
             "$TMP/ss_load_mem_test_$m" "$TMP/ss_load_mem_$m" 2>/dev/null || return 1
         done

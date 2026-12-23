@@ -22,6 +22,7 @@
 #define MENU_NOINLINE
 #endif
 
+/* ALBW_MENU_ROWS_BLOCK_BEGIN: what the rows say, in pieces, each to ALBW_MENU_ROWS_BLOCK_END (platform/test/menu_rows_test.c) */
 #define SET_MAX 48
 static char set_names[SET_MAX][64];
 static int set_n, set_sel, set_scanned;
@@ -90,7 +91,7 @@ static UiWorkspaceLayout g_menu_wl;
 static int g_menu_wl_valid;
 static int g_menu_ensured_sec = -1;
 static int g_menu_ensured_sel = -1;
-static char g_menu_note_live[160];
+static char g_menu_note_live[UI_NOTE_BYTES];
 
 static MENU_NOINLINE void menu_disarm_confirm(void) {
     if (g_confirm_mi >= 0) g_menu_wl_valid = 0;
@@ -122,25 +123,48 @@ static int g_spawn_sel;
 static const int menu_speeds[] = { 25, 50, 100, 200, 0 };
 
 static const char *const UI_SEC_NAMES[UI_SEC_COUNT] = {
-    "File", "Display", "Screens", "Controls", "Support", "Advanced"
+    /* TR: a section of this menu. The game itself: resume, save states, language, reset, quit; not a computer file */
+    N_(TAB, "File"),
+    /* TR: a section of this menu. The picture: scale, brightness, filters, menu size; must differ from "Screens" */
+    N_(TAB, "Display"),
+    /* TR: a section of this menu. The two screens of the 3DS, their windows and their arrangement */
+    N_(TAB, "Screens"),
+    /* TR: a section of this menu. Keys, buttons, vibration; the volume too */
+    N_(TAB, "Controls"),
+    /* TR: a section of this menu. Updates, logs, bug report, about */
+    N_(TAB, "Support"),
+    /* TR: a section of this menu. Settings most players never need */
+    N_(TAB, "Advanced"),
 };
 
+/* in English, also for the log: TRV() where it is shown */
 static const char *bind_action_label(int a) {
-    static const char *const L[IN_ACTION_COUNT] = {
+    static const char *const LABELS[IN_ACTION_COUNT] = {
         "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Start", "Select",
-        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right",
-        "Circle Pad Up", "Circle Pad Down", "Circle Pad Left", "Circle Pad Right",
-        "C-Stick Up", "C-Stick Down", "C-Stick Left", "C-Stick Right",
-        "Input Menu", "Esc Menu", "Bottom Menu", "Walk"
+        N_(LABEL, "D-Pad Up"), N_(LABEL, "D-Pad Down"), N_(LABEL, "D-Pad Left"), N_(LABEL, "D-Pad Right"),
+        /* TR: the 3DS's round pad, which moves Link */
+        N_(LABEL, "Circle Pad Up"), N_(LABEL, "Circle Pad Down"), N_(LABEL, "Circle Pad Left"), N_(LABEL, "Circle Pad Right"),
+        /* TR: the small second stick of the New 3DS */
+        N_(LABEL, "C-Stick Up"), N_(LABEL, "C-Stick Down"), N_(LABEL, "C-Stick Left"), N_(LABEL, "C-Stick Right"),
+        /* TR: the key or button that opens this menu (F1, a press of the left stick) */
+        N_(LABEL, "Input Menu"),
+        /* TR: the key that opens this menu too (Esc) */
+        N_(LABEL, "Esc Menu"),
+        /* TR: the key or button that brings up the bottom screen, the game's menu, in single-screen mode */
+        N_(LABEL, "Bottom Menu"),
+        /* TR: an action: Link walks slowly while its key is held */
+        N_(LABEL, "Walk"),
     };
-    return (unsigned)a < IN_ACTION_COUNT ? L[a] : "?";
+    return (unsigned)a < IN_ACTION_COUNT ? LABELS[a] : "?";
 }
 
+__attribute__((format(printf, 1, 2)))
 static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(g_menu_note, sizeof g_menu_note, fmt, ap);
     va_end(ap);
+    ui_utf8_trim(g_menu_note);
     snprintf(g_menu_note_live, sizeof g_menu_note_live, "%s", g_menu_note);
 }
 
@@ -153,7 +177,8 @@ static MENU_NOINLINE void menu_frame_rate_set(int fr) {
     plat_layout_changed();   /* saved */
     fprintf(stderr, "platform: frame rate %d (Esc menu)\n", plat_frame_rate());
     if (plat_frame_rate() == 120 && !g_sub.active)
-        menu_set_note("Saved; 120 Hz is off here: %s", pace_sub_reason_name(g_sub_reason));
+        /* TR: %s is the reason, e.g. "not a 120 Hz display" */
+        menu_set_note(TRF(NOTE, "Saved; 120 Hz is off here: %s"), TRV(pace_sub_reason_name(g_sub_reason)));
 }
 
 /* PR #152 D4: the profile a controller edit changes: the active controller's [gamepad <GUID>] override when
@@ -169,9 +194,15 @@ static MENU_NOINLINE InputPadProfile *menu_pad_profile(InputConfig *c, int field
     if (scope) *scope = ov ? 1 : has ? 2 : 0;
     return p;
 }
-static const char *menu_scope_suffix(int scope) {
-    return scope == 1 ? " (this controller)" : scope == 2 ? " (all controllers)" : "";
+/* the label of a row that edits such a field, with its scope */
+static void menu_scoped_label(char *buf, size_t n, const char *label, int scope) {
+    /* TR: %s is an action or a setting, e.g. "D-Pad Up"; the change is for the controller in use only */
+    if (scope == 1) ui_fmt(buf, n, TRF(LABEL, "%s (this controller)"), label);
+    /* TR: %s is an action or a setting, e.g. "D-Pad Up"; the change is for every controller */
+    else if (scope == 2) ui_fmt(buf, n, TRF(LABEL, "%s (all controllers)"), label);
+    else ui_fmt(buf, n, "%s", label);
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 /* reset: back to the default (the defaults' value, or an override's field cleared: it inherits again) */
 static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
@@ -182,12 +213,39 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
     /* an override's "" inherits: clearing a controller's own binding writes "none" (unbound) */
     snprintf(dst, IN_BIND_LEN, "%s", scope == 1 && reset ? "" : scope == 1 && !name[0] ? "none" : name);
     if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
-        if (reset) menu_set_note("%s reset (saved%s)", bind_action_label(a), menu_scope_suffix(scope));
-        else if (name[0]) menu_set_note("%s = %s (saved%s)", bind_action_label(a), name, menu_scope_suffix(scope));
-        else menu_set_note("%s cleared (saved%s)", bind_action_label(a), menu_scope_suffix(scope));
-        ui_osd_toast(bind_action_label(a), name[0] ? name : "Cleared", 1, 1500);
+        const char *act = TRV(bind_action_label(a));
+        if (reset)
+            menu_set_note(scope == 1 ?
+                              /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
+                              TRF(NOTE, "%s reset (saved (this controller))")
+                          : scope == 2 ?
+                              /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
+                              TRF(NOTE, "%s reset (saved (all controllers))") :
+                              /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
+                              TRF(NOTE, "%s reset (saved)"), act);
+        else if (name[0])
+            menu_set_note(scope == 1 ?
+                              /* TR: an action, e.g. "Walk", and its new key or button, e.g. "Left Shift" */
+                              TRF(NOTE, "%s = %s (saved (this controller))")
+                          : scope == 2 ?
+                              /* TR: an action, e.g. "Walk", and its new key or button, e.g. "Left Shift" */
+                              TRF(NOTE, "%s = %s (saved (all controllers))") :
+                              /* TR: an action, e.g. "Walk", and its new key or button, e.g. "Left Shift" */
+                              TRF(NOTE, "%s = %s (saved)"), act, name);
+        else
+            menu_set_note(scope == 1 ?
+                              /* TR: %s is an action that no key or button does now, e.g. "Walk" */
+                              TRF(NOTE, "%s cleared (saved (this controller))")
+                          : scope == 2 ?
+                              /* TR: %s is an action that no key or button does now, e.g. "Walk" */
+                              TRF(NOTE, "%s cleared (saved (all controllers))") :
+                              /* TR: %s is an action that no key or button does now, e.g. "Walk" */
+                              TRF(NOTE, "%s cleared (saved)"), act);
+        /* TR: beside an action's name: it has no key or button now */
+        ui_osd_toast(bind_action_label(a), name[0] ? name : TR(TOAST, "Cleared"), 1, 1500);
     } else {
-        menu_set_note("Cannot save: %s", input_last_error());
+        /* TR: %s is the reason, in English, e.g. "cannot write input.cfg" */
+        menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
     }
 }
 static MENU_NOINLINE void bind_set(int a, const char *name) { bind_set_ex(a, name, 0); }
@@ -230,6 +288,7 @@ static const char *log_file(void) {
 }
 
 /* ------------------------------------------------------------------ Updater sync (ss_convert ABI kept) */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int menu_upd_install_armed(void) {
     return (g_confirm_mi == MI_UPD_INSTALL) &&
            (g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull);
@@ -237,17 +296,23 @@ static MENU_NOINLINE int menu_upd_install_armed(void) {
 
 static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
-    if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "update");
-    if (menu_upd_install_armed())
-        snprintf(buf, n, "Quit & install %s? (unsaved progress is lost)", v);
-    else
-        snprintf(buf, n, "Update to %s now", v);
+    int ver = update_ui_available(v, sizeof v);
+    if (menu_upd_install_armed()) {
+        /* TR: %s is the new version, e.g. "v0.8.0"; a question that waits for Confirm */
+        if (ver) ui_fmt(buf, n, TRF(LABEL, "Quit & install %s? (unsaved progress is lost)"), v);
+        else ui_fmt(buf, n, "%s", TR(LABEL, "Quit & install the update? (unsaved progress is lost)"));
+    } else {
+        /* TR: %s is the new version, e.g. "v0.8.0" */
+        if (ver) ui_fmt(buf, n, TRF(LABEL, "Update to %s now"), v);
+        else ui_fmt(buf, n, "%s", TR(LABEL, "Update now"));
+    }
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_upd_install_exit(void) {
     if (update_ui_write_install_request() != 0) {
         fprintf(stderr, "update: failed to write one-shot install request token\n");
-        menu_set_note("Cannot initiate update handoff (token write failed)");
+        menu_set_note("%s", TR(NOTE, "Cannot initiate update handoff (token write failed)"));
         return;
     }
     fprintf(stderr, "update: handoff to the launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
@@ -276,7 +341,7 @@ static MENU_NOINLINE void menu_upd_install_press(void) {
     menu_update_sync();
     if (!update_ui_can_install()) {
         menu_disarm_confirm();
-        menu_set_note("In-app update is not available for this release");
+        menu_set_note("%s", TR(NOTE, "In-app update is not available for this release"));
         return;
     }
     if (!menu_upd_install_armed()) {
@@ -293,13 +358,15 @@ static MENU_NOINLINE void menu_upd_install_press(void) {
 static MENU_NOINLINE void log_copy(void) {
     const char *path = log_file();
     if (!path) {
-        menu_set_note("No log file: started from a terminal (output is in console)");
-        ui_osd_toast("Log Copy", "No file (terminal)", 0, 1800);
+        menu_set_note("%s", TR(NOTE, "No log file: started from a terminal (output is in console)"));
+        /* TR: the log could not be copied: the game was started from a terminal and has no log file */
+        ui_osd_toast(N_(TOAST, "Log Copy"), TR(TOAST, "No file (terminal)"), 0, 1800);
         return;
     }
     fflush(stderr);
     FILE *f = fopen(path, "rb");
-    if (!f) { menu_set_note("Cannot read %s", path); return; }
+    /* TR: %s is a file, e.g. "~/.local/state/albw-port/last-run.log" */
+    if (!f) { menu_set_note(TRF(NOTE, "Cannot read %s"), path); return; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f), from = n > LOG_COPY_MAX ? n - LOG_COPY_MAX : 0;
     fseek(f, from, SEEK_SET);
@@ -315,16 +382,18 @@ static MENU_NOINLINE void log_copy(void) {
     fclose(f);
     buf[hoff + got] = 0;
     if (SDL_SetClipboardText(buf)) {
-        menu_set_note("Log copied (%zu KB): paste into your GitHub issue", (hoff + got + 1023) / 1024);
-        ui_osd_toast("Log Copied", "In clipboard", 1, 1800);
+        menu_set_note(TRF(NOTE, "Log copied (%zu KB): paste into your GitHub issue"), (hoff + got + 1023) / 1024);
+        ui_osd_toast(N_(TOAST, "Log Copied"), TR(TOAST, "In clipboard"), 1, 1800);
     } else {
-        menu_set_note("Cannot copy: %s", SDL_GetError());
+        /* TR: %s is the system's reason, in English, e.g. "Clipboard is not available" */
+        menu_set_note(TRF(NOTE, "Cannot copy: %s"), SDL_GetError());
     }
     free(buf);
 }
 
 static MENU_NOINLINE void log_enable(void) {
-    if (log_file()) { menu_set_note("Logging active: %s", log_file()); return; }
+    /* TR: %s is the log file, e.g. "~/.local/state/albw-port/last-run.log" */
+    if (log_file()) { menu_set_note(TRF(NOTE, "Logging active: %s"), log_file()); return; }
     const char *home = getenv("HOME"), *xs = getenv("XDG_STATE_HOME");
     static char path[1024];
     if (xs && *xs) snprintf(path, sizeof path, "%s/albw-port/", xs);
@@ -332,25 +401,29 @@ static MENU_NOINLINE void log_enable(void) {
     SDL_CreateDirectory(path);
     strncat(path, "last-run.log", sizeof path - strlen(path) - 1);
     int rot = qol_rotate_log(path);   /* the previous log stays as last-run.log.1 (bug reports) */
-    if (!freopen(path, rot < 0 ? "a" : "w", stderr)) { menu_set_note("Cannot write %s", path); return; }
+    /* TR: %s is a file, e.g. "~/.local/state/albw-port/last-run.log" */
+    if (!freopen(path, rot < 0 ? "a" : "w", stderr)) { menu_set_note(TRF(NOTE, "Cannot write %s"), path); return; }
     setvbuf(stderr, NULL, _IONBF, 0);
     static char env[1100];
     snprintf(env, sizeof env, "ALBW_LOG_FILE=%s", path);
     putenv(env);
-    menu_set_note("Logging to %s", path);
-    ui_osd_toast("Logging", "Enabled", 1, 1600);
+    /* TR: %s is the log file, e.g. "~/.local/state/albw-port/last-run.log" */
+    menu_set_note(TRF(NOTE, "Logging to %s"), path);
+    /* TR: the game now writes its log to a file */
+    ui_osd_toast(N_(TOAST, "Logging"), TR(TOAST, "Enabled"), 1, 1600);
 }
 
 static MENU_NOINLINE void log_folder(void) {
     const char *path = log_file();
-    if (!path) { menu_set_note("No log file: started from a terminal"); return; }
+    if (!path) { menu_set_note("%s", TR(NOTE, "No log file: started from a terminal")); return; }
     char dir[1024], url[1100];
     snprintf(dir, sizeof dir, "%s", path);
     for (char *c = dir; *c; c++) if (*c == '\\') *c = '/';
     char *sl = strrchr(dir, '/');
     if (sl) *sl = 0;
     snprintf(url, sizeof url, dir[1] == ':' ? "file:///%s" : "file://%s", dir);
-    if (!SDL_OpenURL(url)) menu_set_note("Cannot open folder: %s", dir);
+    /* TR: %s is a folder, e.g. "~/.local/state/albw-port" */
+    if (!SDL_OpenURL(url)) menu_set_note(TRF(NOTE, "Cannot open folder: %s"), dir);
 }
 
 const char *albw_save_root(void);
@@ -445,7 +518,8 @@ static MENU_NOINLINE void set_load(void) {
         char sets[1100], bk[1100];
         set_dirs(sets, sizeof sets, bk, sizeof bk);
         menu_disarm_confirm();
-        menu_set_note("No save sets: add folders to %s", sets);
+        /* TR: a save set is a folder of practice saves; %s is where they go, e.g. "~/.local/share/albw-port/save-sets" */
+        menu_set_note(TRF(NOTE, "No save sets: add folders to %s"), sets);
         return;
     }
     if (!set_armed()) {
@@ -467,7 +541,7 @@ static MENU_NOINLINE void set_load(void) {
         FILE *t = fopen(a, "rb");
         if (!t) {
             if (errno == ENOENT) continue;
-            menu_set_note("Backup failed: save files left unchanged");
+            menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
             return;
         }
         fclose(t);
@@ -478,7 +552,7 @@ static MENU_NOINLINE void set_load(void) {
     }
     snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
     if (differs && set_load_backup(dst, bdir, bk, files, sizeof files / sizeof *files) != 0) {
-        menu_set_note("Backup failed: save files left unchanged");
+        menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
         return;
     }
     mkdir(dst, 0755);
@@ -492,7 +566,8 @@ static MENU_NOINLINE void set_load(void) {
         snprintf(b, sizeof b, "%s/%s", dst, files[k]);
         if (copy_file(src, b) == 0) copied++;
     }
-    if (!copied) { menu_set_note("Set %s has no Save_*.bin files", set_names[set_sel]); return; }
+    /* TR: %s is the name of a save set, e.g. "any-percent" */
+    if (!copied) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), set_names[set_sel]); return; }
     fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied,
             differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
     plat_restart();
@@ -510,12 +585,15 @@ static void route_saveset(const char *name) {
 static void menu_zoom_set(int percent) {
     if (plat_zoom_set(percent)) {
         char zval[16];
-        snprintf(zval, sizeof zval, "%d%%", g_layout_cfg.zoom);
-        menu_set_note("Zoom %d%% saved. Press P or click Preview to test live in-game", g_layout_cfg.zoom);
-        ui_osd_toast("Zoom", zval, 0, 1400);
+        ui_fmt(zval, sizeof zval, "%d%%", g_layout_cfg.zoom);
+        /* TR: Preview is the small picture of the game at the right */
+        menu_set_note(TRF(NOTE, "Zoom %d%% saved. Press P or click Preview to test live in-game"), g_layout_cfg.zoom);
+        /* TR: how far away the camera is, in percent */
+        ui_osd_toast(N_(TOAST, "Zoom"), zval, 0, 1400);
     }
 }
 
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int *slider_ptr(int i, int *lo, int *hi, int *step) {
     if (i == MI_ZOOM) { *lo = LAYOUT_ZOOM_MIN; *hi = LAYOUT_ZOOM_MAX; *step = 10; return &g_layout_cfg.zoom; }
     if (i == MI_BRIGHT) { *lo = LAYOUT_PIC_MIN; *hi = LAYOUT_PIC_MAX; *step = 5; return &g_layout_cfg.brightness; }
@@ -530,6 +608,7 @@ static MENU_NOINLINE int *slider_ptr(int i, int *lo, int *hi, int *step) {
     }
     return NULL;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_slider_set(int i, int v) {
     int lo, hi, step;
@@ -543,13 +622,13 @@ static MENU_NOINLINE void menu_slider_set(int i, int v) {
     if (i == MI_RUMBLE_SUSTAIN) {
         rumble_set_sustain(v / 100.0f);
         if (layout_save(&g_layout_cfg, NULL))
-            menu_set_note("Cannot save rumble sustain setting");
+            menu_set_note("%s", TR(NOTE, "Cannot save rumble sustain setting"));
     } else if (i == MI_VOLUME) {
         aud_out_set_volume(qol_volume_gain(v));
-        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("Cannot save volume setting");
+        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save volume setting"));
     } else if (i == MI_WALK_SPEED) {
         input_set_walk_speed(v);
-        if (input_save(NULL)) menu_set_note("Cannot save: %s", input_last_error());
+        if (input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
     } else {
         plat_layout_changed();
     }
@@ -558,17 +637,18 @@ static MENU_NOINLINE void menu_slider_set(int i, int v) {
 static MENU_NOINLINE void menu_shader_loading_toggle(void) {
     g_layout_cfg.shader_startup = !g_layout_cfg.shader_startup;
     plat_layout_changed();
-    menu_set_note("Shader loading saved; applies on next launch");
+    menu_set_note("%s", TR(NOTE, "Shader loading saved; applies on next launch"));
 }
 
 static MENU_NOINLINE void menu_rumble_low_hp_toggle(void) {
     g_layout_cfg.rumble_low_hp = !g_layout_cfg.rumble_low_hp;
     rumble_hooks_set_low_hp(g_layout_cfg.rumble_low_hp);
     if (layout_save(&g_layout_cfg, NULL))
-        menu_set_note("Cannot save low-HP rumble setting");
+        menu_set_note("%s", TR(NOTE, "Cannot save low-HP rumble setting"));
 }
 
 /* ------------------------------------------------------------------ Conflict Detection & Defaults */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static int tok_eq_ci(const char *a, int alen, const char *b, int blen) {
     if (alen != blen) return 0;
     for (int i = 0; i < alen; i++) {
@@ -685,7 +765,8 @@ static MENU_NOINLINE int menu_bind_conflict(int a, char *out, size_t n) {
         if (bind_alts_conflict(cur, a, other, b)) {
             if (out && n) {
                 size_t len = strlen(out);
-                snprintf(out + len, n - len, "%s%s", hits ? ", " : "", bind_action_label(b));
+                /* TR: between the names of a list */
+                ui_fmt(out + len, n - len, "%s%s", hits ? TR(PILL, ", ") : "", TRV(bind_action_label(b)));
             }
             hits++;
         }
@@ -693,7 +774,94 @@ static MENU_NOINLINE int menu_bind_conflict(int a, char *out, size_t n) {
     return hits;
 }
 
+static const char *const language_names[] = {
+    /* TR: the game's language is the system's */
+    N_(VALUE, "System"),
+    N_(VALUE, "English"), N_(VALUE, "French"), N_(VALUE, "German"), N_(VALUE, "Italian"), N_(VALUE, "Spanish"),
+    N_(VALUE, "Arabic"), N_(VALUE, "Portuguese"), N_(VALUE, "Chinese"),
+};
+
+/* separate windows: which are shown (1 top, 2 bottom) */
+static int menu_windows_shown(void) {
+    return (layout_separate_visible(&g_layout_cfg, SCREEN_TOP) ? 1 : 0) |
+           (layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM) ? 2 : 0);
+}
+
+/* What row i shows for the value v, in the menu's language: for the row itself and its "Default" pill */
+static MENU_NOINLINE const char *menu_value_name(int i, int v) {
+    static const char *const auto_nm[] = { N_(VALUE, "Off"), N_(VALUE, "On"), N_(VALUE, "Auto") };
+    static const char *const rumble_nm[] = {
+        N_(VALUE, "Off"),
+        /* TR: strength of the controller's vibration */
+        NC_(VALUE, "vibration", "Low"),
+        /* TR: strength of the controller's vibration */
+        NC_(VALUE, "vibration", "Medium"),
+        /* TR: strength of the controller's vibration */
+        NC_(VALUE, "vibration", "High"),
+    };
+    static const char *const fps_nm[] = {
+        N_(VALUE, "Off"),
+        /* TR: where the FPS number shows: in a small box over the picture */
+        N_(VALUE, "Overlay"),
+        /* TR: where the FPS number shows: in the window's title */
+        NC_(VALUE, "show fps", "Title"),
+    };
+    switch (i) {
+    case MI_LANG: return TRV(language_names[(unsigned)v < sizeof language_names / sizeof *language_names ? v : 0]);
+    case MI_RES: return "1x (400x240)";   /* the default; the row counts pixels */
+    case MI_FRAME_RATE: return "60 Hz";   /* the default; the row says whether 120 Hz runs */
+    case MI_FILTER:
+        /* TR: how the picture is made larger: with soft edges */
+        return v ? TR(VALUE, "Smooth")
+                 /* TR: how the picture is made larger: with sharp pixels */
+                 : TR(VALUE, "Crisp");
+    case MI_VSYNC: return TRV(auto_nm[(unsigned)v < 3 ? v : LAYOUT_VSYNC_AUTO]);
+    case MI_STYLE:
+        /* TR: this menu with its sections at the side, as large as the window allows */
+        return v ? TR(VALUE, "Workspace")
+                 /* TR: this menu with its sections in a bar on top */
+                 : TR(VALUE, "Compact");
+    case MI_WINDOWS:
+        /* TR: a window for each of the two 3DS screens */
+        return v ? TR(VALUE, "Two windows")
+                 /* TR: both 3DS screens in one window */
+                 : TR(VALUE, "Joined");
+    /* TR: the Tab key, or a press of the right stick */
+    case MI_SS_START: return v ? "Start" : TR(VALUE, "Tab / right stick");
+    case MI_PRESET:
+        if (!g_separate) return TRV(layout_preset_name(v));
+        /* which windows are shown */
+        return v == 3 ? /* TR: both windows are open */ TR(VALUE, "Both")
+             : v & 1  ? /* TR: only the top screen's window is open */ TR(VALUE, "Top only")
+                      : /* TR: only the bottom screen's window is open */ TR(VALUE, "Bottom only");
+    case MI_SWAP:
+        /* TR: the 3DS screen that lies in front */
+        if (g_layout_cfg.preset == LAYOUT_CUSTOM) return v == SCREEN_TOP ? TR(VALUE, "Top") : TR(VALUE, "Bottom");
+        /* TR: the two 3DS screens have changed places */
+        return v ? TR(VALUE, "Swapped")
+                 /* TR: the two 3DS screens are in their usual places */
+                 : TR(VALUE, "Default");
+    case MI_TOUCH: return TRV(auto_nm[(unsigned)v < 3 ? v : LAYOUT_TOUCH_ON]);
+    case MI_SCREEN2: return TRV(auto_nm[(unsigned)v < 3 ? v : LAYOUT_S2_AUTO]);
+    case MI_RUMBLE: return TRV(rumble_nm[(unsigned)v < 4 ? v : LAYOUT_RUMBLE_HIGH]);
+    case MI_CVD: return TRV(qol_cvd_name(v));
+    /* TR: the sound goes to the device that the operating system uses */
+    case MI_AUDIO_DEV: return TR(VALUE, "System default");
+    case MI_UPD_CHECK: return !v ? TR(VALUE, "Off") : /* TR: the game looks for an update each time it starts */ TR(VALUE, "Every launch");
+    case MI_SHADERS:
+        /* TR: when the shaders are prepared: all of them, before the game starts */
+        return v ? TR(VALUE, "At startup")
+                 /* TR: when the shaders are prepared: each one while the game is played, when it is first needed */
+                 : TR(VALUE, "In game");
+    case MI_DBG_FPS: return TRV(fps_nm[(unsigned)v < 3 ? v : LAYOUT_FPS_OFF]);
+    case MI_DBG_EFT:
+    case MI_DBG_FOG: return v ? TR(VALUE, "On") : /* TR: the effect is not drawn */ TR(VALUE, "Off (Hidden)");
+    default: return v ? TR(VALUE, "On") : TR(VALUE, "Off");
+    }
+}
+
 static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) {
+    const LayoutConfig *c = &g_layout_cfg;
     LayoutConfig def;
     layout_defaults(&def);
     if (def_buf && def_n) def_buf[0] = 0;
@@ -710,75 +878,91 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
         const char *nd = bind_is_empty(sd) ? "" : sd;
         int tog = (cur.toggle >> a) & 1;   /* hold-to-toggle (T / right-stick click) */
         int mod = strcmp(nc, nd) != 0 || tog;
-        if (mod && def_buf) snprintf(def_buf, def_n, "Default: %s%s", nd[0] ? nd : "-", tog ? ", hold" : "");
+        if (mod && def_buf && tog)
+            /* TR: %s is a key or controller button, e.g. "Left Shift". "hold": by default the action works only while the
+             * key is held; this one is set so that one press turns it on and the next one off */
+            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s, hold"), nd[0] ? nd : "-");
+        else if (mod && def_buf)
+            /* TR: %s is a value as the row shows it, or a key or controller button, e.g. "At startup" */
+            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), nd[0] ? nd : "-");
         return mod;
     }
-    int mod = 0;
+    int now, dv, percent = 0;   /* the value, the default */
     switch (i) {
-    case MI_LANG: mod = g_layout_cfg.language != def.language; if (mod && def_buf) snprintf(def_buf, def_n, "Default: System"); break;
-    case MI_FULLSCREEN: mod = menu_fullscreen() != def.fullscreen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_RES: mod = render_get_scale() != def.render_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 1x (400x240)"); break;
-    case MI_WIDE: mod = plat_widescreen_effective() != def.widescreen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_ZOOM: mod = g_layout_cfg.zoom != def.zoom; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_BRIGHT: mod = g_layout_cfg.brightness != def.brightness; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_CONTRAST: mod = g_layout_cfg.contrast != def.contrast; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_FILTER: mod = g_layout_cfg.linear_filter != def.linear_filter; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Smooth"); break;
-    case MI_INTEGER: mod = g_layout_cfg.integer_scale != def.integer_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_VSYNC: mod = g_layout_cfg.vsync != def.vsync; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Auto"); break;
-    case MI_FRAME_RATE: mod = plat_frame_rate() != def.frame_rate; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 60 Hz"); break;
-    case MI_UI_SCALE: mod = g_layout_cfg.ui_scale != def.ui_scale; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_STYLE: mod = g_layout_cfg.menu_centered != def.menu_centered; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Workspace"); break;
-    case MI_WINDOWS: mod = g_separate != def.separate; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Two windows"); break;
-    case MI_SINGLE: mod = g_layout_cfg.single_screen != def.single_screen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_SS_START: mod = g_layout_cfg.ss_start != def.ss_start; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Start"); break;
-    case MI_SS_ITEMS: mod = g_layout_cfg.ss_items != def.ss_items; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
+    case MI_LANG: now = c->language, dv = def.language; break;
+    case MI_FULLSCREEN: now = menu_fullscreen(), dv = def.fullscreen; break;
+    case MI_RES: now = render_get_scale(), dv = def.render_scale; break;
+    case MI_WIDE: now = plat_widescreen_effective(), dv = def.widescreen; break;
+    case MI_ZOOM: now = c->zoom, dv = def.zoom, percent = 1; break;
+    case MI_BRIGHT: now = c->brightness, dv = def.brightness, percent = 1; break;
+    case MI_CONTRAST: now = c->contrast, dv = def.contrast, percent = 1; break;
+    case MI_FILTER: now = c->linear_filter, dv = def.linear_filter; break;
+    case MI_INTEGER: now = c->integer_scale, dv = def.integer_scale; break;
+    case MI_VSYNC: now = c->vsync, dv = def.vsync; break;
+    case MI_FRAME_RATE: now = plat_frame_rate(), dv = def.frame_rate; break;
+    case MI_UI_SCALE: now = c->ui_scale, dv = def.ui_scale, percent = 1; break;
+    case MI_STYLE: now = c->menu_centered, dv = def.menu_centered; break;
+    case MI_WINDOWS: now = g_separate, dv = def.separate; break;
+    case MI_SINGLE: now = c->single_screen, dv = def.single_screen; break;
+    case MI_SS_START: now = c->ss_start, dv = def.ss_start; break;
+    case MI_SS_ITEMS: now = c->ss_items, dv = def.ss_items; break;
     case MI_PRESET:
-        if (g_separate) { mod = (!layout_separate_visible(&g_layout_cfg, SCREEN_TOP) || !layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM)); if (mod && def_buf) snprintf(def_buf, def_n, "Default: Both"); }
-        else { mod = g_layout_cfg.preset != def.preset; if (mod && def_buf) snprintf(def_buf, def_n, "Default: %s", layout_preset_name(def.preset)); }
+        if (g_separate) now = menu_windows_shown(), dv = 3;
+        else now = c->preset, dv = def.preset;
         break;
     case MI_SWAP:
-        mod = (g_layout_cfg.preset == LAYOUT_CUSTOM ? g_layout_cfg.custom_front != def.custom_front : g_layout_cfg.swap != def.swap);
-        if (mod && def_buf) snprintf(def_buf, def_n, "Default: %s", g_layout_cfg.preset == LAYOUT_CUSTOM ? "Bottom front" : "Off");
+        if (c->preset == LAYOUT_CUSTOM) now = c->custom_front, dv = def.custom_front;
+        else now = c->swap, dv = def.swap;
         break;
-    case MI_TOUCH: mod = g_layout_cfg.touch_controls != def.touch_controls; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
-    case MI_SCREEN2: mod = g_layout_cfg.second_screen != def.second_screen; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Auto"); break;
-    case MI_RUMBLE: mod = g_layout_cfg.rumble != def.rumble; if (mod && def_buf) snprintf(def_buf, def_n, "Default: High"); break;
-    case MI_RUMBLE_SUSTAIN: mod = g_layout_cfg.rumble_sustain != def.rumble_sustain; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 60%%"); break;
-    case MI_RUMBLE_LOW_HP: mod = g_layout_cfg.rumble_low_hp != def.rumble_low_hp; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_CVD: mod = g_layout_cfg.cvd != def.cvd; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_VOLUME: mod = g_layout_cfg.volume != def.volume; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_AUDIO_DEV: mod = g_layout_cfg.audio_device[0] != 0; if (mod && def_buf) snprintf(def_buf, def_n, "Default: System default"); break;
-    case MI_WALK_SPEED: mod = input_walk_speed() != IN_WALK_DEFAULT; if (mod && def_buf) snprintf(def_buf, def_n, "Default: %d%%", IN_WALK_DEFAULT); break;
-    case MI_LED: mod = g_layout_cfg.gamepad_led != def.gamepad_led; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_BG_PAUSE: mod = g_layout_cfg.bg_pause != def.bg_pause; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_BG_MUTE: mod = g_layout_cfg.bg_mute != def.bg_mute; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_BG_INPUT: mod = g_layout_cfg.bg_input != def.bg_input; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_UPD_CHECK: mod = g_layout_cfg.update_check != def.update_check; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
-    case MI_SHADERS: mod = g_layout_cfg.shader_startup != def.shader_startup; if (mod && def_buf) snprintf(def_buf, def_n, "Default: At start"); break;
-    case MI_DBG_FPS: mod = g_layout_cfg.fps_mode != def.fps_mode; if (mod && def_buf) snprintf(def_buf, def_n, "Default: Off"); break;
-    case MI_DBG_SPEED: mod = g_dbg_speed != 100; if (mod && def_buf) snprintf(def_buf, def_n, "Default: 100%%"); break;
-    case MI_DBG_EFT: mod = g_dbg_eft_off != 0; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
-    case MI_DBG_FOG: mod = g_dbg_fog_off != 0; if (mod && def_buf) snprintf(def_buf, def_n, "Default: On"); break;
-    default: break;
+    case MI_TOUCH: now = c->touch_controls, dv = def.touch_controls; break;
+    case MI_SCREEN2: now = c->second_screen, dv = def.second_screen; break;
+    case MI_RUMBLE: now = c->rumble, dv = def.rumble; break;
+    case MI_RUMBLE_SUSTAIN: now = c->rumble_sustain, dv = def.rumble_sustain, percent = 1; break;
+    case MI_RUMBLE_LOW_HP: now = c->rumble_low_hp, dv = def.rumble_low_hp; break;
+    case MI_CVD: now = c->cvd, dv = def.cvd; break;
+    case MI_VOLUME: now = c->volume, dv = def.volume, percent = 1; break;
+    case MI_AUDIO_DEV: now = c->audio_device[0] != 0, dv = 0; break;
+    case MI_WALK_SPEED: now = input_walk_speed(), dv = IN_WALK_DEFAULT, percent = 1; break;
+    case MI_LED: now = c->gamepad_led, dv = def.gamepad_led; break;
+    case MI_BG_PAUSE: now = c->bg_pause, dv = def.bg_pause; break;
+    case MI_BG_MUTE: now = c->bg_mute, dv = def.bg_mute; break;
+    case MI_BG_INPUT: now = c->bg_input, dv = def.bg_input; break;
+    case MI_UPD_CHECK: now = c->update_check, dv = def.update_check; break;
+    case MI_SHADERS: now = c->shader_startup, dv = def.shader_startup; break;
+    case MI_DBG_FPS: now = c->fps_mode, dv = def.fps_mode; break;
+    case MI_DBG_SPEED: now = g_dbg_speed, dv = 100, percent = 1; break;
+    case MI_DBG_EFT: now = !g_dbg_eft_off, dv = 1; break;
+    case MI_DBG_FOG: now = !g_dbg_fog_off, dv = 1; break;
+    default: return 0;
     }
-    return mod;
+    if (now == dv) return 0;
+    if (def_buf && percent) {
+        char v[16];
+        ui_fmt(v, sizeof v, "%d%%", dv);
+        ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), v);
+    } else if (def_buf) {
+        ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"),
+               i == MI_SWAP && c->preset != LAYOUT_CUSTOM ?   /* the row's word is "Default" */
+                   /* TR: after "Default:": the two 3DS screens are in their usual places */
+                   TR(PILL, "Not swapped") : menu_value_name(i, dv));
+    }
+    return 1;
 }
 
 /* Keep the preview out of every unrelated layout save. Only MI_LANG being
  * armed makes pending_language live. Moving away or cancelling discards it. */
-static const char *const language_names[] = {
-    "System", "English", "French", "German", "Italian", "Spanish", "Arabic", "Portuguese", "Chinese"
-};
 static int pending_language;
 
-static int menu_language(void) {
+/* the game's language as the row shows it (LayoutConfig.language), not the language of this menu */
+static int menu_game_language(void) {
     return g_confirm_mi == MI_LANG ? pending_language : g_layout_cfg.language;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static void menu_preview_language(int choice) {
     menu_disarm_confirm();
     if (cfg_language_forced()) {
-        menu_set_note("Language locked by ALBW_LANGUAGE");
+        menu_set_note("%s", TR(NOTE, "Language locked by ALBW_LANGUAGE"));
         return;
     }
     if (choice == g_layout_cfg.language) return;
@@ -848,112 +1032,131 @@ static MENU_NOINLINE int menu_reset_item(int i) {
     case MI_DBG_FOG: g_dbg_fog_off = 0; break;
     default: return 0;
     }
-    ui_osd_toast("Reset Default", "Restored", 1, 1400);
-    menu_set_note("Setting restored to default");
+    /* TR: a setting has its default value again */
+    ui_osd_toast(N_(TOAST, "Reset Default"), TR(TOAST, "Restored"), 1, 1400);
+    menu_set_note("%s", TR(NOTE, "Setting restored to default"));
     return 1;
 }
 
 /* ------------------------------------------------------------------ Item Strings, Help & Activation */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE const char *menu_help(int i) {
     if (i >= MI_BIND_BASE + IN_WALK && i < MI_BIND_BASE + IN_ACTION_COUNT)
-        return "Hold for a slow walk (Walk speed). Enter / A binds; T / right-stick click makes it hold-to-toggle.";
+        return TR(HELP, "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle "
+                        "(one press holds it, the next lets go).");
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT && (IN_TOGGLE_ACTIONS & (1u << (i - MI_BIND_BASE))))
-        return "Enter / A binds a new key or button; Delete clears; Backspace / X restores default; T / right-stick click toggles hold-to-toggle.";
+        return TR(HELP, "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: "
+                        "hold-to-toggle (one press holds it, the next lets go).");
     if (i >= MI_BIND_BASE)
-        return "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.";
+        return TR(HELP, "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.");
     switch (i) {
-    case MI_RESUME: return "Close the pause workspace and resume gameplay.";
-    case MI_SS_SLOT: return "Select which of the 10 save-state slots Save and Load operate on.";
-    case MI_SS_SAVE: return "Save an instant snapshot of game state to the active slot (shortcut F6).";
-    case MI_SS_LOAD: return "Restore the saved snapshot from the active slot (shortcut F7).";
-    case MI_SET_SEL: return "Select a speedrun or practice save-set folder from save-sets/.";
-    case MI_SET_LOAD: return "Back up current save files, apply the selected save set, and restart.";
+    case MI_RESUME: return TR(HELP, "Close the menu and go back to the game.");
+    case MI_SS_SLOT: return TR(HELP, "Select which of the 10 save-state slots Save and Load operate on.");
+    case MI_SS_SAVE: return TR(HELP, "Save an instant snapshot of game state to the active slot (shortcut F6).");
+    case MI_SS_LOAD: return TR(HELP, "Restore the saved snapshot from the active slot (shortcut F7).");
+    case MI_SET_SEL: return TR(HELP, "Select a speedrun or practice save-set folder from save-sets/.");
+    case MI_SET_LOAD: return TR(HELP, "Back up current save files, apply the selected save set, and restart.");
     case MI_LANG:
 #ifdef ALBW_ANDROID   /* no README or ~/.local on a phone: the app's own folder (android.c makes both). The whole
                        * path first: a portrait phone's detail card shows 2 or 3 lines (menu_help_fit_test) */
-        if (menu_language() == 7)
-            return "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: "
-                   "copy the translation files here, then restart.";
-        if (menu_language() == 8)
-            return "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/chinese: "
-                   "copy the translation files here, then restart.";
+        if (menu_game_language() == 7)
+            return TR(HELP, "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: "
+                            "copy the translation files here, then restart.");
+        if (menu_game_language() == 8)
+            return TR(HELP, "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/chinese: "
+                            "copy the translation files here, then restart.");
 #else
-        if (menu_language() == 7) return "Needs the translation files in the portuguese folder (see README). Restart to apply.";
-        if (menu_language() == 8) return "Needs the translation files in the chinese folder (see README). Restart to apply.";
+        if (menu_game_language() == 7) return TR(HELP, "Needs the translation files in the portuguese folder (see README). Restart to apply.");
+        if (menu_game_language() == 8) return TR(HELP, "Needs the translation files in the chinese folder (see README). Restart to apply.");
 #endif
-        return "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost.";
-    case MI_CONTROLS: return "Reload input.cfg from disk after manual edits.";
-    case MI_RESET: return "Restart the game cleanly from boot. Unsaved game progress is lost.";
-    case MI_QUIT: return "Close the application safely.";
-    case MI_PAD_LAYOUT: return "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place.";
-    case MI_BIND_DEV: return "Switch between keyboard keys and controller buttons.";
-    case MI_RUMBLE: return "Controller vibration intensity preset (Off, Low, Medium, High).";
-    case MI_RUMBLE_SUSTAIN: return "Continuous tremor and ambient rumble scaling (0% to 100%).";
-    case MI_RUMBLE_LOW_HP: return "Gentle double-heartbeat pulse when Link has low hearts.";
-    case MI_BIND_RESET: return "Keyboard: restore its default bindings. Controller: clear this controller's own "
-                               "bindings if it has any, else restore the bindings shared by all controllers.";
-    case MI_TOUCH: return "On-screen virtual controls for touchscreens. Auto hides when a controller is used.";
-    case MI_SCREEN2: return "Display the 3DS bottom screen on a connected external display.";
-    case MI_WINDOWS: return "Use separate OS windows per 3DS screen or one joined window (shortcut F5).";
-    case MI_FULLSCREEN: return "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).";
-    case MI_TEXTURE_FOLDER: return "Read replacement PNGs from your Azahar texture folder after restarting the game.";
-    case MI_RES: return "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.";
-    case MI_SINGLE: return "Focus on one 3DS screen (F9). Tab / Right-Stick opens the bottom menu.";
-    case MI_SS_START: return "Start: opens Items and pauses, Select opens the Pause menu. Tab: Tab or right-stick click opens the bottom menu.";
-    case MI_SS_ITEMS: return "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.";
-    case MI_WIDE: return "Render top screen at true 16:9 widescreen field of view without stretching (F10).";
-    case MI_ZOOM: return "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.";
-    case MI_ZOOM_PREVIEW: return "Temporarily close the menu to preview and adjust zoom live in-game.";
-    case MI_PRESET: return g_separate ? "Choose which 3DS screen windows remain visible (F2)." : "Joined-window arrangement preset (F2).";
-    case MI_SWAP: return "Swap positions of the Top and Bottom 3DS screens (F4).";
-    case MI_FILTER: return "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.";
-    case MI_BRIGHT: return "Adjust output picture brightness (50% to 150%; default 100%).";
-    case MI_CONTRAST: return "Adjust output picture contrast (50% to 150%; default 100%).";
-    case MI_INTEGER: return "Snap screen sizes to integer multiples of 3DS native resolution.";
-    case MI_VSYNC: return "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays.";
-    case MI_FRAME_RATE: return "120 Hz: on a 120 Hz display with VSync, an in-between picture is shown between game frames, so the "
-                               "camera, characters and objects move smoother. Particles still update at 60 Hz; the game itself "
-                               "always runs at 60.";
-    case MI_UI_SCALE: return "Scale pause menu typography and workspace geometry (80% to 150%).";
-    case MI_STYLE: return "Pause overlay layout style: full Workspace panel or Compact layout.";
-    case MI_SHADERS: return "Prewarm shaders on startup for zero gameplay stutter, or compile dynamically in-game (takes effect next launch).";
-    case MI_LOG_COPY: return "Copy GPU metadata and the tail of the log file to clipboard for issue reports.";
-    case MI_LOG_FOLDER: return "Open the directory containing log files.";
-    case MI_REPORT: return "Save a bug-report folder: report.txt (versions, GPU, changed settings; your user name and home folder removed), the logs and screenshots. Nothing is uploaded.";
-    case MI_CVD: return "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys.";
-    case MI_VOLUME: return "Master volume of the game's sound (0% to 100%).";
-    case MI_AUDIO_DEV: return "Playback device. System default follows the operating system's choice; switches at once.";
-    case MI_WALK_SPEED: return "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%).";
-    case MI_LED: return "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others).";
-    case MI_BG_PAUSE: return "Pause the game while another program has focus or the window is minimized.";
-    case MI_BG_MUTE: return "Silence the game while another program has focus or the window is minimized.";
-    case MI_BG_INPUT: return "Keep reading controllers while another program has focus.";
-    case MI_LOG_PATH: return "File path where stderr diagnostics are written during this session.";
-    case MI_ABOUT_VER: return "Application build version.";
-    case MI_ABOUT_BUILD: return "Compilation timestamp.";
-    case MI_ABOUT_SITE: return "Open the ALBW native port repository on GitHub.";
-    case MI_UPD_INSTALL: return "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start.";
-    case MI_UPD_GET: return "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to).";
-    case MI_UPD_LATER: return "Hide the title-screen update notice for 24 hours. The update stays here in Support.";
-    case MI_UPD_SKIP: return "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support.";
-    case MI_UPD_STATUS: return "Result of the last update check; Enter opens the release notes on GitHub.";
-    case MI_UPD_CHECK: return "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address.";
-    case MI_WARP_COURSE: return "Developer tool: choose destination course area.";
-    case MI_WARP_ROOM: return "Developer tool: choose destination room index.";
-    case MI_WARP_GO: return "Developer tool: warp immediately to the selected area and room.";
-    case MI_SPAWN_SEL: return "Developer tool: pick an actor loaded in the current room.";
-    case MI_SPAWN_GO: return "Developer tool: spawn the selected actor next to Link.";
-    case MI_DBG_LOG: return "Begin writing stderr diagnostics to last-run.log if launched from terminal.";
-    case MI_DBG_EFT: return "Toggle 3DS particle effects rendering on/off.";
-    case MI_DBG_FOG: return "Toggle 3DS distance fog rendering on/off.";
-    case MI_DBG_FPS: return "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off.";
-    case MI_DBG_SPEED: return "Limit or uncap emulation frame pacing (default 100%).";
+        return TR(HELP, "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost.");
+    case MI_CONTROLS: return TR(HELP, "Reload input.cfg from disk after manual edits.");
+    case MI_RESET: return TR(HELP, "Restart the game cleanly from boot. Unsaved game progress is lost.");
+    case MI_QUIT: return TR(HELP, "Close the application safely.");
+    case MI_PAD_LAYOUT: return TR(HELP, "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place.");
+    case MI_BIND_DEV: return TR(HELP, "Switch between keyboard keys and controller buttons.");
+    case MI_RUMBLE: return TR(HELP, "Controller vibration intensity preset (Off, Low, Medium, High).");
+    case MI_RUMBLE_SUSTAIN: return TR(HELP, "Continuous tremor and ambient rumble scaling (0% to 100%).");
+    case MI_RUMBLE_LOW_HP: return TR(HELP, "Gentle double-heartbeat pulse when Link has low hearts.");
+    case MI_BIND_RESET: return TR(HELP, "Keyboard: restore its default bindings. Controller: clear this controller's own "
+                                        "bindings if it has any, else restore the bindings shared by all controllers.");
+    case MI_TOUCH: return TR(HELP, "On-screen buttons for touchscreens. Auto hides them when a controller is used.");
+    case MI_SCREEN2: return TR(HELP, "Display the 3DS bottom screen on a connected external display.");
+    case MI_WINDOWS: return TR(HELP, "Use separate OS windows per 3DS screen or one joined window (shortcut F5).");
+    case MI_FULLSCREEN: return TR(HELP, "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).");
+    case MI_TEXTURE_FOLDER: return TR(HELP, "Read replacement PNGs from your Azahar texture folder after restarting the game.");
+    case MI_RES: return TR(HELP, "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.");
+    case MI_SINGLE: return TR(HELP, "Focus on one 3DS screen (F9). Tab / Right-Stick opens the bottom menu.");
+    case MI_SS_START: return TR(HELP, "Start: opens Items and pauses, Select opens the Pause menu. Tab: Tab or right-stick click opens the bottom menu.");
+    case MI_SS_ITEMS: return TR(HELP, "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.");
+    case MI_WIDE: return TR(HELP, "Render top screen at true 16:9 widescreen field of view without stretching (F10).");
+    case MI_ZOOM: return TR(HELP, "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.");
+    case MI_ZOOM_PREVIEW: return TR(HELP, "Temporarily close the menu to preview and adjust zoom live in-game.");
+    case MI_PRESET: return g_separate ? TR(HELP, "Choose which 3DS screen windows remain visible (F2).") : TR(HELP, "Joined-window arrangement preset (F2).");
+    case MI_SWAP: return TR(HELP, "Swap positions of the Top and Bottom 3DS screens (F4).");
+    case MI_FILTER: return TR(HELP, "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.");
+    case MI_BRIGHT: return TR(HELP, "Adjust output picture brightness (50% to 150%; default 100%).");
+    case MI_CONTRAST: return TR(HELP, "Adjust output picture contrast (50% to 150%; default 100%).");
+    case MI_INTEGER: return TR(HELP, "Snap screen sizes to integer multiples of 3DS native resolution.");
+    case MI_VSYNC: return TR(HELP, "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays.");
+    case MI_FRAME_RATE: return TR(HELP, "120 Hz: on a 120 Hz display with VSync, an in-between picture is shown between game frames, so the "
+                                        "camera, characters and objects move smoother. Particles still update at 60 Hz; the game itself "
+                                        "always runs at 60.");
+    case MI_UI_SCALE: return TR(HELP, "Size of this menu (80% to 150%).");
+    case MI_STYLE: return TR(HELP, "Workspace: the sections at the side. Compact: the sections in a bar on top.");
+    case MI_SHADERS: return TR(HELP, "At startup: prepare all shaders before the game starts, so that play does not "
+                                     "stutter. In game: prepare each one when it is first needed. Takes effect at the "
+                                     "next start.");
+    case MI_LOG_COPY: return TR(HELP, "Copy GPU metadata and the tail of the log file to clipboard for issue reports.");
+    case MI_LOG_FOLDER: return TR(HELP, "Open the directory containing log files.");
+    case MI_REPORT: return TR(HELP, "Save a bug-report folder: report.txt (versions, GPU, changed settings; your user name and home folder removed), the logs and screenshots. Nothing is uploaded.");
+    case MI_CVD: return TR(HELP, "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys.");
+    case MI_VOLUME: return TR(HELP, "Master volume of the game's sound (0% to 100%).");
+    case MI_AUDIO_DEV: return TR(HELP, "Playback device. System default follows the operating system's choice; switches at once.");
+    case MI_WALK_SPEED: return TR(HELP, "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%).");
+    case MI_LED: return TR(HELP, "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others).");
+    case MI_BG_PAUSE: return TR(HELP, "Pause the game while another program has focus or the window is minimized.");
+    case MI_BG_MUTE: return TR(HELP, "Silence the game while another program has focus or the window is minimized.");
+    case MI_BG_INPUT: return TR(HELP, "Keep reading controllers while another program has focus.");
+    case MI_LOG_PATH: return TR(HELP, "File path where stderr diagnostics are written during this session.");
+    case MI_ABOUT_VER: return TR(HELP, "Application build version.");
+    case MI_ABOUT_BUILD: return TR(HELP, "Compilation timestamp.");
+    case MI_ABOUT_SITE: return TR(HELP, "Open the ALBW native port repository on GitHub.");
+    case MI_UPD_INSTALL: return TR(HELP, "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start.");
+    case MI_UPD_GET: return TR(HELP, "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to).");
+    case MI_UPD_LATER: return TR(HELP, "Hide the title-screen update notice for 24 hours. The update stays here in Support.");
+    case MI_UPD_SKIP: return TR(HELP, "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support.");
+    case MI_UPD_STATUS: return TR(HELP, "Result of the last update check; Enter opens the release notes on GitHub.");
+    case MI_UPD_CHECK: return TR(HELP, "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address.");
+    case MI_WARP_COURSE: return TR(HELP, "Developer tool: choose destination course area.");
+    case MI_WARP_ROOM: return TR(HELP, "Developer tool: choose destination room index.");
+    case MI_WARP_GO: return TR(HELP, "Developer tool: warp immediately to the selected area and room.");
+    case MI_SPAWN_SEL: return TR(HELP, "Developer tool: pick an actor loaded in the current room.");
+    case MI_SPAWN_GO: return TR(HELP, "Developer tool: spawn the selected actor next to Link.");
+    case MI_DBG_LOG: return TR(HELP, "Begin writing stderr diagnostics to last-run.log if launched from terminal.");
+    case MI_DBG_EFT: return TR(HELP, "Toggle 3DS particle effects rendering on/off.");
+    case MI_DBG_FOG: return TR(HELP, "Toggle 3DS distance fog rendering on/off.");
+    case MI_DBG_FPS: return TR(HELP, "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off.");
+    case MI_DBG_SPEED: return TR(HELP, "Speed of the game (default 100%).");
     default: return NULL;
     }
 }
 
+/* what save-state slot `slot` holds: 1 a state, *when: its date as shown; 0 nothing; -1 the folder's name is too long;
+ * -2 no save states in this program */
+static MENU_NOINLINE int menu_slot_state(int slot, char *when, size_t n) {
+    int64_t t = 0;
+    int older = 0, has = albw_ss_slot_when(slot, &t, &older);
+    if (n) when[0] = 0;
+    if (has == 1) ui_state_date(when, n, t, older);
+    return has;
+}
+
+/* a row's label and value, in the menu's language */
 static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *val, size_t vn,
                                             UiRowSpec *spec) {
+#define LBL(text) ui_fmt(lbl, ln, "%s", text)
+#define VAL(text) ui_fmt(val, vn, "%s", text)
     memset(spec, 0, sizeof(*spec));
     spec->enabled = 1;
     spec->kind = UI_ROW_ACTION;
@@ -966,9 +1169,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         input_get_config(&c);
         int scope = 0;
         const InputPadProfile *prof = g_bind_pad ? menu_pad_profile(&c, a, &scope) : NULL;
-        snprintf(lbl, ln, "%s%s", bind_action_label(a), menu_scope_suffix(scope));
+        menu_scoped_label(lbl, ln, TRV(bind_action_label(a)), scope);
         if (a == g_bind_wait) {
-            snprintf(val, vn, g_bind_pad ? "Press button..." : "Press key...");
+            /* TR: the row waits for a button of the controller */
+            if (g_bind_pad) VAL(TR(VALUE, "Press button..."));
+            /* TR: the row waits for a key of the keyboard */
+            else VAL(TR(VALUE, "Press key..."));
         } else {
             const char *b = prof ? prof->bind[a] : c.key[a];
             char resolved[IN_BIND_LEN];
@@ -976,8 +1182,11 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
                 uint32_t id = input_active_pad(NULL, 0);
                 if (id && !input_effective_binding(id, (InAction)a, resolved, sizeof resolved)) b = resolved;
             }
-            snprintf(val, vn, "%s%s", bind_is_empty(b) ? "Unbound" : b,
-                     (c.toggle >> a) & 1 ? " (toggle)" : "");
+            /* TR: no key or button does this action */
+            if (bind_is_empty(b)) b = TR(VALUE, "Unbound");
+            /* TR: %s is a key or controller button, e.g. "Left Shift"; "toggle": the first press starts the action and
+             * keeps it on, the second ends it (Hold-to-toggle) */
+            ui_fmt(val, vn, (c.toggle >> a) & 1 ? TRF(VALUE, "%s (toggle)") : "%s", b);
         }
         spec->kind = UI_ROW_CYCLE;
         spec->modified = menu_item_modified(i, NULL, 0);
@@ -990,73 +1199,105 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->kind = UI_ROW_SLIDER;
         spec->has_slider = 1;
         spec->slider_t = hi > lo ? (float)(*sptr - lo) / (float)(hi - lo) : 0.0f;
-        snprintf(val, vn, "%d%%", *sptr);
-        if (i == MI_ZOOM) snprintf(lbl, ln, "Camera zoom out");
-        else if (i == MI_BRIGHT) snprintf(lbl, ln, "Brightness");
-        else if (i == MI_CONTRAST) snprintf(lbl, ln, "Contrast");
-        else if (i == MI_UI_SCALE) snprintf(lbl, ln, "Menu UI scale");
-        else if (i == MI_VOLUME) snprintf(lbl, ln, "Master volume");
-        else if (i == MI_WALK_SPEED) snprintf(lbl, ln, "Walk speed");
-        else snprintf(lbl, ln, "Rumble sustain");
+        ui_fmt(val, vn, "%d%%", *sptr);
+        /* TR: the distance of the camera: 100% is the game's own, more is farther away */
+        if (i == MI_ZOOM) LBL(TR(LABEL, "Camera zoom out"));
+        else if (i == MI_BRIGHT) LBL(TR(LABEL, "Brightness"));
+        else if (i == MI_CONTRAST) LBL(TR(LABEL, "Contrast"));
+        /* TR: the size of this menu */
+        else if (i == MI_UI_SCALE) LBL(TR(LABEL, "Menu UI scale"));
+        else if (i == MI_VOLUME) LBL(TR(LABEL, "Master volume"));
+        /* TR: how fast Link walks while the Walk key is held */
+        else if (i == MI_WALK_SPEED) LBL(TR(LABEL, "Walk speed"));
+        /* TR: strength of the controller's long, steady vibration (earthquakes and the like) */
+        else LBL(TR(LABEL, "Rumble sustain"));
         spec->modified = menu_item_modified(i, NULL, 0);
         return;
     }
 
     switch (i) {
-    case MI_RESUME: snprintf(lbl, ln, "Resume game"); snprintf(val, vn, "Resume"); break;
+    case MI_RESUME:
+        /* TR: closes this menu and goes back to the game */
+        LBL(TR(LABEL, "Resume game")); VAL(TR(VALUE, "Resume"));
+        break;
     case MI_SS_SLOT: {
-        char info[64] = "Unavailable";
-        if (albw_ss_slot_info) albw_ss_slot_info(g_ss_slot, info, sizeof info);
-        snprintf(lbl, ln, "Save state slot");
-        snprintf(val, vn, "Slot %d: %s", g_ss_slot + 1, info);
+        char when[UI_VALUE_BYTES];
+        int has = menu_slot_state(g_ss_slot, when, sizeof when);
+        /* TR: which of the 10 places for save states is used; a save state is a snapshot, not the game's own save */
+        LBL(TR(LABEL, "Save state slot"));
+        /* TR: %s is the date of the save state, e.g. "2026-12-22 14:05" */
+        if (has == 1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: %s"), g_ss_slot + 1, when);
+        else if (has == 0) ui_fmt(val, vn, TRF(VALUE, "Slot %d: empty"), g_ss_slot + 1);
+        else if (has == -1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: folder name too long"), g_ss_slot + 1);
+        else ui_fmt(val, vn, TRF(VALUE, "Slot %d: Unavailable"), g_ss_slot + 1);
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     }
-    case MI_SS_SAVE: snprintf(lbl, ln, "Save state (F6)"); snprintf(val, vn, "Slot %d", g_ss_slot + 1); spec->enabled = (albw_ss_request != NULL); break;
+    case MI_SS_SAVE:
+        /* TR: an action: make a save state; F6 is its key */
+        LBL(TR(LABEL, "Save state (F6)"));
+        ui_fmt(val, vn, TRF(VALUE, "Slot %d"), g_ss_slot + 1);
+        spec->enabled = (albw_ss_request != NULL);
+        break;
     case MI_SS_LOAD: {
-        char info[64] = "";
-        int has = albw_ss_slot_info ? albw_ss_slot_info(g_ss_slot, info, sizeof info) : 0;
-        snprintf(lbl, ln, "Load state (F7)");
-        snprintf(val, vn, "%s", has ? info : "Empty");
-        spec->enabled = (albw_ss_request != NULL && strcmp(info, "empty") != 0 && info[0] != 0);
+        char when[UI_VALUE_BYTES];
+        int has = menu_slot_state(g_ss_slot, when, sizeof when) == 1;
+        /* TR: an action: go back to a save state; F7 is its key */
+        LBL(TR(LABEL, "Load state (F7)"));
+        /* TR: the save-state slot holds nothing */
+        VAL(has ? when : TR(VALUE, "Empty"));
+        spec->enabled = albw_ss_request != NULL && has;
         break;
     }
     case MI_SET_SEL:
         set_scan_once();
-        snprintf(lbl, ln, "Save folder");
-        snprintf(val, vn, "%s", set_n ? set_names[set_sel] : "None");
+        /* TR: which save set: a folder with saves of the game to practise with */
+        LBL(TR(LABEL, "Save folder"));
+        /* TR: there is no folder to choose */
+        VAL(set_n ? set_names[set_sel] : TRC(VALUE, "save folder", "None"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = set_n > 1;
         break;
     case MI_SET_LOAD:
-        snprintf(lbl, ln, set_armed() ? "Apply save set & restart?" : "Switch save folder");
-        snprintf(val, vn, "Apply");
+        /* TR: a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? */
+        LBL(set_armed() ? TR(LABEL, "Apply save set & restart?")
+            /* TR: an action: replace the game's saves by those of the chosen folder */
+            : TR(LABEL, "Switch save folder"));
+        VAL(TR(VALUE, "Apply"));
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = set_armed();
         break;
     case MI_LANG: {
-        int lang = menu_language();
-        const char *name = language_names[(unsigned)lang < 9 ? lang : 0];
-        char shown[48];   /* German or Italian in layout.cfg with the American ROM: the game uses English */
+        int lang = menu_game_language();
+        const char *name = menu_value_name(i, lang);
+        char shown[UI_VALUE_BYTES];   /* German or Italian in layout.cfg with the American ROM: the game uses English */
         int english = (unsigned)lang < 9 && !layout_language_available(lang, albw_rom_usa());
-        snprintf(shown, sizeof shown, "%s%s", name, english ? " (USA ROM: English)" : "");
+        /* TR: %s is a language that this copy of the game does not have, so that it plays in English, e.g. "German" */
+        ui_fmt(shown, sizeof shown, english ? TRF(VALUE, "%s (USA ROM: English)") : "%s", name);
         spec->armed = g_confirm_mi == MI_LANG;
-        snprintf(lbl, ln, "%s", spec->armed ? shown : "Game language");
-        snprintf(val, vn, "%s", shown);
+        /* TR: the language of the game's own texts, not of this menu */
+        LBL(spec->armed ? shown : TR(LABEL, "Game language"));
+        VAL(shown);
         spec->kind = UI_ROW_RESTART_CYCLE;
         spec->has_stepper = 1;
         break;
     }
     case MI_RESET:
-        snprintf(lbl, ln, g_confirm_mi == i ? "Restart from boot now?" : "Reset game");
-        snprintf(val, vn, "Restart");
+        /* TR: a question that waits for Confirm: start the program again from the beginning? */
+        LBL(g_confirm_mi == i ? TR(LABEL, "Restart from boot now?")
+            /* TR: an action: the program starts again from the beginning; nothing is erased */
+            : TR(LABEL, "Reset game"));
+        VAL(TR(VALUE, "Restart"));
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = (g_confirm_mi == i);
         break;
     case MI_QUIT:
-        snprintf(lbl, ln, g_confirm_mi == i ? "Quit ALBW now?" : "Quit game");
-        snprintf(val, vn, "Quit");
+        /* TR: ALBW is this program's name; the question waits for Confirm */
+        LBL(g_confirm_mi == i ? TR(LABEL, "Quit ALBW now?")
+            /* TR: an action: ends the program */
+            : TR(LABEL, "Quit game"));
+        VAL(TR(VALUE, "Quit"));
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = (g_confirm_mi == i);
         break;
@@ -1065,352 +1306,426 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         input_get_config(&cfg);
         int scope = 0;
         const InputPadProfile *prof = menu_pad_profile(&cfg, IN_EDIT_LAYOUT, &scope);
-        snprintf(lbl, ln, "Button layout%s", menu_scope_suffix(scope));
-        snprintf(val, vn, "%s", prof->layout == IN_LAYOUT_XBOX ? "Xbox" :
-                 prof->layout == IN_LAYOUT_LABELS ? "Labels" : "Nintendo");
+        /* TR: where A, B, X and Y are on the controller */
+        menu_scoped_label(lbl, ln, TR(LABEL, "Button layout"), scope);
+        /* TR: as the letters printed on the controller's own buttons say */
+        VAL(prof->layout == IN_LAYOUT_LABELS ? TR(VALUE, "Labels") : prof->layout == IN_LAYOUT_XBOX ? "Xbox" : "Nintendo");
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     }
-    case MI_BIND_DEV:
-        snprintf(lbl, ln, "Target device");
-        if (!g_bind_pad) snprintf(val, vn, "Keyboard");
-        else if (!input_active_pad(val, vn)) snprintf(val, vn, "No controller");
+    case MI_BIND_DEV: {
+        char name[UI_VALUE_BYTES];
+        /* TR: whose keys or buttons the rows below show and change: the keyboard's or the controller's */
+        LBL(TR(LABEL, "Target device"));
+        if (!g_bind_pad) VAL(TR(VALUE, "Keyboard"));
+        else if (!input_active_pad(name, sizeof name)) VAL(TR(VALUE, "No controller"));
+        /* TR: a controller whose name is not known */
+        else VAL(name[0] ? name : TR(VALUE, "Controller"));   /* its own name is never translated */
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
+    }
     case MI_CONTROLS:
-        snprintf(lbl, ln, "Reload input.cfg");
-        snprintf(val, vn, "Reload");
+        /* TR: input.cfg is the file with the keys and buttons */
+        LBL(TR(LABEL, "Reload input.cfg"));
+        VAL(TR(VALUE, "Reload"));
         break;
-    case MI_RUMBLE: {
-        static const char *const nm[4] = { "Off", "Low", "Medium", "High" };
-        snprintf(lbl, ln, "Rumble strength");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.rumble < 4 ? g_layout_cfg.rumble : LAYOUT_RUMBLE_HIGH]);
+    case MI_RUMBLE:
+        LBL(TR(LABEL, "Rumble strength"));
+        VAL(menu_value_name(i, g_layout_cfg.rumble));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
-    }
     case MI_RUMBLE_LOW_HP:
-        snprintf(lbl, ln, "Low-HP heartbeat rumble");
-        snprintf(val, vn, "%s", g_layout_cfg.rumble_low_hp ? "On" : "Off");
+        /* TR: the controller vibrates like a heartbeat when Link has few hearts left */
+        LBL(TR(LABEL, "Low-HP heartbeat rumble"));
+        VAL(menu_value_name(i, g_layout_cfg.rumble_low_hp));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.rumble_low_hp;
         break;
     case MI_CVD:
-        snprintf(lbl, ln, "Color vision");
-        snprintf(val, vn, "%s", qol_cvd_name(g_layout_cfg.cvd));
+        /* TR: changes the picture's colours for players who confuse some of them */
+        LBL(TR(LABEL, "Color vision"));
+        VAL(menu_value_name(i, g_layout_cfg.cvd));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_AUDIO_DEV:
-        snprintf(lbl, ln, "Audio device");
-        snprintf(val, vn, "%s", g_layout_cfg.audio_device[0] ? g_layout_cfg.audio_device : "System default");
+        LBL(TR(LABEL, "Audio device"));
+        VAL(g_layout_cfg.audio_device[0] ? g_layout_cfg.audio_device : menu_value_name(i, 0));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_LED:
-        snprintf(lbl, ln, "Controller light health");
-        snprintf(val, vn, "%s", g_layout_cfg.gamepad_led ? "On" : "Off");
+        /* TR: the controller's light shows how many hearts Link has left */
+        LBL(TR(LABEL, "Controller light health"));
+        VAL(menu_value_name(i, g_layout_cfg.gamepad_led));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.gamepad_led;
         break;
     case MI_BG_PAUSE:
     case MI_BG_MUTE:
     case MI_BG_INPUT: {
         int on = i == MI_BG_PAUSE ? g_layout_cfg.bg_pause : i == MI_BG_MUTE ? g_layout_cfg.bg_mute : g_layout_cfg.bg_input;
-        snprintf(lbl, ln, "%s", i == MI_BG_PAUSE ? "Pause in background" : i == MI_BG_MUTE ? "Mute in background" : "Controllers in background");
-        snprintf(val, vn, "%s", on ? "On" : "Off");
+        /* TR: the game stops while another program has the focus */
+        LBL(i == MI_BG_PAUSE ? TR(LABEL, "Pause in background")
+            /* TR: the game's sound is off while another program has the focus */
+            : i == MI_BG_MUTE ? TR(LABEL, "Mute in background")
+            /* TR: the controller still plays the game while another program has the focus */
+            : TR(LABEL, "Controllers in background"));
+        VAL(menu_value_name(i, on));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = on;
         break;
     }
     case MI_BIND_RESET:
-        snprintf(lbl, ln, "%s", g_confirm_mi != i ? "Reset controls to default"
-                                : !g_bind_reset_pad ? "Reset keyboard bindings?"
-                                : g_bind_reset.own ? "Reset this controller's bindings?"
-                                : "Reset bindings for all controllers?");
-        snprintf(val, vn, "Reset");
+        LBL(g_confirm_mi != i ? TR(LABEL, "Reset controls to default")
+            /* TR: a question that waits for Confirm. A binding is the key or button of an action */
+            : !g_bind_reset_pad ? TR(LABEL, "Reset keyboard bindings?")
+            : g_bind_reset.own ? TR(LABEL, "Reset this controller's bindings?")
+            : TR(LABEL, "Reset bindings for all controllers?"));
+        /* TR: an action: back to the defaults */
+        VAL(TR(VALUE, "Reset"));
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = (g_confirm_mi == i);
         break;
     case MI_WINDOWS:
-        snprintf(lbl, ln, "Window mode (F5)");
-        snprintf(val, vn, "%s", g_separate ? "Two windows" : "Joined");
+        LBL(TR(LABEL, "Window mode (F5)"));
+        VAL(menu_value_name(i, g_separate));
         spec->kind = UI_ROW_TOGGLE;
         break;
     case MI_FULLSCREEN:
-        snprintf(lbl, ln, "Fullscreen (F11)");
-        snprintf(val, vn, "%s", menu_fullscreen() ? "On" : "Off");
+        LBL(TR(LABEL, "Fullscreen (F11)"));
+        VAL(menu_value_name(i, menu_fullscreen()));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = menu_fullscreen();
         break;
     case MI_TEXTURE_FOLDER:
-        snprintf(lbl, ln, "Azahar textures");
-        snprintf(val, vn, "Choose folder");
+        /* TR: Azahar is another program's name: replacement pictures from its folder */
+        LBL(TR(LABEL, "Azahar textures"));
+        VAL(TR(VALUE, "Choose folder"));
         break;
     case MI_RES:
-        snprintf(lbl, ln, "Internal 3D scale");
-        snprintf(val, vn, "%dx (%dp)", render_get_scale(), render_get_scale() * 240);
+        /* TR: the resolution the 3D picture is drawn at: 1x is the 3DS's own */
+        LBL(TR(LABEL, "Internal 3D scale"));
+        ui_fmt(val, vn, "%dx (%dp)", render_get_scale(), render_get_scale() * 240);
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_WIDE:
-        snprintf(lbl, ln, "Widescreen 16:9 (F10)");
-        snprintf(val, vn, "%s", plat_widescreen_effective() ? "On" : "Off");
+        LBL(TR(LABEL, "Widescreen 16:9 (F10)"));
+        VAL(menu_value_name(i, plat_widescreen_effective()));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = plat_widescreen_effective();
         break;
     case MI_FILTER:
-        snprintf(lbl, ln, "Texture filter");
-        snprintf(val, vn, "%s", g_layout_cfg.linear_filter ? "Smooth" : "Crisp");
+        LBL(TR(LABEL, "Texture filter"));
+        VAL(menu_value_name(i, g_layout_cfg.linear_filter));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.linear_filter;
         break;
     case MI_INTEGER:
-        snprintf(lbl, ln, "Integer scale");
-        snprintf(val, vn, "%s", g_layout_cfg.integer_scale ? "On" : "Off");
+        /* TR: the picture is made larger by whole numbers only: 2x, 3x, 4x */
+        LBL(TR(LABEL, "Integer scale"));
+        VAL(menu_value_name(i, g_layout_cfg.integer_scale));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.integer_scale;
         break;
-    case MI_VSYNC: {
-        static const char *const nm[] = { "Off", "On", "Auto" };
-        snprintf(lbl, ln, "VSync");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.vsync < 3 ? g_layout_cfg.vsync : LAYOUT_VSYNC_AUTO]);
+    case MI_VSYNC:
+        LBL("VSync");
+        VAL(menu_value_name(i, g_layout_cfg.vsync));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
-    }
     case MI_FRAME_RATE:
-        snprintf(lbl, ln, "Frame rate");
-        if (plat_frame_rate() != 120) snprintf(val, vn, "60 Hz");
+        LBL(TR(LABEL, "Frame rate"));
+        if (plat_frame_rate() != 120) VAL("60 Hz");
         else {
             int st = pace_sub_status(g_sub.active, g_sub.lost, g_dbg_speed, g_sub_force);   /* (Debug > Speed: inactive) */
-            snprintf(val, vn, "%s", st == PACE_SUB_ST_ON     ? "120 Hz"
-                                    : st == PACE_SUB_ST_LOST ? "120 Hz (60 for now)"
-                                                             : "120 Hz (inactive)");
+            VAL(st == PACE_SUB_ST_ON     ? "120 Hz"
+                /* TR: 120 Hz is chosen, but the game shows 60 at the moment, because 120 was not reached */
+                : st == PACE_SUB_ST_LOST ? TR(VALUE, "120 Hz (60 for now)")
+                /* TR: 120 Hz is chosen, but cannot be used here */
+                                         : TR(VALUE, "120 Hz (inactive)"));
         }
         spec->kind = UI_ROW_TOGGLE;
         break;
     case MI_STYLE:
-        snprintf(lbl, ln, "Pause menu layout");
-        snprintf(val, vn, "%s", g_layout_cfg.menu_centered ? "Workspace" : "Compact");
+        /* TR: how this menu is arranged */
+        LBL(TR(LABEL, "Pause menu layout"));
+        VAL(menu_value_name(i, g_layout_cfg.menu_centered));
         spec->kind = UI_ROW_TOGGLE;
         break;
     case MI_SINGLE:
-        snprintf(lbl, ln, "Single-screen mode (F9)");
-        snprintf(val, vn, "%s", g_layout_cfg.single_screen ? "On" : "Off");
+        /* TR: only one of the two 3DS screens is shown */
+        LBL(TR(LABEL, "Single-screen mode (F9)"));
+        VAL(menu_value_name(i, g_layout_cfg.single_screen));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.single_screen;
         break;
     case MI_SS_START:
-        snprintf(lbl, ln, "Open Items with");
-        snprintf(val, vn, "%s", g_layout_cfg.ss_start ? "Start" : "Tab / right stick");
+        /* TR: which button opens the game's Items page in single-screen mode; the value beside it is that button */
+        LBL(TR(LABEL, "Open Items with"));
+        VAL(menu_value_name(i, g_layout_cfg.ss_start));
         spec->kind = UI_ROW_CYCLE;
         break;
     case MI_SS_ITEMS:
-        snprintf(lbl, ln, "Corner X/Y/B HUD items");
-        snprintf(val, vn, "%s", g_layout_cfg.ss_items ? "On" : "Off");
+        /* TR: the items on X, Y and B are shown in a corner of the picture */
+        LBL(TR(LABEL, "Corner X/Y/B HUD items"));
+        VAL(menu_value_name(i, g_layout_cfg.ss_items));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = g_layout_cfg.ss_items;
         break;
     case MI_PRESET:
-        if (g_separate) {
-            int t = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
-            int b = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
-            snprintf(lbl, ln, "Visible windows (F2)");
-            snprintf(val, vn, "%s", (t && b) ? "Both" : t ? "Top only" : "Bottom only");
-        } else {
-            snprintf(lbl, ln, "Screen layout (F2)");
-            snprintf(val, vn, "%s", layout_preset_name(g_layout_cfg.preset));
-        }
+        /* TR: each 3DS screen has a window: which of them are shown */
+        LBL(g_separate ? TR(LABEL, "Visible windows (F2)")
+            /* TR: how the two 3DS screens are arranged in one window */
+            : TR(LABEL, "Screen layout (F2)"));
+        VAL(menu_value_name(i, g_separate ? menu_windows_shown() : g_layout_cfg.preset));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_SWAP:
-        snprintf(lbl, ln, g_layout_cfg.preset == LAYOUT_CUSTOM ? "Front screen (F4)" : "Swap screens (F4)");
-        if (g_layout_cfg.preset == LAYOUT_CUSTOM)
-            snprintf(val, vn, "%s", g_layout_cfg.custom_front == SCREEN_TOP ? "Top" : "Bottom");
-        else
-            snprintf(val, vn, "%s", g_layout_cfg.swap ? "Swapped" : "Default");
+        /* TR: which of the two 3DS screens lies in front where they overlap */
+        LBL(g_layout_cfg.preset == LAYOUT_CUSTOM ? TR(LABEL, "Front screen (F4)")
+            /* TR: the two 3DS screens change places */
+            : TR(LABEL, "Swap screens (F4)"));
+        VAL(menu_value_name(i, g_layout_cfg.preset == LAYOUT_CUSTOM ? g_layout_cfg.custom_front : g_layout_cfg.swap));
         spec->kind = UI_ROW_TOGGLE;
         break;
-    case MI_TOUCH: {
-        static const char *const nm[] = { "Off", "On", "Auto" };
-        snprintf(lbl, ln, "On-screen controls");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.touch_controls < 3 ? g_layout_cfg.touch_controls : 1]);
+    case MI_TOUCH:
+        /* TR: buttons drawn on the touchscreen */
+        LBL(TR(LABEL, "On-screen controls"));
+        VAL(menu_value_name(i, g_layout_cfg.touch_controls));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
-    }
-    case MI_SCREEN2: {
-        static const char *const nm[] = { "Off", "On", "Auto" };
-        snprintf(lbl, ln, "Second display");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.second_screen < 3 ? g_layout_cfg.second_screen : 2]);
+    case MI_SCREEN2:
+        /* TR: the 3DS's bottom screen on another display beside the main one */
+        LBL(TR(LABEL, "Second display"));
+        VAL(menu_value_name(i, g_layout_cfg.second_screen));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
-    }
     case MI_EDIT:
-        snprintf(lbl, ln, "Edit custom screen layout (F3)");
-        snprintf(val, vn, "Open");
+        /* TR: move and size the two 3DS screens freely in the window */
+        LBL(TR(LABEL, "Edit custom screen layout (F3)"));
+        VAL(/* TR: an action */ TR(VALUE, "Open"));
         break;
     case MI_ZOOM_PREVIEW:
-        snprintf(lbl, ln, "Preview zoom in-game");
-        snprintf(val, vn, "Preview");
+        /* TR: see the camera's distance in the game, without this menu */
+        LBL(TR(LABEL, "Preview zoom in-game"));
+        VAL(TR(VALUE, "Preview"));
         break;
     case MI_UPD_INSTALL:
         menu_upd_install_label(lbl, ln);
-        snprintf(val, vn, "Install");
+        VAL(TR(VALUE, "Install"));
         spec->kind = UI_ROW_CONFIRM;
         spec->armed = menu_upd_install_armed();
         break;
     case MI_UPD_GET: {
         char v[ALBW_UPD_VER_MAX + 2];
-        if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "the update");
-        snprintf(lbl, ln, "Get %s from GitHub", v);
-        snprintf(val, vn, "Open");
+        /* TR: opens the web page of the update; %s is the new version, e.g. "v0.8.0" */
+        if (update_ui_available(v, sizeof v)) ui_fmt(lbl, ln, TRF(LABEL, "Get %s from GitHub"), v);
+        else LBL(TR(LABEL, "Get the update from GitHub"));
+        VAL(/* TR: an action */ TR(VALUE, "Open"));
         break;
     }
     case MI_UPD_LATER:
-        snprintf(lbl, ln, "Remind me later");
-        snprintf(val, vn, "24 h");
+        /* TR: the notice of an update stays away for 24 hours */
+        LBL(TR(LABEL, "Remind me later"));
+        VAL("24 h");
         break;
     case MI_UPD_SKIP: {
         char v[ALBW_UPD_VER_MAX + 2];
-        if (!update_ui_available(v, sizeof v)) snprintf(v, sizeof v, "this version");
+        int ver = update_ui_available(v, sizeof v);
         if (update_ui_notice_state() == ALBW_UPD_NOTICE_SKIPPED) {
-            snprintf(lbl, ln, "Skipped %s (no notice)", v);
-            snprintf(val, vn, "Undo");
+            /* TR: the player wants no notice of this update; %s is its version, e.g. "v0.8.0" */
+            if (ver) ui_fmt(lbl, ln, TRF(LABEL, "Skipped %s (no notice)"), v);
+            else LBL(TR(LABEL, "Skipped this version (no notice)"));
+            /* TR: do not skip that version any more: its notice comes back */
+            VAL(TR(VALUE, "Undo"));
         } else {
-            snprintf(lbl, ln, "Skip %s", v);
-            snprintf(val, vn, "Skip");
+            /* TR: no notice of this update any more; %s is its version, e.g. "v0.8.0" */
+            if (ver) ui_fmt(lbl, ln, TRF(LABEL, "Skip %s"), v);
+            else LBL(TR(LABEL, "Skip this version"));
+            VAL(TR(VALUE, "Skip"));
         }
         break;
     }
     case MI_UPD_STATUS:
-        snprintf(lbl, ln, "Update status");
+        LBL(TR(LABEL, "Update status"));
         update_ui_status_text(val, vn);
         break;
     case MI_UPD_CHECK:
-        snprintf(lbl, ln, "Auto check for updates");
-        snprintf(val, vn, "%s", !g_layout_cfg.update_check ? "Off"
-                 : albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")) ? "Env Off" : "Every launch");
+        LBL(TR(LABEL, "Auto check for updates"));
+        VAL(g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK"))
+                /* TR: switched off from outside, by the environment variable ALBW_NO_UPDATE_CHECK */
+                ? TR(VALUE, "Env Off") : menu_value_name(i, g_layout_cfg.update_check));
         spec->kind = UI_ROW_TOGGLE;
         break;
-    case MI_LOG_COPY: snprintf(lbl, ln, "Copy diagnostic log"); snprintf(val, vn, "Copy"); break;
-    case MI_LOG_FOLDER: snprintf(lbl, ln, "Open log folder"); snprintf(val, vn, "Open"); break;
-    case MI_REPORT: snprintf(lbl, ln, "Create bug report"); snprintf(val, vn, "Save"); break;
+    case MI_LOG_COPY:
+        /* TR: the log, a text file that helps to find errors, goes to the clipboard */
+        LBL(TR(LABEL, "Copy diagnostic log")); VAL(TR(VALUE, "Copy"));
+        break;
+    case MI_LOG_FOLDER: LBL(TR(LABEL, "Open log folder")); VAL(TR(VALUE, "Open")); break;
+    case MI_REPORT:
+        LBL(TR(LABEL, "Create bug report"));
+        /* TR: an action: write the report to a folder; nothing is sent */
+        VAL(TRC(VALUE, "bug report", "Save"));
+        break;
     case MI_LOG_PATH:
-        snprintf(lbl, ln, "Session log file");
-        snprintf(val, vn, "%s", log_file() ? log_file() : "Console only");
+        /* TR: where the log of this run of the game is */
+        LBL(TR(LABEL, "Session log file"));
+        /* TR: there is no log file: the log appears in the terminal */
+        VAL(log_file() ? log_file() : TR(VALUE, "Console only"));
         spec->kind = UI_ROW_INFO;
         break;
     case MI_ABOUT_VER: {
         const char *v = getenv("ALBW_VERSION");
-        snprintf(lbl, ln, "Port version");
-        snprintf(val, vn, "%s", v && *v ? v : "dev");
+        /* TR: the version of this program */
+        LBL(TR(LABEL, "Port version"));
+        VAL(v && *v ? v : "dev");
         spec->kind = UI_ROW_INFO;
         break;
     }
-    case MI_ABOUT_BUILD:
-        snprintf(lbl, ln, "Built");
-        snprintf(val, vn, "%s", __DATE__);
+    case MI_ABOUT_BUILD: {
+        char date[16];
+        /* TR: the day on which this version was made; a date stands beside it */
+        LBL(TR(LABEL, "Built"));
+        ui_build_date(date, sizeof date, __DATE__);
+        VAL(date);
         spec->kind = UI_ROW_INFO;
         break;
+    }
     case MI_ABOUT_SITE:
-        snprintf(lbl, ln, "Project website");
-        snprintf(val, vn, "GitHub");
+        LBL(TR(LABEL, "Project website"));
+        VAL("GitHub");
         break;
     case MI_SHADERS:
-        snprintf(lbl, ln, "Prewarm shaders");
-        snprintf(val, vn, "%s", g_layout_cfg.shader_startup ? "At startup" : "In game");
+        /* TR: when the shaders (small programs that draw the picture) are prepared */
+        LBL(TR(LABEL, "Prewarm shaders"));
+        VAL(menu_value_name(i, g_layout_cfg.shader_startup));
         spec->kind = UI_ROW_TOGGLE;
         break;
-    case MI_DBG_FPS: {
-        static const char *const nm[] = { "Off", "Overlay", "Title" };
-        snprintf(lbl, ln, "Show FPS");
-        snprintf(val, vn, "%s", nm[(unsigned)g_layout_cfg.fps_mode < 3 ? g_layout_cfg.fps_mode : LAYOUT_FPS_OFF]);
+    case MI_DBG_FPS:
+        /* TR: the number of pictures per second */
+        LBL(TR(LABEL, "Show FPS"));
+        VAL(menu_value_name(i, g_layout_cfg.fps_mode));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
-    }
     case MI_DBG_SPEED:
-        snprintf(lbl, ln, "Emulation speed");
-        if (g_dbg_speed) snprintf(val, vn, "%d%%", g_dbg_speed);
-        else snprintf(val, vn, "Unlimited");
+        /* TR: the speed of the game; never "emulation": this program is no emulator */
+        LBL(TR(LABEL, "Emulation speed"));
+        if (g_dbg_speed) ui_fmt(val, vn, "%d%%", g_dbg_speed);
+        /* TR: the game's speed: as fast as the computer can */
+        else VAL(TR(VALUE, "Unlimited"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_DBG_LOG:
-        snprintf(lbl, ln, "Diagnostic log file");
-        snprintf(val, vn, "%s", log_file() ? "On" : "Enable");
+        LBL(TR(LABEL, "Diagnostic log file"));
+        VAL(log_file() ? TR(VALUE, "On") : /* TR: an action: start writing the log to a file */ TR(VALUE, "Enable"));
         spec->kind = UI_ROW_ACTION;
         break;
     case MI_DBG_EFT:
-        snprintf(lbl, ln, "Particles (EFT)");
-        snprintf(val, vn, "%s", g_dbg_eft_off ? "Off (Hidden)" : "On");
+        /* TR: small effects such as sparks, smoke and leaves. EFT stays as it is */
+        LBL(TR(LABEL, "Particles (EFT)"));
+        VAL(menu_value_name(i, !g_dbg_eft_off));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = !g_dbg_eft_off;
         break;
     case MI_DBG_FOG:
-        snprintf(lbl, ln, "Distance fog");
-        snprintf(val, vn, "%s", g_dbg_fog_off ? "Off (Hidden)" : "On");
+        LBL(TR(LABEL, "Distance fog"));
+        VAL(menu_value_name(i, !g_dbg_fog_off));
         spec->kind = UI_ROW_TOGGLE;
+        spec->on = !g_dbg_fog_off;
         break;
     case MI_WARP_COURSE:
         warp_init();
-        snprintf(lbl, ln, "Warp area");
-        snprintf(val, vn, "%s", dbg_courses[warp_course()].label);
+        /* TR: a tool for developers: the area of the game that Link is moved to */
+        LBL(TR(LABEL, "Warp area"));
+        VAL(dbg_courses[warp_course()].label);
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_WARP_ROOM:
         warp_init();
-        snprintf(lbl, ln, "Warp room");
-        snprintf(val, vn, "%d / %d", g_warp_room, dbg_courses[warp_course()].rooms);
+        /* TR: the number of the room in that area */
+        LBL(TR(LABEL, "Warp room"));
+        ui_fmt(val, vn, "%d / %d", g_warp_room, dbg_courses[warp_course()].rooms);
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
     case MI_WARP_GO:
-        snprintf(lbl, ln, "Warp now");
-        snprintf(val, vn, "Go");
+        /* TR: moves Link to the chosen area and room */
+        LBL(TR(LABEL, "Warp now"));
+        VAL(/* TR: an action: do it */ TR(VALUE, "Go"));
         spec->enabled = dbg_in_game();
         break;
     case MI_SPAWN_SEL: {
         int k = 0, count = 0;
         const char *e = spawn_choice(&k, &count);
-        snprintf(lbl, ln, "Spawn enemy");
-        if (e) snprintf(val, vn, "%s (%d/%d)", e + (strncmp(e, "Enemy", 5) ? 0 : 5), k + 1, count);
-        else snprintf(val, vn, "%s", dbg_in_game() ? "None loaded" : "Start game");
+        /* TR: a tool for developers: which enemy the row below puts next to Link */
+        LBL(TR(LABEL, "Spawn enemy"));
+        if (e) ui_fmt(val, vn, "%s (%d/%d)", e + (strncmp(e, "Enemy", 5) ? 0 : 5), k + 1, count);
+        /* TR: there is no enemy in this room */
+        else if (dbg_in_game()) VAL(TR(VALUE, "None loaded"));
+        /* TR: what the player must do first: start a game */
+        else VAL(TR(VALUE, "Start game"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = count > 1;
         spec->enabled = count > 0;
         break;
     }
     case MI_SPAWN_GO:
-        snprintf(lbl, ln, "Spawn next to Link");
-        snprintf(val, vn, "Spawn");
+        /* TR: puts the enemy chosen above into the game */
+        LBL(TR(LABEL, "Spawn next to Link"));
+        VAL(TR(VALUE, "Spawn"));
         spec->enabled = spawn_choice(NULL, NULL) != NULL;
         break;
     default: break;
     }
+#undef LBL
+#undef VAL
     spec->modified = menu_item_modified(i, NULL, 0);
 }
 
 static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n);
 static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *val, size_t vn, UiRowSpec *spec);
 
-/* settings search: every section's rows whose label, value or help text has each word of the query
- * (qol_search_match). Cached per query: describing a bind row copies the whole input config. */
+/* settings search: every section's rows whose label, value, help text or section has each word of the query
+ * (qol_search_match), in the menu's language or in English. Cached per query: describing a bind row copies the whole
+ * input config. */
 static MENU_NOINLINE int menu_search_items(int *out, int max_n) {
     static int cache[UI_MAX_VISIBLE_ROWS], cache_n = -1;
+    static int cache_lang;
     static char cache_q[64];
     static uint64_t cache_ns;
     uint64_t now = plat_ticks_ns();
-    if (cache_n < 0 || strcmp(cache_q, g_search_q) || now - cache_ns > 500000000ull) {
+    int lang = menu_lang_get();
+    if (cache_n < 0 || cache_lang != lang || strcmp(cache_q, g_search_q) || now - cache_ns > 500000000ull) {
         cache_n = 0;
         snprintf(cache_q, sizeof cache_q, "%s", g_search_q);
         cache_ns = now;
+        cache_lang = lang;
         for (int s = 0; s < UI_SEC_COUNT; s++) {
             int ids[UI_MAX_VISIBLE_ROWS];
             int k = menu_collect_section(s, ids, UI_MAX_VISIBLE_ROWS);
             for (int j = 0; j < k && cache_n < UI_MAX_VISIBLE_ROWS; j++) {
-                char lbl[96], val[96];
+                char lbl[2][UI_LABEL_BYTES], val[2][UI_VALUE_BYTES];
+                const char *f[8];
                 UiRowSpec sp;
-                menu_describe_row(ids[j], lbl, sizeof lbl, val, sizeof val, &sp);
-                const char *f[4] = {lbl, val, menu_help(ids[j]), UI_SEC_NAMES[s]};
-                if (qol_search_match(g_search_q, f, 4)) cache[cache_n++] = ids[j];
+                int nf = 0;
+                for (int en = lang == ML_EN; en < 2; en++) {   /* the menu's language, then English */
+                    int was = menu_lang_force_english(en);
+                    menu_describe_row(ids[j], lbl[en], sizeof lbl[en], val[en], sizeof val[en], &sp);
+                    f[nf++] = lbl[en], f[nf++] = val[en], f[nf++] = menu_help(ids[j]), f[nf++] = TRV(UI_SEC_NAMES[s]);
+                    menu_lang_force_english(was);
+                }
+                if (qol_search_match(g_search_q, f, nf)) cache[cache_n++] = ids[j];
             }
         }
     }
@@ -1524,6 +1839,7 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
 #undef ADD
     return n;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_exec_confirm(int i) {
     if (g_confirm_mi != i) return;
@@ -1534,7 +1850,7 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
         LayoutConfig next = g_layout_cfg;
         next.language = pending_language;
         if (layout_save(&next, NULL)) {
-            menu_set_note("Cannot save language. Game unchanged.");
+            menu_set_note("%s", TR(NOTE, "Cannot save language. Game unchanged."));
             break;
         }
         g_layout_cfg.language = next.language;
@@ -1556,16 +1872,17 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
             memcpy(c.key, d.key, sizeof c.key);
         }
         if (scope == -1) {
-            menu_set_note("Controller changed: nothing reset");
+            menu_set_note("%s", TR(NOTE, "Controller changed: nothing reset"));
             break;
         }
         if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
-            menu_set_note("%s (saved)", scope == 1 ? "This controller's bindings reset"
-                                        : scope == 0 ? "Bindings reset for all controllers"
-                                        : "Keyboard bindings restored to defaults");
-            ui_osd_toast("Controls", "Defaults restored", 1, 1600);
+            menu_set_note("%s", scope == 1 ? TR(NOTE, "This controller's bindings reset (saved)")
+                                : scope == 0 ? TR(NOTE, "Bindings reset for all controllers (saved)")
+                                : TR(NOTE, "Keyboard bindings restored to defaults (saved)"));
+            ui_osd_toast(N_(TOAST, "Controls"), /* TR: the keys and buttons are the default ones again */ TR(TOAST, "Defaults restored"),
+                         1, 1600);
         } else {
-            menu_set_note("Cannot save: %s", input_last_error());
+            menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
         }
         break;
     }
@@ -1615,7 +1932,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
             char sets[1100], bk[1100];
             set_dirs(sets, sizeof sets, bk, sizeof bk);
             menu_disarm_confirm();
-            menu_set_note("No save sets: add folders to %s", sets);
+            menu_set_note(TRF(NOTE, "No save sets: add folders to %s"), sets);
         } else if (set_armed()) {
             menu_exec_confirm(i);
         } else {
@@ -1629,7 +1946,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
 #ifdef ALBW_ANDROID
     case MI_TEXTURE_FOLDER: {
         extern int albw_choose_textures(void);
-        if (albw_choose_textures()) menu_set_note("Cannot open the Android folder picker");
+        if (albw_choose_textures()) menu_set_note("%s", TR(NOTE, "Cannot open the Android folder picker"));
         break;
     }
 #endif
@@ -1642,23 +1959,28 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         InputPadProfile *prof = menu_pad_profile(&cfg, IN_EDIT_LAYOUT, &scope);   /* D4 */
         int pos = prof->layout == IN_LAYOUT_XBOX ? 1 : prof->layout == IN_LAYOUT_LABELS ? 2 : 0;
         prof->layout = layouts[(pos + (dir < 0 ? 2 : 1)) % 3];
-        if (input_set_config(&cfg) || input_save(NULL)) menu_set_note("Cannot save: %s", input_last_error());
-        else menu_set_note("Layout saved%s. Custom button bindings take priority.", menu_scope_suffix(scope));
+        if (input_set_config(&cfg) || input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+        /* TR: where A, B, X and Y are; a button that the player bound by hand stays as it is */
+        else menu_set_note("%s", scope == 1 ? TR(NOTE, "Layout saved (this controller). Custom button bindings take priority.")
+                                 /* TR: where A, B, X and Y are; a button that the player bound by hand stays as it is */
+                                 : scope == 2 ? TR(NOTE, "Layout saved (all controllers). Custom button bindings take priority.")
+                                 /* TR: where A, B, X and Y are; a button that the player bound by hand stays as it is */
+                                 : TR(NOTE, "Layout saved. Custom button bindings take priority."));
         break;
     }
     case MI_RUMBLE:
         g_layout_cfg.rumble = (g_layout_cfg.rumble + (dir < 0 ? 3 : 1)) % 4;
         rumble_set_level(g_layout_cfg.rumble);
         if (layout_save(&g_layout_cfg, NULL))
-            menu_set_note("Cannot save rumble setting");
+            menu_set_note("%s", TR(NOTE, "Cannot save rumble setting"));
         else if (rumble_master_locked())
-            menu_set_note("Saved; ALBW_RUMBLE overrides it this run");
+            menu_set_note("%s", TR(NOTE, "Saved; ALBW_RUMBLE overrides it this run"));
         break;
     case MI_RUMBLE_LOW_HP: menu_rumble_low_hp_toggle(); break;
     case MI_CVD:
         g_layout_cfg.cvd = (g_layout_cfg.cvd + (dir < 0 ? LAYOUT_CVD_COUNT - 1 : 1)) % LAYOUT_CVD_COUNT;
-        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("Cannot save color vision setting");
-        else ui_osd_toast("Color vision", qol_cvd_name(g_layout_cfg.cvd), 1, 1400);
+        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save color vision setting"));
+        else ui_osd_toast(N_(TOAST, "Color vision"), menu_value_name(MI_CVD, g_layout_cfg.cvd), 1, 1400);
         break;
     case MI_AUDIO_DEV: {
         static char names[32][128];
@@ -1669,13 +1991,13 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         if (next < -1) next = nd - 1;
         if (next >= nd) next = -1;
         snprintf(g_layout_cfg.audio_device, sizeof g_layout_cfg.audio_device, "%s", next < 0 ? "" : names[next]);
-        if (aud_out_set_device(g_layout_cfg.audio_device)) menu_set_note("Cannot open that device: no sound");
-        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("Cannot save audio device");
+        if (aud_out_set_device(g_layout_cfg.audio_device)) menu_set_note("%s", TR(NOTE, "Cannot open that device: no sound"));
+        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save audio device"));
         break;
     }
     case MI_LED:
         g_layout_cfg.gamepad_led ^= 1;
-        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("Cannot save controller light setting");
+        if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save controller light setting"));
         break;
     case MI_BG_PAUSE: g_layout_cfg.bg_pause ^= 1; layout_save(&g_layout_cfg, NULL); break;
     case MI_BG_MUTE: g_layout_cfg.bg_mute ^= 1; plat_qol_bg_sync(); layout_save(&g_layout_cfg, NULL); break;
@@ -1693,7 +2015,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     case MI_SS_START: g_layout_cfg.ss_start ^= 1; plat_layout_changed(); break;
     case MI_SS_ITEMS: g_layout_cfg.ss_items ^= 1; plat_layout_changed(); break;
     case MI_LANG:
-        menu_preview_language(layout_language_next(menu_language(), dir, albw_rom_usa()));   /* USA ROM: no DE / IT */
+        menu_preview_language(layout_language_next(menu_game_language(), dir, albw_rom_usa()));   /* USA ROM: no DE / IT */
         break;
     case MI_TOUCH:
         g_layout_cfg.touch_controls = (g_layout_cfg.touch_controls + (dir < 0 ? 2 : 1)) % 3;
@@ -1726,7 +2048,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         g_layout_cfg.vsync = (g_layout_cfg.vsync + (dir < 0 ? 1 : 2)) % 3;
         plat_apply_vsync();
         plat_layout_changed();
-        if (!cfg.vsync) menu_set_note("Saved; vsync stays off this run (--no-vsync)");
+        if (!cfg.vsync) menu_set_note("%s", TR(NOTE, "Saved; vsync stays off this run (--no-vsync)"));
         break;
     case MI_FRAME_RATE: menu_frame_rate_set(plat_frame_rate() == 120 ? 60 : 120); break;
     case MI_STYLE: g_layout_cfg.menu_centered ^= 1; plat_layout_changed(); break;
@@ -1743,7 +2065,9 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         g_menu_open = 0;
         break;
     case MI_CONTROLS:
-        menu_set_note(input_reload() == 0 ? "Reloaded %s" : "Cannot read %s (defaults kept)", input_config_path());
+        /* TR: %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg" */
+        menu_set_note(input_reload() == 0 ? TRF(NOTE, "Reloaded %s") : TRF(NOTE, "Cannot read %s (defaults kept)"),
+                      input_config_path());
         break;
     case MI_LOG_COPY: log_copy(); break;
     case MI_LOG_FOLDER: log_folder(); break;
@@ -1753,7 +2077,8 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         if (!set_n) {
             char sets[1100], bk[1100];
             set_dirs(sets, sizeof sets, bk, sizeof bk);
-            menu_set_note("Put set folders in %s", sets);
+            /* TR: %s is where the save sets go, e.g. "~/.local/share/albw-port/save-sets" */
+            menu_set_note(TRF(NOTE, "Put set folders in %s"), sets);
         } else {
             set_sel = (set_sel + (dir < 0 ? set_n - 1 : 1)) % set_n;
             set_armed_ns = 0;
@@ -1762,20 +2087,20 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     case MI_UPD_STATUS:
     case MI_UPD_GET:
         menu_update_sync();
-        if (update_ui_open_releases() == 0) menu_set_note("Opened GitHub Releases");
+        if (update_ui_open_releases() == 0) menu_set_note("%s", TR(NOTE, "Opened GitHub Releases"));
         else menu_set_note("%s", update_ui_last_error());
         break;
     case MI_UPD_LATER:
-        if (update_ui_later() == 0) menu_set_note("The update notice is hidden for 24 hours");
-        else menu_set_note("Cannot save the reminder");
+        if (update_ui_later() == 0) menu_set_note("%s", TR(NOTE, "The update notice is hidden for 24 hours"));
+        else menu_set_note("%s", TR(NOTE, "Cannot save the reminder"));
         menu_upd_reselect();
         break;
     case MI_UPD_SKIP: {
         int skipped = update_ui_notice_state() == ALBW_UPD_NOTICE_SKIPPED;
-        if (update_ui_skip(!skipped) != 0) menu_set_note("Cannot save the choice");
-        else if (!skipped) menu_set_note("No notice for this version; a newer one shows it again");
-        else if (update_ui_notice_state() == ALBW_UPD_NOTICE_LATER) menu_set_note("Skip undone; Remind me later still hides the notice");
-        else menu_set_note("The update notice is back");
+        if (update_ui_skip(!skipped) != 0) menu_set_note("%s", TR(NOTE, "Cannot save the choice"));
+        else if (!skipped) menu_set_note("%s", TR(NOTE, "No notice for this version; a newer one shows it again"));
+        else if (update_ui_notice_state() == ALBW_UPD_NOTICE_LATER) menu_set_note("%s", TR(NOTE, "Skip undone; Remind me later still hides the notice"));
+        else menu_set_note("%s", TR(NOTE, "The update notice is back"));
         menu_upd_reselect();
         break;
     }
@@ -1784,26 +2109,26 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         update_ui_set_enabled(g_layout_cfg.update_check);
         menu_about_sync();
         if (layout_save(&g_layout_cfg, NULL))
-            menu_set_note("Cannot save update setting");
+            menu_set_note("%s", TR(NOTE, "Cannot save update setting"));
         else if (g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK")))
-            menu_set_note("Saved; ALBW_NO_UPDATE_CHECK overrides this run");
+            menu_set_note("%s", TR(NOTE, "Saved; ALBW_NO_UPDATE_CHECK overrides this run"));
         else
-            menu_set_note(g_layout_cfg.update_check ? "Update check on every launch enabled" : "Update checks disabled");
+            menu_set_note("%s", g_layout_cfg.update_check ? TR(NOTE, "Update check on every launch enabled")
+                                                         : TR(NOTE, "Update checks disabled"));
         break;
     case MI_ABOUT_SITE: SDL_OpenURL("https://github.com/spacestate1/albw-native"); break;
     case MI_SS_SLOT: g_ss_slot = (g_ss_slot + (dir < 0 ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI; break;
     case MI_SS_SAVE:
-        if (!albw_ss_request) { menu_set_note("Save states are unavailable here"); break; }
+        if (!albw_ss_request) { menu_set_note("%s", TR(NOTE, "Save states are unavailable here")); break; }
         albw_ss_request(1, g_ss_slot);
         g_zoom_preview_active = 0;
         g_menu_open = 0;
         break;
     case MI_SS_LOAD: {
-        if (!albw_ss_request) { menu_set_note("Save states are unavailable here"); break; }
-        char info[64] = "";
-        int has = albw_ss_slot_info ? albw_ss_slot_info(g_ss_slot, info, sizeof info) : 0;
-        if (!has || !strcmp(info, "empty") || !info[0]) {
-            menu_set_note("Save slot %d is empty", g_ss_slot + 1);
+        if (!albw_ss_request) { menu_set_note("%s", TR(NOTE, "Save states are unavailable here")); break; }
+        char when[UI_VALUE_BYTES];
+        if (menu_slot_state(g_ss_slot, when, sizeof when) != 1) {
+            menu_set_note(TRF(NOTE, "Save slot %d is empty"), g_ss_slot + 1);
             break;
         }
         albw_ss_request(2, g_ss_slot);
@@ -1828,7 +2153,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     }
     case MI_WARP_GO:
         warp_init();
-        if (!dbg_in_game()) { menu_set_note("Start a game first"); break; }
+        if (!dbg_in_game()) { menu_set_note("%s", TR(NOTE, "Start a game first")); break; }
         dbg_request_warp(warp_course(), g_warp_room);
         g_zoom_preview_active = 0;
         g_menu_open = 0;
@@ -1840,14 +2165,21 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     }
     case MI_SPAWN_GO: {
         const char *e = spawn_choice(NULL, NULL);
-        if (!e) menu_set_note(dbg_in_game() ? "No enemy loaded in this room" : "Start a game first");
-        else if (!dbg_request_spawn(e)) menu_set_note("%s is not loaded here", e);
+        if (!e) menu_set_note("%s", dbg_in_game() ? TR(NOTE, "No enemy loaded in this room") : TR(NOTE, "Start a game first"));
+        /* TR: %s is an enemy's name in English, e.g. "EnemySoldier" */
+        else if (!dbg_request_spawn(e)) menu_set_note(TRF(NOTE, "%s is not loaded here"), e);
         else { g_zoom_preview_active = 0; g_menu_open = 0; }
         break;
     }
     case MI_DBG_LOG: log_enable(); break;
-    case MI_DBG_EFT: g_dbg_eft_off ^= 1; menu_set_note("Particles %s", g_dbg_eft_off ? "disabled" : "enabled"); break;
-    case MI_DBG_FOG: g_dbg_fog_off ^= 1; menu_set_note("Fog %s", g_dbg_fog_off ? "disabled" : "enabled"); break;
+    case MI_DBG_EFT:
+        g_dbg_eft_off ^= 1;
+        menu_set_note("%s", g_dbg_eft_off ? TR(NOTE, "Particles disabled") : TR(NOTE, "Particles enabled"));
+        break;
+    case MI_DBG_FOG:
+        g_dbg_fog_off ^= 1;
+        menu_set_note("%s", g_dbg_fog_off ? TR(NOTE, "Fog disabled") : TR(NOTE, "Fog enabled"));
+        break;
     case MI_DBG_FPS:
         g_layout_cfg.fps_mode = (g_layout_cfg.fps_mode + (dir < 0 ? 2 : 1)) % 3;
         g_dbg_show_fps = (g_layout_cfg.fps_mode == LAYOUT_FPS_TITLE);
@@ -1916,7 +2248,7 @@ static MENU_NOINLINE void menu_adjust(int dir) {
         return;
     }
     UiRowSpec sp;
-    char lbl[96], val[96];
+    char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
     menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
     if (sp.kind == UI_ROW_TOGGLE || sp.kind == UI_ROW_CYCLE || sp.kind == UI_ROW_RESTART_CYCLE)
         menu_activate(mi, dir);
@@ -2096,19 +2428,27 @@ static MENU_NOINLINE void menu_toggle_hold(int mi) {
     if (mi < MI_BIND_BASE || mi >= MI_BIND_BASE + IN_ACTION_COUNT) return;
     int a = mi - MI_BIND_BASE;
     if (!(IN_TOGGLE_ACTIONS & (1u << a))) {
-        menu_set_note("%s cannot be hold-to-toggle", bind_action_label(a));
+        /* TR: %s is an action, e.g. "Esc Menu"; hold-to-toggle: the first press starts it, the second ends it */
+        menu_set_note(TRF(NOTE, "%s cannot be hold-to-toggle"), TRV(bind_action_label(a)));
         return;
     }
     uint32_t t = input_toggle_actions() ^ (1u << a);
     input_set_toggle_actions(t);
     input_toggle_reset();
     if (input_save(NULL)) {
-        menu_set_note("Cannot save: %s", input_last_error());
+        menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
         return;
     }
     int on = (t >> a) & 1;
-    menu_set_note(on ? "%s: press to hold, press again to let go (saved)" : "%s: held while pressed (saved)", bind_action_label(a));
-    ui_osd_toast(bind_action_label(a), on ? "Hold-to-toggle" : "Hold", 1, 1400);
+    const char *act = TRV(bind_action_label(a));
+    /* TR: %s is an action, e.g. "Walk": the first press starts it and keeps it on, the second ends it */
+    menu_set_note(on ? TRF(NOTE, "%s: press to hold, press again to let go (saved)")
+                  /* TR: %s is an action, e.g. "Walk": it works as long as its key or button is down */
+                  : TRF(NOTE, "%s: held while pressed (saved)"), act);
+    /* TR: beside an action's name: the first press starts the action and keeps it on, the second ends it */
+    ui_osd_toast(bind_action_label(a), on ? TR(TOAST, "Hold-to-toggle") :
+                 /* TR: beside an action's name: it works as long as its key or button is down */
+                 TR(TOAST, "Hold"), 1, 1400);
 }
 
 static char *ne_last(char *s);   /* below (Name Entry) */
@@ -2273,11 +2613,11 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 #ifdef ALBW_ANDROID
             /* Android: a physical button is unambiguous even when the keyboard was selected */
             if (id) g_bind_pad = 1;
-            else if (g_bind_pad) { menu_set_note("Press a controller button or cancel with Back"); return; }
+            else if (g_bind_pad) { menu_set_note("%s", TR(NOTE, "Press a controller button or cancel with Back")); return; }
 #else
             /* desktop: the target device stays as chosen (a stray stick crossing must not rebind the
              * controller while a key is wanted); input_check_binding refuses the other device */
-            if (!id && g_bind_pad) { menu_set_note("Press a controller button or cancel with Esc"); return; }
+            if (!id && g_bind_pad) { menu_set_note("%s", TR(NOTE, "Press a controller button or cancel with Esc")); return; }
 #endif
             char err[160];
             if (input_check_binding(nm, !g_bind_pad, (InAction)g_bind_wait, err, sizeof err) == 0) {
@@ -2597,18 +2937,24 @@ static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which)
     input_menu_labels(input_active_pad(NULL, 0), &L);
     switch (which) {
     case LEG_COMPACT:
-        snprintf(buf, n, "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close", L.confirm, L.cancel);
+        /* TR: buttons and what they do: move, other section, press the row, close this menu; the %s are two controller
+         * buttons, e.g. "A" and e.g. "B" */
+        ui_fmt(buf, n, TRF(LEGEND, "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close"), L.confirm, L.cancel);
         break;
     case LEG_ZOOM:
-        snprintf(buf, n, "Left/Right Zoom   |   %s Preview In-Game   |   %s Reset 100%%   |   %s Close",
-                 L.alt, L.reset, L.cancel);
+        /* TR: the %s are three controller buttons, e.g. "Y", e.g. "X" and e.g. "B" */
+        ui_fmt(buf, n, TRF(LEGEND, "Left/Right Zoom   |   %s Preview In-Game   |   %s Reset 100%%   |   %s Close"),
+               L.alt, L.reset, L.cancel);
         break;
     case LEG_LANG:
-        snprintf(buf, n, "Unsaved progress will be lost!   %s Restart   %s Cancel", L.confirm, L.cancel);
+        /* TR: the %s are the controller buttons for Restart and Cancel, e.g. "A" and e.g. "B" */
+        ui_fmt(buf, n, TRF(LEGEND, "Unsaved progress will be lost!   %s Restart   %s Cancel"), L.confirm, L.cancel);
         break;
     default:
-        snprintf(buf, n, "D-Pad Nav / Adjust   |   LB/RB Sections   |   %s Activate   |   %s Reset Default   |   "
-                 "%s/Start/L3 Close", L.confirm, L.reset, L.cancel);
+        /* TR: buttons and what they do: move and change a value, other section, press the row, back to its default, close
+         * this menu; the %s are three controller buttons, e.g. "A", e.g. "X" and e.g. "B" */
+        ui_fmt(buf, n, TRF(LEGEND, "D-Pad Nav / Adjust   |   LB/RB Sections   |   %s Activate   |   %s Reset Default   |   "
+                                   "%s/Start/L3 Close"), L.confirm, L.reset, L.cancel);
         break;
     }
     return buf;
@@ -2618,8 +2964,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (ww <= 0 || wh <= 0) return;
 
     static int items[UI_MAX_VISIBLE_ROWS];
-    static char lbls[UI_MAX_VISIBLE_ROWS][96];
-    static char vals[UI_MAX_VISIBLE_ROWS][96];
+    static char lbls[UI_MAX_VISIBLE_ROWS][UI_LABEL_BYTES];
+    static char vals[UI_MAX_VISIBLE_ROWS][UI_VALUE_BYTES];
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
@@ -2675,9 +3021,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         float tw = ui_text_width("ALBW Workspace", title_px) + 18.0f * dp;
         UiRect stag = { g_menu_wl.header.x + tw, g_menu_wl.header.y + 8.0f * dp, 120.0f * dp, 24.0f * dp };
         /* search pill, left of the close pill: "Search  /" or the query being typed */
-        char sq[96];
-        if (g_search_on) snprintf(sq, sizeof sq, "%s_", g_search_q[0] ? g_search_q : "Type to search ");
-        else snprintf(sq, sizeof sq, "Search  /");
+        char sq[UI_LABEL_BYTES];
+        if (g_search_on && g_search_q[0]) ui_fmt(sq, sizeof sq, "%s_", g_search_q);
+        else if (g_search_on) ui_fmt(sq, sizeof sq, "%s _", TR(BUTTON, "Type to search"));
+        /* TR: button that starts a search in this menu; / is its key */
+        else ui_fmt(sq, sizeof sq, "%s", TR(BUTTON, "Search  /"));
         float pw = ui_text_width(sq, sub_px) + 24.0f * dp;
         if (g_search_on && pw < 180.0f * dp) pw = 180.0f * dp;
         UiRect pill = { g_menu_wl.close_btn.x - 10.0f * dp - pw, g_menu_wl.close_btn.y, pw, g_menu_wl.close_btn.h };
@@ -2693,7 +3041,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         g_search_pill = pill;
         if (stag.x + stag.w < (pill.w > 0.0f ? pill.x : g_menu_wl.close_btn.x) - 10.0f * dp) {
             ui_round_rect(stag, 6.0f * dp, UI_COL_GOLD_SOFT);
-            ui_text_centered_y(stag, 0, 6.0f * dp, sub_px, UI_COL_GOLD, g_search_on ? "Search" : UI_SEC_NAMES[g_menu_cur]);
+            ui_text_centered_y(stag, 0, 6.0f * dp, sub_px, UI_COL_GOLD,
+                               /* TR: in place of the section's name while a search is on */
+                               g_search_on ? TR(TAB, "Search") : TRV(UI_SEC_NAMES[g_menu_cur]));
         }
     }
     ui_round_rect(g_menu_wl.close_btn, 8.0f * dp, UI_COL_SURFACE_ALT);
@@ -2720,7 +3070,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         int align = (g_menu_wl.rail.w > 0.0f) ? -1 : 0;
         float pad = (g_menu_wl.rail.w > 0.0f) ? 14.0f * dp : 4.0f * dp;
         float tab_px = (g_menu_wl.m.bp == UI_BP_COMPACT) ? uid_clampf(body_px * 0.90f, 12.5f, 14.5f) : body_px;
-        ui_text_centered_y(tr, align, pad, tab_px, cur ? UI_COL_GOLD : (hov ? UI_COL_INK : UI_COL_INK_MUTED), UI_SEC_NAMES[s]);
+        ui_text_centered_y(tr, align, pad, tab_px, cur ? UI_COL_GOLD : (hov ? UI_COL_INK : UI_COL_INK_MUTED), TRV(UI_SEC_NAMES[s]));
     }
 
     /* Center Settings Card & Scissored Scrollable Rows */
@@ -2761,16 +3111,17 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         /* Right-hand row controls */
         if (rl->spec.armed) {
             float button_px = val_px;
+            const char *yes = mi == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), *no = TR(BUTTON, "Cancel");
             if (mi == MI_LANG) {
-                float width = uid_maxf(ui_text_width("Restart", val_px), ui_text_width("Cancel", val_px));
+                float width = uid_maxf(ui_text_width(yes, val_px), ui_text_width(no, val_px));
                 if (width > rl->confirm_btn.w * 0.92f)
                     button_px *= rl->confirm_btn.w * 0.92f / width;
             }
             ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
-            ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, mi == MI_LANG ? "Restart" : "Confirm");
+            ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, yes);
             ui_round_rect(rl->cancel_btn, 6.0f * dp, UI_COL_SURFACE);
             ui_round_rect_outline(rl->cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER_HI);
-            ui_text_centered_y(rl->cancel_btn, 0, 4.0f * dp, button_px, UI_COL_INK_MUTED, "Cancel");
+            ui_text_centered_y(rl->cancel_btn, 0, 4.0f * dp, button_px, UI_COL_INK_MUTED, no);
         }
         if (!rl->spec.armed || rl->spec.has_stepper) {
             if (rl->spec.modified && rl->reset_btn.w > 0.0f) {
@@ -2805,12 +3156,12 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             if (rl->value_pill.w > 0.0f && vals[i][0]) {
                 int active_bind = (mi >= MI_BIND_BASE && (mi - MI_BIND_BASE) == g_bind_wait);
                 UiCol pbg = active_bind ? UI_COL_GOLD_SOFT :
-                            (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD_SOFT :
+                            rl->spec.on ? UI_COL_EMERALD_SOFT :
                             UI_COL_PANEL;
                 UiCol vcol = active_bind ? UI_COL_GOLD :
                              !rl->spec.enabled ? UI_COL_INK_DIM :
                              conflict ? UI_COL_CRIMSON :
-                             (rl->spec.kind == UI_ROW_TOGGLE && (!strcmp(vals[i], "On") || !strcmp(vals[i], "Smooth"))) ? UI_COL_EMERALD :
+                             rl->spec.on ? UI_COL_EMERALD :
                              UI_COL_INK;
                 ui_round_rect(rl->value_pill, 6.0f * dp, pbg);
                 if (active_bind) ui_round_rect_outline(rl->value_pill, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
@@ -2832,72 +3183,50 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     g_slot_preview_shown = slot_row >= 0 && (g_menu_cur == UI_SEC_FILE || g_search_on) && g_menu_wl.preview_card.w > 0.0f;
     plat_qol_slot_preview(&g_menu_wl, g_ss_slot, g_slot_preview_shown ? slot_row : -1);   /* -1: hidden */
     if (!g_slot_preview_shown && g_menu_wl.preview_card.w > 0.0f) {
-        char pnote[128] = "Paused at current game frame";
+        char pnote[UI_LEGEND_BYTES];
         if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW))
-            snprintf(pnote, sizeof pnote, "Zoom %d%% \xc2\xb7 P / click Preview: in-game", g_layout_cfg.zoom);
+            /* TR: under a small picture of the game (Preview): the P key, or a click on it, shows this in the game */
+            ui_fmt(pnote, sizeof pnote, TRF(LEGEND, "Zoom %d%% \xc2\xb7 P / click Preview: in-game"), g_layout_cfg.zoom);
         else if (g_layout_cfg.single_screen)
-            snprintf(pnote, sizeof pnote, "Single-screen: %s shown (click to flip)",
-                     g_layout_cfg.show_bottom ? "Bottom" : "Top");
+            /* TR: single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one */
+            ui_fmt(pnote, sizeof pnote, "%s", g_layout_cfg.show_bottom ? TR(LEGEND, "Single-screen: Bottom shown (click to flip)")
+                                              /* TR: single-screen mode: which 3DS screen is shown; a click on the picture
+                                               * changes to the other one */
+                                              : TR(LEGEND, "Single-screen: Top shown (click to flip)"));
+        else
+            /* TR: under the picture of the game, which stands still while this menu is open */
+            ui_fmt(pnote, sizeof pnote, "%s", TR(LEGEND, "Paused at current game frame"));
         ui_draw_live_preview(&g_menu_wl, g_layout_cfg.zoom, pnote, 1);
     }
 
     if (g_menu_wl.detail_card.w > 0.0f && g_menu_wl.detail_card.h > 30.0f) {
         UiRect dc = g_menu_wl.detail_card;
-        float ip = 10.0f * dp;
         ui_round_rect(dc, 10.0f * dp, UI_COL_SURFACE);
         ui_round_rect_outline(dc, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
-        char def_txt[64];
+        char def_txt[UI_VALUE_BYTES];
         int mod = menu_item_modified(sel_mi, def_txt, sizeof def_txt);
-        char conf_txt[96] = "";
+        char conf_txt[UI_NOTE_BYTES] = "";
         int has_conf = (sel_mi >= MI_BIND_BASE && sel_mi < MI_BIND_BASE + IN_ACTION_COUNT)
                        ? menu_bind_conflict(sel_mi - MI_BIND_BASE, conf_txt, sizeof conf_txt) : 0;
 
-        float ty = dc.y + ip;
-        if (dc.h >= 86.0f * dp) {
-            UiRect tr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
-            ui_text_clipped_left(tr, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
+        UiDetailLayout d;
+        ui_detail_compute(&d, &g_menu_wl, has_conf, mod && def_txt[0], g_menu_note_live[0] != 0);
+        if (d.title.w > 0.0f)
+            ui_text_clipped_left(d.title, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
                                  (g_menu_sel >= 0 && g_menu_sel < n) ? lbls[g_menu_sel] : "");
-            ty += 24.0f * dp;
-
-            if (has_conf) {
-                char msg[128];
-                UiRect cr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
-                snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
-                ui_round_rect(cr, 5.0f * dp, UI_COL_CRIMSON_SOFT);
-                ui_text_clipped_left(cr, 6.0f * dp, sub_px, UI_COL_CRIMSON, msg);
-                ty += 26.0f * dp;
-            } else if (mod && def_txt[0]) {
-                UiRect mr = { dc.x + ip, ty, dc.w - ip * 2.0f, 22.0f * dp };
-                ui_round_rect(mr, 5.0f * dp, UI_COL_VIOLET_SOFT);
-                ui_text_clipped_left(mr, 6.0f * dp, sub_px, UI_COL_VIOLET, def_txt);
-                ty += 26.0f * dp;
-            }
-
-            if (g_menu_note_live[0]) {
-                UiRect nr = { dc.x + ip, ty, dc.w - ip * 2.0f, 20.0f * dp };
-                ui_text_clipped_left(nr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
-                ty += 22.0f * dp;
-            }
-        } else {
-            if (has_conf) {
-                char msg[128];
-                UiRect cr = { dc.x + ip, ty, dc.w - ip * 2.0f, 18.0f * dp };
-                snprintf(msg, sizeof msg, "Shared key with: %s", conf_txt);
-                ui_text_clipped_left(cr, 0.0f, sub_px, UI_COL_CRIMSON, msg);
-                ty += 20.0f * dp;
-            } else if (g_menu_note_live[0]) {
-                UiRect nr = { dc.x + ip, ty, dc.w - ip * 2.0f, 18.0f * dp };
-                ui_text_clipped_left(nr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
-                ty += 20.0f * dp;
-            }
+        if (d.pill.w > 0.0f) {
+            char msg[UI_NOTE_BYTES];
+            /* TR: this key OR controller button also does other actions; %s is their list, e.g. "D-Pad Up, Walk" */
+            if (has_conf) ui_fmt(msg, sizeof msg, TRF(PILL, "Shared key with: %s"), conf_txt);
+            if (d.tall) ui_round_rect(d.pill, 5.0f * dp, has_conf ? UI_COL_CRIMSON_SOFT : UI_COL_VIOLET_SOFT);
+            ui_text_clipped_left(d.pill, d.tall ? 6.0f * dp : 0.0f, sub_px, has_conf ? UI_COL_CRIMSON : UI_COL_VIOLET,
+                                 has_conf ? msg : def_txt);
         }
+        if (d.note.w > 0.0f) ui_text_clipped_left(d.note, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
 
         const char *htxt = menu_help(sel_mi);
-        if (htxt && ty < dc.y + dc.h - 14.0f * dp) {
-            UiRect hb = { dc.x + ip, ty, dc.w - ip * 2.0f, (dc.y + dc.h - ip) - ty };
-            ui_draw_wrapped_text(hb, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
-        }
+        if (htxt && d.help.w > 0.0f) ui_draw_wrapped_text(d.help, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
     }
 
     /* Dynamic KB / Pad / Touch Footer Legend (or transient feedback when detail card is absent) */
@@ -2905,17 +3234,19 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         UiRect fr = g_menu_wl.footer;
         ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
         UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
-        char padleg[200];
+        char padleg[UI_LEGEND_BYTES];
         if (g_confirm_mi == MI_LANG) {
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD,
                 g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_LANG) :
-                                         "Unsaved progress will be lost!   Enter Restart   Esc Cancel");
+                                         TR(LEGEND, "Unsaved progress will be lost!   Enter Restart   Esc Cancel"));
         } else if (g_confirm_mi == MI_BIND_RESET && reset_clipped) {
             /* the whole label, else (a high pixel density or UI scale: F8 round 2) its scope first, smaller if need
              * be: the scope must not be cut ("Reset bindings f...") */
-            const char *const fit[2] = { reset_clipped, !g_bind_reset_pad ? "Reset (keyboard)?"
-                                                      : g_bind_reset.own ? "Reset (this controller)?"
-                                                      : "Reset (all controllers)?" };
+            /* TR: a short question: put the keys or buttons back to the defaults? */
+            const char *scope = !g_bind_reset_pad ? TR(LEGEND, "Reset (keyboard)?")
+                                : g_bind_reset.own ? TR(LEGEND, "Reset (this controller)?")
+                                : TR(LEGEND, "Reset (all controllers)?");
+            const char *const fit[2] = { reset_clipped, scope };
             float fpx = sub_px;
             int k = ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx);
             ui_text_clipped_left(lr, 0.0f, fpx, UI_COL_GOLD, fit[k]);
@@ -2924,15 +3255,20 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         } else {
             const char *legend =
                 g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_MAIN) :
-                g_input_hint_kind == 2 ? "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close" :
-                                         "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
+                g_input_hint_kind == 2 ? TR(LEGEND, "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close") :
+                                         /* TR: keys and what they do; Tab is a key */
+                                         TR(LEGEND, "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   "
+                                                    "Enter Activate   |   Backspace Reset   |   Esc Close");
             if (g_menu_wl.m.bp == UI_BP_COMPACT) {
                 legend = g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_COMPACT) :
-                         g_input_hint_kind == 2 ? "Tap Section / Item   |   Swipe List   |   X Close" :
-                                                  "Up/Down   |   Tab   |   Enter Act   |   Esc Close";
+                         g_input_hint_kind == 2 ? /* TR: X is the button at the top right */
+                                                  TR(LEGEND, "Tap Section / Item   |   Swipe List   |   X Close") :
+                                                  /* TR: keys and what they do; Tab is a key, Act: press the row */
+                                                  TR(LEGEND, "Up/Down   |   Tab   |   Enter Act   |   Esc Close");
             } else if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW)) {
                 legend = g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_ZOOM) :
-                                                  "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close";
+                                                  TR(LEGEND, "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   "
+                                                             "Backspace Reset   |   Esc Close");
             }
             ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_INK_MUTED, legend);
         }
@@ -3022,8 +3358,6 @@ static void menu_run(void) {
 /* Authentic floating ALBW title prompt matched to the 3DS bottom-screen styling
  * (warm orange fill with dark-red outline, inline (A) button medallion, gentle pulse). */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh) {
-    static const char *const pre = "Press";
-    static const char *const post = "or Enter";
     if (ww <= 0 || wh <= 0 || rw <= 0.0f || rh <= 0.0f) return;
     menu_gl_init();
 
@@ -3039,17 +3373,26 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     UiCol med_bg = { 0.360f, 0.086f, 0.043f, alpha };
     UiCol med_fg = { 1.000f, 0.914f, 0.722f, alpha };
 
+    /* TR: on the title screen. {A} is the picture of the A button */
+    const char *text = TR(CARD, "Press {A} or Enter"), *at = strstr(text, "{A}");
+    const char *post = at ? at + 3 : "";
+    char pre[UI_LABEL_BYTES];   /* before the button, after it: without the spaces beside it */
+    int pre_n = at ? (int)(at - text) : (int)strlen(text);
+    while (pre_n && text[pre_n - 1] == ' ') pre_n--;
+    while (*post == ' ') post++;
+    ui_fmt(pre, sizeof pre, "%.*s", pre_n, text);
+
     float cap_em = ui_font_cap_height_em();
-    /* Sized like the game's own title-screen lettering: it scales with the top screen (not a
-     * fixed UI size), so the prompt keeps its proportion from 720p up to 4K. */
-    float px = uid_clampf(rh * 0.068f, 22.0f, 112.0f);
+    UiSlotBox hint;
+    ui_slot_box(&hint, UI_BOX_HINT, &(UiMetrics){ .scale = 1.0f }, (UiRect){ rx, ry, rw, rh }, 0.0f);
+    float px = hint.px;
     float pre_w = ui_text_width(pre, px);
     float post_w = ui_text_width(post, px);
     float gap = px * 0.34f;
     float rad = cap_em * px * 0.64f;
     float total_w = pre_w + gap + rad * 2.0f + gap + post_w;
-    if (total_w > rw - 24.0f && total_w > 1.0f) {
-        float fit = (rw - 24.0f) / total_w;
+    if (total_w > hint.text.w && total_w > 1.0f) {
+        float fit = hint.text.w / total_w;
         px = uid_maxf(12.0f, px * fit);
         pre_w = ui_text_width(pre, px);
         post_w = ui_text_width(post, px);
@@ -3060,7 +3403,7 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
 
     float sc = px / 24.0f;
     float x0 = rx + (rw - total_w) * 0.5f;
-    float cap_cy = ry + rh * 0.835f;
+    float cap_cy = hint.text.y + hint.text.h * 0.5f;
     float by = cap_cy + 0.5f * cap_em * px;
     float med_cx = x0 + pre_w + gap + rad;
     float post_x = med_cx + rad + gap;
@@ -3128,7 +3471,7 @@ static int menu_upd_top_picture(void) {
 
 static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
     /* static: frame_rate 120's second composite (g_comp_repeat) draws the text the tick's first one got */
-    static char txt[96];
+    static char txt[UI_NOTE_BYTES];
     static int status_shown;
     static uint64_t status_until_ns;   /* the startup status toast is up until then: the update toast waits */
     static int pic_seen, pic_wait;     /* the game has shown a picture / frames the toast has waited for one */
@@ -3144,7 +3487,12 @@ static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
         status_shown = 1;
         int kind = update_ui_startup_status_kind();
         if (kind) {
-            ui_osd_toast(kind == 1 ? "Update" : "Update problem", update_ui_startup_status(), kind == 1 ? 1 : 2, 8000);
+            char st[UI_TOAST_VALUE_BYTES];
+            update_ui_startup_text(st, sizeof st);
+            /* TR: a noun: the program has a new version */
+            ui_osd_toast(kind == 1 ? N_(TOAST, "Update")
+                         /* TR: an update did not work, and the old version is back */
+                         : N_(TOAST, "Update problem"), st, kind == 1 ? 1 : 2, 8000);
             fprintf(stderr, "update: %s\n", update_ui_startup_status());
             status_until_ns = plat_ticks_ns() + 8000000000ull;
         }
@@ -3172,15 +3520,13 @@ draw:
     UiMetrics m;
     ui_get_window_metrics(win, l->ww, l->wh, &m);
     float dp = m.scale;
-    float px = uid_maxf(13.0f * dp, 13.0f);
-    float rw = l->r[SCREEN_TOP].w;
-    float pw = uid_minf(ui_text_width(txt, px) + 28.0f * dp, rw - 16.0f * dp);
-    float ph = 28.0f * dp;
-    UiRect pill = { l->r[SCREEN_TOP].x + (rw - pw) * 0.5f, l->r[SCREEN_TOP].y + 10.0f * dp, pw, ph };
+    UiRect top = { l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h };
+    UiSlotBox b;
+    ui_slot_box(&b, UI_BOX_NOTICE, &m, top, ui_text_width(txt, ui_slot_px(UI_BOX_NOTICE, &m, top)));
     if (!ui_begin(l->ww, l->wh)) return;
-    ui_round_rect(pill, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
-    ui_round_rect_outline(pill, ph * 0.5f, 1.0f * dp, UI_COL_GOLD);
-    ui_text_clipped_left(pill, 12.0f * dp, px, UI_COL_GOLD, txt);
+    ui_round_rect(b.box, b.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
+    ui_round_rect_outline(b.box, b.box.h * 0.5f, 1.0f * dp, UI_COL_GOLD);
+    ui_text_clipped_left(b.text, 0.0f, b.px, UI_COL_GOLD, txt);
     ui_end();
 }
 
@@ -3461,10 +3807,10 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     ui_round_rect_outline(g_ne_layout.outer, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
     float tpx = uid_maxf(16.0f * dp, 14.0f), hpx = uid_maxf(11.0f * dp, 11.0f);
-    ui_text_clipped_left(g_ne_layout.title, 0.0f, tpx, UI_COL_GOLD, UI_NE_TITLE);
+    ui_text_clipped_left(g_ne_layout.title, 0.0f, tpx, UI_COL_GOLD, TRV(UI_NE_TITLE));
     if (g_ne_layout.note.w > 0.0f) {   /* Arabic names show only in Arabic: right-aligned on the title's baseline,
                                         * or in its own row under the title (ui_ne_layout_compute_page) */
-        static const char *const note[2] = { UI_NE_NOTE_AR, UI_NE_NOTE_AR_SHORT };
+        const char *const note[2] = { TRV(UI_NE_NOTE_AR), TRV(UI_NE_NOTE_AR_SHORT) };
         UiRect r = g_ne_layout.note;
         float npx = hpx;
         const char *s = note[ui_fit_line(note, 2, hpx, 9.0f, r.w, &npx)];
@@ -3495,7 +3841,7 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
         ui_pop_scissor();
     } else {
         char box[160];
-        snprintf(box, sizeof box, "%s%s", g_ne_text, caret);
+        ui_fmt(box, sizeof box, "%s%s", g_ne_text, caret);
         ui_text_clipped_left(g_ne_layout.field, 12.0f * dp, fpx, ink, box);
     }
 
@@ -3532,18 +3878,18 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     }
 
     ui_round_rect(g_ne_layout.space_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
-    ui_text_centered_y(g_ne_layout.space_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, UI_NE_BTN_SPACE);
+    ui_text_centered_y(g_ne_layout.space_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, TRV(UI_NE_BTN_SPACE));
     ui_round_rect(g_ne_layout.del_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
-    ui_text_centered_y(g_ne_layout.del_btn, 0, 2.0f, bpx, UI_COL_CRIMSON, UI_NE_BTN_DELETE);
+    ui_text_centered_y(g_ne_layout.del_btn, 0, 2.0f, bpx, UI_COL_CRIMSON, TRV(UI_NE_BTN_DELETE));
     ui_round_rect(g_ne_layout.cancel_btn, 6.0f * dp, UI_COL_SURFACE);
     ui_round_rect_outline(g_ne_layout.cancel_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
-    ui_text_centered_y(g_ne_layout.cancel_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, UI_NE_BTN_CANCEL);
+    ui_text_centered_y(g_ne_layout.cancel_btn, 0, 2.0f, bpx, UI_COL_INK_MUTED, TRV(UI_NE_BTN_CANCEL));
     ui_round_rect(g_ne_layout.ok_btn, 6.0f * dp, UI_COL_EMERALD_SOFT);
     ui_round_rect_outline(g_ne_layout.ok_btn, 6.0f * dp, 1.1f * dp, UI_COL_EMERALD);
-    ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, bpx, UI_COL_EMERALD, UI_NE_BTN_OK);
+    ui_text_centered_y(g_ne_layout.ok_btn, 0, 2.0f, bpx, UI_COL_EMERALD, TRV(UI_NE_BTN_OK));
 
     if (g_ne_layout.hint.h > 0.0f) {   /* with the Arabic letters, Tab / the alternate button switch the keypad */
-        char padleg[200];
+        char padleg[UI_LEGEND_BYTES];
         float lpx = hpx;
         int lines = 1;
         ui_ne_legend(padleg, sizeof padleg, g_ne_arabic_ok, pad_id != 0, L.confirm, L.cancel, L.alt, hpx,

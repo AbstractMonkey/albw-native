@@ -195,6 +195,7 @@ const char *input_button_label(uint32_t id, int button);
  * the button that really confirms, cancels, resets or does the alternate action, as it is printed */
 typedef struct { const char *confirm, *cancel, *reset, *alt; } InputMenuLabels;
 void input_menu_labels(uint32_t id, InputMenuLabels *out);
+/* the active controller's id (0: none) and name, "" when SDL knows none (the menu has a word for it) */
 uint32_t input_active_pad(char *name, size_t size);
 /* the active controller's GUID (its [gamepad <GUID>] key) into guid; 0, or -1 (guid "") with none */
 int input_active_pad_guid(char *guid, size_t size);

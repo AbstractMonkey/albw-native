@@ -4,6 +4,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "menu_lang.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -82,7 +83,17 @@ typedef struct {
     int has_slider;
     int has_stepper;
     float slider_t;  /* 0..1 */
+    int on;          /* a toggle that is on: its value is drawn green */
 } UiRowSpec;
+
+/* Bytes for a shown text, by kind (menu_lang.h's slots). A Chinese character takes three, an Arabic letter two. Fill
+ * them with ui_fmt, which cuts no character in half. */
+#define UI_LABEL_BYTES       192
+#define UI_VALUE_BYTES       192   /* a value, the "Default" pill */
+#define UI_NOTE_BYTES        384
+#define UI_TOAST_LABEL_BYTES 96
+#define UI_TOAST_VALUE_BYTES 192
+#define UI_LEGEND_BYTES      400   /* footer, zoom pill, badge, name box's legend */
 
 typedef struct {
     UiRect row;
@@ -182,17 +193,22 @@ typedef struct {
 
 /* Name Entry keypads: Latin only (no switch key), Latin or Arabic letters with the switch key */
 enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
-#define UI_NE_TITLE "Enter Name"
+/* TR: title of the box in which the player types a name */
+#define UI_NE_TITLE N_(NAME, "Enter Name")
 /* With the Arabic language (the switch key), right of the title at the hint's size: the game draws an Arabic
  * name only in Arabic (blank in any other language; the save keeps it). The short one is for narrow panels. */
-#define UI_NE_NOTE_AR       "Arabic names show only in Arabic"
-#define UI_NE_NOTE_AR_SHORT "Shown only in Arabic"
+/* TR: a name in Arabic letters is seen only while the game's language is Arabic */
+#define UI_NE_NOTE_AR       N_(NAME, "Arabic names show only in Arabic")
+/* TR: the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic */
+#define UI_NE_NOTE_AR_SHORT N_(NAME, "Shown only in Arabic")
 /* Name Entry's action buttons' labels (menu.c ne_draw). The letter switch names the other keypad: "ABC" on the Arabic
  * letters; on the Latin ones Arabic "عربي", here in visual order (rtl_visual_line: native/arabic/test.cpp checks). */
-#define UI_NE_BTN_SPACE   "Space"
-#define UI_NE_BTN_DELETE  "Delete"
-#define UI_NE_BTN_CANCEL  "Cancel"
-#define UI_NE_BTN_OK      "OK"
+/* TR: button that types a space */
+#define UI_NE_BTN_SPACE   N_(BUTTON, "Space")
+/* TR: button that deletes the last letter */
+#define UI_NE_BTN_DELETE  N_(BUTTON, "Delete")
+#define UI_NE_BTN_CANCEL  N_(BUTTON, "Cancel")
+#define UI_NE_BTN_OK      N_(BUTTON, "OK")
 #define UI_NE_BTN_LATIN   "ABC"
 #define UI_NE_BTN_ARABIC_VIS { 0xFEF2, 0xFE91, 0xFEAE, 0xFECB }
 /* Name Entry's legend in its hint line (ui_ne_legend; ui_layout_test checks that it fits the hint whole at 10 px
@@ -200,14 +216,28 @@ enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
  * and, with the Arabic letters, alt. The middle one drops "Pad:". The last one with a controller drops the keys
  * (the on-screen OK, Cancel and letter switch buttons stand for Enter, Esc and Tab); with no controller it keeps
  * them and drops the pad's buttons instead (Codex review round 2 R1). */
-#define UI_NE_LEGEND        "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_MID    "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_PAD    "Up/Down letter, Right/%s add, Left/%s del, Start OK"
-#define UI_NE_LEGEND_KEYS   "Type name / Enter OK / Esc Cancel"
-#define UI_NE_LEGEND_AR     "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_MID "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_PAD "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-#define UI_NE_LEGEND_AR_KEYS "Enter OK / Esc Cancel / Tab Letters"
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B"; Pad: on a controller */
+#define UI_NE_LEGEND        NF_(NAME, "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B" */
+#define UI_NE_LEGEND_MID    NF_(NAME, "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B" */
+#define UI_NE_LEGEND_PAD    NF_(NAME, "Up/Down letter, Right/%s add, Left/%s del, Start OK")
+/* TR: the keys: type the name, Enter is OK, Esc is Cancel */
+#define UI_NE_LEGEND_KEYS   N_(NAME, "Type name / Enter OK / Esc Cancel")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, as Tab does, e.g. "Y"; Pad: on a controller */
+#define UI_NE_LEGEND_AR     NF_(NAME, "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y" */
+#define UI_NE_LEGEND_AR_MID NF_(NAME, "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes,
+ * e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y" */
+#define UI_NE_LEGEND_AR_PAD NF_(NAME, "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK")
+/* TR: the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters */
+#define UI_NE_LEGEND_AR_KEYS N_(NAME, "Enter OK / Esc Cancel / Tab Letters")
 
 /* Font atlas decompression & UTF-8 text measurement */
 int ui_lz4_decode_block(const uint8_t *src, int slen, uint8_t *dst, int dst_len);
@@ -238,6 +268,14 @@ int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w
 int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel, const char *alt,
                  float px, float max_w, int max_lines, float *fit_px, int *lines);
 
+/* The answers of the save-state interfaces (runtime/savestate.h) in the menu's language: a slot's date from
+ * albw_ss_slot_when ("2026-12-22 14:05", with "(older build)"), and the outcome of the last request from
+ * albw_ss_note_kind, which returns the toast's kind: 0 nothing to say, 1 done, 2 failed. */
+void ui_state_date(char *buf, size_t n, int64_t when, int older);
+/* the compiler's __DATE__ ("Dec 22 2026") as "2026-12-22"; one that is not a date stays as it is */
+void ui_build_date(char *buf, size_t n, const char *date);
+int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why);
+
 /* Responsive metrics & workspace geometry */
 void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
                         float pixel_density, float display_scale,
@@ -256,6 +294,42 @@ void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page, co
  * buttons the largest up to px at which every label (the switch's both) fits its button, across (round 3 Q2) and
  * up and down (round 4 W1); the Latin page's four keep px */
 float ui_ne_button_px(const UiNeLayout *l, float px);
+
+/* The detail card of the selected row (wl->detail_card), top down; a box of zero size is not shown */
+typedef struct {
+    UiRect title;   /* the row's label; tall cards only */
+    UiRect pill;    /* the conflict line, else the "Default" one */
+    UiRect note;    /* the last action's result */
+    UiRect help;    /* wrapped */
+    int    tall;    /* room for the title; the pill has a background and the note stands beside it */
+} UiDetailLayout;
+/* Which of them the row has: a key conflict, a value that is not the default, a note. A short card shows one of the
+ * conflict and the note, and no "Default" pill. */
+void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified, int note);
+
+/* The texts outside the rows, the detail card and the name box: their size and the room they have, for the code that
+ * draws them and for the tests. `in` is what the box stands in: the window, or as given here. */
+typedef enum {
+    UI_BOX_TOAST,         /* text_w: the name's width, and the value's + 12 dp */
+    UI_BOX_ZOOM,          /* "Zoom Preview" pill */
+    UI_BOX_CARD,          /* shader card (no text of its own) */
+    UI_BOX_CARD_TITLE,    /* its title; the count stands at the right end of the same line */
+    UI_BOX_CARD_LINE,     /* its line under the bar */
+    UI_BOX_NOTICE,        /* update notice; in: the top screen */
+    UI_BOX_HINT,          /* title screen's prompt, its middle line; in: the top screen */
+    UI_BOX_BADGE,         /* "LIVE PREVIEW"; in: the preview card */
+    UI_BOX_TAG,           /* the word at the card's right end; in: the preview card right of the badge */
+    UI_BOX_SLOT_BADGE,    /* the save-state slot; in: the preview card */
+    UI_BOX_SLOT_STATE,    /* "No picture" ..., in an empty frame; in: the preview card */
+    UI_BOX_PREVIEW_NOTE   /* the line under the preview; in: wl->preview_note */
+} UiBoxId;
+typedef struct {
+    UiRect box;    /* the background */
+    UiRect text;   /* the room for the text: it fits when it is no wider */
+    float  px;     /* the text's size; UI_BOX_HINT: the largest */
+} UiSlotBox;
+float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in);
+void ui_slot_box(UiSlotBox *out, UiBoxId id, const UiMetrics *m, UiRect in, float text_w);   /* text_w: at ui_slot_px */
 
 UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my);
 

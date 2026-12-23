@@ -597,7 +597,10 @@ static __attribute__((noinline)) int qol_report_shots(const char *dir) {
     return saved;
 }
 
+/* ALBW_REPORT_BLOCK_BEGIN: the text up to ALBW_REPORT_BLOCK_END builds on its own (report_text_test.c) */
+/* report.txt, in English whatever the menu's language */
 static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
+    int keep_en = menu_lang_force_english(1);
     size_t o = 0;
 #define QOL_PUT(...) do { int k_ = snprintf(buf + o, o < cap ? cap - o : 0, __VA_ARGS__); \
                           if (k_ > 0) o = o + (size_t)k_ < cap ? o + (size_t)k_ : cap - 1; } while (0)
@@ -635,6 +638,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     const float *p = route_player_pos();
     if (p) QOL_PUT("Link:      %.2f %.2f %.2f\n", p[0], p[1], p[2]);
     QOL_PUT("controllers: %d\n", in.controllers);
+    QOL_PUT("menu language: %s\n", menu_lang_key(menu_lang_get()));
     QOL_PUT("\nchanged settings (value, then the default):\n");
     int any = 0, keep_pad = g_bind_pad;
     for (int i = 0; i < MI_BIND_BASE + 2 * IN_ACTION_COUNT; i++) {
@@ -644,7 +648,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
             g_bind_pad = i - MI_BIND_BASE >= IN_ACTION_COUNT;
             mi = MI_BIND_BASE + (i - MI_BIND_BASE) % IN_ACTION_COUNT;
         }
-        char def[96], lbl[96], val[160];
+        char def[UI_VALUE_BYTES], lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
         if (!menu_item_modified(mi, def, sizeof def)) continue;
         UiRowSpec sp;
         memset(&sp, 0, sizeof sp);
@@ -658,8 +662,10 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     g_bind_pad = keep_pad;
     if (!any) QOL_PUT("  none\n");
 #undef QOL_PUT
+    menu_lang_force_english(keep_en);
     return o;
 }
+/* ALBW_REPORT_BLOCK_END */
 
 static __attribute__((noinline)) void plat_qol_report(void) {
     char base[1024], dir[1200], name[64], path[1300];
@@ -681,8 +687,10 @@ static __attribute__((noinline)) void plat_qol_report(void) {
                     tmv.tm_sec);
     snprintf(dir, sizeof dir, "%s/bug-reports/%s", base, name);
     if (!SDL_CreateDirectory(dir)) {
-        menu_set_note("Cannot create %s: %s", dir, SDL_GetError());
-        ui_osd_toast("Bug Report", "Failed", 0, 1800);
+        /* TR: %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports", the second %s the reason in English,
+         * e.g. "Permission denied" */
+        menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, SDL_GetError());
+        ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }
     QolRedactSet rs;
@@ -710,14 +718,17 @@ static __attribute__((noinline)) void plat_qol_report(void) {
     fprintf(stderr, "bug report: %s (report.txt %s, %d logs, %d screenshots)\n", dir, ok ? "written" : "FAILED", logs,
             shots);
     if (!ok) {
-        menu_set_note("Cannot write the report in %s", dir);
-        ui_osd_toast("Bug Report", "Failed", 0, 1800);
+        /* TR: the bug report; %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports" */
+        menu_set_note(TRF(NOTE, "Cannot write the report in %s"), dir);
+        ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }
     char shown[1200];
     qol_redact(dir, shown, sizeof shown, rs.secret, rs.repl, rs.n);
-    menu_set_note("Saved %s: attach it at github.com/spacestate1/albw-native/issues/new", shown);
-    ui_osd_toast("Bug Report", "Saved", 1, 2200);
+    /* TR: the bug report is saved in the folder %s, e.g. "~/.local/state/albw-port/bug-reports/2026-12-22"; the player
+     * adds it to a new issue on that web page */
+    menu_set_note(TRF(NOTE, "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new"), shown);
+    ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Saved"), 1, 2200);
 #ifndef ALBW_ANDROID
     char url[1300];
     snprintf(url, sizeof url, dir[1] == ':' ? "file:///%s" : "file://%s", dir);
@@ -766,7 +777,8 @@ static struct {
     int slot;           /* the slot the card shows (-1: none yet) */
     int state;          /* QSP_* */
     QolFileId sid, pid; /* the state and its picture as last validated */
-    char info[96];      /* albw_ss_slot_info */
+    int64_t when;       /* albw_ss_slot_when: the state's date, and whether another build saved it */
+    int older;
     GLuint tex[2];
     int tw[2], th[2];
     uint64_t next_check;
@@ -1123,9 +1135,8 @@ static __attribute__((noinline)) void qol_ssp_refresh(int slot) {
     g_ssp.next_check = now + QOL_SSP_RECHECK_NS;
     g_ssp.sid = sid;
     g_ssp.pid = pid;
-    g_ssp.info[0] = 0;
     if (!sid.exists) { g_ssp.state = QSP_EMPTY; return; }
-    if (!albw_ss_slot_info || !albw_ss_slot_info(slot, g_ssp.info, sizeof g_ssp.info)) {
+    if (albw_ss_slot_when(slot, &g_ssp.when, &g_ssp.older) <= 0) {
         g_ssp.state = QSP_BAD;
         return;
     }
@@ -1179,16 +1190,19 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     ui_round_rect_outline(card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
     /* badge: SLOT n · date (older build), measured and clipped to the card */
-    char badge_txt[128];
+    char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
-    if (has && g_ssp.info[0]) snprintf(badge_txt, sizeof badge_txt, "SLOT %d \xc2\xb7 %s", slot + 1, g_ssp.info);
-    else snprintf(badge_txt, sizeof badge_txt, "SLOT %d", slot + 1);
-    float bpx = 10.5f * dp, maxw = card.w - ip * 2.0f;
-    float bw = ui_text_width(badge_txt, bpx) + 16.0f * dp;
-    if (bw > maxw) bw = maxw;
-    UiRect badge = {card.x + ip, card.y + ip, bw, 18.0f * dp};
-    ui_round_rect(badge, 5.0f * dp, UI_COL_GOLD_SOFT);
-    ui_text_clipped_left(badge, 8.0f * dp, bpx, UI_COL_GOLD, badge_txt);
+    if (has) {
+        char date[UI_VALUE_BYTES];
+        ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older);
+        /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
+        ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
+    } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
+    UiSlotBox badge;
+    ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card,
+                ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card)));
+    ui_round_rect(badge.box, 5.0f * dp, UI_COL_GOLD_SOFT);
+    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_GOLD, badge_txt);
 
     UiRect note = wl->preview_note;
     UiRect area = {card.x + ip, card.y + ip + head_h, card.w - ip * 2.0f,
@@ -1213,36 +1227,48 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
             }
         }
     } else {
-        const char *t1 = "No picture";   /* QSP_NOPNG, QSP_STALE: no cause claimed (old save, skipped capture) */
+        const char *t1;
         switch (g_ssp.state) {
-        case QSP_EMPTY: t1 = "Empty slot"; break;
-        case QSP_BAD: t1 = "Unreadable save state"; break;
-        case QSP_HASHING: case QSP_NONE: t1 = "Checking\xe2\x80\xa6"; break;
-        default: break;
+        case QSP_EMPTY: t1 = TR(BADGE, "Empty slot"); break;
+        case QSP_BAD: t1 = TR(BADGE, "Unreadable save state"); break;
+        /* TR: the save state's file is being read */
+        case QSP_HASHING: case QSP_NONE: t1 = TR(BADGE, "Checking\xe2\x80\xa6"); break;
+        /* TR: there is no picture of this save state */
+        default: t1 = TR(BADGE, "No picture"); break;   /* QSP_NOPNG, QSP_STALE: no cause claimed (old save, skipped capture) */
         }
-        UiRect inner = ui_fit_aspect(area, 400.0f / 240.0f);
-        ui_round_rect(inner, 8.0f * dp, UI_COL_BEZEL);
-        ui_round_rect_outline(inner, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-        UiRect l1 = {inner.x, inner.y + inner.h * 0.5f - 9.0f * dp, inner.w, 18.0f * dp};
-        ui_text_centered_y(l1, 0, 0.0f, 13.0f * dp, UI_COL_INK_MUTED, t1);
+        UiSlotBox b;
+        ui_slot_box(&b, UI_BOX_SLOT_STATE, &wl->m, card, 0.0f);
+        ui_round_rect(b.box, 8.0f * dp, UI_COL_BEZEL);
+        ui_round_rect_outline(b.box, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
+        ui_text_centered_y(b.text, 0, 0.0f, b.px, UI_COL_INK_MUTED, t1);
     }
 
     /* what the selected row does to this slot, for the input in use */
     int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
     int full = g_ssp.state != QSP_EMPTY && g_ssp.state != QSP_BAD;
-    const char *ok_key = pad ? "A" : touch ? "Tap" : "Enter";
-    char hint[128];
+    /* what to press, before the ":" of a hint */
+    const char *ok_key = pad ? "A" : touch ? /* TR: with a finger, on the screen */ TR(LEGEND, "Tap") :
+                         /* TR: the key */ TR(LEGEND, "Enter");
+    char hint[UI_LEGEND_BYTES];
     if (g_search_on)   /* a search result jumps to its row (menu_search_jump): it neither saves nor loads */
-        snprintf(hint, sizeof hint, "%s: show in File", ok_key);
+        /* TR: goes to this row in the menu's section File; %s is what to press, e.g. "Enter" */
+        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: show in File"), ok_key);
     else if (row == 0)
-        snprintf(hint, sizeof hint, "%s: change slot", pad ? "D-pad Left / Right" : touch ? "Tap" : "Left / Right");
+        /* TR: %s is what to press, e.g. "Left / Right" */
+        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: change slot"), pad ? TR(LEGEND, "D-pad Left / Right") : touch ? ok_key :
+               /* TR: the arrow keys */ TR(LEGEND, "Left / Right"));
+    else if (row == 1 && (full || g_ssp.state == QSP_BAD))
+        /* TR: the save state that is in this slot now is lost; %s is what to press, e.g. "Enter" */
+        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here (replaces this slot)"), ok_key);
     else if (row == 1)
-        snprintf(hint, sizeof hint, "%s: save here%s", ok_key, full || g_ssp.state == QSP_BAD ? " (replaces this slot)" : "");
+        /* TR: makes a save state in this slot; %s is what to press, e.g. "Enter" */
+        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here"), ok_key);
     else if (full)
-        snprintf(hint, sizeof hint, "%s: load this state", ok_key);
+        /* TR: loads the save state in this slot; %s is what to press, e.g. "Enter" */
+        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: load this state"), ok_key);
     else
-        snprintf(hint, sizeof hint, "Nothing to load");
-    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, 11.5f * dp, UI_COL_INK_MUTED, hint);
+        ui_fmt(hint, sizeof hint, "%s", TR(LEGEND, "Nothing to load"));
+    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, note), UI_COL_INK_MUTED, hint);
 }
 
 /* ------------------------------------------------------------------ ALBW_QOL_SCRIPT (debug) */

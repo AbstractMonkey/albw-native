@@ -2,10 +2,13 @@
 #include "ui_layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"   /* Name Entry's Arabic letters */
+#include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
+#include "../runtime/savestate.h"   /* SS_NOTE_* */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 #define UI_NOINLINE __attribute__((noinline))
@@ -246,6 +249,79 @@ UI_NOINLINE int ui_fit_line(const char *const *s, int n, float px, float min_px,
     return n - 1;
 }
 
+void ui_state_date(char *buf, size_t n, int64_t when, int older) {
+    char date[UI_VALUE_BYTES];
+    struct tm tm;
+    time_t w = (time_t)when;
+    if (localtime_r(&w, &tm))
+        ui_fmt(date, sizeof date, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
+    else   /* a time the C library cannot map */
+        /* TR: when a save state was made */
+        ui_fmt(date, sizeof date, "%s", TR(VALUE, "unknown date"));
+    if (older)
+        /* TR: a save state made by an older version of the game; %s is its date, e.g. "2026-12-22 14:05" */
+        ui_fmt(buf, n, TRF(VALUE, "%s (older build)"), date);
+    else ui_fmt(buf, n, "%s", date);
+}
+
+void ui_build_date(char *buf, size_t n, const char *date) {
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4] = "";
+    int day = 0, year = 0;
+    const char *m = sscanf(date, "%3s %d %d", mon, &day, &year) == 3 ? strstr(months, mon) : NULL;
+    if (m) ui_fmt(buf, n, "%04d-%02d-%02d", year, (int)(m - months) / 3 + 1, day);
+    else ui_fmt(buf, n, "%s", date);
+}
+
+int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
+    if (n) buf[0] = 0;
+    switch (kind) {
+    case SS_NOTE_SAVED:
+        /* TR: a save state was made; %d is its slot, %s its size, e.g. "95 MB" */
+        ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s)"), slot + 1, why);
+        return 1;
+    case SS_NOTE_SAVED_RUN:
+        /* TR: a save state that can be loaded only until the game is closed; %d is its slot, %s its size, e.g. "95 MB" */
+        ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s) - this run only"), slot + 1, why);
+        return 1;
+    case SS_NOTE_LOADED:
+        ui_fmt(buf, n, TRF(TOAST, "Loaded state %d"), slot + 1);
+        return 1;
+    case SS_NOTE_SAVE_FAILED:
+        /* TR: a save state could not be made; %d is its slot, %s the reason in English, e.g. "cannot write state" */
+        ui_fmt(buf, n, TRF(TOAST, "Save state %d failed: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_SAVE_REFUSED:
+        /* TR: no save state can be made until the game is started again; %d is the slot, %s the reason in English, e.g.
+         * "range table overflow (1 dropped, limit 256)" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot save state %d: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_LOAD_EMPTY:
+        /* TR: %d is the save-state slot, which holds nothing */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: empty"), slot + 1);
+        return 2;
+    case SS_NOTE_LOAD_FAILED:
+        /* TR: %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_SAVE_NOT_NOW:
+        /* TR: a save state cannot be made at this moment, a little later it can; %d is its slot, %s the reason in English,
+         * e.g. "thread 3 is busy: file" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot save state %d now: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_LOAD_NOT_NOW:
+        /* TR: a save state cannot be loaded at this moment, a little later it can; %d is its slot, %s the reason in
+         * English, e.g. "thread 3 is busy: file" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d now: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_UNAVAILABLE:
+        /* TR: %s is the reason in English, e.g. "out of memory" */
+        ui_fmt(buf, n, TRF(TOAST, "Save states unavailable: %s"), why);
+        return 2;
+    }
+    return 0;
+}
+
 /* s split after the ", " that leaves both lines within max_w at px, the longer one the shortest: the length of
  * the first line (with the comma), else -1 */
 static int ui_ne_split2(const char *s, float px, float max_w) {
@@ -261,17 +337,17 @@ static int ui_ne_split2(const char *s, float px, float max_w) {
 
 UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel,
                              const char *alt, float px, float max_w, int max_lines, float *fit_px, int *lines) {
-    char v[3][200];
+    char v[3][UI_LEGEND_BYTES];
     if (arabic) {
-        snprintf(v[0], sizeof v[0], UI_NE_LEGEND_AR, confirm, cancel, alt);
-        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_AR_MID, confirm, cancel, alt);
-        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_AR_PAD, confirm, cancel, alt);
-        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_AR_KEYS);
+        ui_fmt(v[0], sizeof v[0], TRFV(UI_NE_LEGEND_AR), confirm, cancel, alt);
+        ui_fmt(v[1], sizeof v[1], TRFV(UI_NE_LEGEND_AR_MID), confirm, cancel, alt);
+        if (pad) ui_fmt(v[2], sizeof v[2], TRFV(UI_NE_LEGEND_AR_PAD), confirm, cancel, alt);
+        else ui_fmt(v[2], sizeof v[2], "%s", TRV(UI_NE_LEGEND_AR_KEYS));
     } else {
-        snprintf(v[0], sizeof v[0], UI_NE_LEGEND, confirm, cancel);
-        snprintf(v[1], sizeof v[1], UI_NE_LEGEND_MID, confirm, cancel);
-        if (pad) snprintf(v[2], sizeof v[2], UI_NE_LEGEND_PAD, confirm, cancel);
-        else snprintf(v[2], sizeof v[2], "%s", UI_NE_LEGEND_KEYS);
+        ui_fmt(v[0], sizeof v[0], TRFV(UI_NE_LEGEND), confirm, cancel);
+        ui_fmt(v[1], sizeof v[1], TRFV(UI_NE_LEGEND_MID), confirm, cancel);
+        if (pad) ui_fmt(v[2], sizeof v[2], TRFV(UI_NE_LEGEND_PAD), confirm, cancel);
+        else ui_fmt(v[2], sizeof v[2], "%s", TRV(UI_NE_LEGEND_KEYS));
     }
     const char *const all[3] = { v[0], v[1], v[2] };
     float min_px = ui_minf(10.0f, px);
@@ -281,7 +357,7 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
         for (float q = px;; q = ui_maxf(q * 0.95f, min_px)) {
             int cut = ui_ne_split2(all[k], q, max_w);
             if (cut >= 0) {
-                if (n) snprintf(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
+                if (n) ui_fmt(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
                 *fit_px = q;
                 *lines = 2;
                 return k;
@@ -289,7 +365,7 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
             if (q <= min_px) break;
         }
     }
-    if (n) snprintf(buf, n, "%s", all[k]);
+    if (n) ui_fmt(buf, n, "%s", all[k]);
     return k;
 }
 
@@ -674,7 +750,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
 
     for (int i = 0; i < wl->row_count; i++) {
         UiRowLayout *rl = &wl->rows[i];
-        rl->spec = specs ? specs[i] : (UiRowSpec){ UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f };
+        rl->spec = specs ? specs[i] : (UiRowSpec){ UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 };
         float ry = wl->body_clip.y + bpad + (float)i * (wl->row_h + wl->row_gap) - wl->scroll_y;
         float rx = wl->body_clip.x + bpad;
         float rw = ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f);
@@ -804,6 +880,114 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     }
 }
 
+UI_NOINLINE void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified,
+                                   int note) {
+    memset(d, 0, sizeof(*d));
+    UiRect dc = wl->detail_card;
+    if (!(dc.w > 0.0f && dc.h > 30.0f)) return;
+    float dp = wl->m.scale, ip = 10.0f * dp;
+    float x = dc.x + ip, y = dc.y + ip, w = dc.w - ip * 2.0f;
+    d->tall = dc.h >= 86.0f * dp;
+    if (d->tall) {
+        d->title = (UiRect){ x, y, w, 20.0f * dp };
+        y += 24.0f * dp;
+        if (conflict || modified) {
+            d->pill = (UiRect){ x, y, w, 22.0f * dp };
+            y += 26.0f * dp;
+        }
+        if (note) {
+            d->note = (UiRect){ x, y, w, 20.0f * dp };
+            y += 22.0f * dp;
+        }
+    } else if (conflict || note) {
+        UiRect line = { x, y, w, 18.0f * dp };
+        if (conflict) d->pill = line;
+        else d->note = line;
+        y += 20.0f * dp;
+    }
+    if (y < dc.y + dc.h - 14.0f * dp) d->help = (UiRect){ x, y, w, (dc.y + dc.h - ip) - y };
+}
+
+UI_NOINLINE float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in) {
+    float dp = m->scale;
+    switch (id) {
+    case UI_BOX_TOAST: case UI_BOX_ZOOM: case UI_BOX_NOTICE: return ui_maxf(13.0f * dp, 13.0f);
+    case UI_BOX_CARD: case UI_BOX_CARD_TITLE: return ui_maxf(15.0f * dp, 15.0f);
+    case UI_BOX_CARD_LINE: return ui_maxf(12.0f * dp, 12.0f);
+    /* sized like the game's own title-screen lettering: it scales with the top screen (not a fixed UI size), so the
+     * prompt keeps its proportion from 720p up to 4K */
+    case UI_BOX_HINT: return ui_clampf(in.h * 0.068f, 22.0f, 112.0f);
+    case UI_BOX_SLOT_STATE: return 13.0f * dp;
+    case UI_BOX_PREVIEW_NOTE: return 11.5f * dp;
+    default: return 10.5f * dp;   /* the badges */
+    }
+}
+
+/* a pill as wide as its text with pad on both sides, at most max_w, in the middle of `in` */
+static UiRect ui_pill(UiRect in, float y, float w, float max_w, float h) {
+    w = ui_minf(w, max_w);
+    return (UiRect){ in.x + (in.w - w) * 0.5f, y, w, h };
+}
+static UiRect ui_inset_x(UiRect r, float left, float right) {
+    return (UiRect){ r.x + left, r.y, ui_maxf(r.w - left - right, 0.0f), r.h };
+}
+
+UI_NOINLINE void ui_slot_box(UiSlotBox *out, UiBoxId id, const UiMetrics *m, UiRect in, float text_w) {
+    float dp = m->scale, ip = 10.0f * dp;
+    memset(out, 0, sizeof(*out));
+    out->px = ui_slot_px(id, m, in);
+    switch (id) {
+    case UI_BOX_TOAST:
+        out->box = ui_pill(in, m->safe_t + 12.0f * dp, text_w + 34.0f * dp, in.w - m->safe_l - m->safe_r - 28.0f * dp,
+                           28.0f * dp);
+        out->text = ui_inset_x(out->box, 22.0f * dp, 12.0f * dp);   /* after the dot */
+        break;
+    case UI_BOX_ZOOM:
+        out->box = ui_pill(in, in.h - m->safe_b - 18.0f * dp - 32.0f * dp, text_w + 28.0f * dp,
+                           in.w - m->safe_l - m->safe_r - 24.0f * dp, 32.0f * dp);
+        out->text = ui_inset_x(out->box, 12.0f * dp, 12.0f * dp);
+        break;
+    case UI_BOX_NOTICE:
+        out->box = ui_pill(in, in.y + 10.0f * dp, text_w + 28.0f * dp, in.w - 16.0f * dp, 28.0f * dp);
+        out->text = ui_inset_x(out->box, 12.0f * dp, 12.0f * dp);
+        break;
+    case UI_BOX_HINT:
+        out->box = (UiRect){ in.x, in.y + in.h * 0.835f - out->px, in.w, out->px * 2.0f };
+        out->text = ui_inset_x(out->box, 12.0f, 12.0f);
+        break;
+    case UI_BOX_CARD: case UI_BOX_CARD_TITLE: case UI_BOX_CARD_LINE: {
+        float w = ui_clampf(420.0f * dp, 240.0f, in.w - 32.0f * dp), h = 128.0f * dp, pad = 18.0f * dp;
+        out->box = (UiRect){ (in.w - w) * 0.5f, (in.h - h) * 0.5f, w, h };
+        out->text = (UiRect){ out->box.x + pad, out->box.y + (id == UI_BOX_CARD_LINE ? 82.0f : 14.0f) * dp,
+                              w - pad * 2.0f, (id == UI_BOX_CARD_LINE ? 26.0f : 24.0f) * dp };
+        break;
+    }
+    case UI_BOX_BADGE:   /* the text after a dot; no smaller than for the English one */
+        out->box = (UiRect){ in.x + ip, in.y + ip, ui_minf(ui_maxf(104.0f * dp, text_w + 24.0f * dp), in.w - ip * 2.0f),
+                             18.0f * dp };
+        out->text = ui_inset_x(out->box, 18.0f * dp, 6.0f * dp);
+        break;
+    case UI_BOX_TAG:
+        out->box = out->text = ui_inset_x((UiRect){ in.x, in.y + ip, in.w, 18.0f * dp }, 8.0f * dp, ip);
+        break;
+    case UI_BOX_SLOT_BADGE:
+        out->box = (UiRect){ in.x + ip, in.y + ip, ui_minf(text_w + 16.0f * dp, in.w - ip * 2.0f), 18.0f * dp };
+        out->text = ui_inset_x(out->box, 8.0f * dp, 8.0f * dp);
+        break;
+    case UI_BOX_SLOT_STATE: {   /* a frame of the top screen's shape between the badge and the note */
+        float top = in.y + ip + 20.0f * dp, note = in.y + in.h - ip - 20.0f * dp;
+        UiRect f = ui_fit_aspect((UiRect){ in.x + ip, top, in.w - ip * 2.0f, ui_maxf(note - top - 6.0f * dp, 30.0f * dp) },
+                                 400.0f / 240.0f);
+        out->box = f;
+        out->text = (UiRect){ f.x, f.y + f.h * 0.5f - 9.0f * dp, f.w, 18.0f * dp };
+        break;
+    }
+    case UI_BOX_PREVIEW_NOTE:
+        out->box = out->text = in;
+        break;
+    }
+}
+
 UI_NOINLINE UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my) {
     UiHitResult res = { UI_HIT_NONE, -1, 0.0f };
     if (!ui_in_rect(wl->outer, mx, my)) {
@@ -876,10 +1060,10 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
  * two at its ", "; else 1 (the keys' legends have no ", ", so a second line they could never use is not reserved:
  * verifier N1) */
 static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
-    char b[200];
-    if (!pad) snprintf(b, sizeof b, "%s", arabic ? UI_NE_LEGEND_AR_KEYS : UI_NE_LEGEND_KEYS);
-    else if (arabic) snprintf(b, sizeof b, UI_NE_LEGEND_AR_PAD, pad[0], pad[1], pad[2]);
-    else snprintf(b, sizeof b, UI_NE_LEGEND_PAD, pad[0], pad[1]);
+    char b[UI_LEGEND_BYTES];
+    if (!pad) ui_fmt(b, sizeof b, "%s", arabic ? TRV(UI_NE_LEGEND_AR_KEYS) : TRV(UI_NE_LEGEND_KEYS));
+    else if (arabic) ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_AR_PAD), pad[0], pad[1], pad[2]);
+    else ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_PAD), pad[0], pad[1]);
     if (ui_text_width(b, 10.0f) <= max_w) return 1;
     return ui_ne_split2(b, 10.0f, max_w) >= 0 ? 2 : 1;
 }
@@ -944,8 +1128,8 @@ UI_NOINLINE void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, 
     hint_h *= (float)hint_lines;
     /* round 2 R3: the note in its own row under the title where the title row (after the title at menu.c ne_draw's
      * size and a gap) cannot hold the short one at 9 px */
-    float title_tw = ui_text_width(UI_NE_TITLE, ui_maxf(16.0f * dp, 14.0f)) + 12.0f * dp;
-    int note_row = has_switch && pw - pad * 2.0f - title_tw < ui_text_width(UI_NE_NOTE_AR_SHORT, 9.0f);
+    float title_tw = ui_text_width(TRV(UI_NE_TITLE), ui_maxf(16.0f * dp, 14.0f)) + 12.0f * dp;
+    int note_row = has_switch && pw - pad * 2.0f - title_tw < ui_text_width(TRV(UI_NE_NOTE_AR_SHORT), 9.0f);
     float note_h = note_row ? (short_h ? 16.0f : 18.0f) * dp : 0.0f;
 
     float fixed_v = top_pad + title_h + note_h + gap1 + field_h + gap2 +
@@ -1047,8 +1231,8 @@ UI_NOINLINE float ui_ne_button_px(const UiNeLayout *l, float px) {
         ui_glyph_ink_y(g, &up, &down);
     }
     const struct { const char *s; UiRect r; } b[5] = {
-        { UI_NE_BTN_LATIN, l->lang_btn }, { UI_NE_BTN_SPACE, l->space_btn }, { UI_NE_BTN_DELETE, l->del_btn },
-        { UI_NE_BTN_CANCEL, l->cancel_btn }, { UI_NE_BTN_OK, l->ok_btn },
+        { UI_NE_BTN_LATIN, l->lang_btn }, { TRV(UI_NE_BTN_SPACE), l->space_btn }, { TRV(UI_NE_BTN_DELETE), l->del_btn },
+        { TRV(UI_NE_BTN_CANCEL), l->cancel_btn }, { TRV(UI_NE_BTN_OK), l->ok_btn },
     };
     float fit = px;
     for (int i = 0; i < 5; i++) {

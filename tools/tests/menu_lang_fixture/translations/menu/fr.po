@@ -1,0 +1,114 @@
+msgid ""
+msgstr ""
+"Language: fr\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Made-By: \n"
+"X-Checked-By: \n"
+"X-Native-Reviewer: none yet\n"
+
+#. name
+#. %s is the confirm button's name, e.g. "Cross"
+#: native/platform/sample.c
+#, c-format
+msgid "Right/%s add"
+msgstr "Droite/%s ajouter"
+
+#. name
+#: native/platform/sample.c
+msgid "Enter Name"
+msgstr "Entrer le nom"
+
+#. tab
+#: native/platform/sample.c
+msgid "File"
+msgstr "Jeu"
+
+#. tab, badge, pill
+#: native/platform/sample.c
+msgid "Display"
+msgstr "Graphismes"
+
+#. help
+#: native/platform/sample.c
+msgid "Copy the files to Android/data/x.y/files, then restart."
+msgstr "Copiez les fichiers dans Android/data/x.y/files, puis redémarrez."
+
+#. help
+#: native/platform/sample.c
+msgid "Copy the files to the folder save-sets/, then restart."
+msgstr "Copiez les fichiers dans le dossier save-sets/, puis redémarrez."
+
+#. help
+#: native/platform/sample.c
+msgid "Brightness of the picture (50% to 150%)."
+msgstr "Luminosité de l'image (de 50 % à 150 %)."
+
+#. value, pill, badge, toast
+#: native/platform/sample.c
+msgid "Off"
+msgstr "Non"
+
+#. value (context: show fps)
+#. where the FPS number shows: in the window's title
+#: native/platform/sample.c
+msgctxt "show fps"
+msgid "Title"
+msgstr "Titre"
+
+#. label, toast
+#: native/platform/sample.c
+msgid "Save state (F6)"
+msgstr "Sauvegarder l'état (F6)"
+
+#. value (context: bug report)
+#: native/platform/sample.c
+msgctxt "bug report"
+msgid "Save"
+msgstr "Créer"
+
+#. value
+#: native/platform/sample.c
+#, c-format
+msgid "Slot %d"
+msgstr "Emplacement %d"
+
+#. note
+#. %s is a file error, e.g. "disk full"
+#: native/platform/sample.c
+#, c-format
+msgid "Cannot save: %s"
+msgstr "Impossible de sauvegarder : %s"
+
+#. note
+#: native/platform/sample.c
+#, c-format
+msgid "Zoom %d%% saved"
+msgstr "Zoom %d %% enregistré"
+
+#. note
+#. %s is a folder, e.g. "~/save-sets"
+#: native/platform/sample.c
+#, c-format
+msgid "No sets in %s"
+msgstr "Aucun jeu dans %s"
+
+#. note
+#: native/platform/sample.c
+msgid "Lost on \"Reset\": are you sure?"
+msgstr "Perdu avec « Reset » : êtes-vous sûr ?"
+
+#. toast
+#: native/platform/sample.c
+msgid "Screenshot"
+msgstr "Image"
+
+#. toast
+#: native/platform/sample.c
+msgid "Picture"
+msgstr "Image"
+
+#. value
+#: native/platform/sample.c
+msgid "Controller"
+msgstr "Manette"

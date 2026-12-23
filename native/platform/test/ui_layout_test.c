@@ -5,12 +5,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"
 #include "ui_layout.h"
+#include "../../runtime/savestate.h"   /* SS_NOTE_* */
 
 static int g_fail;
 #define CHECK(cond) do { if (!(cond)) { \
@@ -189,12 +191,12 @@ static void test_font_and_typography(void) {
 static void test_responsive_breakpoints_and_hit(void) {
     UiRowSpec specs[16];
     for (int i = 0; i < 16; i++) {
-        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f };
+        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0 };
     }
-    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f };
-    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f };
-    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f };
-    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f };
+    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0 };
+    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 };
+    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0 };
+    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 };
 
     struct {
         int w, h;
@@ -457,8 +459,8 @@ static void test_reset_prompt_scope_fits(void) {
      * scale is scale 3: a 316 px footer for 36 px text) */
     static const float dens[][2] = { { 1.0f, 1.0f }, { 1.5f, 1.0f }, { 2.0f, 1.0f }, { 1.0f, 2.0f }, { 2.0f, 2.0f },
                                      { 3.0f, 1.0f }, { 4.0f, 1.0f } };
-    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f },
-                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f } };
+    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 },
+                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 } };
     static UiWorkspaceLayout wl;
     int clipped_rows = 0, brief_lines = 0, smaller_lines = 0;
     for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
@@ -954,6 +956,145 @@ static void test_name_entry_legend_split_balanced(void) {
     CHECK(v == 2 && lines == 2 && !strcmp(buf, want) && fpx >= 10.0f);
 }
 
+/* the windows the menu's boxes are checked in: desktop, handheld, small, phones both ways round */
+static const struct { int w, h; float ds; int touch, handheld; } WINDOWS[] = {
+    { 1920, 1080, 1.0f, 0, 0 }, { 1280, 720, 1.0f, 0, 0 }, { 1280, 800, 1.0f, 0, 1 }, { 800, 480, 1.0f, 0, 0 },
+    { 640, 480, 1.0f, 0, 0 },   { 1080, 2400, 2.625f, 1, 0 }, { 2400, 1080, 2.625f, 1, 0 }, { 720, 1600, 2.0f, 1, 0 },
+    { 1600, 720, 2.0f, 1, 0 },
+};
+static UiWorkspaceLayout g_wl;
+static void window_layout(size_t k, int scale) {
+    UiMetrics m;
+    ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scale, WINDOWS[k].touch, WINDOWS[k].handheld,
+                       0, 0, 0, 0);
+    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 } };
+    ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
+}
+
+/* The detail card's boxes (ui_detail_compute): stacked in order inside the card, only what the row has; a short card
+ * has no title, no "Default" pill, and shows the conflict rather than the note */
+static void test_detail_card(void) {
+    int tall = 0, small = 0;
+    for (size_t k = 0; k < sizeof WINDOWS / sizeof *WINDOWS; k++)
+        for (int scale = 80; scale <= 150; scale += 10)
+            for (int has = 0; has < 8; has++) {
+                int conflict = has & 1, modified = has >> 1 & 1, note = has >> 2 & 1;
+                window_layout(k, scale);
+                UiDetailLayout d;
+                ui_detail_compute(&d, &g_wl, conflict, modified, note);
+                if (g_wl.detail_card.w <= 0.0f || g_wl.detail_card.h <= 30.0f) {
+                    CHECK(d.title.w == 0.0f && d.pill.w == 0.0f && d.note.w == 0.0f && d.help.w == 0.0f);
+                    continue;
+                }
+                *(d.tall ? &tall : &small) += 1;
+                CHECK((d.title.w > 0.0f) == d.tall);
+                CHECK((d.pill.w > 0.0f) == (conflict || (modified && d.tall)));
+                CHECK((d.note.w > 0.0f) == (note && (d.tall || !conflict)));
+                const UiRect r[4] = { d.title, d.pill, d.note, d.help };
+                float y = g_wl.detail_card.y;
+                for (int i = 0; i < 4; i++) {
+                    if (r[i].w <= 0.0f) continue;
+                    CHECK(r[i].y >= y && r[i].h > 0.0f);
+                    CHECK(rect_inside(r[i], g_wl.detail_card));
+                    y = r[i].y + r[i].h;
+                }
+                CHECK(d.help.w > 0.0f || !d.tall || has);   /* help shows where nothing pushes it down */
+            }
+    CHECK(tall > 100 && small > 100);
+}
+
+/* The other boxes (ui_slot_box): the text's room lies in the box and the box in its place, for a short text and one that
+ * is far too long; a text that is no wider than the room of the box it asked for has that room */
+static void test_slot_boxes(void) {
+    static const char *const live = "LIVE PREVIEW";
+    for (size_t k = 0; k < sizeof WINDOWS / sizeof *WINDOWS; k++)
+        for (int scale = 80; scale <= 150; scale += 10)
+            for (int id = UI_BOX_TOAST; id <= UI_BOX_PREVIEW_NOTE; id++) {
+                window_layout(k, scale);
+                const UiMetrics *m = &g_wl.m;
+                UiRect win = { 0.0f, 0.0f, (float)m->fb_w, (float)m->fb_h }, in = win, badge = { 0 };
+                if (id >= UI_BOX_BADGE) {
+                    in = g_wl.preview_card;
+                    if (in.w <= 0.0f) continue;   /* no preview in this style */
+                    UiSlotBox b;
+                    ui_slot_box(&b, UI_BOX_BADGE, m, in, ui_text_width(live, ui_slot_px(UI_BOX_BADGE, m, in)));
+                    badge = b.box;
+                    CHECK(fabsf(badge.w - 104.0f * m->scale) < 0.01f);   /* the English one, as it always was */
+                    CHECK(ui_text_width(live, b.px) <= b.text.w);
+                }
+                if (id == UI_BOX_TAG) {
+                    float x = badge.x + badge.w;
+                    in = (UiRect){ x, in.y, in.x + in.w - x, in.h };
+                } else if (id == UI_BOX_PREVIEW_NOTE) in = g_wl.preview_note;
+                float px = ui_slot_px((UiBoxId)id, m, in);
+                CHECK(px >= 10.5f * m->scale - 0.01f);
+                static const float words[] = { 40.0f, 5000.0f };
+                for (int w = 0; w < 2; w++) {
+                    UiSlotBox b;
+                    ui_slot_box(&b, (UiBoxId)id, m, in, words[w]);
+                    int ok = b.px == px && b.text.w > 0.0f && b.text.h > 0.0f && rect_inside(b.text, b.box) &&
+                             rect_inside(b.box, in) && (w || words[w] <= b.text.w + 0.5f);
+                    if (!ok)
+                        fprintf(stderr, "ui_slot_box %d, %dx%d at %d%%, text %.0f: box %.1f %.1f %.1f %.1f, text %.1f %.1f %.1f "
+                                "%.1f\n", id, m->fb_w, m->fb_h, scale, words[w], b.box.x, b.box.y, b.box.w, b.box.h, b.text.x,
+                                b.text.y, b.text.w, b.text.h);
+                    CHECK(ok);
+                }
+            }
+}
+
+/* a slot's date and the outcome of a save-state request, in words (runtime/savestate.h) */
+static void test_state_texts(void) {
+    static const struct { int kind, slot; const char *why, *want; int toast; } T[] = {
+        { SS_NOTE_NONE, 0, "", "", 0 },
+        { SS_NOTE_SAVED, 0, "95 MB", "Saved state 1 (95 MB)", 1 },
+        { SS_NOTE_SAVED_RUN, 9, "95 MB", "Saved state 10 (95 MB) - this run only", 1 },
+        { SS_NOTE_LOADED, 1, "", "Loaded state 2", 1 },
+        { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
+        { SS_NOTE_SAVE_REFUSED, 2, "range table overflow (1 dropped, limit 256)",
+          "Cannot save state 3: range table overflow (1 dropped, limit 256)", 2 },
+        { SS_NOTE_LOAD_EMPTY, 2, "", "Cannot load state 3: empty", 2 },
+        { SS_NOTE_LOAD_FAILED, 2, "damaged file", "Cannot load state 3: damaged file", 2 },
+        { SS_NOTE_SAVE_NOT_NOW, 2, "busy", "Cannot save state 3 now: busy", 2 },
+        { SS_NOTE_LOAD_NOT_NOW, 2, "busy", "Cannot load state 3 now: busy", 2 },
+        { SS_NOTE_UNAVAILABLE, 2, "out of memory", "Save states unavailable: out of memory", 2 },
+    };
+    char b[UI_TOAST_VALUE_BYTES], s[12];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        int k = ui_state_note(b, sizeof b, T[i].kind, T[i].slot, T[i].why);
+        CHECK(k == T[i].toast && !strcmp(b, T[i].want));
+        ui_state_note(s, sizeof s, T[i].kind, T[i].slot, T[i].why);
+        CHECK(strlen(s) < sizeof s && !strncmp(b, s, strlen(s)));
+    }
+    setenv("TZ", "UTC", 1);
+    ui_state_date(b, sizeof b, 1797948300, 0);
+    CHECK(!strcmp(b, "2026-12-22 14:05"));
+    ui_state_date(b, sizeof b, 1797948300, 1);
+    CHECK(!strcmp(b, "2026-12-22 14:05 (older build)"));
+    if (sizeof(time_t) == 8) {   /* a year that does not fit an int */
+        ui_state_date(b, sizeof b, INT64_MAX, 1);
+        CHECK(!strcmp(b, "unknown date (older build)"));
+    }
+}
+
+/* the compiler's __DATE__ without its English month */
+static void test_build_date(void) {
+    static const struct { const char *date, *want; } T[] = {
+        { "Dec 22 2026", "2026-12-22" }, { "Jan  1 2027", "2027-01-01" }, { "Feb 28 2027", "2027-02-28" },
+        { "Mar  9 2027", "2027-03-09" }, { "Apr 30 2027", "2027-04-30" }, { "May 31 2027", "2027-05-31" },
+        { "Jun  1 2027", "2027-06-01" }, { "Jul  2 2027", "2027-07-02" }, { "Aug  3 2027", "2027-08-03" },
+        { "Sep  4 2027", "2027-09-04" }, { "Oct  5 2027", "2027-10-05" }, { "Nov  6 2027", "2027-11-06" },
+        { "??? ?? ????", "??? ?? ????" }, { "redacted", "redacted" },   /* builds without a date */
+    };
+    char b[16];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        ui_build_date(b, sizeof b, T[i].date);
+        CHECK(!strcmp(b, T[i].want));
+    }
+    ui_build_date(b, sizeof b, __DATE__);
+    CHECK(strlen(b) == 10 && b[4] == '-' && b[7] == '-');
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -969,6 +1110,10 @@ int main(void) {
     test_name_entry_action_labels_fit();
     test_name_entry_latin_no_pad_matches_master();
     test_name_entry_legend_split_balanced();
+    test_detail_card();
+    test_slot_boxes();
+    test_state_texts();
+    test_build_date();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);

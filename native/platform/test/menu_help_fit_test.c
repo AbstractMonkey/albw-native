@@ -4,8 +4,8 @@
  * compact phone card (72 dp high) holds about 3 lines, and a long line lost the end of the path off its end.
  *
  * For phone screens (portrait: the compact card; landscape: the inspector card, with the "Default: System" pill a
- * non-default language shows) this lays the card out with ui_compute_metrics + ui_workspace_compute, places the help
- * box as menu_draw does (keep the two in step), wraps with ui_text_wrap and counts the lines ui_draw_wrapped_text
+ * non-default language shows) this lays the card out with ui_compute_metrics, ui_workspace_compute and ui_detail_compute,
+ * as menu_draw does, wraps with ui_text_wrap and counts the lines ui_draw_wrapped_text
  * draws. At the default UI scale on a screen at least 360 dp wide the whole line must show. On every screen (480x960
  * at 1.8x is 267 dp wide, where the 95-character path alone takes 3 lines), at every UI scale and with a status note
  * above it, the whole destination path must show: it may wrap over lines, but no part of it may be cut. The line
@@ -33,25 +33,6 @@ static int drawn_lines(UiRect box, float px, float line_gap, const UiWrapLines *
         y += step;
     }
     return n;
-}
-
-/* menu_draw's detail card: the help box under the title, the modified pill and the status note. Returns 0 when
- * the layout has no detail card or no room for help. */
-static int help_box(const UiWorkspaceLayout *wl, float dp, int note, UiRect *hb) {
-    UiRect dc = wl->detail_card;
-    if (!(dc.w > 0.0f && dc.h > 30.0f)) return 0;
-    float ip = 10.0f * dp;
-    float ty = dc.y + ip;
-    if (dc.h >= 86.0f * dp) {
-        ty += 24.0f * dp;   /* title */
-        ty += 26.0f * dp;   /* modified pill: Portuguese / Chinese are not the default language */
-        if (note) ty += 22.0f * dp;
-    } else if (note) {
-        ty += 20.0f * dp;
-    }
-    if (!(ty < dc.y + dc.h - 14.0f * dp)) return 0;
-    *hb = (UiRect){ dc.x + ip, ty, dc.w - ip * 2.0f, (dc.y + dc.h - ip) - ty };
-    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -97,8 +78,10 @@ int main(int argc, char **argv) {
                 float dp = m.scale;
                 float sub_px = 12.0f * dp > 12.0f ? 12.0f * dp : 12.0f;
                 for (int note = 0; note < 2; note++) {
-                    UiRect hb;
-                    if (!help_box(&wl, dp, note, &hb)) {
+                    UiDetailLayout d;   /* with the "Default" pill: Portuguese / Chinese are not the default language */
+                    ui_detail_compute(&d, &wl, 0, 1, note);
+                    UiRect hb = d.help;
+                    if (hb.w <= 0.0f) {
                         if (!note && scales[k] == 100) {
                             fprintf(stderr, "menu_help_fit_test: %dx%d pd %.2f ds %.2f: no room for help in the "
                                     "detail card\n", screens[s].w, screens[s].h, screens[s].pd, screens[s].ds);

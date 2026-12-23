@@ -99,6 +99,12 @@ static int child(const Case *c) {
     }
     /* the menu's slot line and a load read the same (empty) folder */
     albw_ss_slot_info(0, info, sizeof info);
+    int64_t when;
+    int older, w = albw_ss_slot_when(0, &when, &older), want_w = c->want ? 0 : -1;
+    if (w != want_w || strcmp(info, c->want ? "empty" : "folder name too long")) {
+        printf("ss_slot_path_test: %s: the slot line: %d \"%s\"\n", c->name, w, info);
+        bad = 1;
+    }
     SsBuf b = {0};
     int other = 0;
     strcpy(why, "");
@@ -126,6 +132,13 @@ static int child(const Case *c) {
     } else {
         if (f || tmp[0] || !strstr(albw_ss_note(), c->save_err)) {
             printf("ss_slot_path_test: %s: save: %s, expected \"%s\"\n", c->name, f ? "opened" : albw_ss_note(), c->save_err);
+            bad = 1;
+        }
+        int slot;
+        const char *reason;   /* for the toast: the note without "Save state 3 failed: " */
+        if (albw_ss_note_kind(&slot, &reason) != SS_NOTE_SAVE_FAILED || slot != 2 || !strstr(reason, c->save_err) ||
+            strstr(reason, "failed")) {
+            printf("ss_slot_path_test: %s: slot %d, reason \"%s\"\n", c->name, slot, reason);
             bad = 1;
         }
         if (f) fclose(f);

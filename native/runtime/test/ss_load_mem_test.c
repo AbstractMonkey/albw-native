@@ -25,6 +25,7 @@ static void *test_calloc(size_t k, size_t n) { if (fail_calloc) { fail_calloc = 
 #undef malloc
 #undef calloc
 #include "../../platform/memstat.h"
+#include "../../platform/ui_layout.h"   /* ui_state_note: the toast */
 #include "ssbuf_block.inc"   /* the state streams (runtime/pmem.c) */
 
 static const char *T;
@@ -36,7 +37,7 @@ char albw_data[16];
 static uint32_t game_value;                /* the one saved range */
 static uint8_t heap[2][18u << 20], vram[1u << 20], arena[4096];
 static uint8_t os_tls[64];
-static int bad_renderer, bad_resize, converted;
+static int bad_renderer, bad_resize, busy, converted;
 
 /* the main thread's stack: 12 MB with nothing mapped in the 64 MB below it */
 #define STACK_HOLE (64u << 20)
@@ -56,7 +57,7 @@ int pmem_fixed(void) { return 1; }
 void *pmem_area(int area, size_t *size) { (void)area; *size = sizeof arena; return arena; }
 size_t pmem_arena_used(void) { return sizeof arena; }
 void pmem_arena_restore(const void *p, size_t n) { memcpy(arena, p, n); }
-int albw_os_ss_park_all(int ms, char *why, size_t n) { (void)ms; (void)why; (void)n; return 0; }
+int albw_os_ss_park_all(int ms, char *why, size_t n) { (void)ms; if (busy) snprintf(why, n, "thread 3 is busy: file"); return busy ? -1 : 0; }
 void albw_os_ss_release_all(void) {}
 int albw_os_ss_persistent(void) { return 1; }
 uintptr_t albw_os_ss_canary(void) { return albw_canary_get(); }
@@ -112,7 +113,8 @@ void runtime_fatal(const char *fmt, ...) { puts(fmt); exit(3); }
 
 /* ---- the steps. A load goes on from the saved step's frame: what must outlive it is static and volatile. */
 /* s save, S save with 6 MB of stack in use, l load, o make it another build's, b / g bad / good renderer data,
- * r / R the memory cannot / can grow, m no memory for the next load's copy of the main thread's stack, c the next calloc
+ * r / R the memory cannot / can grow, w / q a thread keeps / no longer keeps every request waiting, v the table of saved
+ * ranges is too small for the next request (again: not any more), u the range list could not be read (again), m no memory for the next load's copy of the main thread's stack, c the next calloc
  * fails, and what damages a state (damage()): L G C W P T O */
 typedef struct { char op; int slot; const char *want; } Step;
 typedef struct { const char *name; int converted; Step steps[24]; } Case;
@@ -142,6 +144,14 @@ static const Case cases[] = {
     {"no memory for the main thread's stack", 0, {
         {'s', 0, "Saved"}, {'l', 0, "Loaded state 1"}, {'S', 1, "Saved"}, {'m', 1, NULL},
         {'l', 1, "Cannot load state 2: out of memory"}, {'l', 0, "Loaded state 1"}}},
+    /* a request that never ran: the slot and the game stay as they are */
+    {"a thread that does not stop, ranges that do not fit", 0, {
+        {'s', 0, "Saved"}, {'w', 0, NULL}, {'s', 0, "Cannot save state 1 now: thread 3 is busy: file"},
+        {'l', 0, "Cannot load state 1 now: thread 3 is busy: file"}, {'q', 0, NULL}, {'l', 0, "Loaded state 1"},
+        {'v', 0, NULL}, {'s', 0, "Cannot save state 1: range table overflow (1 dropped, limit "},
+        {'l', 0, "Cannot load state 1: range table overflow (1 dropped, limit "}, {'v', 0, NULL},
+        {'u', 0, NULL}, {'s', 0, "Save states unavailable: no list"}, {'l', 0, "Save states unavailable: no list"}, {'u', 0, NULL},
+        {'l', 0, "Loaded state 1"}}},
     {"no memory to convert another build's state", 1, {
         {'s', 0, "Saved"}, {'o', 0, NULL}, {'c', 0, NULL}, {'l', 0, "Cannot load state 1: out of memory"}, {'l', 0, "Loaded state 1"}}},
 };
@@ -227,6 +237,31 @@ static __attribute__((noinline)) void run_deep(int op, int slot) {
     __asm__ volatile("" : : "r"(deep) : "memory");
 }
 
+/* the last request as the menu gets it: albw_ss_note_kind, and the slot's albw_ss_slot_when */
+static void note_is(char op, int slot, int refused) {
+    int k, got = -1, older = -1, want = refused ? SS_NOTE_LOAD_FAILED : op == 'l' ? SS_NOTE_LOADED : SS_NOTE_SAVED;
+    const char *note = albw_ss_note();
+    if (refused && !strncmp(note, "Save states", 11)) want = SS_NOTE_UNAVAILABLE;
+    else if (refused && strstr(note, " now: ")) want = op == 'l' ? SS_NOTE_LOAD_NOT_NOW : SS_NOTE_SAVE_NOT_NOW;
+    else if (refused && op != 'l') want = !strncmp(note, "Cannot", 6) ? SS_NOTE_SAVE_REFUSED : SS_NOTE_SAVE_FAILED;
+    int64_t when = -1;
+    const char *why = NULL;
+    k = albw_ss_note_kind(&got, &why);
+    if (refused && !strcmp(why, "empty")) want = SS_NOTE_LOAD_EMPTY;   /* the menu has a word of its own for it */
+    CHECK(k == want && got == slot, "step %d: note kind %d of slot %d, not %d of %d", at, k, got, want, slot);
+    /* the toast in English is the log's sentence, red for a request that failed */
+    char toast[UI_TOAST_VALUE_BYTES];
+    int kind = ui_state_note(toast, sizeof toast, k, got, why);
+    CHECK(kind == (refused ? 2 : 1) && !strcmp(toast, note), "step %d: the toast is \"%s\" (%d), the note \"%s\"", at, toast, kind, note);
+    if (refused) CHECK(!strcmp(why, strstr(albw_ss_note(), ": ") + 2), "step %d: reason \"%s\"", at, why);
+    else if (op == 'l') CHECK(!why[0], "step %d: reason \"%s\"", at, why);
+    else CHECK(strstr(albw_ss_note(), why) && strstr(why, " MB") && strlen(why) < 8, "step %d: size \"%s\"", at, why);
+    k = albw_ss_slot_when(slot, &when, &older);
+    if (refused && !strcmp(why, "empty")) CHECK(k == 0 && !when && !older, "step %d: an empty slot gives %d", at, k);
+    else if (k != 1 || llabs((long long)(when - time(NULL))) > 600) CHECK(0, "step %d: slot %d gives %d, date %lld", at, slot + 1, k, (long long)when);
+    else if (op != 'l') CHECK(!older, "step %d: a state just saved is another build's", at);
+}
+
 static __attribute__((noinline)) int frames(void *arg) {
     (void)arg;
     albw_ss_set_main_base((uintptr_t)__builtin_frame_address(0));
@@ -234,19 +269,29 @@ static __attribute__((noinline)) int frames(void *arg) {
         const Step *s = &cs->steps[at];
         if (s->op == 'b' || s->op == 'g') bad_renderer = s->op == 'b';
         else if (s->op == 'r' || s->op == 'R') bad_resize = s->op == 'r';
-        else if (s->op == 'o') other_build(s->slot);
+        else if (s->op == 'w' || s->op == 'q') busy = s->op == 'w';
+        else if (s->op == 'v') g_ranges_overflow = !g_ranges_overflow;
+        else if (s->op == 'u') g_ranges_ok = !g_ranges_ok, snprintf(g_ranges_err, sizeof g_ranges_err, "no list");
+        else if (s->op == 'o') {
+            int64_t when;
+            int older = 0;
+            other_build(s->slot);
+            CHECK(albw_ss_slot_when(s->slot, &when, &older) == 1 && older, "step %d: not another build's state", at);
+        }
         else if (s->op == 'c') fail_calloc = 1;
         else if (s->op == 'm') fail_malloc = damage(s->slot, 'm');
         else if (!strchr("sSl", s->op)) damage(s->slot, s->op);
         else {
-            if (s->op != 'l') slot_value[s->slot] = 1000 + (uint32_t)at;
-            set_game(s->op == 'l' ? 7 : slot_value[s->slot]);
+            int refused = !!strncmp(s->want, "Saved", 5) && !!strncmp(s->want, "Loaded", 6);
+            if (s->op != 'l' && !refused) slot_value[s->slot] = 1000 + (uint32_t)at;
+            set_game(s->op == 'l' || refused ? 7 : slot_value[s->slot]);
             kept_h = g_lmh, kept_p = g_lmain, kept_sum = copy_sum();
             if (s->op == 'S') run_deep(SS_SAVE, s->slot);
             else run(s->op == 'l' ? SS_LOAD : SS_SAVE, s->slot);
             s = &cs->steps[at];   /* a load comes back here in the frame of the step that saved */
-            int refused = !strncmp(s->want, "Cannot", 6);
+            refused = !!strncmp(s->want, "Saved", 5) && !!strncmp(s->want, "Loaded", 6);
             CHECK(!strncmp(albw_ss_note(), s->want, strlen(s->want)), "step %d: \"%s\", not \"%s\"", at, albw_ss_note(), s->want);
+            note_is(s->op, s->slot, refused);
             CHECK(game_is(refused ? 7 : slot_value[s->slot]), "step %d: the game's memory is %u", at, game_value);
             if (refused)
                 CHECK(g_lmain == kept_p && !memcmp(&g_lmh, &kept_h, sizeof kept_h) && copy_sum() == kept_sum,
