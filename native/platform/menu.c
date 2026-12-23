@@ -3460,7 +3460,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
     ui_round_rect(g_menu_wl.close_btn, 8.0f * dp, UI_COL_SURFACE_ALT);
     ui_round_rect_outline(g_menu_wl.close_btn, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-    ui_text_sign(g_menu_wl.close_btn, 2.0f * dp, body_px, UI_COL_INK_MUTED, "X");
+    ui_text_sign(g_menu_wl.close_btn, 2.0f * dp, uid_maxf(body_px, 0.30f * m.touch_px), UI_COL_INK_MUTED, "X");
 
     /* Section Rail / Tabs */
     if (g_menu_wl.rail.w > 0.0f) {
