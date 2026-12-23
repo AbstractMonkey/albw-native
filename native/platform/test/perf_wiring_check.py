@@ -141,10 +141,13 @@ if not rep or "update_ui_banner_text" in rep.group(1) or "goto draw" not in rep.
 # save-state note, the toast prune - must run in the first one only. The FPS pill counts every picture but game frames
 # only in the first composite (pace_rate_note's repeat = g_comp_repeat), or it would read about 120 FPS for 60 game
 # frames (PR #157 r2: it shows both, "60.0 FPS | 120 Hz")
-osd = body(read("native/platform/ui_draw.c"), "static UI_DRAW_NOINLINE void ui_osd_draw(")
+ud = read("native/platform/ui_draw.c")
+osd = body(ud, "static UI_DRAW_NOINLINE void ui_osd_draw(")
+sst = body(ud, "static UI_DRAW_NOINLINE void ui_osd_state_toast(")
 m = re.search(r"if \(!g_comp_repeat\) \{", osd or "")
 once = body(osd[m.start():], "if (!g_comp_repeat)") if m else None
-if not once or "albw_ss_note_seq()" not in once or "g_osd_count = live;" not in once \
+if not once or "ui_osd_state_toast();" not in once or osd.count("ui_osd_state_toast();") != 1 \
+        or "albw_ss_note_seq()" not in (sst or "") or ud.count("albw_ss_note_seq()") != 1 or "g_osd_count = live;" not in once \
         or (osd or "").count("pace_rate_note(&g_osd_rate, now, g_comp_repeat);") != 1 or "pace_rate_note" in once:
     fails.append("P2-3: ui_osd_draw must call pace_rate_note(&g_osd_rate, now, g_comp_repeat) once, outside "
                  "if (!g_comp_repeat), and read the save-state note and prune the toasts under it only")

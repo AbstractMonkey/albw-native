@@ -2,11 +2,12 @@
  * edit. Offsets, not pointers, so that nothing is relocated at load; 0 = not translated. */
 #include <stdint.h>
 
-#define MENU_LANG_TEXTS 16
+#define MENU_LANG_TEXTS 17
 
 static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Brightness of the picture (50% to 150%).\0"
     "Cannot save: %s\0"
+    "Controller\0"
     "Copy the files to Android/data/x.y/files, then restart.\0"
     "Copy the files to the folder save-sets/, then restart.\0"
     "Display\0"
@@ -23,8 +24,8 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "show fps\004Title\0"
     "";
 static const uint32_t menu_lang_key_at[MENU_LANG_TEXTS + 1] = {
-    0, 41, 57, 113, 168, 176, 187, 192, 223, 237, 241, 254, 270, 278, 294, 310,
-    325
+    0, 41, 57, 68, 124, 179, 187, 198, 203, 234, 248, 252, 265, 281, 289, 305,
+    321, 336
 };
 
 static const char menu_lang_text[] =
@@ -32,6 +33,7 @@ static const char menu_lang_text[] =
     /* fr */
     "Luminosité de l'image (de 50\302\240% à 150\302\240%).\0"
     "Impossible de sauvegarder\302\240: %s\0"
+    "Manette\0"
     "Copiez les fichiers dans Android/data/x.y/files, puis redémarrez.\0"
     "Copiez les fichiers dans le dossier save-sets/, puis redémarrez.\0"
     "Graphismes\0"
@@ -49,6 +51,7 @@ static const char menu_lang_text[] =
     /* it */
     "Luminosità dell'immagine (dal 50% al 150%).\0"
     "Impossibile salvare: %s\0"
+    "Controller\0"
     "Copia i file in Android/data/x.y/files, poi riavvia.\0"
     "Copia i file nella cartella save-sets/, poi riavvia.\0"
     "Grafica\0"
@@ -65,9 +68,9 @@ static const char menu_lang_text[] =
     "Titolo\0"
     "";
 static const uint32_t menu_lang_text_at[ML_COUNT][MENU_LANG_TEXTS + 1] = {
-    [ML_FR] = {1, 46, 78, 145, 211, 222, 236, 240, 287, 305, 309, 327, 352, 367, 391, 398,
-        0},
-    [ML_IT] = {404, 449, 473, 526, 579, 587, 605, 611, 647, 664, 667, 686, 703, 711, 729, 734,
-        0},
+    [ML_FR] = {1, 46, 78, 86, 153, 219, 230, 244, 248, 295, 313, 317, 335, 360, 375, 399,
+        406, 0},
+    [ML_IT] = {412, 457, 481, 492, 545, 598, 606, 624, 630, 666, 683, 686, 705, 722, 730, 748,
+        753, 0},
     [ML_AUTO] = {0},
 };

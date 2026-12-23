@@ -823,8 +823,10 @@ static MENU_NOINLINE const char *menu_value_name(int i, int v) {
     case MI_SS_START: return v ? "Start" : TR(VALUE, "Tab / right stick");
     case MI_PRESET:
         if (!g_separate) return TRV(layout_preset_name(v));
-        /* TR: which windows are shown: those of both 3DS screens, or only one */
-        return v == 3 ? TR(VALUE, "Both") : v & 1 ? TR(VALUE, "Top only") : TR(VALUE, "Bottom only");
+        /* which windows are shown */
+        return v == 3 ? /* TR: both windows are open */ TR(VALUE, "Both")
+             : v & 1  ? /* TR: only the top screen's window is open */ TR(VALUE, "Top only")
+                      : /* TR: only the bottom screen's window is open */ TR(VALUE, "Bottom only");
     case MI_SWAP:
         /* TR: the 3DS screen that lies in front */
         if (g_layout_cfg.preset == LAYOUT_CUSTOM) return v == SCREEN_TOP ? TR(VALUE, "Top") : TR(VALUE, "Bottom");
@@ -1300,11 +1302,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->has_stepper = 1;
         break;
     }
-    case MI_BIND_DEV:
+    case MI_BIND_DEV: {
+        char name[UI_VALUE_BYTES];
         /* TR: whose keys or buttons the rows below show and change: the keyboard's or the controller's */
         LBL(TR(LABEL, "Target device"));
         if (!g_bind_pad) VAL(TR(VALUE, "Keyboard"));
-        else if (!input_active_pad(val, vn)) VAL(TR(VALUE, "No controller"));
+        else VAL(input_active_pad(name, sizeof name) ? TRV(name) : TR(VALUE, "No controller"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
@@ -1320,6 +1323,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->has_stepper = 1;
         break;
     case MI_RUMBLE_LOW_HP:
+    }
         /* TR: the controller vibrates like a heartbeat when Link has few hearts left */
         LBL(TR(LABEL, "Low-HP heartbeat rumble"));
         VAL(menu_value_name(i, g_layout_cfg.rumble_low_hp));
@@ -1572,10 +1576,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->kind = UI_ROW_INFO;
         break;
     }
-    case MI_ABOUT_BUILD:
+    case MI_ABOUT_BUILD: {
+        char date[16];
         /* TR: the day on which this version was made; a date stands beside it */
         LBL(TR(LABEL, "Built"));
-        VAL(__DATE__);
+        ui_build_date(date, sizeof date, __DATE__);
+        VAL(date);
         spec->kind = UI_ROW_INFO;
         break;
     case MI_ABOUT_SITE:
@@ -1590,6 +1596,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     case MI_DBG_FPS:
         /* TR: the number of pictures per second */
+    }
         LBL(TR(LABEL, "Show FPS"));
         VAL(menu_value_name(i, g_layout_cfg.fps_mode));
         spec->kind = UI_ROW_CYCLE;
@@ -1857,8 +1864,8 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
             menu_set_note("%s", scope == 1 ? TR(NOTE, "This controller's bindings reset (saved)")
                                 : scope == 0 ? TR(NOTE, "Bindings reset for all controllers (saved)")
                                 : TR(NOTE, "Keyboard bindings restored to defaults (saved)"));
-            /* TR: the keys and buttons are the default ones again */
-            ui_osd_toast(TR(TOAST, "Controls"), TR(TOAST, "Defaults restored"), 1, 1600);
+            ui_osd_toast(TR(TOAST, "Controls"), /* TR: the keys and buttons are the default ones again */ TR(TOAST, "Defaults restored"),
+                         1, 1600);
         } else {
             menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
         }

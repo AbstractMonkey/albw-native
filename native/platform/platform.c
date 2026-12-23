@@ -1768,6 +1768,7 @@ static long g_title_pending;   /* frame of the press that is waiting for the fil
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
 static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
 static __attribute__((noinline)) void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms);
+static void ui_osd_on_off(const char *label, int on);
 static void menu_update_opened(void);   /* menu.c */
 static __attribute__((noinline)) void ui_osd_draw(const Layout *l);
 static __attribute__((noinline)) void ui_draw_prewarm_card(SDL_Window *target, int ww, int wh, int done, int total);
@@ -2177,7 +2178,7 @@ static __attribute__((noinline)) int plat_fullscreen_toggle(int scancode_to_supp
     if (g_separate && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return 0;
     int on = !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
     plat_fullscreen_set(on);
-    ui_osd_toast(TR(TOAST, "Fullscreen"), on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
+    ui_osd_on_off(TR(TOAST, "Fullscreen"), on);
     return 1;
 #endif
 }
@@ -2504,9 +2505,8 @@ static int plat_layout_event(const SDL_Event *e) {
         if (e->key.key == SDLK_F9) {   /* single-screen mode on / off */
             if (!e->key.repeat) {
                 plat_single_screen_set(!g_layout_cfg.single_screen);
-                int on = g_layout_cfg.single_screen;
                 /* TR: single-screen mode: one of the game's two screens at a time */
-                ui_osd_toast(TR(TOAST, "Single-Screen"), on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
+                ui_osd_on_off(TR(TOAST, "Single-Screen"), g_layout_cfg.single_screen);
             }
             return 1;
         }

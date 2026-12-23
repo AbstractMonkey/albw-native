@@ -536,7 +536,11 @@ msgstr "Titre"
   value the English leaves unclear has one that says what is meant** (6.4). `#:` names files without line numbers, so
   that the files do not change for nothing.
 - The script reads every branch of an `#if`, so the Android texts are always there.
-- No fuzzy marks, no plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
+- `update` loses no work of a translator: notes and a "needs work" mark (`#, fuzzy`, Poedit's button) stay until the
+  translator takes them away (`check` fails on the mark, and the menu shows English until then); of a text that is in a
+  file twice, the translated entry stays, and two different translations stop `update`. It puts right line ends, a
+  byte-order mark and the header's language line.
+- No plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
   in the text is the button picture of the title hint and must stay.
 - **Agreement:** a value stands beside many labels, so the glossary picks words that need no agreement (French "Oui" /
   "Non", not "Activé" / "Activée"). Where a language has no such word, the text gets a context. To start with: `"show
@@ -599,6 +603,8 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
 | `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
 | Search | each row is matched in the menu's language **and** in English; accents are folded (`resolution` finds `Résolution`) |
+| The build's date, `__DATE__` ("Dec 22 2026") | `2026-12-22`, as the save slots (`ui_build_date`) |
+| "Controller", for one without a name | translated where the row shows it; the log keeps English |
 | Bug report | `qol_report_text` runs under `menu_lang_force_english(1)`, which also makes the two language rows give English names (4.3), and adds `menu language: zh (set)` |
 
 **No English label or value is renamed** (Game language showing own names, 4.3, is part of the picker). What is unclear
@@ -678,7 +684,13 @@ fails on:
 - a forbidden word (`ecrã`, `ficheiro`, `emulat`, `您`, `插槽`, `Spielstand` in a save-state text), a vowel mark in Arabic,
   `?` without `¿` in Spanish, a half-width comma next to a Chinese character;
 - a string literal passed to `ui_text*`, `ui_osd_toast`, `menu_set_note`, or written into a label, value or legend,
-  without one of the macros of 6.1 and not on the allow-list;
+  without one of the macros of 6.1 and not on the allow-list; also one that a function that draws keeps in a variable, or
+  gets from a helper;
+- the text of an `N_`, `NC_` or `NF_` shown without `TRV` or `TRFV`: a table's, a header's, a variable's, or one that a
+  function returns;
+- shown text compared in code;
+- a `TR:` comment that reaches no text, or also a text that is used elsewhere;
+- other line breaks than the English has, or nothing but spaces; a `.po` file of another name than the seven;
 - `menu_lang_data.h` that differs from a fresh one.
 
 **`native/platform/test/menu_text_test.c`** (new, with `ui_line.h`), for every language and text:

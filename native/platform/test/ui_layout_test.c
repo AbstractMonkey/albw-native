@@ -1075,6 +1075,24 @@ static void test_state_texts(void) {
 
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
+/* the compiler's __DATE__ without its English month */
+static void test_build_date(void) {
+    static const struct { const char *date, *want; } T[] = {
+        { "Dec 22 2026", "2026-12-22" }, { "Jan  1 2027", "2027-01-01" }, { "Feb 28 2027", "2027-02-28" },
+        { "Mar  9 2027", "2027-03-09" }, { "Apr 30 2027", "2027-04-30" }, { "May 31 2027", "2027-05-31" },
+        { "Jun  1 2027", "2027-06-01" }, { "Jul  2 2027", "2027-07-02" }, { "Aug  3 2027", "2027-08-03" },
+        { "Sep  4 2027", "2027-09-04" }, { "Oct  5 2027", "2027-10-05" }, { "Nov  6 2027", "2027-11-06" },
+        { "??? ?? ????", "??? ?? ????" }, { "redacted", "redacted" },   /* builds without a date */
+    };
+    char b[16];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        ui_build_date(b, sizeof b, T[i].date);
+        CHECK(!strcmp(b, T[i].want));
+    }
+    ui_build_date(b, sizeof b, __DATE__);
+    CHECK(strlen(b) == 10 && b[4] == '-' && b[7] == '-');
+}
+
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
     test_font_and_typography();
     test_responsive_breakpoints_and_hit();
@@ -1093,6 +1111,7 @@ int main(void) {
     test_state_texts();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    test_build_date();
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
     if (g_fail) { fprintf(stderr, "ui_layout_test: %d check(s) failed\n", g_fail); return 1; }
     printf("ui_layout_test: ok (%d-bit)\n", (int)(sizeof(void *) * 8));

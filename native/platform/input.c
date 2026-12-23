@@ -1,5 +1,6 @@
 /* Native input: keyboard + SDL3 game controllers -> 3DS inputs. Format and API: input.h. */
 #include "input.h"
+#include "menu_lang.h"
 #include "platform.h"
 #include "qol.h"      /* hold-to-toggle latches, walk scaling (qol.c: platform.c #includes it) */
 #include "rumble.h"
@@ -497,7 +498,8 @@ static void in_pad_open(SDL_JoystickID id) {
     memset(p, 0, sizeof *p);
     p->gp = g;
     p->id = id;
-    snprintf(p->name, sizeof p->name, "%s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "Controller");
+    /* TR: a controller whose name is not known */
+    snprintf(p->name, sizeof p->name, "%s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : N_(VALUE, "Controller"));
     SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), p->guid, sizeof p->guid);
     for (int i = 0; i < in_nfallback; i++) p->fallback |= in_fallback_ids[i] == id;
     p->has_accel = SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL);

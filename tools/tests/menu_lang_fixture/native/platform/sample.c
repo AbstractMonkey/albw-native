@@ -31,12 +31,31 @@ static void menu_describe_row(int i, char *lbl, size_t ln, char *val, size_t vn)
     if (!strcmp(getenv("SAMPLE"), "Not shown")) fprintf(stderr, "menu: %s\n", UI_SEC_NAMES[0]);
 }
 
+/* in English, also for the log: TRV() where it is shown */
+static const char *size_name(int n) {
+    static const char *const N[] = { N_(PILL, "Off"), /* sizes */ N_(BADGE, "Display") };
+    return N[n & 1];
+}
+static const char *sample_state(int n) { return n ? TR(BADGE, "Off") : TR(PILL, "Display"); }
+
 static void sample_actions(int on, const char *err) {
     /* TR: %s is a file error, e.g. "disk full" */
     menu_set_note(TRF(NOTE, "Cannot save: %s"), err);
     menu_set_note(on ? TRF(NOTE, "Zoom %d%% saved") : /* TR: %s is a folder, e.g. "~/save-sets" */ TRF(NOTE, "No sets in %s"), on);
     menu_set_note("%s", TR(NOTE, "Lost on \"Reset\": are you sure?"));
     ui_osd_toast(TR(TOAST, "Save state (F6)"), TR(TOAST, "Off"), 1, 1500);
+    static const char *const sent[] = { NF_(VALUE, "Slot %d") };
+    const char *const note[] = { TRV(UI_NE_TITLE), "%d" };
+    const char *what = on ? TR(PILL, "Off") : sample_state(on);
+    ui_fmt(g_legend, sizeof g_legend, TRFV(sent[0]), on);
+    snprintf(g_s.name, sizeof g_s.name, "%s", sdl_name() ? sdl_name() : N_(VALUE, "Controller"));
+    ui_text(0, 0, 0, 0, TRV(g_s.name));
+    g_s.err = N_(PILL, "Off");
+    ui_text(0, 0, 0, 0, TRV(g_s.err));
+    ui_text(0, 0, 0, 0, note[0]);
+    ui_text(0, 0, 0, 0, what);
+    ui_text(0, 0, 0, 0, TRV(size_name(on)));
+    fprintf(stderr, "sample: %s, %d of them\n", size_name(on), (int)(sizeof sent / sizeof *sent));
     ui_text(0, 0, 0, 0, TRV(UI_NE_TITLE));
     ui_fmt(g_legend, sizeof g_legend, TRFV(UI_NE_LEGEND), "A");
     ui_text(0, 0, 0, 0, TRV(UI_SEC_NAMES[on]));

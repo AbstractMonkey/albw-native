@@ -24,7 +24,7 @@ msgstr "Entrer le nom"
 msgid "File"
 msgstr "Jeu"
 
-#. tab
+#. tab, badge, pill
 #: native/platform/sample.c
 msgid "Display"
 msgstr "Graphismes"
@@ -44,7 +44,7 @@ msgstr "Copiez les fichiers dans le dossier save-sets/, puis redémarrez."
 msgid "Brightness of the picture (50% to 150%)."
 msgstr "Luminosité de l'image (de 50 % à 150 %)."
 
-#. value, toast
+#. value, pill, badge, toast
 #: native/platform/sample.c
 msgid "Off"
 msgstr "Non"
@@ -97,3 +97,8 @@ msgstr "Aucun jeu dans %s"
 #: native/platform/sample.c
 msgid "Lost on \"Reset\": are you sure?"
 msgstr "Perdu avec « Reset » : êtes-vous sûr ?"
+
+#. value
+#: native/platform/sample.c
+msgid "Controller"
+msgstr "Manette"

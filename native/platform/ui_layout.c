@@ -264,6 +264,15 @@ void ui_state_date(char *buf, size_t n, int64_t when, int older) {
     else ui_fmt(buf, n, "%s", date);
 }
 
+void ui_build_date(char *buf, size_t n, const char *date) {
+    static const char months[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    char mon[4] = "";
+    int day = 0, year = 0;
+    const char *m = sscanf(date, "%3s %d %d", mon, &day, &year) == 3 ? strstr(months, mon) : NULL;
+    if (m) ui_fmt(buf, n, "%04d-%02d-%02d", year, (int)(m - months) / 3 + 1, day);
+    else ui_fmt(buf, n, "%s", date);
+}
+
 int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
     if (n) buf[0] = 0;
     switch (kind) {

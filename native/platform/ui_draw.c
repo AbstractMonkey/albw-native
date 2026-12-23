@@ -663,6 +663,7 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
 }
 
 /* ------------------------------------------------------------------ Unified OSD Toast Queue & FPS Pill */
+/* ALBW_TOAST_BLOCK_BEGIN: to ALBW_TOAST_BLOCK_END (platform/test/menu_rows_test.c) */
 #define UI_OSD_MAX 4
 typedef struct {
     char label[UI_TOAST_LABEL_BYTES];
@@ -673,7 +674,6 @@ typedef struct {
 
 static UiOsdToast g_osd_toasts[UI_OSD_MAX];
 static int g_osd_count;
-static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
 
 static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms) {
     if (!label) label = "";
@@ -705,6 +705,27 @@ static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, 
     }
 }
 
+/* a setting that was switched on or off */
+static void ui_osd_on_off(const char *label, int on) {
+    ui_osd_toast(label, on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
+}
+
+/* the outcome of a save-state request (savestate.c), once */
+static UI_DRAW_NOINLINE void ui_osd_state_toast(void) {
+    static uint32_t last_seq;
+    uint32_t seq = albw_ss_note_kind ? albw_ss_note_seq() : 0;
+    if (seq == last_seq) return;
+    char note[UI_TOAST_VALUE_BYTES];
+    const char *why;
+    int slot, what = albw_ss_note_kind(&slot, &why);
+    last_seq = seq;
+    int kind = ui_state_note(note, sizeof note, what, slot, why);
+    /* TR: the name of the message a save or load of a save state gives */
+    if (kind) ui_osd_toast(TR(TOAST, "Save State"), note, kind, 2200);
+}
+/* ALBW_TOAST_BLOCK_END */
+
+static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
 static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     if (!l || l->ww <= 0 || l->wh <= 0) return;
 
@@ -719,19 +740,7 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     pace_rate_note(&g_osd_rate, now, g_comp_repeat);
     /* once per tick: frame_rate 120's second composite (g_comp_repeat) draws what the first one read and kept */
     if (!g_comp_repeat) {
-
-        /* the outcome of a save-state request (savestate.c) */
-        static uint32_t last_ss_seq;
-        uint32_t seq = albw_ss_note_kind ? albw_ss_note_seq() : 0;
-        if (seq != last_ss_seq) {
-            char note[UI_TOAST_VALUE_BYTES];
-            const char *why;
-            int slot, what = albw_ss_note_kind(&slot, &why);
-            last_ss_seq = seq;
-            int kind = ui_state_note(note, sizeof note, what, slot, why);
-            /* TR: the name of the message a save or load of a save state gives */
-            if (kind) ui_osd_toast(TR(TOAST, "Save State"), note, kind, 2200);
-        }
+        ui_osd_state_toast();
 
         /* Prune expired toasts */
         int live = 0;
@@ -854,8 +863,8 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
         ui_round_rect(fill, track.h * 0.5f, UI_COL_GOLD);
     }
 
-    /* TR: this is done once, at the first start, so that play does not stutter */
     ui_text_clipped_left(line.text, 0.0f, line.px, UI_COL_INK_MUTED,
+                         /* TR: this is done once, at the first start, so that play does not stutter */
                          TR(CARD, "First run compiles shaders once for stutter-free play"));
 
     ui_end();

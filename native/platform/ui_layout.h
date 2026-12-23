@@ -272,6 +272,8 @@ int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, 
  * albw_ss_slot_when ("2026-12-22 14:05", with "(older build)"), and the outcome of the last request from
  * albw_ss_note_kind, which returns the toast's kind: 0 nothing to say, 1 done, 2 failed. */
 void ui_state_date(char *buf, size_t n, int64_t when, int older);
+/* the compiler's __DATE__ ("Dec 22 2026") as "2026-12-22"; one that is not a date stays as it is */
+void ui_build_date(char *buf, size_t n, const char *date);
 int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why);
 
 /* Responsive metrics & workspace geometry */
