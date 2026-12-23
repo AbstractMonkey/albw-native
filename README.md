@@ -356,7 +356,7 @@ letters, and the Arabic ones with Arabic. `@`, `%` and `\` are not taken.
 
 | Game language | Letters a name takes |
 |---|---|
-| English, French, German, Italian, Spanish | plain letters, digits and signs, and the accented letters of these languages and Portuguese (`é ü ñ ç ß ã õ œ` and so on; not upper-case `Ã Õ`) |
+| English, French, German, Italian, Spanish | plain letters, digits and signs, and the accented letters of these languages and Portuguese (`é ü ñ ç ß ã õ œ` and so on) |
 | Portuguese | the same; if the files you added include a `RegionBoot.szs` (the archive with the font), plain letters only |
 | Arabic | plain letters, the Arabic letters, and the accented ones its font has: `À Á Ç È É Ê Í Ï Ô Ú Œ à á â ç è é ê í î ï ñ ó ô ù ú û ü œ` |
 | Chinese, or a [RomFS override](#romfs-overrides) of `RegionBoot.szs` | plain letters only: the port does not know what that font has |

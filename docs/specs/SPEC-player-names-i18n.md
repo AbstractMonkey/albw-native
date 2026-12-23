@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **APPROVED (rev 4, 2026-12-20); rev 5 (2026-12-21) re-bases it on `master` after #182 and #183; rev 6 (2026-12-21) takes in rev 5's review; rev 7 (2026-12-22) the review of the code; rev 8 (2026-12-22) that review's second round. Phase 1 is implemented; the owner's checks of 7.3 are open.** Phase 0 is done (section 6). Phase 1 ships before 1.0; Phase T comes right after it and does not block 1.0; Phase 2 waits until after 1.0 unless asked. The owner's decisions are settled (section 10) |
+| Status | **APPROVED (rev 4, 2026-12-20); rev 5 (2026-12-21) re-bases it on `master` after #182 and #183; rev 6 (2026-12-21) takes in rev 5's review; rev 7 (2026-12-22) the review of the code; rev 8 (2026-12-22) that review's second round; rev 9 (2026-12-22) adds `Ã Æ Õ Ÿ`. Phase 1 is implemented; the owner's checks of 7.3 are open.** Phase 0 is done (section 6). Phase 1 ships before 1.0; Phase T comes right after it and does not block 1.0; Phase 2 waits until after 1.0 unless asked. The owner's decisions are settled (section 10) |
 | Base | `origin/master` @ `980bdd74` |
 | Related | PR #182 (Arabic player names, `9c928765`), PR #183 (20 December Arabic translation, USA ROM, `6e54afc5`), PR #180 (Windows UTF-8 manifest), #169 / #176 (translation packs), [SPEC-android-translation-import.md](SPEC-android-translation-import.md), README "Language" |
 | Decision owner | Sean |
@@ -110,7 +110,7 @@ from the ROM (the stock font's, index 0 per Phase 0: L).
 
 - **Has:** ASCII except `@`; `¡ © « º » ¿ À Á Ç È É Ê Í Ï Ô × Ú à á â ç è é ê í î ï ñ ó ô ù ú û ü Œ œ`; Arabic
   punctuation and harakat (not U+064C); every form U+FE80-FEF4; arrows, `♥ ♪`, 22 PUA button icons.
-- **Lacks,** of the letters the overlay can draw, **`Â Ä Ë Ì Î Ñ Ò Ó Ö Ù Û Ü ß ã ä å æ ë ì ð ò õ ö ø ÿ`** (25). Also
+- **Lacks,** of the letters the overlay can draw, **`Â Ã Ä Æ Ë Ì Î Ñ Ò Ó Õ Ö Ù Û Ü Ÿ ß ã ä å æ ë ì ð ò õ ö ø ÿ`** (29). Also
   the lam-alef ligatures U+FEF5-FEFC: the game shapes with ligatures off (`hooks.cpp:165`), the overlay with them on
   (`hooks.cpp:610`; cosmetic, N6).
 
@@ -141,7 +141,7 @@ real 3DS.
 
 | Font source | Achievable | Verdict |
 |---|---|---|
-| **STOCK** (en, fr, de, it, es on either ROM; Portuguese unless its pack ships `RegionBoot.szs`) | ASCII minus `@ % \` (92) and the 54 accented letters both stock fonts and the overlay draw | **Do it**: keyboard in Phase 1, controller / touch in Phase 2. Upper-case `Ã Õ` stay out (D4) |
+| **STOCK** (en, fr, de, it, es on either ROM; Portuguese unless its pack ships `RegionBoot.szs`) | ASCII minus `@ % \` (92) and the 58 accented letters both stock fonts and the overlay draw | **Do it**: keyboard in Phase 1, controller / touch in Phase 2 |
 | **ARABIC** | The 36 Arabic letters (delivered), ASCII minus `@ % \`, and the 29 accented letters the Arabic font has | Phase 1 adds the accented letters |
 | **REPLACED** (Chinese; any pack or override that ships `RegionBoot.szs`) | Best effort: ASCII minus `@ % \` | **No CJK entry** (N1); runtime CMAP reading is Phase 4 |
 
@@ -170,7 +170,7 @@ real 3DS.
 - N8. Any ROM data, font bytes or glyph images in the repository. Lists of code points only: they are facts about what
   a font covers, not a part of it.
 - N9. **Filtering `ALBW_PLAYER_NAME`** (owner ruling: any UTF-8).
-- N10. **Growing the Latin overlay atlas** (D4).
+- N10. **Growing the Latin overlay atlas for names alone** (D4).
 
 ## 5. Design
 
@@ -218,9 +218,9 @@ Tables (sorted, binary search):
 
 - **ASCII_COMMON** (92) = U+0020-007E minus `%`, `@` and `\`. The four fonts share the 93 without `@ \`; D3 removes
   `%`. So an ASCII name survives every switch between known fonts.
-- **LATIN_STOCK** (54) = letters above U+007E in both stock fonts and the overlay: `À Á Â Ä Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó Ô
-  Ö Ù Ú Û Ü Œ` (23) and `ß à á â ã ä å æ ç è é ê ë ì í î ï ð ñ ò ó ô õ ö ø ù ú û ü ÿ œ` (31). The same for both
-  regions. The **overlay is the limit**: `Ã Å Æ Ð Õ Ø Ý Þ ý þ Ÿ`, Latin Extended-A, Greek, Cyrillic and kana are in the
+- **LATIN_STOCK** (58) = letters above U+007E in both stock fonts and the overlay: `À Á Â Ã Ä Æ Ç È É Ê Ë Ì Í Î Ï Ñ Ò Ó
+  Ô Õ Ö Ù Ú Û Ü Œ Ÿ` (27) and `ß à á â ã ä å æ ç è é ê ë ì í î ï ð ñ ò ó ô õ ö ø ù ú û ü ÿ œ` (31). The same for both
+  regions. The **overlay is the limit**: `Å Ð Ø Ý Þ ý þ`, Latin Extended-A, Greek, Cyrillic and kana are in the
   stock fonts but not in the overlay.
 - **LATIN_AR** (29) = the Arabic font's letters that the overlay has: `À Á Ç È É Ê Í Ï Ô Ú à á â ç è é ê í î ï ñ ó ô ù
   ú û ü Œ œ`.
@@ -267,8 +267,8 @@ or a second large decode of `RegionBoot.szs` at mount, and helps only REPLACED (
 - **`ne_add` validates first:** a refused character returns before `g_ne_fresh` clears the text. The settings search
   shares this, intended: a refused first key (`é`) no longer clears the query the box opened with.
 - **Combining marks:** U+0300, 0301, 0302, 0303, 0308, 030A and 0327. A mark composes only with **the letter that the
-  input directly before it appended** (`g_ne_base`), when the two compose (`name_compose`: 48 pairs, every LATIN_STOCK
-  letter but `ß æ ð ø Œ œ`) to a letter the rule allows: that letter is replaced. Any other mark is dropped. "The text's
+  input directly before it appended** (`g_ne_base`), when the two compose (`name_compose`: 51 pairs, every LATIN_STOCK
+  letter but `Æ ß æ ð ø Œ œ`) to a letter the rule allows: that letter is replaced. Any other mark is dropped. "The text's
   last letter" is not enough: in a full `123456789a`, `e` + U+0301 has its `e` refused, and the mark would turn the `a`
   into `á`. So a refused character, a letter past the limit, Delete, the D-pad cycle, a page switch, a mark (used or
   dropped) and opening the box all clear `g_ne_base`. A mark on the still fresh `"Link"` is dropped and leaves it fresh.
@@ -331,9 +331,9 @@ holds a player name, at the point that buffer is made for display, and on nothin
 
 ### 5.6 Phase 2: controller and touch (after 1.0 unless asked)
 
-- **Accents page** for STOCK only: the 54 LATIN_STOCK letters in four rows (12 + 11 upper, 16 + 15 lower) and **no
+- **Accents page** for STOCK only: the 58 LATIN_STOCK letters in four rows (14 + 13 upper, 16 + 15 lower) and **no
   digits row**, so they fit `keys[68]`. Under ARABIC the accents stay keyboard-only.
-- **Page-aware D-pad cycle:** on the accents page Up / Down cycle its 54 letters and Right / South adds its first one,
+- **Page-aware D-pad cycle:** on the accents page Up / Down cycle its 58 letters and Right / South adds its first one,
   as the Arabic page does. North / Tab / the switch key go Latin -> accents -> Latin.
 - **The switch key now means "Arabic" in the code of #182:** any page but `UI_NE_LATIN` gets the Arabic note, the
   Arabic label on the key and in `ui_ne_button_px`, and `ne_draw` draws every non-ASCII key as an Arabic isolated form.
@@ -366,7 +366,8 @@ Two independent parsers, run locally on the owner's EU and USA ROMs, agree. Phas
   blank, as in the Arabic font.
 - Recounted for rev 5 from the lists, `menu_font.h` (171 glyphs) and `master`'s recipes: ASCII in all four 93,
   LATIN_STOCK 54 (23 + 31), LATIN_AR 29, the Arabic "Lacks" list 25, `name_compose` 48 pairs with the seven marks,
-  `Ã Õ` in the stock fonts only. All as in rev 4.
+  `Ã Õ` in the stock fonts only. All as in rev 4. Since the menu's translation (rev 9) the overlay has 186 glyphs:
+  LATIN_STOCK 58 (27 + 31), LATIN_AR 29, "Lacks" 29, 51 pairs.
 
 ## 7. Phase 1 work list
 
@@ -400,11 +401,11 @@ Prove it with a mutation (one entry of the list changed: red).
   above U+007E in both stock lists and the overlay; ARABIC's exactly those in `messagefont_ar.txt` and the overlay;
   ASCII_COMMON is in all three lists and the overlay. A letter here is U+00C0-017F without `× ÷`; overlay
   membership is `ui_font_glyph(cp)->cp == cp` (2.1).
-- Per source: `é ñ ç ü ß ã õ œ` allowed under STOCK; `ë ä ö ß ò ì ã õ Ñ Â Ü Ó` refused and `é è ü ñ ç` allowed under
-  ARABIC; any non-ASCII refused under REPLACED; `@ % \` refused under all three and the other 92 allowed; `Ã Õ Ÿ ý`,
+- Per source: `é ñ ç ü ß ã õ œ Ã Æ Õ Ÿ` allowed under STOCK; `ë ä ö ß ò ì ã õ Ñ Â Ü Ó Ã Æ Õ Ÿ` refused and `é è ü ñ ç` allowed under
+  ARABIC; any non-ASCII refused under REPLACED; `@ % \` refused under all three and the other 92 allowed; `Å Ø ý ẞ`,
   Greek, Cyrillic, U+4E00, U+FBE8, surrogates and > U+FFFF refused everywhere; Arabic letters only under ARABIC; NONE
   is U+0020-007E.
-- `name_compose`: 48 pairs, `å` through U+030A; `ß` with any mark and an unknown pair give 0.
+- `name_compose`: 51 pairs, `å` through U+030A; `ß` with any mark and an unknown pair give 0.
 
 **Commit 3, `files_lang_test.c`** (extends the made-up EU and USA RomFS already there; clear `ALBW_ROMFS_DIR`; a plain
 override needs its own path helper, since `path_in` uses the selected pack's folder): no overlay -> STOCK; Portuguese
@@ -496,7 +497,8 @@ recipes. Phase T: about 100 more bytes and one pass over at most 10 units per na
   before 1.0, Phase 2 after unless asked. REPLACED fonts get best-effort ASCII (no Chinese letters).
 - **D3. `%` in names: blocked**, with `@` and `\`. Every font has `%`; it goes because the original keyboard's filter
   blocked it.
-- **D4. Upper-case `Ã Õ`: left out**, no atlas change (N10). Portuguese names use lower-case `ã õ`, which STOCK allows.
+- **D4. Upper-case `Ã Õ`: first left out**, with no atlas change for names alone (N10). They came with `Æ` and `Ÿ` when
+  the menu's translation put them into the overlay's font ([SPEC-menu-language](SPEC-menu-language.md) 5.1).
 - **D6. Phase T: right after Phase 1, not blocking 1.0.**
 - **D7. A ROM file that is already patched: a known limit**, documented; its font counts as STOCK and is not detected.
 
@@ -532,3 +534,5 @@ recipes. Phase T: about 100 more bytes and one pass over at most 10 units per na
 - rev 8 (2026-12-22, Claude Opus): the second round on the code, by the other model family: two regressions of F1's first
   fix, which stopped polling at the answer and left the rest queued. Both adopted, red-first (5.3, 7.1). N1 (medium):
   Escape + Return in one poll pressed the menu's selected row. N2 (low): a closed window + Back opened the box again.
+- rev 9 (2026-12-22, Claude Opus): the menu's translation (#193) put `Ã Æ Õ Ÿ` into the overlay's font, so a stock-font name
+  takes them too: LATIN_STOCK 58, 51 pairs, D4. The Arabic list does not change.
