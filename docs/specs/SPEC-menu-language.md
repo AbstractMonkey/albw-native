@@ -148,7 +148,9 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
   typed, the pill takes 180 dp or what is left. This moves out of `menu_draw` into `ui_header_compute` in
   `ui_layout.c`, so that a host test covers it.
 - **Cue without words:** unless the last input was touch (`g_input_hint_kind`), the button starts with a small `↑`
-  (in Inter already): Up leads here.
+  (in Inter already): Up leads here. A touch counts once the finger is lifted: without the arrow the button is narrower
+  and the search pill moves, and the tap that comes after a controller must meet what it went down on. The same in the
+  picker, whose bottom line goes. A controller's button that opens the menu counts as well, before any press in it.
 - **With focus:** the look of a selected row (thicker outline and the solid bar at the left, so not colour alone) and
   the name in the bright text colour. No row is drawn as selected then. The detail card shows the Menu language row's
   title and help, the footer only the actions that work there. Under the mouse it lights up as a tab does.
@@ -265,7 +267,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - Opened during a search: closing returns to the query; choosing closes the search.
 - If saving fails, the language still applies for this run, and a note says: "The menu language could not be saved. It
   lasts until you close the game."
-- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. The second one
+- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. A finger is
+  judged as it goes down (`vpad_menu_event`), whenever it is lifted, and for sliders, which act at once, too. The second one
   would land beside the picker and close it, or on a row that came under the pointer ("Save state").
 - No "keep this language?" countdown: the way back is short and needs no reading.
 - The two script atlases (5.2) are loaded when the picker opens, for its two names. If one cannot be loaded, its entry
@@ -650,7 +653,7 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | `VALUE` | value pill | the pill takes the room that the label leaves; a smaller margin; smaller, down to 11 dp; cut. **A date is never cut:** `2026-12-22 14:05 (other build)`, `12-22 14:05 (other build)`, `12-22 14:05` |
 | `PILL` | "Default: %s", conflict line | smaller, down to 11 dp; cut |
 | `HELP` | detail card, wrapped | the card's title goes (the row says the same), then smaller, down to 11 dp, then the "Default" pill goes; cut at the card's end, with "…" |
-| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines. It goes when another row is selected |
+| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines, and those down to 9 dp before the end is cut (`ui_footer_note`: a Chinese note at 150% in a window of 640x480). It goes when another row is selected |
 | `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px |
 | `LEGEND` | footer, zoom pill | smaller, down to 11 dp; then whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
 | `PAUSE` | the pause pages' help line (`pause_help`, `pause_view.c:131`; parts joined by four spaces) | smaller, as today |
@@ -844,7 +847,8 @@ handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.6
 - the arrows of a row stand still whatever its value;
 - the footer: no piece cut, the last there, never the last alone; the warning of lost progress whole, with its keys, not under
   10 dp (Chinese 13, Arabic 12); section names; at 100% and 150%;
-- notes, toasts, badges and cards at 100%, with the examples of their comments and the longest button names (`fit-list`). Where the
+- a note in the footer, at 100% and 150%: whole where the English one is;
+- notes in the detail card, toasts, badges and cards at 100%, with the examples of their comments and the longest button names (`fit-list`). Where the
   English does not fit either, the translation may take no more room than the English;
 - each is shorter than its `UI_*_BYTES`.
 
@@ -862,7 +866,7 @@ the shader's text as C++), with and without a halo; the textures go and come wit
 wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
-English); `menu_lang_force_english`.
+English); `menu_lang_force_english`; `plat_system_languages` from the environment and from SDL's list.
 
 **Of the English source** (6.4): `menu_rows_test` (which questions warn, the keys, help and slot hint with a PlayStation
 controller's names, the notes and toasts of the resets and the reload, the F4 row's help, the update status row has a value
@@ -875,7 +879,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `layout_test.c` | `menu_language` read, written, missing, bad |
 | `ui_layout_test.c` | what goes first where a text is too long (6.3): labels, footer pieces, the detail card, value boxes; percent signs; glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight, inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
 | `name_event_test.c` | **The real code in place of its stand-ins:** `menu_move`, `menu_switch` (into the event block it takes from `menu.c`), a menu with all sections, `menu_touch_*`, and in the Android variant the real `vpad_menu_event`. Picker opened, chosen from and closed by keys, controller, mouse and finger; from the rows, a search with results, a search without, an armed prompt. Closing it leaves the menu open and the setting alone; focus back where it was opened from. Up from the first row, Down from the last; Tab, Shift+Tab, LB and RB, then Up, from the middle of Controls and from both searches. Nothing but accept acts on the button; Left / Right at the picker's edges. During a wait for a key, for either target, a click on the globe ends the wait and opens nothing. An atlas that fails: English for this run, the setting kept |
-| the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works |
+| the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works; the second tap of a double tap on each entry, over rows and over sliders, lifted early and late; a tap anywhere on the button or an entry right after a controller's press |
 | `update_ui_test.c`, `update_flow_test.c`, `pause_view_test.c` | they include one source file without `ui_layout.c`: `menu_lang.c` joins their compile line, so their exact English also tests the lookup |
 | `menu_help_fit_test.c` | `ui_detail_compute` in place of its copy |
 | `name_chars_test.c`, `native/arabic/test.cpp` | `Ã Æ Õ Ÿ` and their composed forms on the stock font (5.1); `rtl_visual_line` unchanged |
@@ -1194,3 +1198,18 @@ itself was checked against the code and corrected there first; the translations 
 | the update status has no value box | accepted. The same holds for the values of all action rows ("Resume", "Open", "24 h", the date beside "Load state"): they are only searched, never drawn. Left as it is |
 | "Arabic names show only in Arabic" needs "the game" | the comment says so; each language writes it out |
 | "Cannot load state %d: empty" | stays: the comment says that the slot is empty |
+
+### 14.8 PR 3, two checks before its review
+
+At `71f77714`: the menu used as its players would, with injected events and pictures, and the code read, run and changed line by
+line to see what the tests notice. All seven findings hold, each shown by a failing test first (the French word aside).
+
+| Finding | Ruling | Where |
+|---|---|---|
+| "Search  /", but "/" needs Shift on a German, French, Italian or Spanish keyboard, and the event names the key without it | accepted: what key and Shift give together counts (`SDL_GetKeyFromScancode`), and the number pad's "/". In part for Arabic: SDL names the keys of a keyboard without Latin letters as an American one does, so the key at the place of the American "/" worked; now the one that types it works too | `menu_key_search` |
+| at 150% in a small window a Chinese note in the footer is cut, and with it the folder | accepted, and wider: the longest note (bug report saved) was cut in French, Italian, Spanish and Arabic too, where the English one is whole | 6.3 |
+| "Retour arrière : défaut" reads as "fault" | accepted: "par défaut" | `fr.po` |
+| opened with a controller, the menu names keys until the first press | accepted; older than this work | 4.1 |
+| the second tap of a double tap moves a slider, or presses a row when it is lifted after the 350 ms | accepted | 4.2 |
+| the first tap after a controller's press can miss the button or an entry | accepted | 4.1 |
+| eleven changed lines that no test notices | accepted: each is noticed now | 8 |

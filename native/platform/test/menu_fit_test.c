@@ -297,24 +297,29 @@ static void test_text(const Text *t, const char *s) {
         if (!is(t, "Search")) fits("section tab", s, ui_tab_px(&wl), wl.section_tab[0].w - (m->bp == UI_BP_DESKTOP ? 28.0f : 8.0f) * dp);
     }
     if (has(t, "legend")) test_legend(t, s);
+    UiDetailLayout d = { 0 };
+    if (has(t, "note")) ui_detail_compute(&d, &wl, "-", 0, 1, s, NULL);
+    if (has(t, "note") && d.note.w <= 0.0f) {   /* no detail card: one or two lines in the footer, as whole as the English note */
+        ui_footer_note(&tl, s, &wl);
+        if (tl.cut) {
+            int l = menu_lang_get();
+            float w = ui_text_width(s, tl.px);
+            lang(ML_EN);
+            ui_footer_note(&tl, t->en, &wl);
+            lang(l);
+            if (!tl.cut) fault("note in the footer", s, w, ui_footer_box(&wl).w * 2.0f);
+        }
+    }
     if (at.scale > 100) return;
     /* on the game's top screen, as wide as the window at most: the line under the pause pages, the title's prompt */
     if (has(t, "pause") || strstr(s, "{A}")) fits("line on the picture", s, 15.0f, window.w * 0.96f);
-    if (has(t, "note")) {   /* the detail card, else one or two lines in the footer */
-        UiDetailLayout d;
-        ui_detail_compute(&d, &wl, "-", 0, 1, s, NULL);
-        if (d.note.w > 0.0f) {
-            int more = hidden(s, d.note, d.note_px);
-            if (more > 0) {
-                UiDetailLayout e;
-                ui_detail_compute(&e, &wl, "-", 0, 1, t->en, NULL);
-                int en = hidden(t->en, e.note, e.note_px);
-                if (more > en) fault("note, lines that do not show", s, (float)more, (float)en);
-            }
-        } else {
-            ui_text_lines(&tl, s, ui_footer_box(&wl), ui_dp_px(m, ui_text_dp(12.0f)), ui_dp_px(m, ui_least_dp(11.0f)));
-            float en = ui_text_width(t->en, tl.px), w = ui_text_width(s, tl.px);
-            if (tl.cut && w > en) fault("note in the footer", s, w, en);
+    if (d.note.w > 0.0f) {
+        int more = hidden(s, d.note, d.note_px);
+        if (more > 0) {
+            UiDetailLayout e;
+            ui_detail_compute(&e, &wl, "-", 0, 1, t->en, NULL);
+            int en = hidden(t->en, e.note, e.note_px);
+            if (more > en) fault("note, lines that do not show", s, (float)more, (float)en);
         }
     }
     if (has(t, "toast")) {

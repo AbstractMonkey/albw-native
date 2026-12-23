@@ -1160,8 +1160,10 @@ suite_layout() {
     # marked), then the lookup on its fixture's table
     python3 tools/tests/gen_menu_lang_test.py || return 1
     python3 tools/gen_menu_lang.py check || return 1
+    # (platform.c ALBW_SYSTEM_LANGUAGES_BLOCK: the computer's languages, on Linux and from SDL)
+    sed -n '/ALBW_SYSTEM_LANGUAGES_BLOCK_BEGIN/,/ALBW_SYSTEM_LANGUAGES_BLOCK_END/p' native/platform/platform.c > "$TMP/system_languages_block.inc" || return 1
     for m in "${ARCHES[@]}"; do
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform \
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Inative/platform -I"$TMP" \
             -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
             native/platform/menu_lang.c native/platform/test/menu_lang_test.c -o "$TMP/menu_lang_test$m" || return 1
         "$TMP/menu_lang_test$m" || return 1

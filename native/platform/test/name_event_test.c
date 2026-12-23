@@ -43,6 +43,7 @@ enum {
     SDLK_RETURN = 1, SDLK_KP_ENTER, SDLK_ESCAPE, SDLK_AC_BACK, SDLK_BACKSPACE, SDLK_UP, SDLK_DOWN, SDLK_TAB, SDLK_F11,
     SDLK_LEFT, SDLK_RIGHT, SDLK_PAGEUP, SDLK_PAGEDOWN, SDLK_SPACE, SDLK_PLUS, SDLK_EQUALS, SDLK_KP_PLUS, SDLK_MINUS,
     SDLK_KP_MINUS, SDLK_DELETE, SDLK_P, SDLK_F5, SDLK_F9, SDLK_F10, SDLK_SLASH, SDLK_F, SDLK_T,
+    SDLK_7, SDLK_KP_DIVIDE,   /* (keys_off has a bit for 31) */
 };
 enum { SDL_KMOD_ALT = 1, SDL_KMOD_CTRL = 2, SDL_KMOD_GUI = 4, SDL_KMOD_SHIFT = 8 };
 enum {
@@ -78,6 +79,10 @@ static bool SDL_PollEvent(SDL_Event *e) {
     *e = queue[0];
     memmove(queue, queue + 1, (size_t)--queued * sizeof *queue);
     return e->type != FRAME_END;
+}
+/* a German keyboard: "/" is Shift+7, and the event names the 7. (Scancodes are the keys' numbers here) */
+static SDL_Keycode SDL_GetKeyFromScancode(int scancode, SDL_Keymod mod, bool key_event) {
+    return !key_event && scancode == SDLK_7 && (mod & SDL_KMOD_SHIFT) ? SDLK_SLASH : (SDL_Keycode)scancode;
 }
 static float SDL_GetWindowPixelDensity(SDL_Window *w) { (void)w; return 1.0f; }
 static int SDL_GetWindowID(SDL_Window *w) { return *w; }
@@ -131,6 +136,8 @@ static void input_handle_event(const SDL_Event *e) {
     if (e->type == SDL_EVENT_KEY_DOWN) captured = 1;
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) captured = 2;
 }
+static int opened_by_pad;
+static int input_menu_by_pad(void) { return opened_by_pad; }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
 static void input_capture_reset(void) { captured = 0; }
@@ -189,6 +196,7 @@ static UiWorkspaceLayout g_menu_wl;
 static UiHeaderLayout g_menu_hdr;
 static int menu_row, saves, found, slides, binds;
 static int full, full_w, full_h, accepted;   /* accepted: the last plain row that was activated */
+static int all_sliders;                      /* full: each row is a slider */
 static float full_ds;
 static int line, fails;
 /* one row: a step leads to the language button, the next one back */
@@ -245,7 +253,7 @@ static int menu_collect_items(int sec, int *out, int max_n) {
     if (!full) { out[0] = menu_row; return 1; }
     int n = 0;   /* a search finds four */
     if (g_search_on) out[n++] = MI_MENU_LANG, out[n++] = MI_ZOOM, out[n++] = MI_PLAIN + 9, out[n++] = MI_PLAIN + 22;
-    else while (n < 20 && n < max_n && full_rows[sec][n]) out[n] = full_rows[sec][n], n++;
+    else while (n < 20 && n < max_n && full_rows[sec][n]) out[n] = all_sliders ? MI_ZOOM : full_rows[sec][n], n++;
     return n;
 }
 static int menu_find_item(int mi, int *sec, int *row) {
@@ -350,6 +358,7 @@ static int picker_open(void) { return g_lang_pick; }
 
 #define ACUTE "\xCC\x81"   /* U+0301 */
 #define KEY(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
+#define REPEAT(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k, .repeat = true}}
 #define KEY_UP(k) {.type = SDL_EVENT_KEY_UP, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
 #define TEXT(s) {.type = SDL_EVENT_TEXT_INPUT, .text = {s}}
 #define PAD(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {0, SDL_GAMEPAD_BUTTON_##b}}
@@ -697,6 +706,13 @@ static void test_way_to_the_button(void) {
     EV(PAD(RIGHT_STICK), {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_RETURN, .repeat = true}});
     STATE(ON_BUTTON, 0, ML_EN);
     CHECK(!g_zoom_preview_active && g_menu_sel == 0);
+    open_menu(ML_EN, UI_SEC_CONTROLS, 3);   /* hold-to-toggle neither, with a binding's row as the last one */
+    later();
+    g_menu_lang_focus = 1;
+    EV(PAD(RIGHT_STICK), KEY(T));
+    STATE(ON_BUTTON, 0, ML_EN);
+    open_menu(ML_EN, 1, 0);
+    EV(KEY(UP));
     /* the mouse over it: lit, no focus; over a row: the row */
     ev(hover(g_menu_hdr.lang));
     CHECK(g_hover_lang && g_menu_lang_focus);
@@ -816,6 +832,41 @@ static void test_picker(void) {
     EV(KEY(RETURN), KEY(DOWN), KEY(RETURN));   /* a choice ends it */
     STATE(ON_BUTTON, 0, ML_FR);
     CHECK(!g_search_on && !text_input && !found);
+    /* Enter held since it opened the list chooses nothing in it; the arrows repeat */
+    EV(KEY(RETURN), REPEAT(RETURN), REPEAT(SPACE), REPEAT(ESCAPE));
+    STATE(ON_BUTTON, 1, ML_FR);
+    EV(KEY(DOWN), REPEAT(DOWN));
+    CHECK(shown.sel == ML_IT);
+    EV(KEY(ESCAPE));
+    /* a controller's events reach input.c in the list as well: which one is active, its stick */
+    EV(KEY(RETURN));
+    input_events = 0;
+    EV(PAD(DPAD_DOWN), PAD(LEFT_SHOULDER), STICK(-30000), STICK(0));
+    CHECK(input_events == 4 && g_input_hint_kind == 1);
+    EV(PAD(EAST));
+    /* a row lit by the mouse is not lit behind the list */
+    ev(hover(g_menu_wl.rows[1].label));
+    CHECK(g_hover_row == 1);
+    EV(KEY(UP), KEY(UP), KEY(RETURN));
+    CHECK(g_lang_pick && g_hover_row < 0 && g_hover_sec < 0);
+    EV(KEY(ESCAPE));
+#ifndef ALBW_ANDROID
+    /* a finger on a computer comes as a click after it: it is no mouse, and the list shows no keys */
+    EV(FINGER(0.5f, 0.5f));
+    later();
+    SDL_Event by_touch = click(g_menu_hdr.lang);
+    by_touch.button.which = SDL_TOUCH_MOUSEID;
+    ev(by_touch);
+    STATE(ON_BUTTON, 1, ML_FR);
+    CHECK(!shown.foot);
+    later();
+    by_touch = click(g_lang_box.line);
+    by_touch.button.which = SDL_TOUCH_MOUSEID;
+    ev(by_touch);
+    CHECK(!shown.foot && g_input_hint_kind == 2);
+    g_ui_touch_seen = 0;
+    EV(KEY(ESCAPE));
+#endif
     /* the setting is not searched for a second time: the same entry again is saved and stays */
     EV(KEY(RETURN), KEY(RETURN));
     STATE(ON_BUTTON, 0, ML_FR);
@@ -884,7 +935,23 @@ static void test_language_start(void) {
     EV(KEY(DOWN), KEY(RETURN));
     STATE(ON_BUTTON, 0, ML_ES);
     CHECK(menu_lang_get() == ML_ES && menu_lang_setting() == ML_ES);
-    /* Auto follows the game language that the player chose, else the computer's */
+    /* ... read as the game starts; a bad one is as none */
+    static const struct { const char *is; int lang; } var[] = { { "pt", ML_PT }, { "Chinese", ML_ZH }, { "auto", ML_DE }, { "xx", ML_FR }, { "", ML_FR } };
+    for (size_t i = 0; i < sizeof var / sizeof *var; i++) {
+        g_layout_cfg.menu_language = ML_FR;
+        setenv("ALBW_MENU_LANGUAGE", var[i].is, 1);
+        menu_lang_start();
+        CHECK(menu_lang_get() == var[i].lang && g_layout_cfg.menu_language == ML_FR);
+    }
+    unsetenv("ALBW_MENU_LANGUAGE");
+    menu_lang_start();
+    CHECK(menu_lang_get() == ML_FR);
+    /* Auto follows ALBW_LANGUAGE, else the game language that the player chose, else the computer's */
+    setenv("ALBW_LANGUAGE", "it", 1);
+    g_layout_cfg.language = ML_AR;
+    open_menu(ML_AUTO, 1, 0);
+    CHECK(menu_lang_get() == ML_IT && !strcmp(g_menu_lang_why, "auto: ALBW_LANGUAGE"));
+    unsetenv("ALBW_LANGUAGE");
     g_layout_cfg.language = ML_AR;
     open_menu(ML_AUTO, 1, 0);
     CHECK(menu_lang_get() == ML_AR && !strcmp(g_menu_lang_why, "auto: game language"));
@@ -895,6 +962,23 @@ static void test_language_start(void) {
     system_language = "de_DE";
 }
 
+/* what opened the menu decides which buttons it names, before the first press in it */
+static void test_opened_by(void) {
+#ifdef ALBW_ANDROID
+    enum { TAP = 2, KEYS = 1 };   /* (Back is no keyboard: as before) */
+#else
+    enum { TAP = 0, KEYS = 0 };
+#endif
+    opened_by_pad = 1;
+    menu_opened_by(0);
+    CHECK(g_input_hint_kind == 1);
+    opened_by_pad = 0;
+    menu_opened_by(0);
+    CHECK(g_input_hint_kind == KEYS);
+    menu_opened_by(1);   /* the on-screen MENU button */
+    CHECK(g_input_hint_kind == TAP);
+}
+
 #ifdef ALBW_ANDROID
 static SDL_Event finger(int type, int id, UiRect r) {
     return (SDL_Event){.type = type, .tfinger = {.fingerID = (SDL_FingerID)id, .x = (r.x + r.w / 2) / full_w, .y = (r.y + r.h / 2) / full_h}};
@@ -903,6 +987,65 @@ static SDL_Event finger(int type, int id, UiRect r) {
 #define F_MOVE(r) finger(SDL_EVENT_FINGER_MOTION, 1, r)
 #define F_UP(r) finger(SDL_EVENT_FINGER_UP, 1, r)
 static void tap(UiRect r) { ev(F_DOWN(r)), ev(F_UP(r)); }
+/* the second tap of a double tap does nothing in what came under it, whenever it is lifted: every language, every row */
+static void test_double_taps(void) {
+    for (all_sliders = 0; all_sliders < 2; all_sliders++) {
+        int over = 0;   /* entries over a row, or over its slider */
+        for (int lang = ML_AUTO; lang < ML_COUNT; lang++)
+            for (int late = 0; late < 2; late++) {
+                open_menu(ML_EN, UI_SEC_CONTROLS, 5);
+                tap(g_menu_hdr.lang);
+                later();
+                UiRect on = g_lang_box.entry[lang], track = g_menu_wl.rows[0].slider_track;
+                if (all_sliders && track.x + track.w / 2 > on.x && track.x + track.w / 2 < on.x + on.w) on.x = track.x, on.w = track.w;
+                tap(on);
+                now_ns += 200000000ull;
+                ev(F_DOWN(on));
+                now_ns += late ? 200000000ull : 50000000ull;
+                ev(F_MOVE(on)), ev(F_UP(on));
+                STATE(ON_BUTTON, 0, lang);
+                CHECK(!accepted && !slides && g_bind_wait < 0 && !g_menu_scroll_y && g_menu_cur == UI_SEC_CONTROLS);
+                UiHitResult r = ui_workspace_hit(&g_menu_wl, on.x + on.w / 2, on.y + on.h / 2);
+                later();
+                tap(on);   /* a tap of its own */
+                if (r.kind != (all_sliders ? UI_HIT_ROW_SLIDER : UI_HIT_ROW)) continue;
+                over++;
+                CHECK(slides || accepted || g_bind_wait >= 0);
+            }
+        CHECK(over > 0);
+    }
+    all_sliders = 0;
+    /* the other way: the second tap on the button, over an entry, X or beside the list */
+    open_menu(ML_EN, 1, 0);
+    UiRect lang = g_menu_hdr.lang;
+    tap(lang);
+    now_ns += 200000000ull;
+    ev(F_DOWN(lang));
+    now_ns += 200000000ull;
+    ev(F_UP(lang));
+    STATE(ON_BUTTON, 1, ML_EN);
+}
+/* after a controller: the button and the list keep their places until the finger is lifted, so that the tap counts */
+static void test_tap_after_pad(void) {
+    for (int i = 0; i < 20; i++) {
+        open_menu(ML_EN, UI_SEC_CONTROLS, 0);
+        EV(PAD(DPAD_DOWN));
+        UiRect b = g_menu_hdr.lang, at = { b.x + b.w * ((float)i + 0.5f) / 20.0f, b.y + b.h / 2, 0, 0 };
+        tap(at);
+        STATE(ON_BUTTON, 1, ML_EN);
+        CHECK(!boxes && g_input_hint_kind == 2 && !shown.foot);
+        EV(KEY(AC_BACK));
+        for (int lang = ML_AUTO; lang < ML_COUNT; lang++) {
+            open_menu(ML_EN, UI_SEC_CONTROLS, 0);
+            EV(PAD(DPAD_UP), PAD(SOUTH));
+            CHECK(shown.foot);
+            later();
+            b = g_lang_box.entry[lang];
+            tap((UiRect){ b.x + b.w / 2, b.y + b.h * ((float)i + 0.5f) / 20.0f, 0, 0 });
+            STATE(ON_BUTTON, 0, lang);
+        }
+    }
+}
 static void test_picker_fingers(void) {
     static const float views[2][2] = { { 1080, 2400 }, { 2400, 1080 } };
     for (int v = 0; v < 2; v++) {
@@ -987,8 +1130,11 @@ static void test_picker_fingers(void) {
         /* a swipe over the list scrolls nothing behind it */
         open_menu(ML_EN, UI_SEC_CONTROLS, 0);
         tap(g_menu_hdr.lang);
+        later();
         ev(F_DOWN(de)), ev(F_MOVE(fr)), ev(F_MOVE(g_lang_box.entry[ML_AUTO])), ev(F_UP(g_lang_box.entry[ML_AUTO]));
         CHECK(!g_menu_scroll_y && g_lang_pick);
+        test_double_taps();
+        test_tap_after_pad();
     }
     view(1280, 720, 1);
 }
@@ -1005,6 +1151,7 @@ static void test_menu_language(void) {
     test_picker();
     test_picker_and_bindings();
     test_language_start();
+    test_opened_by();
 #ifdef ALBW_ANDROID
     test_picker_fingers();
 #endif
@@ -1134,6 +1281,12 @@ int main(void) {
 
     /* the search: closed with the menu, no jump and nothing typed */
     MENU(EVENTS(KEY(SLASH), NEXT_FRAME, TEXT("v"), PAD(START), PAD(SOUTH), TEXT("x"), KEY(RETURN)), 0, 0, "v");
+
+    /* ... the key of its "/": also where that takes Shift (the event has the 7), and the number pad's; held, it is one press */
+#define SHIFT_7(r) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_7, .scancode = SDLK_7, .mod = SDL_KMOD_SHIFT, .repeat = r}}
+    MENU(EVENTS(SHIFT_7(false), TEXT("v")), 0, 0, "v");
+    MENU(EVENTS(KEY(KP_DIVIDE), TEXT("v")), 0, 0, "v");
+    MENU(EVENTS(SHIFT_7(true), KEY(7), TEXT("v")), 0, 0, "");
 
     /* ... Backspace deletes, and the query's length cuts, whole characters */
 #define Q60 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

@@ -397,9 +397,16 @@ static void test_l3_r3_and_suppression(void) {
     /* L3 alone opens pause menu on press edge without triggering R3 screen flip */
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
     step_frame(&pi);
-    CHECK(pi.menu == 1 && pi.screen == 0);
+    CHECK(pi.menu == 1 && pi.screen == 0 && input_menu_by_pad());
     step_frame(&pi);
     CHECK(pi.menu == 0 && pi.screen == 0);   /* holding does not re-trigger */
+    /* F1 opens it as well, with L3 still held: the keyboard's press, that time */
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.scancode = SDL_SCANCODE_F1;
+    input_handle_event(&ev);
+    step_frame(&pi);
+    CHECK(pi.menu == 1 && !input_menu_by_pad());
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
     step_frame(&pi);
     CHECK(pi.menu == 0 && pi.screen == 0);

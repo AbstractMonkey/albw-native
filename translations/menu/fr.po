@@ -2290,7 +2290,7 @@ msgstr "Toucher : section / élément   |   Glisser : curseurs   |   Balayer : l
 #. keys and what they do; Tab is a key
 #: native/platform/menu.c
 msgid "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close"
-msgstr "Haut/Bas : choisir   |   Gauche/Droite : régler   |   Tab : section   |   Entrée : valider   |   Retour arrière : défaut   |   Échap : fermer"
+msgstr "Haut/Bas : choisir   |   Gauche/Droite : régler   |   Tab : section   |   Entrée : valider   |   Retour arrière : par défaut   |   Échap : fermer"
 
 #. legend
 #. X is the button at the top right
@@ -2308,7 +2308,7 @@ msgstr "Haut/Bas   |   Tab   |   Entrée : valider   |   Échap : fermer"
 #. keys and what they do; "Zoom": the distance of the camera
 #: native/platform/menu.c
 msgid "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close"
-msgstr "Gauche/Droite : distance   |   P / clic sur l'aperçu : voir en jeu   |   Retour arrière : défaut   |   Échap : fermer"
+msgstr "Gauche/Droite : distance   |   P / clic sur l'aperçu : voir en jeu   |   Retour arrière : par défaut   |   Échap : fermer"
 
 #. card
 #. on the title screen. {A} is the picture of the A button

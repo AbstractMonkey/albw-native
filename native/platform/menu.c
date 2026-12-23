@@ -2482,7 +2482,8 @@ static UiLangPicker g_lang_box;   /* its boxes, set by menu_draw */
 static int g_lang_box_valid;      /* ... since it opened */
 static uint64_t g_lang_changed_ns;   /* when it opened or closed */
 
-/* the second click of a double click is not the menu's (or the picker's) that has come under the pointer */
+/* the second click of a double click is not the menu's (or the picker's) that has come under the pointer. (A finger: asked as
+ * it goes down, vpad_menu_event) */
 static int menu_lang_click_early(void) {
     return g_lang_changed_ns && plat_ticks_ns() - g_lang_changed_ns < 350000000ull;
 }
@@ -2549,6 +2550,15 @@ static int menu_key_fullscreen(const SDL_Event *e) {   /* F11, Alt+Enter */
     SDL_Keymod mod = e->key.mod;
     return e->key.key == SDLK_F11 || ((e->key.key == SDLK_RETURN || e->key.key == SDLK_KP_ENTER) && (mod & SDL_KMOD_ALT) &&
                                       !(mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)));
+}
+
+/* the search's key, as its button names it: "/", also where the keyboard has it on Shift (the event names the key without
+ * it: 7 on a German one); the number pad's; Ctrl+F */
+static int menu_key_search(const SDL_Event *e) {
+    SDL_Keycode k = e->key.key;
+    if (e->key.repeat) return 0;
+    if (k == SDLK_SLASH || k == SDLK_KP_DIVIDE || (k == SDLK_F && (e->key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)))) return 1;
+    return SDL_GetKeyFromScancode(e->key.scancode, e->key.mod, false) == SDLK_SLASH;
 }
 
 /* the open picker. 1: the event is done; 0: one of those that go on as in the menu (the window, controllers, a release) */
@@ -2697,7 +2707,7 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
         if (g_lang_box_valid && ui_lang_picker_hit(&g_lang_box, mx, my) == g_lang_down) menu_lang_click(mx, my);
         return;
     }
-    if (!g_menu_wl_valid || menu_lang_click_early()) return;
+    if (!g_menu_wl_valid) return;
     if (menu_hit_lang(mx, my)) {
         menu_lang_open(1);
         return;
@@ -2944,7 +2954,11 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         g_bind_wait = -1;
         return;
     }
-    if (vpad_menu_event(e)) { g_input_hint_kind = 2; return; }
+    if (vpad_menu_event(e)) {
+        /* once it is lifted: without the keys' hints the button and the list's entries move, away from under it */
+        if (e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED) g_input_hint_kind = 2;
+        return;
+    }
     if (g_lang_pick && menu_lang_event(e)) return;
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) {
         if (g_confirm_mi >= 0) { menu_disarm_confirm(); return; }
@@ -3060,7 +3074,6 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         SDL_Keycode k = e->key.key;
         SDL_Keymod mod = e->key.mod;
         int shift = (mod & SDL_KMOD_SHIFT) != 0;
-        int ctrl_gui = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
 
         if (!e->key.repeat && menu_key_fullscreen(e)) {
             plat_fullscreen_toggle((int)e->key.scancode);
@@ -3120,7 +3133,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         else if ((k == SDLK_F5 || k == SDLK_F9 || k == SDLK_F10) && !e->key.repeat) {
             plat_layout_event(e);
         }
-        else if (!e->key.repeat && (k == SDLK_SLASH || (k == SDLK_F && ctrl_gui))) {
+        else if (menu_key_search(e)) {
             menu_search_open(1);
         }
         else if (k == SDLK_T && !e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n) {
@@ -3348,13 +3361,13 @@ static MENU_NOINLINE void menu_lang_choose(int setting) {
     menu_lang_apply(menu_lang_resolved(setting));
     if (unsaved) menu_set_note("%s", TR(NOTE, "The menu language could not be saved. It lasts until you close the game."));
 }
-/* ALBW_MENU_EVENT_BLOCK_END */
 /* plat_init, once there is a GL context */
 static MENU_NOINLINE void menu_lang_start(void) {
     const char *v = getenv("ALBW_MENU_LANGUAGE");   /* for this run only: not written to layout.cfg unless one is picked */
     g_menu_lang_env = v && *v ? layout_menu_language(v) : -1;
     menu_lang_apply(menu_lang_resolved(menu_lang_setting()));
 }
+/* ALBW_MENU_EVENT_BLOCK_END */
 
 /* ------------------------------------------------------------------ Workspace Rendering */
 /* PR #152 D1: the controller legends name the buttons that really confirm, cancel, reset and do the
@@ -3701,7 +3714,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             int k = ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx);
             ui_text_clipped_left(lr, 0.0f, fpx, UI_COL_GOLD, fit[k]);
         } else if (g_menu_wl.detail_card.w <= 0.0f && g_menu_note_live[0]) {
-            ui_text_fitted(lr, sub_px, small_px, UI_COL_GOLD, g_menu_note_live);
+            UiTextLines t;
+            ui_footer_note(&t, g_menu_note_live, &g_menu_wl);
+            ui_text_drawn(lr, &t, UI_COL_GOLD, g_menu_note_live);
         } else {
             const char *legend =
                 g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_MAIN) :
@@ -3743,6 +3758,17 @@ static MENU_NOINLINE void menu_run_begin(void) {
     g_menu_opened_ns = plat_ticks_ns();
     g_menu_lang_focus = g_lang_pick = g_hover_lang = 0;
     interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
+}
+
+/* plat_poll: MENU or QUIT opens the menu. Whose buttons it names until the first press in it; tap: the on-screen MENU button */
+static MENU_NOINLINE void menu_opened_by(int tap) {
+    if (input_menu_by_pad()) g_input_hint_kind = 1;
+#ifdef ALBW_ANDROID
+    else if (tap) g_input_hint_kind = 2;   /* (its Back is no keyboard: as before) */
+#else
+    else g_input_hint_kind = 0;
+    (void)tap;
+#endif
 }
 
 static MENU_NOINLINE void menu_run_end(void) {

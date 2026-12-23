@@ -603,18 +603,23 @@ static UI_DRAW_NOINLINE void ui_draw_wrapped_text(UiRect box, float px, UiCol c,
     }
 }
 
+/* the one or two lines of ui_text_lines, at the start of r */
+static UI_DRAW_NOINLINE void ui_text_drawn(UiRect r, const UiTextLines *t, UiCol c, const char *s) {
+    if (t->lines < 2) {
+        ui_text_in(r, -1, 0.0f, t->px, c, s);
+        return;
+    }
+    for (int i = 0; i < 2; i++)
+        ui_text_line(r, ui_baseline_center_y((UiRect){ r.x, r.y + r.h * 0.5f + ((float)i - 1.0f) * t->px * ui_font_line_height_em(),
+                                                       r.w, t->px * ui_font_line_height_em() }, t->px), t->px, c, s, &t->wrap, i);
+}
+
 /* a text at the start of r in one line, smaller or in two lines when it is too long (ui_text_lines) */
 static UI_DRAW_NOINLINE void ui_text_fitted(UiRect r, float px, float min_px, UiCol c, const char *s) {
     UiTextLines t;
     if (!s || !*s || r.w <= 0.0f) return;
     ui_text_lines(&t, s, r, px, min_px);
-    if (t.lines < 2) {
-        ui_text_in(r, -1, 0.0f, t.px, c, s);
-        return;
-    }
-    for (int i = 0; i < 2; i++)
-        ui_text_line(r, ui_baseline_center_y((UiRect){ r.x, r.y + r.h * 0.5f + ((float)i - 1.0f) * t.px * ui_font_line_height_em(),
-                                                       r.w, t.px * ui_font_line_height_em() }, t.px), t.px, c, s, &t.wrap, i);
+    ui_text_drawn(r, &t, c, s);
 }
 
 /* ALBW_UI_BATCH_BLOCK_END */

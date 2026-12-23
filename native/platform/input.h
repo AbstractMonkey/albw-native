@@ -260,6 +260,8 @@ void input_suppress_pad_button_until_release(uint32_t id, int button);
 /* The left stick on any controller past the pause menu's threshold now: 1 up / down, 2 left / right, 3 both. */
 #define IN_MENU_STICK 20000
 int input_menu_stick(void);
+/* 1: the MENU or QUIT press that the last input_update reported was a controller's, not the keyboard's */
+int input_menu_by_pad(void);
 /* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
  * release before it fires again, a SCREEN button held across it does not flip on release, and a MENU / QUIT /
  * SCREEN key pressed in it is forgotten. */

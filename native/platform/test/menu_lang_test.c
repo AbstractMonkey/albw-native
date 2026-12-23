@@ -3,7 +3,9 @@
  * with -DMENU_LANG_DATA="<the fixture's header>". */
 #include "menu_lang.h"
 
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures;
@@ -202,6 +204,55 @@ static void linux_list(void) {
     }
 }
 
+/* platform.c plat_system_languages (ALBW_SYSTEM_LANGUAGES_BLOCK) as on Linux, then as on Windows and Android */
+#define plat_system_languages languages_linux
+#include "system_languages_block.inc"
+#undef plat_system_languages
+#undef ALBW_WINDOWS
+#define ALBW_WINDOWS
+typedef struct { const char *language, *country; } SDL_Locale;
+static SDL_Locale *locales[5];
+static int n_locales, freed;
+static SDL_Locale **SDL_GetPreferredLocales(int *n) { *n = n_locales; return n_locales ? locales : NULL; }
+static void SDL_free(void *p) { freed += p == (void *)locales; }
+#define plat_system_languages languages_sdl
+#include "system_languages_block.inc"
+#undef plat_system_languages
+
+static int first_of(char list[][24], int n) {   /* what Auto makes of the list */
+    const char *tag[4], *why;
+    for (int i = 0; i < n; i++) tag[i] = list[i];
+    return menu_lang_resolve(ML_AUTO, NULL, 0, tag, n, &why);
+}
+static void system_languages(void) {
+    char out[4][24];
+    static const char *const var[] = { "LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG" }, *const is_[] = { "it:ar", "fr_FR", "de_DE", "es_ES" };
+    static const char *const want[] = { "it", "fr_FR", "de_DE", "es_ES" };
+    for (int v = 0; v < 4; v++) setenv(var[v], is_[v], 1);
+    num("Linux: all four set", languages_linux(out, 4), 3);
+    for (int v = 0; v < 4; v++) {   /* without the one before */
+        languages_linux(out, 4);
+        is(var[v], out[0], want[v]);
+        unsetenv(var[v]);
+    }
+    num("Linux: none set", languages_linux(out, 4), 0);
+
+    static SDL_Locale has[] = { { "zh", "TW" }, { NULL, "CH" }, { "de", NULL }, { "fr", "FR" }, { "pt", "BR" } };
+    for (int i = 0; i < 5; i++) locales[i] = &has[i];
+    n_locales = 5;
+    num("SDL's list", languages_sdl(out, 4), 4);
+    is("language and country", out[0], "zh_TW");
+    is("a language alone", out[1], "de");
+    is("the last one", out[3], "pt_BR");
+    num("Traditional Chinese, then German", first_of(out, 4), ML_DE);
+    num("a list with less room", languages_sdl(out, 2), 2);
+    has[0].country = "CN";
+    num("the list", first_of(out, languages_sdl(out, 4)), ML_ZH);
+    num("SDL's list freed", freed, 3);
+    n_locales = 0;
+    num("SDL has none", languages_sdl(out, 4), 0);
+}
+
 static void names(void) {
     static const char *const own[ML_COUNT] = { "", "English", "Français", "Deutsch", "Italiano", "Español", "العربية",
                                                "Português (Brasil)", "简体中文" };
@@ -223,6 +274,7 @@ int main(void) {
     tags();
     auto_choice();
     linux_list();
+    system_languages();
     names();
     if (failures) {
         fprintf(stderr, "menu_lang_test: %d failed\n", failures);

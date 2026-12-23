@@ -233,7 +233,7 @@ static struct timespec in_mtime_loaded;
 static char in_last_err[1024], in_err_ret[1024];
 /* controllers: edge detection on held state. Start "held" (and SCREEN spoiled) so a MENU / QUIT /
  * SCREEN button already down at boot needs a release first; input_require_fresh_press() re-arms. */
-static int in_menu_prev = 1, in_quit_prev = 1;
+static int in_menu_prev = 1, in_quit_prev = 1, in_menu_by_pad;
 static int in_kb_menu_ev, in_kb_quit_ev, in_kb_screen_ev, in_screen_prev, in_screen_spoiled = 1;
 static unsigned in_frame_count;
 static char in_cap_name[48];
@@ -1057,6 +1057,7 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     in->controllers = in_npads;
     in->menu = (menu && !in_menu_prev) || in_kb_menu_ev;
     int quit_now = (quit && !in_quit_prev) || in_kb_quit_ev;
+    in_menu_by_pad = ((menu && !in_menu_prev) || (quit && !in_quit_prev)) && !in_kb_menu_ev && !in_kb_quit_ev;
     /* controller SCREEN (right-stick click) fires on release, and only if MENU / QUIT was not held
      * meanwhile: prevents staggered L3+R3 (legacy combo or muscle memory), or a SCREEN button that
      * is part of a QUIT chord, from flipping the screen around opening the menu */
@@ -1694,6 +1695,8 @@ void input_suppress_pad_button_until_release(uint32_t id, int button) {
     if (p) p->hidden |= 1ull << button;
     pthread_mutex_unlock(&in_mu);
 }
+
+int input_menu_by_pad(void) { return in_menu_by_pad; }
 
 int input_menu_stick(void) {
     int axes = 0;

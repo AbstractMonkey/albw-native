@@ -418,6 +418,8 @@ float ui_label_min_px(const UiMetrics *m);   /* a label's (ui_text_lines) */
 /* one size for the two buttons of an armed row: px, smaller where a text needs it, down to 10 px */
 float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes, const char *no);
 UiRect ui_footer_box(const UiWorkspaceLayout *wl);   /* the footer's text */
+/* a note there, where there is no detail card: ui_text_lines, and down to 9 dp before the end of it (a folder) is cut */
+void ui_footer_note(UiTextLines *t, const char *s, const UiWorkspaceLayout *wl);
 
 /* The detail card of the selected row (wl->detail_card), top down; a box of zero size is not shown */
 typedef struct {

@@ -435,6 +435,7 @@ static void plat_qol_gl_reset(void);
 static __attribute__((noinline)) void ui_gl_reset(void);
 static __attribute__((noinline)) void menu_lang_apply(int lang);
 static __attribute__((noinline)) void menu_lang_start(void);
+static __attribute__((noinline)) void menu_opened_by(int tap);
 static void plat_qol_cursor_show(void);
 /* perf metrics (perf.c, #included after qol_plat.c) */
 static void perf_init(void);
@@ -1070,6 +1071,7 @@ static void plat_pick_hybrid_gpu(void) {
 }
 #endif
 
+/* ALBW_SYSTEM_LANGUAGES_BLOCK_BEGIN (platform/test/menu_lang_test.c) */
 /* the languages the user of this computer or phone prefers, best first, e.g. "de_DE" (menu_lang.h menu_lang_from_tag) */
 static __attribute__((noinline)) int plat_system_languages(char out[][24], int max) {
 #if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)   /* the display languages, in order */
@@ -1083,6 +1085,7 @@ static __attribute__((noinline)) int plat_system_languages(char out[][24], int m
     return menu_lang_linux_list(getenv("LANGUAGE"), getenv("LC_ALL"), getenv("LC_MESSAGES"), getenv("LANG"), out, max);
 #endif
 }
+/* ALBW_SYSTEM_LANGUAGES_BLOCK_END */
 
 int plat_init(const char *title, const PlatConfig *c) {
     cfg = *c;
@@ -3115,8 +3118,11 @@ int plat_poll(void) {
      * stick click; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
 #ifdef ALBW_ANDROID
     vpad_poll();   /* touch_controls auto: a controller came or went */
-    if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
+    int menu_tap = vpad_menu_tap();   /* the MENU button of the on-screen controls */
+    if (menu_tap) in.menu = 1;
     if (vpad_screen_tap()) in.screen = 1;   /* their SCREEN button (single-screen landscape): the SCREEN binding */
+#else
+    int menu_tap = 0;
 #endif
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
@@ -3131,6 +3137,7 @@ int plat_poll(void) {
         }
         g_menu_open = 1;
         g_menu_note[0] = 0;
+        menu_opened_by(menu_tap);
         plat_qol_menu_opened();
     }
     int ss_active = plat_single_screen_active();

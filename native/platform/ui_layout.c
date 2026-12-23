@@ -838,6 +838,17 @@ UiRect ui_footer_box(const UiWorkspaceLayout *wl) {
     return (UiRect){ wl->footer.x + 4.0f * dp, wl->footer.y + 4.0f * dp, wl->footer.w - 8.0f * dp, wl->footer.h - 4.0f * dp };
 }
 
+UI_NOINLINE void ui_footer_note(UiTextLines *t, const char *s, const UiWorkspaceLayout *wl) {
+    const UiMetrics *m = &wl->m;
+    UiRect r = ui_footer_box(wl);
+    float px = ui_dp_px(m, ui_text_dp(12.0f));
+    ui_text_lines(t, s, r, px, ui_dp_px(m, ui_least_dp(11.0f)));
+    if (!t->cut) return;
+    UiTextLines small;
+    ui_text_lines(&small, s, r, px, ui_dp_px(m, 9.0f));
+    if (!small.cut) *t = small;
+}
+
 /* The width of a value's box, `usual` when nothing is known of the texts: wider where the value needs it and the label
  * leaves it, narrower where the label needs it. room: for label and box. With arrows one width for all values of the row, so
  * that a second click lands on the arrow again. */
