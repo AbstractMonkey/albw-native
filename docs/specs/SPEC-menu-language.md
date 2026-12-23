@@ -592,13 +592,13 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Now | Then |
 |---|---|
 | Label + scope suffix | whole formats: `"%s (this controller)"`, `"%s (all controllers)"`; one sentence per scope in notes |
-| 43 pills `"Default: Off"` ... | `"Default: %s"` with the row's own value text. This also ends four mismatches: "At start" / "At startup", swap "Off" / "Default", front screen "Bottom front" / "Bottom", update check "On" / "Every launch". The 3D scale keeps "Default: 1x (400x240)" beside a row that says "1x (240p)" |
+| 43 pills `"Default: Off"` ... | `"Default: %s"` with the row's own value text. This also ends four mismatches: "At start" / "At startup", swap "Off" / "Default" (its pill says "Default: Not swapped", because "Default: Default" says nothing), front screen "Bottom front" / "Bottom", update check "On" / "Every launch". The 3D scale keeps "Default: 1x (400x240)" beside a row that says "1x (240p)" |
 | `"Particles %s"`, `"Fog %s"`, `"Single-screen: %s shown"`, `"%s: save here%s"`, `"Get / Skip / Update to %s"` with "the update" | a whole text per case |
 | `"Press"` (A) `"or Enter"` on the title | one text, `"Press {A} or Enter"`, split at `{A}` |
 | Conflict list joined by `", "` | the separator is a text of its own (`، ` in Arabic, `、` in Chinese) |
 | Toggle colour by `strcmp` | `UiRowSpec.on` |
 | Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 folder name too long. The menu writes the date (`2026-12-22 14:05`) and "older build". `albw_ss_slot_info` stays for its tests |
-| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), unavailable. The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are |
+| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), cannot save now and cannot load now (trying again can help), unavailable. In English the toast is the log's sentence, word for word (`ss_load_mem_test`). The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are |
 | "Updated to ..." | the texts the launchers send (`Updated to X`, on Windows with ` (backup in FOLDER/)`, `Rolled back to X`, `Update to X failed to start - went back to Y`) are recognised and shown translated; others as they come. Launchers keep sending ASCII English |
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
 | `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
@@ -615,12 +615,12 @@ what the label means. A help line quotes a value in the row's own word.
 |---|---|
 | Resume game | Close the menu and go back to the game. |
 | Prewarm shaders | At startup: prepare all shaders before the game starts, so that play does not stutter. In game: prepare each one when it is first needed. Takes effect at the next start. |
-| Emulation speed | Speed of the game (100% is normal). |
+| Emulation speed | Speed of the game (default 100%). |
 | Menu UI scale | Size of this menu (80% to 150%). |
 | Pause menu layout | Workspace: the sections at the side. Compact: the sections in a bar on top. |
 | On-screen controls | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
-| A binding row that can be hold-to-toggle | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press starts the action, the next ends it). (Kept short: on an upright phone the card shows three lines.) |
-| Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press starts the slow walk, the next ends it). |
+| A binding row that can be hold-to-toggle | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). (Kept short: on an upright phone the card shows three lines. Without the word "start", which would bring every binding up in a search for it.) |
+| Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). |
 
 `TR:` comments at least for: those labels, the value "In game", "Camera zoom out" (the distance of the camera), "Warming
 Graphics Shaders", "Shared key with: %s" (a key **or** a controller button), "(toggle)", "Hold", "Hold-to-toggle".
@@ -747,7 +747,8 @@ English); `menu_lang_force_english`.
 | `menu_help_fit_test.c` | `ui_detail_compute` in place of its copy |
 | `name_chars_test.c`, `native/arabic/test.cpp` | `Ã Æ Õ Ÿ` and their composed forms on the stock font (5.1); `rtl_visual_line` unchanged |
 | `ui_menu_check.py` | `menu_game_language()`; `MI_MENU_LANG` in `REQUIRED`, both platforms; `--android-lang-help` reads through `TR` and prints the two path texts in every language for `menu_help_fit_test` |
-| `qol_test.c` | search: both languages, folded accents |
+| `qol_test.c` | search: folded accents |
+| `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 

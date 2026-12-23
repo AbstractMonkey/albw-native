@@ -1,0 +1,313 @@
+/* What the Esc menu's rows say (menu.c ALBW_MENU_ROWS_BLOCK: label, value, the green of a toggle, the "Default" pill,
+ * the search) and what the toasts say (ui_draw.c ALBW_TOAST_BLOCK), cut out by tools/run_host_tests.sh, on a made-up
+ * input.cfg and controller. The English texts are the ones players know; the second language is the French table of
+ * tools/tests/menu_lang_fixture. */
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdarg.h>
+#include <string.h>
+#include <strings.h>
+
+#include "input.h"
+#include "layout.h"
+#include "pacing.h"
+#include "qol.h"
+#include "ui_layout.h"
+#include "update_ui.h"
+#include "../../runtime/savestate.h"
+
+#define MENU_NOINLINE __attribute__((noinline))
+#define UI_DRAW_NOINLINE __attribute__((noinline))
+enum { SCREEN_TOP, SCREEN_BOTTOM };
+
+static int line, fails;
+#define FAIL(...) do { fprintf(stderr, "menu_rows_test.c:%d: ", line); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); fails++; } while (0)
+
+/* ---- what platform.c gives the menu */
+static LayoutConfig g_layout_cfg;
+static int g_separate, g_gamescope, g_dbg_eft_off, g_dbg_fog_off, g_dbg_speed = 100, g_ss_slot, g_sub_force;
+int g_fps_env, g_menu_cur, g_menu_sel;   /* (set here, read by the menu's other parts) */
+static PaceSub g_sub;
+static int g_sub_reason;
+static uint64_t ticks = 1000000000ull;
+uint64_t plat_ticks_ns(void) { return ticks; }
+static int fullscreen, render_scale = 1;
+static int menu_fullscreen(void) { return fullscreen; }
+static int render_get_scale(void) { return render_scale; }
+static int plat_widescreen_effective(void) { return g_layout_cfg.widescreen; }
+static int plat_frame_rate(void) { return g_layout_cfg.frame_rate; }
+static void plat_frame_rate_apply(int again) { (void)again; }
+static void plat_layout_changed(void) {}
+int albw_rom_usa(void) { return 0; }
+static const char *log_file(void) { return NULL; }
+static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule", 3}};
+static int dbg_in_game(void) { return 0; }
+static void warp_init(void) {}
+static int warp_course(void) { return 0; }
+static const char *spawn_choice(int *k, int *n) { (void)k; if (n) *n = 0; return NULL; }
+static void set_scan_once(void);
+
+/* ---- save states */
+static int note_kind, note_slot = 2;
+static uint32_t note_seq;
+static const char *note_why = "";
+__attribute__((weak)) void albw_ss_request(int op, int slot);   /* as platform.c declares them */
+__attribute__((weak)) int albw_ss_slot_when(int slot, int64_t *when, int *older);
+__attribute__((weak)) int albw_ss_note_kind(int *slot, const char **why);
+void albw_ss_request(int op, int slot) { (void)op, (void)slot; }
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+uint32_t albw_ss_note_seq(void) { return note_seq; }
+int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = note_why; return note_kind; }
+
+/* ---- the update */
+int update_ui_available(char *v, size_t n) { (void)v, (void)n; return 0; }
+int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
+int update_ui_can_install(void) { return 0; }
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+
+/* ---- the controls: one binding per action, and one controller, "pad", with a name */
+static InputConfig input;
+static const char *pad_name = "Xbox Controller";
+void input_get_config(InputConfig *c) { *c = input; }
+void input_defaults(InputConfig *c) {
+    memset(c, 0, sizeof *c);
+    for (int a = 0; a < IN_ACTION_COUNT; a++) {
+        snprintf(c->key[a], IN_BIND_LEN, "key %d", a);
+        snprintf(c->pad.bind[a], IN_BIND_LEN, "pad %d", a);
+    }
+}
+int input_walk_speed(void) { return IN_WALK_DEFAULT; }
+uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "%s", pad_name); return pad_name[0] != 0; }
+int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
+int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
+InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field, int *own) {
+    *own = c->n_overrides && !strcmp(guid, "pad") && field >= 0 && c->overrides[0].bind[field][0];
+    return *own ? &c->overrides[0] : &c->pad;
+}
+void input_pad_reset_arm(InputPadReset *r) { r->own = input.n_overrides; }
+
+static int set_armed(void);
+static char g_menu_note[UI_NOTE_BYTES];
+#include "menu_rows_block.inc"
+static void set_scan_once(void) { set_scanned = 1; }
+static int set_armed(void) { return 0; }
+static void menu_sync_scroll(void) {}
+
+#include "toast_block.inc"
+
+/* ---- rows */
+static void reset(void) {
+    layout_defaults(&g_layout_cfg);
+    g_layout_cfg.separate = 0;
+    input_defaults(&input);
+    g_separate = g_dbg_eft_off = g_dbg_fog_off = fullscreen = g_bind_pad = 0;
+    g_dbg_speed = 100;
+    render_scale = g_layout_cfg.render_scale;
+    menu_disarm_confirm();
+    menu_lang_set(ML_EN);
+}
+static UiRowSpec row(int mi, const char *want_label, const char *want_value) {
+    char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
+    UiRowSpec sp;
+    menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
+    if (want_label && strcmp(lbl, want_label)) FAIL("label \"%s\", not \"%s\"", lbl, want_label);
+    if (want_value && strcmp(val, want_value)) FAIL("%s: \"%s\", not \"%s\"", lbl, val, want_value);
+    /* a toggle is green when it says so, and only then */
+    int green = sp.kind == UI_ROW_TOGGLE && (!strcmp(val, "On") || !strcmp(val, "Smooth"));
+    if (menu_lang_get() == ML_EN && !sp.on != !green) FAIL("%s: \"%s\" %s green", lbl, val, sp.on ? "is" : "is not");
+    return sp;
+}
+static void pill(int mi, const char *want) {   /* "" : the default itself */
+    char def[UI_LABEL_BYTES] = "";
+    int mod = menu_item_modified(mi, def, sizeof def);
+    if (strcmp(def, want) || mod != (want[0] != 0)) FAIL("item %d: pill \"%s\" (%d), not \"%s\"", mi, def, mod, want);
+}
+#define ROW line = __LINE__, row
+#define PILL line = __LINE__, pill
+
+static void test_values(void) {
+    /* a setting of layout.cfg, each value as its row shows it and the pill beside it */
+    static const struct { int mi; int *field; const char *value[4], *pill[4]; } T[] = {
+#define OFF_ON {"Off", "On"}
+        {MI_INTEGER, &g_layout_cfg.integer_scale, OFF_ON, {"", "Default: Off"}},
+        {MI_FILTER, &g_layout_cfg.linear_filter, {"Crisp", "Smooth"}, {"Default: Smooth", ""}},
+        {MI_FULLSCREEN, &fullscreen, OFF_ON, {"", "Default: Off"}},
+        {MI_WIDE, &g_layout_cfg.widescreen, OFF_ON, {"", "Default: Off"}},
+        {MI_SINGLE, &g_layout_cfg.single_screen, OFF_ON, {"", "Default: Off"}},
+        {MI_SS_ITEMS, &g_layout_cfg.ss_items, OFF_ON, {"Default: On", ""}},
+        {MI_RUMBLE_LOW_HP, &g_layout_cfg.rumble_low_hp, OFF_ON, {"", "Default: Off"}},
+        {MI_BG_PAUSE, &g_layout_cfg.bg_pause, OFF_ON, {"", "Default: Off"}},
+        {MI_BG_MUTE, &g_layout_cfg.bg_mute, OFF_ON, {"", "Default: Off"}},
+        {MI_BG_INPUT, &g_layout_cfg.bg_input, OFF_ON, {"", "Default: Off"}},
+        {MI_DBG_EFT, &g_dbg_eft_off, {"On", "Off (Hidden)"}, {"", "Default: On"}},
+        {MI_DBG_FOG, &g_dbg_fog_off, {"On", "Off (Hidden)"}, {"", "Default: On"}},
+        {MI_SHADERS, &g_layout_cfg.shader_startup, {"In game", "At startup"}, {"Default: At startup", ""}},
+        {MI_UPD_CHECK, &g_layout_cfg.update_check, {"Off", "Every launch"}, {"Default: Every launch", ""}},
+        {MI_SWAP, &g_layout_cfg.swap, {"Default", "Swapped"}, {"", "Default: Not swapped"}},
+        {MI_RUMBLE, &g_layout_cfg.rumble, {"Off", "Low", "Medium", "High"}, {"Default: High", "Default: High", "Default: High", ""}},
+        {MI_DBG_FPS, &g_layout_cfg.fps_mode, {"Off", "Overlay", "Title"}, {"", "Default: Off", "Default: Off"}},
+        {MI_CVD, &g_layout_cfg.cvd, {"Off", "Protanopia", "Deuteranopia", "Tritanopia"}, {"", "Default: Off", "Default: Off", "Default: Off"}},
+        {MI_PRESET, &g_layout_cfg.preset, {"Default (top above bottom)", "Side by side"}, {"", "Default: Default (top above bottom)"}},
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++)
+        for (int v = 0; v < 4 && T[i].value[v]; v++) {
+            reset();
+            *T[i].field = v;
+            ROW(T[i].mi, NULL, T[i].value[v]);
+            PILL(T[i].mi, T[i].pill[v]);
+        }
+    /* a new switch belongs in T: a forgotten spec->on takes its green away without a word */
+    reset();
+    for (int mi = 0; mi < MI_COUNT; mi++) {
+        char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES];
+        UiRowSpec sp;
+        int known = mi == MI_LED;   /* below */
+        for (size_t i = 0; i < sizeof T / sizeof *T; i++) known |= T[i].mi == mi;
+        menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
+        if (sp.kind == UI_ROW_TOGGLE && !known && (!strcmp(val, "On") || !strncmp(val, "Off", 3))) FAIL("%s is not in T", lbl);
+    }
+    for (int v = 0; v < 2; v++) {   /* two shorts */
+        reset();
+        g_layout_cfg.gamepad_led = g_layout_cfg.ss_start = (short)v;
+        ROW(MI_LED, NULL, v ? "On" : "Off");
+        PILL(MI_LED, v ? "Default: Off" : "");
+        ROW(MI_SS_START, NULL, v ? "Start" : "Tab / right stick");
+        PILL(MI_SS_START, v ? "" : "Default: Start");
+    }
+    /* the screen in front has a default of its own, whatever the swap's is */
+    for (int v = 0; v < 2; v++) {
+        reset();
+        g_layout_cfg.preset = LAYOUT_CUSTOM;
+        g_layout_cfg.custom_front = v;
+        g_layout_cfg.swap = !v;
+        ROW(MI_SWAP, "Front screen (F4)", v == SCREEN_TOP ? "Top" : "Bottom");
+        PILL(MI_SWAP, v == SCREEN_TOP ? "Default: Bottom" : "");
+    }
+    /* percentages: the pill has the default, not the value */
+    reset();
+    g_layout_cfg.zoom = 150, g_layout_cfg.volume = 5, g_dbg_speed = 50;
+    ROW(MI_ZOOM, "Camera zoom out", "150%");
+    PILL(MI_ZOOM, "Default: 100%");
+    PILL(MI_VOLUME, "Default: 100%");
+    PILL(MI_DBG_SPEED, "Default: 100%");
+    PILL(MI_BRIGHT, "");
+    ROW(MI_ABOUT_BUILD, "Built", NULL);
+}
+
+static void test_controls(void) {
+    reset();
+    ROW(MI_BIND_BASE + IN_WALK, "Walk", "key 25");
+    input.toggle = 1u << IN_WALK;
+    ROW(MI_BIND_BASE + IN_WALK, "Walk", "key 25 (toggle)");
+    PILL(MI_BIND_BASE + IN_WALK, "Default: key 25, hold");
+    input.key[IN_A][0] = 0;
+    ROW(MI_BIND_BASE + IN_A, "A", "Unbound");
+    PILL(MI_BIND_BASE + IN_A, "Default: key 0");
+    /* a controller with a section of its own, which binds A and not B */
+    g_bind_pad = 1;
+    ROW(MI_BIND_BASE + IN_B, "B", "pad 1");
+    input.n_overrides = 1;
+    snprintf(input.overrides[0].guid, sizeof input.overrides[0].guid, "pad");
+    snprintf(input.overrides[0].bind[IN_A], IN_BIND_LEN, "own");
+    ROW(MI_BIND_BASE + IN_A, "A (this controller)", "own");
+    ROW(MI_BIND_BASE + IN_B, "B (all controllers)", "pad 1");
+    /* what the reset asks */
+    ROW(MI_BIND_RESET, "Reset controls to default", "Reset");
+    menu_arm_confirm(MI_BIND_RESET);
+    ROW(MI_BIND_RESET, "Reset this controller's bindings?", "Reset");
+    input.n_overrides = 0;
+    menu_arm_confirm(MI_BIND_RESET);
+    ROW(MI_BIND_RESET, "Reset bindings for all controllers?", "Reset");
+    g_bind_pad = 0;
+    menu_arm_confirm(MI_BIND_RESET);
+    ROW(MI_BIND_RESET, "Reset keyboard bindings?", "Reset");
+    /* whose bindings: the controller's own name, our word for one without a name, none */
+    ROW(MI_BIND_DEV, "Target device", "Keyboard");
+    g_bind_pad = 1;
+    ROW(MI_BIND_DEV, "Target device", "Xbox Controller");
+    menu_lang_set(ML_FR);
+    ROW(MI_BIND_DEV, NULL, "Xbox Controller");
+    pad_name = "Controller";
+    ROW(MI_BIND_DEV, NULL, "Manette");
+    pad_name = "";
+    ROW(MI_BIND_DEV, NULL, "No controller");
+    pad_name = "Xbox Controller";
+}
+
+static int found(const char *query, int mi) {
+    int out[UI_MAX_VISIBLE_ROWS];
+    snprintf(g_search_q, sizeof g_search_q, "%s", query);
+    int n = menu_search_items(out, UI_MAX_VISIBLE_ROWS);
+    for (int i = 0; i < n; i++)
+        if (out[i] == mi) return 1;
+    return 0;
+}
+static void search(const char *query, int mi, int want) {
+    if (found(query, mi) != want) FAIL("search \"%s\"%s: item %d is %sfound", query, menu_lang_get() == ML_FR ? " in French" : "", mi, want ? "not " : "");
+}
+#define SEARCH line = __LINE__, search
+static void test_search(void) {
+    reset();
+    SEARCH("start", MI_BIND_BASE + IN_START, 1);
+    SEARCH("start", MI_RESET, 1);
+    SEARCH("start", MI_SHADERS, 1);
+    for (int a = 0; a < IN_ACTION_COUNT; a++)   /* not every binding: only the Start button's */
+        if (a != IN_START) SEARCH("start", MI_BIND_BASE + a, 0);
+    SEARCH("default", MI_DBG_SPEED, 1);
+    SEARCH("hold-to-toggle", MI_BIND_BASE + IN_WALK, 1);
+    /* the menu's language and English; the result follows the language at once */
+    SEARCH("sauvegarder", MI_SS_SAVE, 0);
+    menu_lang_set(ML_FR);
+    SEARCH("sauvegarder", MI_SS_SAVE, 1);
+    SEARCH("save state", MI_SS_SAVE, 1);
+    SEARCH("graphismes", MI_RES, 1);
+    SEARCH("display", MI_RES, 1);
+    if (menu_lang_get() != ML_FR || strcmp(TRV("Off"), "Non")) FAIL("the menu is not French after a search");
+    menu_lang_set(ML_EN);
+    SEARCH("save state", MI_SS_SAVE, 1);
+    menu_lang_set(ML_FR);
+    SEARCH("save state", MI_SS_SAVE, 1);
+    menu_lang_set(ML_EN);
+}
+
+/* ---- toasts */
+static void toast(const char *label, const char *value, int kind) {
+    if (g_osd_count != 1 || strcmp(g_osd_toasts[0].label, label) || strcmp(g_osd_toasts[0].value, value) || g_osd_toasts[0].kind != kind)
+        FAIL("%d toast(s), \"%s\" \"%s\" %d, not \"%s\" \"%s\" %d", g_osd_count, g_osd_toasts[0].label, g_osd_toasts[0].value,
+             g_osd_toasts[0].kind, label, value, kind);
+    g_osd_count = 0;
+}
+#define TOAST_IS line = __LINE__, toast
+static void test_toasts(void) {
+    ui_osd_on_off(TR(TOAST, "Fullscreen"), 1);
+    TOAST_IS("Fullscreen", "On", 1);
+    ui_osd_on_off(TR(TOAST, "Fullscreen"), 0);
+    TOAST_IS("Fullscreen", "Off", 0);
+    /* a save-state request's outcome is said once */
+    line = __LINE__;
+    ui_osd_state_toast();
+    if (g_osd_count) FAIL("a toast without a request");
+    note_kind = SS_NOTE_LOAD_FAILED, note_why = "damaged file", note_seq++;
+    ui_osd_state_toast();
+    TOAST_IS("Save State", "Cannot load state 3: damaged file", 2);
+    line = __LINE__;
+    ui_osd_state_toast();
+    if (g_osd_count) FAIL("the same outcome twice");
+    note_kind = SS_NOTE_SAVED, note_why = "95 MB", note_seq++;
+    ui_osd_state_toast();
+    TOAST_IS("Save State", "Saved state 3 (95 MB)", 1);
+}
+
+int main(void) {
+    unsetenv("ALBW_NO_UPDATE_CHECK");
+    test_values();
+    test_controls();
+    test_search();
+    test_toasts();
+    if (fails) { fprintf(stderr, "menu_rows_test: %d failed\n", fails); return 1; }
+    printf("menu_rows_test: ok (%d-bit)\n", (int)(sizeof(void *) * 8));
+    return 0;
+}

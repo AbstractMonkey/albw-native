@@ -1231,6 +1231,18 @@ suite_layout() {
             native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test_android$m" || return 1
         "$TMP/name_event_test_android$m" || return 1
+        # what the Esc menu's rows and the toasts say, the green of a toggle, the search in two languages
+        sed -n '/ALBW_MENU_ROWS_BLOCK_BEGIN/,/ALBW_MENU_ROWS_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_rows_block.inc" || return 1
+        sed -n '/ALBW_TOAST_BLOCK_BEGIN/,/ALBW_TOAST_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/toast_block.inc" || return 1
+        grep -q 'void menu_describe_row(int i, char \*lbl, size_t ln, char \*val, size_t vn,$' "$TMP/menu_rows_block.inc" \
+            && grep -q 'void ui_osd_state_toast(void)' "$TMP/toast_block.inc" \
+            || { echo "menu.c ALBW_MENU_ROWS_BLOCK or ui_draw.c ALBW_TOAST_BLOCK not found" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-pointer-bool-conversion \
+            -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
+            -lm -lz -o "$TMP/menu_rows_test$m" || return 1
+        "$TMP/menu_rows_test$m" || return 1
         # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
         sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
         grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1
@@ -1339,8 +1351,8 @@ suite_runtime_ss_compile() {
         for san in "${sans[@]}"; do
             echo "ss_load_mem_test -m$m $san"
             clang "${cf[@]}" ${san:+"$san" -fsanitize-trap=alignment} -no-pie -Wno-unused-function -Wno-pointer-bool-conversion \
-                -I"$TMP/ssbuf" native/runtime/test/ss_load_mem_test.c native/runtime/ss_ctx.c native/runtime/lowmem.c \
-                native/assets/romfs.c native/assets/sarc.c native/assets/yaz0.c -lz -lpthread -o "$TMP/ss_load_mem_test_$m" || return 1
+                -I"$TMP/ssbuf" native/runtime/test/ss_load_mem_test.c native/runtime/ss_ctx.c native/runtime/lowmem.c native/platform/ui_layout.c \
+                native/assets/romfs.c native/assets/sarc.c native/assets/yaz0.c -lz -lm -lpthread -o "$TMP/ss_load_mem_test_$m" || return 1
             rm -rf "$TMP/ss_load_mem_$m"; mkdir "$TMP/ss_load_mem_$m" || return 1
             "$TMP/ss_load_mem_test_$m" "$TMP/ss_load_mem_$m" 2>/dev/null || return 1
         done

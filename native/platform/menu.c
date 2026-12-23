@@ -22,6 +22,7 @@
 #define MENU_NOINLINE
 #endif
 
+/* ALBW_MENU_ROWS_BLOCK_BEGIN: what the rows say, in pieces, each to ALBW_MENU_ROWS_BLOCK_END (platform/test/menu_rows_test.c) */
 #define SET_MAX 48
 static char set_names[SET_MAX][64];
 static int set_n, set_sel, set_scanned;
@@ -201,6 +202,7 @@ static void menu_scoped_label(char *buf, size_t n, const char *label, int scope)
     else if (scope == 2) ui_fmt(buf, n, TRF(LABEL, "%s (all controllers)"), label);
     else ui_fmt(buf, n, "%s", label);
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 /* reset: back to the default (the defaults' value, or an override's field cleared: it inherits again) */
 static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
@@ -286,6 +288,7 @@ static const char *log_file(void) {
 }
 
 /* ------------------------------------------------------------------ Updater sync (ss_convert ABI kept) */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int menu_upd_install_armed(void) {
     return (g_confirm_mi == MI_UPD_INSTALL) &&
            (g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull);
@@ -304,6 +307,7 @@ static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
         else ui_fmt(buf, n, "%s", TR(LABEL, "Update now"));
     }
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_upd_install_exit(void) {
     if (update_ui_write_install_request() != 0) {
@@ -589,6 +593,7 @@ static void menu_zoom_set(int percent) {
     }
 }
 
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int *slider_ptr(int i, int *lo, int *hi, int *step) {
     if (i == MI_ZOOM) { *lo = LAYOUT_ZOOM_MIN; *hi = LAYOUT_ZOOM_MAX; *step = 10; return &g_layout_cfg.zoom; }
     if (i == MI_BRIGHT) { *lo = LAYOUT_PIC_MIN; *hi = LAYOUT_PIC_MAX; *step = 5; return &g_layout_cfg.brightness; }
@@ -603,6 +608,7 @@ static MENU_NOINLINE int *slider_ptr(int i, int *lo, int *hi, int *step) {
     }
     return NULL;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_slider_set(int i, int v) {
     int lo, hi, step;
@@ -642,6 +648,7 @@ static MENU_NOINLINE void menu_rumble_low_hp_toggle(void) {
 }
 
 /* ------------------------------------------------------------------ Conflict Detection & Defaults */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static int tok_eq_ci(const char *a, int alen, const char *b, int blen) {
     if (alen != blen) return 0;
     for (int i = 0; i < alen; i++) {
@@ -934,7 +941,10 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
         ui_fmt(v, sizeof v, "%d%%", dv);
         ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), v);
     } else if (def_buf) {
-        ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), menu_value_name(i, dv));
+        ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"),
+               i == MI_SWAP && c->preset != LAYOUT_CUSTOM ?   /* the row's word is "Default" */
+                   /* TR: after "Default:": the two 3DS screens are in their usual places */
+                   TR(PILL, "Not swapped") : menu_value_name(i, dv));
     }
     return 1;
 }
@@ -947,6 +957,7 @@ static int pending_language;
 static int menu_game_language(void) {
     return g_confirm_mi == MI_LANG ? pending_language : g_layout_cfg.language;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static void menu_preview_language(int choice) {
     menu_disarm_confirm();
@@ -1028,13 +1039,14 @@ static MENU_NOINLINE int menu_reset_item(int i) {
 }
 
 /* ------------------------------------------------------------------ Item Strings, Help & Activation */
+/* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE const char *menu_help(int i) {
     if (i >= MI_BIND_BASE + IN_WALK && i < MI_BIND_BASE + IN_ACTION_COUNT)
         return TR(HELP, "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle "
-                        "(one press starts the slow walk, the next ends it).");
+                        "(one press holds it, the next lets go).");
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT && (IN_TOGGLE_ACTIONS & (1u << (i - MI_BIND_BASE))))
         return TR(HELP, "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: "
-                        "hold-to-toggle (one press starts the action, the next ends it).");
+                        "hold-to-toggle (one press holds it, the next lets go).");
     if (i >= MI_BIND_BASE)
         return TR(HELP, "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.");
     switch (i) {
@@ -1125,7 +1137,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_DBG_EFT: return TR(HELP, "Toggle 3DS particle effects rendering on/off.");
     case MI_DBG_FOG: return TR(HELP, "Toggle 3DS distance fog rendering on/off.");
     case MI_DBG_FPS: return TR(HELP, "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off.");
-    case MI_DBG_SPEED: return TR(HELP, "Speed of the game (100% is normal).");
+    case MI_DBG_SPEED: return TR(HELP, "Speed of the game (default 100%).");
     default: return NULL;
     }
 }
@@ -1311,6 +1323,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
+    }
     case MI_CONTROLS:
         /* TR: input.cfg is the file with the keys and buttons */
         LBL(TR(LABEL, "Reload input.cfg"));
@@ -1323,7 +1336,6 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->has_stepper = 1;
         break;
     case MI_RUMBLE_LOW_HP:
-    }
         /* TR: the controller vibrates like a heartbeat when Link has few hearts left */
         LBL(TR(LABEL, "Low-HP heartbeat rumble"));
         VAL(menu_value_name(i, g_layout_cfg.rumble_low_hp));
@@ -1584,6 +1596,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         VAL(date);
         spec->kind = UI_ROW_INFO;
         break;
+    }
     case MI_ABOUT_SITE:
         LBL(TR(LABEL, "Project website"));
         VAL("GitHub");
@@ -1596,7 +1609,6 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     case MI_DBG_FPS:
         /* TR: the number of pictures per second */
-    }
         LBL(TR(LABEL, "Show FPS"));
         VAL(menu_value_name(i, g_layout_cfg.fps_mode));
         spec->kind = UI_ROW_CYCLE;
@@ -1825,6 +1837,7 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
 #undef ADD
     return n;
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_exec_confirm(int i) {
     if (g_confirm_mi != i) return;

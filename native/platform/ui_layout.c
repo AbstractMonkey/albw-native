@@ -299,6 +299,16 @@ int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
         /* TR: %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)" */
         ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: %s"), slot + 1, why);
         return 2;
+    case SS_NOTE_SAVE_NOT_NOW:
+        /* TR: a save state cannot be made at this moment, a little later it can; %d is its slot, %s the reason in English,
+         * e.g. "thread 3 is busy: file" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot save state %d now: %s"), slot + 1, why);
+        return 2;
+    case SS_NOTE_LOAD_NOT_NOW:
+        /* TR: a save state cannot be loaded at this moment, a little later it can; %d is its slot, %s the reason in
+         * English, e.g. "thread 3 is busy: file" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d now: %s"), slot + 1, why);
+        return 2;
     case SS_NOTE_UNAVAILABLE:
         /* TR: %s is the reason in English, e.g. "out of memory" */
         ui_fmt(buf, n, TRF(TOAST, "Save states unavailable: %s"), why);

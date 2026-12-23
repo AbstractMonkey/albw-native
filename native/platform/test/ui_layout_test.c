@@ -1053,6 +1053,8 @@ static void test_state_texts(void) {
         { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
         { SS_NOTE_LOAD_EMPTY, 2, "", "Cannot load state 3: empty", 2 },
         { SS_NOTE_LOAD_FAILED, 2, "damaged file", "Cannot load state 3: damaged file", 2 },
+        { SS_NOTE_SAVE_NOT_NOW, 2, "busy", "Cannot save state 3 now: busy", 2 },
+        { SS_NOTE_LOAD_NOT_NOW, 2, "busy", "Cannot load state 3 now: busy", 2 },
         { SS_NOTE_UNAVAILABLE, 2, "out of memory", "Save states unavailable: out of memory", 2 },
     };
     char b[UI_TOAST_VALUE_BYTES], s[12];
@@ -1073,8 +1075,6 @@ static void test_state_texts(void) {
     }
 }
 
-int main(void) {
-    char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
 /* the compiler's __DATE__ without its English month */
 static void test_build_date(void) {
     static const struct { const char *date, *want; } T[] = {
@@ -1093,6 +1093,8 @@ static void test_build_date(void) {
     CHECK(strlen(b) == 10 && b[4] == '-' && b[7] == '-');
 }
 
+int main(void) {
+    char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
     test_font_and_typography();
     test_responsive_breakpoints_and_hit();
@@ -1109,9 +1111,9 @@ static void test_build_date(void) {
     test_detail_card();
     test_slot_boxes();
     test_state_texts();
+    test_build_date();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
-    test_build_date();
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
     if (g_fail) { fprintf(stderr, "ui_layout_test: %d check(s) failed\n", g_fail); return 1; }
     printf("ui_layout_test: ok (%d-bit)\n", (int)(sizeof(void *) * 8));
