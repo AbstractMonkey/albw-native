@@ -106,7 +106,7 @@ void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputM
 
 static int set_armed(void);
 static UiWorkspaceLayout g_menu_wl;
-static int g_menu_wl_valid, g_menu_ensured_sec, g_menu_ensured_sel, g_menu_ensured_ask;
+static int g_menu_ensured_sec, g_menu_ensured_sel, g_menu_ensured_ask;
 static float g_menu_scroll_y;
 static char g_menu_note[UI_NOTE_BYTES], g_menu_note_live[UI_NOTE_BYTES];
 static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
@@ -126,6 +126,7 @@ static void reset(void) {
     g_dbg_speed = 100;
     render_scale = g_layout_cfg.render_scale;
     menu_disarm_confirm();
+    (void)g_menu_wl_valid;   /* (menu_place_rows sets it for the menu's other parts) */
     menu_lang_set(ML_EN);
 }
 static UiRowSpec row(int mi, const char *want_label, const char *want_value) {
