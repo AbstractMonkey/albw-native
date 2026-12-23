@@ -1,7 +1,8 @@
 /* Pure-C implementation of adaptive UI layout, MTSDF atlas unpacking, and hit-testing. */
 #include "ui_layout.h"
 #include "menu_font.h"
-#include "menu_font_ar.h"   /* Name Entry's Arabic letters */
+#include "menu_font_zh.h"   /* Chinese */
+#include "menu_font_ar.h"   /* the Arabic letters' joined forms */
 #include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
 #include "../runtime/savestate.h"   /* SS_NOTE_* */
 
@@ -188,38 +189,120 @@ float ui_font_cap_height_em(void)  { return MENU_FONT_CAP_HEIGHT; }
 float ui_font_line_height_em(void) { return MENU_FONT_LINE_HEIGHT; }
 float ui_font_tab_adv_em(void)     { return MENU_FONT_TAB_ADV; }
 
-const UiGlyph *ui_font_ar_glyph(uint32_t cp) {
-    int lo = 0;
-    int hi = MENU_FONT_AR_GLYPH_COUNT - 1;
+static const UiGlyph *ui_find_glyph(const UiGlyph *g, int n, uint32_t cp) {
+    int lo = 0, hi = n - 1;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
-        uint32_t mcp = ui_font_ar_glyphs[mid].cp;
-        if (mcp == cp) return &ui_font_ar_glyphs[mid];
-        if (mcp < cp) lo = mid + 1;
+        if (g[mid].cp == cp) return &g[mid];
+        if (g[mid].cp < cp) lo = mid + 1;
         else hi = mid - 1;
     }
     return NULL;
 }
 
-UI_NOINLINE int ui_font_ar_decompress_rgba(uint8_t *dst_rgba, int dst_bytes) {
-    const int npx = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H;
-    if (!dst_rgba || dst_bytes < npx * 4 || npx != MENU_FONT_AR_PLANE_BYTES) return 0;
-    /* the plane goes in the last quarter, then spreads forward: pixel i reads plane byte i at 3 * npx + i,
-     * which the writes of pixels 0 .. i - 1 (bytes 0 .. 4 * i - 1) have not reached */
-    uint8_t *plane = dst_rgba + (size_t)npx * 3;
-    if (!ui_lz4_decode_block(ui_font_ar_atlas_lz4, MENU_FONT_AR_LZ4_BYTES, plane, npx)) return 0;
-    for (int i = 0; i < npx; i++) {
-        uint8_t v = plane[i];
-        dst_rgba[i * 4 + 0] = v;
-        dst_rgba[i * 4 + 1] = v;
-        dst_rgba[i * 4 + 2] = v;
-        dst_rgba[i * 4 + 3] = v;
+const UiGlyph *ui_font_ar_glyph(uint32_t cp) { return ui_find_glyph(ui_font_ar_glyphs, MENU_FONT_AR_GLYPH_COUNT, cp); }
+
+void ui_atlas_info(int atlas, UiAtlasInfo *a) {
+    if (atlas == UI_ATLAS_ZH)
+        *a = (UiAtlasInfo){ MENU_FONT_ZH_ATLAS_W, MENU_FONT_ZH_ATLAS_H, MENU_FONT_ZH_PX_RANGE, MENU_FONT_ZH_SIZE };
+    else if (atlas == UI_ATLAS_AR)
+        *a = (UiAtlasInfo){ MENU_FONT_AR_ATLAS_W, MENU_FONT_AR_ATLAS_H, MENU_FONT_AR_PX_RANGE, MENU_FONT_AR_SIZE };
+    else *a = (UiAtlasInfo){ MENU_FONT_ATLAS_W, MENU_FONT_ATLAS_H, MENU_FONT_PX_RANGE, MENU_FONT_SIZE };
+}
+
+int ui_atlas_unpack(int atlas, uint8_t *plane, int bytes) {
+    if (atlas == UI_ATLAS_ZH && bytes == MENU_FONT_ZH_PLANE_BYTES)
+        return ui_lz4_decode_block(ui_font_zh_atlas_lz4, MENU_FONT_ZH_LZ4_BYTES, plane, bytes);
+    if (atlas == UI_ATLAS_AR && bytes == MENU_FONT_AR_PLANE_BYTES)
+        return ui_lz4_decode_block(ui_font_ar_atlas_lz4, MENU_FONT_AR_LZ4_BYTES, plane, bytes);
+    return 0;
+}
+
+int (*ui_atlas_ready)(int atlas);
+
+const UiGlyph *ui_glyph(uint32_t cp, int *atlas) {
+    const UiGlyph *g = ui_font_glyph(cp), *other;
+    *atlas = UI_ATLAS_INTER;
+    if (g->cp == cp) return g;
+    if ((other = ui_find_glyph(ui_font_zh_glyphs, MENU_FONT_ZH_GLYPH_COUNT, cp)) != NULL) *atlas = UI_ATLAS_ZH;
+    else if ((other = ui_font_ar_glyph(cp)) != NULL) *atlas = UI_ATLAS_AR;
+    if (other && (!ui_atlas_ready || ui_atlas_ready(*atlas))) return other;
+    *atlas = UI_ATLAS_INTER;
+    return g;   /* '?' */
+}
+
+/* ---- lines that are not drawn from left to right as they are typed (SPEC-menu-language 5.4) */
+
+/* arabic/hooks.cpp, ui_line.h: a line of text as the glyphs to draw (shaped, visual order). Builds without them show the
+ * text as it is. */
+__attribute__((weak)) int rtl_ui_line(const uint16_t *s, int n, int para, int runs, uint16_t *out, int cap, int *rtl) {
+    int k = 0;
+    (void)para; (void)runs;
+    for (; s && out && k < n && k < cap; k++) out[k] = s[k];
+    if (rtl) *rtl = 0;
+    return k;
+}
+__attribute__((weak)) int rtl_visual_line(const uint16_t *s, int n, uint16_t *out, int cap, int *rtl) {
+    return rtl_ui_line(s, n, -1, 0, out, cap, rtl);
+}
+
+static int g_ui_rtl;
+void ui_text_set_rtl(int on) { g_ui_rtl = on != 0; }
+int ui_text_rtl(void) { return g_ui_rtl; }
+
+/* a right-to-left letter in s, before the line's end */
+static int ui_has_rtl(const char *s, const char *end) {
+    for (const unsigned char *p = (const unsigned char *)s; (!end || (const char *)p < end) && *p && *p != '\n' && *p != '\r'; p++)
+        if ((*p >= 0xD6u && *p <= 0xDFu) || *p == 0xE0u || (*p == 0xEFu && (!end || (const char *)p + 1 < end) && p[1] >= 0xACu && p[1] <= 0xBBu))
+            return 1;
+    return 0;
+}
+
+const char *ui_name(char *buf, size_t n, const char *name) {
+    if (menu_lang_get() != ML_AR || g_menu_lang_english || n < 8 || !*name || ui_has_rtl(name, NULL)) return name;
+    snprintf(buf, n - 3, "\xe2\x81\xa6%s", name);   /* U+2066 */
+    ui_utf8_trim(buf);
+    strcat(buf, "\xe2\x81\xa9");   /* U+2069 */
+    return buf;
+}
+
+/* ui_text_visual, with "…" behind s when it is cut; name: s begins inside a name (UI_NAME) */
+static int ui_visual(const char *s, int max_bytes, int cut, int name, uint16_t *v, int cap) {
+    if (!s || max_bytes == 0) return 0;
+    const char *end = max_bytes > 0 ? s + max_bytes : NULL;
+    if (!*s || (!g_ui_rtl && !ui_has_rtl(s, end))) return 0;
+    uint16_t line[UI_LINE_UNITS];
+    int n = 0;
+    if (name) line[n++] = 0x2066u;
+    for (uint32_t cp; n < UI_LINE_UNITS - 2 && (cp = ui_utf8_next_n(&s, end)) && cp != '\n' && cp != '\r';) {
+        line[n++] = (uint16_t)(cp <= 0xFFFFu ? cp : 0xFFFDu);
+        if (cp == 0x2066u || cp == 0x2069u) name = cp == 0x2066u;
     }
-    return 1;
+    if (cut && name) line[n++] = 0x2069u;   /* the cut sign is not the name's */
+    if (cut) line[n++] = 0x2026u;
+    return rtl_ui_line(line, n, g_ui_rtl ? 1 : -1, g_ui_rtl, v, cap, NULL);
+}
+
+int ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap) { return ui_visual(s, max_bytes, 0, 0, v, cap); }
+
+float ui_text_u16_width(const uint16_t *v, int n, float px) {
+    float w = 0.0f;
+    uint32_t prev = 0u;
+    for (int i = 0; i < n; i++) {
+        int atlas;
+        const UiGlyph *g = ui_glyph(v[i], &atlas);
+        if (!atlas) w += ui_font_kern(prev, v[i]) * px;
+        w += g->adv * px;
+        prev = atlas ? 0u : v[i];
+    }
+    return w;
 }
 
 float ui_text_width_n(const char *s, int max_bytes, float px) {
     if (!s || max_bytes == 0 || px <= 0.0f) return 0.0f;
+    uint16_t v[UI_LINE_UNITS];
+    int n = ui_text_visual(s, max_bytes, v, UI_LINE_UNITS);
+    if (n) return ui_text_u16_width(v, n, px);
     const char *end = max_bytes > 0 ? s + max_bytes : NULL;
     const char *p = s;
     float x = 0.0f;
@@ -227,15 +310,94 @@ float ui_text_width_n(const char *s, int max_bytes, float px) {
     while ((!end || p < end) && *p) {
         uint32_t cp = ui_utf8_next_n(&p, end);
         if (cp == '\n' || cp == '\r') break;
+        int atlas;
         x += ui_font_kern(prev, cp) * px;
-        x += ui_font_glyph(cp)->adv * px;
-        prev = cp;
+        x += ui_glyph(cp, &atlas)->adv * px;
+        prev = atlas ? 0u : cp;
     }
     return x;
 }
 
 float ui_text_width(const char *s, float px) {
     return ui_text_width_n(s, -1, px);
+}
+
+#define UI_CUT "\xe2\x80\xa6"   /* the sign at the end of a cut text */
+
+/* the width of the first `bytes` of s with the cut sign behind them */
+static float ui_cut_width(const char *s, int bytes, float px) {
+    uint16_t v[UI_LINE_UNITS];
+    int n = ui_visual(s, bytes, 1, 0, v, UI_LINE_UNITS);
+    return n ? ui_text_u16_width(v, n, px) : ui_text_width_n(s, bytes, px) + ui_text_width(UI_CUT, px);
+}
+
+/* the longest start of s (n bytes, a line that ui_text_visual orders) in whole letters that is no wider than max_w, with
+ * the cut sign when cut. A letter's width depends on its neighbours: every try is shaped and measured as a whole. */
+static int ui_longest_start(const char *s, int n, float px, float max_w, int cut) {
+    int at[UI_LINE_UNITS], letters = 0;   /* where the first 0, 1, 2 ... letters end */
+    const char *p = s, *end = s + n;
+    at[0] = 0;
+    while (letters < UI_LINE_UNITS - 1 && p < end && ui_utf8_next_n(&p, end)) at[++letters] = (int)(p - s);
+    int lo = 0, hi = letters + 1;   /* lo letters fit, hi do not */
+    while (hi - lo > 1) {
+        int mid = lo + (hi - lo) / 2;
+        float w = cut ? ui_cut_width(s, at[mid], px) : ui_text_width_n(s, at[mid], px);
+        if (w <= max_w) lo = mid;
+        else hi = mid;
+    }
+    /* the next letter can make the last one narrower ("خانة فا" fits where "خانة ف" does not): two letters further at most,
+     * in every text of the menu */
+    for (int i = lo + 1, last = lo + 4; i <= last && i <= letters; i++)
+        if ((cut ? ui_cut_width(s, at[i], px) : ui_text_width_n(s, at[i], px)) <= max_w) lo = i;
+    return at[lo];
+}
+
+UI_NOINLINE void ui_text_fit(const char *s, float px, float max_w, UiTextFit *f) {
+    f->bytes = (int)strlen(s);
+    f->cut = 0;
+    f->width = ui_text_width(s, px);
+    if (f->width <= max_w + 0.01f) return;   /* a pill as wide as its text, less its padding again: rounded */
+    f->cut = 1;
+    if (g_ui_rtl || ui_has_rtl(s, NULL)) {
+        f->bytes = ui_longest_start(s, (int)strcspn(s, "\r\n"), px, max_w, 1);
+        /* a path cut at "~/save-" would be drawn as "…-~/save": no loose sign before the cut */
+        int n = f->bytes;
+        while (n && strchr(" -_.,:;/(|~", s[n - 1])) n--;
+        if (n) f->bytes = n;
+        f->width = ui_cut_width(s, f->bytes, px);
+        return;
+    }
+    float sign = ui_text_width(UI_CUT, px), room = ui_maxf(0.0f, max_w - sign), x = 0.0f;
+    const char *p = s, *fit = s;
+    uint32_t prev = 0u;
+    while (*p) {
+        int atlas;
+        uint32_t cp = ui_utf8_next(&p);
+        float adv = ui_font_kern(prev, cp) * px + ui_glyph(cp, &atlas)->adv * px;
+        if (x + adv > room) break;
+        x += adv;
+        fit = p;
+        prev = atlas ? 0u : cp;
+    }
+    f->bytes = (int)(fit - s);
+    f->width = x + sign;
+}
+
+int ui_text_fit_visual(const char *s, const UiTextFit *f, uint16_t *v, int cap) {
+    return ui_visual(s, f->bytes, f->cut, 0, v, cap);
+}
+
+float ui_text_place(UiRect r, int align, float pad, float px, const char *s, UiTextFit *f) {
+    ui_text_fit(s, px, align ? r.w - pad * 2.0f : r.w, f);
+    if (!align) {
+        if (f->cut && !f->bytes) {   /* not even one letter: whole, over the edge (a key of the name box, tiny window) */
+            f->bytes = (int)strlen(s);
+            f->cut = 0;
+            f->width = ui_text_width(s, px);
+        }
+        return r.x + (r.w - f->width) * 0.5f;
+    }
+    return (align < 0) != g_ui_rtl ? r.x + pad : r.x + r.w - pad - f->width;
 }
 
 UI_NOINLINE int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w, float *fit_px) {
@@ -322,16 +484,20 @@ int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
     return 0;
 }
 
-/* s split after the ", " that leaves both lines within max_w at px, the longer one the shortest: the length of
- * the first line (with the comma), else -1 */
-static int ui_ne_split2(const char *s, float px, float max_w) {
+/* s split after the comma (", ", "، ", "，") that leaves both lines within max_w at px, the longer one the shortest: the
+ * length of the first line (with the comma) and where the second starts (*second), else -1 */
+static int ui_ne_split2(const char *s, float px, float max_w, int *second) {
+    static const char comma[3][4] = { { ',', ' ' }, "\xd8\x8c ", "\xef\xbc\x8c" };
     int best = -1;
     float best_w = max_w;
-    for (const char *p = strstr(s, ", "); p; p = strstr(p + 2, ", ")) {
-        int cut = (int)(p - s) + 1;
-        float w = ui_maxf(ui_text_width_n(s, cut, px), ui_text_width(s + cut + 1, px));
-        if (w <= best_w) best = cut, best_w = w;
-    }
+    for (const char *p = s; *p; p++)
+        for (int i = 0; i < 3; i++) {
+            size_t n = strlen(comma[i]);
+            if (strncmp(p, comma[i], n)) continue;
+            int next = (int)(p - s) + (int)n, cut = comma[i][n - 1] == ' ' ? next - 1 : next;
+            float w = ui_maxf(ui_text_width_n(s, cut, px), ui_text_width(s + next, px));
+            if (w <= best_w) best = cut, best_w = w, *second = next;
+        }
     return best;
 }
 
@@ -355,9 +521,9 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
     *lines = 1;
     if (max_lines >= 2 && ui_text_width(all[k], *fit_px) > max_w) {   /* two lines rather than cut (round 2 R2) */
         for (float q = px;; q = ui_maxf(q * 0.95f, min_px)) {
-            int cut = ui_ne_split2(all[k], q, max_w);
+            int second = 0, cut = ui_ne_split2(all[k], q, max_w, &second);
             if (cut >= 0) {
-                if (n) ui_fmt(buf, n, "%.*s\n%s", cut, all[k], all[k] + cut + 1);
+                if (n) ui_fmt(buf, n, "%.*s\n%s", cut, all[k], all[k] + second);
                 *fit_px = q;
                 *lines = 2;
                 return k;
@@ -369,6 +535,61 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
     return k;
 }
 
+/* Chinese line breaks: the marks that start no line and those that end none (W3C, Requirements for Chinese Text Layout,
+ * 6.1.1, strict level, with their half-width forms; 6.1.2: percent, per-mille and degree signs stay with the number). A
+ * space is a break whatever stands beside it. */
+static int ui_cp_in(uint32_t cp, const char *set) {
+    while (*set) if (ui_utf8_next(&set) == cp) return 1;
+    return 0;
+}
+static int ui_zh_break(uint32_t prev, uint32_t cp) {   /* between two characters, neither of them a space */
+    if (prev < 0x2E80u && cp < 0x2E80u) return 0;
+    if (ui_cp_in(cp, "、。，．：；！？）》〉」』】〕〗］｝’”—–…·‧～／％‰°%,.:;!?)]}/~-")) return 0;
+    return !ui_cp_in(prev, "（《〈「『【〔〖［｛‘“([{／/");
+}
+
+static int ui_word_char(char c) { return (unsigned char)c >= 0x80u || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
+
+/* may a word wider than the line be cut before s[at]? Both parts of a path keep their order then (ui_line.h run_end): the
+ * start "~/save-" would be drawn as "-~/save" */
+static int ui_path_break(const char *s, int at) {
+    if (((unsigned char)s[at] & 0xC0u) == 0x80u) return 0;                        /* in a letter */
+    if (at >= 3 && !memcmp(s + at - 3, "\xe2\x81\xa6", 3)) return 0;              /* behind UI_NAME's first mark */
+    int open = 0;                                                                 /* in a pair of brackets */
+    for (int k = 0; k < at; k++) open += (s[k] == '(' || s[k] == '[' || s[k] == '{') - (s[k] == ')' || s[k] == ']' || s[k] == '}');
+    const char *b = s + at;
+    while (*b && strchr("/~.\\-+@#_", *b)) b++;   /* the signs that lead a word */
+    return !open && (ui_word_char(s[at - 1]) || s[at - 1] == '/' || s[at - 1] == '\\') && ui_word_char(*b);
+}
+
+/* the end of the line that starts at s (n bytes to the end of its paragraph), for text that ui_text_visual orders: only at
+ * spaces, every try shaped and measured as a whole; a word wider than the line is cut at its last letter that fits */
+static int ui_wrap_shaped(const char *s, int n, float px, float max_w) {
+    int fit = 0;
+    for (int at = 0; at < n;) {
+        while (at < n && s[at] == ' ') at++;
+        while (at < n && s[at] != ' ') at++;
+        if (ui_text_width_n(s, at, px) > max_w) break;
+        fit = at;
+    }
+    if (!fit) {
+        int at = fit = ui_longest_start(s, n, px, max_w, 0);
+        /* (measured again: an Arabic letter that is the last one now can be wider) */
+        while (at && (!ui_path_break(s, at) || ui_text_width_n(s, at, px) > max_w)) at--;
+        if (at) fit = at;
+    }
+    if (!fit) {
+        const char *p = s;
+        ui_utf8_next_n(&p, s + n);
+        fit = (int)(p - s);
+    }
+    return fit;
+}
+
+int ui_wrap_visual(const char *s, const UiWrapLines *l, int i, uint16_t *v, int cap) {
+    return ui_visual(s + l->start[i], l->len[i], 0, l->in_name >> i & 1u, v, cap);
+}
+
 UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out) {
     memset(out, 0, sizeof(*out));
     if (!s || !*s || px <= 0.0f) return;
@@ -376,6 +597,9 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
 
     int total_len = (int)strlen(s);
     int line_start = 0;
+    int zh = 0;     /* a character that ui_zh_break is about; the lines of a text without one stay as they always were */
+    int name = 0;   /* inside a name (UI_NAME) */
+    for (const char *p = s; !zh && *p;) zh = ui_utf8_next(&p) >= 0x2E80u;
     while (line_start < total_len && out->line_count < UI_WRAP_MAX_LINES) {
         while (line_start < total_len && s[line_start] == ' ') line_start++;
         if (line_start >= total_len) break;
@@ -385,33 +609,43 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
             continue;
         }
 
+        int para = (int)strcspn(s + line_start, "\n");
+        if (g_ui_rtl || ui_has_rtl(s + line_start, s + line_start + para)) {
+            int idx = out->line_count++;
+            while (para > 1 && s[line_start + para - 1] == ' ') para--;
+            out->start[idx] = line_start;
+            out->len[idx] = ui_wrap_shaped(s + line_start, para, px, max_w);
+            out->width[idx] = ui_text_width_n(s + line_start, out->len[idx], px);
+            out->in_name |= (uint32_t)name << idx;
+            for (const char *p = s + line_start, *end = p + out->len[idx]; p < end;) {
+                uint32_t cp = ui_utf8_next_n(&p, end);
+                if (cp == 0x2066u || cp == 0x2069u) name = cp == 0x2066u;
+            }
+            line_start += out->len[idx];
+            continue;
+        }
+
         const char *p = s + line_start;
         float w = 0.0f;
         uint32_t prev = 0u;
-        int last_space = -1;
+        int last_break = -1;   /* a space, or between two characters */
         int break_pos = -1;
-        float width_at_space = 0.0f;
 
         while (*p && *p != '\n') {
             int cur_off = (int)(p - s);
             const char *next_p = p;
             uint32_t cp = ui_utf8_next(&next_p);
+            int atlas;
             float kw = ui_font_kern(prev, cp) * px;
-            float gw = ui_font_glyph(cp)->adv * px;
+            float gw = ui_glyph(cp, &atlas)->adv * px;
+            if (prev && prev != ' ' && cp != ' ' && ui_zh_break(prev, cp)) last_break = cur_off;
+            if (zh && cp == ' ') last_break = cur_off;   /* the word before it fits, whether or not the space does */
             if (cur_off > line_start && (w + kw + gw) > max_w) {
-                if (last_space > line_start) {
-                    break_pos = last_space;
-                    w = width_at_space;
-                } else {
-                    break_pos = cur_off;
-                }
+                break_pos = last_break > line_start ? last_break : cur_off;
                 break;
             }
             w += kw + gw;
-            if (cp == ' ') {
-                last_space = cur_off;
-                width_at_space = w - gw;
-            }
+            if (cp == ' ') last_break = cur_off;
             prev = cp;
             p = next_p;
         }
@@ -429,6 +663,30 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
         if (line_start < total_len && (s[line_start] == ' ' || s[line_start] == '\n'))
             line_start++;
     }
+}
+
+/* Chinese characters are dense: small text 14 dp, body text 15 (SPEC-menu-language 5.3); they are as wide as a line is
+ * high, but the texts are about 0.7 times as long as the English ones. Arabic letters are low, and dots tell them apart:
+ * 12 dp at least */
+float ui_text_dp(float dp) {
+    if (menu_lang_get() == ML_AR) return ui_maxf(dp, 12.0f);
+    return menu_lang_get() != ML_ZH || dp > 14.0f ? dp : dp == 14.0f ? 15.0f : 14.0f;
+}
+
+UI_NOINLINE float ui_value_px(const UiMetrics *m, const char *s, float room) {
+    float px = ui_maxf(ui_text_dp(13.0f) * m->scale, ui_text_dp(13.0f)), fit;
+    ui_fit_line(&s, 1, px, ui_maxf(13.0f * m->scale, 13.0f), room, &fit);
+    return fit;
+}
+
+static float ui_tab_pad(const UiMetrics *m) { return (m->bp == UI_BP_DESKTOP ? 14.0f : 4.0f) * m->scale; }
+
+UI_NOINLINE float ui_tab_px(const UiWorkspaceLayout *wl) {
+    const UiMetrics *m = &wl->m;
+    float px = m->bp == UI_BP_COMPACT ? ui_clampf(m->body_px * 0.90f, 12.5f, 14.5f) : m->body_px;
+    float room = wl->section_tab[0].w - ui_tab_pad(m) * 2.0f;
+    if (m->tab_label_em > 0.0f && m->tab_label_em * px > room) px = ui_maxf(room / m->tab_label_em * 0.995f, ui_minf(UI_TAB_MIN_PX, px));
+    return px;
 }
 
 UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
@@ -457,7 +715,7 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
     m->scale = s;
     m->dp_w = (float)m->fb_w / s;
     m->dp_h = (float)m->fb_h / s;
-    m->body_px = ui_maxf(14.0f * s, 14.0f);
+    m->body_px = ui_maxf(ui_text_dp(14.0f) * s, ui_text_dp(14.0f));
 
     m->safe_l = safe_l > 0 ? (float)safe_l : 0.0f;
     m->safe_t = safe_t > 0 ? (float)safe_t : 0.0f;
@@ -583,7 +841,8 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         }
     } else {
         /* UI_BP_COMPACT */
-        int two_rows = (!short_vp && mid.w < 420.0f * dp) ? 1 : 0;
+        float one_row = (mid.w - 5.0f * dp * (float)(UI_SEC_COUNT - 1)) / (float)UI_SEC_COUNT - ui_tab_pad(m) * 2.0f;
+        int two_rows = !short_vp && (mid.w < 420.0f * dp || m->tab_label_em * UI_TAB_MIN_PX > one_row);
         float bar_h = (short_vp ? 24.0f : (two_rows ? 74.0f : 38.0f)) * dp;
         wl->tabs_bar = (UiRect){ mid.x, mid.y, mid.w, bar_h };
         float tgap = 5.0f * dp;
@@ -911,15 +1170,15 @@ UI_NOINLINE void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *w
 UI_NOINLINE float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in) {
     float dp = m->scale;
     switch (id) {
-    case UI_BOX_TOAST: case UI_BOX_ZOOM: case UI_BOX_NOTICE: return ui_maxf(13.0f * dp, 13.0f);
+    case UI_BOX_TOAST: case UI_BOX_ZOOM: case UI_BOX_NOTICE: return ui_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f));
     case UI_BOX_CARD: case UI_BOX_CARD_TITLE: return ui_maxf(15.0f * dp, 15.0f);
-    case UI_BOX_CARD_LINE: return ui_maxf(12.0f * dp, 12.0f);
+    case UI_BOX_CARD_LINE: return ui_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
     /* sized like the game's own title-screen lettering: it scales with the top screen (not a fixed UI size), so the
      * prompt keeps its proportion from 720p up to 4K */
     case UI_BOX_HINT: return ui_clampf(in.h * 0.068f, 22.0f, 112.0f);
-    case UI_BOX_SLOT_STATE: return 13.0f * dp;
-    case UI_BOX_PREVIEW_NOTE: return 11.5f * dp;
-    default: return 10.5f * dp;   /* the badges */
+    case UI_BOX_SLOT_STATE: return ui_text_dp(13.0f) * dp;
+    case UI_BOX_PREVIEW_NOTE: return ui_text_dp(11.5f) * dp;
+    default: return ui_text_dp(10.5f) * dp;   /* the badges */
     }
 }
 
@@ -1057,7 +1316,7 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
 
 /* the hint lines the last legend ui_ne_legend draws needs in max_w (with no controller, pad NULL, the keys', else
  * the pad's with its button names: confirm, cancel, alt): 2 where it cannot fit one line at 10 px but splits into
- * two at its ", "; else 1 (the keys' legends have no ", ", so a second line they could never use is not reserved:
+ * two at a comma; else 1 (the keys' legends have none, so a second line they could never use is not reserved:
  * verifier N1) */
 static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
     char b[UI_LEGEND_BYTES];
@@ -1065,7 +1324,8 @@ static int ui_ne_hint_lines(int arabic, const char *const *pad, float max_w) {
     else if (arabic) ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_AR_PAD), pad[0], pad[1], pad[2]);
     else ui_fmt(b, sizeof b, TRFV(UI_NE_LEGEND_PAD), pad[0], pad[1]);
     if (ui_text_width(b, 10.0f) <= max_w) return 1;
-    return ui_ne_split2(b, 10.0f, max_w) >= 0 ? 2 : 1;
+    int second;
+    return ui_ne_split2(b, 10.0f, max_w, &second) >= 0 ? 2 : 1;
 }
 
 UI_NOINLINE void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m) {
@@ -1158,7 +1418,7 @@ UI_NOINLINE void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, 
     if (note_row)   /* its own row, the panel's width */
         out->note = (UiRect){ out->title.x, out->title.y + title_h, out->title.w, note_h };
     else if (has_switch && !note_off)   /* the rest of the title row, after the title and a gap */
-        out->note = (UiRect){ out->title.x + title_tw, out->title.y, out->title.w - title_tw, title_h };
+        out->note = (UiRect){ out->title.x + (g_ui_rtl ? 0.0f : title_tw), out->title.y, out->title.w - title_tw, title_h };
     out->field = (UiRect){ px + pad, out->title.y + title_h + note_h + gap1, pw - pad * 2.0f, field_h };
 
     float ky = out->field.y + field_h + gap2;
@@ -1203,49 +1463,46 @@ UI_NOINLINE void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, 
     out->hint_lines = hint_lines;
 }
 
-/* a glyph's ink inside its plane bounds: they hold half the atlas' distance range and its padding around it, 2 + 2 px
- * of the 27 px em in both atlases (tools/gen_menu_font.py) */
-#define UI_GLYPH_INK_INSET_EM ((MENU_FONT_PX_RANGE * 0.5f + 2.0f) / MENU_FONT_SIZE)
-
-/* the extent of glyph g's ink above (*up) and below (*down) the baseline, in em, folded into *up / *down */
-static void ui_glyph_ink_y(const UiGlyph *g, float *up, float *down) {
-    if (!g || g->pb <= g->pt) return;   /* no ink: a space */
-    *up = ui_maxf(*up, -(g->pt + UI_GLYPH_INK_INSET_EM));
-    *down = ui_maxf(*down, g->pb - UI_GLYPH_INK_INSET_EM);
+/* the extent of glyph g's ink above (*up) and below (*down) the baseline, in em, folded into *up / *down. Its plane
+ * bounds hold half the atlas' distance range and its padding, 2 px, around the ink (tools/gen_menu_font.py) */
+static void ui_glyph_ink_y(const UiGlyph *g, int atlas, float *up, float *down) {
+    if (g->pb <= g->pt) return;   /* no ink: a space */
+    UiAtlasInfo a;
+    ui_atlas_info(atlas, &a);
+    float inset = (a.px_range * 0.5f + 2.0f) / a.em;
+    *up = ui_maxf(*up, -(g->pt + inset));
+    *down = ui_maxf(*down, g->pb - inset);
 }
 
 /* round 3 Q2: at 300x400, 150% the five buttons were 44.4 px wide and "Delete" and "Cancel" at 18 px overlapped by
  * 7.2 px; one size for every label (the switch's both, so it holds across a page switch), each within 2 px a side.
  * Round 4 W1: and within 1 px of its button's top and bottom, the ink as drawn (centred on the cap height:
  * ui_baseline_center_y); at 800x288, 2x density, 150% the buttons are 10.5 px tall and the switch's Arabic label at
- * 36 px put the final ya's dots at y 290.7-293.3 of 288. The Latin page's four keep px, as on master, short buttons
- * or not. */
+ * 36 px put the final ya's dots at y 290.7-293.3 of 288. */
 UI_NOINLINE float ui_ne_button_px(const UiNeLayout *l, float px) {
-    if (l->lang_btn.w <= 0.0f) return px;   /* the Latin page's four: master's */
-    static const uint16_t arabic[] = UI_NE_BTN_ARABIC_VIS;
-    float ar_em = 0.0f, up = 0.0f, down = 0.0f;
-    for (size_t i = 0; i < sizeof arabic / sizeof arabic[0]; i++) {
-        const UiGlyph *g = ui_font_ar_glyph(arabic[i]);
-        if (!g) g = ui_font_glyph(arabic[i]);
-        ar_em += g->adv;
-        ui_glyph_ink_y(g, &up, &down);
-    }
-    const struct { const char *s; UiRect r; } b[5] = {
-        { UI_NE_BTN_LATIN, l->lang_btn }, { TRV(UI_NE_BTN_SPACE), l->space_btn }, { TRV(UI_NE_BTN_DELETE), l->del_btn },
+    const struct { const char *s; UiRect r; } b[6] = {
+        { TRV(UI_NE_BTN_SPACE), l->space_btn }, { TRV(UI_NE_BTN_DELETE), l->del_btn },
         { TRV(UI_NE_BTN_CANCEL), l->cancel_btn }, { TRV(UI_NE_BTN_OK), l->ok_btn },
+        { UI_NE_BTN_LATIN, l->lang_btn }, { UI_NE_BTN_ARABIC, l->lang_btn },
     };
-    float fit = px;
-    for (int i = 0; i < 5; i++) {
+    float fit = px, up = 0.0f, down = 0.0f;
+    for (int i = 0; i < 6; i++) {
+        if (b[i].r.w <= 0.0f) continue;   /* no switch */
         float em = ui_text_width(b[i].s, 1.0f);   /* widths scale with the size */
-        if (i == 0) em = ui_maxf(em, ar_em);
         float avail = ui_maxf(b[i].r.w - 4.0f, b[i].r.w * 0.5f);
-        if (em > 0.0f && em * fit > avail) fit = avail / em * 0.995f;
-        for (const char *c = b[i].s; *c; c++) ui_glyph_ink_y(ui_font_glyph((unsigned char)*c), &up, &down);
+        if (em * fit > avail) fit = avail / em * 0.995f;
+        uint16_t v[UI_LINE_UNITS];
+        int n = ui_text_visual(b[i].s, -1, v, UI_LINE_UNITS), atlas;
+        const char *p = b[i].s;
+        for (int k = 0; n ? k < n : *p != 0; k++) {
+            const UiGlyph *g = ui_glyph(n ? v[k] : ui_utf8_next(&p), &atlas);
+            ui_glyph_ink_y(g, atlas, &up, &down);
+        }
     }
     /* the ink from the button's middle: the baseline lies half the cap height under it */
     float half_cap = ui_font_cap_height_em() * 0.5f;
     float reach = ui_maxf(up - half_cap, down + half_cap);
-    float half_h = ui_maxf(l->space_btn.h * 0.5f - 1.0f, l->space_btn.h * 0.25f);   /* the five are one height */
-    if (reach > 0.0f && reach * fit > half_h) fit = half_h / reach * 0.995f;
+    float half_h = ui_maxf(l->space_btn.h * 0.5f - 1.0f, l->space_btn.h * 0.25f);   /* the buttons are one height */
+    if (reach * fit > half_h) fit = half_h / reach * 0.995f;
     return fit;
 }

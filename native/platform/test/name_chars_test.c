@@ -62,26 +62,26 @@ int main(int argc, char **argv) {
         if (cp >= 0x7F) count[0] += stock, count[1] += arabic;
         count[2] += replaced;
     }
-    CHECK(count[0] == 54 && count[1] == 29 + 36 && count[2] == 92, "%d accented letters, %d in Arabic, %d plain",
+    CHECK(count[0] == 58 && count[1] == 29 + 36 && count[2] == 92, "%d accented letters, %d in Arabic, %d plain",
           count[0], count[1], count[2]);
 
     /* the same said by hand */
-    all(NAME_FONT_STOCK, "éñçüßãõœÑÄÖÜ", 1);
+    all(NAME_FONT_STOCK, "éñçüßãõœÑÄÖÜÃÆÕŸ", 1);
     all(NAME_FONT_ARABIC, "éèüñç", 1);
-    all(NAME_FONT_ARABIC, "ëäößòìãõÑÂÜÓ", 0);
+    all(NAME_FONT_ARABIC, "ëäößòìãõÑÂÜÓÃÆÕŸ", 0);
     all(NAME_FONT_ARABIC, "علي ةىءأإآؤئ", 1);
     all(NAME_FONT_STOCK, "علي", 0);
-    all(NAME_FONT_REPLACED, "éعß林", 0);
+    all(NAME_FONT_REPLACED, "éعß林ÃÆÕŸ", 0);
     for (int font = NAME_FONT_STOCK; font <= NAME_FONT_REPLACED; font++) {
         static const uint32_t never[] = {0, '\t', 0x7F, 0xA0, 0x0301, 0x0640, 0x064E, 0x4E00, 0xFBE8, 0xD800, 0xDFFF, 0xFFFF, 0x1F642};
-        all(font, "@%\\ÃÕŸýΩЯ", 0);
+        all(font, "@%\\ÅØýẞΩЯ", 0);
         for (unsigned i = 0; i < sizeof never / sizeof *never; i++)
             CHECK(!name_cp_allowed(font, never[i]), "font %d: U+%04X", font, (unsigned)never[i]);
     }
 
     /* base + mark: every accented letter but the ones with no mark to take off, and nothing else */
-    static const char *const pairs[] = {"ÀÈÌÒÙàèìòù", "ÁÉÍÓÚáéíóú", "ÂÊÎÔÛâêîôû", "Ñãñõ", "ÄËÏÖÜäëïöüÿ", "å", "Çç"};
-    static const char *const bases[] = {"AEIOUaeiou", "AEIOUaeiou", "AEIOUaeiou", "Nano", "AEIOUaeiouy", "a", "Cc"};
+    static const char *const pairs[] = {"ÀÈÌÒÙàèìòù", "ÁÉÍÓÚáéíóú", "ÂÊÎÔÛâêîôû", "ÑÃÕñãõ", "ÄËÏÖÜŸäëïöüÿ", "å", "Çç"};
+    static const char *const bases[] = {"AEIOUaeiou", "AEIOUaeiou", "AEIOUaeiou", "NAOnao", "AEIOUYaeiouy", "a", "Cc"};
     static const uint16_t marks[] = {0x300, 0x301, 0x302, 0x303, 0x308, 0x30A, 0x327};
     int found = 0, listed = 0;
     for (uint32_t base = 0; base < 0x700; base++)
@@ -99,11 +99,11 @@ int main(int argc, char **argv) {
         CHECK(!*w, "mark %d: a letter too many", m);
         CHECK(!name_compose(0xDF, marks[m]) && !name_compose(0xE9, marks[m]) && !name_compose(0, marks[m]), "U+%04X", marks[m]);
     }
-    CHECK(found == 48 && listed == 48, "%d pairs, %d listed", found, listed);
-    CHECK(!name_compose('A', 0x303) && !name_compose('O', 0x303) && !name_compose('A', 0x30A), "a letter no name may hold");
+    CHECK(found == 51 && listed == 51, "%d pairs, %d listed", found, listed);
+    CHECK(!name_compose('U', 0x303) && !name_compose('Y', 0x301) && !name_compose('A', 0x30A), "a letter no name may hold");
     CHECK(!name_compose('e', 'e') && !name_compose('e', 0), "not a mark");
 
     if (g_fail) { fprintf(stderr, "name_chars_test: %d check(s) failed\n", g_fail); return 1; }
-    printf("name_chars_test: ok (54 accented letters, 29 in Arabic, 48 with a mark; %d-bit)\n", (int)(sizeof(void *) * 8));
+    printf("name_chars_test: ok (58 accented letters, 29 in Arabic, 51 with a mark; %d-bit)\n", (int)(sizeof(void *) * 8));
     return 0;
 }

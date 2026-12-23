@@ -1,4 +1,4 @@
-/* OpenGL 3.3 Core / GLES 3.2 UI renderer: 6-mode SDF/MTSDF uber-shader,
+/* OpenGL 3.3 Core / GLES 3.2 UI renderer: 10-mode SDF/MTSDF uber-shader,
  * Obsidian + Triforce widget kit, Sol live preview, OSD toast queue, FPS pill, and prewarm card.
  * Included directly by platform.c after ui_layout.c and before menu.c.
  */
@@ -11,6 +11,7 @@
 #endif
 #endif
 
+/* ALBW_UI_BATCH_BLOCK_BEGIN: to ALBW_UI_BATCH_BLOCK_END (platform/test/menu_atlas_test.c) */
 typedef struct { float r, g, b, a; } UiCol;
 
 static const UiCol UI_COL_BACKDROP     = { 0.031f, 0.043f, 0.067f, 0.72f };
@@ -45,10 +46,7 @@ typedef struct {
 static UiVtx  g_ui_vtx[UI_MAX_VTX];
 static int    g_ui_nv;
 static GLuint g_ui_prog, g_ui_vao, g_ui_vbo, g_ui_font_tex;
-static GLuint g_ui_ar_tex;        /* Name Entry's Arabic letters (menu_font_ar.h), loaded on first use */
-static int    g_ui_ar_state;      /* 0 not loaded yet, 1 loaded, -1 failed (Inter's '?' instead) */
-static int    g_ui_atlas;         /* the atlas the pending glyphs sample: 0 Inter, 1 Arabic (only inside ui_text_u16) */
-static GLint  g_ui_res_loc = -1, g_ui_font_loc = -1, g_ui_unit_loc = -1;
+static GLint  g_ui_res_loc = -1, g_ui_font_loc[UI_ATLASES] = { -1, -1, -1 }, g_ui_unit_loc[UI_ATLASES] = { -1, -1, -1 };
 static int    g_ui_gl_ready, g_ui_in_pass;
 static GLint  g_ui_saved_eq_rgb = 0x8006, g_ui_saved_eq_a = 0x8006;
 static int    g_ui_fb_w = 1280, g_ui_fb_h = 720;
@@ -77,6 +75,9 @@ static const char *UI_VS =
     "  gl_Position = vec4(a_pos.x / u_res.x * 2.0 - 1.0, 1.0 - a_pos.y / u_res.y * 2.0, 0.0, 1.0);\n"
     "}\n";
 
+/* mode: 0 rectangle, 1 rounded, 2 outline, 5 circle; text (ui_text_mode): 3 Inter, 4 with a halo, 6 / 7 the same from the
+ * Chinese atlas, 8 / 9 from the Arabic one */
+/* (platform/test/ui_fs_cpu.cpp runs this text as C++) */
 static const char *UI_FS =
     "#version 330 core\n"
     "in vec2 v_uv;\n"
@@ -84,7 +85,11 @@ static const char *UI_FS =
     "in vec4 v_prm;\n"
     "out vec4 o;\n"
     "uniform sampler2D u_font;\n"
+    "uniform sampler2D u_font_zh;\n"
+    "uniform sampler2D u_font_ar;\n"
     "uniform vec2 u_unit_range;\n"
+    "uniform vec2 u_unit_range_zh;\n"
+    "uniform vec2 u_unit_range_ar;\n"
     "float median3(vec3 v){ return max(min(v.r, v.g), min(max(v.r, v.g), v.b)); }\n"
     "void main(){\n"
     "  vec2 uv_fw = max(fwidth(v_uv), vec2(1e-5));\n"
@@ -105,10 +110,13 @@ static const char *UI_FS =
     "    float sd = abs(d + bw * 0.5) - bw * 0.5;\n"
     "    float cov = clamp(0.5 - sd, 0.0, 1.0);\n"
     "    o = vec4(v_col.rgb, v_col.a * cov);\n"
-    "  } else if (m < 4.5) {\n"
-    "    vec4 s = texture(u_font, v_uv);\n"
+    "  } else if (m < 4.5 || m > 5.5) {\n"
+    "    vec4 s;\n"
+    "    vec2 unitRange;\n"
+    "    if (m < 4.5) { s = texture(u_font, v_uv); unitRange = u_unit_range; }\n"
+    "    else if (m < 7.5) { s = texture(u_font_zh, v_uv); unitRange = u_unit_range_zh; m -= 3.0; }\n"
+    "    else { s = texture(u_font_ar, v_uv); unitRange = u_unit_range_ar; m -= 5.0; }\n"
     "    float sd = median3(s.rgb);\n"
-    "    vec2 unitRange = u_unit_range;\n"
     "    float pxRange = max(0.5 * dot(unitRange, 1.0 / uv_fw), 1.0);\n"
     "    float bias = clamp(0.05 - pxRange * 0.008, 0.0, 0.035);\n"
     "    float cf = clamp((sd - 0.5 + bias) * pxRange + 0.5, 0.0, 1.0);\n"
@@ -132,6 +140,100 @@ static const char *UI_FS =
     "  }\n"
     "}\n";
 
+static struct {
+    GLuint tex;
+    int failed;   /* no second try before ui_gl_reset */
+} g_ui_script[UI_ATLASES];   /* the Chinese and the Arabic atlas; a loaded one stays */
+
+/* Can the texts have this atlas' glyphs (ui_layout.h ui_atlas_ready)? Loads it, once: up to 1 MB. The GL state is left as
+ * it was: a text can be measured anywhere. */
+static UI_DRAW_NOINLINE int ui_script_atlas_ready(int which) {
+    if (which == UI_ATLAS_INTER || g_ui_script[which].tex) return 1;
+    if (g_ui_script[which].failed || !ctx || SDL_GL_GetCurrentContext() != ctx) return 0;   /* no context: asked again */
+    const char *name = which == UI_ATLAS_ZH ? "Chinese" : "Arabic";
+    UiAtlasInfo a;
+    ui_atlas_info(which, &a);
+    int bytes = a.w * a.h;
+    uint8_t *plane = (uint8_t *)malloc((size_t)bytes);
+    if (!plane || !ui_atlas_unpack(which, plane, bytes)) {
+        free(plane);
+        g_ui_script[which].failed = 1;
+        fprintf(stderr, "ui: no %s letters: the atlas did not unpack\n", name);
+        return 0;
+    }
+    static const GLenum unpack[] = { 0x0CF5 /* ALIGNMENT */, 0x0CF2 /* ROW_LENGTH */, 0x0CF3 /* SKIP_ROWS */, 0x0CF4 /* SKIP_PIXELS */ };
+    GLint bound = 0, buffer = 0, was[4] = { 4, 0, 0, 0 };
+    gl_err_drain();   /* older errors are not the atlas' */
+    glGetIntegerv(0x8069 /* TEXTURE_BINDING_2D, of the active unit */, &bound);
+    glGetIntegerv(0x88EF /* PIXEL_UNPACK_BUFFER_BINDING */, &buffer);
+    for (int i = 0; i < 4; i++) {
+        glGetIntegerv(unpack[i], &was[i]);
+        glPixelStorei(unpack[i], i ? 0 : 1);
+    }
+    glBindBuffer(0x88EC /* PIXEL_UNPACK_BUFFER */, 0);
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    GLint now = 0;
+    if (tex) {
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glGetIntegerv(0x8069, &now);
+    }
+    int ok = tex && (GLuint)now == tex;   /* a bind that GL refuses leaves the texture before: not one write into that */
+    if (ok) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        for (GLenum c = 0x8E42 /* TEXTURE_SWIZZLE_R */; c <= 0x8E45 /* _A */; c++)
+            glTexParameteri(GL_TEXTURE_2D, c, 0x1903 /* RED: the shader reads four channels, as Inter's */);
+        glTexImage2D(GL_TEXTURE_2D, 0, 0x8229 /* R8 */, a.w, a.h, 0, 0x1903 /* RED */, GL_UNSIGNED_BYTE, plane);
+    }
+    GLenum err = gl_err_drain();
+    glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    glBindBuffer(0x88EC, (GLuint)buffer);
+    for (int i = 0; i < 4; i++) glPixelStorei(unpack[i], was[i]);
+    free(plane);
+    if (!ok || err) {
+        if (tex) glDeleteTextures(1, &tex);
+        g_ui_script[which].failed = 1;
+        fprintf(stderr, "ui: no %s letters: the upload failed (GL error 0x%X)\n", name, (unsigned)err);
+        return 0;
+    }
+    g_ui_script[which].tex = tex;
+    return 1;
+}
+
+/* the texts are in this language from now on, its own atlas loaded here rather than at the first toast in the middle of
+ * play; in English if that fails (a menu of question marks helps nobody). Returns the language. */
+static UI_DRAW_NOINLINE int ui_lang_use(int lang) {
+    ui_atlas_ready = ui_script_atlas_ready;
+    int which = lang == ML_ZH ? UI_ATLAS_ZH : lang == ML_AR ? UI_ATLAS_AR : UI_ATLAS_INTER;
+    menu_lang_set(ui_script_atlas_ready(which) ? lang : ML_EN);
+    lang = menu_lang_get();
+    ui_text_set_rtl(lang == ML_AR);
+    return lang;
+}
+
+static void ui_script_atlas_reset(void) {
+    for (int i = 0; i < UI_ATLASES; i++) {
+        if (g_ui_script[i].tex) glDeleteTextures(1, &g_ui_script[i].tex);
+        g_ui_script[i].tex = 0;
+        g_ui_script[i].failed = 0;
+    }
+}
+
+/* the texture unit an atlas is sampled from: 0, and 8 and 9, which the renderer neither uses nor restores (render.c
+ * RGL_UNITS). A script's atlas that is not loaded: Inter's; no vertex samples it. */
+static int ui_atlas_unit(int which) { return which && g_ui_script[which].tex ? 7 + which : 0; }
+static void ui_script_atlas_bind(void) {
+    for (int i = 1; i < UI_ATLASES; i++) {
+        if (!g_ui_script[i].tex) continue;
+        glActiveTexture((GLenum)(GL_TEXTURE0 + ui_atlas_unit(i)));
+        glBindTexture(GL_TEXTURE_2D, g_ui_script[i].tex);
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+
 static UI_DRAW_NOINLINE int ui_gl_init(void) {
     if (g_ui_gl_ready) return 1;
 
@@ -147,8 +249,12 @@ static UI_DRAW_NOINLINE int ui_gl_init(void) {
         return 0;
     }
     g_ui_res_loc = glGetUniformLocation(g_ui_prog, "u_res");
-    g_ui_font_loc = glGetUniformLocation(g_ui_prog, "u_font");
-    g_ui_unit_loc = glGetUniformLocation(g_ui_prog, "u_unit_range");
+    static const char *const font[UI_ATLASES] = { "u_font", "u_font_zh", "u_font_ar" };
+    static const char *const range[UI_ATLASES] = { "u_unit_range", "u_unit_range_zh", "u_unit_range_ar" };
+    for (int i = 0; i < UI_ATLASES; i++) {
+        g_ui_font_loc[i] = glGetUniformLocation(g_ui_prog, font[i]);
+        g_ui_unit_loc[i] = glGetUniformLocation(g_ui_prog, range[i]);
+    }
 
     glGenVertexArrays(1, &g_ui_vao);
     glBindVertexArray(g_ui_vao);
@@ -175,19 +281,18 @@ static UI_DRAW_NOINLINE int ui_gl_init(void) {
                  0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     free(rgba);
     glBindVertexArray(blit_vao);
+    ui_lang_use(menu_lang_get());   /* a new context: the language's atlas again */
     g_ui_gl_ready = 1;
     return 1;
 }
 
 static UI_DRAW_NOINLINE void ui_gl_reset(void) {
     if (g_ui_font_tex) { glDeleteTextures(1, &g_ui_font_tex); g_ui_font_tex = 0; }
-    if (g_ui_ar_tex) { glDeleteTextures(1, &g_ui_ar_tex); g_ui_ar_tex = 0; }
-    g_ui_ar_state = 0;
-    g_ui_atlas = 0;
+    ui_script_atlas_reset();
     if (g_ui_vbo) { glDeleteBuffers(1, &g_ui_vbo); g_ui_vbo = 0; }
     g_ui_vao = 0; /* VAO owned by context destroyed in plat_shutdown */
     if (g_ui_prog) { gl_delete_program(g_ui_prog); g_ui_prog = 0; }
-    g_ui_res_loc = g_ui_font_loc = g_ui_unit_loc = -1;
+    g_ui_res_loc = -1;
     g_ui_gl_ready = 0;
     g_ui_in_pass = 0;
     g_ui_nv = 0;
@@ -200,20 +305,14 @@ static UI_DRAW_NOINLINE void ui_flush(void) {
     if (g_ui_nv <= 0 || !g_ui_gl_ready || !g_ui_prog) { g_ui_nv = 0; return; }
     glUseProgram(g_ui_prog);
     glUniform2f(g_ui_res_loc, (float)g_ui_fb_w, (float)g_ui_fb_h);
-    glUniform1i(g_ui_font_loc, 0);
-    int ar = g_ui_atlas && g_ui_ar_tex;
-    if (g_ui_unit_loc >= 0) {
-        if (ar)
-            glUniform2f(g_ui_unit_loc,
-                        (float)MENU_FONT_AR_PX_RANGE / (float)MENU_FONT_AR_ATLAS_W,
-                        (float)MENU_FONT_AR_PX_RANGE / (float)MENU_FONT_AR_ATLAS_H);
-        else
-            glUniform2f(g_ui_unit_loc,
-                        (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_W,
-                        (float)MENU_FONT_PX_RANGE / (float)MENU_FONT_ATLAS_H);
+    for (int i = 0; i < UI_ATLASES; i++) {
+        UiAtlasInfo a;
+        ui_atlas_info(i, &a);
+        glUniform1i(g_ui_font_loc[i], ui_atlas_unit(i));
+        glUniform2f(g_ui_unit_loc[i], a.px_range / (float)a.w, a.px_range / (float)a.h);
     }
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, ar ? g_ui_ar_tex : g_ui_font_tex);
+    ui_script_atlas_bind();
+    glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
     glBindVertexArray(g_ui_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_ui_vbo);
     glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t)g_ui_nv * sizeof(UiVtx)), g_ui_vtx);
@@ -363,10 +462,47 @@ static UI_DRAW_UNUSED void ui_circle_ring(float cx, float cy, float radius, floa
                  c, radius, inner, 0.0f, 5.0f);
 }
 
+/* One glyph at pen_x; mode: 3 fill, 4 fill and halo. The atlas goes with the vertices, so mixed scripts are one batch. */
+static void ui_push_glyph(const UiGlyph *g, int atlas, float pen_x, float baseline_y, float px, UiCol c, float mode,
+                          float hr, float hg, float hb) {
+    if (g->ar > g->al && g->ab > g->at) {
+        ui_push_quad(pen_x + g->pl * px, baseline_y + g->pt * px,
+                     pen_x + g->pr * px, baseline_y + g->pb * px,
+                     g->al, g->at, g->ar, g->ab,
+                     c, hr, hg, hb, atlas ? mode + 1.0f + 2.0f * (float)atlas : mode);
+    }
+}
+
+/* Draws v[0..n), glyphs from left to right (ui_text_visual, rtl_visual_line), from x on. */
+static UI_DRAW_NOINLINE void ui_text_u16_mode(float x, float baseline_y, float px, UiCol c, const uint16_t *v, int n,
+                                              float mode, float hr, float hg, float hb) {
+    if (!v || px <= 0.0f) return;
+    float pen_x = x;
+    uint32_t prev = 0u;
+    for (int i = 0; i < n; i++) {
+        int atlas;
+        const UiGlyph *g = ui_glyph(v[i], &atlas);
+        if (!atlas) pen_x += ui_font_kern(prev, v[i]) * px;
+        ui_push_glyph(g, atlas, pen_x, baseline_y, px, c, mode, hr, hg, hb);
+        pen_x += g->adv * px;
+        prev = atlas ? 0u : v[i];
+    }
+}
+
+static void ui_text_u16(float x, float baseline_y, float px, UiCol c, const uint16_t *v, int n) {
+    ui_text_u16_mode(x, baseline_y, px, c, v, n, 3.0f, 0.0f, 0.0f, 0.0f);
+}
+
 static UI_DRAW_NOINLINE void ui_text_mode_n(float x, float baseline_y, float px, UiCol c,
                                             const char *s, int max_bytes, float mode,
                                             float hr, float hg, float hb) {
     if (!s || max_bytes == 0 || px <= 0.0f) return;
+    uint16_t v[UI_LINE_UNITS];
+    int n = ui_text_visual(s, max_bytes, v, UI_LINE_UNITS);
+    if (n) {
+        ui_text_u16_mode(x, baseline_y, px, c, v, n, mode, hr, hg, hb);
+        return;
+    }
     const char *end = max_bytes > 0 ? s + max_bytes : NULL;
     const char *p = s;
     float pen_x = x;
@@ -374,97 +510,13 @@ static UI_DRAW_NOINLINE void ui_text_mode_n(float x, float baseline_y, float px,
     while ((!end || p < end) && *p) {
         uint32_t cp = ui_utf8_next_n(&p, end);
         if (cp == '\n' || cp == '\r') break;
+        int atlas;
         pen_x += ui_font_kern(prev, cp) * px;
-        const UiGlyph *g = ui_font_glyph(cp);
-        if (g->ar > g->al && g->ab > g->at) {
-            ui_push_quad(pen_x + g->pl * px, baseline_y + g->pt * px,
-                         pen_x + g->pr * px, baseline_y + g->pb * px,
-                         g->al, g->at, g->ar, g->ab,
-                         c, hr, hg, hb, mode);
-        }
+        const UiGlyph *g = ui_glyph(cp, &atlas);
+        ui_push_glyph(g, atlas, pen_x, baseline_y, px, c, mode, hr, hg, hb);
         pen_x += g->adv * px;
-        prev = cp;
+        prev = atlas ? 0u : cp;
     }
-}
-
-/* ---- Name Entry's Arabic letters: a second atlas, drawn in batches of its own (ui_flush binds the atlas the
- * pending glyphs sample). Everything outside ui_text_u16 samples Inter's: it switches back before it returns. */
-static UI_DRAW_NOINLINE int ui_ar_atlas_ready(void) {
-    if (g_ui_ar_state) return g_ui_ar_state > 0;
-    g_ui_ar_state = -1;
-    int bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H * 4;
-    uint8_t *rgba = (uint8_t *)malloc((size_t)bytes);
-    if (!rgba || !ui_font_ar_decompress_rgba(rgba, bytes)) {
-        free(rgba);
-        fprintf(stderr, "ui: Arabic letters unavailable (atlas did not unpack)\n");
-        return 0;
-    }
-    glActiveTexture(GL_TEXTURE0);
-    glGenTextures(1, &g_ui_ar_tex);
-    glBindTexture(GL_TEXTURE_2D, g_ui_ar_tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, MENU_FONT_AR_ATLAS_W, MENU_FONT_AR_ATLAS_H,
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    free(rgba);
-    glBindTexture(GL_TEXTURE_2D, g_ui_font_tex);
-    g_ui_ar_state = 1;
-    return 1;
-}
-
-static void ui_use_atlas(int a) {
-    if (a != g_ui_atlas) {
-        ui_flush();
-        g_ui_atlas = a;
-    }
-}
-
-/* the glyph for code unit cp: an Arabic presentation form from the Arabic atlas (*ar = 1), else Inter's */
-static const UiGlyph *ui_glyph_u16(uint32_t cp, int *ar) {
-    const UiGlyph *g = (cp >= 0xFB50u && cp <= 0xFEFCu) ? ui_font_ar_glyph(cp) : NULL;
-    *ar = g != NULL;
-    return g ? g : ui_font_glyph(cp);
-}
-
-static float ui_text_u16_width(const uint16_t *v, int n, float px) {
-    float w = 0.0f;
-    uint32_t prev = 0u;
-    for (int i = 0; i < n; i++) {
-        int ar;
-        const UiGlyph *g = ui_glyph_u16(v[i], &ar);
-        if (!ar) w += ui_font_kern(prev, v[i]) * px;
-        w += g->adv * px;
-        prev = ar ? 0u : v[i];
-    }
-    return w;
-}
-
-/* Draws v[0..n), glyphs in visual order (rtl_visual_line), from x to the right. */
-static UI_DRAW_NOINLINE void ui_text_u16(float x, float baseline_y, float px, UiCol c, const uint16_t *v, int n) {
-    if (!v || n <= 0 || px <= 0.0f) return;
-    int have_ar = 0;
-    for (int i = 0; i < n && !have_ar; i++) have_ar = v[i] >= 0xFB50u && v[i] <= 0xFEFCu;
-    if (have_ar) ui_ar_atlas_ready();
-    float pen_x = x;
-    uint32_t prev = 0u;
-    for (int i = 0; i < n; i++) {
-        int ar;
-        const UiGlyph *g = ui_glyph_u16(v[i], &ar);
-        if (ar && g_ui_ar_state <= 0) { g = ui_font_glyph('?'); ar = 0; }
-        if (!ar) pen_x += ui_font_kern(prev, v[i]) * px;
-        if (g->ar > g->al && g->ab > g->at) {
-            ui_use_atlas(ar);
-            ui_push_quad(pen_x + g->pl * px, baseline_y + g->pt * px,
-                         pen_x + g->pr * px, baseline_y + g->pb * px,
-                         g->al, g->at, g->ar, g->ab,
-                         c, 0.0f, 0.0f, 0.0f, 3.0f);
-        }
-        pen_x += g->adv * px;
-        prev = ar ? 0u : v[i];
-    }
-    ui_use_atlas(0);
 }
 
 static void ui_text_n(float x, float baseline_y, float px, UiCol c, const char *s, int max_bytes) {
@@ -488,59 +540,68 @@ static float ui_baseline_center_y(UiRect r, float px) {
     return r.y + r.h * 0.5f + ui_font_cap_height_em() * 0.5f * px;
 }
 
+/* s in the box r, cut to it (ui_text_place) */
+static UI_DRAW_NOINLINE void ui_text_in(UiRect r, int align, float pad_x, float px, UiCol c, const char *s) {
+    UiTextFit f;
+    uint16_t v[UI_LINE_UNITS];
+    float x = ui_text_place(r, align, pad_x, px, s, &f), by = ui_baseline_center_y(r, px);
+    int n = ui_text_fit_visual(s, &f, v, UI_LINE_UNITS);
+    if (n) {
+        ui_text_u16(x, by, px, c, v, n);
+        return;
+    }
+    const char *cut = "\xe2\x80\xa6";
+    ui_text_n(x, by, px, c, s, f.bytes);
+    if (f.cut) ui_text(x + f.width - ui_text_width(cut, px), by, px, c, cut);
+}
+
+/* align_x: -1 at the start of the box (left; in an Arabic menu right), 0 in the middle, 1 at its end */
 static UI_DRAW_NOINLINE void ui_text_centered_y(UiRect r, int align_x, float pad_x,
                                                 float px, UiCol c, const char *s) {
-    if (!s || !*s) return;
-    float w = ui_text_width(s, px);
-    float x = r.x + pad_x;
-    if (align_x == 0) x = r.x + (r.w - w) * 0.5f;
-    else if (align_x > 0) x = r.x + r.w - pad_x - w;
-    ui_text(x, ui_baseline_center_y(r, px), px, c, s);
+    if (s && *s) ui_text_in(r, align_x, pad_x, px, c, s);
+}
+
+/* a text that does not follow the menu's direction, in the middle of r: arrows and the FPS pill (the layout is not mirrored
+ * in an Arabic menu, so neither are they), what the player types into the search */
+static UI_DRAW_NOINLINE void ui_text_sign(UiRect r, float pad_x, float px, UiCol c, const char *s) {
+    int rtl = ui_text_rtl();
+    ui_text_set_rtl(0);
+    ui_text_centered_y(r, 0, pad_x, px, c, s);
+    ui_text_set_rtl(rtl);
 }
 
 static UI_DRAW_NOINLINE void ui_text_clipped_left(UiRect r, float pad_x, float px, UiCol c, const char *s) {
     if (!s || !*s || r.w <= pad_x * 2.0f) return;
-    float avail = r.w - pad_x * 2.0f;
-    if (ui_text_width(s, px) <= avail) {
-        ui_text(r.x + pad_x, ui_baseline_center_y(r, px), px, c, s);
-        return;
-    }
-    const char *ell = "...";
-    float ew = ui_text_width(ell, px);
-    float target = uid_maxf(0.0f, avail - ew);
-    const char *p = s;
-    const char *fit_end = s;
-    float x = 0.0f;
-    uint32_t prev = 0u;
-    while (*p) {
-        const char *next = p;
-        uint32_t cp = ui_utf8_next(&next);
-        float adv = ui_font_kern(prev, cp) * px + ui_font_glyph(cp)->adv * px;
-        if (x + adv > target) break;
-        x += adv;
-        fit_end = next;
-        prev = cp;
-        p = next;
-    }
-    int n = (int)(fit_end - s);
-    float by = ui_baseline_center_y(r, px);
-    if (n > 0) ui_text_n(r.x + pad_x, by, px, c, s, n);
-    ui_text(r.x + pad_x + x, by, px, c, ell);
+    ui_text_in(r, -1, pad_x, px, c, s);
 }
 
 static UI_DRAW_NOINLINE void ui_draw_wrapped_text(UiRect box, float px, UiCol c,
                                                   const char *s, float line_gap) {
     if (!s || !*s || box.w <= 8.0f || box.h <= px) return;
-    UiWrapLines wl;
-    ui_text_wrap(s, px, box.w, &wl);
+    /* the last text's lines are kept: the help stands there for many frames, and an Arabic line is shaped per word */
+    static struct { char s[1024]; int lang; float px, w; UiWrapLines wl; } last;
+    if (last.lang != menu_lang_get() || last.px != px || last.w != box.w || strcmp(last.s, s)) {
+        ui_text_wrap(s, px, box.w, &last.wl);
+        last.lang = menu_lang_get();
+        last.px = strlen(s) < sizeof last.s ? px : 0.0f;   /* 0: too long to keep */
+        last.w = box.w;
+        snprintf(last.s, sizeof last.s, "%s", s);
+    }
+    const UiWrapLines *wl = &last.wl;
     float step = px * ui_font_line_height_em() + line_gap;
     float y = box.y + ui_font_cap_height_em() * px + 2.0f;
-    for (int i = 0; i < wl.line_count; i++) {
+    for (int i = 0; i < wl->line_count; i++) {
         if (y > box.y + box.h) break;
-        ui_text_n(box.x, y, px, c, s + wl.start[i], wl.len[i]);
+        uint16_t v[UI_LINE_UNITS];
+        int n = ui_wrap_visual(s, wl, i, v, UI_LINE_UNITS);
+        float x = ui_text_rtl() ? box.x + box.w - wl->width[i] : box.x;
+        if (n) ui_text_u16(x, y, px, c, v, n);
+        else ui_text_n(x, y, px, c, s + wl->start[i], wl->len[i]);
         y += step;
     }
 }
+
+/* ALBW_UI_BATCH_BLOCK_END */
 
 static UI_DRAW_NOINLINE void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
     float pd = w ? SDL_GetWindowPixelDensity(w) : 1.0f;
@@ -610,7 +671,7 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
     } else {
         ui_rect(inner, UI_COL_SURFACE);
         /* TR: the game has not drawn this screen yet */
-        ui_text_centered_y(inner, 0, 4.0f * dp, 12.0f * dp, UI_COL_INK_DIM, TR(BADGE, "No frame"));
+        ui_text_centered_y(inner, 0, 4.0f * dp, ui_text_dp(12.0f) * dp, UI_COL_INK_DIM, TR(BADGE, "No frame"));
     }
 
     ui_round_rect_outline(inner, 3.0f * dp, 1.0f * dp, UI_COL_BORDER);
@@ -770,7 +831,7 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         UiRect pr = { (float)l->ww - m.safe_r - 14.0f * dp - pw, m.safe_t + 12.0f * dp, pw, ph };
         ui_round_rect(pr, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.88f));
         ui_round_rect_outline(pr, ph * 0.5f, 1.0f * dp, ui_col_alpha(fcol, 0.55f));
-        ui_text_centered_y(pr, 0, 10.0f * dp, px, fcol, fbuf);
+        ui_text_sign(pr, 10.0f * dp, px, fcol, fbuf);
     }
 
     /* Interactive Zoom "Preview in game" live HUD pill */
@@ -804,9 +865,11 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         ui_round_rect(tr, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
         ui_round_rect_outline(tr, ph * 0.5f, 1.0f * dp, UI_COL_BORDER_HI);
         ui_circle(tr.x + 12.0f * dp, tr.y + ph * 0.5f, 4.0f * dp, acol);
-        ui_text(b.text.x, ui_baseline_center_y(tr, px), px, UI_COL_INK, t->label);
+        int rtl = ui_text_rtl();   /* the name at the right then, the value left of it; the dot stays */
+        ui_text(rtl ? b.text.x + b.text.w - lw : b.text.x, ui_baseline_center_y(tr, px), px, UI_COL_INK, t->label);
         if (t->value[0]) {
             UiRect vr = { b.text.x + lw + 8.0f * dp, tr.y, tr.w - (28.0f * dp + lw), ph };
+            if (rtl) vr = (UiRect){ b.text.x - 2.0f * dp, tr.y, b.text.w - lw - 6.0f * dp, ph };
             ui_text_clipped_left(vr, 2.0f * dp, px, acol, t->value);
         }
         down += ph + 6.0f * dp;
@@ -845,7 +908,7 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
     if (pct > 100) pct = 100;
     char cbuf[48];
     ui_fmt(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
-    ui_text_centered_y(title.text, 1, 0.0f, uid_maxf(13.0f * dp, 13.0f), UI_COL_GOLD, cbuf);
+    ui_text_centered_y(title.text, 1, 0.0f, uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f)), UI_COL_GOLD, cbuf);
 
     UiRect track = { title.text.x, card.y + 52.0f * dp, title.text.w, 16.0f * dp };
     ui_round_rect(track, track.h * 0.5f, UI_COL_SURFACE_ALT);

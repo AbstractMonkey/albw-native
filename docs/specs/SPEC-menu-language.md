@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in work, its two reviews answered (14.2, 14.3)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in review, its two reviews answered (14.2, 14.3); PR 2 is built on it** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -23,7 +23,8 @@ named symbol. *(verified)* means read in this checkout or run for this SPEC. *(m
   where each language is written in its own script. A choice applies at once, with no restart.
 - The way out of a wrong language is the way in: same button, same place, same list, same order, in every language.
 - With the menu open, a mouse alone is enough. **Opening it still takes a key, a controller button or, on a phone, a
-  finger:** no click opens the menu today (question 3).
+  finger:** no click opens the menu today. A small globe on the title screen that a click or a tap opens is decided and
+  comes as PR 4 (question 3).
 - Logs, the bug report and the config files stay in English.
 
 **Decided before this SPEC:** D1 own setting, Auto by default; D2 the globe and the picker; D3 a Chinese font with
@@ -315,10 +316,10 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | | Chinese | Arabic |
 |---|---|---|
 | Font | Noto Sans SC Medium 2.004, SIL OFL 1.1 | Noto Kufi Arabic Regular, as today |
-| Characters | those in `zh.po`, the four of 简体中文, and the Chinese column of `GLOSSARY.md` | today's 127 forms and `، ؛ ؟` |
+| Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
-| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. Expected 500 to 650 | 256 KB (1 MB today, as RGBA) |
-| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; about 3 MB of text *(estimate)* | `menu_font_ar.h`, as today |
+| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the drafts of the seven translations (branch `menu-translations`, 2026-12-23): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
+| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; 211 characters (PR 2) are 1024x320, 150 KB packed and 0.96 MB of text *(measured)* | `menu_font_ar.h`, as today |
 
 - **One channel, not Inter's four:** in a copy of the shader's formula it was as good at 12 to 31 px, at a quarter of
   the memory.
@@ -328,7 +329,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
   reads them as it reads today's Arabic one. One loader, `ui_script_atlas_ready(which)`, replaces `ui_ar_atlas_ready`.
   A loaded atlas stays until the GL context goes (the reset that calls `plat_qol_gl_reset`).
 - **The loader checks what it did.** Unpack; `gl_err_drain()` (older errors are not its own); create the texture (name 0
-  is a failure), set it up and upload; `gl_err_drain()` again (`gl.h:160`: every GL error goes through these wrappers).
+  is a failure), bind it and ask which one is bound (GL keeps the one before when it refuses, and no write may reach that),
+  set it up and upload; `gl_err_drain()` again (`gl.h:160`: every GL error goes through these wrappers).
   On every way out it restores the active unit, that unit's binding, the unpack buffer and `GL_UNPACK_*`
   (`qol_plat.c:1021` shows how). On a failure it also deletes the texture, frees the memory and remembers the failure
   until the GL context is reset; the log says whether unpacking or uploading failed.
@@ -357,6 +359,16 @@ into the header:
 | Noto Sans SC Medium 2.004 | `7633f5a016d4dd95e685a69633d818aabc4644c4b08e26bd35b1b30c45ed5dda` |
 | Noto Kufi Arabic Regular (Debian `fonts-noto-core` 20201225-2); today's header does not say which file it came from | `befb9d07506942ba2a7e0e85c65a24a76792c937d812bc80f1095d0f660cf330` |
 
+After a change to `zh.po` a maintainer runs, in Linux with `msdf-atlas-gen` 1.4, Pillow and NumPy,
+
+```
+python3 tools/gen_menu_font.py --chinese NotoSansSC-Medium.otf
+```
+
+It reads `zh.po` and the glossary itself; without the font's path it says where the file comes from. The other two atlases
+do not depend on the translations. `menu_font_test.c` checks all three headers: every character once, boxes inside the
+atlas and apart, unpacks to the stated size.
+
 Builds, CI and translators never run it. The host test checks that every character has a glyph, not that a rebuilt atlas
 is the same bytes.
 
@@ -374,26 +386,38 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   measuring, cutting, wrapping and drawing agree. `ui_text_u16` stays for the name box and uses `ui_glyph`.
 - Left-to-right text takes the loop it takes today; English must look the same.
 - `ui_text_centered_y` cuts text wider than its box instead of drawing past it. A cut ends in "…", not "...".
-- **Arabic is measured shaped, never letter by letter.** The atlas has only the joined forms, not the base letters
-  U+0621 to U+064A, and a letter's width depends on its neighbours, so today's loops (add one character's advance at a
-  time: `ui_text_wrap`, `ui_text_clipped_left`) would add up the width of `?`. For a text that holds Arabic,
-  `ui_text_wrap` breaks only at spaces and measures each candidate line as a whole, word by word (a space ends joining);
-  a cut takes whole letters off the logical end, shapes again, then adds "…". `ui_draw_wrapped_text` keeps its last
-  result (text, language, size, width), because the help text would otherwise be wrapped again on every frame.
+- **Arabic is measured shaped, never letter by letter.** The atlas has only the joined forms, not the base letters U+0621
+  to U+064A, and a letter's width depends on its neighbours, so today's loops (add one character's advance at a time:
+  `ui_text_wrap`, `ui_text_clipped_left`) would add up the width of `?`. For a text that holds Arabic, `ui_text_wrap`
+  breaks only at spaces and measures each candidate line as a whole, word by word (a space ends joining); a cut takes
+  whole letters off the logical end, shapes again, then adds "…". A longer start can be narrower ("خانة فا" than "خانة ف"),
+  so the search also tries the next four letters; two were enough in every text of `ar.po` *(measured)*. A path wider
+  than the line is broken where both parts keep their order: not behind a loose `.`, `-` or `_`, nor inside a pair of
+  brackets. `ui_draw_wrapped_text` keeps its last result (text, language, size, width), because the help text would
+  otherwise be wrapped again on every frame.
 - **Chinese line breaks** (`ui_text_wrap`): a break is allowed at a space and next to any character from U+2E80 on,
   except
-  - before `、 。 ， ： ； ！ ？ ） 》 」 』 】 ’ ” — … · %`,
-  - after `（ 《 「 『 【 ‘ “`,
-  - inside `——` and `……`.
+  - before `、 。 ， ． ： ； ！ ？ ） 》 〉 」 』 】 〕 〗 ］ ｝ ’ ” — – … · ‧ ～ ／ ％ ‰ ° %` and the half-width
+    `, . : ; ! ? ) ] } / ~ -`,
+  - after `（ 《 〈 「 『 【 〔 〖 ［ ｛ ‘ “ ／` and `( [ { /`,
+  - inside `——` and `……` (a dash or an ellipsis starts no line).
 
   The last allowed break before the edge is taken, never only the last space, so a Latin word or a number is not cut.
-  Text without such characters wraps as today. Check the two lists against the current table in W3C's [Requirements
-  for Chinese Text Layout](https://www.w3.org/TR/clreq/) (they were taken from a summary).
+  Text without such characters wraps as today. The lists follow 6.1.1 (strict level) and 6.1.2 of W3C's [Requirements for
+  Chinese Text Layout](https://www.w3.org/TR/clreq/), read on 2026-12-22. That text names the kinds of marks; the
+  half-width forms were added here. A space is a break also behind a `/`, and after a word that fits when the space
+  itself does not (in a text without Chinese the word then goes to the next line, as today); and a word that is wider
+  than the line with its brackets is still cut.
 - **Chinese sizes:** small text 14 dp instead of 12, values 14 instead of 13, body 15 instead of 14; at 12 px, dense
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
+  Smaller texts (badges 10.5, preview note 11.5, the name box's legend 11) get 14 dp too. A value that does not fit at
+  14 dp gets smaller, down to 13: "100%" beside a slider would be cut otherwise (seen in the game).
+- **Arabic sizes:** not under 12 dp (badges 10.5, preview note 11.5, the name box's legend 11 in English): the letters are
+  low and only their dots tell many of them apart.
 - **The name box's buttons** (`ui_ne_button_px`): today the Latin page's four return the wished size unfitted, and the
   letter switch is measured by a fixed list of Arabic glyphs. It now fits all sets, the Latin-only page included, with
   the label's real glyphs, shaped (`ui_text_visual`), across and up and down. English labels that fit keep their size.
+  Confirm, Cancel and Restart in a row get smaller too when they do not fit (down to 10 px; before, only Restart did).
 - **The name box's legend** (`ui_ne_split2`): today it returns one number and takes the second line to start one byte after
   it, which holds for `, ` only. It returns the first line's length in bytes and the second line's start: `، ` is a
   2-byte mark and a space, `，` a 3-byte mark with no space.
@@ -413,20 +437,34 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
 - **Latin runs keep their own order.** By the standard, "120 Hz" after an Arabic word shows as "Hz 120", and a date as
   "22-12-2026". So before ordering, `rtl_ui_line` (with `runs`) puts U+200E before each Latin run and U+200E U+200F
   after it, and takes them out again afterwards. The U+200F keeps two runs with only a `|` between them apart. A run:
-  1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ #` directly before one at the start of a word;
+  1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ # _` directly before one at the start of a word;
   2. goes on over spaces and signs, ends after its last letter or digit, and stops at an Arabic letter or mark, at
-     `|`, and at `.`, `:` or `;` followed by a space;
+     `|` or `·`, and at `.`, `:` or `;` followed by a space. What a pair of brackets holds stays whole: "(error 5: Access
+     denied.)";
   3. takes a closing bracket when it holds the opening one; a bracket left open cuts the run before it;
-  4. takes `/ \ + *` directly after its end;
-  5. gets no marks when it is digits alone.
+  4. takes `/ \ + *` directly after its end, and `%` when it has a letter ("Speed 100%"), unless an Arabic letter follows
+     directly: there the sign parts the two;
+  5. gets no marks when it is digits alone, but a U+200F when `%` follows: "100%" by itself would otherwise keep the
+     sign on the right, and "50%" in a sentence have it on the left.
 
-  Translators and code never type an invisible mark. The rule was tried on real menu lines with the repo's own bidi
-  code (test vectors, section 8).
+- **Names from outside the translations** can be a sign alone or end with one: the keys `[`, `]`, `Keypad +`, `Keypad (`,
+  a device `[USB] Pad`. By the rules above 26 of SDL's 247 key names would be drawn wrong, `[` as `]`. So the names of
+  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`): in an Arabic menu it puts them
+  between U+2066 and U+2069, and `rtl_ui_line` treats what stands there as letters of one run and leaves the two marks
+  out. A line in the middle of a name has neither mark; `UiWrapLines.in_name` tells it apart. In other languages, in the
+  bug report, and for a name with Arabic or Hebrew letters nothing is added.
+
+  Translators never type an invisible mark, and code only with `UI_NAME()`. The rule was tried on real menu lines with the
+  repo's own bidi code (test vectors, section 8).
 - **Percent:** typed `100%`, drawn with the sign on the left, as Microsoft's Arabic guide shows it. Digits are 0-9.
 - **Alignment:** in Arabic, "left" and "right" inside a box swap (`ui_text_clipped_left`, `ui_text_centered_y`,
-  `ui_draw_wrapped_text`); the cut is at the left end. In a toast and in the title hint the first part goes on the
-  right. A row's violet "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The
-  picker does not swap (4.2).
+  `ui_draw_wrapped_text`); the cut is at the left end, and the signs directly before it go too: a path cut at `~/save-`
+  would be drawn as `…-~/save`. In a toast and in the title hint the first part goes on the right. A row's violet
+  "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The picker does not swap
+  (4.2).
+- **Signs keep their direction:** the arrows `<` and `>` of a row, X and the FPS pill are drawn left to right in every
+  language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`. What is typed into the search has its own
+  direction, as a name has: the caret after `volume` would stand before it otherwise.
 - **The layout is not mirrored.** Panels, sliders, arrows, tabs and the globe stay where they are. D6 asks for correct
   text, and the text is correct without mirroring. Mirroring would touch every place that reads the pointer, the safe
   areas, Left/Right and LB/RB, and it would move the one button that gets a lost player out. If Arabic readers ask for
@@ -680,7 +718,7 @@ and enemy names in Advanced (developer tools; the official area names would need
 The `.po` header records who made and checked it. The README says plainly that models made the translations, which
 languages no native speaker has read, and how to correct one.
 
-## 7. Four PRs, by layer
+## 7. The PRs, by layer
 
 Each is complete by itself, passes the host tests and its own gates (section 9), and is reviewed separately. Before
 PR 3 players see only clearer help texts and four more letters in names, so no release mixes languages.
@@ -691,6 +729,7 @@ PR 3 players see only clearer help texts and four more letters in names, so no r
 | 1. **Marking** | `menu_lang.*` with an empty table, the script, `TR` everywhere, section 6.4, `ui_fmt`, `ui_detail_compute` and `ui_slot_box` (6.3), `menu_game_language`. `check` accepts no `.po` files | English |
 | 2. **Fonts and text path** | 5.1 to 5.4. The Chinese atlas holds the glossary's characters and the picker's name for now. The wider player-name rule is a commit of its own | English |
 | 3. **Languages** | setting, Auto, button, picker, rows; seven `.po` files; the Chinese atlas baked again from `zh.po`; the documents (section 10). From here `check` demands all seven, complete | all eight |
+| 4. **Globe on the title screen** (small, after PR 3) | the way in for a mouse or a finger that question 3 decides | all eight |
 
 - All seven languages come in one PR: the search opens the name box and the F-keys reuse the menu's words, so a part of
   them would mix languages in the first minute. The translations can be made and checked (6.6) as soon as PR 1 has
@@ -743,8 +782,8 @@ fails on:
 - it is under its slot's `UI_*_BYTES` with the examples filled in; the conflict line with every action in it is cut but
   stays valid UTF-8;
 - Arabic wrap: every line is as wide as it is drawn and inside the box, and no base letter is ever asked of `ui_glyph`;
-- Chinese wrap: "使用 120 Hz 显示器时，画面更流畅。" at every width from 60 to 400 px: no line starts or ends with a forbidden
-  mark, "120" and "Hz" are never cut;
+- Chinese wrap: "启用 120 Hz 显示后，画面更平滑。" and four more, all with glyphs, at every width from 60 to 400 px: no line
+  starts or ends with a forbidden mark, "120" and "Hz" are never cut, and no line could hold more;
 - Arabic order, as glyphs from left to right (`aa` = an Arabic word):
 
 | Typed | Drawn |
@@ -763,11 +802,16 @@ fails on:
 | `aa = Left Shift, Backspace (aa aa)` | `(aa aa) Left Shift, Backspace = aa` |
 | `aa aa: cannot write file (No space left on device)` | `cannot write file (No space left on device) :aa aa` |
 | `aa 50% aa 150%` | `%150 aa %50 aa` |
+| `Emulation speed 100%` | `Emulation speed 100%` |
+| `aa = [ (aa aa)`, the key `[` with `UI_NAME()` | `(aa aa) [ = aa` |
 
-**`native/platform/test/menu_atlas_test.c`** (new): the loader's block of `ui_draw.c` with a mock GL, one case each:
-unpacking fails (no GL call); `glGenTextures` gives 0; the upload reports an error; an error was pending before (not the
-loader's); all well. After each: binding, active unit and unpack state as before, no texture left over after a failure, no second try
-before the context reset, one after it.
+**`native/platform/test/menu_atlas_test.c`** (new): the part of `ui_draw.c` that draws text, with a mock GL. The loader,
+one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the new texture cannot be bound (no write at all); the
+upload reports an error; an error was pending before (not the loader's); all well. After each: binding, active unit and
+unpack state as before, no texture left over after a failure, no second try before the context reset, one after it. The
+drawing: every glyph samples its own atlas and gets the colour Inter's path of the shader gives (`ui_fs_cpu.cpp` runs
+the shader's text as C++), with and without a halo; the textures go and come with the GL context; a wrapped text is
+wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
 English); `menu_lang_force_english`.
@@ -789,18 +833,20 @@ English); `menu_lang_force_english`.
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
-**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved) and `langmenu` (open the picker), for
+**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved; in PR 2 already) and `langmenu` (open the picker), for
 screenshots, and `drawtime N` (draw the open menu N times and log the median), for gate 4.
 
 ## 9. Gates before merging
 
 Each PR: 1, 7 and the parts of 8 it touches. PR 1: also 2 and 3. PR 2: also 2. PR 3: all but 2.
+PR 4: also screenshots of the title screen, desktop and phone, with the update notice and with the on-screen buttons.
 
 1. `bash tools/run_host_tests.sh`, and the Linux, Windows and Android builds, with no `albw_*` or `rtl_*` stub.
 2. **English is unchanged:** screenshots of the six sections, a toast, the name box and the slot card at 1280x720 and
    1920x1080 on software GL, before and after PR 1 and PR 2. Only the texts named in 6.4, the "…" at a cut
    and name-box labels that did not fit before (5.3) differ, and no other pixel by more than 2 of 255. A bigger difference
-   is explained in the PR or fixed.
+   is explained in the PR or fixed. After PR 2 a few pixels at the edges of letters differ by 3 to 5, because the letters
+   have other places in Inter's atlas (5.1).
 3. `tools/route_gate.sh check vane` passes (`savestate.c` is touched). **A state saved by a build loads in that same build:**
    in the same process and in a fresh one; in PR 3 also in a fresh process with another menu language.
 4. **Drawing time (PR 3):** the menu's drawing alone, from before `menu_draw` to after a `glFinish`, without swap and
@@ -882,9 +928,9 @@ In PR 3, except the player-name rule and the font licences, which come in PR 2.
   globe.
 - **`AGENTS.md`** section 10, one point: "**Every text the port draws is wrapped** (`TR(slot, "...")`, a printf format in
   `TRF`, `native/platform/menu_lang.h`) and translated in the seven files of `translations/menu/`: run `python3
-  tools/gen_menu_lang.py update`, fill in the new entries by the glossary and style guide, then `check`. Never compare
-  shown text in code, never build a sentence from pieces, never log a translated text." Section 6: the suite count, if
-  it changes.
+  tools/gen_menu_lang.py update`, fill in the new entries by the glossary and style guide, then `check`. A key's, device's
+  or folder's name goes into it through `UI_NAME`. Never compare shown text in code, never build a sentence from pieces,
+  never log a translated text." Section 6: the suite count, if it changes.
 - **`packaging/licenses/`**: `NotoSansSC-OFL.txt`, and its line and Noto Kufi's ("menu and Name Entry") in
   `README.txt`.
 - **[SPEC-player-names-i18n](SPEC-player-names-i18n.md)**: D4 and the LATIN_STOCK list (5.1).
@@ -899,9 +945,15 @@ Each has a default, so none stops the work.
    in `menu_lang_from_tag`.
 2. **Text and rows are small on phones** (the scale is capped at 1.2, `ui_layout.c:372`). The header row and the picker
    get finger size here (4.1, 4.2). Shall the rest of the menu follow? Default: not here; a change of its own.
-3. **A small globe pill on the title screen** ("(globe) Menü: Esc") for players who do not know that the menu exists? New
-   fact: **a mouse alone cannot open the menu today,** so for someone with only a mouse in hand such a pill, if it can be
-   clicked, would be the only way in. Default: no. It is a second feature, and Auto and the README cover most of it.
+3. **A small globe on the title screen** for players who do not know that the menu exists? **A mouse alone cannot open the
+   menu today,** so for someone with only a mouse in hand it is the only way in. **Decided by the owner on 2026-12-22:
+   yes,** as a small PR of its own after PR 3:
+   - the globe of 4.1 with the button that opens the menu (Esc; with a controller its menu button, as the footer names
+     it), on the title screen only;
+   - a click or a tap on it opens the menu, as Esc does. It is one more way in: UI-BASELINE.md section 1 and
+     `ui_reach_test` get it;
+   - it stands clear of the "Press A or Enter" hint, the update notice (top middle of the top screen) and Android's
+     on-screen MENU button, in every window, layout and language; a host test computes all four boxes.
 4. **The game's "System" language can differ from the menu's Auto:** on phones nothing sets `LANG`, so a German phone
    gets a German menu over an English game; on Windows the game follows the regional format
    (`windows/loader.c:2788`) and the menu the display language. Default: left as it is here, listed in section 13, and
@@ -921,7 +973,7 @@ Each has a default, so none stops the work.
 | A reserve of 200 characters nobody uses yet | D3 says only what is needed; the glossary's words are the reserve |
 | The picker's names and the globe inside Inter's atlas | a second font pipeline to save one load of the script atlases when the picker opens |
 | Both atlases in one RGBA texture | 3 MB more |
-| Marks (U+200E) typed by translators or added by each `snprintf` | invisible, easy to lose; one rule at one place does it (5.4) |
+| Marks (U+200E) typed by translators or added by each `snprintf` | invisible, easy to lose; one rule at one place does it, and one macro for names (5.4) |
 | L key and left trigger as shortcuts | 4.1 |
 | `.incbin` for the Chinese atlas | 5.2 |
 | Flags | a flag is a country, not a language |
@@ -951,9 +1003,20 @@ Each has a default, so none stops the work.
 - Binding rows show key names as `input.cfg` has them ("Return"), also where the help says "Entrée".
 - The Portuguese and Chinese words for Items, Gear and Pouch may differ from the fan translations the player adds.
 
-**Not verified:** for this SPEC nothing was built. Not checked on a device: the Android sizes, the cost of drawing,
-`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. The Chinese character count
-comes from a rough draft (490 characters), not from a translation. How an AppImage started from Steam sees `LC_ALL`
+**Measured with PR 2** (2026-12-23, a throwaway build with the drafted translations; llvmpipe, 1280x720, the desktop of the
+build machine; medians of five runs of 300 draws, over the six sections):
+
+| | Before PR 2, English | After, English | Chinese | Arabic |
+|---|---|---|---|---|
+| the menu drawn, to the end of `glFinish` | 3.36 to 3.61 ms | 3.38 to 3.60 ms | 3.25 to 3.47 ms | 3.46 to 3.65 ms |
+| of it texts, layout and vertices, without GL | 0.54 to 0.75 ms | 0.54 to 0.76 ms | 0.54 to 0.74 ms | 0.67 to 0.84 ms |
+| batches in a picture | 5 | 5 | 5 | 5 |
+| font textures | 512 KB (and 1 MB once Arabic letters were shown) | 544 KB | 544 + 736 KB | 544 + 256 KB |
+
+Arabic costs up to 0.16 ms more processor time here. A phone is several times slower, so gate 4 has to be measured on one.
+
+**Not verified:** not checked on a device: the Android sizes, the cost of drawing,
+`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. How an AppImage started from Steam sees `LC_ALL`
 and `LANG` was not tested. The Steam, SteamOS, Android and W3C statements come from the research and were not read again.
 
 ## 14. Review record
@@ -964,7 +1027,7 @@ Author family: Claude (Anthropic). Reviewer family: OpenAI (Codex, GPT-6.3 Astra
 
 | Finding | Ruling | Where |
 |---|---|---|
-| F1 a mouse cannot open the menu | partly: said plainly, by-hand list corrected; the pill stays the owner's question | 1, 4.1, 9, 11 |
+| F1 a mouse cannot open the menu | partly: said plainly, by-hand list corrected; the pill was the owner's question: yes, as PR 4 (section 11) | 1, 4.1, 9, 11 |
 | F2 Tab in a search | accepted; the eight presses exclude a wait for a key | 4.1, 8 |
 | F3 tests against stand-ins | accepted: the real handlers, the real touch bridge | 4.2, 8 |
 | F4 name-box buttons unfitted | accepted | 5.3, 8 |
@@ -1043,3 +1106,17 @@ by a failing test first.
 | G5 `input.cfg-Backup.bak` counts as the name, in every language | German only, a whole noun, then what may end a name | 8 |
 | G6 `if (name == NULL)` is reported as a change of the name | a comparison is none | 8 |
 | G7 messages with examples that do not compile; an unnamed invisible character; a no-break space before a percent sign refused | whole calls with a slot; its name and what to type; read as a normal space where the script puts its own | 6.2 |
+
+### 14.6 PR 2
+
+Author family: Claude (Anthropic). Reviewer family: OpenAI (GPT-6.3 Astra), on PR #200 at `98f4ea9f`. All six findings are
+accepted, each shown by a failing test first.
+
+| Finding | Answer | Where |
+|---|---|---|
+| F1 when `glBindTexture` fails, the loader writes into the texture bound before | the binding is read back; a refused one is a failed load without a write | 5.2, 8 |
+| F2 a word that fits goes to the next line when the space after it does not fit: a Chinese help text needed four lines, of which three are drawn | the space counts first, in a text with Chinese. All others keep their lines: compared at 0.5 million widths for each of six languages | 5.3, 8 |
+| F3 the search for right-to-left letters reads one byte past a text of given length | not read | 8 |
+| F4 an Arabic text is cut too early, because a longer start can be narrower | the next four letters are tried too | 5.3, 8 |
+| F5 a name wrapped over three lines or more has its signs the wrong way round on the lines between | the lines know that they begin inside a name | 5.4, 8 |
+| F6 `menu_text_test` fails where `char` is unsigned, and its Chinese samples have characters without a glyph | ASCII words are asked for as such, the suite runs it with `-funsigned-char` too; every Chinese sample is checked for its glyphs first | 8 |

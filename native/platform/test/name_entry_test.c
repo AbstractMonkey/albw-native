@@ -41,6 +41,7 @@ static void after(const char *s, int font, const char *event1, const char *event
 
 #define ACUTE "\xCC\x81"       /* U+0301 */
 #define DIAERESIS "\xCC\x88"   /* U+0308 */
+#define TILDE "\xCC\x83"       /* U+0303 */
 
 /* the letters of each font */
 static int letters(void) {
@@ -50,11 +51,13 @@ static int letters(void) {
     ne_del();
     ne_type("é");
     IS("Zoé");
-    after("ÀÉÎÕñçüßœÿ", NAME_FONT_STOCK, "ã", "");   /* no upper-case o with tilde in the name box's font */
+    after("ÀÉÎýñçüßœÿ", NAME_FONT_STOCK, "ã", "");   /* no y with acute in the name box's font */
     IS("ÀÉÎñçüßœÿã");                                 /* ten letters of two bytes each */
     assert(ne_letters(g_ne_text) == 10 && strlen(g_ne_text) == 20);
     ne_type("x");
     IS("ÀÉÎñçüßœÿã");
+    after("JOÃO", NAME_FONT_STOCK, "", "");
+    IS("JOÃO");
     after("a@%\\ع", NAME_FONT_STOCK, "", "");
     IS("a");
     for (uint32_t cp = 0xC0; cp < 0x180; cp++)        /* the D-pad cycle goes on from any accented letter */
@@ -107,6 +110,10 @@ static int marks(void) {
 #define TYPE(before, font, letter, mark) after(before, font, split ? letter : letter mark, split ? mark : "")
         TYPE("Zo", NAME_FONT_STOCK, "e", DIAERESIS);
         IS("Zoë");
+        TYPE("JO", NAME_FONT_STOCK, "A", TILDE);
+        IS("JOÃ");
+        TYPE("HA", NAME_FONT_STOCK, "Y", DIAERESIS);
+        IS("HAŸ");
         TYPE("", NAME_FONT_STOCK, "e", ACUTE);
         IS("é");
         TYPE("123456789", NAME_FONT_STOCK, "e", ACUTE);     /* the tenth letter */

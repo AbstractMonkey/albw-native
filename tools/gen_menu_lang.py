@@ -10,6 +10,7 @@ of both, committed).
                                 out of the header); when the code breaks one, or a .po file cannot be read whole, they
                                 write nothing
     gen_menu_lang.py check      every rule below; exit 1 with place, reason and text
+    gen_menu_lang.py chars zh   the characters one language's translations use (for gen_menu_font.py)
 
 --root DIR: another tree than this one (tools/tests/gen_menu_lang_test.py)."""
 import contextlib
@@ -23,13 +24,13 @@ LANGS = ('fr', 'de', 'it', 'es', 'ar', 'pt', 'zh')
 SRC = 'native/platform'
 PO = 'translations/menu'
 HEADER = SRC + '/menu_lang_data.h'
-SKIP = {'menu_lang.h', 'menu_lang.c', 'menu_lang_data.h', 'menu_font.h', 'menu_font_ar.h'}
+SKIP = {'menu_lang.h', 'menu_lang.c', 'menu_lang_data.h', 'menu_font.h', 'menu_font_ar.h', 'menu_font_zh.h'}
 SLOTS = ('TAB', 'LABEL', 'VALUE', 'PILL', 'HELP', 'NOTE', 'BUTTON', 'LEGEND', 'PAUSE', 'BADGE', 'TOAST', 'ENTRY', 'CARD',
          'NAME')
 
 # ---------------------------------------------------------------------- what may stay in English (SPEC 6.5)
 ALLOWED = {
-    'names': ['ALBW Workspace', 'GitHub', 'VSync', 'ABC'],
+    'names': ['ALBW Workspace', 'GitHub', 'VSync', 'ABC', 'عربي'],
     'keys and buttons, as input.cfg, SDL and the controller write them': ['A', 'B', 'X', 'Y', 'L', 'R', 'ZL', 'ZR', 'Start', 'Select', 'Xbox',
                                                                           'Nintendo'],
     'numbers and units': ['60 Hz', '120 Hz', '24 h', '%dx (%dp)', '1x (400x240)', '%d Hz'],
@@ -42,7 +43,8 @@ ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)
 SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0, 'ui_text_centered_y': 0,
-         'ui_text_clipped_left': 0, 'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
+         'ui_text_clipped_left': 0, 'ui_text_in': 0, 'ui_text_sign': 0, 'ui_text_fit': 0, 'ui_text_place': 0, 'ui_text_visual': 0,
+         'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
          'ui_text_wrap': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
 # their arguments that take the English text, called name in them: the function compares it, and translates it when it shows it
 ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
@@ -895,6 +897,16 @@ def read_pos(root):
     return out, bad
 
 
+def chars(root, lang):
+    """the characters of the translated texts in this language's file, sorted; '' without a file"""
+    po = read_pos(root)[0].get(lang)
+    if not po:
+        return ''
+    for n, why, _ in po.bad + po.torn():
+        raise SystemExit(f'{PO}/{lang}.po:{n}: {why}')
+    return ''.join(sorted({c for e in po.entries for c in e['msgstr'] if c >= ' '}))
+
+
 def check_pos(texts, pos):
     bad = []
     for lang, po in pos.items():
@@ -1026,6 +1038,9 @@ def main(argv):
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     if argv[:1] == ['--root']:
         root, argv = argv[1], argv[2:]
+    if len(argv) == 2 and argv[0] == 'chars' and argv[1] in LANGS:
+        print(chars(root, argv[1]))
+        return 0
     if len(argv) != 1 or argv[0] not in ('extract', 'update', 'header', 'check'):
         print(__doc__, file=sys.stderr)
         return 2

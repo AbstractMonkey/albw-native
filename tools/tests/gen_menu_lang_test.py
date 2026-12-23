@@ -819,6 +819,12 @@ def main():
     with tree(('translations/menu/pt_BR.po', None, '')) as root:
         rc, out = run(root, 'update')
         expect('update names a file it does not read', rc == 1 and 'pt_BR.po' in out and 'pt.po' in out, out)
+    # chars: what gen_menu_font.py puts in the Chinese atlas
+    with tree(('translations/menu/zh.po', None, 'msgid ""\nmsgstr "Language: zh\\n"\n\nmsgid "Off"\nmsgstr "关"\n\n'
+               'msgid "On"\nmsgstr ""\n"开，"\n"关"\n\nmsgid "New"\nmsgstr ""\n\n#~ msgid "Old"\n#~ msgstr "旧"\n')) as root:
+        rc, out = run(root, 'chars', 'zh')
+        expect('chars', rc == 0 and out == '关开，\n', out)
+    expect('chars without a file', g.chars(FIXTURE, 'zh') == '')
     # #if where it may stand: around statements, whole functions and entries, after a label or an if ( ), in the ( ) of an if
     with tree(*code(WHAT, f'''    switch (on) {{
     case 1:
