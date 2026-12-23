@@ -841,12 +841,16 @@ UiRect ui_footer_box(const UiWorkspaceLayout *wl) {
 UI_NOINLINE void ui_footer_note(UiTextLines *t, const char *s, const UiWorkspaceLayout *wl) {
     const UiMetrics *m = &wl->m;
     UiRect r = ui_footer_box(wl);
-    float px = ui_dp_px(m, ui_text_dp(12.0f));
-    ui_text_lines(t, s, r, px, ui_dp_px(m, ui_least_dp(11.0f)));
+    float px = ui_dp_px(m, ui_text_dp(12.0f)), least = ui_dp_px(m, ui_least_dp(11.0f)), end = ui_dp_px(m, 9.0f);
+    ui_text_lines(t, s, r, px, least);
     if (!t->cut) return;
     UiTextLines small;
-    ui_text_lines(&small, s, r, px, ui_dp_px(m, 9.0f));
-    if (!small.cut) *t = small;
+    ui_text_lines(&small, s, r, px, end);
+    if (small.cut) return;
+    do {   /* the largest that fits: one line and two */
+        least = ui_maxf(least * 0.95f, end);
+        ui_text_lines(t, s, r, px, least);
+    } while (t->cut && least > end);
 }
 
 /* The width of a value's box, `usual` when nothing is known of the texts: wider where the value needs it and the label

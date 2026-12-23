@@ -1064,6 +1064,17 @@ static void test_too_long(void) {
     window_layout(4, 100);   /* 640x480 */
     px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, ui_footer_box(&g_wl).w);
     CHECK(px >= 11.0f && !strcmp(out, legend));
+
+    /* a note in the footer: what does not fit at the least size of its language gets the largest one at which it fits */
+    window_layout(4, 150);
+    menu_lang_set(ML_ZH);
+    ui_footer_note(&t, "没有存档集：请将文件夹放入 /home/deck/.local/share/albw-port/save-sets", &g_wl);
+    CHECK(!t.cut && t.lines == 2 && t.px >= 18.0f && t.px < 19.5f);
+    static char longest[600];
+    memset(longest, 'w', sizeof longest - 1);   /* it never fits: cut, and not made smaller for nothing */
+    ui_footer_note(&t, longest, &g_wl);
+    CHECK(t.cut && t.px == 19.5f);
+    menu_lang_set(ML_EN);
 }
 
 /* A value's box takes what the label leaves where its values can be long, and the arrows stand still whatever the value; one
