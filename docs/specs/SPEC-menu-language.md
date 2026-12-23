@@ -620,7 +620,8 @@ msgstr "Titre"
   "Medium", "High". Another is added when a language needs one: change `TR` to `TRC` and run `update`.
 - The script puts in the no-break spaces of French, German and Spanish; volunteers type normal ones. In a `c-format` text
   it parses the conversions first: **only a literal percent sign (`%%`) gets a no-break space before it,** never `%s` or
-  `%d`. In a plain text every `%` is literal.
+  `%d`. In a plain text every `%` is literal. A percentage that the code writes goes through `ui_percent`, whose format is a text
+  like any other (`%d %%` in French).
 
 | Command | Does |
 |---|---|
@@ -639,26 +640,30 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | Slot | Where | When too long |
 |---|---|---|
 | `TAB` | section names | common size down to 11 px |
-| `LABEL` | row label; the detail card's title | cut |
-| `VALUE` | value pill | cut |
-| `PILL` | "Default: %s", conflict line | cut |
-| `HELP` | detail card, wrapped | cut at the card's end |
-| `NOTE` | result of an action | two lines in the inspector card, where the "Default" pill gives way while a note shows; one line in the compact card and the footer, as today |
+| `LABEL` | row label; the detail card's title | its box takes the room that a short value leaves; smaller, down to 12 dp (title: 11); two lines; cut |
+| `VALUE` | value pill | the pill takes the room that the label leaves; a smaller margin; smaller, down to 11 dp; cut. **A date is never cut:** `2026-12-22 14:05 (other build)`, `12-22 14:05 (other build)`, `12-22 14:05` |
+| `PILL` | "Default: %s", conflict line | smaller, down to 11 dp; cut |
+| `HELP` | detail card, wrapped | the card's title goes (the row says the same), then smaller, down to 11 dp, then the "Default" pill goes; cut at the card's end, with "…" |
+| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines |
 | `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px |
-| `LEGEND` | footer, zoom pill | whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
+| `LEGEND` | footer, zoom pill | smaller, down to 11 dp; then whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
 | `PAUSE` | the pause pages' help line (`pause_help`, `pause_view.c:131`; parts joined by four spaces) | smaller, as today |
-| `BADGE` | preview and slot badges | the badge is as wide as its text, cut at the card |
-| `TOAST` | toast name and value | cut |
+| `BADGE` | preview and slot badges | the badge is as wide as its text; a little smaller (10 dp); a date as in `VALUE`; cut at the card |
+| `TOAST` | toast name and value | smaller, down to 11 dp; cut |
 | `ENTRY` | the picker's Auto entry | all entries smaller, down to 11 px |
 | `CARD` | shader card, title hint, update notice | smaller, then cut |
 | `NAME` | name-box title, notes, hint | `ui_ne_legend`, which also splits after `، ` and `，` |
+
+"Smaller" never means under 13 dp in Chinese or 12 dp in Arabic (`ui_least_dp`). A row with arrows whose values can be long
+(`UiRowSpec.wide`) has one width for all of them, worked out from its label, so that the arrows stay under the pointer. The
+detail card of an upright phone is up to 112 dp high instead of 72.
 
 **One source for the boxes.** Today `menu_draw` works out the detail card's boxes itself, `ui_osd_draw`,
 `ui_draw_prewarm_card`, `menu_update_banner`, `plat_qol_slot_preview` and `ui_draw_live_preview` theirs, and
 `menu_help_fit_test.c` copies the card's arithmetic by hand. A host test can reach none of them. So `ui_layout.c` gets
 `ui_detail_compute` (title, pill, note and help boxes) and `ui_slot_box(slot, metrics, layout)` (toast, zoom pill, card,
-notice, badges). The drawing code, `menu_text_test` and `menu_help_fit_test` all call them. In PR 1 they give today's
-boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
+notice, badges). The drawing code, `menu_text_test` and `menu_help_fit_test` all call them. In PR 1 they gave the
+boxes there were, which the unchanged screenshots proved; PR 3 fits the texts (the table above).
 
 ### 6.4 Changes to the code around the texts
 
@@ -794,11 +799,7 @@ fails on:
 
 **`native/platform/test/menu_text_test.c`** (new, with `ui_line.h`), for every language and text:
 - (that every character has a glyph after shaping, the picker's names included, is checked by `menu_font_test.c`;)
-- it fits its slot's box, computed by the functions that draw it (`ui_workspace_compute`, `ui_header_compute`,
-  `ui_lang_picker_compute`, `ui_detail_compute`, `ui_slot_box`, `ui_ne_layout_compute_page`), at UI scale 100% in
-  1920x1080, 1280x720, 1280x800 handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2)
-  both ways round. Where the English does not fit either, the translation may be no wider (`HELP`,
-  `NOTE`: no more lines) than the English;
+- (that it fits its slot's box is checked by `menu_fit_test.c`, below;)
 - the name box's buttons and legend fit in every menu language on both pages, **the Latin-only page with the Arabic and the
   Chinese menu included,** also at 300x400 and at 800x288 with density 2, each at 150%; a legend split in Chinese and in
   Arabic gives two valid lines with nothing lost but the space after the mark;
@@ -828,6 +829,24 @@ fails on:
 | `Emulation speed 100%` | `Emulation speed 100%` |
 | `aa = [ (aa aa)`, the key `[` with `UI_NAME()` | `(aa aa) [ = aa` |
 
+**`native/platform/test/menu_fit_test.c`** (new): every text fits its slot's box in every language, computed by the functions that
+draw it (`ui_workspace_compute`, `ui_detail_compute`, `ui_slot_box` and the fitting ones of 6.3), in 1920x1080, 1280x720, 1280x800
+handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2) both ways round, in both menu styles:
+- the rows as the menu makes them (its own code, through `menu_rows_test.c`) with the real translations, in 31 settings that show
+  each value, question and scope: label, value, buttons, the detail card's title, pill and whole help text, at a menu size of
+  100% and 150%; a label, value or pill that no setting shows is a fault;
+- the arrows of a row stand still whatever its value;
+- the footer: no piece cut, the last there, never the last alone; the warning of lost progress whole, with its keys, not under
+  10 dp (Chinese 13, Arabic 12); section names; at 100% and 150%;
+- notes, toasts, badges and cards at 100%, with the examples of their comments and the longest button names (`fit-list`). Where the
+  English does not fit either, the translation may take no more room than the English;
+- each is shorter than its `UI_*_BYTES`.
+
+- the name box: its title, note, buttons and legends, on the three pages, with no controller and with the longest button names, also at
+  300x400 and at 800x288 with density 2, each at 150%.
+
+The header and the picker are in `ui_layout_test`; `menu_text_test` has the name box in more windows, with sample texts.
+
 **`native/platform/test/menu_atlas_test.c`** (new): the part of `ui_draw.c` that draws text, with a mock GL. The loader,
 one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the new texture cannot be bound (no write at all); the
 upload reports an error; an error was pending before (not the loader's); all well. After each: binding, active unit and
@@ -848,7 +867,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | Test | Add |
 |---|---|
 | `layout_test.c` | `menu_language` read, written, missing, bad |
-| `ui_layout_test.c` | glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight, inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
+| `ui_layout_test.c` | what goes first where a text is too long (6.3): labels, footer pieces, the detail card, value boxes; percent signs; glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight, inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
 | `name_event_test.c` | **The real code in place of its stand-ins:** `menu_move`, `menu_switch` (into the event block it takes from `menu.c`), a menu with all sections, `menu_touch_*`, and in the Android variant the real `vpad_menu_event`. Picker opened, chosen from and closed by keys, controller, mouse and finger; from the rows, a search with results, a search without, an armed prompt. Closing it leaves the menu open and the setting alone; focus back where it was opened from. Up from the first row, Down from the last; Tab, Shift+Tab, LB and RB, then Up, from the middle of Controls and from both searches. Nothing but accept acts on the button; Left / Right at the picker's edges. During a wait for a key, for either target, a click on the globe ends the wait and opens nothing. An atlas that fails: English for this run, the setting kept |
 | the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works |
 | `update_ui_test.c`, `update_flow_test.c`, `pause_view_test.c` | they include one source file without `ui_layout.c`: `menu_lang.c` joins their compile line, so their exact English also tests the lookup |

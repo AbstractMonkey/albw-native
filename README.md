@@ -198,7 +198,7 @@ the row's quick reset.
 Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six sections:
 
 - **File**: Resume, Save-state slot / Save / Load (with dual-screen preview thumbnails), Save
-  folder (save sets), Language, Reset game, Quit.
+  folder (save sets), Menu language, Game language, Reset game, Quit.
 - **Display**: Fullscreen, Resolution (1x–8x), Widescreen, Zoom & Live Zoom Preview (`P`),
   Brightness, Contrast, Colour vision (Protanopia / Deuteranopia / Tritanopia), Filter, Integer
   scale, VSync (`Auto | On | Off`, single-clock 60 Hz pacing for high-refresh/VRR displays), Frame
@@ -308,7 +308,26 @@ into `save/savedata/`.
 
 ### Language
 
-The European game has English, French, German, Italian and Spanish text, all in your ROM (the American
+**Menu language.** The port's own menu (Esc) has the same eight languages. It follows the game language you chose, else your
+computer's or phone's language. To change it at any time, use the button with the globe at the top right of the
+menu; no restart is needed. With a keyboard or controller, change the section (Tab, LB or RB) and press Up: that
+selects the button. The setting is also in `Esc > File > Menu language` and is the line `menu_language` in `layout.cfg` (`auto`, `en`,
+`fr`, `de`, `it`, `es`, `ar`, `pt`, `zh`). The environment variable `ALBW_MENU_LANGUAGE` with one of these values
+overrides it at the start.
+
+- Français : Échap, puis le bouton au globe, en haut à droite.
+- Deutsch: Esc, dann die Schaltfläche mit dem Globus oben rechts.
+- Italiano: Esc, poi il pulsante con il globo in alto a destra.
+- Español: Esc y luego el botón del globo, arriba a la derecha.
+- العربية: اضغط على Esc ثم على الزر الذي عليه الكرة الأرضية في أعلى اليمين.
+- Português (Brasil): Esc e depois o botão com o globo, no canto superior direito.
+- 简体中文：按 Esc，再点击右上角的地球按钮。
+
+The translations were made with AI models and checked by a second one. **No native speaker has reviewed them
+yet**, in any of the seven languages. If something reads wrong, tell us in an issue, in any language,
+or edit the file in [`translations/menu/`](translations/menu/). Logs and bug reports are always in English.
+
+**Game language.** The European game has English, French, German, Italian and Spanish text, all in your ROM (the American
 one has English, French and Spanish; German and Italian fall back to English). By default
 the game follows your computer's language (English for any other). To choose: `Esc > File >
 Game language`, use left/right, then choose Restart (Enter or A). Unsaved progress will be lost.
