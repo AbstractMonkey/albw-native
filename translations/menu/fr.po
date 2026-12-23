@@ -2901,7 +2901,7 @@ msgstr "À jour (%s)"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
-msgstr "Mise à jour %s disponible - ouvrez le menu (Échap / L3) > Assistance"
+msgstr "Mise à jour %s disponible : menu (Échap / L3) > Assistance"
 
 #~ msgid "English"
 #~ msgstr "Anglais"

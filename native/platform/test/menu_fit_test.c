@@ -327,8 +327,11 @@ static void test_text(const Text *t, const char *s) {
     }
     if (has(t, "card") && !strstr(s, "{A}")) {
         int id = strstr(t->en, "Warming") ? UI_BOX_CARD_TITLE : strstr(t->en, "First run") ? UI_BOX_CARD_LINE : UI_BOX_NOTICE;
-        float px = ui_slot_px(id, m, window), w = ui_text_width(s, px);
-        ui_slot_box(&b, id, m, window, w);
+        UiRect in = window;
+        if (id == UI_BOX_NOTICE)   /* over the game's top screen: 400x240 above 320x240, as large as the window allows */
+            in.h = fminf(window.w * 0.6f, window.h * 0.5f), in.w = in.h / 0.6f;
+        float px = ui_slot_px(id, m, in), w = ui_text_width(s, px);
+        ui_slot_box(&b, id, m, in, w);
         float room = b.text.w;
         if (id == UI_BOX_CARD_TITLE) {
             char pct[16], n[48];
@@ -336,7 +339,7 @@ static void test_text(const Text *t, const char *s) {
             ui_fmt(n, sizeof n, "300 / 300  (%s)", pct);
             room -= ui_text_width(n, ui_dp_px(m, ui_text_dp(13.0f))) + 10.0f * dp;
         }
-        fits("card", s, ui_slot_fit_px(id, m, window, w, room), room);
+        fits("card", s, ui_slot_fit_px(id, m, in, w, room), room);
     }
     if (has(t, "badge") && wl.preview_card.w > 0.0f) {
         UiRect card = wl.preview_card, in = card;
