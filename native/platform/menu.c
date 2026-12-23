@@ -74,7 +74,7 @@ static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was 
  * (input_pad_reset_arm); confirm resets that, whichever controller is active by then */
 static int g_bind_reset_pad;
 static InputPadReset g_bind_reset;
-static uint64_t g_confirm_shown_ns;   /* the first picture with the question asked now; 0: none yet */
+static uint64_t g_confirm_shown_ns;   /* when the first picture with the question asked now was on the screen; 0: not yet */
 static int g_confirm_drawn;           /* the last picture asks a question (it may be over since) */
 static int g_hover_row = -1;
 static int g_hover_sec = -1;
@@ -472,7 +472,7 @@ static int copy_file(const char *from, const char *to) {
     if (ferror(in)) rc = -1;
     fclose(in);
     int bad = fflush(out) != 0;
-    if (!bad) fsync(fileno(out));   /* on disk before it takes a save's place */
+    if (!bad) bad = fsync(fileno(out)) != 0;   /* on disk before it takes a save's place */
     if ((fclose(out) != 0 || bad) && !rc) rc = 1;
     if (rc != 0) remove(to);
     return rc;
@@ -554,7 +554,7 @@ static MENU_NOINLINE int set_stage(const char *sets, const char *dst) {
 }
 
 /* Each staged file (got) takes its place. One that cannot: those before it get their old content back (from bdir; had:
- * the files the game had; !bdir: it had the same ones), and -1 */
+ * the files the game had; !bdir: it had the same ones), and -1. If that fails too, the note says where the old ones are */
 static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int got, int had) {
     char a[1500], b[1500];
     for (int k = 0; k < SET_FILES; k++) {
@@ -563,17 +563,24 @@ static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int got, 
         snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
         if (rename(a, b) == 0) continue;
         menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+        int mixed = 0;
         while (k--) {
             if (!(got >> k & 1)) continue;
             snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
-            if (!(had >> k & 1)) { remove(b); continue; }
+            if (!(had >> k & 1)) { mixed |= remove(b) != 0; continue; }
             if (!bdir) continue;
             char old[1500];
             snprintf(old, sizeof old, "%s/%s", bdir, set_files[k]);
             snprintf(a, sizeof a, "%s/%s.new", dst, set_files[k]);
-            if (copy_file(old, a) != 0 || rename(a, b) != 0)
+            if (copy_file(old, a) != 0 || rename(a, b) != 0) {
                 fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
+                mixed = 1;
+            }
         }
+        if (mixed && bdir)
+            /* TR: only some files of another save folder could be copied over the game's saves; save-backup is a folder,
+             * %s the one in it with the saves from before, e.g. "1766500000" */
+            menu_set_note(TRF(NOTE, "Some saves were switched; the old ones are in save-backup/%s"), UI_NAME(strrchr(bdir, '/') + 1));
         set_unstage(dst);
         return -1;
     }
@@ -2285,8 +2292,9 @@ static MENU_NOINLINE void menu_switch(int d) {
 }
 
 /* before each event and each picture: a question ends when its time is over (the save folder 3 s, the update 8 s), when
- * another row is selected, however that came (the pointer, a list that has changed), and when the list was scrolled
- * under it. The rows stay where they are drawn: a click in the same poll still finds the row under it */
+ * another row is selected, however that came (a click, a list that has changed; the pointer selects none meanwhile), and
+ * when the list was scrolled under it. The rows stay where they are drawn: a click in the same poll still finds the row
+ * under it */
 static MENU_NOINLINE void menu_confirm_check(void) {
     if (g_confirm_mi < 0) return;
     uint64_t limit = g_confirm_mi == MI_SET_LOAD ? 3000000000ull : g_confirm_mi == MI_UPD_INSTALL ? 8000000000ull : 0;
@@ -2297,6 +2305,11 @@ static MENU_NOINLINE void menu_confirm_check(void) {
         menu_disarm_confirm();
         g_menu_wl_valid = valid;
     }
+}
+
+/* a picture is on the screen (it can take a while to get there): its question can be answered from now on */
+static MENU_NOINLINE void menu_confirm_shown(void) {
+    if (g_confirm_mi >= 0 && g_confirm_drawn && !g_confirm_shown_ns) g_confirm_shown_ns = plat_ticks_ns();
 }
 
 /* Enter or the confirm button on the selected row */
@@ -2454,6 +2467,7 @@ static MENU_NOINLINE void menu_search_open(int on) {
     g_menu_scroll_y = 0.0f;
     g_menu_ensured_sec = -1;
     menu_disarm_confirm();
+    g_menu_wl_valid = 0;   /* another list: a click in the same poll finds no row of it under the picture's */
     if (on) SDL_StartTextInput(menu_window());
     else SDL_StopTextInput(menu_window());
 }
@@ -2902,7 +2916,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
             g_hover_sec = (hr.kind == UI_HIT_SECTION) ? hr.index : -1;
             g_hover_row = (hr.index >= 0 && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) ? hr.index : -1;
-            if (g_hover_row >= 0 && g_hover_row < n)
+            if (g_hover_row >= 0 && g_hover_row < n && g_confirm_mi < 0)   /* a question stays: the pointer is on its way to Confirm */
                 g_menu_sel = g_hover_row; /* highlight matches hover cleanly, NEVER switches tabs! */
         }
         return;
@@ -3093,6 +3107,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     float sub_px = uid_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
     float val_px = uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f));
 
+    g_confirm_drawn = 0;
     if (!ui_begin(ww, wh)) return;
 
     /* Dim backdrop */
@@ -3364,7 +3379,6 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
     ui_end();
     g_confirm_drawn = g_confirm_mi >= 0;
-    if (g_confirm_drawn && !g_confirm_shown_ns) g_confirm_shown_ns = plat_ticks_ns();
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
@@ -3431,6 +3445,7 @@ static void menu_run(void) {
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
+        menu_confirm_shown();
         pace_to(plat_ticks_ns(), 100);
     }
     menu_disarm_confirm();

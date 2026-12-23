@@ -34,7 +34,8 @@
 #include "sdl_events_block.inc"
 #undef SDL_PollEvent
 static uint64_t ticks = 1000000000ull;
-static int frame_ms;
+static int frame_ms, swap_ms;
+#define SDL_GL_SwapWindow(w) ((void)(w), ticks += (uint64_t)swap_ms * 1000000u)
 static bool SDL_PollEvent(SDL_Event *e) {
     int any = queued;
     if (queue_poll(e)) return true;
@@ -245,17 +246,25 @@ int albw_list_subdirs(const char *d, char (*names)[64], int max) {
     return n;
 }
 static int rename_fails;   /* the rename that fails, counted down; 0: none */
+static int rename_stays;   /* ... and all after it */
 static int test_rename(const char *a, const char *b) {
-    if (rename_fails && !--rename_fails) { errno = EACCES; return -1; }
+    if (rename_fails && !--rename_fails) { rename_fails = rename_stays; errno = EACCES; return -1; }
     return rename(a, b);
+}
+static int fsync_fails;    /* the same for fsync */
+static int test_fsync(int fd) {
+    if (fsync_fails && !--fsync_fails) { errno = EIO; return -1; }
+    return fsync(fd);
 }
 
 #define PLAT_UPDATE_UI_SEPARATE
 #define _exit test_exit
 #define rename test_rename
+#define fsync test_fsync
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #include "menu_open_block.inc"
 #undef rename
+#undef fsync
 #undef _exit
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) { (void)initial, (void)max_len; snprintf(out, n, "%s", ""); return 0; }
 static char *ne_last(char *s) { return s + strlen(s) - 1; }
@@ -421,15 +430,30 @@ static void test_seen(void) {
             RUN(mi, EVENTS(press[p], FRAME(10), FRAME(100), FRAME(100), FRAME(100), FRAME(100), press[p]));
             if (acted(mi) != 1) FAIL("row %d, press %d: the answer after four pictures of 100 ms did nothing", mi, p);
             saves();
+            RUN(mi, EVENTS(press[p], FRAME(340), press[p]));
+            if (acted(mi) || question != mi) FAIL("row %d, press %d: answered 340 ms after the question", mi, p);
+            RUN(mi, EVENTS(press[p], FRAME(360), press[p]));
+            if (acted(mi) != 1) FAIL("row %d, press %d: the answer after 360 ms did nothing", mi, p);
+            saves();
+            /* the picture reaches the screen late: a press made before that is no answer */
+            swap_ms = 400;
+            RUN(mi, EVENTS(press[p], FRAME(10), press[p]));
+            swap_ms = 0;
+            if (acted(mi) || question != mi) FAIL("row %d, press %d: answered while its picture was on the way", mi, p);
+            saves();
             /* a slow frame: the question's time starts with its picture */
             RUN(mi, EVENTS(FRAME(10), press[p], FRAME(400), press[p]));
             if (acted(mi) != 1) FAIL("row %d, press %d: the answer to a picture of 400 ms did nothing", mi, p);
         }
-    /* no picture: no answer, however late */
-    no_gl = 1;
-    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(1000), FRAME(1000), KEY(RETURN)));
-    CHECK(!g_quit_req);
-    no_gl = 0;
+    /* no picture: no answer, however late, also when the last picture there was asks something */
+    for (int asked = 0; asked < 2; asked++) {
+        run(MI_QUIT, EVENTS(KEY(RETURN)));
+        if (!asked) run(MI_QUIT, NULL, 0);
+        no_gl = 1;
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(1000), FRAME(1000), KEY(RETURN)));
+        CHECK(!g_quit_req && question == MI_QUIT);
+        no_gl = 0;
+    }
     /* another language is another question */
     RUN(MI_LANG, EVENTS(KEY(RIGHT), FRAME(10), FRAME(400), KEY(RIGHT), KEY(RETURN)));
     CHECK(!restarts && question == MI_LANG);
@@ -443,19 +467,54 @@ static void test_seen(void) {
 #endif
 }
 
-/* Q2: the question goes with its row's selection, however that moves; what was pressed for it does nothing else */
+/* Q2: the question goes with its row's selection, however that moves; what was pressed for it does nothing else. The
+ * pointer selects no row while a question is open: on its way to Confirm it passes over others */
 static void test_selection(void) {
-    UiRect save = row_place(MI_QUIT, MI_SS_SAVE), quit = place(MI_QUIT);
-    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save)));
-    CHECK(question < 0 && !strstr(picture, "Quit ALBW now?"));
-    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), KEY(RETURN)));
-    CHECK(ended && !state_saves && !g_quit_req && question < 0);
-    RUN(MI_QUIT, EVENTS(PAD(SOUTH), FRAME(10), FRAME(400), HOVER(save), PAD(SOUTH)));
-    CHECK(ended && !state_saves && !g_quit_req && question < 0);
-    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), FRAME(10), KEY(RETURN)));   /* now "Save state" is what it shows */
-    CHECK(state_saves == 1);
-    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(quit), KEY(RETURN)));   /* on its own row it stays */
-    CHECK(g_quit_req);
+    UiRect save = row_place(MI_QUIT, MI_SS_SAVE);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), FRAME(10)));
+    CHECK(question == MI_QUIT && strstr(picture, "Quit ALBW now?"));
+    const SDL_Event press[] = {KEY(RETURN), PAD(SOUTH)};
+    for (int i = 0; i < 2; i++) {
+        RUN(MI_QUIT, EVENTS(press[i], FRAME(10), FRAME(400), HOVER(save), press[i]));
+        CHECK(!state_saves && g_quit_req);
+        RUN(MI_QUIT, EVENTS(press[i], FRAME(10), FRAME(400), HOVER(save), FRAME(10), press[i]));
+        CHECK(!state_saves && g_quit_req);
+    }
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(ESCAPE), FRAME(10), HOVER(save), KEY(RETURN)));   /* no question: it selects */
+    CHECK(state_saves == 1 && !g_quit_req);
+#ifndef ALBW_ANDROID
+    static const int rows[] = {MI_QUIT, MI_RESET, MI_BIND_RESET, MI_SET_LOAD, MI_UPD_INSTALL, MI_LANG};
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
+        for (int bow = -100; bow <= 100; bow += 25) {   /* a click on its label, then to Confirm, not in a straight line */
+            int mi = rows[i], n = 0;
+            saves();
+            choose("a");
+            UiRect yes = confirm_place(mi), row = place(mi);
+            float x0 = row.x + 60.0f, y0 = row.y + row.h * 0.5f, dx = yes.x + yes.w * 0.5f - x0, dy = yes.y + yes.h * 0.5f - y0;
+            SDL_Event e[32];
+            e[n++] = mi == MI_LANG ? (SDL_Event)KEY(RIGHT)
+                   : (SDL_Event){.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, .x = x0, .y = y0}};
+            e[n++] = (SDL_Event)FRAME(200);
+            for (int k = 1; k <= 12; k++) {
+                float t = (float)k / 12.0f;
+                e[n++] = (SDL_Event){.type = SDL_EVENT_MOUSE_MOTION, .motion = {.windowID = 1, .x = x0 + dx * t, .y = y0 + dy * t + (float)bow * 4.0f * t * (1.0f - t)}};
+                e[n++] = (SDL_Event)FRAME(20);
+            }
+            e[n++] = (SDL_Event)CLICK(yes);
+            RUN(mi, e, n);
+            if (acted(mi) != 1) FAIL("row %d: its Confirm did nothing: the pointer had passed %d px beside the row", mi, bow);
+        }
+    saves();
+#endif
+    /* a press on another row ends it */
+    UiRect slot = row_place(MI_QUIT, MI_SS_SLOT);
+    slot.w *= 0.2f;
+#ifdef ALBW_ANDROID
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), TAP(slot), FRAME(10)));
+#else
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), CLICK(slot), FRAME(10)));
+#endif
+    CHECK(ended && question < 0 && !strstr(picture, "Quit ALBW now?"));
     /* the pointer moves and clicks in one poll: the click is the other row's */
     RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), CLICK(save)));
     CHECK(state_saves == 1 && !g_quit_req);
@@ -479,6 +538,24 @@ static void test_selection(void) {
     CHECK(question == MI_LANG);
     RUN(MI_LANG, EVENTS(KEY(BACKSPACE), FRAME(10), FRAME(10)));
     CHECK(question == MI_LANG);
+}
+
+/* Enter on a search result shows its section: a click in the same poll was aimed at the results */
+static void test_search(void) {
+    const SDL_Event a = {.type = SDL_EVENT_TEXT_INPUT, .text = {"a"}};
+    int save = row_of(MI_SS_SAVE);
+    run(MI_QUIT, EVENTS(KEY(SLASH), a, FRAME(10), FRAME(10)));
+    CHECK(g_menu_wl.row_count > save);
+    UiRect r = g_menu_wl.rows[save].row;
+    r.w *= 0.2f;
+    menu_search_open(0);
+    /* the first result is one of the section with "Save state" */
+#ifdef ALBW_ANDROID
+    RUN(MI_QUIT, EVENTS(KEY(SLASH), a, FRAME(10), KEY(RETURN), TAP(r)));
+#else
+    RUN(MI_QUIT, EVENTS(KEY(SLASH), a, FRAME(10), KEY(RETURN), CLICK(r)));
+#endif
+    CHECK(ended && !g_search_on && g_menu_cur == UI_SEC_FILE && !state_saves);
 }
 
 /* ... and stays in the visible list: the wheel, the scroll bar and a finger end it, a smaller window moves the list */
@@ -604,6 +681,38 @@ static void test_save_sets(void) {
     CHECK(!restarts && LIVE("live0", "live1", "common"));
     if (strcmp(g_menu_note, "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
 
+    /* ... or a link that leads nowhere (ELOOP): the set's, then the game's own */
+    saves();
+    remove(at("save-sets/a/Save_1.bin"));
+    CHECK(!symlink("Save_1.bin", at("save-sets/a/Save_1.bin")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && LIVE("live0", "live1", "common") && !strcmp(g_menu_note, "Cannot read a/Save_1.bin"));
+    saves();
+    remove(at("save/savedata/Save_1.bin"));
+    CHECK(!symlink("Save_1.bin", at("save/savedata/Save_1.bin")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 3);
+    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/SaveCommon.bin"), "common"));
+
+    /* a game that has no saves yet, nor their folder */
+    saves();
+    CHECK(!remove(at("save/savedata/Save_0.bin")) && !remove(at("save/savedata/Save_1.bin")) &&
+          !remove(at("save/savedata/SaveCommon.bin")) && !remove(at("save/savedata")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("a0", "a1", NULL));
+
+    /* a file that cannot be written: its temporary name is taken */
+    saves();
+    mkdir(at("save/savedata/Save_1.bin.new"), 0755);
+    put(at("save/savedata/Save_1.bin.new/x"), "");
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && !strcmp(g_menu_note, "Cannot write Save_1.bin") && files_in(at("save/savedata")) == 4);
+    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1"));
+
     /* a file that cannot be written whole: no space */
     saves();
     put(at("save-sets/a/Save_1.bin"), big);
@@ -616,6 +725,19 @@ static void test_save_sets(void) {
     setrlimit(RLIMIT_FSIZE, &was);
     CHECK(!restarts && LIVE("live0", "live1", "common"));
     if (strcmp(g_menu_note, "Cannot write Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
+
+    /* ... which may show only when it is flushed to the disk: the set's two files, then the backup's three */
+    for (int nth = 1; nth <= 5; nth++) {
+        saves();
+        choose("a");
+        fsync_fails = nth;
+        RUN(MI_SET_LOAD, SWITCH);
+        if (fsync_fails) FAIL("fsync %d not reached", nth);
+        fsync_fails = 0;
+        if (restarts || !LIVE("live0", "live1", "common")) FAIL("fsync %d failed: the saves have changed", nth);
+        if (strcmp(g_menu_note, nth == 1 ? "Cannot write Save_0.bin" : nth == 2 ? "Cannot write Save_1.bin" : "Backup failed: save files left unchanged"))
+            FAIL("fsync %d: note \"%s\"", nth, g_menu_note);
+    }
 
     /* no backup, no change */
     saves();
@@ -637,6 +759,18 @@ static void test_save_sets(void) {
             rename_fails = 0;
             if (restarts || !LIVE(fresh ? NULL : "live0", "live1", "common")) FAIL("rename %d failed: the saves have changed", nth);
         }
+
+    /* ... and if their own content cannot be put back either, the note says where it is */
+    saves();
+    choose("a");
+    rename_fails = 2, rename_stays = 1;
+    RUN(MI_SET_LOAD, SWITCH);
+    rename_fails = rename_stays = 0;
+    CHECK(!restarts && LIVE("a0", "live1", "common") && albw_list_subdirs(at("save-backup"), bk, 1) == 1 &&
+          holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0"));
+    char want[160];
+    snprintf(want, sizeof want, "Some saves were switched; the old ones are in save-backup/%s", bk[0]);
+    if (strcmp(g_menu_note, want)) FAIL("note \"%s\"", g_menu_note);
 
     /* a set's file that is the game's own (a hard link) */
     saves();
@@ -676,6 +810,7 @@ int main(void) {
     saves();
     test_seen();
     test_selection();
+    test_search();
     test_visible();
     test_expiry();
 #ifdef ALBW_ANDROID
