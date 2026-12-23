@@ -466,7 +466,7 @@ enum {
 };
 
 static inline const char *pace_sub_reason_name(int r) {
-    static const char *const N[PACE_SUB_REASONS] = {   /* English for the log; the menu translates (TRV) */
+    static const char *const SUB_REASONS[PACE_SUB_REASONS] = {   /* English for the log; the menu translates (TRV) */
         "ok", "frame rate 60",
         /* TR: why 120 pictures a second are not possible, after "Saved; 120 Hz is off here:": this version cannot make them */
         N_(NOTE, "no frame interpolation here"),
@@ -480,7 +480,7 @@ static inline const char *pace_sub_reason_name(int r) {
         N_(NOTE, "swap interval 1 refused"),
         /* TR: why 120 pictures a second are not possible */
         N_(NOTE, "the top screen's window does not wait for vsync")};
-    return r >= 0 && r < PACE_SUB_REASONS ? N[r] : "?";
+    return r >= 0 && r < PACE_SUB_REASONS ? SUB_REASONS[r] : "?";
 }
 
 /* want: frame_rate 120; interp_ok: frame interpolation runs here; vsync_on: the vsync setting is not off (nor

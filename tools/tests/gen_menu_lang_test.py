@@ -3,6 +3,7 @@
 each copy with one thing wrong; `update` keeps, adds and retires texts; the no-break spaces.
 Run from the repository root (run_host_tests.sh)."""
 import contextlib
+import errno
 import io
 import os
 import re
@@ -62,6 +63,10 @@ def fr(old, new):
     return [(FR, f'msgstr "{old}"', f'msgstr "{new}"')]
 
 
+WHAT = '    ui_text(0, 0, 0, 0, what);'
+CHOICE = 'ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture")'
+
+
 # (name, what check must say, edits)
 BAD = [
     # the code
@@ -78,11 +83,13 @@ BAD = [
     ('the compiler\'s date', '__DATE__', code('ui_fmt(val, vn, "%d%%", i);', 'ui_fmt(val, vn, "%s", __DATE__);')),
     ('unknown slot', 'unknown slot LABLE', code('TR(LABEL, "Save state (F6)")', 'TR(LABLE, "Save state (F6)")')),
     ('a choice inside a macro', 'string literals only', code('TR(TOAST, "Off")', 'TR(TOAST, on ? "On" : "Off")')),
-    ('plain text as a format', 'plain text, used here as a printf format',
+    ('plain text as a format', 'TR(NOTE,"Lost on \\"Reset\\": are you sure?") as a printf format',
      code('menu_set_note("%s", TR(NOTE,', 'menu_set_note(TR(NOTE,')),
-    ('table text as a format', 'plain text, used here as a printf format',
+    ('table text as a format', 'TRV(nm[i&1]) as a printf format',
      code('"%s", i ? TRV(nm[i & 1]) :', 'i ? TRV(nm[i & 1]) :')),
     ('format as plain text', 'only for the format argument', code('TR(TOAST, "Off"), 1', 'TRF(TOAST, "Slot %d"), 1')),
+    ('format in a variable', 'only for the format argument',
+     code(WHAT, '    const char *f = TRF(VALUE, "Slot %d");')),
     ('plain text with %s', 'marked as plain text', code('TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Slot %s")')),
     ('one text of both kinds', 'both plain text', code('TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Zoom %d%% saved")')),
     ('a lone % in a format', 'that is no conversion', code('"Zoom %d%% saved"', '"Zoom %d% , saved"')),
@@ -98,50 +105,77 @@ BAD = [
     ('translated log', 'in the log', code('i ? TRV(nm[i & 1]) :', 'fprintf(stderr, "%s", TRV(nm[i & 1])) ? "" :')),
     ('header text used raw', 'without TRV()', code('0, TRV(UI_NE_TITLE)', '0, UI_NE_TITLE')),
     ('header format as text', 'without TRFV()', code('TRFV(UI_NE_LEGEND)', 'TRV(UI_NE_LEGEND)')),
-    ('header text raw in a table', 'note is shown without TRV()', code('{ TRV(UI_NE_TITLE), "%d" }', '{ UI_NE_TITLE, "%d" }')),
+    ('header text raw in a table', 'UI_NE_TITLE is shown without TRV()', code('{ TRV(UI_NE_TITLE), "%d" }', '{ UI_NE_TITLE, "%d" }')),
     ('table text raw', 'nm is shown without TRV()', code('i ? TRV(nm[i & 1])', 'i ? nm[i & 1]')),
     ('table of the file raw', 'UI_SEC_NAMES is shown without TRV()', code('TRV(UI_SEC_NAMES[on])', 'UI_SEC_NAMES[on]')),
-    ('table text raw from a function', 'size_name is shown without TRV()', code('TRV(size_name(on))', 'size_name(on)')),
-    ('... kept in a variable', 'size_name is shown without TRV()',
-     code('ui_text(0, 0, 0, 0, TRV(size_name(on)));', 'const char *z = size_name(on); ui_text(0, 0, 0, 0, z);')),
-    ('kept text raw', 'g_s.err is shown without TRV()', code('TRV(g_s.err)', 'g_s.err')),
+    ('table text raw from a function', 'layout_preset_name is shown without TRV()',
+     code('TRV(layout_preset_name(on))', 'layout_preset_name(on)')),
+    ('... kept in a variable', 'layout_preset_name is shown without TRV()',
+     code('ui_text(0, 0, 0, 0, TRV(layout_preset_name(on)));', 'const char *z = layout_preset_name(on); ui_text(0, 0, 0, 0, z);')),
+    ('English text in a variable', 'N_() stands only', code(WHAT, '    g_s.err = N_(PILL, "Off");')),
+    ('English text from a function not on the list', 'N_() stands only', code('n ? TR(BADGE, "Off")', 'n ? N_(BADGE, "Off")')),
+    ('table that can change', 'NF_() stands only', code('const char *const sent[]', 'const char *sent[]')),
+    ('table\'s name used for something else', 'sent is shown without TRFV()',
+     code('TRFV(sent[0]), on);', 'TRFV(sent[0]), on);\n    { const char *sent[] = { what }; ui_fmt(val, vn, TRFV(sent[0]), 37); }')),
+    ('#define with one more meaning', 'UI_NE_LEGEND is shown without TRFV()',
+     code('#define UI_NE_TITLE ', '#undef UI_NE_LEGEND\n#define UI_NE_LEGEND what\n#define UI_NE_TITLE ')),
+    ('listed function with another answer', 'layout_preset_name() answers', code('return N[n & 1];', 'return n > 1 ? g_s.name : N[n & 1];')),
     ('table format raw', 'sent is shown without TRFV()', code('TRFV(sent[0])', 'sent[0]')),
     ('comment too far from its text', 'before it: "where the FPS number',
      code("title */\n", "title */\n\n")),
     ('comment inside another text\'s line', 'before it: "lost"', code('ui_fmt(val, vn, "%d%%", i);', '/* TR: lost */ ui_fmt(val, vn, "%d%%", i);')),
     ('one comment, two texts', 'also goes to "Save state (F6)", "Off"', code('    ui_osd_toast(N_(TOAST, "Save state (F6)")',
      '    /* TR: of which? */\n    ui_osd_toast(N_(TOAST, "Save state (F6)")')),
-    ('table of both kinds', 'sent has plain texts (N_) and printf formats (NF_)',
-     code('{ NF_(VALUE, "Slot %d") }', '{ N_(VALUE, "Off"), NF_(VALUE, "Slot %d") }')),
-    ('table of both kinds, the plain text last', 'sent has plain texts (N_) and printf formats (NF_)',
+    ('table of both kinds', 'NF_() stands only', code('{ NF_(VALUE, "Slot %d") }', '{ N_(VALUE, "Off"), NF_(VALUE, "Slot %d") }')),
+    ('table of both kinds, the plain text last', 'NF_() stands only',
      code('{ NF_(VALUE, "Slot %d") }', '{ NF_(VALUE, "Slot %d"), N_(VALUE, "Off") }')),
-    ('table of both kinds, taken from a header', 'both has plain texts (N_) and printf formats (NF_)',
-     code('    ui_text(0, 0, 0, 0, what);', '    static const char *const both[] = { UI_NE_TITLE, UI_NE_LEGEND };\n    ui_text(0, 0, 0, 0, what);')),
-    ('function of both kinds', 'size_name has plain texts (N_) and printf formats (NF_)',
-     code('return N[n & 1];', 'return n > 8 ? NF_(PILL, "Slot %d") : N[n & 1];')),
-    ('variable of both kinds', 'g_s.err has plain texts (N_) and printf formats (NF_)',
-     code('    ui_text(0, 0, 0, 0, TRV(g_s.err));', '    if (on) g_s.err = NF_(PILL, "Slot %d");\n    ui_text(0, 0, 0, 0, TRV(g_s.err));')),
-    ('plain text of a variable as a format', 'what as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    ui_fmt(g_legend, sizeof g_legend, what);')),
-    ('... in one of two cases', 'what as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(on ? TRF(VALUE, "Slot %d") : (what), on);')),
-    ('... given to snprintf', 'what as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    snprintf(g_s.name, sizeof g_s.name, what);')),
-    ('... given on by a function of ours', 'what as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    in_err_add(what);')),
-    ('plain text of a function as a format', 'sample_state as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(sample_state(on));')),
-    ('plain text of a table\'s field as a format', 'g_s.title as a printf format',
-     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(g_s.title);')),
-    ('plain text called a format', 'TRFV() of a plain text', code('TRFV(sent[0])', 'TRFV(N_(PILL, "Off"))')),
-    ('table\'s format called plain text', 'TRV() of a printf format', code('TRV(size_name(on)));', 'TRV(NF_(VALUE, "Slot %d")));')),
-    ('TRV() of a name from outside', 'sdl_name is no text of N_()', code('TRV(g_s.err)', 'TRV(sdl_name())')),
-    ('... in one of two cases', 'sdl_name is no text of N_()', code('TRV(g_s.err)', 'TRV(on ? g_s.err : sdl_name())')),
-    ('TRV() of a text already translated', 'what is no text of N_()', code('ui_text(0, 0, 0, 0, what);', 'ui_text(0, 0, 0, 0, TRV(what));')),
-    ('N_() where a text is shown', 'N_() is shown in English', code('TRV(g_s.err)', 'N_(PILL, "Off")')),
+    ('table of formats with a translated text', 'NF_() stands only',
+     code('{ NF_(VALUE, "Slot %d") }', '{ NF_(VALUE, "Slot %d"), TR(VALUE, "Off") }')),
+    ('table of formats taken from a header', 'UI_NE_LEGEND is shown without TRFV()',
+     code(WHAT, '    static const char *const both[] = { UI_NE_TITLE, UI_NE_LEGEND };')),
+    ('function of both kinds', 'NF_() stands only', code('return N[n & 1];', 'return n > 8 ? NF_(PILL, "Slot %d") : N[n & 1];')),
+    # a printf format: only what is proven to be one
+    ('plain text of a variable as a format', 'what as a printf format', code(WHAT, '    ui_fmt(g_legend, sizeof g_legend, what);')),
+    ('... in one of two cases', 'what as a printf format', code(WHAT, '    menu_set_note(on ? TRF(VALUE, "Slot %d") : (what), on);')),
+    ('... given to snprintf', 'what as a printf format', code(WHAT, '    snprintf(g_s.name, sizeof g_s.name, what);')),
+    ('... given on by a function of ours', 'what as a printf format', code(WHAT, '    in_err_add(what);')),
+    ('... given on by a macro of ours', 'what as a printf format', code(WHAT, '    QOL_PUT(what);')),
+    ('... in a new macro of ours', 'f as a printf format', code(WHAT, '#define SAMPLE_PUT(f) ui_fmt(g_legend, sizeof g_legend, f)\n    SAMPLE_PUT(what);')),
+    ('... in a new function of ours', 'fmt as a printf format',
+     code('static void sample_actions(', 'static void put(const char *fmt, ...) {\n    vsnprintf(g_s.name, 9, fmt, ap);\n}\nstatic void sample_actions(')),
+    ('... in sprintf', 'what as a printf format', code(WHAT, '    sprintf(g_s.name, what);')),
+    ('... after a macro for two arguments', 'as a printf format', code(WHAT, '    ui_fmt(BUFFER(g_legend), what);')),
+    ('plain text of a function as a format', 'sample_state(on) as a printf format', code(WHAT, '    menu_set_note(sample_state(on));')),
+    ('plain text of a table\'s field as a format', 'g_s.title as a printf format', code(WHAT, '    menu_set_note(g_s.title);')),
+    ('a choice of a format and a translated text', 'TRFV(fmt)',
+     code(WHAT, '    const char *fmt = on ? NF_(VALUE, "Slot %d") : TR(PILL, "Off");\n    ui_fmt(g_legend, sizeof g_legend, TRFV(fmt), 37);')),
+    ('a format variable that changes', 'TRFV(fmt)',
+     code(WHAT, '    const char *fmt = sent[0];\n    fmt = what;\n    ui_fmt(g_legend, sizeof g_legend, TRFV(fmt), 37);')),
+    ('a pointer to a table\'s format', 'sent is shown without TRFV()', code(WHAT, '    const char *const *p = sent;')),
+    ('a sum with a table\'s format', 'TRFV(sent[0]+on)', code('TRFV(sent[0])', 'TRFV(sent[0] + on)')),
+    ('two formats in one TRFV()', 'write TRF("...")', code('TRFV(sent[0])', 'TRFV(on ? sent[0] : UI_NE_LEGEND)')),
+    ('a format behind a #define', 'as a printf format',
+     code(WHAT, '#define SAMPLE_FMT TR(PILL, "Off")\n    snprintf(g_s.name, sizeof g_s.name, SAMPLE_FMT);')),
+    ('the format argument changed on its way', 'fmt only goes on',
+     code('static void sample_actions(', 'static void menu_set_note(const char *fmt, ...) {\n    fmt = g_s.title;\n    vsnprintf(g_s.name, 9, fmt, ap);\n}\n'
+          'static void sample_actions(')),
+    ('plain text called a format', 'TRFV(N_(', code('TRFV(sent[0])', 'TRFV(N_(PILL, "Off"))')),
+    ('table\'s format called plain text', 'TRV(NF_(', code('TRV(layout_preset_name(on)));', 'TRV(NF_(VALUE, "Slot %d")));')),
+    ('TRV() of a name from outside', 'TRV(sdl_name())', code(WHAT, '    ui_text(0, 0, 0, 0, TRV(sdl_name()));')),
+    ('... in one of two cases', 'sdl_name()', code('TRV(UI_SEC_NAMES[on])', 'TRV(on ? UI_SEC_NAMES[on] : sdl_name())')),
+    ('TRV() of a text already translated', 'TRV(what)', code(WHAT, '    ui_text(0, 0, 0, 0, TRV(what));')),
+    ('N_() where a text is shown', 'N_() stands only', code(WHAT, '    ui_text(0, 0, 0, 0, N_(PILL, "Off"));')),
+    # a toast's name: the queue compares it
     ('toast\'s name translated before the queue', 'takes the English text',
      code('ui_osd_toast(N_(TOAST, "Save state (F6)")', 'ui_osd_toast(TR(TOAST, "Save state (F6)")')),
-    ('... by TRV()', 'takes the English text', code('ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture")', 'ui_osd_toast(TRV(size_name(on))')),
+    ('... by TRV()', 'takes the English text', code(CHOICE, 'ui_osd_toast(TRV(layout_preset_name(on))')),
+    ('... in a variable', 'takes the English text', code(CHOICE, 'ui_osd_toast(what')),
+    ('... in one of two cases', 'takes the English text', code(CHOICE, 'ui_osd_toast(on ? N_(TOAST, "Screenshot") : (what)')),
+    ('... by another function', 'takes the English text', code(CHOICE, 'ui_osd_on_off(sample_state(on)')),
+    ('... on its way to the queue', 'name is changed',
+     code('static void sample_actions(', 'static void ui_osd_on_off(const char *name, int on) {\n    name = g_s.title;\n    ui_osd_toast(name, "", 1, 9);\n}\n'
+          'static void sample_actions(')),
+    ('a format as a toast\'s name', 'takes the English text', code(CHOICE, 'ui_osd_toast(sent[0]')),
     # the .po files
     ('empty translation', 'not translated: "Off"', fr('Non', '')),
     ('text missing from the .po', 'missing: run update: "Off"', [(FR, 'msgid "Off"\nmsgstr "Non"\n', '')]),
@@ -196,6 +230,17 @@ BROKEN = [
     ('two translations, the first one retired', 'two translations', '#~ msgid "Off"\n#~ msgstr "Arrêt"\n\n' + OFF),
 ]
 
+HEAD = 'msgid ""\nmsgstr ""\n"Language: fr\\n"\n'
+OTHER_HEADS = [   # ... because the file may be another language's
+    ('another language', 'write "Language: fr"', HEAD, HEAD.replace('fr', 'it')),
+    ('another language of that country', 'write "Language: fr"', HEAD, HEAD.replace('fr', 'it_FR')),
+    ('a second language', 'write "Language: fr"', HEAD, HEAD + '"Language: it\\n"\n'),
+    ('a second language, in small letters', 'write "Language: fr"', HEAD, HEAD + '"language: it\\n"\n'),
+    ('a second header', 'a second header', OFF, OFF + '\nmsgid ""\nmsgstr "Language: it\\n"\n'),
+    ('the same header twice', 'a second header', OFF, OFF + '\n' + HEAD),
+    ('a retired header', 'a second header', OFF, OFF + '\n#~ msgid ""\n#~ msgstr "Language: it\\n"\n'),
+]
+
 # translations `check` refuses: left out of the header, and `update` says so
 INVALID = [
     ('wrong conversions', 'conversions', 'Emplacement %d', 'Emplacement %s'),
@@ -232,6 +277,21 @@ RULES = [
     ('zh', 'the folder save-sets/, then', '复制到save-sets/文件夹', ''),
     ('pt', 'copy them to the portuguese folder', 'copie para a pasta portugueses', 'portuguese is missing'),
     ('it', 'See README', 'Vedi README2', 'README is missing'), ('it', 'See README', 'Vedi README.', ''),
+    # the name alone, not a path that goes on from it or another file beside it
+    *(('it', 'Reload input.cfg', f'Ricarica {x}', 'input.cfg is missing') for x in (
+        'input.cfg~', 'input.cfg/../x', 'input.cfg/', 'input.cfg./x', 'input.cfg..x', 'input.cfg\\x', 'input.cfg-old', 'input.cfg#1',
+        'input.cfg.~1~', '../input.cfg', '~input.cfg', 'C:\\input.cfg', '#input.cfg#', '$input.cfg', 'input.cfg%',
+        'C:input.cfg', 'input.cfg:x', 'input.cfg?x', 'input.cfg(1)')),
+    *(('it', 'the folder save-sets/, then', f'la cartella {x}, poi', 'save-sets/ is missing') for x in (
+        'save-sets/../y', 'save-sets/..', 'save-sets//y', 'save-sets/~', '../save-sets/', 'save-sets/.hidden', 'save-sets/-x')),
+    ('it', 'Saved; ALBW_RUMBLE overrides it', 'Salvato; vale $ALBW_RUMBLE~', 'ALBW_RUMBLE is missing'),
+    *(('it', 'Reload input.cfg', x, '') for x in (
+        'Ricarica input.cfg.', 'Ricarica input.cfg...', 'Ricarica (input.cfg).', 'Ricarica "input.cfg"?', 'input.cfg: ricarica', 'input.cfg, poi',
+        'Ricarica input.cfg…', 'Ricarica “input.cfg”; poi')),
+    ('de', 'Reload input.cfg', '„input.cfg“ und die input.cfg-Änderung', ''), ('de', 'Reload input.cfg', 'die input.cfg-Datei.', ''),
+    ('de', 'the folder save-sets/, then', 'der save-sets/-Ordner', ''), ('de', 'Press F6 now', 'F6-Taste, Umschalt+F6/F8', ''),
+    ('zh', 'Reload input.cfg', '请重新加载“input.cfg”。', ''), ('zh', 'Reload input.cfg', '重新加载（input.cfg），然后', ''),
+    ('ar', 'Reload input.cfg', 'إعادة تحميل الملف input.cfg؟', ''), ('ar', 'Reload input.cfg', 'لـinput.cfg، ثم', ''),
     # as often as in English
     ('it', 'Press {A} or Enter', 'Premi {A} o Invio', ''), ('it', 'Press {A} or Enter', 'Premi {A} o {A}', '2 x {A}'),
     ('it', 'Press Enter', 'Premi {A} o Invio', '1 x {A}'),
@@ -242,6 +302,65 @@ NBSP = [   # (language, printf format, typed, drawn; ~ stands for the no-break s
     ('fr', 1, '%s : « %s » !', '%s~: «~%s~»~!'), ('fr', 0, 'A   |   B', 'A   |   B'), ('de', 1, 'Zoom %d %% : ja', 'Zoom %d~%% : ja'),
     ('es', 0, 'de 50 % a 150 %', 'de 50~% a 150~%'), ('it', 0, '50 % : sì', '50 % : sì'), ('de', 1, '%%s %%', '%%s~%%'),
 ]
+
+
+def files(root):
+    return {p: open(p, 'rb').read() for d, _, names in os.walk(root) for p in (os.path.join(d, n) for n in names)}
+
+
+@contextlib.contextmanager
+def full_disk(nth):
+    """the nth file opened for writing takes a part of what it is given"""
+    seen = []
+
+    def opened(path, mode='r', *a, **k):
+        f = open(path, mode, *a, **k)
+        if mode[0] != 'r':
+            seen.append(path)
+            if len(seen) == nth:
+                whole = f.write
+
+                def write(data):
+                    whole(data[:len(data) // 2])
+                    raise OSError(errno.ENOSPC, 'No space left on device')
+                f.write = write
+        return f
+    g.open = opened
+    try:
+        yield
+    finally:
+        del g.open
+
+
+@contextlib.contextmanager
+def refused(name):
+    """os.<name> fails"""
+    def fail(*a, **k):
+        raise PermissionError(errno.EACCES, 'Permission denied')
+    old = getattr(os, name)
+    setattr(os, name, fail)
+    try:
+        yield
+    finally:
+        setattr(os, name, old)
+
+
+@contextlib.contextmanager
+def small_files():
+    import resource
+    old = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1000, old[1]))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, old)
+
+
+FAILURES = [('a full disk', lambda: full_disk(1)), ('a disk full at the second file', lambda: full_disk(2)),
+            ('a disk full at the header', lambda: full_disk(3)), ('a disk that keeps nothing', lambda: refused('fsync')),
+            ('a file that cannot be replaced', lambda: refused('replace'))]
+if os.name == 'posix':
+    FAILURES.append(('a limit on file sizes', small_files))
 
 
 def main():
@@ -293,8 +412,10 @@ def main():
         with open(os.path.join(root, C), 'w', encoding='utf-8', newline='\n') as f:
             f.write(src.replace('Slot no. %d', 'Slot %d'))
         run(root, 'update')
-        expect('update: the text is back', 'msgid "Slot %d"\nmsgstr "Emplacement %d"\n' in read(root, FR) and
-               '#~' not in read(root, FR), read(root, FR))
+        s = read(root, FR)
+        expect('update: the text is back, for a look', '#, fuzzy, c-format\nmsgid "Slot %d"\nmsgstr "Emplacement %d"\n' in s and
+               '#~' not in s, s)
+        expect('... and not in the header before that', 'Emplacement' not in read(root, g.HEADER))
     for name, new in (('a mark "needs work"', '#, fuzzy\nmsgid "Off"'), ('it stays with others', '#, fuzzy, no-wrap\nmsgid "Off"')):
         with tree((FR, 'msgid "Off"', new)) as root:   # Poedit's "Needs work": only the translator takes it away
             before = read(root, FR)
@@ -313,12 +434,24 @@ def main():
             before = read(FIXTURE, FR)
             rc, out = run(root, 'update')
             expect(f'update with {name}', rc == 0 and read(root, FR) == before, out + read(root, FR))
-    with tree((FR, 'msgstr "Non"', 'msgstr ""'), (FR, None, '#~ msgid "Off"\n#~ msgstr "Non"\n')) as root:
-        run(root, 'update')
-        expect('update with a retired copy', read(root, FR) == read(FIXTURE, FR), read(root, FR))
+    # an empty text whose translation is a retired one: it needs a look, whatever mark stood where
+    for name, new, more in (('', '', ''), (', the empty one marked', '#, fuzzy\n', ''), (', the retired one marked', '', '#, fuzzy\n'),
+                            (', both marked', '#, no-wrap\n', '#, fuzzy\n')):
+        with tree((FR, OFF, new + OFF.replace('Non', '')), (FR, None, more + '#~ msgid "Off"\n#~ msgstr "Non"\n')) as root:
+            for _ in range(2):
+                rc, out = run(root, 'update')
+                s = read(root, FR)
+                expect('update with a retired copy' + name, re.search(r'\n#, (no-wrap, )?fuzzy\n' + OFF, s) and '#~' not in s, out + s)
+                expect('... not in the header' + name, '"Non\\0"' not in read(root, g.HEADER))
+    for name, one, two in (('the empty one marked', '#, fuzzy\n' + OFF.replace('Non', ''), OFF), ('the other one marked', OFF, '#, fuzzy\n' + OFF)):
+        with tree((FR, OFF, one), (FR, None, two)) as root:
+            run(root, 'header')
+            expect(f'header with a text twice, {name}', '"Non\\0"' not in read(root, g.HEADER))
+            run(root, 'update')
+            expect(f'update with a text twice, {name}', '\n#, fuzzy\n' + OFF in read(root, FR), read(root, FR))
     # what cannot be read whole, or would lose one of two translations: check says why, nothing is written
-    for name, want, text in BROKEN:
-        with tree((FR, OFF, text), (C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
+    for name, want, old, text in [(name, want, OFF, text) for name, want, text in BROKEN] + OTHER_HEADS:
+        with tree((FR, old, text), (C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
             before = read(root, FR), read(root, IT), read(root, g.HEADER)
             for cmd in ('check', 'update', 'header'):
                 rc, out = run(root, cmd)
@@ -354,6 +487,24 @@ def main():
     with tree((FR, OFF, '#| msgid "Of"\n' + OFF), (FR, None, '\n#~| msgid "Old"\n#~ msgid "Older"\n#~ msgstr "Ancien"\n')) as root:
         rc, out = run(root, 'update')
         expect('update with previous texts', rc == 0 and '#~ msgstr "Ancien"' in read(root, FR), out)
+    # a mark in the wrong place: the texts read may not be all
+    with tree(*code(WHAT, '    g_s.err = N_(PILL, "Slow");')) as root:
+        for cmd in ('update', 'header'):
+            rc, out = run(root, cmd)
+            expect(f'{cmd} with a fault in the code', rc == 1 and 'nothing written' in out and read(root, FR) == read(FIXTURE, FR), out)
+    # a write that fails: every file stays as it was, and nothing else is left
+    for name, patch in FAILURES:
+        with tree((C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
+            before = files(root)
+            with patch():
+                try:
+                    rc, out = run(root, 'update')
+                except OSError as e:
+                    rc, out = -1, repr(e)
+            expect(f'update with {name}', rc == 1 and 'cannot write' in out, f'exit {rc}: {out}')
+            expect(f'update with {name} leaves the files alone', files(root) == before, [k for k, v in files(root).items() if before.get(k) != v])
+            rc, out = run(root, 'update')
+            expect(f'update after {name}', rc == 0 and 'msgid "Game"' in read(root, IT), out)
     for name, want, old, new in INVALID:
         with tree(*fr(old, new)) as root:
             for cmd in ('update', 'header'):
@@ -361,10 +512,11 @@ def main():
                 expect(f'{cmd} with {name}', rc == 1 and want in out and 'fr.po:' in out and 'left out' in out, f'exit {rc}: {out}')
                 h = read(root, g.HEADER)
                 expect(f'{cmd} with {name}: not in the header', g.c_literal(new.replace('\\n', '\n')) + '\\0' not in h and '"Jeu\\0"' in h, h)
-            left = [e['msgstr'] for e in g.read_po(os.path.join(root, FR)).entries]
+            left = [e['msgstr'] for e in g.read_po('fr', read(root, FR).encode()).entries]
             expect(f'update with {name}: the translation stays in the file', new.replace('\\n', '\n') in left, left)
     # what update puts right by itself
     for name, edits in (('a country in the header', [(FR, 'Language: fr', 'Language: fr_FR')]),
+                        ('two countries in the header', [(FR, 'Language: fr\\n', 'Language: fr_FR\\n"\n"language: fr-CA\\n')]),
                         ('no language in the header', [(FR, '"Language: fr\\n"\n', '')]),
                         ('a byte-order mark', [(FR, 'msgid ""\nmsgstr ""\n', '\ufeffmsgid ""\nmsgstr ""\n')])):
         with tree(*edits) as root:
@@ -379,6 +531,12 @@ def main():
         run(root, 'update')
         rc, out = run(root, 'check')
         expect('update puts right: CR LF', rc == 0 and read(root, FR) == read(FIXTURE, FR), out)
+    with tree((FR, HEAD, 'msgid ""\nmsgstr ""\n')) as root:   # a file whose header is not filled in: a new one
+        src = read(root, FR)
+        with open(os.path.join(root, FR), 'w', encoding='utf-8', newline='') as f:
+            f.write(src[src.index('#. name'):])
+        rc, out = run(root, 'update')
+        expect('update of a file without a header', rc == 0 and read(root, FR) == read(FIXTURE, FR), out)
     with tree() as root:   # another encoding: the file and the line, no traceback
         latin = read(root, FR).split('msgid "Off"')[0].encode('cp1252', 'replace')
         with open(os.path.join(root, FR), 'wb') as f:

@@ -12,7 +12,10 @@
  * slot: where the text shows, which is what limits its length (SPEC 6.3): TAB LABEL VALUE PILL HELP NOTE BUTTON LEGEND
  * PAUSE BADGE TOAST ENTRY CARD NAME. The compiler ignores it.
  * Only the thread that draws calls these. A translated text is never kept, compared or logged, and no sentence is put
- * together from pieces. */
+ * together from pieces.
+ * An N_, NC_ or NF_ text stands in a "static const char *const NAME[] = {...}" of its own kind (NF_, or N_ and NC_) or is
+ * a whole #define; that name is used for nothing else in native/platform. A printf format is a string literal, TRF("..."),
+ * or TRFV() of such an entry, never a variable: tools/gen_menu_lang.py check refuses everything else. */
 #pragma once
 #include <stddef.h>
 

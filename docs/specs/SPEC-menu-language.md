@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in work, its review answered (14.2)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in work, its two reviews answered (14.2, 14.3)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -479,13 +479,18 @@ const char *menu_lang_key(int lang);     /* "fr": the layout.cfg value */
   when a toast is made.
 - The name box's texts in `ui_layout.h` (`UI_NE_*`) are wrapped in `N_(NAME, ...)`, its legends in `NF_`, there, and in
   `TRV` / `TRFV` where they are used.
-- **A table, function or variable holds texts of one kind,** `N_` / `NC_` or `NF_`, never both. The format argument of a
-  printf-like call is a string literal, `TRF` or `TRFV`, never a variable. `TRV` / `TRFV` take only what was marked with
-  one of the three; a name from outside (a device, a folder) never goes through them.
-- `ui_osd_toast` and `ui_osd_on_off` take the toast's name in English (`N_`) and translate it: the queue compares names
-  to replace a toast, and two English names may be one word in another language.
-- Functions that also feed the log or Qt keep returning English (`layout_preset_name`, `pace_sub_reason_name`,
-  `bind_action_label`, `UI_SEC_NAMES`): their tables get `N_`, the place that draws them `TRV`.
+- **An English text stands in few places,** so that the script can prove what each use shows: `N_`, `NC_` and `NF_` go into
+  a `static const char *const NAME[] = {...}` of one kind (`NF_`, or `N_` and `NC_`) or are a whole `#define`; `N_` is also a
+  toast's name. Such a name means nothing else anywhere in `native/platform`, and no variable holds one of these texts.
+- **A printf format is a string literal, `TRF("...")`, or `TRFV` of an `NF_` table's entry or `#define`,** never a variable.
+  `TRV` takes the same of `N_` / `NC_`, or one of the four functions that answer in English (below); a name from outside (a
+  device, a folder) never goes through it.
+- `ui_osd_toast` and `ui_osd_on_off` take the toast's name in English and translate it: the queue compares names to
+  replace a toast, and two English names may be one word in another language. The name is an `N_` literal, an entry of an
+  `N_` table, or one of the four functions.
+- What also feeds the log or Qt stays English: the functions `layout_preset_name`, `pace_sub_reason_name`,
+  `bind_action_label` and `qol_cvd_name` (the script lists them: each returns an entry of an `N_` table) and the table
+  `UI_SEC_NAMES`. The place that draws them has the `TRV`.
 - **`menu_language()` in `menu.c:773`, which returns the *game's* language, becomes `menu_game_language()`,** with
   `ui_menu_check.py` and the grep in `run_host_tests.sh:1151`. Beside `LayoutConfig.menu_language` the old name would
   mean the opposite, with the same numbers, and no compiler would notice a mix-up.
@@ -543,11 +548,15 @@ msgstr "Titre"
 - The script reads every branch of an `#if`, so the Android texts are always there.
 - `update` loses no work of a translator: notes and a "needs work" mark (`#, fuzzy`, Poedit's button) stay until the
   translator takes them away (`check` fails on the mark, and the menu shows English until then); of a text that is in a
-  file twice, retired (`#~`) entries included, the translated entry stays with the notes of both, and two different
-  translations stop `update`. A text that leaves the code untranslated is kept as `#~` when it has a note. `update` puts
+  file twice, retired (`#~`) entries included, the translated entry stays with the notes and the marks of both, and two
+  different translations stop `update`. **A translation that comes back from a `#~` entry is marked `fuzzy`,** so the menu
+  shows it only after a look. A text that leaves the code untranslated is kept as `#~` when it has a note. `update` puts
   right line ends, a byte-order mark and the header's language line. **It writes nothing when it cannot read a file
   whole:** a line it does not know, a second `msgstr`, fields out of order, an entry only partly marked `#~`, a note with
-  no text after it.
+  no text after it, a second header, a `Language:` line that names another language (`fr_FR` or none is fine); nor when
+  the code breaks a rule.
+- A write that fails leaves every file as it was: all texts are first written whole beside their files, then put in their
+  place.
 - **The header holds only translations that pass `check`.** `update` and `header` leave any other out (the menu shows
   English), name it and exit 1.
 - No plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
@@ -689,20 +698,19 @@ fails on:
 - a text in the code that a `.po` lacks or leaves empty; a `.po` text no longer in the code; a duplicate; a file it
   cannot read whole (6.2); two different translations of a text, a retired one included;
 - in a `TRF` / `NF_` text: other `%` conversions than the English, or another order. In plain text `%` is free;
-- a plain `TR` text used as a printf format, a `TRF` text used as anything else; a format argument that is not a literal,
-  `TRF` or `TRFV`; a table, function or variable with texts of both kinds; `TRV` or `TRFV` of a text that no `N_`, `NC_` or
-  `NF_` marks;
-- a lost `F1`..`F12`, `ALBW_*`, file or folder name, as whole words (`input.cfg2` is not `input.cfg`); `{A}` more or less
-  often than in the English;
+- a `TRF` text used as anything but a printf format; a format argument, or what `TRV`, `TRFV` or a toast's name gets, that
+  is not one of the forms of 6.1; an `N_`, `NC_` or `NF_` anywhere else than 6.1 allows;
+- a lost `F1`..`F12`, `ALBW_*`, file or folder name. A name stands by itself: beside it only a space, quotes, brackets, the
+  marks of a sentence, a letter of another script or a German noun (`input.cfg-Datei`), so `input.cfg2`, `input.cfg~` and
+  `save-sets/../y` do not count; `{A}` more or less often than in the English;
 - a `%s` without a `TR:` comment and example;
 - a forbidden word (`ecrã`, `ficheiro`, `emulat`, `您`, `插槽`, `Spielstand` in a save-state text), a vowel mark in Arabic,
   `?` without `¿` in Spanish, a half-width comma next to a Chinese character;
 - a string literal passed to `ui_text*`, `ui_osd_toast`, `menu_set_note`, or written into a label, value or legend,
   without one of the macros of 6.1 and not on the allow-list; also one that a function that draws keeps in a variable, or
   gets from a helper;
-- the text of an `N_`, `NC_` or `NF_` shown without `TRV` or `TRFV`: a table's, a header's, a variable's, or one that a
-  function returns;
-- shown text compared in code; a toast's name translated before the queue gets it;
+- the text of an `N_`, `NC_` or `NF_` shown without `TRV` or `TRFV`: a table's, a header's, or one that a function returns;
+- shown text compared in code;
 - a `TR:` comment that reaches no text, or also a text that is used elsewhere;
 - other line breaks than the English has, or nothing but spaces; a `.po` file of another name than the seven;
 - `menu_lang_data.h` that differs from a fresh one.
@@ -972,3 +980,17 @@ findings are accepted; each was reproduced by a failing test before the fix.
 | F7 the toast queue compares translated names | it compares the English ones and translates when it queues; `check` refuses a translated name there | 6.1, 8 |
 | F8 protected words are found inside longer ones; one `{A}` for two | whole words; as many `{A}` as in the English | 8 |
 | F9 the log's sentence for a save refused by a full range table changed | the old sentence, with an outcome of its own ("Cannot save state 1: ...") for the toast | 6.4 |
+
+### 14.3 PR 1, second round
+
+The same families, on PR #198 after those fixes. All six findings are accepted, each shown by a failing test first. The rule
+since then: the script accepts what it can prove and refuses the rest with a message that says what to write.
+
+| Finding | Answer | Where |
+|---|---|---|
+| R1 a write that fails (full disk) destroys a `.po` file | every text whole into a file beside its own, then all put in place; any failure leaves the old files | 6.2 |
+| R2 a variable that may hold a translated text passes as a printf format | formats only in the proven forms, never a variable; `NF_` only in its own tables and `#define`s. One variable in the code (`g_upd.err`) became a number, four tables got names of their own | 6.1, 8 |
+| R3 `update` drops a "needs work" mark and shows a retired translation | marks are always merged; a translation from a `#~` entry is marked `fuzzy` | 6.2 |
+| R4 a file of another language is accepted, or two headers | refused before anything is written | 6.2 |
+| R5 a toast's name in a translated variable | only `N_`, an entry of an `N_` table, or one of four listed functions, whose answers are checked too | 6.1, 8 |
+| R6 `input.cfg~`, `input.cfg/../x`, `save-sets/../y` count as the name | what may stand beside a name is listed | 8 |

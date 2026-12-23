@@ -7,12 +7,15 @@ of both, committed).
     gen_menu_lang.py update     bring the .po files up to date with the code, then write the header; an empty .po
                                 file (a new language) is filled with every text
     gen_menu_lang.py header     write the header only. update and header exit 1 when a translation breaks a rule (it is left
-                                out of the header); when a .po file cannot be read whole, they write nothing
+                                out of the header); when the code breaks one, or a .po file cannot be read whole, they
+                                write nothing
     gen_menu_lang.py check      every rule below; exit 1 with place, reason and text
 
 --root DIR: another tree than this one (tools/tests/gen_menu_lang_test.py)."""
+import contextlib
 import os
 import re
+import shutil
 import sys
 import unicodedata
 
@@ -41,8 +44,10 @@ ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0, 'ui_text_centered_y': 0,
          'ui_text_clipped_left': 0, 'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
          'ui_text_wrap': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
-# their arguments that take the English text, N_(): the function compares it, and translates it when it shows it
+# their arguments that take the English text, called name in them: the function compares it, and translates it when it shows it
 ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
+# functions that answer with a text of a table of N_(), in English, also for the log: TRV() where it is shown
+ENGLISH = {'bind_action_label', 'layout_preset_name', 'pace_sub_reason_name', 'qol_cvd_name'}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
 SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
           'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_pad_legend', 'menu_draw',
@@ -56,7 +61,7 @@ FILE_NAME = re.compile(r'[\w.-]+\.(?:bin|cfg|log|txt)$')
 RAW_USES = {
     ('plat_layout_title', 'layout_preset_name'): 'the window\'s title (SPEC 6.5)',
 }
-RAW_CALLS = {'update_ui_match'}   # ... and functions that want the English text: the launchers' messages are recognised by it
+RAW_CALLS = {'update_ui_match'}   # functions that want the English text: the launchers' messages are recognised by it
 # buffers of shown text: written with ui_fmt, never compared
 SHOWN = {'lbl', 'val', 'lbls', 'vals', 'def_buf', 'def_txt', 'conf_txt', 'pnote', 'zbuf', 'zval', 'sbuf', 'badge_txt',
          'padleg'}
@@ -64,29 +69,30 @@ SHOWN = {'lbl', 'val', 'lbls', 'vals', 'def_buf', 'def_txt', 'conf_txt', 'pnote'
 NOT_SHOWN = {'getenv', 'strcmp', 'strncmp', 'strcasecmp', 'strncasecmp', 'strstr', 'strchr', 'strrchr', 'strcspn', 'fprintf',
              'printf', 'fopen', 'SDL_OpenURL', 'ui_strcasestr', 'ui_build_date'}
 COMPARES = {'strcmp', 'strncmp', 'strcasecmp', 'strncasecmp', 'strstr', 'ui_strcasestr', 'memcmp'}
-LOGS = {'fprintf', 'printf', 'SDL_Log'}
+LOGS = {'fprintf', 'printf', 'SDL_Log', 'LOG'}
 FORMAT_ARG = {'ui_fmt': 2, 'snprintf': 2, 'menu_set_note': 0, 'fprintf': 1, 'printf': 0, 'vsnprintf': 2, 'dprintf': 1,
-              'in_err_add': 0, 'perf_note': 0, 'ps_cat': 3}   # the last three and menu_set_note give theirs on to vsnprintf
+              'sprintf': 1, 'vsprintf': 1, 'vfprintf': 1, 'vprintf': 0, 'SDL_Log': 0, 'SDL_SetError': 0,
+              'in_err_add': 0, 'perf_note': 0, 'ps_cat': 3,   # these and menu_set_note give their fmt on to vsnprintf,
+              'LOG': 0, 'QOL_PUT': 0}   # these their __VA_ARGS__ to fprintf and snprintf
 
 MARKS = {'TR': (0, 0), 'TRF': (0, 1), 'TRC': (1, 0), 'N_': (0, 0), 'NC_': (1, 0), 'NF_': (0, 1)}   # (context, format)
-RAW = {'N_', 'NC_', 'NF_'}   # English where they stand; TRV() or TRFV() where the text is shown
-PLACED = {'TR': 0, 'TRC': 0, 'TRV': 0, 'TRF': 1, 'TRFV': 1}   # used where shown: 1 = as a printf format
+RAW = {'N_', 'NC_', 'NF_'}   # English where they stand (see tables()); TRV() or TRFV() where the text is shown
+PLACED = {'TR', 'TRC', 'TRV', 'TRF', 'TRFV'}   # translated where they stand
 LOOKUPS = {'TRV': 0, 'TRFV': 1}   # of a text marked elsewhere
 CONV = re.compile(r'%[-+ #0]*(?:\*|\d+)?(?:\.(?:\*|\d+)?)?(?:hh|h|ll|l|z|j|t)?[diouxXeEfgGcsp%]')
 
 
 # ---------------------------------------------------------------------- C
 class Tok:
-    __slots__ = ('kind', 'val', 'line', 'col', 'notes', 'calls', 'scope', 'define', 'table', 'tab', 'ret', 'decl')
+    __slots__ = ('kind', 'val', 'line', 'col', 'notes', 'calls', 'scope', 'define', 'tab', 'ret')
 
     def __init__(self, kind, val, line, col=0, notes=()):
         self.kind, self.val, self.line, self.col, self.notes = kind, val, line, col, notes
-        self.calls, self.scope, self.define, self.table = (), '', '', False
-        self.tab, self.ret, self.decl = '', False, False
+        self.calls, self.scope, self.define, self.tab, self.ret = (), '', '', '', False
 
 
 TOKEN = re.compile(r"""(?P<comment>/\*.*?\*/|//[^\n]*)|(?P<splice>\\\r?\n)|(?P<nl>\n)|(?P<space>[ \t\r\f\v]+)
-    |(?P<str>"(?:[^"\\\n]|\\.)*")|(?P<chr>'(?:[^'\\\n]|\\.)*')|(?P<id>[A-Za-z_]\w*)|(?P<num>\.?\d[\w.]*)|(?P<p>.)""",
+    |(?P<str>"(?:[^"\\\n]|\\.)*")|(?P<chr>'(?:[^'\\\n]|\\.)*')|(?P<id>[A-Za-z_]\w*)|(?P<num>\.?\d[\w.]*)|(?P<p>->|.)""",
                    re.S | re.X)
 ESC = re.compile(r'\\(?:x([0-9A-Fa-f]+)|([0-7]{1,3})|u([0-9A-Fa-f]{4})|(.))', re.S)
 SIMPLE = {'n': '\n', 't': '\t', 'r': '\r', 'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v'}
@@ -145,8 +151,8 @@ BEFORE_CALL = {'return', 'else', 'do'}   # any other word before a function's na
 
 def scan(toks):
     """for each token: the calls it is an argument of ((name, argument number), innermost last), the function,
-    file-scope table or #define it belongs to, whether it stands in a { } initializer and of which variable (tab), whether
-    in a return statement (ret), and whether it is that variable's name in its declaration (decl)"""
+    file-scope table or #define it belongs to, the variable whose { } initializer it stands in (tab), and whether it stands
+    in a return statement (ret)"""
     stack, kept, scope, define, prev, ret = [], [], '', '', None, False
     for i, t in enumerate(toks):
         if t.kind == 'define':
@@ -165,7 +171,7 @@ def scan(toks):
         t.scope, t.define, t.ret = define or scope, define, ret
         t.calls = tuple((n, a) for b, n, a, _ in stack if b == '(' and n)
         tabs = [v for b, _, _, v in stack if b == '{=']
-        t.table, t.tab = bool(tabs), tabs[0] if tabs else ''
+        t.tab = tabs[0] if tabs else ''
         if p in ('(', '[', '{'):
             if p == '{' and i > 1 and toks[i - 1].kind == 'str' and toks[i - 2].val == 'extern':
                 continue
@@ -173,7 +179,7 @@ def scan(toks):
             if p == '{' and not stack and not define:
                 scope = owner(toks, i)
             tab = ''
-            if p == '{' and prev is not None and (prev.val == '=' or t.table):
+            if p == '{' and prev is not None and (prev.val == '=' or tabs):
                 p, tab = '{=', declared(toks, i - 1) if prev.val == '=' else ''
             stack.append([p, name, 0, tab])
         elif p == ',' and stack:
@@ -184,13 +190,12 @@ def scan(toks):
 
 
 def declared(toks, i):
-    """the variable whose initializer the = before token i starts: marks its name in the declaration"""
+    """the variable whose initializer the = at token i starts"""
     i -= 1
     while i > 0 and toks[i].val == ']':
         while i > 0 and toks[i].val != '[':
             i -= 1
         i -= 1
-    toks[i].decl = True
     return toks[i].val
 
 
@@ -262,17 +267,19 @@ def closing(toks, i):
     return len(toks)
 
 
-def is_format(toks, fn, scope):
-    """whether this value may be the printf format of a call of fn: string literals, TRF() or TRFV(); a function in
-    FORMAT_ARG gives its own on to vsnprintf; in the log also literals behind #defines"""
-    if not toks:
-        return False
-    if toks[0].val in PLACED:   # the wrong ones of them have a message of their own
-        return closing(toks, 1) == len(toks) - 1
-    if fn == 'vsnprintf':
-        return scope in FORMAT_ARG and [t.val for t in toks] == ['fmt']
-    macros = fn in LOGS or fn == 'snprintf'
-    return all(t.kind == 'str' or macros and t.kind == 'id' and t.val.upper() == t.val for t in toks)
+def whole_call(toks, opens='('):
+    """whether toks is NAME(...), or NAME[...], and nothing else"""
+    return len(toks) > 2 and toks[1].val == opens and closing(toks, 1) == len(toks) - 1
+
+
+def is_format(toks, fn, scope, macros):
+    """whether this value is proven to be a printf format for a call of fn: string literals, TRF() or TRFV(); in the log and in
+    snprintf also a #define of literals. A function or macro in FORMAT_ARG gives its own on"""
+    if toks and toks[0].val in ('TRF', 'TRFV'):
+        return whole_call(toks)
+    own = {'vsnprintf': 'fmt', 'fprintf': '__VA_ARGS__', 'snprintf': '__VA_ARGS__'}.get(fn) if scope in FORMAT_ARG else None
+    macros = macros if fn in LOGS or fn == 'snprintf' else ()
+    return bool(toks) and all(t.kind == 'str' or t.val == own or t.val in macros for t in toks)
 
 
 def literal(toks):
@@ -326,7 +333,8 @@ def read_code(root):
         if f.endswith(('.c', '.h')) and f not in SKIP:
             with open(os.path.join(folder, f), encoding='utf-8') as fh:
                 files.append((f'{SRC}/{f}', *lex(fh.read())))
-    raw = RawTexts()
+    names, own, placed, macros = tables(files)
+    bad += raw_uses(files, names, own)
     marked = set()   # the string tokens inside a mark
     lost = []        # for the comments that go to no text, or to one too many
     for path, toks, tr in files:
@@ -358,13 +366,9 @@ def read_code(root):
             e.places.append(here)
             e.kinds.add(fmt)
             add_new(used.setdefault(t.line - 1, []), [e.key])
-            if t.val in RAW:
-                raw.mark(path, toks, i, fmt)
-                call = t.calls[-1] if t.calls else ('', 0)
-                if LOOKUPS.get(call[0], fmt) != fmt:
-                    bad.append((here, 'TRV() of a printf format' if fmt else 'TRFV() of a plain text', en))
-                elif call[0] not in LOOKUPS and call not in ENGLISH_ARG.items() and sink(t):
-                    bad.append((here, f'{t.val}() is shown in English here: {"TRF" if fmt else "TRC" if has_ctx else "TR"}()', en))
+            if t.val in RAW and id(t) not in placed and (fmt or t.calls[-1:] not in ((x,) for x in ENGLISH_ARG.items())):
+                bad.append((here, f'{t.val}() stands only in a "static const char *const NAME[] = {{...}}" of its own kind (NF_, or '
+                            'N_ and NC_), as a whole #define, or as a toast\'s name (N_). Elsewhere: TR(), or TRF() for a format', en))
     for path, tr, used in lost:
         for line, notes in tr.items():
             keys, at = used.get(line, []), f'{path}:{line + 1}'
@@ -377,7 +381,6 @@ def read_code(root):
             else:
                 continue
             bad += [(f'{path}:{line}', why, n) for n in notes]
-    bad += raw.uses(files)
     drawing = {(p, t.scope) for p, toks, _ in files for i, t in enumerate(toks)
                if t.val in SINKS and t.kind == 'id' and t.scope and toks[i + 1].val == '('}
     called = {t.val for p, toks, _ in files for i, t in enumerate(toks[:-1])   # functions whose answer such a function shows
@@ -389,15 +392,9 @@ def read_code(root):
             here = f'{path}:{t.line}'
             call = t.kind == 'id' and i + 1 < len(toks) and toks[i + 1].val == '('
             if t.val in PLACED and call:
-                fmt = PLACED[t.val]
                 name, arg = t.calls[-1] if t.calls else ('', 0)
-                in_format = FORMAT_ARG.get(name) == arg
-                if fmt and not in_format:
+                if t.val in ('TRF', 'TRFV') and FORMAT_ARG.get(name) != arg:
                     bad.append((here, f'{t.val}() is only for the format argument of ui_fmt or menu_set_note', ''))
-                elif not fmt and in_format:
-                    bad.append((here, f'{t.val}() is plain text, used here as a printf format: "%s", or TRF()', ''))
-                if (name, arg) in ENGLISH_ARG.items():
-                    bad.append((here, f'{name}() takes the English text: N_(), not {t.val}()', ''))
                 if any(n in LOGS for n, _ in t.calls):
                     bad.append((here, 'a translated text in the log: logs stay in English', ''))
                 if any(n in COMPARES for n, _ in t.calls):
@@ -405,10 +402,12 @@ def read_code(root):
             if t.val in FORMAT_ARG and call and t.scope and not (toks[i - 1].kind == 'id' and toks[i - 1].val not in BEFORE_CALL):
                 args = args_of(toks, i)
                 n = FORMAT_ARG[t.val] - any(a[0].val == 'PERF_FMT' for a in args[:1] if a)   # a macro for two arguments
-                for c in cases(args[n]) if n < len(args) else []:
-                    if not is_format(c, t.val, t.scope):
-                        what = member(c, 0) if c and c[0].kind == 'id' else ' '.join(x.val for x in c)
-                        bad.append((here, f'{what} as a printf format: only string literals, TRF() and TRFV() can be one', ''))
+                for c in cases(args[n]) if n < len(args) else [[]]:
+                    if not is_format(c, t.val, t.scope, macros):
+                        bad.append((here, f'{code(c)} as a printf format: write a string literal ("%s", for a plain text), TRF("...") '
+                                    'or TRFV() there', ''))
+            if t.val == 'fmt' and t.scope in FORMAT_ARG and not any(n in ('va_start', 'vsnprintf') for n, _ in t.calls):
+                bad.append((here, f'fmt only goes on to vsnprintf() in {t.scope}()', ''))
             if t.val == 'snprintf' and call and not t.define:
                 dst = args_of(toks, i)[0]
                 if dst and (dst[0].val in SHOWN or in_scope(t.scope)):
@@ -436,90 +435,77 @@ def read_code(root):
     return texts, bad
 
 
-def member(toks, i):
-    """the name at token i, with the fields after it: g_upd.err"""
-    name = toks[i].val
-    while i + 2 < len(toks) and toks[i + 1].val in ('.', '->') and toks[i + 2].kind == 'id':
-        i += 2
-        name += '.' + toks[i].val
-    return name
+def code(toks):
+    return ''.join(t.val for t in toks)
 
 
-class RawTexts:
-    """the names that stand for an English text of an N_(), NC_() or NF_(): #defines, tables, variables it is assigned to,
-    and the functions that return one. Where such a text is shown, TRV() or TRFV() goes around it"""
-    def __init__(self):
-        self.names = {}   # {(file, function, name): format}: inside a function; ('', '', name): any other
-        self.mixed = {}   # {the same of a name that stands for texts of both kinds: place}
-
-    def add(self, key, fmt, path, t):
-        if self.names.setdefault(key, fmt) != fmt:
-            self.mixed.setdefault(key, f'{path}:{t.line}')
-
-    def mark(self, path, toks, i, fmt):
-        t = toks[i]
-        if t.define:
-            self.add(('', '', t.define), fmt, path, t)
-        elif t.tab:
-            self.add(self.table(path, t), fmt, path, t)
-        elif t.ret:
-            self.add(('', '', t.scope), fmt, path, t)
-        elif not t.calls:   # err = N_(...), g_upd.err = N_(...)
-            while i > 0 and toks[i].val not in ('=', ';', '{', '}'):
-                i -= 1
-            a = i
-            while a > 1 and toks[a - 2].val in ('.', '->'):
-                a -= 2
-            if toks[i].val == '=':
-                name = member(toks, a - 1)
-                self.add(('', '', name) if '.' in name else (path, t.scope, name), fmt, path, t)
-
-    @staticmethod
-    def table(path, t):
-        return ('', '', t.tab) if t.tab == t.scope else (path, t.scope, t.tab)
-
-    def uses(self, files):
-        """-> the problems. A table or a return that takes such a text over as it is makes one more such name"""
-        bad = self.shown(files)
-        bad += [(at, f'{name} has plain texts (N_) and printf formats (NF_): one table, function or variable for each kind', '')
-                for (_, _, name), at in self.mixed.items()]
-        for path, toks, _ in files:
-            for i, t in enumerate(toks[:-1]):
-                if t.kind != 'id' or t.val not in LOOKUPS or toks[i + 1].val != '(' or t.scope in ENGLISH_ARG:
+def tables(files):
+    """-> ({name: 1 when it stands for printf formats, else 0} of the #defines that are one N_(), NC_() or NF_() and of the
+    constant tables of N_() and NC_(), or of NF_(), only; the tokens of those names there and of the marks in them, by id;
+    the names of the #defines that are only string literals)"""
+    names, own, placed, literals, other = {}, set(), set(), set(), set()
+    for _, toks, _ in files:
+        for i, t in enumerate(toks):
+            if t.kind == 'define':   # and then the words "define" and its name
+                name, items = toks[i + 2], [toks[i + 3:next(j for j in range(i, len(toks)) if toks[j].kind == 'enddef')]]
+                (other if literal(items[0]) is None else literals).add(t.val)
+            elif t.val == '=' and toks[i - 1].val == ']' and toks[i + 1].val == '{':
+                n = next(j for j in range(i, 0, -1) if toks[j].val == '[') - 1
+                if [x.val for x in toks[n - 4:n]] != ['const', 'char', '*', 'const']:
                     continue
-                for c in cases(args_of(toks, i)[0]):
-                    c = c[next((k for k, x in enumerate(c) if x.kind != 'p'), 0):]   # not the * and ( before it
-                    name = member(c, 0) if c else ''
-                    if not c or c[0].val not in RAW and not {(path, t.scope, name), ('', '', name)} & self.names.keys():
-                        bad.append((f'{path}:{t.line}', f'{t.val}(): {name} is no text of N_(), NC_() or NF_()', ''))
-        return bad
+                name, items = toks[n], [a for a in args_of(toks, i) if a]
+            else:
+                continue
+            marks = [a[0] for a in items if a and a[0].val in RAW and whole_call(a)]
+            kinds = {MARKS[m.val][1] for m in marks}
+            plain = [a for a in items if literal(a) in ALLOWED_TEXTS or literal(a) == '']   # "A" among the actions
+            if len(kinds) == 1 and len(marks) + (0 in kinds and len(plain)) == len(items) and \
+                    kinds == {names.setdefault(name.val, *kinds)}:
+                own.add(id(name))
+                placed.update(map(id, marks))
+    return names, own, placed, literals - other
 
-    def shown(self, files):
-        """-> where such a text is shown as it is"""
-        while True:
-            bad, before = [], len(self.names)
-            for path, toks, _ in files:
-                for i, t in enumerate(toks):
-                    if t.kind != 'id' or toks[i - 1].val in ('.', '->'):
-                        continue
-                    name = member(toks, i)
-                    fmt = self.names.get((path, t.scope, name), self.names.get(('', '', name)))
-                    after = i + 1 + 2 * name.count('.')
-                    if fmt is None or t.define or t.decl or not (t.scope or t.table) or toks[after:] and toks[after].val == '=':
-                        continue
-                    want = 'TRFV' if fmt else 'TRV'
-                    size = toks[i - 1].val == 'sizeof' or toks[i - 1].val == '*' and toks[i - 2].val == 'sizeof'
-                    if size or any(n in LOGS or n in RAW_CALLS for n, _ in t.calls) or t.calls and t.calls[-1][0] == want or \
-                            (t.scope, t.val) in RAW_USES or t.calls and t.calls[-1] in ENGLISH_ARG.items():
-                        continue
-                    if t.table and not t.calls:
-                        self.add(self.table(path, t), fmt, path, t)
-                    elif t.ret and not t.calls:
-                        self.add(('', '', t.scope), fmt, path, t)
-                    else:
-                        bad.append((f'{path}:{t.line}', f'{name} is shown without {want}()', ''))
-            if len(self.names) == before:
-                return bad
+
+def raw_uses(files, names, own):
+    """-> the problems: a name of tables(), or a function of ENGLISH, whose text is not translated where it is used, or that
+    stands for something else there too; TRV(), TRFV() and toasts with anything but these"""
+    def kind(c):
+        """1: a printf format, 0: another text, None: not proven to be an English one"""
+        if whole_call(c) and c[0].val in ENGLISH:
+            return 0
+        return names.get(c[0].val) if len(c) == 1 or whole_call(c, '[') else None
+
+    bad, english = [], 'an entry of a table of N_(), a #define of one, or ' + ', '.join(f'{f}()' for f in sorted(ENGLISH))
+    for path, toks, _ in files:
+        for i, t in enumerate(toks):
+            if t.kind != 'id':
+                continue
+            at, call, last = f'{path}:{t.line}', toks[i + 1:i + 2] and toks[i + 1].val == '(', t.calls[-1:]
+            toast = last and last[0] in ENGLISH_ARG.items()
+            if (t.val in names or t.val in ENGLISH and t.scope) and id(t) not in own and toks[i - 1].val not in ('.', '->'):
+                want = 'TRFV' if names.get(t.val) else 'TRV'
+                if not (last and last[0][0] == want or want == 'TRV' and (toast or t.ret and not last and t.scope in ENGLISH) or
+                        'sizeof' in (toks[i - 1].val, toks[i - 2].val) or (t.scope, t.val) in RAW_USES or
+                        any(n in LOGS or n in RAW_CALLS for n, _ in t.calls)):
+                    bad.append((at, f'{t.val} is shown without {want}(), or stands for something else here: then it needs another '
+                                'name', ''))
+            if t.val in LOOKUPS and call:
+                a = args_of(toks, i)[0]
+                if kind(a) != LOOKUPS[t.val] and not (t.scope in ENGLISH_ARG and code(a) == 'name'):
+                    bad.append((at, f'{t.val}({code(a)}): ' + ('write TRF("..."), or TRFV() of one entry of a table of NF_() or of a '
+                                '#define of one' if LOOKUPS[t.val] else f'write TR("..."), or TRV() of {english}'), ''))
+            if t.val in ENGLISH_ARG and call and t.scope:
+                bad += [(at, f'{t.val}() takes the English text, not {code(c)}: write N_("..."), {english}', '')
+                        for c in cases(args_of(toks, i)[ENGLISH_ARG[t.val]])
+                        if not (whole_call(c) and c[0].val == 'N_' or kind(c) == 0 or t.scope in ENGLISH_ARG and code(c) == 'name')]
+            if t.val == 'name' and t.scope in ENGLISH_ARG and toks[i - 1].val != '->' and \
+                    toks[i + 1].val == '=' and toks[i + 2].val != '""':
+                bad.append((at, f'name is changed in {t.scope}(), which compares the English text', ''))
+            if t.val == 'return' and t.scope in ENGLISH:
+                end = next(j for j in range(i, len(toks)) if toks[j].val == ';')
+                bad += [(at, f'{t.scope}() answers with {code(c)}: only an entry of a table of N_(), or "?"', '')
+                        for c in cases(toks[i + 1:end]) if kind(c) != 0 and (literal(c) is None or has_words(literal(c)))]
+    return bad
 
 
 def in_scope(name):
@@ -571,20 +557,6 @@ class Po:
         self.form = []         # problems that `update` puts right
         self.readable = True   # False: not UTF-8, nothing was read
 
-    def map(self):
-        """the entries by key. Of a text that is in the file twice, the translated one, with the notes of both"""
-        out = {}
-        for e in self.entries:
-            out[e['key']] = both(out[e['key']], e) if e['key'] in out else e
-        return out
-
-    def retired(self):
-        """the #~ entries by key"""
-        out = {}
-        for e in self.old:
-            out[e['key']] = both(out[e['key']], e) if e['key'] in out else e
-        return out
-
     def torn(self):
         """problems: a text with two different translations, retired (#~) ones too, of which `update` would have to drop one"""
         bad, first = [], {}
@@ -600,14 +572,20 @@ def translated(e):
     return bool(e['msgstr'].strip())
 
 
-def both(a, b):
-    """two entries of one text as one"""
-    keep, other = (b, a) if translated(b) and not translated(a) else (a, b)
-    e = dict(keep)
-    e['notes'] = list(dict.fromkeys(a['notes'] + b['notes']))
-    if translated(other):
-        e['flags'] = list(dict.fromkeys(a['flags'] + b['flags']))
-    return e
+def own_flags(e):
+    """the marks a translator or an editor set ("fuzzy"): c-format comes from the code"""
+    return [f for f in dict.fromkeys(e['flags']) if f and f != 'c-format']
+
+
+def by_key(entries):
+    """{key: entry}. Of a text that is there twice: the first one with a translation, with the notes and the marks of both"""
+    out = {}
+    for e in entries:
+        a = out.setdefault(e['key'], e)
+        if a is not e:
+            out[e['key']] = {**(e if translated(e) and not translated(a) else a), 'flags': a['flags'] + e['flags'],
+                             'notes': list(dict.fromkeys(a['notes'] + e['notes']))}
+    return out
 
 
 PO_HEAD = 'Language: {}\nContent-Type: text/plain; charset=UTF-8\nContent-Transfer-Encoding: 8bit\nX-Made-By: \n' \
@@ -617,11 +595,9 @@ PO_HEAD = 'Language: {}\nContent-Type: text/plain; charset=UTF-8\nContent-Transf
 PO_LINE = re.compile(r'(msgctxt|msgid|msgstr)?\s*("(?:[^"\\]|\\[nt"\\])*")$')   # the escapes po_string() writes
 
 
-def read_po(path):
+def read_po(lang, data):
     """a line, or an order of lines, that this does not know is a problem in po.bad: `update` writes only what is read here"""
     po = Po()
-    with open(path, 'rb') as f:
-        data = f.read()
     try:
         src = data.decode('utf-8')
     except UnicodeDecodeError as x:
@@ -641,8 +617,12 @@ def read_po(path):
         nonlocal e, field
         if 'msgid' in e and 'msgstr' in e:
             e['key'] = e['msgctxt'] + '\004' + e['msgid'] if 'msgctxt' in e else e['msgid']
-            if e['key'] == '' and po.head is None and not po.entries:
+            if not e['msgid']:
+                if po.head is not None or po.entries or po.old or e['old'] or e['key']:
+                    po.bad.append((e['line'], 'a second header (msgid ""), or one that does not come first: keep one, at the start', ''))
                 po.head, po.head_notes = e['msgstr'], e['notes']
+                po.bad += [(e['line'], f'the header says "Language: {x}". Is this the right file? Then write "Language: {lang}"', '')
+                           for x in LANGUAGE.findall(po.head) if x and re.split(r'[-_.@]', x.lower())[0] != lang]
             else:
                 (po.old if e['old'] else po.entries).append(e)
         elif 'msgid' in e or 'msgctxt' in e:
@@ -705,43 +685,32 @@ def po_string(s):
     return '\n'.join(['""'] + [f'"{x}\\n"' for x in s.split('\n')[:-1]] + ([f'"{s.split(chr(10))[-1]}"'] if s[-1] != '\n' else []))
 
 
-def own_flags(e):
-    """the marks a translator or an editor set ("fuzzy"): c-format comes from the code"""
-    return [f for f in dict.fromkeys(e.get('flags', [])) if f and f != 'c-format']
-
-
-def language_in(po):
-    m = re.search(r'^Language:[ \t]*(.*?)[ \t]*$', po.head or '', re.M)
-    return m.group(1) if m else ''
+LANGUAGE = re.compile(r'^Language[ \t]*:[ \t]*(.*?)[ \t]*$\n?', re.M | re.I)
 
 
 def header_of(lang, po):
-    """the header with its Language line put right, unless that names another language: a file under a wrong name"""
-    said = language_in(po)
+    """the header with its Language line put right"""
     if not po.head:
         return PO_HEAD.format(lang)
-    if said == lang or said and re.split(r'[-_.@]', said.lower())[0] != lang:
-        return po.head
-    head = re.sub(r'^Language:.*\n?', '', po.head, flags=re.M)
-    return f'Language: {lang}\n{head}'
+    return po.head if LANGUAGE.findall(po.head) == [lang] else f'Language: {lang}\n' + LANGUAGE.sub('', po.head)
 
 
 def write_po(lang, texts, po):
-    """the file's text: the marked texts in the order of the code, then what is no longer in it as #~ lines"""
-    old, have = po.retired(), po.map()
-    for key, e in old.items():
-        have[key] = both(have[key], e) if key in have else e
+    """the file's text: the marked texts in the order of the code, then what is no longer in it as #~ lines. A translation that
+    comes from such a line is marked fuzzy: somebody has to look at it before the menu shows it"""
+    have, none = by_key(po.entries + po.old), {'notes': [], 'flags': [], 'msgstr': '', 'old': False}
     out = [f'# {n}' if n else '#' for n in po.head_notes]
     out += ['msgid ""', 'msgstr ' + po_string(header_of(lang, po)), '']
     for t in texts.values():
-        e = have.get(t.key, {})
-        out += [f'# {n}' if n else '#' for n in e.get('notes', [])]
+        e = have.get(t.key, none)
+        out += [f'# {n}' if n else '#' for n in e['notes']]
         context = f' (context: {t.ctx})' if t.ctx else ''
         out += [f'#. {", ".join(t.slots)}{context}'] + [f'#. {n}' for n in t.notes]
-        flags = own_flags(e) + ['c-format'] * t.cformat
+        flags = own_flags(e)
+        flags += ['fuzzy'] * (e['old'] and translated(e) and 'fuzzy' not in flags) + ['c-format'] * t.cformat
         out += [f'#: {" ".join(t.files)}'] + ([f'#, {", ".join(flags)}'] if flags else [])
         out += ([f'msgctxt {po_string(t.ctx)}'] if t.ctx else []) + [f'msgid {po_string(t.en)}']
-        out += [f'msgstr {po_string(e.get("msgstr", ""))}', '']
+        out += [f'msgstr {po_string(e["msgstr"])}', '']
     for key, e in have.items():
         if key not in texts and (translated(e) or e['notes'] or own_flags(e)):
             out += [f'# {n}' if n else '#' for n in e['notes']]
@@ -790,12 +759,16 @@ def kept_words(en):
 LATIN = 'A-Za-z0-9_\u00c0-\u024f'
 
 
+# what may stand beside a name: a space, a sign that no path goes on with, a letter of another script; after it also a German
+# noun ("input.cfg-Datei") and the dots that end a sentence
+BESIDE = r'\s"\'«»“…|=،؛؟，。、；：！？（）《》「」\u0621-\u064a\u3400-\u9fff'
+NAMED = rf'(?:(?<=[{BESIDE}(‘‚„])|^)%s(?:-[A-ZÄÖÜ][a-zäöüß]|(?:\.|\.\.\.)?(?:[{BESIDE})’”]|[,;:!?](?![{LATIN}])|$))'
+KEY = rf'(?<![{LATIN}])%s(?![{LATIN}])'
+
+
 def holds(s, word):
-    """word stands in s by itself, not as a part of a longer name: Latin letters and digits go on with a name, and a file's
-    name also over . / ~ - before it and . / after it. "input.cfg-Datei" and a letter of another script are fine"""
-    after = f'(?![{LATIN}])' if re.fullmatch(r'F\d+', word) else f'(?![{LATIN}]|[./][{LATIN}])'
-    before = f'(?<![{LATIN}])' if re.fullmatch(r'F\d+', word) else f'(?<![{LATIN}./~-])'
-    return re.search(before + re.escape(word) + after, s) is not None
+    """whether the name stands in s by itself, not as a part of a longer one"""
+    return re.search((KEY if re.fullmatch(r'F\d+', word) else NAMED) % re.escape(word), s) is not None
 
 
 def fold(s):
@@ -848,7 +821,8 @@ def read_pos(root):
             bad.append((f'{PO}/{f}', f'not read: the menu\'s languages are {", ".join(names)}', ''))
     for lang, f in zip(LANGS, names):
         if os.path.exists(os.path.join(folder, f)):
-            out[lang] = read_po(os.path.join(folder, f))
+            with open(os.path.join(folder, f), 'rb') as fh:
+                out[lang] = read_po(lang, fh.read())
     return out, bad
 
 
@@ -859,10 +833,7 @@ def check_pos(texts, pos):
         bad += [(f'{path}:{n}', why, s) for n, why, s in po.bad + po.torn() + po.form]
         if not po.readable:
             continue
-        said = language_in(po)
-        if said != lang and header_of(lang, po) == po.head:
-            bad.append((path, f'the header says "Language: {said}", not "Language: {lang}": is this the right file?', ''))
-        elif said != lang:
+        if header_of(lang, po) != po.head:
             bad.append((path, f'the header does not say "Language: {lang}": run update', ''))
         seen = set()
         for e in po.entries:
@@ -900,7 +871,7 @@ def make_header(texts, pos):
     done, bad = {}, []
     for lang, po in pos.items():
         done[lang] = {}
-        for k, e in po.map().items():
+        for k, e in by_key(po.entries).items():
             if k in texts and translated(e) and 'fuzzy' not in e['flags']:
                 wrong = check_translation(lang, texts[k], e['msgstr'])
                 bad += [(f'{PO}/{lang}.po:{e["line"]}', f'left out, the menu shows the English text: {why}', k) for why in wrong]
@@ -938,14 +909,33 @@ def make_header(texts, pos):
 
 
 # ---------------------------------------------------------------------- commands
-def write(path, text):
-    if os.path.exists(path):
-        with open(path, 'rb') as f:
-            if f.read() == text.encode():
-                return False
-    with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(text)
-    return True
+def write(root, texts):
+    """{path: text}. First every text whole into a file beside its own, then all of them in place of the old ones: a write that
+    fails leaves the old file"""
+    new = {}
+    try:
+        for path, text in texts.items():
+            old = os.path.realpath(os.path.join(root, path))
+            if os.path.exists(old):
+                with open(old, 'rb') as f:
+                    if f.read() == text.encode():
+                        continue
+            tmp = f'{old}.{os.getpid()}.tmp'
+            with open(tmp, 'xb') as f:
+                new[path] = tmp, old
+                f.write(text.encode())
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.exists(old):
+                shutil.copymode(old, tmp)
+        for path in list(new):
+            os.replace(*new[path])
+            del new[path]
+            print(f'{path} written')
+    finally:
+        for tmp, _ in new.values():
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
 
 
 def report(bad):
@@ -970,27 +960,26 @@ def main(argv):
         return 0
     pos, strange = read_pos(root)
     if argv[0] in ('update', 'header'):
-        unread = strange + [(f'{PO}/{lang}.po:{n}', why, s) for lang, po in pos.items() for n, why, s in po.bad + po.torn()]
-        if unread:   # what cannot be read, or is there twice, would be lost
-            report(unread)
+        bad += strange + [(f'{PO}/{lang}.po:{n}', why, s) for lang, po in pos.items() for n, why, s in po.bad + po.torn()]
+        if bad:   # what was not read, or is there twice, would be lost
+            report(bad)
             print('nothing written')
             return 1
-    if argv[0] == 'update':
-        for lang in pos:
-            path = os.path.join(root, PO, lang + '.po')
-            if write(path, write_po(lang, texts, pos[lang])):
-                print(f'{PO}/{lang}.po written')
-            pos[lang] = read_po(path)
-    head, left_out = make_header(texts, pos)
-    if argv[0] in ('update', 'header'):
-        if write(os.path.join(root, HEADER), head):
-            print(f'{HEADER} written')
-        if bad and argv[0] == 'update':
-            print(f'{len(bad)} problems in the code: run check')
+        out = {}
+        if argv[0] == 'update':
+            for lang in pos:
+                out[f'{PO}/{lang}.po'] = text = write_po(lang, texts, pos[lang])
+                pos[lang] = read_po(lang, text.encode())
+        out[HEADER], left_out = make_header(texts, pos)
+        try:
+            write(root, out)
+        except OSError as e:
+            print(f'cannot write: {e}. The files not named above are as they were', file=sys.stderr)
+            return 1
         report(left_out)
         return 1 if left_out else 0
     bad += strange + check_pos(texts, pos)
-    path = os.path.join(root, HEADER)
+    path, head = os.path.join(root, HEADER), make_header(texts, pos)[0]
     if not os.path.exists(path) or open(path, encoding='utf-8', newline='').read() != head:
         bad.append((HEADER, 'not made from these texts and translations: run update', ''))
     report(bad)

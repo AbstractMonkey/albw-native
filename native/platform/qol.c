@@ -346,7 +346,7 @@ static const float qol_cvd_m[3][9] = {{QOL_CVD_PROTAN_M}, {QOL_CVD_DEUTAN_M}, {Q
 static const float qol_lum_k[3] = {0.2126f, 0.7152f, 0.0722f};
 
 const char *qol_cvd_name(int mode) {
-    static const char *const n[QOL_CVD_COUNT] = {   /* English; the menu translates (TRV) */
+    static const char *const CVD_NAMES[QOL_CVD_COUNT] = {   /* English; the menu translates (TRV) */
         N_(VALUE, "Off"),
         /* TR: a kind of colour blindness (red) */
         N_(VALUE, "Protanopia"),
@@ -354,7 +354,7 @@ const char *qol_cvd_name(int mode) {
         N_(VALUE, "Deuteranopia"),
         /* TR: a kind of colour blindness (blue) */
         N_(VALUE, "Tritanopia")};
-    return n[(unsigned)mode < QOL_CVD_COUNT ? mode : QOL_CVD_OFF];
+    return CVD_NAMES[(unsigned)mode < QOL_CVD_COUNT ? mode : QOL_CVD_OFF];
 }
 
 static void qol_lin(const float c[3], float l[3]) {

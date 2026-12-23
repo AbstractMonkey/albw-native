@@ -139,7 +139,7 @@ static const char *const UI_SEC_NAMES[UI_SEC_COUNT] = {
 
 /* in English, also for the log: TRV() where it is shown */
 static const char *bind_action_label(int a) {
-    static const char *const L[IN_ACTION_COUNT] = {
+    static const char *const LABELS[IN_ACTION_COUNT] = {
         "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "Start", "Select",
         N_(LABEL, "D-Pad Up"), N_(LABEL, "D-Pad Down"), N_(LABEL, "D-Pad Left"), N_(LABEL, "D-Pad Right"),
         /* TR: the 3DS's round pad, which moves Link */
@@ -155,7 +155,7 @@ static const char *bind_action_label(int a) {
         /* TR: an action: Link walks slowly while its key is held */
         N_(LABEL, "Walk"),
     };
-    return (unsigned)a < IN_ACTION_COUNT ? L[a] : "?";
+    return (unsigned)a < IN_ACTION_COUNT ? LABELS[a] : "?";
 }
 
 __attribute__((format(printf, 1, 2)))
