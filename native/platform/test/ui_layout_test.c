@@ -82,23 +82,20 @@ static void test_font_and_typography(void) {
     CHECK(MENU_FONT_AR_GLYPH_COUNT == 0xFEFC - 0xFE80 + 1 + 2 + 3);
     CHECK(ui_font_ar_glyph(0x0627u) == NULL && ui_font_ar_glyph('A') == NULL && ui_font_ar_glyph(0xFEFDu) == NULL);
     CHECK(ui_font_ar_glyph(0xFBE7u) == NULL && ui_font_ar_glyph(0xFBEAu) == NULL);
-    int ar_bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H * 4;
+    int ar_bytes = MENU_FONT_AR_ATLAS_W * MENU_FONT_AR_ATLAS_H;
     uint8_t *ar = (uint8_t *)malloc((size_t)ar_bytes);
     CHECK(ar != NULL);
-    CHECK(ui_font_ar_decompress_rgba(ar, ar_bytes - 1) == 0);
-    CHECK(ui_font_ar_decompress_rgba(ar, ar_bytes) == 1);
-    long ar_ink = 0, ar_same = 1;
-    for (int i = 0; i < ar_bytes; i += 4) {
-        ar_ink += ar[i] > 128;
-        ar_same &= ar[i] == ar[i + 1] && ar[i] == ar[i + 2] && ar[i] == ar[i + 3];
-    }
-    CHECK(ar_ink > 10000 && ar_same);
+    CHECK(ui_atlas_unpack(UI_ATLAS_AR, ar, ar_bytes - 1) == 0);
+    CHECK(ui_atlas_unpack(UI_ATLAS_AR, ar, ar_bytes) == 1);
+    long ar_ink = 0;
+    for (int i = 0; i < ar_bytes; i++) ar_ink += ar[i] > 128;
+    CHECK(ar_ink > 10000);
     /* the alef's isolated form is inked (its atlas rectangle holds distances above the edge) */
     const UiGlyph *alef = ui_font_ar_glyph(0xFE8Du);
     int ink_alef = 0;
     for (int y = (int)(alef->at * MENU_FONT_AR_ATLAS_H); y < (int)(alef->ab * MENU_FONT_AR_ATLAS_H); y++)
         for (int x = (int)(alef->al * MENU_FONT_AR_ATLAS_W); x < (int)(alef->ar * MENU_FONT_AR_ATLAS_W); x++)
-            ink_alef += ar[(y * MENU_FONT_AR_ATLAS_W + x) * 4] > 128;
+            ink_alef += ar[y * MENU_FONT_AR_ATLAS_W + x] > 128;
     CHECK(ink_alef > 20);
     free(ar);
 
@@ -750,32 +747,35 @@ static void test_name_entry_actions_on_screen(void) {
  * fitted only across, and at 800x288, 2x density, 150% the buttons are 10.5 px tall but the labels stayed 36 px: the
  * final ya's dots of the switch's Arabic label landed at y 290.7-293.3 of 288. Each label's ink box, centred at
  * ui_ne_button_px as menu.c ne_draw draws it and decoded from the atlases, lies inside its button (so clear of its
- * neighbours) and, where the row is on screen, inside the viewport; the Latin page's four keep master's size (and
- * so master's overflow where its buttons are short). */
+ * neighbours) and, where the row is on screen, inside the viewport; the four of a page without the switch as well, and
+ * where the wished size fits they have it. */
 typedef struct { float x0, y0, x1, y1; } NeInk;   /* em, from the pen's start on the baseline; x0 > x1: no ink */
 
-/* the median of a texel's RGB in glyph g's atlas box (x0..x1, y0..y1 inclusive), 0 outside it */
-static int ne_texel(const uint8_t *atlas, int aw, int x, int y, const int box[4]) {
+/* the median of a texel's RGB (ch 4), or its one channel, in glyph g's atlas box (x0..x1, y0..y1 inclusive), 0 outside */
+static int ne_texel(const uint8_t *atlas, int ch, int aw, int x, int y, const int box[4]) {
     if (x < box[0] || x > box[1] || y < box[2] || y > box[3]) return 0;
-    const uint8_t *t = atlas + ((size_t)y * (size_t)aw + (size_t)x) * 4u;
+    const uint8_t *t = atlas + ((size_t)y * (size_t)aw + (size_t)x) * (size_t)ch;
+    if (ch == 1) return *t;
     int lo = t[0] < t[1] ? t[0] : t[1], hi = t[0] < t[1] ? t[1] : t[0];
     return hi < t[2] ? hi : (lo > t[2] ? lo : t[2]);
 }
 
-/* glyph g's ink in the Inter (ar 0) or Arabic (ar 1) atlas: where the text shader draws (ui_draw.c: the median of
+/* glyph g's ink in its atlas: where the text shader draws (ui_draw.c: the median of
  * RGB at or over 0.5 less its bias, at most 0.035), the edge interpolated between a texel in and its neighbour out */
-static NeInk ne_glyph_ink(const UiGlyph *g, int ar) {
-    static uint8_t *atlas[2];
+static NeInk ne_glyph_ink(const UiGlyph *g, int which) {
+    static uint8_t *atlas[UI_ATLASES];
     const int thr = 118;   /* (0.5 - 0.035) * 255 */
     NeInk k = { 1e9f, 1e9f, -1e9f, -1e9f };
     if (!(g->ar > g->al && g->ab > g->at)) return k;
-    int aw = ar ? MENU_FONT_AR_ATLAS_W : MENU_FONT_ATLAS_W, ah = ar ? MENU_FONT_AR_ATLAS_H : MENU_FONT_ATLAS_H;
-    if (!atlas[ar]) {
-        atlas[ar] = (uint8_t *)malloc((size_t)aw * (size_t)ah * 4u);
-        CHECK(atlas[ar] != NULL);
-        if (!atlas[ar]) return k;
-        int bytes = aw * ah * 4;
-        CHECK((ar ? ui_font_ar_decompress_rgba(atlas[ar], bytes) : ui_font_decompress_rgba(atlas[ar], bytes)) == 1);
+    UiAtlasInfo info;
+    ui_atlas_info(which, &info);
+    int aw = info.w, ah = info.h, ch = which ? 1 : 4;
+    if (!atlas[which]) {
+        int bytes = aw * ah * ch;
+        atlas[which] = (uint8_t *)malloc((size_t)bytes);
+        CHECK(atlas[which] != NULL);
+        if (!atlas[which]) return k;
+        CHECK((which ? ui_atlas_unpack(which, atlas[which], bytes) : ui_font_decompress_rgba(atlas[which], bytes)) == 1);
     }
     /* the texels whose centres lie in the glyph's atlas bounds */
     const int box[4] = { (int)ceilf(g->al * (float)aw - 0.5f), (int)floorf(g->ar * (float)aw - 0.5f),
@@ -783,14 +783,14 @@ static NeInk ne_glyph_ink(const UiGlyph *g, int ar) {
     float tx = (g->pr - g->pl) / ((g->ar - g->al) * (float)aw), ty = (g->pb - g->pt) / ((g->ab - g->at) * (float)ah);
     for (int y = box[2]; y <= box[3]; y++)
         for (int x = box[0]; x <= box[1]; x++) {
-            int med = ne_texel(atlas[ar], aw, x, y, box);
+            int med = ne_texel(atlas[which], ch, aw, x, y, box);
             if (med < thr) continue;
             float ex = g->pl + (((float)x + 0.5f) / (float)aw - g->al) / (g->ar - g->al) * (g->pr - g->pl);
             float ey = g->pt + (((float)y + 0.5f) / (float)ah - g->at) / (g->ab - g->at) * (g->pb - g->pt);
             static const int d[4][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } };
             float e[4] = { 0.0f, 0.0f, 0.0f, 0.0f };   /* how far the ink reaches toward each neighbour, in texels */
             for (int i = 0; i < 4; i++) {
-                int nb = ne_texel(atlas[ar], aw, x + d[i][0], y + d[i][1], box);
+                int nb = ne_texel(atlas[which], ch, aw, x + d[i][0], y + d[i][1], box);
                 e[i] = nb >= thr ? 1.0f : (float)(med - thr) / (float)(med - nb);
             }
             k.x0 = fminf(k.x0, ex - e[0] * tx); k.x1 = fmaxf(k.x1, ex + e[1] * tx);
@@ -803,36 +803,28 @@ static NeInk ne_glyph_ink(const UiGlyph *g, int ar) {
 static NeInk ne_label_ink(int b, int page, float *adv) {
     static const char *const s[5] = { UI_NE_BTN_LATIN, UI_NE_BTN_SPACE, UI_NE_BTN_DELETE, UI_NE_BTN_CANCEL,
                                       UI_NE_BTN_OK };
+    const char *p = b == 0 && page == UI_NE_LATIN_SWITCH ? UI_NE_BTN_ARABIC : s[b];
     NeInk k = { 1e9f, 1e9f, -1e9f, -1e9f };
     float pen = 0.0f;
-    if (b == 0 && page == UI_NE_LATIN_SWITCH) {   /* "Arabic" on the Latin letters: the Arabic atlas' glyphs */
-        static const uint16_t ar[] = UI_NE_BTN_ARABIC_VIS;
-        for (size_t i = 0; i < sizeof ar / sizeof ar[0]; i++) {
-            const UiGlyph *g = ui_font_ar_glyph(ar[i]);
-            CHECK(g != NULL);
-            if (!g) continue;
-            NeInk gk = ne_glyph_ink(g, 1);
-            if (gk.x0 <= gk.x1) {
-                k.x0 = fminf(k.x0, pen + gk.x0); k.x1 = fmaxf(k.x1, pen + gk.x1);
-                k.y0 = fminf(k.y0, gk.y0); k.y1 = fmaxf(k.y1, gk.y1);
-            }
-            pen += g->adv;
+    uint32_t prev = 0u;
+    uint16_t v[64];
+    int n = ui_text_visual(p, -1, v, 64);
+    CHECK((n == 4) == (b == 0 && page == UI_NE_LATIN_SWITCH));   /* shaped (test/ui_line.cpp) */
+    for (int i = 0; n ? i < n : *p != 0; i++) {
+        int atlas;
+        uint32_t cp = n ? v[i] : ui_utf8_next(&p);
+        const UiGlyph *g = ui_glyph(cp, &atlas);
+        CHECK(g->cp == cp && atlas == (n ? UI_ATLAS_AR : UI_ATLAS_INTER));
+        pen += ui_font_kern(prev, cp);
+        NeInk gk = ne_glyph_ink(g, atlas);
+        if (gk.x0 <= gk.x1) {
+            k.x0 = fminf(k.x0, pen + gk.x0); k.x1 = fmaxf(k.x1, pen + gk.x1);
+            k.y0 = fminf(k.y0, gk.y0); k.y1 = fmaxf(k.y1, gk.y1);
         }
-    } else {   /* menu.c's ui_text: Inter, kerned */
-        uint32_t prev = 0u;
-        for (const char *p = s[b]; *p; p++) {
-            uint32_t cp = (unsigned char)*p;
-            pen += ui_font_kern(prev, cp);
-            const UiGlyph *g = ui_font_glyph(cp);
-            NeInk gk = ne_glyph_ink(g, 0);
-            if (gk.x0 <= gk.x1) {
-                k.x0 = fminf(k.x0, pen + gk.x0); k.x1 = fmaxf(k.x1, pen + gk.x1);
-                k.y0 = fminf(k.y0, gk.y0); k.y1 = fmaxf(k.y1, gk.y1);
-            }
-            pen += g->adv;
-            prev = cp;
-        }
+        pen += g->adv;
+        prev = cp;
     }
+    CHECK(fabsf(pen - ui_text_width(b == 0 && page == UI_NE_LATIN_SWITCH ? UI_NE_BTN_ARABIC : s[b], 1.0f)) < 1e-4f);
     *adv = pen;
     return k;
 }
@@ -843,14 +835,16 @@ static int ne_labels_fit(const UiMetrics *m, int page, char *text, size_t n) {
     ui_ne_layout_compute_page(&l, m, page, NULL);
     float kpx = m->scale * 12.0f > 12.0f ? m->scale * 12.0f : 12.0f;   /* menu.c ne_draw */
     float bpx = ui_ne_button_px(&l, kpx);
-    if (page == UI_NE_LATIN) return bpx == kpx;
+    int room = 1;   /* at the wished size every label has 2 px at its sides, 1 px above and below */
     UiRect vp = { m->safe_l, m->safe_t, (float)m->fb_w - m->safe_l - m->safe_r,
                   (float)m->fb_h - m->safe_t - m->safe_b };
     int on_screen = ne_actions_inside(&l, vp);
     const UiRect r[5] = { l.lang_btn, l.space_btn, l.del_btn, l.cancel_btn, l.ok_btn };
-    for (int b = 0; b < 5; b++) {
+    for (int b = page == UI_NE_LATIN; b < 5; b++) {
         float adv;
         NeInk k = ne_label_ink(b, page, &adv);
+        room &= adv * kpx <= r[b].w - 4.0f && -k.y0 * kpx - ui_font_cap_height_em() * 0.5f * kpx < r[b].h * 0.5f - 2.0f &&
+                k.y1 * kpx + ui_font_cap_height_em() * 0.5f * kpx < r[b].h * 0.5f - 2.0f;
         CHECK(k.x0 < k.x1 && k.y0 < k.y1);
         float x = r[b].x + (r[b].w - adv * bpx) * 0.5f;                                 /* centred */
         float base = r[b].y + r[b].h * 0.5f + ui_font_cap_height_em() * 0.5f * bpx;   /* ui_baseline_center_y */
@@ -867,6 +861,10 @@ static int ne_labels_fit(const UiMetrics *m, int page, char *text, size_t n) {
                      r[b].y + r[b].h, vp.y + vp.h);
             return 0;
         }
+    }
+    if (page == UI_NE_LATIN && room && bpx != kpx) {
+        snprintf(text, n, "are %.2f px, though they fit at %.2f", bpx, kpx);
+        return 0;
     }
     return 1;
 }

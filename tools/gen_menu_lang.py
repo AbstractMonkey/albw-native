@@ -26,7 +26,7 @@ SLOTS = ('TAB', 'LABEL', 'VALUE', 'PILL', 'HELP', 'NOTE', 'BUTTON', 'LEGEND', 'P
 
 # ---------------------------------------------------------------------- what may stay in English (SPEC 6.5)
 ALLOWED = {
-    'names': ['ALBW Workspace', 'GitHub', 'VSync', 'ABC'],
+    'names': ['ALBW Workspace', 'GitHub', 'VSync', 'ABC', 'عربي'],
     'keys and buttons, as input.cfg, SDL and the controller write them': ['A', 'B', 'X', 'Y', 'L', 'R', 'ZL', 'ZR', 'Start', 'Select', 'Xbox',
                                                                           'Nintendo'],
     'numbers and units': ['60 Hz', '120 Hz', '24 h', '%dx (%dp)', '1x (400x240)', '%d Hz'],
@@ -39,7 +39,8 @@ ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)
 SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0, 'ui_text_centered_y': 0,
-         'ui_text_clipped_left': 0, 'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
+         'ui_text_clipped_left': 0, 'ui_text_in': 0, 'ui_text_sign': 0, 'ui_text_fit': 0, 'ui_text_place': 0, 'ui_text_visual': 0,
+         'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
          'ui_text_wrap': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
 SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',

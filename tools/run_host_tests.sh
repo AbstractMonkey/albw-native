@@ -1203,6 +1203,18 @@ suite_layout() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
             native/platform/ui_layout.c native/platform/test/menu_font_test.c -lm -o "$TMP/menu_font_test$m" || return 1
         "$TMP/menu_font_test$m" || return 1
+        # the path of every shown text in every script: glyphs of three atlases, Arabic order (arabic/ui_line.h), cutting,
+        # wrapping, the name box, tabs; then the atlases' loader (ui_draw.c) and the change of the language (menu.c)
+        clang++ -m"$m" -std=c++17 -O1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+            -c native/arabic/test/ui_line.cpp -o "$TMP/ui_line$m.o" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform \
+            native/platform/test/menu_text_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_text_test$m" || return 1
+        "$TMP/menu_text_test$m" || return 1
+        sed -n '/ALBW_ATLAS_BLOCK_BEGIN/,/ALBW_ATLAS_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/atlas_block.inc" || return 1
+        sed -n '/ALBW_MENU_LANG_BLOCK_BEGIN/,/ALBW_MENU_LANG_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_lang_block.inc" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            native/platform/ui_layout.c native/platform/test/menu_atlas_test.c -lm -o "$TMP/menu_atlas_test$m" || return 1
+        "$TMP/menu_atlas_test$m" 2> "$TMP/menu_atlas.log" || { cat "$TMP/menu_atlas.log" >&2; return 1; }
         # which characters a player name may hold, per font (name_chars.c), against the fonts' character lists
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
             native/platform/name_chars.c native/platform/ui_layout.c native/platform/test/name_chars_test.c \
@@ -1276,7 +1288,7 @@ suite_layout() {
         awk '/^#include "name_chars.c"/ { c = NR } /^#include "menu.c"/ { m = NR } END { exit !(c && m && c < m) }' \
             native/platform/platform.c || { echo "platform.c must include name_chars.c before menu.c" >&2; return 1; }
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
-            native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_layout_test.c \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_layout_test.c "$TMP/ui_line$m.o" \
             -lm -o "$TMP/ui_layout_test$m" || return 1
         "$TMP/ui_layout_test$m" || return 1
         # PR #152 review round 2 F2: the Android Portuguese / Chinese help line shows its folder in the Esc menu's

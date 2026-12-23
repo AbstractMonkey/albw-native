@@ -392,18 +392,23 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   result (text, language, size, width), because the help text would otherwise be wrapped again on every frame.
 - **Chinese line breaks** (`ui_text_wrap`): a break is allowed at a space and next to any character from U+2E80 on,
   except
-  - before `、 。 ， ： ； ！ ？ ） 》 」 』 】 ’ ” — … · %`,
-  - after `（ 《 「 『 【 ‘ “`,
-  - inside `——` and `……`.
+  - before `、 。 ， ． ： ； ！ ？ ） 》 〉 」 』 】 〕 〗 ］ ｝ ’ ” — … · ‧ ～ ／ ％ ‰ ° %` and the half-width
+    `, . : ; ! ? ) ] } / ~ -`,
+  - after `（ 《 〈 「 『 【 〔 〖 ［ ｛ ‘ “` and `( [ {`,
+  - inside `——` and `……` (a dash or an ellipsis starts no line).
 
   The last allowed break before the edge is taken, never only the last space, so a Latin word or a number is not cut.
-  Text without such characters wraps as today. Check the two lists against the current table in W3C's [Requirements
-  for Chinese Text Layout](https://www.w3.org/TR/clreq/) (they were taken from a summary).
+  Text without such characters wraps as today. The lists follow 6.1.1 (strict level) and 6.1.2 of W3C's [Requirements
+  for Chinese Text Layout](https://www.w3.org/TR/clreq/), read on 2026-12-22. That text names the kinds of marks; the
+  half-width forms were added here. A word that is wider than the line with its brackets is still cut.
 - **Chinese sizes:** small text 14 dp instead of 12, values 14 instead of 13, body 15 instead of 14; at 12 px, dense
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
+  Smaller texts (badges 10.5, preview note 11.5, the name box's legend 11) get 14 dp too. A value that does not fit at
+  14 dp gets smaller, down to 13: "100%" beside a slider would be cut otherwise (seen in the game).
 - **The name box's buttons** (`ui_ne_button_px`): today the Latin page's four return the wished size unfitted, and the
   letter switch is measured by a fixed list of Arabic glyphs. It now fits all sets, the Latin-only page included, with
   the label's real glyphs, shaped (`ui_text_visual`), across and up and down. English labels that fit keep their size.
+  Confirm, Cancel and Restart in a row get smaller too when they do not fit (down to 10 px; before, only Restart did).
 - **The name box's legend** (`ui_ne_split2`): today it returns one number and takes the second line to start one byte after
   it, which holds for `, ` only. It returns the first line's length in bytes and the second line's start: `، ` is a
   2-byte mark and a space, `，` a 3-byte mark with no space.
@@ -425,10 +430,12 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   after it, and takes them out again afterwards. The U+200F keeps two runs with only a `|` between them apart. A run:
   1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ #` directly before one at the start of a word;
   2. goes on over spaces and signs, ends after its last letter or digit, and stops at an Arabic letter or mark, at
-     `|`, and at `.`, `:` or `;` followed by a space;
+     `|`, and at `.`, `:` or `;` followed by a space. What a pair of brackets holds stays whole: "(error 5: Access
+     denied.)";
   3. takes a closing bracket when it holds the opening one; a bracket left open cuts the run before it;
-  4. takes `/ \ + *` directly after its end;
-  5. gets no marks when it is digits alone.
+  4. takes `/ \ + *` directly after its end, unless an Arabic letter follows directly: there the sign parts the two;
+  5. gets no marks when it is digits alone, but a U+200F when `%` follows: "100%" by itself would otherwise keep the
+     sign on the right, and "50%" in a sentence have it on the left.
 
   Translators and code never type an invisible mark. The rule was tried on real menu lines with the repo's own bidi
   code (test vectors, section 8).
@@ -437,6 +444,8 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   `ui_draw_wrapped_text`); the cut is at the left end. In a toast and in the title hint the first part goes on the
   right. A row's violet "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The
   picker does not swap (4.2).
+- **Signs keep their direction:** the arrows `<` and `>` of a row, X and the FPS pill are drawn left to right in every
+  language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`.
 - **The layout is not mirrored.** Panels, sliders, arrows, tabs and the globe stay where they are. D6 asks for correct
   text, and the text is correct without mirroring. Mirroring would touch every place that reads the pointer, the safe
   areas, Left/Right and LB/RB, and it would move the one button that gets a lost player out. If Arabic readers ask for
@@ -762,7 +771,7 @@ English); `menu_lang_force_english`.
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
-**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved) and `langmenu` (open the picker), for
+**`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved; in PR 2 already) and `langmenu` (open the picker), for
 screenshots, and `drawtime N` (draw the open menu N times and log the median), for gate 4.
 
 ## 9. Gates before merging

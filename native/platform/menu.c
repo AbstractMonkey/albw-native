@@ -2925,6 +2925,19 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 }
 /* ALBW_MENU_EVENT_BLOCK_END */
 
+/* ALBW_MENU_LANG_BLOCK_BEGIN: to ALBW_MENU_LANG_BLOCK_END (platform/test/menu_atlas_test.c) */
+/* The menu in another language (ML_EN .. ML_ZH) from the next picture on: its atlas, the direction of its texts. Needs the
+ * GL context. The selected row stays; texts of the old language (notes, toasts) go, and a queued click finds no row that
+ * has moved. (menu_search_items keeps its results by language.) */
+static MENU_NOINLINE void menu_lang_apply(int lang) {
+    int used = ui_lang_use(lang);
+    if (used != lang) fprintf(stderr, "menu: %s cannot be drawn: English for this run\n", menu_lang_key(lang));
+    g_menu_note[0] = g_menu_note_live[0] = 0;
+    g_osd_count = 0;
+    g_menu_wl_valid = 0;
+}
+/* ALBW_MENU_LANG_BLOCK_END */
+
 /* ------------------------------------------------------------------ Workspace Rendering */
 /* PR #152 D1: the controller legends name the buttons that really confirm, cancel, reset and do the
  * alternate action (input_menu_labels: the effective mapping, as the active controller prints them), so a
@@ -2975,6 +2988,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     ui_get_window_metrics(menu_window(), ww, wh, &m);
     if (!g_layout_cfg.menu_centered && m.bp == UI_BP_DESKTOP)
         m.bp = UI_BP_HANDHELD; /* Compact style option selects cleaner 2-pane compact bar view */
+    for (int s = 0; s < UI_SEC_COUNT; s++) m.tab_label_em = uid_maxf(m.tab_label_em, ui_text_width(TRV(UI_SEC_NAMES[s]), 1.0f));
 
     int prev_mask = 3;
     if (g_layout_cfg.single_screen)
@@ -3001,8 +3015,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     float dp = m.scale;
     float body_px = m.body_px;
     float title_px = uid_maxf(18.0f * dp, 18.0f);
-    float sub_px = uid_maxf(12.0f * dp, 12.0f);
-    float val_px = uid_maxf(13.0f * dp, 13.0f);
+    float sub_px = uid_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
+    float val_px = uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f));
 
     if (!ui_begin(ww, wh)) return;
 
@@ -3014,9 +3028,11 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     ui_round_rect_outline(g_menu_wl.outer, 14.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
     /* Header: Title + active section + Search pill + Close pill */
-    ui_text_clipped_left(g_menu_wl.header, 4.0f * dp, title_px, UI_COL_INK, "ALBW Workspace");
     {
-        float tw = ui_text_width("ALBW Workspace", title_px) + 18.0f * dp;
+        float title_w = ui_text_width("ALBW Workspace", title_px), tw = title_w + 18.0f * dp;
+        UiRect title = g_menu_wl.header;   /* a box of its own size: it stays at the left in every language */
+        title.w = uid_minf(title.w, title_w + 8.0f * dp + 1.0f);
+        ui_text_clipped_left(title, 4.0f * dp, title_px, UI_COL_INK, "ALBW Workspace");
         UiRect stag = { g_menu_wl.header.x + tw, g_menu_wl.header.y + 8.0f * dp, 120.0f * dp, 24.0f * dp };
         /* search pill, left of the close pill: "Search  /" or the query being typed */
         char sq[UI_LABEL_BYTES];
@@ -3046,7 +3062,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
     ui_round_rect(g_menu_wl.close_btn, 8.0f * dp, UI_COL_SURFACE_ALT);
     ui_round_rect_outline(g_menu_wl.close_btn, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-    ui_text_centered_y(g_menu_wl.close_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, "X");
+    ui_text_sign(g_menu_wl.close_btn, 2.0f * dp, body_px, UI_COL_INK_MUTED, "X");
 
     /* Section Rail / Tabs */
     if (g_menu_wl.rail.w > 0.0f) {
@@ -3067,8 +3083,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         }
         int align = (g_menu_wl.rail.w > 0.0f) ? -1 : 0;
         float pad = (g_menu_wl.rail.w > 0.0f) ? 14.0f * dp : 4.0f * dp;
-        float tab_px = (g_menu_wl.m.bp == UI_BP_COMPACT) ? uid_clampf(body_px * 0.90f, 12.5f, 14.5f) : body_px;
-        ui_text_centered_y(tr, align, pad, tab_px, cur ? UI_COL_GOLD : (hov ? UI_COL_INK : UI_COL_INK_MUTED), TRV(UI_SEC_NAMES[s]));
+        ui_text_centered_y(tr, align, pad, ui_tab_px(&g_menu_wl), cur ? UI_COL_GOLD : (hov ? UI_COL_INK : UI_COL_INK_MUTED), TRV(UI_SEC_NAMES[s]));
     }
 
     /* Center Settings Card & Scissored Scrollable Rows */
@@ -3095,12 +3110,13 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         }
 
         /* Fable Lorule-violet modified dot */
-        float lx = rl->label.x;
-        if (rl->spec.modified) {
-            ui_circle(lx + 4.0f * dp, rl->label.y + rl->label.h * 0.5f, 3.5f * dp, UI_COL_VIOLET);
-            lx += 13.0f * dp;
-        }
-        UiRect lrect = { lx, rl->label.y, uid_maxf(12.0f, rl->label.x + rl->label.w - lx), rl->label.h };
+        float lx = rl->label.x, dot = rl->spec.modified ? 13.0f * dp : 0.0f;
+        int rtl = ui_text_rtl();   /* the dot before the label: at the right */
+        if (rl->spec.modified)
+            ui_circle(rtl ? lx + rl->label.w - 4.0f * dp : lx + 4.0f * dp, rl->label.y + rl->label.h * 0.5f, 3.5f * dp,
+                      UI_COL_VIOLET);
+        if (!rtl) lx += dot;
+        UiRect lrect = { lx, rl->label.y, uid_maxf(12.0f, rl->label.x + rl->label.w - (rtl ? dot : 0.0f) - lx), rl->label.h };
         UiCol lcol = !rl->spec.enabled ? UI_COL_INK_DIM : (conflict ? UI_COL_CRIMSON : (sel ? UI_COL_INK : UI_COL_INK_MUTED));
         ui_text_clipped_left(lrect, 2.0f * dp, body_px, lcol, lbls[i]);
         if (mi == MI_BIND_RESET && rl->spec.armed && ui_text_width(lbls[i], body_px) > lrect.w - 4.0f * dp)
@@ -3110,11 +3126,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         if (rl->spec.armed) {
             float button_px = val_px;
             const char *yes = mi == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), *no = TR(BUTTON, "Cancel");
-            if (mi == MI_LANG) {
-                float width = uid_maxf(ui_text_width(yes, val_px), ui_text_width(no, val_px));
-                if (width > rl->confirm_btn.w * 0.92f)
-                    button_px *= rl->confirm_btn.w * 0.92f / width;
-            }
+            float width = uid_maxf(ui_text_width(yes, val_px), ui_text_width(no, val_px));
+            if (width > rl->confirm_btn.w * 0.92f)
+                button_px = uid_maxf(button_px * rl->confirm_btn.w * 0.92f / width, uid_minf(10.0f, val_px));
             ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
             ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, yes);
             ui_round_rect(rl->cancel_btn, 6.0f * dp, UI_COL_SURFACE);
@@ -3130,12 +3144,12 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             if (rl->dec_btn.w > 0.0f) {
                 ui_round_rect(rl->dec_btn, 6.0f * dp, UI_COL_PANEL);
                 ui_round_rect_outline(rl->dec_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
-                ui_text_centered_y(rl->dec_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, "<");
+                ui_text_sign(rl->dec_btn, 2.0f * dp, body_px, UI_COL_INK_MUTED, "<");
             }
             if (rl->inc_btn.w > 0.0f) {
                 ui_round_rect(rl->inc_btn, 6.0f * dp, UI_COL_PANEL);
                 ui_round_rect_outline(rl->inc_btn, 6.0f * dp, 1.0f * dp, UI_COL_BORDER);
-                ui_text_centered_y(rl->inc_btn, 0, 2.0f * dp, body_px, UI_COL_INK_MUTED, ">");
+                ui_text_sign(rl->inc_btn, 2.0f * dp, body_px, UI_COL_INK_MUTED, ">");
             }
             if (rl->slider_track.w > 0.0f) {
                 float th = 6.0f * dp;
@@ -3163,7 +3177,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
                              UI_COL_INK;
                 ui_round_rect(rl->value_pill, 6.0f * dp, pbg);
                 if (active_bind) ui_round_rect_outline(rl->value_pill, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
-                ui_text_clipped_left(rl->value_pill, 8.0f * dp, val_px, vcol, vals[i]);
+                ui_text_clipped_left(rl->value_pill, 8.0f * dp, ui_value_px(&m, vals[i], rl->value_pill.w - 16.0f * dp), vcol, vals[i]);
             }
         }
     }
@@ -3211,7 +3225,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         UiDetailLayout d;
         ui_detail_compute(&d, &g_menu_wl, has_conf, mod && def_txt[0], g_menu_note_live[0] != 0);
         if (d.title.w > 0.0f)
-            ui_text_clipped_left(d.title, 0.0f, uid_maxf(14.0f * dp, 14.0f), UI_COL_INK,
+            ui_text_clipped_left(d.title, 0.0f, uid_maxf(ui_text_dp(14.0f) * dp, ui_text_dp(14.0f)), UI_COL_INK,
                                  (g_menu_sel >= 0 && g_menu_sel < n) ? lbls[g_menu_sel] : "");
         if (d.pill.w > 0.0f) {
             char msg[UI_NOTE_BYTES];
@@ -3404,18 +3418,23 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     float cap_cy = hint.text.y + hint.text.h * 0.5f;
     float by = cap_cy + 0.5f * cap_em * px;
     float med_cx = x0 + pre_w + gap + rad;
-    float post_x = med_cx + rad + gap;
+    float pre_x = x0, post_x = med_cx + rad + gap;
+    if (ui_text_rtl()) {   /* what comes before the button stands right of it */
+        med_cx = x0 + post_w + gap + rad;
+        pre_x = med_cx + rad + gap;
+        post_x = x0;
+    }
     float a_px = px * 0.76f;
     float a_w = ui_text_width("A", a_px);
     float a_by = cap_cy + 0.5f * cap_em * a_px;
     float sx = 1.0f * sc, sy = 2.0f * sc;
 
     if (!ui_begin(ww, wh)) return;
-    ui_text_outlined(x0 + sx, by + sy, px, shadow, shadow, pre);
+    ui_text_outlined(pre_x + sx, by + sy, px, shadow, shadow, pre);
     ui_circle(med_cx + sx, cap_cy + sy, rad + 1.5f * sc, shadow);
     ui_text_outlined(post_x + sx, by + sy, px, shadow, shadow, post);
 
-    ui_text_outlined(x0, by, px, fill, stroke, pre);
+    ui_text_outlined(pre_x, by, px, fill, stroke, pre);
     ui_circle(med_cx, cap_cy, rad + 1.5f * sc, stroke);
     ui_circle(med_cx, cap_cy, rad, med_bg);
     ui_circle_ring(med_cx, cap_cy, rad, uid_maxf(1.4f, 1.5f * sc), fill);
@@ -3804,17 +3823,17 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     ui_round_rect(g_ne_layout.outer, 12.0f * dp, UI_COL_PANEL);
     ui_round_rect_outline(g_ne_layout.outer, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
-    float tpx = uid_maxf(16.0f * dp, 14.0f), hpx = uid_maxf(11.0f * dp, 11.0f);
+    float tpx = uid_maxf(16.0f * dp, 14.0f), hpx = uid_maxf(ui_text_dp(11.0f) * dp, ui_text_dp(11.0f));
     ui_text_clipped_left(g_ne_layout.title, 0.0f, tpx, UI_COL_GOLD, TRV(UI_NE_TITLE));
-    if (g_ne_layout.note.w > 0.0f) {   /* Arabic names show only in Arabic: right-aligned on the title's baseline,
-                                        * or in its own row under the title (ui_ne_layout_compute_page) */
+    if (g_ne_layout.note.w > 0.0f) {   /* Arabic names show only in Arabic: at the other end of the title's line, on its
+                                        * baseline, or in its own row under the title (ui_ne_layout_compute_page) */
         const char *const note[2] = { TRV(UI_NE_NOTE_AR), TRV(UI_NE_NOTE_AR_SHORT) };
         UiRect r = g_ne_layout.note;
         float npx = hpx;
         const char *s = note[ui_fit_line(note, 2, hpx, 9.0f, r.w, &npx)];
         int own_row = r.y > g_ne_layout.title.y;
         ui_push_scissor(r);
-        ui_text(own_row ? r.x : r.x + r.w - ui_text_width(s, npx),
+        ui_text(own_row != ui_text_rtl() ? r.x : r.x + r.w - ui_text_width(s, npx),
                 own_row ? ui_baseline_center_y(r, npx) : ui_baseline_center_y(g_ne_layout.title, tpx), npx,
                 UI_COL_INK_DIM, s);
         ui_pop_scissor();
@@ -3839,8 +3858,11 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
         ui_pop_scissor();
     } else {
         char box[160];
+        int rtl = ui_text_rtl();
         ui_fmt(box, sizeof box, "%s%s", g_ne_text, caret);
+        ui_text_set_rtl(0);   /* the name's own direction, not the menu's */
         ui_text_clipped_left(g_ne_layout.field, 12.0f * dp, fpx, ink, box);
+        ui_text_set_rtl(rtl);
     }
 
     float kpx = uid_maxf(12.0f * dp, 12.0f);
@@ -3860,19 +3882,12 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
         }
     }
 
-    float bpx = ui_ne_button_px(&g_ne_layout, kpx);   /* five buttons: the labels fit them (round 3 Q2) */
+    float bpx = ui_ne_button_px(&g_ne_layout, uid_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f)));
     if (g_ne_layout.lang_btn.w > 0.0f) {   /* names the other keypad: "ABC" / "عربي" */
         UiRect r = g_ne_layout.lang_btn;
         ui_round_rect(r, 6.0f * dp, UI_COL_SURFACE_ALT);
         ui_round_rect_outline(r, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
-        if (g_ne_page == UI_NE_ARABIC) {
-            ui_text_centered_y(r, 0, 2.0f, bpx, UI_COL_GOLD, TRV(UI_NE_BTN_LATIN));
-        } else {
-            static const uint16_t vis[] = UI_NE_BTN_ARABIC_VIS;   /* visual order, as ui_ne_button_px measures */
-            int nv = (int)(sizeof vis / sizeof vis[0]);
-            ui_text_u16(r.x + (r.w - ui_text_u16_width(vis, nv, bpx)) * 0.5f, ui_baseline_center_y(r, bpx), bpx,
-                        UI_COL_GOLD, vis, nv);
-        }
+        ui_text_centered_y(r, 0, 2.0f, bpx, UI_COL_GOLD, g_ne_page == UI_NE_ARABIC ? UI_NE_BTN_LATIN : UI_NE_BTN_ARABIC);
     }
 
     ui_round_rect(g_ne_layout.space_btn, 6.0f * dp, UI_COL_SURFACE_ALT);
