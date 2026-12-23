@@ -74,7 +74,8 @@ static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was 
  * (input_pad_reset_arm); confirm resets that, whichever controller is active by then */
 static int g_bind_reset_pad;
 static InputPadReset g_bind_reset;
-static uint64_t g_confirm_armed_ns, g_upd_install_armed_ns, set_armed_ns;
+static uint64_t g_confirm_shown_ns;   /* the first picture with the question asked now; 0: none yet */
+static int g_confirm_drawn;           /* the last picture asks a question (it may be over since) */
 static int g_hover_row = -1;
 static int g_hover_sec = -1;
 static float g_menu_scroll_y;
@@ -96,9 +97,7 @@ static char g_menu_note_live[UI_NOTE_BYTES];
 static MENU_NOINLINE void menu_disarm_confirm(void) {
     if (g_confirm_mi >= 0) g_menu_wl_valid = 0;
     g_confirm_mi = -1;
-    g_confirm_armed_ns = 0;
-    g_upd_install_armed_ns = 0;
-    set_armed_ns = 0;
+    g_confirm_shown_ns = 0;
 }
 
 static void menu_arm_confirm(int i) {
@@ -108,12 +107,14 @@ static void menu_arm_confirm(int i) {
         g_bind_reset_pad = g_bind_pad;
         input_pad_reset_arm(&g_bind_reset);
     }
-    g_confirm_armed_ns = plat_ticks_ns();
+    g_confirm_shown_ns = 0;
     g_menu_wl_valid = 0;
 }
 
-static int menu_confirm_click_ready(void) {
-    return !g_confirm_armed_ns || plat_ticks_ns() - g_confirm_armed_ns >= 350000000ull;
+/* An answer (a key, a button, a click, a tap) counts once its question has been on the screen for 350 ms: the second
+ * press of a double press, also in one poll, is none */
+static int menu_confirm_ready(void) {
+    return g_confirm_shown_ns && plat_ticks_ns() - g_confirm_shown_ns >= 350000000ull;
 }
 
 static MENU_NOINLINE void menu_enter_zoom_preview(void);
@@ -290,8 +291,7 @@ static const char *log_file(void) {
 /* ------------------------------------------------------------------ Updater sync (ss_convert ABI kept) */
 /* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int menu_upd_install_armed(void) {
-    return (g_confirm_mi == MI_UPD_INSTALL) &&
-           (g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull);
+    return g_confirm_mi == MI_UPD_INSTALL;
 }
 
 static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
@@ -346,7 +346,6 @@ static MENU_NOINLINE void menu_upd_install_press(void) {
     }
     if (!menu_upd_install_armed()) {
         menu_arm_confirm(MI_UPD_INSTALL);
-        g_upd_install_armed_ns = g_confirm_armed_ns;
         return;
     }
     menu_disarm_confirm();
@@ -429,8 +428,7 @@ static MENU_NOINLINE void log_folder(void) {
 const char *albw_save_root(void);
 int albw_list_subdirs(const char *dir, char (*names)[64], int max);
 static int set_armed(void) {
-    return (g_confirm_mi == MI_SET_LOAD) &&
-           (set_armed_ns && plat_ticks_ns() - set_armed_ns < 3000000000ull);
+    return g_confirm_mi == MI_SET_LOAD;
 }
 
 static void set_dirs(char *sets, size_t n, char *backup, size_t m) {
@@ -524,7 +522,6 @@ static MENU_NOINLINE void set_load(void) {
     }
     if (!set_armed()) {
         menu_arm_confirm(MI_SET_LOAD);
-        set_armed_ns = g_confirm_armed_ns;
         return;
     }
     menu_disarm_confirm();
@@ -1842,7 +1839,9 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
 /* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_exec_confirm(int i) {
-    if (g_confirm_mi != i) return;
+    if (g_confirm_mi != i || !menu_confirm_ready()) return;
+    if (i == MI_SET_LOAD) { set_load(); return; }   /* these two take the question themselves */
+    if (i == MI_UPD_INSTALL) { menu_upd_install_press(); return; }
     menu_disarm_confirm();
     switch (i) {
     case MI_QUIT: g_quit_req = 1; g_menu_open = 0; break;
@@ -1859,8 +1858,6 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
         break;
     }
     case MI_RESET: fprintf(stderr, "menu: reset game\n"); plat_restart(); break;
-    case MI_SET_LOAD: set_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_SET_LOAD; set_load(); break;
-    case MI_UPD_INSTALL: g_upd_install_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_UPD_INSTALL; menu_upd_install_press(); break;
     case MI_BIND_RESET: {
         /* F8: one scope, as armed (D4): this controller's own bindings, or the shared ones, or the keyboard */
         InputConfig c, d;
@@ -1937,11 +1934,11 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
             menu_exec_confirm(i);
         } else {
             menu_arm_confirm(i);
-            set_armed_ns = g_confirm_armed_ns;
         }
         break;
     case MI_UPD_INSTALL:
-        menu_upd_install_press();
+        if (menu_upd_install_armed()) menu_exec_confirm(i);
+        else menu_upd_install_press();
         break;
 #ifdef ALBW_ANDROID
     case MI_TEXTURE_FOLDER: {
@@ -2081,7 +2078,6 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
             menu_set_note(TRF(NOTE, "Put set folders in %s"), sets);
         } else {
             set_sel = (set_sel + (dir < 0 ? set_n - 1 : 1)) % set_n;
-            set_armed_ns = 0;
         }
         break;
     case MI_UPD_STATUS:
@@ -2228,12 +2224,26 @@ static MENU_NOINLINE void menu_switch(int d) {
     g_menu_scroll_y = 0.0f;
 }
 
-static void menu_accept(int mi, int dir) {
-    if (mi == MI_LANG && g_confirm_mi == mi && dir > 0) {
-        if (menu_confirm_click_ready()) menu_exec_confirm(mi);
-    } else {
-        menu_activate(mi, dir);
+/* before each event and each picture: a question ends when its time is over (the save folder 3 s, the update 8 s), when
+ * another row is selected, however that came (the pointer, a list that has changed), and when the list was scrolled
+ * under it. The rows stay where they are drawn: a click in the same poll still finds the row under it */
+static MENU_NOINLINE void menu_confirm_check(void) {
+    if (g_confirm_mi < 0) return;
+    uint64_t limit = g_confirm_mi == MI_SET_LOAD ? 3000000000ull : g_confirm_mi == MI_UPD_INSTALL ? 8000000000ull : 0;
+    int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS), valid = g_menu_wl_valid;
+    if ((limit && g_confirm_shown_ns && plat_ticks_ns() - g_confirm_shown_ns >= limit) ||
+        g_menu_sel < 0 || g_menu_sel >= n || items[g_menu_sel] != g_confirm_mi ||
+        (valid && g_menu_scroll_y != g_menu_wl.scroll_y)) {
+        menu_disarm_confirm();
+        g_menu_wl_valid = valid;
     }
+}
+
+/* Enter or the confirm button on the selected row */
+static void menu_accept(int mi, int dir) {
+    if (g_confirm_mi < 0 && g_confirm_drawn) return;   /* meant for a question on the screen that is over */
+    if (mi == MI_LANG && g_confirm_mi == mi && dir > 0) menu_exec_confirm(mi);
+    else menu_activate(mi, dir);
 }
 
 static MENU_NOINLINE void menu_adjust(int dir) {
@@ -2346,11 +2356,11 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
         else if (g_layout_cfg.single_screen) plat_single_screen_flip();
         break;
     case UI_HIT_ROW_CONFIRM:
-        if (hr.index >= 0 && hr.index < n && menu_confirm_click_ready()) menu_exec_confirm(items[hr.index]);
+        if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
         break;
     case UI_HIT_ROW_CANCEL: menu_disarm_confirm(); break;
     case UI_HIT_ROW_RESET:
-        if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+        if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_reset_item(items[hr.index]); }
         break;
     case UI_HIT_ROW_DEC:
         if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
@@ -2383,7 +2393,7 @@ static MENU_NOINLINE void menu_search_open(int on) {
     g_menu_sel = 0;
     g_menu_scroll_y = 0.0f;
     g_menu_ensured_sec = -1;
-    g_confirm_mi = -1;
+    menu_disarm_confirm();
     if (on) SDL_StartTextInput(menu_window());
     else SDL_StopTextInput(menu_window());
 }
@@ -2556,7 +2566,9 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     vpad_follow(e);   /* a finger the game still holds */
 #endif
     if (!g_menu_open && menu_closed_event(e)) return;
+    menu_confirm_check();
 #ifdef ALBW_ANDROID
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && e->key.repeat) return;   /* a held Back is one Back */
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
         g_bind_wait = -1;
         return;
@@ -2869,13 +2881,13 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
                 break;
             case UI_HIT_ROW_CONFIRM:
                 if (back && g_confirm_mi == MI_LANG) break;
-                if (hr.index >= 0 && hr.index < n && menu_confirm_click_ready()) menu_exec_confirm(items[hr.index]);
+                if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
                 break;
             case UI_HIT_ROW_CANCEL:
                 menu_disarm_confirm();
                 break;
             case UI_HIT_ROW_RESET:
-                if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+                if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_reset_item(items[hr.index]); }
                 break;
             case UI_HIT_ROW_DEC:
                 if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
@@ -2982,6 +2994,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
+    menu_confirm_check();
 
     for (int i = 0; i < n; i++)
         menu_describe_row(items[i], lbls[i], sizeof lbls[i], vals[i], sizeof vals[i], &specs[i]);
@@ -3005,7 +3018,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (plat_widescreen_effective()) prev_mask |= UI_PREVIEW_WIDESCREEN;
 
     ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
-    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel) {
+    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel || g_confirm_mi >= 0) {   /* a question is in view */
         g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
         ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
         g_menu_ensured_sec = g_menu_cur;
@@ -3290,6 +3303,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
 
     ui_end();
+    g_confirm_drawn = g_confirm_mi >= 0;
+    if (g_confirm_drawn && !g_confirm_shown_ns) g_confirm_shown_ns = plat_ticks_ns();
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 

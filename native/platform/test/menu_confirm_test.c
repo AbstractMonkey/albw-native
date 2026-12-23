@@ -1,0 +1,594 @@
+/* The Esc menu's questions (quit, restart, reset the bindings, switch the save folder, install an update, the game's
+ * language): menu.c itself, up to the menu's own loop (tools/run_host_tests.sh cuts off the title hint and Name Entry
+ * behind it), with ui_layout.c, layout.c and the text tables. SDL, the GL drawing (it keeps a picture's texts), input.c
+ * and platform.c are stand-ins; the save folders are files in a temporary folder. An answer counts only when its question
+ * has been on the screen; no question outlives its row's selection, its time or its place in the visible list. Built a second time with ALBW_ANDROID: the touch bridge, the Back key and
+ * the real vpad.c. */
+#include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "input.h"
+#include "layout.h"
+#include "pacing.h"
+#include "platform.h"
+#include "qol.h"
+#include "ui_layout.h"
+#include "update_ui.h"
+#include "../../runtime/savestate.h"
+
+/* name_event_test.c's SDL: the events and their queue (FRAME_END ends a poll). A frame here lasts as long as it says */
+#define SDL_PollEvent queue_poll
+#include "sdl_events_block.inc"
+#undef SDL_PollEvent
+static uint64_t ticks = 1000000000ull;
+static int frame_ms;
+static bool SDL_PollEvent(SDL_Event *e) {
+    int any = queued;
+    if (queue_poll(e)) return true;
+    frame_ms = any ? e->window.windowID : 10;
+    return false;
+}
+
+static int fails, line;
+#define FAIL(...) do { fprintf(stderr, "menu_confirm_test.c:%d: ", line); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); fails++; } while (0)
+#define CHECK(x) do { line = __LINE__; if (!(x)) FAIL("not so: %s", #x); } while (0)
+
+/* ---- the drawing: a picture's texts */
+static char picture[8192];
+
+static void drawn(const char *s) {
+    size_t n = strlen(picture);
+    snprintf(picture + n, sizeof picture - n, "%s\n", s);
+}
+#ifdef ALBW_ANDROID
+#define VPAD_SHIM_MENU
+#define ui_begin shim_begin   /* (this file's own below) */
+#define input_pad_count shim_pad_count
+#include "vpad_shim.inc"
+#undef ui_begin
+#undef input_pad_count
+static void vpad_follow(const SDL_Event *e);
+int albw_choose_textures(void) { return 0; }
+#else
+static LayoutConfig g_layout_cfg;
+static Layout g_layout;
+static void plat_layout_update(void) {}
+typedef struct { float r, g, b, a; } UiCol;
+static void ui_end(void) {}
+static void ui_circle(float x, float y, float r, UiCol c) { (void)x, (void)y, (void)r, (void)c; }
+static void ui_round_rect(UiRect r, float rad, UiCol c) { (void)r, (void)rad, (void)c; }
+static void ui_round_rect_outline(UiRect r, float rad, float w, UiCol c) { (void)r, (void)rad, (void)w, (void)c; }
+#endif
+#include "ui_colors.inc"   /* ui_draw.c's */
+int g_ui_touch_seen;
+static int no_gl;   /* nothing can be drawn */
+static int ui_begin(int w, int h) { (void)w, (void)h; if (no_gl) return 0; picture[0] = 0; return 1; }
+static float uid_minf(float a, float b) { return a < b ? a : b; }
+static float uid_maxf(float a, float b) { return a > b ? a : b; }
+static float uid_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static UiCol ui_col_alpha(UiCol c, float a) { c.a *= a; return c; }
+static void ui_rect(UiRect r, UiCol c) { (void)r, (void)c; }
+static void ui_push_scissor(UiRect r) { (void)r; }
+static void ui_pop_scissor(void) {}
+static int ui_gl_init(void) { return 1; }
+static int ui_lang_use(int lang) { return lang; }
+static void ui_text_centered_y(UiRect r, int align, float pad, float px, UiCol c, const char *s) { (void)r, (void)align, (void)pad, (void)px, (void)c; drawn(s); }
+static void ui_text_sign(UiRect r, float pad, float px, UiCol c, const char *s) { (void)r, (void)pad, (void)px, (void)c; drawn(s); }
+static void ui_text_clipped_left(UiRect r, float pad, float px, UiCol c, const char *s) { (void)r, (void)pad, (void)px, (void)c; drawn(s); }
+static void ui_draw_wrapped_text(UiRect r, float px, UiCol c, const char *s, float gap) { (void)r, (void)px, (void)c, (void)gap; drawn(s); }
+static void ui_draw_live_preview(const UiWorkspaceLayout *wl, int zoom, const char *note, int paused) { (void)wl, (void)zoom, (void)note, (void)paused; }
+static void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
+    (void)w;
+#ifdef ALBW_ANDROID
+    int touch = 1;
+#else
+    int touch = 0;
+#endif
+    ui_compute_metrics(out, fb_w, fb_h, 1.0f, 1.0f, 100, touch, 0, 0, 0, 0, 0);
+}
+static void ui_osd_toast(const char *name, const char *value, int kind, int ms) { (void)name, (void)value, (void)kind, (void)ms; }
+int g_osd_count;
+
+/* ---- platform.c and the game: what a question can start is counted */
+static int restarts, installs, state_saves, resets;
+static int window = 1, context, *win = &window, *win_bottom, *ctx = &context;
+static int g_separate, g_gamescope, g_menu_open, g_menu_cur, g_menu_sel, g_quit_req, g_ss_slot;
+int g_zoom_preview_active;
+int g_dbg_eft_off, g_dbg_fog_off, g_dbg_show_fps, g_dbg_speed = 100, g_fps_env, g_layout_editing;
+static char g_menu_note[UI_NOTE_BYTES];
+static LayoutEdit g_layout_edit;
+static PaceSub g_sub;
+static int g_sub_reason, g_sub_force;
+static struct { int vsync; } cfg = {1};
+#define SS_SLOTS_UI 10
+static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule", 3}};
+#define DBG_COURSES 1
+enum { INTERP_CFG_PAUSE, RMB_PAUSE_MENU, SDL_WINDOW_FULLSCREEN = 1, GL_RENDERER_ = 0 };
+uint64_t plat_ticks_ns(void) { return ticks; }
+static void plat_restart(void) { restarts++, g_menu_open = 0; }   /* (does not return in the game) */
+void plat_shutdown(void) {}
+static void test_exit(int rc) { installs += rc == ALBW_UPD_EXIT_INSTALL, g_menu_open = 0; }
+static void albw_ss_request_(int op) { state_saves += op == 1; }
+__attribute__((weak)) void albw_ss_request(int op, int slot);
+void albw_ss_request(int op, int slot) { (void)slot; albw_ss_request_(op); }
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+uint32_t albw_ss_note_seq(void) { return 0; }
+int albw_ss_note_kind(int *slot, const char **why) { *slot = 0, *why = ""; return 0; }
+static SDL_Window *plat_window_of(int s) { (void)s; return win; }
+static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
+static void plat_composite(const Layout *l) { (void)l; }
+static void plat_layout_changed(void) {}
+static void plat_layout_cursor(int w) { (void)w; }
+static void plat_layout_event(const SDL_Event *e) { (void)e; }
+static void plat_layout_title(void) {}
+static void plat_apply_vsync(void) {}
+static void plat_apply_render_scale(int s) { (void)s; }
+static int render_get_scale(void) { return 1; }
+static void plat_check_display_vsync(void) {}
+static int plat_frame_rate(void) { return 60; }
+static void plat_frame_rate_apply(int again) { (void)again; }
+static void plat_fullscreen_set(int on) { (void)on; }
+static void plat_fullscreen_toggle(int sc) { (void)sc; }
+static void plat_set_windows(int sep, int save) { (void)sep, (void)save; }
+static void plat_separate_cycle(int back) { (void)back; }
+static void plat_single_screen_flip(void) {}
+static void plat_single_screen_set(int on) { (void)on; }
+static int plat_widescreen_effective(void) { return 0; }
+static void plat_widescreen_set(int on) { (void)on; }
+static void plat_window_geom_event(int id) { (void)id; }
+static void plat_windows_visibility(void) {}
+static int plat_zoom_set(int v) { (void)v; return 0; }
+static void plat_qol_bg_sync(void) {}
+static void plat_qol_cursor_show(void) {}
+static void plat_qol_event(const SDL_Event *e) { (void)e; }
+static void plat_qol_report(void) {}
+static void plat_rumble_focus_sync(void) {}
+static void plat_rumble_pause_set(int why, int on) { (void)why, (void)on; }
+static void interp_note_cfg_event(int why) { (void)why; }
+static void pace_restart(void) {}
+static void pace_to(uint64_t now, int hz);
+int cfg_language_forced(void) { return 0; }
+static int albw_rom_usa(void) { return 0; }
+static int aud_out_list_devices(char (*names)[128], int max) { (void)names, (void)max; return 0; }
+static int aud_out_set_device(const char *name) { (void)name; return 0; }
+static void aud_out_set_volume(float v) { (void)v; }
+static void rumble_set_level(int v) { (void)v; }
+static void rumble_set_sustain(float v) { (void)v; }
+static int rumble_master_locked(void) { return 0; }
+static void rumble_hooks_set_low_hp(int on) { (void)on; }
+static int dbg_in_game(void) { return 0; }
+static int dbg_area(int *c, int *r) { (void)c, (void)r; return 0; }
+static const char *dbg_enemy_here(int k, int *n) { (void)k; if (n) *n = 0; return NULL; }
+static void dbg_request_warp(int c, int r) { (void)c, (void)r; }
+static int dbg_request_spawn(const char *e) { (void)e; return 0; }
+static unsigned SDL_GetWindowFlags(SDL_Window *w) { (void)w; return 0; }
+static const char *SDL_GetPlatform(void) { return "test"; }
+static const char *SDL_GetError(void) { return ""; }
+static bool SDL_SetClipboardText(const char *s) { (void)s; return true; }
+static bool SDL_OpenURL(const char *s) { (void)s; return true; }
+static bool SDL_CreateDirectory(const char *s) { (void)s; return true; }
+#define glGetString(e) ((const uint8_t *)"test")
+
+/* ---- the update */
+int update_ui_available(char *v, size_t n) { snprintf(v, n, "v9.9.9"); return 1; }
+int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
+int update_ui_can_install(void) { return 1; }
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+int update_ui_write_install_request(void) { return 0; }
+const char *update_ui_startup_status(void) { return ""; }
+void update_ui_set_enabled(int on) { (void)on; }
+int update_ui_poll(void) { return 0; }
+int update_ui_open_releases(void) { return 0; }
+const char *update_ui_last_error(void) { return ""; }
+int update_ui_later(void) { return 0; }
+int update_ui_skip(int on) { (void)on; return 0; }
+
+/* ---- input.c: one controller */
+static InputConfig input;
+void input_get_config(InputConfig *c) { *c = input; }
+void input_defaults(InputConfig *c) { memset(c, 0, sizeof *c); }
+int input_set_config(const InputConfig *c) { input = *c; return 0; }
+int input_save(const char *path) { (void)path; resets++; return 0; }
+int input_reload(void) { return 0; }
+const char *input_config_path(void) { return "input.cfg"; }
+const char *input_last_error(void) { return ""; }
+int input_walk_speed(void) { return IN_WALK_DEFAULT; }
+void input_set_walk_speed(int v) { (void)v; }
+uint32_t input_toggle_actions(void) { return 0; }
+void input_set_toggle_actions(uint32_t a) { (void)a; }
+void input_toggle_reset(void) {}
+uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "pad"); return 1; }
+int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
+int input_active_pad_left(uint32_t armed, uint32_t before, uint32_t after) { return before == armed && after != armed; }
+int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
+InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field, int *own) { (void)guid, (void)field; *own = 0; return &c->pad; }
+int input_check_binding(const char *b, int kb, InAction a, char *err, size_t n) { (void)b, (void)kb, (void)a, (void)err, (void)n; return 0; }
+void input_pad_reset_arm(InputPadReset *r) { memset(r, 0, sizeof *r); }
+int input_pad_reset_apply(const InputPadReset *r, InputConfig *c) { (void)r, (void)c; return 0; }
+void input_menu_labels(uint32_t id, InputMenuLabels *L) { (void)id; *L = (InputMenuLabels){"A", "B", "X", "Y"}; }
+int input_menu_button(uint32_t id, int b) { (void)id; return b; }
+int input_menu_stick(void) { return 0; }
+void input_suppress_scancode_until_release(int sc) { (void)sc; }
+void input_suppress_pad_button_until_release(uint32_t id, int b) { (void)id, (void)b; }
+void input_require_fresh_press(void) {}
+void input_capture_reset(void) {}
+int input_pad_count(void) { return 0; }
+int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void)id; return 0; }
+#define input_handle_event(e) ((void)(e))
+
+/* ---- the save folders: DIR/save the game's, DIR/save-sets/NAME a set, DIR/save-backup */
+static char dir[64], save_root[80];
+const char *albw_save_root(void) { return save_root; }
+int albw_list_subdirs(const char *d, char (*names)[64], int max) {
+    int n = 0;
+    DIR *h = opendir(d);
+    for (struct dirent *e; h && n < max && (e = readdir(h));) {
+        struct stat st;
+        char p[400];
+        snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+        if (e->d_name[0] != '.' && !stat(p, &st) && S_ISDIR(st.st_mode)) snprintf(names[n++], 64, "%.63s", e->d_name);
+    }
+    if (h) closedir(h);
+    return n;
+}
+static int rename_fails;   /* the rename that fails, counted down; 0: none */
+static int test_rename(const char *a, const char *b) {
+    if (rename_fails && !--rename_fails) { errno = EACCES; return -1; }
+    return rename(a, b);
+}
+
+#define PLAT_UPDATE_UI_SEPARATE
+#define _exit test_exit
+#define rename test_rename
+int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
+#include "menu_open_block.inc"
+#undef rename
+#undef _exit
+int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) { (void)initial, (void)max_len; snprintf(out, n, "%s", ""); return 0; }
+static char *ne_last(char *s) { return s + strlen(s) - 1; }
+static void plat_qol_slot_preview(const UiWorkspaceLayout *wl, int slot, int row) { (void)wl, (void)slot, (void)row; }
+static void plat_qol_menu_drawn(int fb_w, int fb_h) { (void)fb_w, (void)fb_h; }
+#ifdef ALBW_ANDROID
+#include "vpad.c"
+#endif
+
+/* ---- the menu over some events */
+static int ended;      /* the events are over and the menu is still open */
+static int question;   /* ... with this row's question */
+static int binding;    /* ... and a binding that waits */
+static int shown;      /* ... the last picture has a Confirm button, inside the visible list */
+static int next_h;     /* the window's height from the second picture on */
+static void size(int w, int h) {
+    g_layout.ww = w, g_layout.wh = h;
+#ifdef ALBW_ANDROID
+    t_ww = w, t_wh = h;
+#endif
+}
+static void pace_to(uint64_t now, int hz) {
+    (void)now, (void)hz;
+    ticks += (uint64_t)frame_ms * 1000000u;
+    if (next_h) size(g_layout.ww, next_h), next_h = 0;
+    if (queued) return;
+    ended = 1, question = g_confirm_mi, binding = g_bind_wait >= 0, shown = 0;
+    for (int i = 0; i < g_menu_wl.row_count; i++) {
+        UiRect b = g_menu_wl.rows[i].confirm_btn, c = g_menu_wl.body_clip;
+        if (b.w <= 0.0f) continue;
+        if (b.y < c.y || b.y + b.h > c.y + c.h) FAIL("a question outside the visible list");
+        shown++;
+    }
+    if (shown != (question >= 0)) FAIL("%d question(s) in the picture, row %d's asked", shown, question);
+    g_menu_open = 0;
+}
+static int row_of(int mi) {
+    int s, r;
+    if (!menu_find_item(mi, &s, &r)) { FAIL("no row %d", mi); return 0; }
+    g_menu_cur = s;
+    return r;
+}
+#define FRAME(ms) {.type = FRAME_END, .window = {ms}}
+/* the menu opened with the row mi selected and drawn, then the events */
+static void run(int mi, const SDL_Event *e, int n) {
+    g_menu_open = 1;
+    g_menu_scroll_y = 0.0f;
+    g_menu_sel = row_of(mi);
+    set_scanned = 0;
+    queue[0] = (SDL_Event)FRAME(10);
+    memcpy(queue + 1, e, (size_t)n * sizeof *e);
+    queued = n + 1;
+    ended = binding = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
+    question = -1;
+    picture[0] = 0;
+    menu_run();
+    if (!ended && !g_quit_req && !restarts && !installs && !state_saves && queued) queued = 0;
+}
+#define EVENTS(...) (const SDL_Event[]){__VA_ARGS__}, (int)(sizeof((const SDL_Event[]){__VA_ARGS__}) / sizeof(SDL_Event))
+#define RUN line = __LINE__, run
+#define KEY(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
+#define KEY_REPEAT(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k, .repeat = true}}
+#define PAD(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {1, SDL_GAMEPAD_BUTTON_##b}}
+#define AT(r) .x = (r).x + (r).w * 0.5f, .y = (r).y + (r).h * 0.5f
+#define CLICK(r) {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, AT(r)}}
+#define HOVER(r) {.type = SDL_EVENT_MOUSE_MOTION, .motion = {.windowID = 1, AT(r)}}
+#define DRAG(px, py) {.type = SDL_EVENT_MOUSE_MOTION, .motion = {.windowID = 1, .state = SDL_BUTTON_LMASK, .x = px, .y = py}}
+#define WHEEL(d) {.type = SDL_EVENT_MOUSE_WHEEL, .wheel = {.windowID = 1, .y = d}}
+#define FINGER(what, r) {.type = SDL_EVENT_FINGER_##what, .tfinger = {.x = ((r).x + (r).w * 0.5f) / g_layout.ww, .y = ((r).y + (r).h * 0.5f) / g_layout.wh}}
+#define TAP(r) FINGER(DOWN, r), FINGER(UP, r)
+
+/* a row's place, and its Confirm button's while its question is open, in the menu as it opens on it */
+static UiRect place(int mi) { run(mi, NULL, 0); return g_menu_wl.rows[g_menu_sel].row; }
+static UiRect row_place(int open_on, int mi) { run(open_on, NULL, 0); return g_menu_wl.rows[row_of(mi)].row; }
+static UiRect confirm_place(int mi) {
+    run(mi, EVENTS(KEY(RETURN)));
+    if (question != mi) FAIL("row %d asks nothing", mi);
+    return g_menu_wl.rows[g_menu_sel].confirm_btn;
+}
+
+/* ---- the save folders' files */
+static char at_[4][400];
+static const char *at(const char *fmt, ...) {
+    static int k;
+    char *p = at_[k++ & 3];
+    int n = snprintf(p, sizeof *at_, "%s/", dir);
+    va_list v;
+    va_start(v, fmt);
+    vsnprintf(p + n, sizeof *at_ - (size_t)n, fmt, v);
+    va_end(v);
+    return p;
+}
+static void put(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    fputs(text, f);
+    fclose(f);
+}
+static int holds(const char *path, const char *text) {
+    char b[64] = "";
+    FILE *f = fopen(path, "rb");
+    if (!f) return !text;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    return text && n == strlen(text) && !memcmp(b, text, n);
+}
+static int files_in(const char *path) {
+    int n = 0;
+    DIR *h = opendir(path);
+    for (struct dirent *e; h && (e = readdir(h));) n += e->d_name[0] != '.';
+    if (h) closedir(h);
+    return n;
+}
+/* the game's saves "live0", "live1", "common" and the sets: a (files a0, a1), b (b0, in savedata/) and empty */
+static void saves(void) {
+    char cmd[200];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'/*", dir);
+    if (system(cmd)) exit(1);
+    snprintf(save_root, sizeof save_root, "%s/save", dir);
+    const char *const dirs[] = {"save", "save/savedata", "save-sets", "save-sets/a", "save-sets/b", "save-sets/b/savedata", "save-sets/empty"};
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) mkdir(at("%s", dirs[i]), 0755);
+    put(at("save/savedata/Save_0.bin"), "live0");
+    put(at("save/savedata/Save_1.bin"), "live1");
+    put(at("save/savedata/SaveCommon.bin"), "common");
+    put(at("save-sets/a/Save_0.bin"), "a0");
+    put(at("save-sets/a/Save_1.bin"), "a1");
+    put(at("save-sets/b/savedata/Save_0.bin"), "b0");
+    set_n = set_sel = 0;
+}
+static void choose(const char *set) {
+    set_scan();
+    for (int i = 0; i < set_n; i++) if (!strcmp(set_names[i], set)) set_sel = i;
+    CHECK(set_n && !strcmp(set_names[set_sel], set));
+}
+#define LIVE(a, b, c) (holds(at("save/savedata/Save_0.bin"), a) && holds(at("save/savedata/Save_1.bin"), b) && \
+                       holds(at("save/savedata/SaveCommon.bin"), c) && files_in(at("save/savedata")) == !!(a) + !!(b) + !!(c))
+
+/* a question answered once: what it starts, and nothing else */
+static int acted(int mi) {
+    int n = mi == MI_QUIT ? g_quit_req : mi == MI_UPD_INSTALL ? installs : mi == MI_BIND_RESET ? resets : restarts;
+    int all = g_quit_req + installs + resets + restarts + state_saves;
+    if (all != n) FAIL("row %d started something else", mi);
+    return n;
+}
+
+/* Q1: two presses in one poll, or before anyone can have read the question, ask; one after that answers */
+static void test_seen(void) {
+    static const int rows[] = {MI_QUIT, MI_RESET, MI_BIND_RESET, MI_SET_LOAD, MI_UPD_INSTALL, MI_LANG};
+    const SDL_Event press[3] = {KEY(RETURN), PAD(SOUTH), KEY(SPACE)};
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++)
+        for (int p = 0; p < 3; p++) {
+            int mi = rows[i];
+            saves();
+            choose("a");
+            RUN(mi, EVENTS(press[p], press[p]));
+            if (acted(mi) || question != mi) FAIL("row %d, press %d: two presses in one poll answered a question never shown", mi, p);
+            RUN(mi, EVENTS(press[p], FRAME(10), press[p]));
+            if (acted(mi) || question != mi) FAIL("row %d, press %d: answered 10 ms after the question", mi, p);
+            saves();
+            RUN(mi, EVENTS(press[p], FRAME(10), FRAME(400), press[p]));
+            if (acted(mi) != 1) FAIL("row %d, press %d: the answer after 400 ms did nothing", mi, p);
+            saves();   /* (its backup folder is named by the second) */
+            RUN(mi, EVENTS(press[p], FRAME(10), FRAME(100), FRAME(100), FRAME(100), FRAME(100), press[p]));
+            if (acted(mi) != 1) FAIL("row %d, press %d: the answer after four pictures of 100 ms did nothing", mi, p);
+            saves();
+            /* a slow frame: the question's time starts with its picture */
+            RUN(mi, EVENTS(FRAME(10), press[p], FRAME(400), press[p]));
+            if (acted(mi) != 1) FAIL("row %d, press %d: the answer to a picture of 400 ms did nothing", mi, p);
+        }
+    /* no picture: no answer, however late */
+    no_gl = 1;
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(1000), FRAME(1000), KEY(RETURN)));
+    CHECK(!g_quit_req);
+    no_gl = 0;
+    /* another language is another question */
+    RUN(MI_LANG, EVENTS(KEY(RIGHT), FRAME(10), FRAME(400), KEY(RIGHT), KEY(RETURN)));
+    CHECK(!restarts && question == MI_LANG);
+#ifndef ALBW_ANDROID   /* (there a finger, test_touch) */
+    /* the mouse */
+    UiRect row = place(MI_QUIT), yes = confirm_place(MI_QUIT);
+    RUN(MI_QUIT, EVENTS(CLICK(row), CLICK(yes), FRAME(10), CLICK(yes)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    RUN(MI_QUIT, EVENTS(CLICK(row), FRAME(10), FRAME(400), CLICK(yes)));
+    CHECK(g_quit_req);
+#endif
+}
+
+/* Q2: the question goes with its row's selection, however that moves; what was pressed for it does nothing else */
+static void test_selection(void) {
+    UiRect save = row_place(MI_QUIT, MI_SS_SAVE), quit = place(MI_QUIT);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save)));
+    CHECK(question < 0 && !strstr(picture, "Quit ALBW now?"));
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), KEY(RETURN)));
+    CHECK(ended && !state_saves && !g_quit_req && question < 0);
+    RUN(MI_QUIT, EVENTS(PAD(SOUTH), FRAME(10), FRAME(400), HOVER(save), PAD(SOUTH)));
+    CHECK(ended && !state_saves && !g_quit_req && question < 0);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), FRAME(10), KEY(RETURN)));   /* now "Save state" is what it shows */
+    CHECK(state_saves == 1);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(quit), KEY(RETURN)));   /* on its own row it stays */
+    CHECK(g_quit_req);
+    /* the pointer moves and clicks in one poll: the click is the other row's */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(save), CLICK(save)));
+    CHECK(state_saves == 1 && !g_quit_req);
+    /* the keys: another row, another section, the search */
+    static const SDL_Event leave[] = {KEY(UP), KEY(DOWN), KEY(PAGEUP), KEY(TAB), KEY(SLASH), PAD(DPAD_UP), PAD(RIGHT_SHOULDER)};
+    for (size_t i = 0; i < sizeof leave / sizeof *leave; i++) {
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), leave[i], KEY(RETURN)));
+        if (question >= 0 || !ended || state_saves || g_quit_req) FAIL("leave %d: question %d", (int)i, question);
+        if (g_search_on) menu_search_open(0);
+    }
+    /* the language's reset button pressed while another row is selected: its question stays */
+    g_layout_cfg.language = 3;
+    run(MI_QUIT, NULL, 0);
+    UiRect reset = g_menu_wl.rows[row_of(MI_LANG)].reset_btn;
+    CHECK(reset.w > 0.0f);
+#ifdef ALBW_ANDROID
+    RUN(MI_QUIT, EVENTS(TAP(reset), FRAME(10), FRAME(10)));
+#else
+    RUN(MI_QUIT, EVENTS(CLICK(reset), FRAME(10), FRAME(10)));
+#endif
+    CHECK(question == MI_LANG);
+    RUN(MI_LANG, EVENTS(KEY(BACKSPACE), FRAME(10), FRAME(10)));
+    CHECK(question == MI_LANG);
+}
+
+/* ... and stays in the visible list: the wheel, the scroll bar and a finger end it, a smaller window moves the list */
+static void test_visible(void) {
+    size(1280, 420);
+    int far = MI_QUIT, near = MI_SS_SAVE;
+    run(far, NULL, 0);
+    CHECK(g_menu_wl.max_scroll_y > 60.0f);
+    UiRect bar = g_menu_wl.scrollbar_track;
+    RUN(far, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), WHEEL(1.0f)));
+    CHECK(question < 0);
+    RUN(far, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), WHEEL(1.0f), KEY(RETURN)));
+    CHECK(ended && !g_quit_req && question < 0);
+    RUN(near, EVENTS(FRAME(10), CLICK(bar), DRAG(bar.x + 1, bar.y + 1), FRAME(10)));
+    RUN(far, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), {.type = SDL_EVENT_MOUSE_BUTTON_DOWN, .button = {.button = SDL_BUTTON_LEFT, .windowID = 1, .x = bar.x + 2, .y = bar.y + 1}}));
+    CHECK(question < 0);
+    /* the selected row scrolled away, then pressed: the question comes into view */
+    RUN(far, EVENTS(WHEEL(1.0f), WHEEL(1.0f), WHEEL(1.0f), WHEEL(1.0f), FRAME(10), KEY(RETURN)));
+    CHECK(question == far && shown == 1);
+    /* a smaller window */
+    size(1280, 720);
+    next_h = 420;
+    RUN(far, EVENTS(KEY(RETURN), FRAME(10), FRAME(10)));
+    CHECK(question == far && shown == 1);
+    size(1280, 720);
+}
+
+/* Q3: a question whose time is over is gone: its row asks again, its Confirm does nothing */
+static void test_expiry(void) {
+    static const struct { int mi, ms; } T[] = {{MI_SET_LOAD, 3000}, {MI_UPD_INSTALL, 8000}};
+    for (int i = 0; i < 2; i++) {
+        int mi = T[i].mi, ms = T[i].ms;
+        saves();
+        choose("a");
+        UiRect yes = confirm_place(mi), row = place(mi);
+        row.w *= 0.2f;   /* its label: Confirm is not there */
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(ms - 100), FRAME(10)));
+        CHECK(question == mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(ms), FRAME(10)));
+        CHECK(question < 0);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(ms), KEY(RETURN)));   /* meant for the question */
+        CHECK(!acted(mi) && question < 0);
+#ifdef ALBW_ANDROID
+        const SDL_Event again[2] = {FINGER(DOWN, row), FINGER(UP, row)}, late[2] = {FINGER(DOWN, yes), FINGER(UP, yes)};
+#else
+        const SDL_Event again[2] = {CLICK(row)}, late[2] = {CLICK(yes)};
+#endif
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(ms), FRAME(10), again[0], again[1]));
+        if (question != mi) FAIL("row %d: a press after its question's time does nothing", mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(ms), late[0], late[1]));
+        CHECK(!acted(mi) && question < 0);
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(20000), KEY(RETURN)));   /* (this one waits) */
+        CHECK(g_quit_req);
+    }
+}
+
+#ifdef ALBW_ANDROID
+/* a finger; Q4: a held Back is one Back */
+static void test_touch(void) {
+    UiRect row = place(MI_QUIT), yes = confirm_place(MI_QUIT);
+    row.w *= 0.2f;
+    RUN(MI_QUIT, EVENTS(TAP(row), TAP(yes), FRAME(10), TAP(yes)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    RUN(MI_QUIT, EVENTS(TAP(row), FRAME(10), FRAME(400), TAP(yes)));
+    CHECK(g_quit_req);
+    size(1280, 420);
+    row = place(MI_QUIT);
+    UiRect low = row;
+    low.y += 60.0f;
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, row), FINGER(MOTION, low), FINGER(UP, low)));
+    CHECK(question < 0);
+    size(1280, 720);
+
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), KEY(AC_BACK), KEY_REPEAT(AC_BACK), FRAME(10), KEY_REPEAT(AC_BACK)));
+    CHECK(ended && question < 0);
+    RUN(MI_QUIT, EVENTS(KEY_REPEAT(AC_BACK)));   /* held since the game */
+    CHECK(ended);
+    RUN(MI_BIND_BASE, EVENTS(KEY(RETURN), FRAME(10), KEY_REPEAT(AC_BACK)));
+    CHECK(ended && binding);
+    RUN(MI_BIND_BASE, EVENTS(KEY(RETURN), FRAME(10), KEY(AC_BACK), KEY_REPEAT(AC_BACK)));
+    CHECK(ended && !binding);
+    RUN(MI_QUIT, EVENTS(KEY(AC_BACK)));
+    CHECK(!ended);
+    /* ... nor does it open the menu again that it has closed */
+    const SDL_Event back = KEY(AC_BACK), held = KEY_REPEAT(AC_BACK);
+    CHECK(vpad_event(&back) == 1 && vpad_menu_tap());
+    CHECK(vpad_event(&held) == 1 && !vpad_menu_tap());
+}
+#endif
+
+int main(void) {
+    signal(SIGXFSZ, SIG_IGN);
+    snprintf(dir, sizeof dir, "/tmp/menu_confirm_test.XXXXXX");
+    if (!mkdtemp(dir)) return 1;
+    setenv("XDG_CONFIG_HOME", dir, 1);   /* layout.cfg (the language's row) */
+    setenv("HOME", dir, 1);
+    layout_defaults(&g_layout_cfg);
+    menu_lang_set(ML_EN);
+    size(1280, 720);
+    saves();
+    test_seen();
+    test_selection();
+    test_visible();
+    test_expiry();
+#ifdef ALBW_ANDROID
+    test_touch();
+#endif
+    char cmd[100];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    if (system(cmd)) return 1;
+    if (fails) return fprintf(stderr, "menu_confirm_test: %d failure(s)\n", fails), 1;
+    puts("menu questions: answered once seen, gone with their row and their time: passed");
+    return 0;
+}

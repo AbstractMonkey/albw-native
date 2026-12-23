@@ -145,7 +145,10 @@ static int vp_hit(float x, float y, int allow_stylus) {
 
 /* SDL finger events: returns 1 if the event was a finger event */
 static int vpad_event(const SDL_Event *e) {
-    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) { vp_menu_tap = 1; return 1; }   /* Back: the menu */
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) {   /* Back: the menu; held, not again */
+        if (!e->key.repeat) vp_menu_tap = 1;
+        return 1;
+    }
     if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION && e->type != SDL_EVENT_FINGER_UP &&
         e->type != SDL_EVENT_FINGER_CANCELED)
         return 0;

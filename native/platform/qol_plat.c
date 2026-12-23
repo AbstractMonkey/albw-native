@@ -1278,7 +1278,8 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
  *   row NAME      select slot / save / load / resume / upd_later / upd_skip (its section, or the search result)
  *   slot N        save-state slot 1..10            search TEXT   settings search for TEXT
  *   cvd off|protan|deutan|tritan   bright N   contrast N   (picture settings, not saved)
- *   input kb|pad|touch  hint style  activate      Enter on the row   close   close the menu
+ *   input kb|pad|touch  hint style  activate      Enter on the row (its question: again after "wait 40")
+ *   close         close the menu
  *   lang CODE     the menu in another language (en, fr ... zh), not saved
  *   key F6|F7|F8  press a key       shot NAME     the menu window as ALBW_SHOT_DIR/NAME.png (menu only)
  *   rescale N     Resolution N x at the next frame end (with "key F6" in the same step run: the save

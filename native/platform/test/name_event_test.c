@@ -187,6 +187,7 @@ static UiRect g_search_pill;
 static int menu_row, saves, found, moves, slides, binds;
 static int line, fails;
 static void menu_disarm_confirm(void) { g_confirm_mi = -1; }
+static void menu_confirm_check(void) {}   /* (the questions: menu_confirm_test.c) */
 static void menu_update_sync(void) {}
 /* 100 x 100 pixels: the menu with the row in its middle, a slider in the row's right half for MI_ZOOM */
 static void menu_draw(int ww, int wh) {
@@ -242,7 +243,6 @@ static int unexpected(const char *what, ...) {
 #define menu_adjust UNEXPECTED
 #define menu_reset_item UNEXPECTED
 #define menu_exec_confirm UNEXPECTED
-#define menu_confirm_click_ready UNEXPECTED
 #define menu_wheel_scroll UNEXPECTED
 #define menu_set_note UNEXPECTED
 #define input_active_pad_left UNEXPECTED
