@@ -6,7 +6,6 @@
 #include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
 #include "../runtime/savestate.h"   /* SS_NOTE_* */
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -543,6 +542,8 @@ static int ui_zh_break(uint32_t prev, uint32_t cp) {   /* between two characters
     return !ui_cp_in(prev, "（《〈「『【〔〖［｛‘“([{／/");
 }
 
+static int ui_word_char(char c) { return (unsigned char)c >= 0x80u || (c >= '0' && c <= '9') || ((c | 32) >= 'a' && (c | 32) <= 'z'); }
+
 /* may a word wider than the line be cut before s[at]? Both parts of a path keep their order then (ui_line.h run_end): the
  * start "~/save-" would be drawn as "-~/save" */
 static int ui_path_break(const char *s, int at) {
@@ -550,8 +551,9 @@ static int ui_path_break(const char *s, int at) {
     if (at >= 3 && !memcmp(s + at - 3, "\xe2\x81\xa6", 3)) return 0;              /* behind UI_NAME's first mark */
     int open = 0;                                                                 /* in a pair of brackets */
     for (int k = 0; k < at; k++) open += (s[k] == '(' || s[k] == '[' || s[k] == '{') - (s[k] == ')' || s[k] == ']' || s[k] == '}');
-    unsigned char a = (unsigned char)s[at - 1], b = (unsigned char)s[at + (int)strspn(s + at, "/~.\\-+@#_")];
-    return !open && (a >= 0x80u || isalnum(a) || a == '/' || a == '\\') && (b >= 0x80u || isalnum(b));
+    const char *b = s + at;
+    while (*b && strchr("/~.\\-+@#_", *b)) b++;   /* the signs that lead a word */
+    return !open && (ui_word_char(s[at - 1]) || s[at - 1] == '/' || s[at - 1] == '\\') && ui_word_char(*b);
 }
 
 /* the end of the line that starts at s (n bytes to the end of its paragraph), for text that ui_text_visual orders: only at
