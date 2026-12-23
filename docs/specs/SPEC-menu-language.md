@@ -445,7 +445,8 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
 
 - **Names from outside the translations** can be a sign alone or end with one: the keys `[`, `]`, `Keypad +`, `Keypad (`,
   a device `[USB] Pad`. By the rules above 26 of SDL's 247 key names would be drawn wrong, `[` as `]`. So the names of
-  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`): in an Arabic menu it puts them
+  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`), and so do the reasons in English behind a
+  message (`thread 3 is busy: file` has a colon, `unknown action "JUMP"` ends with a quote): in an Arabic menu it puts them
   between U+2066 and U+2069, and `rtl_ui_line` treats what stands there as letters of one run and leaves the two marks
   out. In other languages, in the bug report, and for a name with Arabic or Hebrew letters nothing is added.
 

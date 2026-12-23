@@ -269,8 +269,9 @@ const UiGlyph *ui_glyph(uint32_t cp, int *atlas);
 void ui_text_set_rtl(int on);
 int  ui_text_rtl(void);
 /* A name from outside the translations in a text that is shown: a key (some are only a sign: "[", "Keypad +"), a device, a
- * folder. In an Arabic menu it is put between U+2066 and U+2069, which ui_text_visual takes out again: it is drawn as it
- * is spelled, and the signs around it stay out of it. Else (and for a name with right-to-left letters) the name itself. */
+ * folder; or a reason in English, which can have a colon or end with a quote. In an Arabic menu it is put between U+2066
+ * and U+2069, which ui_text_visual takes out again: it is drawn as it is spelled, and the signs around it stay out of it.
+ * Else (and for a name with right-to-left letters) the name itself. */
 #define UI_NAME(name) ui_name((char[UI_VALUE_BYTES]){ 0 }, UI_VALUE_BYTES, name)
 const char *ui_name(char *buf, size_t n, const char *name);
 /* The glyphs of a line from left to right, joined and in order; 0: it is drawn as it is typed. */

@@ -403,6 +403,15 @@ static void test_controls(void) {
     if (strcmp(input.key[IN_A], "[") || strcmp(g_menu_note, "A = " NAMED("[") " (saved)") || strcmp(g_osd_toasts[0].value, NAMED("[")))
         FAIL("bound to \"%s\", note \"%s\", toast \"%s\"", input.key[IN_A], g_menu_note, g_osd_toasts[0].value);
     g_osd_count = 0;
+    /* a reason in English is one piece too, with its quotes and colons */
+    menu_say_reloaded(2);
+    SAID("Reloaded; skipped: " NAMED("line 3: unknown action \"JUMP\""), NULL, NULL);
+    {
+        char s[UI_TOAST_VALUE_BYTES];
+        line = __LINE__;
+        ui_state_note(s, sizeof s, SS_NOTE_SAVE_NOT_NOW, 0, "thread 3 is busy: file");
+        if (strcmp(s, "Cannot save state 1 now: " NAMED("thread 3 is busy: file"))) FAIL("\"%s\"", s);
+    }
     input.key[IN_B][0] = 0;
     ROW(MI_BIND_BASE + IN_B, "B", "Unbound");
     snprintf(g_layout_cfg.audio_device, sizeof g_layout_cfg.audio_device, "[USB] 1");

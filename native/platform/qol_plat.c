@@ -689,7 +689,7 @@ static __attribute__((noinline)) void plat_qol_report(void) {
     if (!SDL_CreateDirectory(dir)) {
         /* TR: %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports", the second %s the reason in English,
          * e.g. "Permission denied" */
-        menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, SDL_GetError());
+        menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, UI_NAME(SDL_GetError()));
         ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }

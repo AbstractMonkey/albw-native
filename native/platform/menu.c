@@ -247,7 +247,7 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
         ui_osd_toast(bind_action_label(a), name[0] ? UI_NAME(name) : TR(TOAST, "Cleared"), 1, 1500);
     } else {
         /* TR: %s is the reason, in English, e.g. "cannot write input.cfg" */
-        menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+        menu_set_note(TRF(NOTE, "Cannot save: %s"), UI_NAME(input_last_error()));
     }
 }
 static MENU_NOINLINE void bind_set(int a, const char *name) { bind_set_ex(a, name, 0); }
@@ -284,7 +284,7 @@ static MENU_NOINLINE void menu_say_reloaded(int r) {
     else if (r == 2)
         /* TR: the file with the keys and buttons was read, but some of its lines are wrong and were left out; %s says which
          * ones, in English, e.g. "line 3: bad setting" */
-        menu_set_note(TRF(NOTE, "Reloaded; skipped: %s"), input_last_error());
+        menu_set_note(TRF(NOTE, "Reloaded; skipped: %s"), UI_NAME(input_last_error()));
     else
         /* TR: the file cannot be read; the keys and buttons in use stay as they are; %s is the file, e.g.
          * "~/.config/albw-port/input.cfg" */
@@ -431,7 +431,7 @@ static MENU_NOINLINE void log_copy(void) {
         ui_osd_toast(N_(TOAST, "Log Copied"), TR(TOAST, "In clipboard"), 1, 1800);
     } else {
         /* TR: %s is the system's reason, in English, e.g. "Clipboard is not available" */
-        menu_set_note(TRF(NOTE, "Cannot copy: %s"), SDL_GetError());
+        menu_set_note(TRF(NOTE, "Cannot copy: %s"), UI_NAME(SDL_GetError()));
     }
     free(buf);
 }
@@ -673,7 +673,7 @@ static MENU_NOINLINE void menu_slider_set(int i, int v) {
         if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save volume setting"));
     } else if (i == MI_WALK_SPEED) {
         input_set_walk_speed(v);
-        if (input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+        if (input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), UI_NAME(input_last_error()));
     } else {
         plat_layout_changed();
     }
@@ -2019,7 +2019,7 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
         if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
             menu_say_bindings_reset(scope);
         } else {
-            menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+            menu_set_note(TRF(NOTE, "Cannot save: %s"), UI_NAME(input_last_error()));
         }
         break;
     }
@@ -2096,7 +2096,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         InputPadProfile *prof = menu_pad_profile(&cfg, IN_EDIT_LAYOUT, &scope);   /* D4 */
         int pos = prof->layout == IN_LAYOUT_XBOX ? 1 : prof->layout == IN_LAYOUT_LABELS ? 2 : 0;
         prof->layout = layouts[(pos + (dir < 0 ? 2 : 1)) % 3];
-        if (input_set_config(&cfg) || input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+        if (input_set_config(&cfg) || input_save(NULL)) menu_set_note(TRF(NOTE, "Cannot save: %s"), UI_NAME(input_last_error()));
         /* TR: where A, B, X and Y are; a button that the player bound by hand stays as it is */
         else menu_set_note("%s", scope == 1 ? TR(NOTE, "Layout saved (this controller). Custom button bindings take priority.")
                                  /* TR: where A, B, X and Y are; a button that the player bound by hand stays as it is */
@@ -2571,7 +2571,7 @@ static MENU_NOINLINE void menu_toggle_hold(int mi) {
     input_set_toggle_actions(t);
     input_toggle_reset();
     if (input_save(NULL)) {
-        menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
+        menu_set_note(TRF(NOTE, "Cannot save: %s"), UI_NAME(input_last_error()));
         return;
     }
     int on = (t >> a) & 1;
