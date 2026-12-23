@@ -671,7 +671,7 @@ detail card of an upright phone is up to 112 dp high instead of 72.
 **A question and its buttons** stand side by side where the question is whole there and the buttons' texts are at least 10 dp
 high. Else (`ui_question_place`) the question gets the row's whole width, in one line or two, and the buttons stand below it:
 the row grows as far as the list's height allows, the rows after it move down, and the menu scrolls to it when the question
-comes up (`menu_place_rows`). In a low and narrow window the game language's row has a line for its label too, armed or
+comes up (`menu_place_rows`). Without room for buttons of 14 dp below it (560x120) they stay beside it. In a low and narrow window the game language's row has a line for its label too, armed or
 not, so that its arrows stay under the pointer. Upright phones and small windows of the compact style had that already.
 
 **One source for the boxes.** Today `menu_draw` works out the detail card's boxes itself, `ui_osd_draw`,
@@ -1247,4 +1247,5 @@ from before this work: they have a PR of their own, from `master` (branch `menu-
 | zh "swap interval 1 refused", "Both"; de "no frame interpolation here"; pt "Reset shared bindings?" | accepted | |
 | fr "Undo", "Remove controller's own bindings?", "Replace saves & restart?" | accepted: the questions are whole sentences now that they may take a line of their own | |
 
-No character is new: the Chinese atlas is the same.
+No character is new: the Chinese atlas is the same. The questions were looked at in the game too, at 400x240 and at 640x480 with a
+display scale of 1.5, a menu of 150% and a controller, in all eight languages (Linux, llvmpipe); not on a device.
