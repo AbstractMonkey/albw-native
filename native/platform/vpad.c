@@ -176,6 +176,14 @@ static int vpad_event(const SDL_Event *e) {
     return 1;
 }
 
+/* the Esc menu or Name Entry is open, or a background pause: a finger that was down before is still followed, so that
+ * lifted there it does not keep its button, the circle pad or the stylus held in the game. One that goes down there is
+ * theirs, not the game's */
+static void vpad_follow(const SDL_Event *e) {
+    if (e->type == SDL_EVENT_FINGER_MOTION || e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED)
+        vpad_event(e);
+}
+
 static int vpad_menu_tap(void) {
     int t = vp_menu_tap;
     vp_menu_tap = 0;

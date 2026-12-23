@@ -1,6 +1,7 @@
 /* The SDL and platform.c parts platform/vpad.c needs, so a host test can #include the real vpad.c after
  * this (vpad_test.c, ui_reach_test.c). Test state: t_pads (controllers), t_s2 (second display), t_overlay
- * (R3 bottom menu open), t_ww x t_wh (window); plat_layout_update() redoes the layout as platform.c does. */
+ * (R3 bottom menu open), t_ww x t_wh (window); plat_layout_update() redoes the layout as platform.c does.
+ * With VPAD_SHIM_MENU the includer has the SDL events, the window and menu.c's part (name_event_test.c). */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,6 +14,7 @@
 #include "ui_layout.h"
 
 /* ------------------------------------------------------------------ the SDL parts vpad.c uses */
+#ifndef VPAD_SHIM_MENU
 typedef uint64_t SDL_FingerID;
 typedef struct SDL_Window SDL_Window;
 enum { SDL_EVENT_KEY_DOWN = 0x300, SDL_EVENT_FINGER_DOWN = 0x700, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_MOTION,
@@ -24,6 +26,7 @@ typedef union {
     struct { uint32_t type; SDL_FingerID fingerID; float x, y; } tfinger;   /* x, y: 0..1 of the window */
 } SDL_Event;
 static SDL_Window *win;   /* none: vpad_portrait_both() goes by the size vpad_layout was given */
+#endif
 static bool SDL_GetWindowSizeInPixels(SDL_Window *w, int *ww, int *wh) { (void)w; (void)ww; (void)wh; return false; }
 
 /* ------------------------------------------------------------------ platform.c state and helpers */
@@ -46,11 +49,13 @@ static void plat_layout_update(void) {
 
 /* ------------------------------------------------------------------ menu.c / ui_draw.c */
 typedef struct { float r, g, b, a; } UiCol;
+#ifndef VPAD_SHIM_MENU
 static int g_ui_touch_seen;
 static UiHitResult menu_touch_hit_norm(float nx, float ny, int *item) { (void)nx; (void)ny; *item = -1; return (UiHitResult){0}; }
 static void menu_touch_slider_norm(int row, float nx) { (void)row; (void)nx; }
 static void menu_touch_scroll_px(float dy) { (void)dy; }
 static void menu_touch_click_norm(float nx, float ny, int secondary) { (void)nx; (void)ny; (void)secondary; }
+#endif
 /* drawing (text metrics: the real ui_layout.c): the rounded boxes vpad_draw fills (their fill alpha) and the
  * labels it writes (their size) */
 static struct { UiRect r; float a; } t_box[32];

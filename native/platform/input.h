@@ -253,10 +253,15 @@ int input_capture(char *out, size_t n, uint32_t *id);
 void input_capture_reset(void);
 /* Hide a physical key scancode from input_update() until its release (e.g. Alt+Enter vs Return). */
 void input_suppress_scancode_until_release(int scancode);
-/* Hide a physical gamepad button from input_update() until its release (e.g. zoom preview B/D-Pad). */
-void input_suppress_pad_button_until_release(int button);
+/* Hide a controller's physical button from input_update() until its release there or the controller's removal (e.g.
+ * zoom preview B/D-Pad); the same button on another controller works on. */
+void input_suppress_pad_button_until_release(uint32_t id, int button);
+/* The left stick on any controller past the pause menu's threshold now: 1 up / down, 2 left / right, 3 both. */
+#define IN_MENU_STICK 20000
+int input_menu_stick(void);
 /* A modal (pause menu, Name Entry) closed: a controller MENU / QUIT binding still held needs a
- * release before it fires again, and a SCREEN button held across it does not flip on release. */
+ * release before it fires again, a SCREEN button held across it does not flip on release, and a MENU / QUIT /
+ * SCREEN key pressed in it is forgotten. */
 void input_require_fresh_press(void);
 /* Returns 1 if scancode participates in any keyboard game/hotkey binding, else 0. */
 int input_key_is_bound(int scancode);

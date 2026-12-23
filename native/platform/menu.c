@@ -66,6 +66,7 @@ int plat_name_entry(const char *initial, char *out, size_t n, unsigned max_len);
 
 static int g_bind_pad;
 static int g_bind_wait = -1;
+static int g_bind_click;         /* the mouse button that went down while a binding waits */
 static int g_confirm_mi = -1;
 static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was armed (0: none) */
 /* F8: "Reset controls to default" as armed: the device, and for a controller its target and scope
@@ -1572,6 +1573,12 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
     }
 }
 
+static void bind_wait_begin(int a) {
+    g_bind_wait = a;
+    g_bind_click = 0;
+    input_capture_reset();
+}
+
 static MENU_NOINLINE void menu_activate(int i, int dir) {
     g_menu_note[0] = 0;
     g_menu_note_live[0] = 0;
@@ -1581,7 +1588,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
 
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT) {
         if (dir < 0) bind_set(i - MI_BIND_BASE, "");
-        else { g_bind_wait = i - MI_BIND_BASE; input_capture_reset(); }
+        else bind_wait_begin(i - MI_BIND_BASE);
         return;
     }
 
@@ -1881,7 +1888,7 @@ static MENU_NOINLINE void menu_move(int d) {
 }
 
 static MENU_NOINLINE void menu_switch(int d) {
-    if (g_search_on) menu_search_open(0);   /* a section tab / LB / RB leaves the search for that section */
+    if (g_search_on) menu_search_open(0);   /* a section tab / Tab / LB / RB leaves the search for that section */
     menu_disarm_confirm();
     g_menu_wl_valid = 0;
     g_menu_cur = ((g_menu_cur + d) % UI_SEC_COUNT + UI_SEC_COUNT) % UI_SEC_COUNT;
@@ -1928,6 +1935,8 @@ static MENU_NOINLINE void menu_sync_scroll(void);
 static MENU_NOINLINE void menu_search_jump(int mi);
 static MENU_NOINLINE void menu_search_pad(void);
 
+/* ALBW_MENU_EVENT_BLOCK_BEGIN: the menu's events, to ALBW_MENU_EVENT_BLOCK_END, and the loop that takes them
+ * (menu_run, below): platform/test/name_event_test.c runs Name Entry inside it */
 static int menu_hit_search_pill(float mx, float my) {
     return g_search_pill.w > 0.0f && mx >= g_search_pill.x && mx < g_search_pill.x + g_search_pill.w &&
            my >= g_search_pill.y && my < g_search_pill.y + g_search_pill.h;
@@ -2036,8 +2045,6 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
 
 /* ------------------------------------------------------------------ Event Handling */
 /* ------------------------------------------------------------------ Settings search & hold-to-toggle */
-/* ALBW_MENU_EVENT_BLOCK_BEGIN: the menu's events, to ALBW_MENU_EVENT_BLOCK_END, and the loop that takes them
- * (menu_run, below): platform/test/name_event_test.c runs Name Entry inside it */
 static MENU_NOINLINE void menu_search_open(int on) {
     g_search_on = on;
     g_search_q[0] = 0;
@@ -2067,9 +2074,11 @@ static MENU_NOINLINE void menu_search_pad(void) {
      * controller's removal too) do not pass menu_event: a prompt armed for a controller unplugged there would
      * otherwise survive a cancelled search */
     menu_disarm_confirm();
-    /* no box once the window is closed: menu_run still hands over the rest of that poll's events */
-    int ok = !g_quit_req && plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
-    if (g_quit_req) {   /* a window closed before or during Name Entry (ne_event ate the event): leave the menu too */
+#ifdef ALBW_ANDROID
+    vpad_menu_reset();   /* a finger on the menu lifts over the box, unseen here */
+#endif
+    int ok = plat_text_entry(g_search_on ? g_search_q : "", q, sizeof q, 24) == 1;
+    if (g_quit_req) {   /* a window closed during Name Entry (ne_event ate the event): leave the menu too */
         g_menu_open = 0;
         return;
     }
@@ -2102,13 +2111,18 @@ static MENU_NOINLINE void menu_toggle_hold(int mi) {
     ui_osd_toast(bind_action_label(a), on ? "Hold-to-toggle" : "Hold", 1, 1400);
 }
 
+static char *ne_last(char *s);   /* below (Name Entry) */
 /* 1 = the event was the search's */
 static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items, int n) {
     switch (e->type) {
     case SDL_EVENT_TEXT_INPUT: {
         size_t len = strlen(g_search_q);
-        for (const char *t = e->text.text; t && *t && len + 1 < sizeof g_search_q; t++)
-            if ((unsigned char)*t >= 0x20) g_search_q[len++] = *t;
+        for (const char *t = e->text.text, *c = t; t && *t; c = t) {   /* whole characters: none is cut by the end */
+            ui_utf8_next(&t);
+            size_t k = (size_t)(t - c);
+            if (len + k >= sizeof g_search_q) break;
+            if ((unsigned char)*c >= 0x20) memcpy(g_search_q + len, c, k), len += k;
+        }
         g_search_q[len] = 0;
         g_menu_sel = 0;
         g_menu_scroll_y = 0.0f;
@@ -2119,8 +2133,7 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
         SDL_Keycode k = e->key.key;
         if (k == SDLK_ESCAPE) { if (!e->key.repeat) menu_search_open(0); return 1; }
         if (k == SDLK_BACKSPACE) {
-            size_t len = strlen(g_search_q);
-            if (len) g_search_q[len - 1] = 0;
+            if (g_search_q[0]) *ne_last(g_search_q) = 0;
             else if (!e->key.repeat) menu_search_open(0);
             g_menu_sel = 0;
             return 1;
@@ -2129,8 +2142,8 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n) menu_search_jump(items[g_menu_sel]);
             return 1;
         }
-        /* arrows, page keys, F11 / Alt+Enter: as usual; letters only type (TEXT_INPUT) */
-        return !(k == SDLK_UP || k == SDLK_DOWN || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN || k == SDLK_F11 ||
+        /* arrows, page keys, F11 / Alt+Enter: as usual, and Tab (menu_switch closes the search); letters only type (TEXT_INPUT) */
+        return !(k == SDLK_UP || k == SDLK_DOWN || k == SDLK_PAGEUP || k == SDLK_PAGEDOWN || k == SDLK_F11 || k == SDLK_TAB ||
                  ((e->key.mod & SDL_KMOD_ALT) && (k == SDLK_RETURN || k == SDLK_KP_ENTER)));
     }
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -2175,7 +2188,34 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
     }
 }
 
+/* menu_run hands over every event of the poll that closed the menu too. They keep the books, as in ne_event, but press
+ * nothing: not the selected row (Return after Escape would save a state), nor, while still held, the game's buttons.
+ * 1: the event is done */
+static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
+    g_bind_wait = -1;   /* a touch can close the menu while a binding waits for its key */
+    switch (e->type) {
+    case SDL_EVENT_KEY_DOWN:   /* a repeat: held since before, the game's */
+        if (!e->key.repeat) input_suppress_scancode_until_release((int)e->key.scancode);
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        input_handle_event(e);   /* the active controller */
+        input_suppress_pad_button_until_release(e->gbutton.which, e->gbutton.button);
+        break;
+    case SDL_EVENT_FINGER_DOWN: g_ui_touch_seen = 1; break;
+    case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP: case SDL_EVENT_FINGER_CANCELED: case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_WHEEL: break;
+    default: return 0;   /* quit, releases, sticks (see menu_event), controllers, the window */
+    }
+    plat_qol_event(e);
+    return 1;
+}
+
+static int g_menu_stick_lock;   /* the left stick's axes that made their move: centred before the next */
 static MENU_NOINLINE void menu_event(const SDL_Event *e) {
+#ifdef ALBW_ANDROID
+    vpad_follow(e);   /* a finger the game still holds */
+#endif
+    if (!g_menu_open && menu_closed_event(e)) return;
 #ifdef ALBW_ANDROID
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
         g_bind_wait = -1;
@@ -2214,7 +2254,18 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_DELETE) {
             bind_set(g_bind_wait, ""); g_bind_wait = -1; return;
         }
+        /* a click cancels, for who has neither Esc nor the target device, and does only that. On its release: Linux reports
+         * a PlayStation controller's touchpad button as a click too, and its button event binds it before that.
+         * (Android: the left button comes as a finger, vpad_menu_event; Back cancels) */
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) { g_bind_click = e->button.button; return; }
+        if (e->type == SDL_EVENT_MOUSE_BUTTON_UP && e->button.button == g_bind_click) { g_bind_wait = -1; return; }
         input_handle_event(e);
+#ifndef ALBW_ANDROID   /* (there a controller's button is bound whatever the target: below) */
+        if (!g_bind_pad && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+            input_menu_button(e->gbutton.which, e->gbutton.button) == SDL_GAMEPAD_BUTTON_EAST) {
+            g_bind_wait = -1; return;
+        }
+#endif
         char nm[48];
         uint32_t id;
         if (input_capture(nm, sizeof nm, &id)) {
@@ -2381,7 +2432,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         case SDL_GAMEPAD_BUTTON_LEFT_STICK:
             if (g_confirm_mi >= 0) menu_disarm_confirm();
             else {
-                input_suppress_pad_button_until_release(SDL_GAMEPAD_BUTTON_LEFT_STICK);
+                input_suppress_pad_button_until_release(e->gbutton.which, SDL_GAMEPAD_BUTTON_LEFT_STICK);
                 g_zoom_preview_active = 0;
                 g_menu_open = 0;
             }
@@ -2397,14 +2448,13 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         }
         return;
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-        static int pad_axis_lock;
         int ax = e->gaxis.axis, v = e->gaxis.value;
         if (ax == SDL_GAMEPAD_AXIS_LEFTX || ax == SDL_GAMEPAD_AXIS_LEFTY) {
-            int dir = (v > 20000) ? 1 : (v < -20000 ? -1 : 0);
+            int dir = (v > IN_MENU_STICK) ? 1 : (v < -IN_MENU_STICK ? -1 : 0);
             int bit = (ax == SDL_GAMEPAD_AXIS_LEFTX ? 2 : 1);
-            if (!dir) { pad_axis_lock &= ~bit; return; }
-            if (pad_axis_lock & bit) return;
-            pad_axis_lock |= bit;
+            if (!dir) { g_menu_stick_lock &= ~bit; return; }
+            if (!g_menu_open || (g_menu_stick_lock & bit)) return;
+            g_menu_stick_lock |= bit;
             g_input_hint_kind = 1;
             if (ax == SDL_GAMEPAD_AXIS_LEFTY) menu_move(dir);
             else menu_adjust(dir);
@@ -2898,6 +2948,7 @@ static MENU_NOINLINE void menu_run_begin(void) {
 #ifdef ALBW_ANDROID
     g_bind_pad = input_pad_count() > 0;
 #endif
+    g_menu_stick_lock &= input_menu_stick();   /* a stick let go in the game; one held through the zoom preview made its move */
     g_menu_opened_ns = plat_ticks_ns();
     interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }
@@ -3308,6 +3359,9 @@ static MENU_NOINLINE void ne_event(const SDL_Event *e) {
     SDL_Window *tw = menu_window();
     float pd = SDL_GetWindowPixelDensity(tw);
     plat_qol_event(e);   /* background mute and cursor auto-hide while Name Entry is up, as in menu_event */
+#ifdef ALBW_ANDROID
+    vpad_follow(e);   /* a finger the game still holds */
+#endif
     if (!g_ne_open) {   /* answered */
         switch (e->type) {
         case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: g_quit_req = 1; return;

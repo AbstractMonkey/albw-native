@@ -29,6 +29,7 @@ checked by hand, using the checklist in section 5.
 | Game language | Esc menu > File > Game language > Restart | same | same |
 | Name box (the game's name entry, a new file); with the game language Arabic, its Arabic letters show first | type the name, with the accented letters the game's font has (an Arabic keyboard layout types Arabic); Tab switches Arabic / Latin letters (Arabic only); Return OK, Esc cancel | Up/Down change the letter, Right/A add, Left/B delete, Y switches Arabic / Latin (Arabic only), Start OK, Back cancel | tap the letters; the عربي / ABC key switches (Arabic only) |
 | On-screen controls on/off/auto | – | – | Esc menu > Screens > On-screen controls |
+| Cancel a binding that waits for its key or button (Esc menu > Controls) | Esc, or a mouse click | B (east) while a key is wanted; while a button is wanted every button binds: Esc or a mouse click | Back |
 | Recover from a bad binding | Esc menu > Controls > Reset bindings, opened with F1 or Esc (both are ordinary bindings: if both were cleared, delete their lines from `input.cfg`) | Guide / L3 (also bindings) | MENU button, Back |
 
 **Portrait (Android), while the on-screen controls show and there is no second display:**

@@ -211,6 +211,7 @@ typedef struct {
     int fallback, has_accel, has_gyro, sensors_on;
     SDL_GamepadButton label_btn[4];   /* face button printed A, B, X, Y */
     int8_t axis_state[SDL_GAMEPAD_AXIS_COUNT];   /* -1/0/+1: half-axis pressed (in_capture, activity) */
+    uint64_t hidden;   /* buttons hidden until their release (input_suppress_pad_button_until_release) */
     in_Profile p;
 } in_Pad;
 
@@ -237,7 +238,7 @@ static unsigned in_frame_count;
 static char in_cap_name[48];
 static uint32_t in_cap_id;
 static int in_cap_new;
-static in_Consumed in_suppressed;
+static in_Consumed in_suppressed;   /* keys; a controller's buttons: in_Pad.hidden */
 static QolToggle in_toggle;
 static int in_bg_blocked;
 static const bool *in_ext_keys;
@@ -582,7 +583,8 @@ void input_shutdown(void) {
     pthread_mutex_unlock(&in_mu);
 }
 
-/* key-down of sc completes an alternative of b (the other keys of a combination held) */
+/* key-down of sc completes an alternative of b (the other keys of a combination held, none of them hidden) */
+static int in_elem_held(const in_Pad *p, const in_Elem *e, const bool *ks, const in_Consumed *c);   /* below */
 static int in_key_triggers(const in_Bind *b, SDL_Scancode sc) {
     const bool *ks = in_key_state();
     for (int i = 0; i < b->n; i++) {
@@ -591,7 +593,7 @@ static int in_key_triggers(const in_Bind *b, SDL_Scancode sc) {
         for (int k = 0; k < A->n; k++) {
             if (A->e[k].kind != EL_KEY) others = 0;
             else if (A->e[k].idx == (int)sc) has = 1;
-            else others &= ks && ks[A->e[k].idx];
+            else others &= in_elem_held(NULL, &A->e[k], ks, &in_suppressed);
         }
         if (has && others) return 1;
     }
@@ -792,15 +794,8 @@ void input_handle_event(const union SDL_Event *ev) {
         break;
     }
     case SDL_EVENT_GAMEPAD_BUTTON_UP: {
-        /* the suppression bit is shared by every controller: another one still holding the
-         * button keeps it (input_update() drops it once no controller holds it) */
-        int b = (int)e->gbutton.button, held_any = 0;
-        if (b >= 0 && b < 64 && b < SDL_GAMEPAD_BUTTON_COUNT)
-            for (int i = 0; i < in_npads && !held_any; i++)
-                if (in_pads[i].id != e->gbutton.which && SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)b))
-                    held_any = 1;
-        if (b >= 0 && b < 64 && !held_any)
-            in_suppressed.btn &= ~(1ull << b);
+        in_Pad *p = in_find_pad(e->gbutton.which);
+        if (p && e->gbutton.button < 64) p->hidden &= ~(1ull << e->gbutton.button);
         break;
     }
     default: break;
@@ -988,26 +983,17 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
             m &= m - 1;
         }
     }
-    /* Clear any suppressed gamepad button once no longer held on any controller */
-    if (in_suppressed.btn) {
-        uint64_t m = in_suppressed.btn;
-        while (m) {
-            int bit = __builtin_ctzll(m);
-            int held_any = 0;
-            if (bit < SDL_GAMEPAD_BUTTON_COUNT) {
-                for (int i = 0; i < in_npads && !held_any; i++)
-                    if (SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)bit)) held_any = 1;
-            }
-            if (!held_any) in_suppressed.btn &= ~(1ull << bit);
-            m &= m - 1;
-        }
-    }
+    /* the same for the controllers' buttons */
+    for (int i = 0; i < in_npads; i++)
+        for (uint64_t m = in_pads[i].hidden; m; m &= m - 1)
+            if (!SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)__builtin_ctzll(m)))
+                in_pads[i].hidden &= ~(m & -m);
 
     /* keyboard */
     in_Consumed kc = in_suppressed; /* held MENU/QUIT combos & transient suppressed keys: hidden from game */
-    in_bind_held(&in_kb_bind[IN_MENU], NULL, ks, NULL, &kc);
-    in_bind_held(&in_kb_bind[IN_QUIT], NULL, ks, NULL, &kc);
-    in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, NULL, &kc);
+    in_bind_held(&in_kb_bind[IN_MENU], NULL, ks, &in_suppressed, &kc);
+    in_bind_held(&in_kb_bind[IN_QUIT], NULL, ks, &in_suppressed, &kc);
+    in_bind_held(&in_kb_bind[IN_SCREEN], NULL, ks, &in_suppressed, &kc);
     for (int a = 0; a <= IN_DRIGHT; a++)
         if (in_bind_held(&in_kb_bind[a], NULL, ks, &kc, NULL)) kb |= in_ACTION_BITS[a];
     int walk = in_bind_held(&in_kb_bind[IN_WALK], NULL, ks, &kc, NULL);
@@ -1026,14 +1012,15 @@ int input_update(PlatInput *in, uint32_t *kb_out, uint32_t *gp_out, uint32_t *cp
     if (!in_bg_blocked) {
         for (int i = 0; i < in_npads; i++) {
             const in_Pad *p = &in_pads[i];
-            in_Consumed pc = {{0}, in_suppressed.btn};
-            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, &in_suppressed, &pc);
+            const in_Consumed hidden = {{0}, p->hidden};
+            in_Consumed pc = hidden;
+            int m = in_bind_held(&p->p.bind[IN_MENU], p, NULL, &hidden, &pc);
             menu |= m;
-            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, &in_suppressed, &pc);
+            quit |= in_bind_held(&p->p.bind[IN_QUIT], p, NULL, &hidden, &pc);
             menu_any |= m;
             /* not inside the menu combo; suppressed buttons are not held, but a button merely
              * shared with a held MENU / QUIT chord still is (it is spoiled below instead) */
-            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, &in_suppressed, &pc);
+            screen |= !m && in_bind_held(&p->p.bind[IN_SCREEN], p, NULL, &hidden, &pc);
             if (!g_input_cfg.multi && p->id != in_active_id) continue;
             for (int a = 0; a <= IN_DRIGHT; a++)
                 if (in_bind_held(&p->p.bind[a], p, NULL, &pc, NULL)) gp |= in_ACTION_BITS[a];
@@ -1689,14 +1676,27 @@ void input_require_fresh_press(void) {
     pthread_mutex_lock(&in_mu);
     in_menu_prev = in_quit_prev = 1;
     in_screen_spoiled = 1;
+    in_kb_menu_ev = in_kb_quit_ev = in_kb_screen_ev = 0;
     pthread_mutex_unlock(&in_mu);
 }
 
-void input_suppress_pad_button_until_release(int button) {
+void input_suppress_pad_button_until_release(uint32_t id, int button) {
     if (button < 0 || button >= 64 || button >= SDL_GAMEPAD_BUTTON_COUNT) return;
     pthread_mutex_lock(&in_mu);
-    in_suppressed.btn |= 1ull << button;
+    in_Pad *p = in_find_pad(id);
+    if (p) p->hidden |= 1ull << button;
     pthread_mutex_unlock(&in_mu);
+}
+
+int input_menu_stick(void) {
+    int axes = 0;
+    pthread_mutex_lock(&in_mu);
+    for (int i = 0; i < in_npads; i++) {
+        if (abs(SDL_GetGamepadAxis(in_pads[i].gp, SDL_GAMEPAD_AXIS_LEFTY)) > IN_MENU_STICK) axes |= 1;
+        if (abs(SDL_GetGamepadAxis(in_pads[i].gp, SDL_GAMEPAD_AXIS_LEFTX)) > IN_MENU_STICK) axes |= 2;
+    }
+    pthread_mutex_unlock(&in_mu);
+    return axes;
 }
 
 int input_key_is_bound(int scancode) {

@@ -854,6 +854,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l);
 /* on-screen controls (vpad.c, #included after menu.c) */
 static void vpad_layout(int ww, int wh, Layout *l);
 static int vpad_event(const SDL_Event *e);
+static void vpad_follow(const SDL_Event *e);
 static uint32_t vpad_keys(void);
 static int vpad_stick(int16_t *sx, int16_t *sy);
 static int vpad_touch(int *tx, int *ty);
@@ -2577,13 +2578,13 @@ static int plat_layout_event(const SDL_Event *e) {
              * by its physical number */
             int mb = input_menu_button(e->gbutton.which, btn);
             if (mb == SDL_GAMEPAD_BUTTON_DPAD_LEFT || mb == SDL_GAMEPAD_BUTTON_DPAD_RIGHT) {
-                input_suppress_pad_button_until_release(btn);
+                input_suppress_pad_button_until_release(e->gbutton.which, btn);
                 plat_zoom_key(mb == SDL_GAMEPAD_BUTTON_DPAD_RIGHT ? 10 : -10);
                 return 1;
             }
             if (mb == SDL_GAMEPAD_BUTTON_EAST || mb == SDL_GAMEPAD_BUTTON_START ||
                 mb == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
-                input_suppress_pad_button_until_release(btn);
+                input_suppress_pad_button_until_release(e->gbutton.which, btn);
                 g_zoom_preview_active = 0;
                 g_menu_open = 1;
                 return 1;
