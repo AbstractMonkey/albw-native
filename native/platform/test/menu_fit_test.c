@@ -89,9 +89,10 @@ static void state(int k, int l) {
     g_bind_wait = -1;
     g_sub.active = 0;
     bind_all(input.key, "Left Shift");
+    g_menu_lang_auto = ML_PT;   /* the longest name */
     if (k >= 1 && k <= 8) {   /* a value of each setting; each language */
         int odd = k & 1;
-        c->language = k, c->preset = (k - 1) % 7, c->rumble = k % 4, c->vsync = k % 3, c->cvd = k % 4, c->fps_mode = k % 3;
+        c->language = c->menu_language = k, c->preset = (k - 1) % 7, c->rumble = k % 4, c->vsync = k % 3, c->cvd = k % 4, c->fps_mode = k % 3;
         if (k == 8) c->preset = 3;   /* (4 has two windows) */
         input.pad.layout = k == 1 ? IN_LAYOUT_LABELS : k == 2 ? IN_LAYOUT_XBOX : IN_LAYOUT_POSITIONAL;
         c->ui_scale = c->zoom = c->brightness = 150, c->volume = c->contrast = 50, c->rumble_sustain = 100;

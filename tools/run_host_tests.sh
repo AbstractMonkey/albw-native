@@ -1221,7 +1221,7 @@ suite_layout() {
         "$TMP/menu_text_uchar$m" > /dev/null || return 1
         sed -n '/ALBW_UI_BATCH_BLOCK_BEGIN/,/ALBW_UI_BATCH_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/ui_batch_block.inc" || return 1
         sed -n '/^static const char \*UI_FS =/,/";$/{s/^    "//;s/\\n";\{0,1\}$//;/^static\|^#version/d;p}' native/platform/ui_draw.c > "$TMP/ui_fs.inc" || return 1
-        sed -n '/^int plat_init(/,/^}/p' native/platform/platform.c | grep -q '^    menu_lang_apply(menu_lang_get());' \
+        sed -n '/^int plat_init(/,/^}/p' native/platform/platform.c | grep -q '^    menu_lang_start();' \
             || { echo "platform.c: plat_init does not load the letters of the menu's language" >&2; return 1; }
         clang++ -m"$m" -std=c++17 -O1 -Wall -Wextra -Werror -I"$TMP" \
             -c native/platform/test/ui_fs_cpu.cpp -o "$TMP/ui_fs_cpu$m.o" || return 1
@@ -1242,25 +1242,25 @@ suite_layout() {
             -lm -o "$TMP/name_entry_test$m" || return 1
         "$TMP/name_entry_test$m" || return 1
         # ... its events: typed text, one answer (ALBW_NE_EVENT_BLOCK: ne_event and its loop), nothing left for the Esc
-        # menu it was opened from (ALBW_MENU_EVENT_BLOCK: menu_search_pad, menu_event and menu_run; menu_switch, bind_wait_begin)
+        # menu it was opened from (ALBW_MENU_EVENT_BLOCK: menu_search_pad, menu_event, menu_move, menu_run; bind_wait_begin);
+        # the language button and the picker, and the change of the menu's language with them (ALBW_MENU_LANG_BLOCK)
         sed -n '/ALBW_NE_EVENT_BLOCK_BEGIN/,/ALBW_NE_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_event_block.inc" || return 1
         grep -q '^static void ne_run(void)' "$TMP/ne_event_block.inc" || return 1
-        sed -n -e '/^static MENU_NOINLINE void menu_switch(int d) {/,/^}/p' \
-            -e '/^static void bind_wait_begin(int a) {/,/^}/p' \
+        sed -n -e '/^static void bind_wait_begin(int a) {/,/^}/p' \
             -e '/ALBW_MENU_EVENT_BLOCK_BEGIN/,/ALBW_MENU_EVENT_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_event_block.inc" || return 1
         grep -q '^static void menu_run(void)' "$TMP/menu_event_block.inc" || return 1
         sed -n '/ALBW_BG_PAUSE_BLOCK_BEGIN/,/ALBW_BG_PAUSE_BLOCK_END/p' native/platform/qol_plat.c > "$TMP/bg_pause_block.inc" || return 1
         grep -q ' void qol_bg_pause_wait(void) {' "$TMP/bg_pause_block.inc" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
-            native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test$m" || return 1
-        "$TMP/name_event_test$m" || return 1
+        "$TMP/name_event_test$m" 2> "$TMP/name_event.log" || { cat "$TMP/name_event.log" >&2; return 1; }
         # ... and as on Android: the touch bridge and the real vpad.c, the background pause too
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -DALBW_ANDROID \
             -Inative/platform -Inative/platform/test -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \
             native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test_android$m" || return 1
-        "$TMP/name_event_test_android$m" || return 1
+        "$TMP/name_event_test_android$m" 2> "$TMP/name_event.log" || { cat "$TMP/name_event.log" >&2; return 1; }
         # what the Esc menu's rows and the toasts say, the green of a toggle, the search in two languages
         sed -n '/ALBW_MENU_ROWS_BLOCK_BEGIN/,/ALBW_MENU_ROWS_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_rows_block.inc" || return 1
         sed -n '/ALBW_TOAST_BLOCK_BEGIN/,/ALBW_TOAST_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/toast_block.inc" || return 1

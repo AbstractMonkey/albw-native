@@ -47,6 +47,13 @@ msgstr "السفلية فقط"
 msgid "Custom"
 msgstr "مخصص"
 
+#. entry
+#. the first line of the list of languages: the program chooses the language itself; %s is the one it chose, in that language, e.g. "Deutsch"
+#: native/platform/menu.c
+#, c-format
+msgid "Auto: %s"
+msgstr "تلقائي: %s"
+
 #. tab
 #. a section of this menu. The game itself: resume, save states, language, reset, quit; not a computer file
 #: native/platform/menu.c
@@ -521,52 +528,6 @@ msgstr "تعذر حفظ إعداد اهتزاز نبض القلب"
 msgid ", "
 msgstr "، "
 
-#. value
-#. the game's language is the system's
-#: native/platform/menu.c
-msgid "System"
-msgstr "لغة النظام"
-
-#. value
-#: native/platform/menu.c
-msgid "English"
-msgstr "الإنجليزية"
-
-#. value
-#: native/platform/menu.c
-msgid "French"
-msgstr "الفرنسية"
-
-#. value
-#: native/platform/menu.c
-msgid "German"
-msgstr "الألمانية"
-
-#. value
-#: native/platform/menu.c
-msgid "Italian"
-msgstr "الإيطالية"
-
-#. value
-#: native/platform/menu.c
-msgid "Spanish"
-msgstr "الإسبانية"
-
-#. value
-#: native/platform/menu.c
-msgid "Arabic"
-msgstr "العربية"
-
-#. value
-#: native/platform/menu.c
-msgid "Portuguese"
-msgstr "البرتغالية"
-
-#. value
-#: native/platform/menu.c
-msgid "Chinese"
-msgstr "الصينية"
-
 #. value, toast
 #: native/platform/menu.c native/platform/qol.c native/platform/ui_draw.c
 msgid "Off"
@@ -615,6 +576,12 @@ msgstr "فوق الصورة"
 msgctxt "show fps"
 msgid "Title"
 msgstr "عنوان النافذة"
+
+#. value
+#. the game's language is the system's
+#: native/platform/menu.c
+msgid "System"
+msgstr "لغة النظام"
 
 #. value
 #. how the picture is made larger: with soft edges
@@ -827,6 +794,11 @@ msgstr "اختيار مجموعة ملفات حفظ للتدريب أو للإن
 #: native/platform/menu.c
 msgid "Replace the game's save files with the chosen folder's and restart. If they differ, the old ones are copied to save-backup/ first. Files the folder lacks stay."
 msgstr "وضع ملفات الحفظ من المجلد المختار مكان ملفات حفظ اللعبة، ثم إعادة التشغيل. إن اختلفت الملفات، تنسخ القديمة أولا إلى save-backup/. ملفات اللعبة التي لا يوجد مثلها في المجلد تبقى كما هي."
+
+#. help
+#: native/platform/menu.c
+msgid "Language of this menu. Auto: the game language if you chose one, else the language of your computer or phone. Changes at once."
+msgstr "لغة هذه القائمة. تلقائي: لغة اللعبة إن سبق اختيارها، وإلا فلغة الكمبيوتر أو الهاتف. يتم التغيير في الحال."
 
 #. help
 #: native/platform/menu.c
@@ -1437,8 +1409,14 @@ msgstr "استبدال ملفات الحفظ"
 msgid "Apply"
 msgstr "تطبيق"
 
+#. label
+#. the language of this menu, not of the game's own texts
+#: native/platform/menu.c
+msgid "Menu language"
+msgstr "لغة القائمة"
+
 #. value
-#. %s is a language that this copy of the game does not have, so that it plays in English, e.g. "German"
+#. %s is a language, by its own name, that this copy of the game does not have, so that it plays in English, e.g. "Deutsch"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (USA ROM: English)"
@@ -2201,6 +2179,11 @@ msgstr "اضغط على زر في وحدة التحكم، أو على زر ال�
 msgid "Press a controller button or cancel with Esc"
 msgstr "اضغط على زر في وحدة التحكم، أو على Esc للإلغاء"
 
+#. note
+#: native/platform/menu.c
+msgid "The menu language could not be saved. It lasts until you close the game."
+msgstr "تعذر حفظ لغة القائمة. تبقى حتى إغلاق اللعبة."
+
 #. legend
 #. buttons and what they do: move, other section, press the row, close this menu; the %s are two controller buttons, e.g. "A" and e.g. "B"
 #: native/platform/menu.c
@@ -2919,6 +2902,30 @@ msgstr "لا جديد (%s)"
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
 msgstr "التحديث %s متاح - افتح القائمة (Esc / L3) > الدعم"
+
+#~ msgid "English"
+#~ msgstr "الإنجليزية"
+
+#~ msgid "French"
+#~ msgstr "الفرنسية"
+
+#~ msgid "German"
+#~ msgstr "الألمانية"
+
+#~ msgid "Italian"
+#~ msgstr "الإيطالية"
+
+#~ msgid "Spanish"
+#~ msgstr "الإسبانية"
+
+#~ msgid "Arabic"
+#~ msgstr "العربية"
+
+#~ msgid "Portuguese"
+#~ msgstr "البرتغالية"
+
+#~ msgid "Chinese"
+#~ msgstr "الصينية"
 
 #~ msgid "%s reset (saved (this controller))"
 #~ msgstr "تمت إعادة تعيين ربط %s (تم الحفظ لوحدة التحكم هذه)"

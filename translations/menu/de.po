@@ -47,6 +47,13 @@ msgstr "Nur unten"
 msgid "Custom"
 msgstr "Eigene"
 
+#. entry
+#. the first line of the list of languages: the program chooses the language itself; %s is the one it chose, in that language, e.g. "Deutsch"
+#: native/platform/menu.c
+#, c-format
+msgid "Auto: %s"
+msgstr "Automatisch: %s"
+
 #. tab
 #. a section of this menu. The game itself: resume, save states, language, reset, quit; not a computer file
 #: native/platform/menu.c
@@ -521,52 +528,6 @@ msgstr "Herzschlag-Vibration konnte nicht gespeichert werden"
 msgid ", "
 msgstr ", "
 
-#. value
-#. the game's language is the system's
-#: native/platform/menu.c
-msgid "System"
-msgstr "System"
-
-#. value
-#: native/platform/menu.c
-msgid "English"
-msgstr "Englisch"
-
-#. value
-#: native/platform/menu.c
-msgid "French"
-msgstr "Französisch"
-
-#. value
-#: native/platform/menu.c
-msgid "German"
-msgstr "Deutsch"
-
-#. value
-#: native/platform/menu.c
-msgid "Italian"
-msgstr "Italienisch"
-
-#. value
-#: native/platform/menu.c
-msgid "Spanish"
-msgstr "Spanisch"
-
-#. value
-#: native/platform/menu.c
-msgid "Arabic"
-msgstr "Arabisch"
-
-#. value
-#: native/platform/menu.c
-msgid "Portuguese"
-msgstr "Portugiesisch"
-
-#. value
-#: native/platform/menu.c
-msgid "Chinese"
-msgstr "Chinesisch"
-
 #. value, toast
 #: native/platform/menu.c native/platform/qol.c native/platform/ui_draw.c
 msgid "Off"
@@ -615,6 +576,12 @@ msgstr "Im Bild"
 msgctxt "show fps"
 msgid "Title"
 msgstr "Im Titel"
+
+#. value
+#. the game's language is the system's
+#: native/platform/menu.c
+msgid "System"
+msgstr "System"
 
 #. value
 #. how the picture is made larger: with soft edges
@@ -827,6 +794,11 @@ msgstr "Wählt ein Speicherdaten-Paket für Speedruns oder zum Üben aus save-se
 #: native/platform/menu.c
 msgid "Replace the game's save files with the chosen folder's and restart. If they differ, the old ones are copied to save-backup/ first. Files the folder lacks stay."
 msgstr "Ersetzt die Speicherdaten des Spiels durch die im gewählten Ordner und startet neu. Weichen sie ab, werden die alten vorher in save-backup/ gesichert. Was im Ordner fehlt, bleibt unverändert."
+
+#. help
+#: native/platform/menu.c
+msgid "Language of this menu. Auto: the game language if you chose one, else the language of your computer or phone. Changes at once."
+msgstr "Sprache dieses Menüs. Automatisch: die Spielsprache, wenn du eine gewählt hast, sonst die Sprache deines Computers oder Handys. Ändert sich sofort."
 
 #. help
 #: native/platform/menu.c
@@ -1437,8 +1409,14 @@ msgstr "Speicherdaten ersetzen"
 msgid "Apply"
 msgstr "Übernehmen"
 
+#. label
+#. the language of this menu, not of the game's own texts
+#: native/platform/menu.c
+msgid "Menu language"
+msgstr "Menüsprache"
+
 #. value
-#. %s is a language that this copy of the game does not have, so that it plays in English, e.g. "German"
+#. %s is a language, by its own name, that this copy of the game does not have, so that it plays in English, e.g. "Deutsch"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (USA ROM: English)"
@@ -2201,6 +2179,11 @@ msgstr "Drücke eine Controllertaste; Zurück bricht ab"
 msgid "Press a controller button or cancel with Esc"
 msgstr "Drücke eine Controllertaste; Esc bricht ab"
 
+#. note
+#: native/platform/menu.c
+msgid "The menu language could not be saved. It lasts until you close the game."
+msgstr "Die Menüsprache konnte nicht gespeichert werden. Sie gilt, bis du das Spiel schließt."
+
 #. legend
 #. buttons and what they do: move, other section, press the row, close this menu; the %s are two controller buttons, e.g. "A" and e.g. "B"
 #: native/platform/menu.c
@@ -2919,6 +2902,30 @@ msgstr "Aktuell (%s)"
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
 msgstr "Update %s ist da – öffne das Menü (Esc / L3) > Support"
+
+#~ msgid "English"
+#~ msgstr "Englisch"
+
+#~ msgid "French"
+#~ msgstr "Französisch"
+
+#~ msgid "German"
+#~ msgstr "Deutsch"
+
+#~ msgid "Italian"
+#~ msgstr "Italienisch"
+
+#~ msgid "Spanish"
+#~ msgstr "Spanisch"
+
+#~ msgid "Arabic"
+#~ msgstr "Arabisch"
+
+#~ msgid "Portuguese"
+#~ msgstr "Portugiesisch"
+
+#~ msgid "Chinese"
+#~ msgstr "Chinesisch"
 
 #~ msgid "%s reset (saved (this controller))"
 #~ msgstr "%s zurückgesetzt (dieser Controller, gespeichert)"

@@ -309,6 +309,41 @@ static void test_help(void) {
     g_input_hint_kind = 0;
 }
 
+/* ---- the two language rows: each language by its own name; the English one while English is forced (the bug report) and
+ * where its letters cannot be drawn */
+static int no_chinese(int atlas) { return atlas != UI_ATLAS_ZH; }
+static void test_languages(void) {
+    reset();
+    ROW(MI_LANG, "Game language", "System");
+    PILL(MI_LANG, "");
+    g_layout_cfg.language = ML_FR;
+    ROW(MI_LANG, "Game language", "Français");
+    PILL(MI_LANG, "Default: System");
+    g_menu_lang_auto = ML_PT;
+    if (ROW(MI_MENU_LANG, "Menu language", "Auto: Português (Brasil)").kind != UI_ROW_PICK) FAIL("the menu's language opens no list");
+    PILL(MI_MENU_LANG, "");
+    g_layout_cfg.menu_language = ML_ZH;
+    ROW(MI_MENU_LANG, "Menu language", "简体中文");
+    PILL(MI_MENU_LANG, "Default: Auto");
+    g_layout_cfg.language = ML_AR;
+    int was = menu_lang_force_english(1);
+    ROW(MI_MENU_LANG, "Menu language", "Chinese");
+    ROW(MI_LANG, "Game language", "Arabic");
+    menu_lang_force_english(was);
+    ui_atlas_ready = no_chinese;
+    ROW(MI_MENU_LANG, "Menu language", "Chinese");
+    ROW(MI_LANG, "Game language", "العربية");
+    ui_atlas_ready = NULL;
+    g_menu_lang_env = ML_EN;   /* ALBW_MENU_LANGUAGE */
+    ROW(MI_MENU_LANG, "Menu language", "English");
+    g_menu_lang_env = -1;
+    /* in an Arabic menu a name with brackets keeps them: it stands between two marks (UI_NAME) */
+    menu_lang_set(ML_AR);
+    g_layout_cfg.menu_language = ML_PT;
+    ROW(MI_MENU_LANG, NULL, "\u2066Português (Brasil)\u2069");
+    menu_lang_set(ML_EN);
+}
+
 /* ---- what the reset of the controls and the reload say */
 static void said(const char *note, const char *name, const char *value) {
     if (strcmp(g_menu_note, note)) FAIL("note \"%s\", not \"%s\"", g_menu_note, note);
@@ -550,6 +585,7 @@ int main(void) {
     test_controls();
     test_questions();
     test_help();
+    test_languages();
     test_notes();
     test_search();
     test_toasts();

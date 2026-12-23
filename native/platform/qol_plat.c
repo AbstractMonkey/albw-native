@@ -638,7 +638,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     const float *p = route_player_pos();
     if (p) QOL_PUT("Link:      %.2f %.2f %.2f\n", p[0], p[1], p[2]);
     QOL_PUT("controllers: %d\n", in.controllers);
-    QOL_PUT("menu language: %s\n", menu_lang_key(menu_lang_get()));
+    QOL_PUT("menu language: %s (%s)\n", menu_lang_key(menu_lang_get()), g_menu_lang_why);
     QOL_PUT("\nchanged settings (value, then the default):\n");
     int any = 0, keep_pad = g_bind_pad;
     for (int i = 0; i < MI_BIND_BASE + 2 * IN_ACTION_COUNT; i++) {
@@ -1258,11 +1258,12 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
 /* ALBW_QOL_SCRIPT="step;step;..." drives the Esc menu for tests (save-state previews), one step at a
  * time on game frames (plat_qol_frame) and menu frames (after menu_draw):
  *   wait N        N frames          menu          open the Esc menu (as Esc: Support while the update toast is up)
- *   row NAME      select slot / save / load / resume / upd_later / upd_skip (its section, or the search result)
+ *   row NAME      select slot / save / load / resume / lang / upd_later / upd_skip (its section, or the search result)
  *   slot N        save-state slot 1..10            search TEXT   settings search for TEXT
  *   cvd off|protan|deutan|tritan   bright N   contrast N   (picture settings, not saved)
  *   input kb|pad|touch  hint style  activate      Enter on the row   close   close the menu
- *   lang CODE     the menu in another language (en, fr ... zh), not saved
+ *   lang CODE     the menu in another language (en, fr ... zh), not saved      langmenu   open the language picker
+ *   drawtime N    draw the open menu N times, each to the end of glFinish, and log the median
  *   key F6|F7|F8  press a key       shot NAME     the menu window as ALBW_SHOT_DIR/NAME.png (menu only)
  *   rescale N     Resolution N x at the next frame end (with "key F6" in the same step run: the save
  *                 and the change fall in one plat_end_frame, the save first)
@@ -1298,14 +1299,38 @@ static __attribute__((noinline)) int qol_script_row(int mi) {
     if (g_search_on) {
         n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
         for (int i = 0; i < n; i++)
-            if (items[i] == mi) { g_menu_sel = i; return 0; }
+            if (items[i] == mi) { g_menu_sel = i; g_menu_lang_focus = 0; return 0; }
         return -1;
     }
     if (!menu_find_item(mi, &s, &r)) return -1;
     g_menu_cur = s;
     g_menu_sel = r;
+    g_menu_lang_focus = 0;
     g_menu_ensured_sec = -1;
     return 0;
+}
+
+static int qol_ns_cmp(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+static __attribute__((noinline)) void qol_script_drawtime(int n, int fb_w, int fb_h) {
+    uint64_t *t = n > 0 && n <= 100000 ? (uint64_t *)malloc((size_t)n * sizeof *t) : NULL;
+    void (*finish)(void) = (void (*)(void))SDL_GL_GetProcAddress("glFinish");
+    if (!t || !finish) { free(t); return; }
+    g_qs.done = 1;   /* menu_draw calls the script */
+    finish();
+    for (int i = 0; i < n; i++) {
+        t[i] = SDL_GetTicksNS();
+        menu_draw(fb_w, fb_h);
+        finish();
+        t[i] = SDL_GetTicksNS() - t[i];
+    }
+    g_qs.done = 0;
+    qsort(t, (size_t)n, sizeof *t, qol_ns_cmp);
+    fprintf(stderr, "qol script: drawtime %s section %d: median %.3f ms of %d\n", menu_lang_key(menu_lang_get()), g_menu_cur,
+            (double)t[n / 2] / 1e6, n);
+    free(t);
 }
 
 /* runs steps until one waits; in_menu: called after menu_draw (fb_w x fb_h is the menu window) */
@@ -1342,7 +1367,7 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         } else if (!strcmp(step, "row")) {
             int mi = !strcmp(arg, "slot") ? MI_SS_SLOT : !strcmp(arg, "save") ? MI_SS_SAVE :
                      !strcmp(arg, "load") ? MI_SS_LOAD : !strcmp(arg, "upd_later") ? MI_UPD_LATER :
-                     !strcmp(arg, "upd_skip") ? MI_UPD_SKIP : MI_RESUME;
+                     !strcmp(arg, "upd_skip") ? MI_UPD_SKIP : !strcmp(arg, "lang") ? MI_MENU_LANG : MI_RESUME;
             if (qol_script_row(mi)) fprintf(stderr, "qol script: row %s not shown\n", arg);
         } else if (!strcmp(step, "slot")) {
             int s = atoi(arg) - 1;
@@ -1354,6 +1379,10 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         } else if (!strcmp(step, "lang")) {
             for (int l = ML_EN; l < ML_COUNT; l++)
                 if (!strcmp(arg, menu_lang_key(l))) menu_lang_apply(l);
+        } else if (!strcmp(step, "langmenu")) {
+            if (g_menu_open) menu_lang_open(1);
+        } else if (!strcmp(step, "drawtime")) {
+            if (in_menu) qol_script_drawtime(atoi(arg), fb_w, fb_h);
         } else if (!strcmp(step, "cvd")) {
             for (int c = 0; c < LAYOUT_CVD_COUNT; c++)
                 if (!strcmp(arg, layout_cvd_key(c))) g_layout_cfg.cvd = c;

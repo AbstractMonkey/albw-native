@@ -643,6 +643,69 @@ static UI_DRAW_NOINLINE void ui_get_window_metrics(SDL_Window *w, int fb_w, int 
                        has_touch, g_gamescope, sl, st, sr, sb);
 }
 
+/* ------------------------------------------------------------------ the menu's language: button and picker */
+/* a globe: a ring, an upright outline half as wide, two lines */
+static UI_DRAW_NOINLINE void ui_draw_globe(UiRect r, UiCol c) {
+    float rad = uid_minf(r.w, r.h) * 0.5f, cx = r.x + r.w * 0.5f, cy = r.y + r.h * 0.5f, w = uid_maxf(rad * 0.14f, 1.0f);
+    ui_circle_ring(cx, cy, rad, w, c);
+    ui_round_rect_outline((UiRect){ cx - rad * 0.5f, cy - rad, rad, rad * 2.0f }, rad * 0.5f, w, c);
+    ui_rect((UiRect){ cx - rad + w, cy - w * 0.5f, (rad - w) * 2.0f, w }, c);
+    ui_rect((UiRect){ cx - w * 0.5f, cy - rad + w, w, (rad - w) * 2.0f }, c);
+}
+
+/* a selected row's look: thicker outline and the bar at the left, so not a colour alone */
+static UI_DRAW_NOINLINE void ui_draw_selected(UiRect r, float dp) {
+    ui_round_rect(r, 8.0f * dp, UI_COL_SURFACE_ALT);
+    ui_round_rect_outline(r, 8.0f * dp, 1.6f * dp, UI_COL_GOLD);
+    ui_round_rect((UiRect){ r.x + 2.5f * dp, r.y + r.h * 0.16f, 3.0f * dp, r.h * 0.68f }, 1.5f * dp, UI_COL_GOLD);
+}
+
+/* a name at x in the box r, from the left in every language of the menu; cut where r ends */
+static UI_DRAW_NOINLINE void ui_text_from_left(UiRect r, float x, float px, UiCol c, const char *s) {
+    ui_text_clipped_left((UiRect){ x, r.y, uid_minf(ui_text_width(s, px) + 0.5f, r.x + r.w - x), r.h }, 0.0f, px, c, s);
+}
+
+static UI_DRAW_NOINLINE void ui_draw_lang_button(const UiHeaderLayout *h, float dp, const char *name, int focus, int hover) {
+    if (focus) ui_draw_selected(h->lang, dp);
+    else {
+        ui_round_rect(h->lang, 8.0f * dp, UI_COL_SURFACE_ALT);
+        ui_round_rect_outline(h->lang, 8.0f * dp, 1.0f * dp, hover ? UI_COL_BORDER_HI : UI_COL_BORDER);
+    }
+    UiCol c = focus || hover ? UI_COL_INK : UI_COL_INK_MUTED;
+    if (h->arrow.w > 0.0f) ui_text_from_left(h->lang, h->arrow.x, h->lang_px, UI_COL_INK_DIM, "\xe2\x86\x91");
+    ui_draw_globe(h->globe, c);
+    ui_text_from_left(h->lang, h->name.x, h->lang_px, c, name);
+}
+
+/* the picker over the menu: tick: the saved setting; sel: the entry the keys are on */
+static UI_DRAW_NOINLINE void ui_draw_lang_picker(const UiLangPicker *p, const UiMetrics *m, const char *const names[ML_COUNT],
+                                                 int tick, int sel, const char *ok, const char *cancel) {
+    float dp = m->scale;
+    ui_rect((UiRect){ 0.0f, 0.0f, (float)m->fb_w, (float)m->fb_h }, UI_COL_BACKDROP);
+    ui_round_rect(p->panel, 12.0f * dp, UI_COL_PANEL);
+    ui_round_rect_outline(p->panel, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
+    ui_draw_globe(p->globe, UI_COL_INK);
+    ui_round_rect(p->close, 8.0f * dp, UI_COL_SURFACE_ALT);
+    ui_round_rect_outline(p->close, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
+    ui_text_sign(p->close, 2.0f * dp, p->px, UI_COL_INK_MUTED, "X");
+    ui_rect(p->line, UI_COL_BORDER);
+    for (int i = 0; i < ML_COUNT; i++) {
+        UiRect e = p->entry[i];
+        if (i == sel) ui_draw_selected(e, dp);
+        if (i == tick) ui_text_from_left(e, e.x + 0.5f * p->px, p->px, UI_COL_EMERALD, "\xe2\x9c\x93");
+        ui_text_from_left(e, e.x + p->text_x, p->px, UI_COL_INK, names[i]);
+    }
+    if (p->ok.w <= 0.0f) return;
+    ui_text_from_left(p->ok, p->ok.x, p->foot_px, UI_COL_INK_MUTED, ok);
+    ui_text_from_left(p->ok, p->ok.x + p->ok.w - p->foot_px, p->foot_px, UI_COL_EMERALD, "\xe2\x9c\x93");
+    ui_text_from_left(p->cancel, p->cancel.x, p->foot_px, UI_COL_INK_MUTED, cancel);
+    /* the X of the title, not a button called X */
+    UiRect x = { p->cancel.x + p->cancel.w - p->foot_px, p->cancel.y + (p->cancel.h - p->foot_px * 1.3f) * 0.5f, p->foot_px * 1.3f, p->foot_px * 1.3f };
+    ui_round_rect(x, 3.0f * dp, UI_COL_SURFACE_ALT);
+    ui_round_rect_outline(x, 3.0f * dp, 1.0f * dp, UI_COL_BORDER_HI);
+    ui_text_sign(x, 0.0f, p->foot_px * 0.85f, UI_COL_INK_MUTED, "X");
+}
+
 /* ------------------------------------------------------------------ Sol double-framed Live Preview */
 static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame, int ww, int wh,
                                                     float dp, int zoom_pct) {

@@ -2,7 +2,7 @@
  * edit. Offsets, not pointers, so that nothing is relocated at load; 0 = not translated. */
 #include <stdint.h>
 
-#define MENU_LANG_TEXTS 500
+#define MENU_LANG_TEXTS 496
 
 static const char menu_lang_keys[] =   /* sorted by strcmp */
     "%d%%\0"
@@ -49,7 +49,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copy the translation files here, then restart.\0"
     "Application build version.\0"
     "Apply\0"
-    "Arabic\0"
     "Arabic names show only in Arabic\0"
     "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address.\0"
     "At startup\0"
@@ -57,6 +56,7 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Audio device\0"
     "Auto\0"
     "Auto check for updates\0"
+    "Auto: %s\0"
     "Azahar textures\0"
     "Backup failed: save files left unchanged\0"
     "Begin writing stderr diagnostics to last-run.log if launched from terminal.\0"
@@ -109,7 +109,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Cannot write %s\0"
     "Cannot write the report in %s\0"
     "Checking…\0"
-    "Chinese\0"
     "Choose folder\0"
     "Choose which 3DS screen is in front where the two overlap (F4).\0"
     "Choose which 3DS screen windows remain visible (F2).\0"
@@ -176,7 +175,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Emulation speed\0"
     "Enable\0"
     "Enabled\0"
-    "English\0"
     "Enter\0"
     "Enter / %s binds; Delete clears; Backspace / %s restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go).\0"
     "Enter Confirm   |   Esc Cancel\0"
@@ -197,13 +195,11 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Fog disabled\0"
     "Fog enabled\0"
     "Frame rate\0"
-    "French\0"
     "Front screen (F4)\0"
     "Fullscreen\0"
     "Fullscreen (F11)\0"
     "Game language\0"
     "Gentle double-heartbeat pulse when Link has low hearts.\0"
-    "German\0"
     "Get %s from GitHub\0"
     "Get the update from GitHub\0"
     "Go\0"
@@ -220,7 +216,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Integer scale\0"
     "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry.\0"
     "Internal 3D scale\0"
-    "Italian\0"
     "Join windows first (F5)\0"
     "Joined\0"
     "Joined-window arrangement preset (F2).\0"
@@ -231,6 +226,7 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "LIVE PREVIEW\0"
     "Labels\0"
     "Language locked by ALBW_LANGUAGE\0"
+    "Language of this menu. Auto: the game language if you chose one, else the language of your computer or phone. Changes at once.\0"
     "Large top + small bottom\0"
     "Latest: %s\0"
     "Layout\0"
@@ -253,6 +249,7 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Master volume\0"
     "Master volume of the game's sound (0% to 100%).\0"
     "Menu UI scale\0"
+    "Menu language\0"
     "Mute in background\0"
     "Needs the translation files in the chinese folder (see README). Restart to apply.\0"
     "Needs the translation files in the portuguese folder (see README). Restart to apply.\0"
@@ -299,7 +296,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Picture in picture\0"
     "Playback device. System default follows the operating system's choice; switches at once.\0"
     "Port version\0"
-    "Portuguese\0"
     "Press Enter / %s or click to bind a new key or button. Delete clears; Backspace / %s restores default.\0"
     "Press a controller button or cancel with Back\0"
     "Press a controller button or cancel with Esc\0"
@@ -414,7 +410,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.\0"
     "Snap screen sizes to integer multiples of 3DS native resolution.\0"
     "Space\0"
-    "Spanish\0"
     "Spawn\0"
     "Spawn enemy\0"
     "Spawn next to Link\0"
@@ -440,6 +435,7 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Tap Section / Item   |   Swipe List   |   X Close\0"
     "Target device\0"
     "Texture filter\0"
+    "The menu language could not be saved. It lasts until you close the game.\0"
     "The update notice is back\0"
     "The update notice is hidden for 24 hours\0"
     "This run only: state %d saved (%s)\0"
@@ -509,36 +505,36 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
 static const uint32_t menu_lang_key_at[MENU_LANG_TEXTS + 1] = {
     0, 5, 27, 48, 65, 86, 98, 132, 166, 182, 209, 236, 249, 277, 314, 351,
     370, 392, 427, 444, 485, 501, 532, 552, 601, 624, 638, 655, 658, 678, 696, 909,
-    917, 925, 947, 984, 1049, 1099, 1161, 1221, 1230, 1361, 1495, 1522, 1528, 1535, 1568, 1773,
-    1784, 1954, 1967, 1972, 1995, 2011, 2052, 2128, 2133, 2140, 2152, 2165, 2177, 2196, 2207, 2218,
-    2224, 2238, 2251, 2264, 2278, 2289, 2301, 2369, 2408, 2424, 2497, 2504, 2520, 2541, 2570, 2595,
-    2623, 2646, 2680, 2718, 2787, 2802, 2835, 2860, 2893, 2930, 2968, 3002, 3029, 3064, 3093, 3118,
-    3141, 3166, 3193, 3220, 3236, 3296, 3312, 3342, 3354, 3362, 3376, 3440, 3493, 3509, 3525, 3542,
-    3556, 3627, 3635, 3678, 3718, 3788, 3801, 3959, 3967, 3990, 3998, 4011, 4070, 4079, 4090, 4124,
-    4249, 4273, 4337, 4363, 4372, 4377, 4456, 4476, 4499, 4517, 4523, 4530, 4541, 4552, 4615, 4720,
-    4732, 4741, 4760, 4768, 4795, 4807, 4825, 4843, 4850, 4863, 4911, 4958, 5016, 5071, 5135, 5155,
-    5163, 5247, 5310, 5323, 5416, 5429, 5460, 5466, 5477, 5493, 5500, 5508, 5516, 5522, 5666, 5697,
-    5708, 5793, 5871, 5907, 5938, 5946, 5955, 5968, 5975, 5980, 6014, 6082, 6136, 6207, 6220, 6232,
-    6243, 6250, 6268, 6279, 6296, 6310, 6366, 6373, 6392, 6419, 6422, 6531, 6615, 6620, 6751, 6766,
-    6779, 6787, 6835, 6846, 6854, 6868, 6954, 6972, 6980, 7004, 7011, 7050, 7108, 7117, 7164, 7324,
-    7337, 7344, 7377, 7402, 7413, 7420, 7434, 7504, 7574, 7626, 7639, 7716, 7808, 7824, 7840, 7851,
-    7860, 7910, 7918, 7937, 7951, 7975, 7989, 8037, 8051, 8070, 8152, 8237, 8348, 8362, 8391, 8410,
-    8419, 8456, 8516, 8571, 8582, 8614, 8626, 8644, 8660, 8672, 8688, 8691, 8695, 8708, 8711, 8729,
-    8808, 8827, 8832, 8848, 8864, 8912, 8953, 9091, 9114, 9122, 9143, 9191, 9207, 9226, 9244, 9264,
-    9282, 9357, 9364, 9393, 9412, 9501, 9514, 9525, 9628, 9674, 9719, 9735, 9748, 9767, 9775, 9796,
-    9812, 9828, 9839, 9937, 9959, 9964, 9983, 10004, 10019, 10029, 10185, 10266, 10304, 10311, 10328, 10375,
-    10387, 10409, 10425, 10459, 10480, 10562, 10587, 10747, 10753, 10767, 10793, 10804, 10829, 10852, 10886, 10894,
-    10917, 10984, 11047, 11056, 11130, 11137, 11149, 11167, 11183, 11198, 11206, 11220, 11230, 11241, 11400, 11473,
-    11485, 11497, 11519, 11544, 11560, 11576, 11609, 11637, 11643, 11712, 11730, 11750, 11769, 11784, 11814, 11861,
-    11902, 11947, 11966, 11974, 11985, 11992, 12002, 12017, 12080, 12146, 12163, 12194, 12222, 12267, 12289, 12347,
-    12367, 12376, 12397, 12410, 12487, 12494, 12508, 12532, 12576, 12617, 12650, 12655, 12663, 12681, 12733, 12756,
-    12789, 12797, 12809, 12830, 12845, 12868, 12875, 12942, 13007, 13013, 13021, 13027, 13039, 13058, 13092, 13111,
-    13122, 13235, 13243, 13256, 13311, 13329, 13337, 13390, 13409, 13494, 13501, 13516, 13534, 13621, 13701, 13705,
-    13777, 13827, 13841, 13856, 13882, 13923, 13958, 14000, 14046, 14112, 14116, 14126, 14135, 14151, 14162, 14174,
-    14208, 14223, 14231, 14236, 14246, 14268, 14299, 14315, 14365, 14482, 14546, 14598, 14605, 14659, 14696, 14719,
-    14730, 14745, 14759, 14806, 14823, 14837, 14866, 14949, 15024, 15045, 15050, 15061, 15086, 15096, 15105, 15115,
-    15126, 15148, 15165, 15173, 15183, 15259, 15272, 15307, 15323, 15337, 15365, 15382, 15397, 15421, 15456, 15504,
-    15517, 15532, 15546, 15563, 15573
+    917, 925, 947, 984, 1049, 1099, 1161, 1221, 1230, 1361, 1495, 1522, 1528, 1561, 1766, 1777,
+    1947, 1960, 1965, 1988, 1997, 2013, 2054, 2130, 2135, 2142, 2154, 2167, 2179, 2198, 2209, 2220,
+    2226, 2240, 2253, 2266, 2280, 2291, 2303, 2371, 2410, 2426, 2499, 2506, 2522, 2543, 2572, 2597,
+    2625, 2648, 2682, 2720, 2789, 2804, 2837, 2862, 2895, 2932, 2970, 3004, 3031, 3066, 3095, 3120,
+    3143, 3168, 3195, 3222, 3238, 3298, 3314, 3344, 3356, 3370, 3434, 3487, 3503, 3519, 3536, 3550,
+    3621, 3629, 3672, 3712, 3782, 3795, 3953, 3961, 3984, 3992, 4005, 4064, 4073, 4084, 4118, 4243,
+    4267, 4331, 4357, 4366, 4371, 4450, 4470, 4493, 4511, 4517, 4524, 4535, 4546, 4609, 4714, 4726,
+    4735, 4754, 4762, 4789, 4801, 4819, 4837, 4844, 4857, 4905, 4952, 5010, 5065, 5129, 5149, 5157,
+    5241, 5304, 5317, 5410, 5423, 5454, 5460, 5471, 5487, 5494, 5502, 5508, 5652, 5683, 5694, 5779,
+    5857, 5893, 5924, 5932, 5941, 5954, 5961, 5966, 6000, 6068, 6122, 6193, 6206, 6218, 6229, 6247,
+    6258, 6275, 6289, 6345, 6364, 6391, 6394, 6503, 6587, 6592, 6723, 6738, 6751, 6759, 6807, 6818,
+    6826, 6840, 6926, 6944, 6968, 6975, 7014, 7072, 7081, 7128, 7288, 7301, 7308, 7341, 7468, 7493,
+    7504, 7511, 7525, 7595, 7665, 7717, 7730, 7807, 7899, 7915, 7931, 7942, 7951, 8001, 8009, 8028,
+    8042, 8066, 8080, 8128, 8142, 8156, 8175, 8257, 8342, 8453, 8467, 8496, 8515, 8524, 8561, 8621,
+    8676, 8687, 8719, 8731, 8749, 8765, 8777, 8793, 8796, 8800, 8813, 8816, 8834, 8913, 8932, 8937,
+    8953, 8969, 9017, 9058, 9196, 9219, 9227, 9248, 9296, 9312, 9331, 9349, 9369, 9387, 9462, 9469,
+    9498, 9517, 9606, 9619, 9722, 9768, 9813, 9829, 9842, 9861, 9869, 9890, 9906, 9922, 9933, 10031,
+    10053, 10058, 10077, 10098, 10113, 10123, 10279, 10360, 10398, 10405, 10422, 10469, 10481, 10503, 10519, 10553,
+    10574, 10656, 10681, 10841, 10847, 10861, 10887, 10898, 10923, 10946, 10980, 10988, 11011, 11078, 11141, 11150,
+    11224, 11231, 11243, 11261, 11277, 11292, 11300, 11314, 11324, 11335, 11494, 11567, 11579, 11591, 11613, 11638,
+    11654, 11670, 11703, 11731, 11737, 11806, 11824, 11844, 11863, 11878, 11908, 11955, 11996, 12041, 12060, 12068,
+    12079, 12086, 12096, 12111, 12174, 12240, 12257, 12288, 12316, 12361, 12383, 12441, 12461, 12470, 12491, 12504,
+    12581, 12588, 12602, 12626, 12670, 12711, 12744, 12749, 12757, 12775, 12827, 12850, 12883, 12891, 12903, 12924,
+    12939, 12962, 12969, 13036, 13101, 13107, 13113, 13125, 13144, 13178, 13197, 13208, 13321, 13329, 13342, 13397,
+    13415, 13423, 13476, 13495, 13580, 13587, 13602, 13620, 13707, 13787, 13791, 13863, 13913, 13927, 13942, 14015,
+    14041, 14082, 14117, 14159, 14205, 14271, 14275, 14285, 14294, 14310, 14321, 14333, 14367, 14382, 14390, 14395,
+    14405, 14427, 14458, 14474, 14524, 14641, 14705, 14757, 14764, 14818, 14855, 14878, 14889, 14904, 14918, 14965,
+    14982, 14996, 15025, 15108, 15183, 15204, 15209, 15220, 15245, 15255, 15264, 15274, 15285, 15307, 15324, 15332,
+    15342, 15418, 15431, 15466, 15482, 15496, 15524, 15541, 15556, 15580, 15615, 15663, 15676, 15691, 15705, 15722,
+    15732
 };
 
 static const char menu_lang_text[] =
@@ -588,7 +584,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese\302\240: copiez-y les fichiers de traduction, puis redémarrez le jeu.\0"
     "Version de l'application.\0"
     "Appliquer\0"
-    "Arabe\0"
     "Noms en arabe visibles seulement avec le jeu en arabe\0"
     "Demander à GitHub, à chaque lancement du jeu, s'il existe une version plus récente. La requête contient la version du jeu et, si la dernière réponse de GitHub est réutilisable, son étiquette (ETag)\302\240; GitHub voit aussi votre adresse IP.\0"
     "Au démarrage\0"
@@ -596,6 +591,7 @@ static const char menu_lang_text[] =
     "Sortie audio\0"
     "Auto\0"
     "Recherche auto de mises à jour\0"
+    "Auto\302\240: %s\0"
     "Textures Azahar\0"
     "Échec de la copie de secours\302\240: fichiers de sauvegarde inchangés\0"
     "Écrire les diagnostics (stderr) dans last-run.log si le jeu a été lancé depuis un terminal.\0"
@@ -648,7 +644,6 @@ static const char menu_lang_text[] =
     "Impossible d'écrire dans %s\0"
     "Impossible d'écrire le rapport dans %s\0"
     "Vérification…\0"
-    "Chinois\0"
     "Choisir un dossier\0"
     "Choisir lequel des deux écrans 3DS passe devant quand ils se chevauchent (F4).\0"
     "Choisir les fenêtres d'écran 3DS à garder visibles (F2).\0"
@@ -715,7 +710,6 @@ static const char menu_lang_text[] =
     "Vitesse du jeu\0"
     "Activer\0"
     "Activé\0"
-    "Anglais\0"
     "Entrée\0"
     "Entrée / %s\302\240: assigner. Suppr\302\240: effacer. Retour arrière / %s\302\240: par défaut. T / clic du stick droit\302\240: mode bascule (le premier appui maintient l'action, le second l'arrête).\0"
     "Entrée\302\240: confirmer   |   Échap\302\240: annuler\0"
@@ -736,13 +730,11 @@ static const char menu_lang_text[] =
     "Brouillard désactivé\0"
     "Brouillard activé\0"
     "Fréquence d'images\0"
-    "Français\0"
     "Écran de devant (F4)\0"
     "Plein écran\0"
     "Plein écran (F11)\0"
     "Langue du jeu\0"
     "Légère vibration en deux temps, comme un battement de cœur, quand il reste peu de cœurs à Link.\0"
-    "Allemand\0"
     "Obtenir %s sur GitHub\0"
     "Obtenir la mise à jour sur GitHub\0"
     "Aller\0"
@@ -759,7 +751,6 @@ static const char menu_lang_text[] =
     "Échelle entière\0"
     "Résolution interne de la 3D (1x = 400x240, celle de la 3DS). Plus elle est élevée, plus la 3D est nette.\0"
     "Résolution interne 3D\0"
-    "Italien\0"
     "Réunissez d'abord les fenêtres (F5)\0"
     "Une fenêtre\0"
     "Disposition des écrans dans la fenêtre (F2).\0"
@@ -770,6 +761,7 @@ static const char menu_lang_text[] =
     "APERÇU EN DIRECT\0"
     "De la manette\0"
     "Langue imposée par ALBW_LANGUAGE\0"
+    "Langue de ce menu. Auto\302\240: la langue du jeu si vous en avez choisi une, sinon celle de votre ordinateur ou téléphone. Change tout de suite.\0"
     "Haut agrandi\0"
     "Dernière\302\240: %s\0"
     "Disposition\0"
@@ -792,6 +784,7 @@ static const char menu_lang_text[] =
     "Volume général\0"
     "Volume général du son du jeu (0\302\240% à 100\302\240%).\0"
     "Taille du menu\0"
+    "Langue du menu\0"
     "Son coupé en arrière-plan\0"
     "Fichiers de traduction requis dans le dossier chinese (voir README). Redémarrez le jeu pour appliquer la modification.\0"
     "Fichiers de traduction requis dans le dossier portuguese (voir README). Redémarrez le jeu pour appliquer la modification.\0"
@@ -838,7 +831,6 @@ static const char menu_lang_text[] =
     "Incrustation\0"
     "Sortie audio du jeu. «\302\240Du système\302\240»\302\240: suit le choix du système d'exploitation. Le changement est immédiat.\0"
     "Version du portage\0"
-    "Portugais\0"
     "Entrée / %s ou clic\302\240: assigner une touche ou un bouton. Suppr\302\240: effacer. Retour arrière / %s\302\240: par défaut.\0"
     "Appuyez sur un bouton de la manette, ou sur Retour pour annuler\0"
     "Appuyez sur un bouton de la manette, ou sur Échap pour annuler\0"
@@ -953,7 +945,6 @@ static const char menu_lang_text[] =
     "Lisse\302\240: contours doux (bilinéaire). Net\302\240: pixels marqués (plus proche voisin).\0"
     "Limiter la taille des écrans aux multiples entiers de la résolution de la 3DS.\0"
     "Espace\0"
-    "Espagnol\0"
     "Créer\0"
     "Ennemi à créer\0"
     "Créer à côté de Link\0"
@@ -979,6 +970,7 @@ static const char menu_lang_text[] =
     "Toucher\302\240: section / élément   |   Balayer\302\240: liste   |   X\302\240: fermer\0"
     "Clavier ou manette\0"
     "Filtrage des textures\0"
+    "Impossible de sauvegarder la langue du menu. Elle reste jusqu'à la fermeture du jeu.\0"
     "L'avis de mise à jour est rétabli\0"
     "Avis de mise à jour masqué pendant 24 heures\0"
     "Cette session seulement\302\240: état %d sauvegardé (%s)\0"
@@ -1089,7 +1081,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: Kopiere die Übersetzung hierher und starte das Spiel neu.\0"
     "Version dieses Programms.\0"
     "Übernehmen\0"
-    "Arabisch\0"
     "Arabische Namen nur bei arabischer Spielsprache sichtbar\0"
     "Fragt GitHub bei jedem Spielstart nach einer neueren Version. Gesendet werden die Spielversion und, falls wiederverwendbar, die Kennung (ETag) der letzten Antwort; GitHub sieht auch deine IP-Adresse.\0"
     "Beim Start\0"
@@ -1097,6 +1088,7 @@ static const char menu_lang_text[] =
     "Audiogerät\0"
     "Automatisch\0"
     "Automatische Update-Suche\0"
+    "Automatisch: %s\0"
     "Azahar-Texturen\0"
     "Sicherung fehlgeschlagen: Speicherdaten unverändert\0"
     "Bei Start aus einem Terminal: Schreibt das Protokoll (stderr) ab jetzt in last-run.log.\0"
@@ -1149,7 +1141,6 @@ static const char menu_lang_text[] =
     "Schreiben nicht möglich: %s\0"
     "Fehlerbericht konnte nicht in %s gespeichert werden\0"
     "Wird geprüft …\0"
-    "Chinesisch\0"
     "Ordner wählen\0"
     "Wählt, welcher 3DS-Bildschirm vorn liegt, wo sich beide überlappen (F4).\0"
     "Wählt, welche Fenster der 3DS-Bildschirme sichtbar sind (F2).\0"
@@ -1216,7 +1207,6 @@ static const char menu_lang_text[] =
     "Spielgeschwindigkeit\0"
     "Einschalten\0"
     "Eingeschaltet\0"
-    "Englisch\0"
     "EINGABE\0"
     "EINGABE / %s: Belegen. Entf: Entfernen. RÜCK / %s: Standard. T / rechten Stick drücken: Umschalten statt Halten (erster Druck ein, zweiter aus).\0"
     "EINGABE: Bestätigen   |   Esc: Abbrechen\0"
@@ -1237,13 +1227,11 @@ static const char menu_lang_text[] =
     "Nebel ausgeblendet\0"
     "Nebel eingeblendet\0"
     "Bildrate\0"
-    "Französisch\0"
     "Vorderer Bildschirm (F4)\0"
     "Vollbild\0"
     "Vollbild (F11)\0"
     "Spielsprache\0"
     "Vibriert sanft wie ein Herzschlag (zweimal kurz), wenn Link nur noch wenige Herzen hat.\0"
-    "Deutsch\0"
     "%s von GitHub laden\0"
     "Update von GitHub laden\0"
     "Los\0"
@@ -1260,7 +1248,6 @@ static const char menu_lang_text[] =
     "Ganzzahlige Skalierung\0"
     "Auflösung der 3D-Grafik (1x = 400x240, wie beim 3DS). Höhere Werte machen sie schärfer.\0"
     "Interne 3D-Auflösung\0"
-    "Italienisch\0"
     "Erst Fenster zusammenlegen (F5)\0"
     "Ein Fenster\0"
     "Anordnung der Bildschirme in einem Fenster (F2).\0"
@@ -1271,6 +1258,7 @@ static const char menu_lang_text[] =
     "LIVE-VORSCHAU\0"
     "Beschriftung\0"
     "Spielsprache durch ALBW_LANGUAGE festgelegt\0"
+    "Sprache dieses Menüs. Automatisch: die Spielsprache, wenn du eine gewählt hast, sonst die Sprache deines Computers oder Handys. Ändert sich sofort.\0"
     "Oben groß\0"
     "Neueste: %s\0"
     "Bildschirmanordnung\0"
@@ -1293,6 +1281,7 @@ static const char menu_lang_text[] =
     "Gesamtlautstärke\0"
     "Gesamtlautstärke des Spiels (0\302\240% bis 100\302\240%).\0"
     "Menügröße\0"
+    "Menüsprache\0"
     "Stumm im Hintergrund\0"
     "Benötigt die Übersetzungsdateien im Ordner chinese (siehe README). Neustart des Spiels erforderlich.\0"
     "Benötigt die Übersetzungsdateien im Ordner portuguese (siehe README). Neustart des Spiels erforderlich.\0"
@@ -1339,7 +1328,6 @@ static const char menu_lang_text[] =
     "Bild im Bild\0"
     "Gerät für die Tonausgabe. „Systemstandard“ folgt dem Betriebssystem; der Wechsel wirkt sofort.\0"
     "Programmversion\0"
-    "Portugiesisch\0"
     "EINGABE / %s oder Klick: Neue Taste belegen. Entf: Belegung entfernen. RÜCK / %s: Standard wiederherstellen.\0"
     "Drücke eine Controllertaste; Zurück bricht ab\0"
     "Drücke eine Controllertaste; Esc bricht ab\0"
@@ -1454,7 +1442,6 @@ static const char menu_lang_text[] =
     "Weich: sanfte Übergänge (bilinear). Scharf: harte Pixelkanten (nearest-neighbor).\0"
     "Vergrößert die Bildschirme nur auf ganze Vielfache der 3DS-Auflösung.\0"
     "Leertaste\0"
-    "Spanisch\0"
     "Erzeugen\0"
     "Gegner wählen\0"
     "Neben Link erzeugen\0"
@@ -1480,6 +1467,7 @@ static const char menu_lang_text[] =
     "Bereich / Eintrag antippen   |   Liste wischen   |   X: Schließen\0"
     "Eingabegerät\0"
     "Texturfilter\0"
+    "Die Menüsprache konnte nicht gespeichert werden. Sie gilt, bis du das Spiel schließt.\0"
     "Der Update-Hinweis erscheint wieder\0"
     "Update-Hinweis für 24 Stunden ausgeblendet\0"
     "Nur bis zum Beenden: in Slot %d gespeichert (%s)\0"
@@ -1590,7 +1578,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copia qui i file della traduzione, poi riavvia il gioco.\0"
     "Versione dell'applicazione.\0"
     "Applica\0"
-    "Arabo\0"
     "Nomi in arabo visibili solo con il gioco in arabo\0"
     "A ogni avvio chiede a GitHub se c'è una versione più recente. La richiesta contiene la versione del gioco e il tag dell'ultima risposta di GitHub (ETag), se riutilizzabile; GitHub vede anche il tuo indirizzo IP.\0"
     "All'avvio\0"
@@ -1598,6 +1585,7 @@ static const char menu_lang_text[] =
     "Dispositivo audio\0"
     "Auto\0"
     "Controllo automatico aggiornamenti\0"
+    "Auto: %s\0"
     "Texture di Azahar\0"
     "Copia di backup non riuscita: file di salvataggio invariati\0"
     "Inizia a scrivere la diagnostica (stderr) in last-run.log se il gioco è stato avviato da terminale.\0"
@@ -1650,7 +1638,6 @@ static const char menu_lang_text[] =
     "Impossibile scrivere in %s\0"
     "Impossibile scrivere la segnalazione in %s\0"
     "Verifica…\0"
-    "Cinese\0"
     "Scegli cartella\0"
     "Sceglie quale schermo del 3DS sta davanti dove i due si sovrappongono (F4).\0"
     "Sceglie quali finestre degli schermi del 3DS restano visibili (F2).\0"
@@ -1717,7 +1704,6 @@ static const char menu_lang_text[] =
     "Velocità di gioco\0"
     "Attiva\0"
     "Attivo\0"
-    "Inglese\0"
     "INVIO\0"
     "INVIO / %s: assegna; CANC: rimuovi; BACKSPACE / %s: ripristina. T / clic sulla levetta destra: alterna a ogni pressione (una mantiene l'azione, l'altra la termina).\0"
     "INVIO: conferma   |   Esc: annulla\0"
@@ -1738,13 +1724,11 @@ static const char menu_lang_text[] =
     "Nebbia disattivata\0"
     "Nebbia attivata\0"
     "Frequenza fotogrammi\0"
-    "Francese\0"
     "Schermo davanti (F4)\0"
     "Schermo intero\0"
     "Schermo intero (F11)\0"
     "Lingua del gioco\0"
     "Lieve vibrazione a doppio battito quando a Link restano pochi cuori.\0"
-    "Tedesco\0"
     "Scarica %s da GitHub\0"
     "Scarica l'aggiornamento da GitHub\0"
     "Vai\0"
@@ -1761,7 +1745,6 @@ static const char menu_lang_text[] =
     "Scala intera\0"
     "Risoluzione interna del 3D (1x = 400x240, nativa). Con valori più alti il 3D è più nitido.\0"
     "Risoluzione interna 3D\0"
-    "Italiano\0"
     "Prima passa a \"Finestra unica\" (F5)\0"
     "Finestra unica\0"
     "Disposizione degli schermi nella finestra unica (F2).\0"
@@ -1772,6 +1755,7 @@ static const char menu_lang_text[] =
     "ANTEPRIMA\0"
     "Del controller\0"
     "Lingua bloccata da ALBW_LANGUAGE\0"
+    "Lingua di questo menu. Auto: la lingua del gioco se ne hai scelta una, altrimenti quella del computer o del telefono. Cambia subito.\0"
     "Superiore grande\0"
     "Ultima: %s\0"
     "Disposizione schermi\0"
@@ -1794,6 +1778,7 @@ static const char menu_lang_text[] =
     "Volume generale\0"
     "Volume generale dell'audio del gioco (dallo 0% al 100%).\0"
     "Dimensioni del menu\0"
+    "Lingua del menu\0"
     "Silenzia in background\0"
     "Richiede i file della traduzione nella cartella chinese (vedi README). Riavvia il gioco per applicare la modifica.\0"
     "Richiede i file della traduzione nella cartella portuguese (vedi README). Riavvia il gioco per applicare la modifica.\0"
@@ -1840,7 +1825,6 @@ static const char menu_lang_text[] =
     "Picture in picture\0"
     "Dispositivo di riproduzione. \"Di sistema\" segue la scelta del sistema operativo; il cambio è immediato.\0"
     "Versione del port\0"
-    "Portoghese\0"
     "Premi INVIO / %s o clicca per assegnare un nuovo tasto o pulsante. CANC: rimuovi; BACKSPACE / %s: ripristina.\0"
     "Premi un pulsante del controller o annulla con Indietro\0"
     "Premi un pulsante del controller o annulla con Esc\0"
@@ -1955,7 +1939,6 @@ static const char menu_lang_text[] =
     "Morbido: ingrandimento bilineare. Nitido: pixel dai bordi netti (nearest-neighbor).\0"
     "Ingrandisce gli schermi solo per multipli interi della risoluzione nativa del 3DS.\0"
     "Spazio\0"
-    "Spagnolo\0"
     "Genera\0"
     "Nemico da generare\0"
     "Genera accanto a Link\0"
@@ -1981,6 +1964,7 @@ static const char menu_lang_text[] =
     "Tocca sezione / voce   |   Scorri elenco   |   X: chiudi\0"
     "Dispositivo da configurare\0"
     "Filtro texture\0"
+    "Impossibile salvare la lingua del menu. Resta attiva fino alla chiusura del gioco.\0"
     "L'avviso di aggiornamento è di nuovo attivo\0"
     "Avviso di aggiornamento nascosto per 24 ore\0"
     "Solo per questa sessione: stato %d salvato (%s)\0"
@@ -2091,7 +2075,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copia aquí los archivos de traducción y reinicia el juego.\0"
     "Versión de este programa.\0"
     "Aplicar\0"
-    "Árabe\0"
     "Los nombres árabes solo se ven con el juego en árabe\0"
     "Pregunta a GitHub en cada inicio si hay una versión nueva. Envía la versión del juego y, si se puede reutilizar, la etiqueta de la última respuesta de GitHub (ETag); GitHub también ve tu dirección IP.\0"
     "Al iniciar\0"
@@ -2099,6 +2082,7 @@ static const char menu_lang_text[] =
     "Dispositivo de audio\0"
     "Auto\0"
     "Búsqueda automática de actualizaciones\0"
+    "Auto: %s\0"
     "Texturas de Azahar\0"
     "Falló la copia de seguridad: las partidas no han cambiado\0"
     "Empieza a escribir el diagnóstico (stderr) en last-run.log si el juego se inició desde una terminal.\0"
@@ -2151,7 +2135,6 @@ static const char menu_lang_text[] =
     "No se puede escribir en %s\0"
     "No se puede escribir el informe en %s\0"
     "Comprobando…\0"
-    "Chino\0"
     "Elegir carpeta\0"
     "Elige qué pantalla de la 3DS queda delante donde se superponen (F4).\0"
     "Elige qué ventanas de la 3DS se muestran (F2).\0"
@@ -2218,7 +2201,6 @@ static const char menu_lang_text[] =
     "Velocidad del juego\0"
     "Activar\0"
     "Activado\0"
-    "Inglés\0"
     "Intro\0"
     "Intro / %s: asignar; Supr: borrar; Retroceso / %s: restablecer. T / clic en el stick derecho: alternar al pulsar (una pulsación mantiene la acción, otra la termina).\0"
     "Intro: confirmar   |   Esc: cancelar\0"
@@ -2239,13 +2221,11 @@ static const char menu_lang_text[] =
     "Niebla desactivada\0"
     "Niebla activada\0"
     "Frecuencia de fotogramas\0"
-    "Francés\0"
     "Pantalla delantera (F4)\0"
     "Pantalla completa\0"
     "Pantalla completa (F11)\0"
     "Idioma del juego\0"
     "Vibración suave, como un doble latido, cuando a Link le quedan pocos corazones.\0"
-    "Alemán\0"
     "Obtener %s en GitHub\0"
     "Obtener la actualización en GitHub\0"
     "Ir\0"
@@ -2262,7 +2242,6 @@ static const char menu_lang_text[] =
     "Escala entera\0"
     "Resolución de la imagen 3D (1x = 400x240, la original). Los valores más altos la hacen más nítida.\0"
     "Resolución interna 3D\0"
-    "Italiano\0"
     "Primero elige «Una ventana» (F5)\0"
     "Una ventana\0"
     "Disposición de las pantallas en una sola ventana (F2).\0"
@@ -2273,6 +2252,7 @@ static const char menu_lang_text[] =
     "VISTA PREVIA\0"
     "Según el mando\0"
     "Idioma fijado por ALBW_LANGUAGE\0"
+    "Idioma de este menú. Auto: el idioma del juego si elegiste uno; si no, el de tu ordenador o teléfono. Cambia al momento.\0"
     "Superior grande\0"
     "Última: %s\0"
     "Disposición\0"
@@ -2295,6 +2275,7 @@ static const char menu_lang_text[] =
     "Volumen general\0"
     "Volumen general del sonido del juego (de 0\302\240% a 100\302\240%).\0"
     "Tamaño del menú\0"
+    "Idioma del menú\0"
     "Silenciar en segundo plano\0"
     "Necesita los archivos de traducción en la carpeta chinese (consulta README). Reinicia el juego para aplicar el cambio.\0"
     "Necesita los archivos de traducción en la carpeta portuguese (consulta README). Reinicia el juego para aplicar el cambio.\0"
@@ -2341,7 +2322,6 @@ static const char menu_lang_text[] =
     "Imagen en imagen\0"
     "Dispositivo de reproducción. «El del sistema» es el que elige el sistema operativo; cambia al instante.\0"
     "Versión del port\0"
-    "Portugués\0"
     "Pulsa Intro / %s o haz clic para asignar otra tecla o botón. Supr: borrar; Retroceso / %s: restablecer.\0"
     "Pulsa un botón del mando o cancela con Atrás\0"
     "Pulsa un botón del mando o cancela con Esc\0"
@@ -2456,7 +2436,6 @@ static const char menu_lang_text[] =
     "Suave: bordes difusos (bilineal). Nítido: píxeles marcados (vecino más cercano).\0"
     "Ajusta las pantallas a múltiplos enteros de la resolución original de la 3DS.\0"
     "Espacio\0"
-    "Español\0"
     "Crear\0"
     "Elegir enemigo\0"
     "Crear junto a Link\0"
@@ -2482,6 +2461,7 @@ static const char menu_lang_text[] =
     "Toca sección / opción   |   Desliza la lista   |   X: cerrar\0"
     "Dispositivo a configurar\0"
     "Filtrado de texturas\0"
+    "No se puede guardar el idioma del menú. Dura hasta que cierres el juego.\0"
     "El aviso de actualización vuelve a mostrarse\0"
     "Aviso de actualización oculto durante 24 horas\0"
     "Solo en esta sesión: estado %d guardado (%s)\0"
@@ -2592,7 +2572,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: انسخ ملفات الترجمة إلى هنا، ثم أعد تشغيل اللعبة.\0"
     "رقم إصدار البرنامج.\0"
     "تطبيق\0"
-    "العربية\0"
     "الاسم العربي لا يظهر إلا واللعبة بالعربية\0"
     "سؤال GitHub عن إصدار أحدث عند كل تشغيل للعبة. يحمل الطلب رقم إصدار اللعبة، ووسم آخر رد من GitHub (ETag) إن أمكن استخدام ذلك الرد من جديد. ويرى GitHub أيضا عنوان IP الخاص بالجهاز.\0"
     "عند البدء\0"
@@ -2600,6 +2579,7 @@ static const char menu_lang_text[] =
     "جهاز الصوت\0"
     "تلقائي\0"
     "البحث التلقائي عن تحديثات\0"
+    "تلقائي: %s\0"
     "نسيج Azahar\0"
     "تعذر إنشاء نسخة احتياطية: لم تتغير ملفات الحفظ\0"
     "بدء كتابة رسائل التشخيص (stderr) في last-run.log إذا تم تشغيل اللعبة من الطرفية.\0"
@@ -2652,7 +2632,6 @@ static const char menu_lang_text[] =
     "تعذرت الكتابة في %s\0"
     "تعذرت كتابة التقرير في %s\0"
     "يتم الفحص…\0"
-    "الصينية\0"
     "اختيار مجلد\0"
     "اختيار شاشة 3DS التي تظهر في المقدمة عند تداخل الشاشتين (F4).\0"
     "اختيار النوافذ التي تبقى ظاهرة من نافذتي شاشتي 3DS (F2).\0"
@@ -2719,7 +2698,6 @@ static const char menu_lang_text[] =
     "سرعة اللعبة\0"
     "تفعيل\0"
     "تم التفعيل\0"
-    "الإنجليزية\0"
     "Enter\0"
     "Enter / %s للربط، Delete للمسح، Backspace / %s لاستعادة الافتراضي. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي الفعل مستمرا، والتالية تنهيه).\0"
     "Enter: تأكيد   |   Esc: إلغاء\0"
@@ -2740,13 +2718,11 @@ static const char menu_lang_text[] =
     "تم إخفاء الضباب\0"
     "تم إظهار الضباب\0"
     "معدل الإطارات\0"
-    "الفرنسية\0"
     "الشاشة في المقدمة (F4)\0"
     "ملء الشاشة\0"
     "ملء الشاشة (F11)\0"
     "لغة اللعبة\0"
     "اهتزاز خفيف بنبضتين متتاليتين، كدقات القلب، عندما تقل قلوب لينك.\0"
-    "الألمانية\0"
     "تنزيل %s من GitHub\0"
     "تنزيل التحديث من GitHub\0"
     "انتقال\0"
@@ -2763,7 +2739,6 @@ static const char menu_lang_text[] =
     "تكبير بعدد صحيح\0"
     "دقة الرسم الداخلية (1x هي دقة 3DS الأصلية: 400x240). القيم الأعلى تزيد وضوح الرسوم ثلاثية الأبعاد.\0"
     "الدقة الداخلية\0"
-    "الإيطالية\0"
     "اجمع النافذتين أولا (F5)\0"
     "نافذة واحدة\0"
     "ترتيب الشاشتين داخل النافذة الواحدة (F2).\0"
@@ -2774,6 +2749,7 @@ static const char menu_lang_text[] =
     "معاينة مباشرة\0"
     "كما هو مطبوع\0"
     "اللغة مثبتة عبر المتغير ALBW_LANGUAGE\0"
+    "لغة هذه القائمة. تلقائي: لغة اللعبة إن سبق اختيارها، وإلا فلغة الكمبيوتر أو الهاتف. يتم التغيير في الحال.\0"
     "العلوية أكبر\0"
     "الأحدث: %s\0"
     "ترتيب الشاشات\0"
@@ -2796,6 +2772,7 @@ static const char menu_lang_text[] =
     "مستوى الصوت\0"
     "مستوى صوت اللعبة كلها (0% إلى 100%).\0"
     "حجم القائمة\0"
+    "لغة القائمة\0"
     "كتم الصوت في الخلفية\0"
     "تلزم ملفات الترجمة في مجلد chinese (انظر README). أعد تشغيل اللعبة لتطبيق التغيير.\0"
     "تلزم ملفات الترجمة في مجلد portuguese (انظر README). أعد تشغيل اللعبة لتطبيق التغيير.\0"
@@ -2842,7 +2819,6 @@ static const char menu_lang_text[] =
     "صورة داخل صورة\0"
     "الجهاز الذي يخرج منه الصوت. «افتراضي النظام» يتبع اختيار نظام التشغيل. يسري التغيير فورا.\0"
     "إصدار البرنامج\0"
-    "البرتغالية\0"
     "اضغط على Enter / %s أو انقر لربط مفتاح أو زر جديد. Delete للمسح، Backspace / %s لاستعادة الافتراضي.\0"
     "اضغط على زر في وحدة التحكم، أو على زر الرجوع للإلغاء\0"
     "اضغط على زر في وحدة التحكم، أو على Esc للإلغاء\0"
@@ -2957,7 +2933,6 @@ static const char menu_lang_text[] =
     "«ناعمة»: تكبير الصورة بحواف متدرجة. «حادة»: تكبيرها مع إبقاء حواف البكسلات واضحة.\0"
     "تكبير الشاشتين بمضاعفات صحيحة فقط لدقة 3DS الأصلية.\0"
     "مسافة\0"
-    "الإسبانية\0"
     "إضافة\0"
     "العدو المختار\0"
     "إضافة العدو بجوار لينك\0"
@@ -2983,6 +2958,7 @@ static const char menu_lang_text[] =
     "لمس: قسم أو عنصر   |   تمرير: تحريك القائمة   |   X: إغلاق\0"
     "جهاز الإدخال\0"
     "تصفية النسيج\0"
+    "تعذر حفظ لغة القائمة. تبقى حتى إغلاق اللعبة.\0"
     "عاد إشعار التحديث إلى الظهور\0"
     "تم إخفاء إشعار التحديث لمدة 24 ساعة\0"
     "لهذه الجلسة فقط: تم حفظ الحالة %d (%s)\0"
@@ -3093,7 +3069,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copie os arquivos da tradução aqui e reinicie o jogo.\0"
     "Versão deste programa.\0"
     "Aplicar\0"
-    "Árabe\0"
     "Nomes em árabe só aparecem com o jogo em árabe\0"
     "Pergunta ao GitHub se há uma versão mais nova a cada início do jogo. O pedido leva a versão do jogo e, quando reutilizável, a etiqueta da última resposta do GitHub (ETag); o GitHub também vê seu endereço IP.\0"
     "Ao iniciar\0"
@@ -3101,6 +3076,7 @@ static const char menu_lang_text[] =
     "Dispositivo de áudio\0"
     "Auto\0"
     "Verificar atualizações ao iniciar\0"
+    "Auto: %s\0"
     "Texturas do Azahar\0"
     "Falha no backup: os jogos salvos não foram alterados\0"
     "Começa a gravar os diagnósticos (stderr) em last-run.log se o jogo foi iniciado pelo terminal.\0"
@@ -3153,7 +3129,6 @@ static const char menu_lang_text[] =
     "Não foi possível gravar %s\0"
     "Não foi possível gravar o relatório em %s\0"
     "Verificando…\0"
-    "Chinês\0"
     "Escolher pasta\0"
     "Escolhe qual tela do 3DS fica na frente quando as duas se sobrepõem (F4).\0"
     "Escolhe quais janelas das telas do 3DS ficam visíveis (F2).\0"
@@ -3220,7 +3195,6 @@ static const char menu_lang_text[] =
     "Velocidade do jogo\0"
     "Ativar\0"
     "Ativado\0"
-    "Inglês\0"
     "Enter\0"
     "Enter / %s: atribuir. Delete: limpar. Backspace / %s: padrão. T / clique no analógico direito: alternar ao pressionar (a primeira pressão mantém a ação, a segunda a encerra).\0"
     "Enter: confirmar   |   Esc: cancelar\0"
@@ -3241,13 +3215,11 @@ static const char menu_lang_text[] =
     "Névoa desativada\0"
     "Névoa ativada\0"
     "Taxa de quadros\0"
-    "Francês\0"
     "Tela da frente (F4)\0"
     "Tela cheia\0"
     "Tela cheia (F11)\0"
     "Idioma do jogo\0"
     "Vibração leve, como uma batida dupla do coração, quando Link tem poucos corações.\0"
-    "Alemão\0"
     "Obter %s no GitHub\0"
     "Obter a atualização no GitHub\0"
     "Ir\0"
@@ -3264,7 +3236,6 @@ static const char menu_lang_text[] =
     "Escala inteira\0"
     "Resolução em que o 3D é desenhado (1x = 400x240, a nativa). Valores maiores deixam o 3D mais nítido.\0"
     "Resolução interna 3D\0"
-    "Italiano\0"
     "Una as janelas antes (F5)\0"
     "Uma janela\0"
     "Disposição das telas em uma única janela (F2).\0"
@@ -3275,6 +3246,7 @@ static const char menu_lang_text[] =
     "PRÉVIA AO VIVO\0"
     "Do controle\0"
     "Idioma fixado por ALBW_LANGUAGE\0"
+    "Idioma deste menu. Auto: o idioma do jogo, se você escolheu um; senão, o do seu computador ou celular. Muda na hora.\0"
     "Superior maior\0"
     "Última: %s\0"
     "Disposição\0"
@@ -3297,6 +3269,7 @@ static const char menu_lang_text[] =
     "Volume geral\0"
     "Volume geral do som do jogo (0% a 100%).\0"
     "Tamanho do menu\0"
+    "Idioma do menu\0"
     "Silenciar em segundo plano\0"
     "Requer os arquivos da tradução na pasta chinese (veja o README). Reinicie o jogo para aplicar a alteração.\0"
     "Requer os arquivos da tradução na pasta portuguese (veja o README). Reinicie o jogo para aplicar a alteração.\0"
@@ -3343,7 +3316,6 @@ static const char menu_lang_text[] =
     "Sobrepostas\0"
     "Dispositivo de reprodução. \"Do sistema\" segue a escolha do sistema operacional; a troca é imediata.\0"
     "Versão do port\0"
-    "Português\0"
     "Enter / %s ou clique: atribuir uma tecla ou um botão. Delete: limpar. Backspace / %s: padrão.\0"
     "Pressione um botão do controle ou cancele com Voltar\0"
     "Pressione um botão do controle ou cancele com Esc\0"
@@ -3458,7 +3430,6 @@ static const char menu_lang_text[] =
     "Ampliação da imagem: Suave (bilinear) ou Nítida (vizinho mais próximo).\0"
     "Limita o tamanho das telas a múltiplos inteiros da resolução nativa do 3DS.\0"
     "Espaço\0"
-    "Espanhol\0"
     "Criar\0"
     "Inimigo a criar\0"
     "Criar ao lado de Link\0"
@@ -3484,6 +3455,7 @@ static const char menu_lang_text[] =
     "Toque: seção / item   |   Deslize: rolar a lista   |   X: fechar\0"
     "Dispositivo a configurar\0"
     "Filtragem de texturas\0"
+    "Não foi possível salvar o idioma do menu. Ele vale até você fechar o jogo.\0"
     "O aviso de atualização voltou\0"
     "Aviso de atualização oculto por 24 horas\0"
     "Só nesta sessão: estado %d salvo (%s)\0"
@@ -3594,7 +3566,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese：将翻译文件复制到此处，然后重新启动游戏。\0"
     "此程序的版本。\0"
     "应用\0"
-    "阿拉伯语\0"
     "阿拉伯文名字仅在游戏语言为阿拉伯语时显示\0"
     "每次启动游戏时，向 GitHub 查询是否有新版本。请求中包含游戏版本；如果可以沿用 GitHub 上次的应答，还包含该应答的标记（ETag）。GitHub 也会看到你的 IP 地址。\0"
     "启动时\0"
@@ -3602,6 +3573,7 @@ static const char menu_lang_text[] =
     "音频设备\0"
     "自动\0"
     "自动检查更新\0"
+    "自动：%s\0"
     "Azahar 纹理\0"
     "备份失败：存档未作任何更改\0"
     "从终端启动游戏时，开始将诊断信息（stderr）写入 last-run.log。\0"
@@ -3654,7 +3626,6 @@ static const char menu_lang_text[] =
     "无法写入 %s\0"
     "无法将报告写入 %s\0"
     "正在检查…\0"
-    "中文\0"
     "选择文件夹\0"
     "选择两个 3DS 屏幕重叠时哪个显示在前（F4）。\0"
     "选择显示哪些 3DS 屏幕的窗口（F2）。\0"
@@ -3721,7 +3692,6 @@ static const char menu_lang_text[] =
     "游戏速度\0"
     "启用\0"
     "已启用\0"
-    "英语\0"
     "Enter\0"
     "Enter / %s：绑定。Delete：清除。Backspace / %s：恢复默认。T / 按下右摇杆：开启或关闭“点按切换”（按一次持续生效，再按一次停止）。\0"
     "Enter 确认   |   Esc 取消\0"
@@ -3742,13 +3712,11 @@ static const char menu_lang_text[] =
     "远景雾效已关闭\0"
     "远景雾效已开启\0"
     "帧率\0"
-    "法语\0"
     "显示在前的屏幕（F4）\0"
     "全屏\0"
     "全屏（F11）\0"
     "游戏语言\0"
     "林克剩余的心不多时，手柄会像心跳一样，每次轻轻震动两下。\0"
-    "德语\0"
     "从 GitHub 获取 %s\0"
     "从 GitHub 获取更新\0"
     "传送\0"
@@ -3765,7 +3733,6 @@ static const char menu_lang_text[] =
     "整数缩放\0"
     "3D 画面的内部分辨率（1x = 400x240，3DS 原始分辨率）。数值越高，3D 画面越清晰。\0"
     "3D 内部分辨率\0"
-    "意大利语\0"
     "请先合并窗口（F5）\0"
     "单窗口\0"
     "单窗口时两个屏幕的排列方式（F2）。\0"
@@ -3776,6 +3743,7 @@ static const char menu_lang_text[] =
     "实时预览\0"
     "以手柄为准\0"
     "游戏语言已由 ALBW_LANGUAGE 锁定\0"
+    "此菜单的语言。自动：使用你选择的游戏语言；未选择时，使用电脑或手机的语言。立即生效。\0"
     "上屏幕放大\0"
     "最新版本 %s\0"
     "屏幕布局\0"
@@ -3798,6 +3766,7 @@ static const char menu_lang_text[] =
     "主音量\0"
     "游戏的主音量（0% 至 100%）。\0"
     "菜单大小\0"
+    "菜单语言\0"
     "后台静音\0"
     "需要 chinese 文件夹中的翻译文件（见 README）。重新启动游戏后生效。\0"
     "需要 portuguese 文件夹中的翻译文件（见 README）。重新启动游戏后生效。\0"
@@ -3844,7 +3813,6 @@ static const char menu_lang_text[] =
     "画中画\0"
     "播放声音的设备。选择“系统默认”时，跟随操作系统的设置；切换后立即生效。\0"
     "程序版本\0"
-    "葡萄牙语\0"
     "Enter / %s 或点击：绑定新的按键。Delete：清除。Backspace / %s：恢复默认。\0"
     "请按下手柄按钮，或按返回键取消\0"
     "请按下手柄按钮，或按 Esc 取消\0"
@@ -3959,7 +3927,6 @@ static const char menu_lang_text[] =
     "平滑：双线性缩放，边缘柔和。锐利：最近邻缩放，像素边缘分明。\0"
     "将屏幕大小限定为 3DS 原始分辨率的整数倍。\0"
     "空格\0"
-    "西班牙语\0"
     "生成\0"
     "要生成的敌人\0"
     "在林克旁边生成\0"
@@ -3985,6 +3952,7 @@ static const char menu_lang_text[] =
     "点击分类 / 项目   |   滑动列表   |   X 关闭\0"
     "输入设备\0"
     "纹理过滤\0"
+    "无法保存菜单语言。关闭游戏前一直有效。\0"
     "已恢复更新通知\0"
     "更新通知将隐藏 24 小时\0"
     "仅本次运行可用：已保存到存档位 %d（%s）\0"
@@ -4054,227 +4022,227 @@ static const char menu_lang_text[] =
 static const uint32_t menu_lang_text_at[ML_COUNT][MENU_LANG_TEXTS + 1] = {
     [ML_FR] = {1, 8, 29, 50, 69, 88, 101, 148, 189, 211, 247, 285, 299, 329, 395, 455,
         496, 521, 578, 610, 660, 684, 731, 755, 825, 851, 873, 901, 904, 925, 942, 1189,
-        1200, 1210, 1238, 1283, 1368, 1432, 1510, 1586, 1594, 1742, 1893, 1919, 1929, 1935, 1989, 2234,
-        2248, 2421, 2434, 2439, 2471, 2487, 2554, 2650, 2659, 2670, 2682, 2700, 2716, 2732, 2744, 2759,
-        2771, 2795, 2807, 2822, 2837, 2850, 2873, 2959, 3004, 3027, 3127, 3135, 3162, 3192, 3246, 3285,
-        3338, 3375, 3428, 3484, 3565, 3587, 3630, 3672, 3729, 3799, 3851, 3921, 3971, 4036, 4094, 4137,
-        4172, 4208, 4264, 4300, 4332, 4413, 4442, 4482, 4499, 4507, 4526, 4606, 4666, 4685, 4707, 4729,
-        4749, 4837, 4858, 4916, 4955, 5036, 5047, 5231, 5240, 5261, 5271, 5287, 5393, 5403, 5411, 5468,
-        5627, 5651, 5722, 5748, 5758, 5765, 5862, 5880, 5906, 5931, 5935, 5950, 5960, 5973, 6062, 6185,
-        6198, 6209, 6229, 6241, 6251, 6269, 6298, 6334, 6342, 6356, 6411, 6470, 6541, 6610, 6689, 6711,
-        6722, 6828, 6930, 6941, 7045, 7060, 7094, 7099, 7116, 7131, 7139, 7147, 7155, 7163, 7344, 7389,
-        7403, 7512, 7608, 7651, 7698, 7712, 7724, 7737, 7744, 7748, 7811, 7889, 7947, 8033, 8056, 8075,
-        8095, 8105, 8127, 8140, 8159, 8173, 8274, 8283, 8305, 8340, 8346, 8482, 8578, 8597, 8790, 8803,
-        8826, 8833, 8890, 8905, 8915, 8933, 9041, 9064, 9072, 9110, 9123, 9170, 9244, 9252, 9305, 9482,
-        9500, 9514, 9548, 9561, 9577, 9589, 9613, 9703, 9787, 9855, 9869, 9970, 10096, 10117, 10134, 10149,
-        10166, 10228, 10236, 10263, 10286, 10310, 10327, 10376, 10391, 10419, 10539, 10662, 10818, 10831, 10869, 10894,
-        10906, 10954, 11029, 11104, 11116, 11173, 11187, 11204, 11225, 11239, 11255, 11258, 11262, 11281, 11285, 11312,
-        11401, 11420, 11427, 11452, 11473, 11516, 11561, 11782, 11819, 11832, 11863, 11937, 11954, 11979, 12000, 12023,
-        12043, 12137, 12146, 12176, 12189, 12304, 12323, 12333, 12446, 12510, 12574, 12589, 12606, 12633, 12641, 12667,
-        12689, 12704, 12715, 12820, 12857, 12865, 12894, 12921, 12948, 12963, 13153, 13249, 13290, 13300, 13320, 13376,
-        13389, 13425, 13447, 13486, 13522, 13616, 13656, 13852, 13867, 13886, 13915, 13934, 13975, 14012, 14056, 14068,
-        14101, 14180, 14253, 14264, 14367, 14377, 14397, 14410, 14431, 14450, 14465, 14480, 14500, 14513, 14709, 14784,
-        14808, 14827, 14853, 14897, 14922, 14942, 14993, 15046, 15058, 15150, 15178, 15204, 15230, 15258, 15298, 15369,
-        15431, 15498, 15527, 15535, 15552, 15562, 15576, 15594, 15669, 15747, 15769, 15816, 15846, 15913, 15952, 16049,
-        16073, 16090, 16121, 16136, 16228, 16243, 16258, 16278, 16325, 16372, 16409, 16417, 16428, 16450, 16538, 16563,
-        16593, 16600, 16613, 16632, 16647, 16670, 16676, 16759, 16840, 16847, 16856, 16863, 16880, 16905, 16945, 16971,
-        16989, 17141, 17152, 17173, 17241, 17267, 17277, 17358, 17384, 17499, 17508, 17520, 17538, 17645, 17739, 17747,
-        17850, 17922, 17941, 17963, 17999, 18046, 18099, 18150, 18199, 18283, 18294, 18312, 18328, 18344, 18355, 18370,
-        18413, 18435, 18452, 18469, 18480, 18496, 18543, 18556, 18623, 18776, 18853, 18917, 18930, 19001, 19057, 19097,
-        19112, 19138, 19163, 19199, 19222, 19236, 19277, 19408, 19479, 19503, 19511, 19529, 19554, 19570, 19586, 19603,
-        19616, 19640, 19655, 19665, 19674, 19755, 19771, 19814, 19826, 19849, 19882, 19888, 19894, 19930, 19968, 20025,
-        20039, 20045, 20052, 20060, 0},
-    [ML_DE] = {20078, 20085, 20107, 20128, 20148, 20171, 20184, 20223, 20264, 20286, 20322, 20358, 20372, 20415, 20468, 20523,
-        20559, 20585, 20644, 20686, 20740, 20758, 20801, 20828, 20885, 20914, 20933, 20959, 20962, 20982, 20999, 21216,
-        21227, 21237, 21265, 21309, 21386, 21445, 21505, 21563, 21573, 21716, 21862, 21888, 21900, 21909, 21966, 22166,
-        22177, 22350, 22362, 22374, 22400, 22416, 22469, 22557, 22563, 22571, 22590, 22603, 22613, 22623, 22634, 22648,
-        22660, 22676, 22690, 22704, 22719, 22732, 22746, 22827, 22871, 22885, 22969, 22979, 23007, 23042, 23083, 23118,
-        23157, 23194, 23242, 23290, 23369, 23394, 23429, 23473, 23543, 23591, 23657, 23710, 23760, 23807, 23852, 23891,
-        23931, 23974, 24025, 24069, 24098, 24168, 24197, 24249, 24267, 24278, 24293, 24368, 24431, 24448, 24465, 24483,
-        24499, 24606, 24624, 24685, 24731, 24831, 24851, 25023, 25031, 25073, 25085, 25097, 25218, 25227, 25238, 25283,
-        25424, 25453, 25516, 25542, 25552, 25561, 25654, 25673, 25697, 25721, 25728, 25735, 25753, 25771, 25856, 25979,
-        25998, 26015, 26042, 26051, 26065, 26078, 26099, 26131, 26140, 26153, 26196, 26249, 26325, 26387, 26477, 26492,
-        26499, 26570, 26661, 26667, 26762, 26775, 26808, 26813, 26825, 26846, 26858, 26872, 26881, 26889, 27036, 27078,
-        27092, 27197, 27295, 27337, 27379, 27392, 27402, 27418, 27433, 27439, 27494, 27560, 27618, 27710, 27729, 27748,
-        27757, 27770, 27795, 27804, 27819, 27832, 27920, 27928, 27948, 27972, 27976, 28122, 28233, 28250, 28404, 28428,
-        28450, 28459, 28516, 28530, 28543, 28566, 28657, 28679, 28691, 28723, 28735, 28784, 28856, 28865, 28911, 29074,
-        29088, 29101, 29145, 29156, 29168, 29188, 29205, 29289, 29375, 29441, 29456, 29547, 29659, 29680, 29696, 29714,
-        29733, 29795, 29805, 29826, 29851, 29872, 29890, 29938, 29951, 29972, 30075, 30181, 30306, 30322, 30361, 30384,
-        30399, 30450, 30516, 30587, 30597, 30646, 30661, 30675, 30694, 30710, 30726, 30729, 30733, 30746, 30750, 30769,
-        30868, 30885, 30893, 30911, 30935, 30983, 31028, 31182, 31208, 31216, 31241, 31304, 31319, 31341, 31363, 31384,
-        31399, 31486, 31495, 31527, 31540, 31641, 31657, 31671, 31781, 31829, 31873, 31893, 31911, 31936, 31945, 31966,
-        31985, 31998, 32009, 32112, 32139, 32147, 32180, 32209, 32229, 32243, 32407, 32491, 32533, 32543, 32563, 32610,
-        32626, 32657, 32674, 32720, 32747, 32829, 32863, 33057, 33071, 33084, 33113, 33131, 33163, 33198, 33244, 33256,
-        33281, 33366, 33432, 33450, 33534, 33541, 33555, 33569, 33587, 33602, 33610, 33624, 33639, 33649, 33821, 33894,
-        33919, 33940, 33957, 33997, 34022, 34037, 34075, 34107, 34119, 34209, 34231, 34259, 34286, 34307, 34344, 34404,
-        34455, 34514, 34539, 34551, 34562, 34568, 34577, 34593, 34670, 34731, 34755, 34798, 34838, 34898, 34933, 35019,
-        35039, 35052, 35082, 35096, 35189, 35206, 35223, 35245, 35282, 35318, 35360, 35374, 35391, 35419, 35483, 35515,
-        35552, 35560, 35572, 35593, 35607, 35624, 35630, 35714, 35787, 35797, 35806, 35815, 35830, 35850, 35897, 35921,
-        35940, 36089, 36097, 36118, 36177, 36203, 36213, 36274, 36297, 36396, 36403, 36418, 36438, 36542, 36639, 36648,
-        36741, 36808, 36822, 36835, 36871, 36915, 36964, 37009, 37059, 37135, 37142, 37154, 37163, 37172, 37183, 37196,
-        37237, 37258, 37271, 37284, 37295, 37318, 37365, 37378, 37435, 37569, 37649, 37716, 37723, 37782, 37825, 37852,
-        37872, 37887, 37901, 37945, 37972, 37992, 38030, 38144, 38227, 38250, 38256, 38265, 38291, 38303, 38316, 38326,
-        38336, 38357, 38370, 38378, 38390, 38466, 38484, 38525, 38535, 38558, 38607, 38614, 38623, 38652, 38688, 38742,
-        38753, 38758, 38766, 38773, 0},
-    [ML_IT] = {38787, 38792, 38814, 38838, 38858, 38881, 38894, 38932, 38969, 38987, 39018, 39048, 39063, 39110, 39165, 39219,
-        39254, 39277, 39337, 39377, 39419, 39435, 39480, 39504, 39578, 39607, 39621, 39641, 39644, 39664, 39684, 39913,
-        39923, 39931, 39954, 39994, 40066, 40121, 40194, 40265, 40274, 40415, 40559, 40587, 40595, 40601, 40651, 40865,
-        40875, 41040, 41058, 41063, 41098, 41116, 41176, 41277, 41286, 41296, 41311, 41329, 41344, 41359, 41371, 41391,
-        41404, 41426, 41439, 41456, 41471, 41482, 41502, 41600, 41645, 41665, 41751, 41759, 41783, 41809, 41850, 41887,
-        41929, 41964, 42012, 42067, 42142, 42165, 42208, 42249, 42299, 42342, 42390, 42440, 42474, 42517, 42557, 42593,
-        42623, 42657, 42712, 42742, 42766, 42848, 42875, 42918, 42930, 42937, 42953, 43029, 43097, 43117, 43141, 43163,
-        43181, 43274, 43295, 43348, 43384, 43477, 43488, 43642, 43651, 43673, 43682, 43695, 43805, 43815, 43826, 43870,
-        44021, 44058, 44127, 44152, 44160, 44166, 44258, 44280, 44308, 44333, 44340, 44355, 44372, 44393, 44479, 44595,
-        44614, 44629, 44659, 44671, 44681, 44697, 44728, 44769, 44777, 44790, 44850, 44913, 44990, 45058, 45140, 45164,
-        45172, 45251, 45333, 45340, 45440, 45453, 45488, 45494, 45505, 45524, 45531, 45538, 45546, 45552, 45717, 45752,
-        45770, 45878, 45972, 46010, 46044, 46057, 46066, 46079, 46086, 46092, 46146, 46216, 46273, 46369, 46388, 46404,
-        46425, 46434, 46455, 46470, 46491, 46508, 46577, 46585, 46606, 46640, 46644, 46779, 46875, 46889, 47073, 47098,
-        47112, 47121, 47174, 47184, 47193, 47206, 47300, 47323, 47332, 47368, 47383, 47437, 47504, 47513, 47576, 47759,
-        47769, 47784, 47817, 47834, 47845, 47866, 47888, 47983, 48077, 48151, 48169, 48262, 48381, 48399, 48417, 48429,
-        48443, 48508, 48520, 48548, 48566, 48593, 48609, 48666, 48686, 48709, 48824, 48942, 49069, 49087, 49127, 49151,
-        49169, 49216, 49286, 49351, 49368, 49418, 49435, 49457, 49473, 49487, 49506, 49509, 49512, 49534, 49538, 49565,
-        49651, 49670, 49675, 49694, 49716, 49772, 49806, 49980, 50019, 50028, 50057, 50123, 50140, 50163, 50183, 50203,
-        50225, 50319, 50328, 50358, 50377, 50482, 50500, 50511, 50621, 50677, 50728, 50749, 50767, 50785, 50795, 50825,
-        50844, 50862, 50873, 50982, 51014, 51019, 51044, 51070, 51090, 51105, 51287, 51374, 51407, 51416, 51435, 51487,
-        51502, 51533, 51556, 51606, 51641, 51731, 51768, 51955, 51966, 51985, 52016, 52033, 52078, 52115, 52166, 52174,
-        52198, 52265, 52331, 52344, 52435, 52444, 52462, 52490, 52512, 52532, 52540, 52554, 52571, 52577, 52751, 52814,
-        52826, 52846, 52866, 52891, 52908, 52925, 52971, 52997, 53005, 53091, 53125, 53147, 53176, 53210, 53252, 53309,
-        53357, 53422, 53448, 53456, 53467, 53473, 53482, 53498, 53575, 53641, 53668, 53707, 53752, 53813, 53846, 53928,
-        53947, 53958, 53985, 53996, 54084, 54100, 54116, 54137, 54184, 54231, 54277, 54283, 54292, 54314, 54391, 54418,
-        54451, 54459, 54471, 54491, 54506, 54532, 54540, 54624, 54707, 54714, 54723, 54730, 54749, 54771, 54810, 54834,
-        54852, 55000, 55009, 55025, 55096, 55117, 55127, 55188, 55213, 55318, 55326, 55337, 55358, 55469, 55566, 55572,
-        55659, 55716, 55743, 55758, 55803, 55847, 55895, 55945, 55997, 56074, 56084, 56102, 56117, 56132, 56143, 56156,
-        56196, 56215, 56229, 56241, 56252, 56270, 56310, 56326, 56384, 56517, 56597, 56664, 56678, 56744, 56796, 56838,
-        56851, 56878, 56898, 56948, 56966, 56982, 57022, 57135, 57210, 57233, 57243, 57266, 57300, 57319, 57337, 57358,
-        57377, 57407, 57421, 57430, 57437, 57507, 57521, 57559, 57565, 57596, 57642, 57650, 57657, 57718, 57755, 57812,
-        57829, 57834, 57840, 57846, 0},
-    [ML_ES] = {57864, 57871, 57893, 57915, 57934, 57950, 57964, 58001, 58032, 58051, 58084, 58117, 58131, 58167, 58212, 58251,
-        58278, 58304, 58362, 58402, 58448, 58470, 58521, 58544, 58624, 58653, 58671, 58688, 58691, 58709, 58727, 58957,
-        58968, 58977, 59000, 59041, 59114, 59170, 59245, 59323, 59332, 59477, 59625, 59652, 59660, 59667, 59722, 59929,
-        59940, 60125, 60146, 60151, 60192, 60211, 60270, 60373, 60379, 60388, 60403, 60420, 60434, 60448, 60455, 60474,
-        60487, 60511, 60527, 60547, 60565, 60582, 60606, 60714, 60761, 60785, 60882, 60891, 60914, 60939, 60981, 61017,
-        61063, 61096, 61145, 61198, 61274, 61294, 61336, 61380, 61424, 61474, 61525, 61573, 61607, 61650, 61693, 61730,
-        61763, 61799, 61848, 61879, 61903, 61986, 62013, 62051, 62066, 62072, 62087, 62157, 62205, 62229, 62257, 62283,
-        62308, 62408, 62420, 62470, 62508, 62594, 62605, 62758, 62767, 62790, 62800, 62816, 62923, 62933, 62939, 62980,
-        63125, 63154, 63217, 63241, 63251, 63258, 63350, 63366, 63394, 63419, 63427, 63441, 63463, 63489, 63578, 63700,
-        63724, 63747, 63783, 63798, 63807, 63826, 63855, 63894, 63901, 63914, 63967, 64020, 64091, 64156, 64228, 64248,
-        64258, 64358, 64438, 64445, 64557, 64570, 64608, 64615, 64629, 64649, 64657, 64666, 64674, 64680, 64848, 64885,
-        64903, 65020, 65128, 65172, 65209, 65222, 65232, 65247, 65264, 65270, 65338, 65405, 65467, 65567, 65586, 65602,
-        65627, 65636, 65660, 65678, 65702, 65719, 65800, 65808, 65829, 65865, 65868, 66006, 66107, 66124, 66315, 66334,
-        66353, 66362, 66412, 66429, 66438, 66452, 66555, 66578, 66587, 66622, 66634, 66690, 66749, 66757, 66807, 66992,
-        67005, 67021, 67053, 67069, 67081, 67094, 67117, 67205, 67287, 67356, 67376, 67475, 67602, 67621, 67639, 67656,
-        67672, 67731, 67740, 67760, 67788, 67813, 67829, 67886, 67904, 67931, 68051, 68174, 68287, 68297, 68335, 68358,
-        68369, 68430, 68509, 68573, 68584, 68645, 68661, 68674, 68688, 68705, 68721, 68729, 68732, 68749, 68753, 68776,
-        68862, 68884, 68890, 68911, 68938, 68993, 69038, 69228, 69272, 69285, 69315, 69381, 69399, 69424, 69446, 69470,
-        69493, 69567, 69576, 69608, 69625, 69732, 69750, 69761, 69866, 69913, 69957, 69976, 69995, 70013, 70026, 70056,
-        70073, 70090, 70101, 70214, 70249, 70255, 70283, 70310, 70333, 70349, 70528, 70614, 70650, 70659, 70678, 70731,
-        70744, 70776, 70796, 70841, 70876, 70968, 71003, 71188, 71200, 71221, 71247, 71266, 71310, 71350, 71403, 71413,
-        71441, 71516, 71574, 71585, 71667, 71676, 71696, 71724, 71745, 71765, 71775, 71791, 71808, 71815, 71976, 72042,
-        72061, 72081, 72107, 72143, 72163, 72180, 72220, 72247, 72256, 72340, 72375, 72399, 72425, 72460, 72509, 72572,
-        72626, 72689, 72720, 72730, 72750, 72757, 72767, 72787, 72860, 72928, 72953, 72997, 73029, 73089, 73124, 73210,
-        73229, 73241, 73269, 73281, 73358, 73374, 73390, 73411, 73457, 73503, 73546, 73553, 73563, 73584, 73657, 73680,
-        73709, 73719, 73731, 73749, 73765, 73790, 73796, 73880, 73960, 73968, 73977, 73983, 73998, 74017, 74063, 74090,
-        74109, 74263, 74269, 74292, 74360, 74388, 74403, 74464, 74488, 74572, 74580, 74595, 74615, 74729, 74834, 74839,
-        74939, 75002, 75027, 75048, 75094, 75142, 75188, 75227, 75282, 75361, 75370, 75387, 75401, 75415, 75426, 75439,
-        75488, 75508, 75520, 75529, 75539, 75555, 75594, 75607, 75669, 75812, 75895, 75970, 75985, 76037, 76081, 76116,
-        76133, 76153, 76169, 76213, 76235, 76252, 76296, 76402, 76483, 76506, 76514, 76535, 76558, 76574, 76588, 76604,
-        76624, 76655, 76669, 76678, 76685, 76761, 76775, 76814, 76822, 76852, 76885, 76893, 76907, 76975, 77016, 77069,
-        77087, 77092, 77097, 77103, 0},
-    [ML_AR] = {77121, 77126, 77157, 77191, 77218, 77252, 77268, 77325, 77382, 77408, 77444, 77495, 77508, 77576, 77647, 77718,
-        77758, 77802, 77907, 77981, 78056, 78084, 78157, 78192, 78286, 78325, 78343, 78376, 78380, 78403, 78428, 78741,
-        78759, 78776, 78819, 78896, 79037, 79147, 79223, 79301, 79312, 79484, 79659, 79695, 79706, 79721, 79798, 80093,
-        80111, 80359, 80379, 80392, 80440, 80456, 80541, 80669, 80684, 80699, 80729, 80764, 80786, 80808, 80821, 80847,
-        80871, 80897, 80917, 80939, 80961, 80981, 81009, 81158, 81228, 81256, 81373, 81384, 81408, 81435, 81484, 81524,
-        81585, 81618, 81676, 81742, 81818, 81843, 81900, 81936, 81992, 82048, 82113, 82171, 82215, 82274, 82319, 82360,
-        82393, 82424, 82466, 82515, 82539, 82622, 82656, 82701, 82722, 82737, 82759, 82864, 82960, 82997, 83036, 83075,
-        83112, 83251, 83274, 83338, 83391, 83503, 83532, 83811, 83820, 83883, 83894, 83916, 84066, 84081, 84099, 84161,
-        84370, 84419, 84518, 84569, 84582, 84589, 84713, 84742, 84779, 84812, 84821, 84830, 84861, 84894, 85013, 85185,
-        85218, 85249, 85291, 85306, 85317, 85340, 85395, 85461, 85468, 85488, 85557, 85631, 85749, 85834, 85946, 85975,
-        85992, 86138, 86255, 86268, 86407, 86422, 86466, 86477, 86497, 86519, 86530, 86550, 86571, 86577, 86814, 86854,
-        86876, 87036, 87170, 87233, 87288, 87319, 87334, 87357, 87377, 87390, 87477, 87583, 87682, 87806, 87835, 87864,
-        87890, 87907, 87945, 87965, 87991, 88011, 88130, 88149, 88175, 88213, 88226, 88405, 88545, 88573, 88821, 88848,
-        88868, 88890, 88964, 88986, 88997, 89026, 89191, 89219, 89238, 89280, 89302, 89375, 89480, 89506, 89604, 89878,
-        89904, 89927, 89985, 90009, 90026, 90052, 90076, 90190, 90304, 90387, 90407, 90543, 90707, 90736, 90768, 90791,
-        90809, 90883, 90894, 90918, 90951, 91009, 91031, 91089, 91111, 91149, 91285, 91424, 91653, 91685, 91740, 91794,
-        91815, 91893, 92004, 92091, 92114, 92192, 92213, 92235, 92265, 92283, 92323, 92334, 92345, 92367, 92378, 92417,
-        92524, 92555, 92562, 92589, 92616, 92663, 92724, 92971, 93025, 93045, 93079, 93179, 93202, 93235, 93268, 93308,
-        93334, 93447, 93467, 93526, 93553, 93716, 93744, 93765, 93918, 94013, 94094, 94118, 94148, 94179, 94192, 94233,
-        94261, 94285, 94305, 94492, 94542, 94551, 94590, 94630, 94664, 94695, 94923, 95033, 95081, 95103, 95135, 95215,
-        95247, 95318, 95340, 95402, 95433, 95553, 95620, 95943, 95958, 95992, 96037, 96072, 96141, 96203, 96265, 96291,
-        96337, 96435, 96547, 96573, 96679, 96692, 96716, 96746, 96774, 96806, 96822, 96842, 96871, 96893, 97213, 97321,
-        97341, 97376, 97403, 97439, 97464, 97493, 97557, 97618, 97634, 97752, 97786, 97830, 97859, 97893, 97950, 98049,
-        98136, 98216, 98247, 98262, 98280, 98287, 98297, 98319, 98437, 98555, 98582, 98643, 98699, 98785, 98844, 98963,
-        98994, 99005, 99058, 99081, 99186, 99206, 99226, 99251, 99324, 99397, 99445, 99454, 99466, 99497, 99606, 99643,
-        99699, 99715, 99722, 99744, 99759, 99792, 99803, 99951, 100043, 100054, 100073, 100084, 100110, 100152, 100201, 100230,
-        100250, 100470, 100481, 100509, 100584, 100617, 100637, 100734, 100771, 100930, 100950, 100978, 101008, 101183, 101332, 101339,
-        101480, 101573, 101597, 101621, 101674, 101737, 101800, 101876, 101956, 102064, 102079, 102114, 102136, 102158, 102178, 102193,
-        102251, 102271, 102285, 102296, 102316, 102351, 102398, 102417, 102491, 102678, 102798, 102892, 102903, 102980, 103050, 103097,
-        103121, 103152, 103176, 103248, 103282, 103312, 103374, 103540, 103667, 103702, 103713, 103733, 103761, 103789, 103815, 103841,
-        103861, 103892, 103912, 103927, 103936, 104045, 104063, 104142, 104149, 104190, 104240, 104254, 104280, 104379, 104431, 104492,
-        104521, 104532, 104543, 104554, 0},
-    [ML_PT] = {104571, 104576, 104598, 104622, 104641, 104660, 104674, 104714, 104749, 104765, 104798, 104831, 104846, 104884, 104937, 104985,
-        105014, 105043, 105098, 105129, 105179, 105198, 105241, 105266, 105330, 105357, 105373, 105393, 105396, 105414, 105431, 105664,
-        105675, 105686, 105713, 105758, 105829, 105884, 105938, 105995, 106005, 106145, 106288, 106312, 106320, 106327, 106377, 106594,
-        106605, 106783, 106805, 106810, 106846, 106865, 106919, 107016, 107022, 107031, 107045, 107064, 107079, 107094, 107101, 107121,
-        107134, 107159, 107173, 107190, 107206, 107219, 107241, 107326, 107367, 107389, 107480, 107489, 107519, 107551, 107600, 107644,
-        107695, 107732, 107783, 107839, 107921, 107947, 107986, 108036, 108085, 108140, 108195, 108259, 108308, 108367, 108414, 108455,
-        108491, 108528, 108581, 108616, 108646, 108726, 108755, 108800, 108815, 108823, 108838, 108913, 108974, 108998, 109025, 109051,
-        109074, 109164, 109181, 109233, 109263, 109343, 109354, 109520, 109529, 109551, 109561, 109576, 109666, 109676, 109685, 109737,
-        109882, 109914, 109981, 110008, 110018, 110025, 110125, 110152, 110173, 110199, 110207, 110221, 110238, 110258, 110343, 110456,
-        110475, 110491, 110519, 110527, 110536, 110548, 110569, 110614, 110621, 110634, 110684, 110744, 110810, 110874, 110948, 110970,
-        110980, 111069, 111138, 111145, 111234, 111247, 111274, 111280, 111291, 111310, 111317, 111325, 111333, 111339, 111520, 111557,
-        111571, 111679, 111775, 111817, 111854, 111870, 111879, 111894, 111901, 111906, 111964, 112034, 112095, 112189, 112207, 112222,
-        112238, 112247, 112267, 112278, 112295, 112310, 112398, 112406, 112425, 112457, 112460, 112586, 112677, 112685, 112881, 112904,
-        112931, 112946, 113002, 113018, 113027, 113042, 113147, 113170, 113179, 113205, 113216, 113266, 113350, 113358, 113412, 113597,
-        113613, 113625, 113657, 113672, 113684, 113697, 113713, 113800, 113882, 113948, 113965, 114059, 114172, 114193, 114213, 114225,
-        114239, 114291, 114306, 114324, 114345, 114371, 114384, 114425, 114441, 114468, 114579, 114693, 114822, 114835, 114871, 114894,
-        114905, 114953, 115029, 115091, 115102, 115157, 115172, 115190, 115206, 115220, 115239, 115242, 115247, 115268, 115272, 115298,
-        115389, 115407, 115413, 115429, 115449, 115503, 115537, 115740, 115777, 115785, 115819, 115886, 115904, 115928, 115949, 115973,
-        115994, 116075, 116083, 116115, 116127, 116230, 116246, 116257, 116353, 116407, 116458, 116477, 116495, 116518, 116522, 116545,
-        116565, 116581, 116592, 116684, 116722, 116727, 116751, 116777, 116797, 116810, 116964, 117054, 117092, 117103, 117124, 117171,
-        117186, 117220, 117239, 117277, 117313, 117397, 117434, 117627, 117637, 117651, 117679, 117696, 117732, 117761, 117801, 117811,
-        117835, 117906, 117959, 117970, 118066, 118076, 118093, 118108, 118129, 118150, 118158, 118172, 118187, 118202, 118390, 118450,
-        118466, 118488, 118510, 118542, 118561, 118576, 118611, 118645, 118651, 118732, 118752, 118773, 118791, 118811, 118842, 118894,
-        118937, 118999, 119027, 119033, 119049, 119058, 119071, 119088, 119161, 119228, 119254, 119297, 119332, 119392, 119441, 119522,
-        119544, 119556, 119581, 119593, 119677, 119689, 119701, 119726, 119769, 119812, 119845, 119851, 119860, 119879, 119952, 119974,
-        120001, 120009, 120021, 120039, 120054, 120079, 120085, 120161, 120240, 120248, 120257, 120263, 120279, 120301, 120336, 120360,
-        120375, 120523, 120531, 120544, 120601, 120619, 120628, 120702, 120726, 120819, 120827, 120838, 120858, 120968, 121066, 121072,
-        121167, 121234, 121259, 121281, 121313, 121356, 121396, 121440, 121492, 121564, 121573, 121592, 121607, 121622, 121633, 121646,
-        121688, 121710, 121727, 121736, 121746, 121763, 121801, 121813, 121872, 122010, 122088, 122154, 122168, 122232, 122287, 122330,
-        122346, 122372, 122396, 122452, 122476, 122495, 122529, 122646, 122733, 122756, 122762, 122782, 122804, 122821, 122838, 122854,
-        122871, 122899, 122912, 122920, 122926, 122998, 123012, 123051, 123058, 123080, 123124, 123132, 123143, 123178, 123209, 123255,
-        123264, 123269, 123275, 123282, 0},
-    [ML_ZH] = {123299, 123304, 123328, 123349, 123370, 123388, 123403, 123441, 123479, 123502, 123528, 123560, 123573, 123606, 123663, 123720,
-        123762, 123781, 123838, 123880, 123925, 123946, 124000, 124027, 124090, 124117, 124138, 124174, 124178, 124200, 124222, 124447,
-        124461, 124474, 124499, 124542, 124623, 124685, 124739, 124796, 124803, 124949, 125098, 125120, 125127, 125140, 125201, 125416,
-        125426, 125583, 125596, 125603, 125622, 125636, 125676, 125759, 125772, 125782, 125798, 125814, 125827, 125840, 125847, 125860,
-        125873, 125886, 125898, 125910, 125922, 125934, 125947, 126041, 126091, 126104, 126173, 126180, 126198, 126219, 126255, 126285,
-        126320, 126347, 126384, 126430, 126498, 126514, 126550, 126581, 126612, 126640, 126692, 126732, 126757, 126788, 126827, 126860,
-        126882, 126907, 126932, 126957, 126975, 127027, 127043, 127068, 127084, 127091, 127107, 127169, 127219, 127232, 127245, 127258,
-        127271, 127346, 127356, 127404, 127435, 127499, 127512, 127657, 127664, 127692, 127699, 127709, 127784, 127794, 127801, 127841,
-        127980, 128002, 128054, 128079, 128086, 128093, 128180, 128199, 128225, 128244, 128251, 128261, 128274, 128287, 128364, 128472,
-        128485, 128498, 128517, 128524, 128537, 128549, 128570, 128601, 128608, 128618, 128667, 128722, 128786, 128841, 128899, 128918,
-        128925, 129053, 129125, 129138, 129213, 129223, 129259, 129263, 129276, 129289, 129296, 129306, 129313, 129319, 129498, 129528,
-        129541, 129647, 129742, 129790, 129826, 129848, 129859, 129872, 129879, 129886, 129931, 129992, 130050, 130141, 130163, 130185,
-        130192, 130199, 130229, 130236, 130252, 130265, 130350, 130357, 130378, 130402, 130409, 130551, 130649, 130656, 130836, 130849,
-        130868, 130878, 130912, 130925, 130932, 130945, 131052, 131071, 131084, 131111, 131121, 131172, 131227, 131234, 131286, 131443,
-        131456, 131472, 131512, 131528, 131544, 131557, 131573, 131640, 131704, 131753, 131763, 131850, 131959, 131986, 132008, 132024,
-        132037, 132106, 132119, 132143, 132162, 132184, 132194, 132233, 132246, 132259, 132351, 132446, 132577, 132590, 132615, 132646,
-        132659, 132702, 132775, 132851, 132864, 132907, 132923, 132948, 132961, 132971, 132996, 133003, 133007, 133023, 133027, 133052,
-        133140, 133153, 133160, 133182, 133204, 133258, 133298, 133440, 133470, 133480, 133502, 133560, 133582, 133604, 133626, 133639,
-        133652, 133713, 133723, 133754, 133764, 133873, 133886, 133899, 133994, 134040, 134082, 134104, 134126, 134144, 134151, 134182,
-        134201, 134214, 134224, 134334, 134368, 134375, 134400, 134425, 134446, 134459, 134618, 134710, 134741, 134754, 134777, 134831,
-        134850, 134901, 134914, 134948, 134970, 135046, 135077, 135259, 135266, 135276, 135295, 135314, 135345, 135367, 135398, 135411,
-        135439, 135509, 135576, 135586, 135662, 135669, 135682, 135698, 135711, 135724, 135737, 135756, 135772, 135785, 135961, 136031,
-        136044, 136054, 136074, 136105, 136132, 136148, 136179, 136209, 136219, 136324, 136346, 136379, 136410, 136432, 136475, 136531,
-        136578, 136641, 136662, 136669, 136676, 136683, 136693, 136700, 136767, 136841, 136869, 136910, 136938, 136987, 137009, 137079,
-        137106, 137117, 137160, 137167, 137234, 137241, 137254, 137275, 137324, 137373, 137413, 137420, 137430, 137446, 137522, 137553,
-        137590, 137603, 137611, 137626, 137635, 137653, 137660, 137751, 137811, 137818, 137831, 137838, 137857, 137879, 137921, 137940,
-        137959, 138102, 138109, 138122, 138175, 138196, 138206, 138279, 138298, 138419, 138432, 138445, 138461, 138582, 138692, 138699,
-        138782, 138838, 138851, 138864, 138886, 138918, 138975, 139020, 139065, 139131, 139141, 139157, 139170, 139183, 139193, 139203,
-        139244, 139263, 139273, 139280, 139290, 139318, 139352, 139373, 139427, 139545, 139631, 139696, 139703, 139763, 139803, 139825,
-        139838, 139857, 139870, 139917, 139936, 139952, 139986, 140077, 140200, 140224, 140231, 140244, 140269, 140282, 140295, 140308,
-        140315, 140336, 140351, 140358, 140365, 140438, 140453, 140496, 140503, 140540, 140565, 140569, 140579, 140619, 140660, 140706,
-        140719, 140723, 140727, 140731, 0},
+        1200, 1210, 1238, 1283, 1368, 1432, 1510, 1586, 1594, 1742, 1893, 1919, 1929, 1983, 2228, 2242,
+        2415, 2428, 2433, 2465, 2476, 2492, 2559, 2655, 2664, 2675, 2687, 2705, 2721, 2737, 2749, 2764,
+        2776, 2800, 2812, 2827, 2842, 2855, 2878, 2964, 3009, 3032, 3132, 3140, 3167, 3197, 3251, 3290,
+        3343, 3380, 3433, 3489, 3570, 3592, 3635, 3677, 3734, 3804, 3856, 3926, 3976, 4041, 4099, 4142,
+        4177, 4213, 4269, 4305, 4337, 4418, 4447, 4487, 4504, 4523, 4603, 4663, 4682, 4704, 4726, 4746,
+        4834, 4855, 4913, 4952, 5033, 5044, 5228, 5237, 5258, 5268, 5284, 5390, 5400, 5408, 5465, 5624,
+        5648, 5719, 5745, 5755, 5762, 5859, 5877, 5903, 5928, 5932, 5947, 5957, 5970, 6059, 6182, 6195,
+        6206, 6226, 6238, 6248, 6266, 6295, 6331, 6339, 6353, 6408, 6467, 6538, 6607, 6686, 6708, 6719,
+        6825, 6927, 6938, 7042, 7057, 7091, 7096, 7113, 7128, 7136, 7144, 7152, 7333, 7378, 7392, 7501,
+        7597, 7640, 7687, 7701, 7713, 7726, 7733, 7737, 7800, 7878, 7936, 8022, 8045, 8064, 8084, 8106,
+        8119, 8138, 8152, 8253, 8275, 8310, 8316, 8452, 8548, 8567, 8760, 8773, 8796, 8803, 8860, 8875,
+        8885, 8903, 9011, 9034, 9072, 9085, 9132, 9206, 9214, 9267, 9444, 9462, 9476, 9510, 9652, 9665,
+        9681, 9693, 9717, 9807, 9891, 9959, 9973, 10074, 10200, 10221, 10238, 10253, 10270, 10332, 10340, 10367,
+        10390, 10414, 10431, 10480, 10495, 10510, 10538, 10658, 10781, 10937, 10950, 10988, 11013, 11025, 11073, 11148,
+        11223, 11235, 11292, 11306, 11323, 11344, 11358, 11374, 11377, 11381, 11400, 11404, 11431, 11520, 11539, 11546,
+        11571, 11592, 11635, 11680, 11901, 11938, 11951, 11982, 12056, 12073, 12098, 12119, 12142, 12162, 12256, 12265,
+        12295, 12308, 12423, 12442, 12555, 12619, 12683, 12698, 12715, 12742, 12750, 12776, 12798, 12813, 12824, 12929,
+        12966, 12974, 13003, 13030, 13057, 13072, 13262, 13358, 13399, 13409, 13429, 13485, 13498, 13534, 13556, 13595,
+        13631, 13725, 13765, 13961, 13976, 13995, 14024, 14043, 14084, 14121, 14165, 14177, 14210, 14289, 14362, 14373,
+        14476, 14486, 14506, 14519, 14540, 14559, 14574, 14589, 14609, 14622, 14818, 14893, 14917, 14936, 14962, 15006,
+        15031, 15051, 15102, 15155, 15167, 15259, 15287, 15313, 15339, 15367, 15407, 15478, 15540, 15607, 15636, 15644,
+        15661, 15671, 15685, 15703, 15778, 15856, 15878, 15925, 15955, 16022, 16061, 16158, 16182, 16199, 16230, 16245,
+        16337, 16352, 16367, 16387, 16434, 16481, 16518, 16526, 16537, 16559, 16647, 16672, 16702, 16709, 16722, 16741,
+        16756, 16779, 16785, 16868, 16949, 16956, 16963, 16980, 17005, 17045, 17071, 17089, 17241, 17252, 17273, 17341,
+        17367, 17377, 17458, 17484, 17599, 17608, 17620, 17638, 17745, 17839, 17847, 17950, 18022, 18041, 18063, 18149,
+        18185, 18232, 18285, 18336, 18385, 18469, 18480, 18498, 18514, 18530, 18541, 18556, 18599, 18621, 18638, 18655,
+        18666, 18682, 18729, 18742, 18809, 18962, 19039, 19103, 19116, 19187, 19243, 19283, 19298, 19324, 19349, 19385,
+        19408, 19422, 19463, 19594, 19665, 19689, 19697, 19715, 19740, 19756, 19772, 19789, 19802, 19826, 19841, 19851,
+        19860, 19941, 19957, 20000, 20012, 20035, 20068, 20074, 20080, 20116, 20154, 20211, 20225, 20231, 20238, 20246,
+        0},
+    [ML_DE] = {20264, 20271, 20293, 20314, 20334, 20357, 20370, 20409, 20450, 20472, 20508, 20544, 20558, 20601, 20654, 20709,
+        20745, 20771, 20830, 20872, 20926, 20944, 20987, 21014, 21071, 21100, 21119, 21145, 21148, 21168, 21185, 21402,
+        21413, 21423, 21451, 21495, 21572, 21631, 21691, 21749, 21759, 21902, 22048, 22074, 22086, 22143, 22343, 22354,
+        22527, 22539, 22551, 22577, 22593, 22609, 22662, 22750, 22756, 22764, 22783, 22796, 22806, 22816, 22827, 22841,
+        22853, 22869, 22883, 22897, 22912, 22925, 22939, 23020, 23064, 23078, 23162, 23172, 23200, 23235, 23276, 23311,
+        23350, 23387, 23435, 23483, 23562, 23587, 23622, 23666, 23736, 23784, 23850, 23903, 23953, 24000, 24045, 24084,
+        24124, 24167, 24218, 24262, 24291, 24361, 24390, 24442, 24460, 24475, 24550, 24613, 24630, 24647, 24665, 24681,
+        24788, 24806, 24867, 24913, 25013, 25033, 25205, 25213, 25255, 25267, 25279, 25400, 25409, 25420, 25465, 25606,
+        25635, 25698, 25724, 25734, 25743, 25836, 25855, 25879, 25903, 25910, 25917, 25935, 25953, 26038, 26161, 26180,
+        26197, 26224, 26233, 26247, 26260, 26281, 26313, 26322, 26335, 26378, 26431, 26507, 26569, 26659, 26674, 26681,
+        26752, 26843, 26849, 26944, 26957, 26990, 26995, 27007, 27028, 27040, 27054, 27062, 27209, 27251, 27265, 27370,
+        27468, 27510, 27552, 27565, 27575, 27591, 27606, 27612, 27667, 27733, 27791, 27883, 27902, 27921, 27930, 27955,
+        27964, 27979, 27992, 28080, 28100, 28124, 28128, 28274, 28385, 28402, 28556, 28580, 28602, 28611, 28668, 28682,
+        28695, 28718, 28809, 28831, 28863, 28875, 28924, 28996, 29005, 29051, 29214, 29228, 29241, 29285, 29436, 29447,
+        29459, 29479, 29496, 29580, 29666, 29732, 29747, 29838, 29950, 29971, 29987, 30005, 30024, 30086, 30096, 30117,
+        30142, 30163, 30181, 30229, 30242, 30255, 30276, 30379, 30485, 30610, 30626, 30665, 30688, 30703, 30754, 30820,
+        30891, 30901, 30950, 30965, 30979, 30998, 31014, 31030, 31033, 31037, 31050, 31054, 31073, 31172, 31189, 31197,
+        31215, 31239, 31287, 31332, 31486, 31512, 31520, 31545, 31608, 31623, 31645, 31667, 31688, 31703, 31790, 31799,
+        31831, 31844, 31945, 31961, 32071, 32119, 32163, 32183, 32201, 32226, 32235, 32256, 32275, 32288, 32299, 32402,
+        32429, 32437, 32470, 32499, 32519, 32533, 32697, 32781, 32823, 32833, 32853, 32900, 32916, 32947, 32964, 33010,
+        33037, 33119, 33153, 33347, 33361, 33374, 33403, 33421, 33453, 33488, 33534, 33546, 33571, 33656, 33722, 33740,
+        33824, 33831, 33845, 33859, 33877, 33892, 33900, 33914, 33929, 33939, 34111, 34184, 34209, 34230, 34247, 34287,
+        34312, 34327, 34365, 34397, 34409, 34499, 34521, 34549, 34576, 34597, 34634, 34694, 34745, 34804, 34829, 34841,
+        34852, 34858, 34867, 34883, 34960, 35021, 35045, 35088, 35128, 35188, 35223, 35309, 35329, 35342, 35372, 35386,
+        35479, 35496, 35513, 35535, 35572, 35608, 35650, 35664, 35681, 35709, 35773, 35805, 35842, 35850, 35862, 35883,
+        35897, 35914, 35920, 36004, 36077, 36087, 36096, 36111, 36131, 36178, 36202, 36221, 36370, 36378, 36399, 36458,
+        36484, 36494, 36555, 36578, 36677, 36684, 36699, 36719, 36823, 36920, 36929, 37022, 37089, 37103, 37116, 37204,
+        37240, 37284, 37333, 37378, 37428, 37504, 37511, 37523, 37532, 37541, 37552, 37565, 37606, 37627, 37640, 37653,
+        37664, 37687, 37734, 37747, 37804, 37938, 38018, 38085, 38092, 38151, 38194, 38221, 38241, 38256, 38270, 38314,
+        38341, 38361, 38399, 38513, 38596, 38619, 38625, 38634, 38660, 38672, 38685, 38695, 38705, 38726, 38739, 38747,
+        38759, 38835, 38853, 38894, 38904, 38927, 38976, 38983, 38992, 39021, 39057, 39111, 39122, 39127, 39135, 39142,
+        0},
+    [ML_IT] = {39156, 39161, 39183, 39207, 39227, 39250, 39263, 39301, 39338, 39356, 39387, 39417, 39432, 39479, 39534, 39588,
+        39623, 39646, 39706, 39746, 39788, 39804, 39849, 39873, 39947, 39976, 39990, 40010, 40013, 40033, 40053, 40282,
+        40292, 40300, 40323, 40363, 40435, 40490, 40563, 40634, 40643, 40784, 40928, 40956, 40964, 41014, 41228, 41238,
+        41403, 41421, 41426, 41461, 41470, 41488, 41548, 41649, 41658, 41668, 41683, 41701, 41716, 41731, 41743, 41763,
+        41776, 41798, 41811, 41828, 41843, 41854, 41874, 41972, 42017, 42037, 42123, 42131, 42155, 42181, 42222, 42259,
+        42301, 42336, 42384, 42439, 42514, 42537, 42580, 42621, 42671, 42714, 42762, 42812, 42846, 42889, 42929, 42965,
+        42995, 43029, 43084, 43114, 43138, 43220, 43247, 43290, 43302, 43318, 43394, 43462, 43482, 43506, 43528, 43546,
+        43639, 43660, 43713, 43749, 43842, 43853, 44007, 44016, 44038, 44047, 44060, 44170, 44180, 44191, 44235, 44386,
+        44423, 44492, 44517, 44525, 44531, 44623, 44645, 44673, 44698, 44705, 44720, 44737, 44758, 44844, 44960, 44979,
+        44994, 45024, 45036, 45046, 45062, 45093, 45134, 45142, 45155, 45215, 45278, 45355, 45423, 45505, 45529, 45537,
+        45616, 45698, 45705, 45805, 45818, 45853, 45859, 45870, 45889, 45896, 45903, 45909, 46074, 46109, 46127, 46235,
+        46329, 46367, 46401, 46414, 46423, 46436, 46443, 46449, 46503, 46573, 46630, 46726, 46745, 46761, 46782, 46803,
+        46818, 46839, 46856, 46925, 46946, 46980, 46984, 47119, 47215, 47229, 47413, 47438, 47452, 47461, 47514, 47524,
+        47533, 47546, 47640, 47663, 47699, 47714, 47768, 47835, 47844, 47907, 48090, 48100, 48115, 48148, 48281, 48298,
+        48309, 48330, 48352, 48447, 48541, 48615, 48633, 48726, 48845, 48863, 48881, 48893, 48907, 48972, 48984, 49012,
+        49030, 49057, 49073, 49130, 49150, 49166, 49189, 49304, 49422, 49549, 49567, 49607, 49631, 49649, 49696, 49766,
+        49831, 49848, 49898, 49915, 49937, 49953, 49967, 49986, 49989, 49992, 50014, 50018, 50045, 50131, 50150, 50155,
+        50174, 50196, 50252, 50286, 50460, 50499, 50508, 50537, 50603, 50620, 50643, 50663, 50683, 50705, 50799, 50808,
+        50838, 50857, 50962, 50980, 51090, 51146, 51197, 51218, 51236, 51254, 51264, 51294, 51313, 51331, 51342, 51451,
+        51483, 51488, 51513, 51539, 51559, 51574, 51756, 51843, 51876, 51885, 51904, 51956, 51971, 52002, 52025, 52075,
+        52110, 52200, 52237, 52424, 52435, 52454, 52485, 52502, 52547, 52584, 52635, 52643, 52667, 52734, 52800, 52813,
+        52904, 52913, 52931, 52959, 52981, 53001, 53009, 53023, 53040, 53046, 53220, 53283, 53295, 53315, 53335, 53360,
+        53377, 53394, 53440, 53466, 53474, 53560, 53594, 53616, 53645, 53679, 53721, 53778, 53826, 53891, 53917, 53925,
+        53936, 53942, 53951, 53967, 54044, 54110, 54137, 54176, 54221, 54282, 54315, 54397, 54416, 54427, 54454, 54465,
+        54553, 54569, 54585, 54606, 54653, 54700, 54746, 54752, 54761, 54783, 54860, 54887, 54920, 54928, 54940, 54960,
+        54975, 55001, 55009, 55093, 55176, 55183, 55190, 55209, 55231, 55270, 55294, 55312, 55460, 55469, 55485, 55556,
+        55577, 55587, 55648, 55673, 55778, 55786, 55797, 55818, 55929, 56026, 56032, 56119, 56176, 56203, 56218, 56301,
+        56346, 56390, 56438, 56488, 56540, 56617, 56627, 56645, 56660, 56675, 56686, 56699, 56739, 56758, 56772, 56784,
+        56795, 56813, 56853, 56869, 56927, 57060, 57140, 57207, 57221, 57287, 57339, 57381, 57394, 57421, 57441, 57491,
+        57509, 57525, 57565, 57678, 57753, 57776, 57786, 57809, 57843, 57862, 57880, 57901, 57920, 57950, 57964, 57973,
+        57980, 58050, 58064, 58102, 58108, 58139, 58185, 58193, 58200, 58261, 58298, 58355, 58372, 58377, 58383, 58389,
+        0},
+    [ML_ES] = {58407, 58414, 58436, 58458, 58477, 58493, 58507, 58544, 58575, 58594, 58627, 58660, 58674, 58710, 58755, 58794,
+        58821, 58847, 58905, 58945, 58991, 59013, 59064, 59087, 59167, 59196, 59214, 59231, 59234, 59252, 59270, 59500,
+        59511, 59520, 59543, 59584, 59657, 59713, 59788, 59866, 59875, 60020, 60168, 60195, 60203, 60258, 60465, 60476,
+        60661, 60682, 60687, 60728, 60737, 60756, 60815, 60918, 60924, 60933, 60948, 60965, 60979, 60993, 61000, 61019,
+        61032, 61056, 61072, 61092, 61110, 61127, 61151, 61259, 61306, 61330, 61427, 61436, 61459, 61484, 61526, 61562,
+        61608, 61641, 61690, 61743, 61819, 61839, 61881, 61925, 61969, 62019, 62070, 62118, 62152, 62195, 62238, 62275,
+        62308, 62344, 62393, 62424, 62448, 62531, 62558, 62596, 62611, 62626, 62696, 62744, 62768, 62796, 62822, 62847,
+        62947, 62959, 63009, 63047, 63133, 63144, 63297, 63306, 63329, 63339, 63355, 63462, 63472, 63478, 63519, 63664,
+        63693, 63756, 63780, 63790, 63797, 63889, 63905, 63933, 63958, 63966, 63980, 64002, 64028, 64117, 64239, 64263,
+        64286, 64322, 64337, 64346, 64365, 64394, 64433, 64440, 64453, 64506, 64559, 64630, 64695, 64767, 64787, 64797,
+        64897, 64977, 64984, 65096, 65109, 65147, 65154, 65168, 65188, 65196, 65205, 65211, 65379, 65416, 65434, 65551,
+        65659, 65703, 65740, 65753, 65763, 65778, 65795, 65801, 65869, 65936, 65998, 66098, 66117, 66133, 66158, 66182,
+        66200, 66224, 66241, 66322, 66343, 66379, 66382, 66520, 66621, 66638, 66829, 66848, 66867, 66876, 66926, 66943,
+        66952, 66966, 67069, 67092, 67127, 67139, 67195, 67254, 67262, 67312, 67497, 67510, 67526, 67558, 67681, 67697,
+        67709, 67722, 67745, 67833, 67915, 67984, 68004, 68103, 68230, 68249, 68267, 68284, 68300, 68359, 68368, 68388,
+        68416, 68441, 68457, 68514, 68532, 68549, 68576, 68696, 68819, 68932, 68942, 68980, 69003, 69014, 69075, 69154,
+        69218, 69229, 69290, 69306, 69319, 69333, 69350, 69366, 69374, 69377, 69394, 69398, 69421, 69507, 69529, 69535,
+        69556, 69583, 69638, 69683, 69873, 69917, 69930, 69960, 70026, 70044, 70069, 70091, 70115, 70138, 70212, 70221,
+        70253, 70270, 70377, 70395, 70500, 70547, 70591, 70610, 70629, 70647, 70660, 70690, 70707, 70724, 70735, 70848,
+        70883, 70889, 70917, 70944, 70967, 70983, 71162, 71248, 71284, 71293, 71312, 71365, 71378, 71410, 71430, 71475,
+        71510, 71602, 71637, 71822, 71834, 71855, 71881, 71900, 71944, 71984, 72037, 72047, 72075, 72150, 72208, 72219,
+        72301, 72310, 72330, 72358, 72379, 72399, 72409, 72425, 72442, 72449, 72610, 72676, 72695, 72715, 72741, 72777,
+        72797, 72814, 72854, 72881, 72890, 72974, 73009, 73033, 73059, 73094, 73143, 73206, 73260, 73323, 73354, 73364,
+        73384, 73391, 73401, 73421, 73494, 73562, 73587, 73631, 73663, 73723, 73758, 73844, 73863, 73875, 73903, 73915,
+        73992, 74008, 74024, 74045, 74091, 74137, 74180, 74187, 74197, 74218, 74291, 74314, 74343, 74353, 74365, 74383,
+        74399, 74424, 74430, 74514, 74594, 74602, 74608, 74623, 74642, 74688, 74715, 74734, 74888, 74894, 74917, 74985,
+        75013, 75028, 75089, 75113, 75197, 75205, 75220, 75240, 75354, 75459, 75464, 75564, 75627, 75652, 75673, 75747,
+        75793, 75841, 75887, 75926, 75981, 76060, 76069, 76086, 76100, 76114, 76125, 76138, 76187, 76207, 76219, 76228,
+        76238, 76254, 76293, 76306, 76368, 76511, 76594, 76669, 76684, 76736, 76780, 76815, 76832, 76852, 76868, 76912,
+        76934, 76951, 76995, 77101, 77182, 77205, 77213, 77234, 77257, 77273, 77287, 77303, 77323, 77354, 77368, 77377,
+        77384, 77460, 77474, 77513, 77521, 77551, 77584, 77592, 77606, 77674, 77715, 77768, 77786, 77791, 77796, 77802,
+        0},
+    [ML_AR] = {77820, 77825, 77856, 77890, 77917, 77951, 77967, 78024, 78081, 78107, 78143, 78194, 78207, 78275, 78346, 78417,
+        78457, 78501, 78606, 78680, 78755, 78783, 78856, 78891, 78985, 79024, 79042, 79075, 79079, 79102, 79127, 79440,
+        79458, 79475, 79518, 79595, 79736, 79846, 79922, 80000, 80011, 80183, 80358, 80394, 80405, 80482, 80777, 80795,
+        81043, 81063, 81076, 81124, 81141, 81157, 81242, 81370, 81385, 81400, 81430, 81465, 81487, 81509, 81522, 81548,
+        81572, 81598, 81618, 81640, 81662, 81682, 81710, 81859, 81929, 81957, 82074, 82085, 82109, 82136, 82185, 82225,
+        82286, 82319, 82377, 82443, 82519, 82544, 82601, 82637, 82693, 82749, 82814, 82872, 82916, 82975, 83020, 83061,
+        83094, 83125, 83167, 83216, 83240, 83323, 83357, 83402, 83423, 83445, 83550, 83646, 83683, 83722, 83761, 83798,
+        83937, 83960, 84024, 84077, 84189, 84218, 84497, 84506, 84569, 84580, 84602, 84752, 84767, 84785, 84847, 85056,
+        85105, 85204, 85255, 85268, 85275, 85399, 85428, 85465, 85498, 85507, 85516, 85547, 85580, 85699, 85871, 85904,
+        85935, 85977, 85992, 86003, 86026, 86081, 86147, 86154, 86174, 86243, 86317, 86435, 86520, 86632, 86661, 86678,
+        86824, 86941, 86954, 87093, 87108, 87152, 87163, 87183, 87205, 87216, 87236, 87242, 87479, 87519, 87541, 87701,
+        87835, 87898, 87953, 87984, 87999, 88022, 88042, 88055, 88142, 88248, 88347, 88471, 88500, 88529, 88555, 88593,
+        88613, 88639, 88659, 88778, 88804, 88842, 88855, 89034, 89174, 89202, 89450, 89477, 89497, 89519, 89593, 89615,
+        89626, 89655, 89820, 89848, 89890, 89912, 89985, 90090, 90116, 90214, 90488, 90514, 90537, 90595, 90785, 90809,
+        90826, 90852, 90876, 90990, 91104, 91187, 91207, 91343, 91507, 91536, 91568, 91591, 91609, 91683, 91694, 91718,
+        91751, 91809, 91831, 91889, 91911, 91933, 91971, 92107, 92246, 92475, 92507, 92562, 92616, 92637, 92715, 92826,
+        92913, 92936, 93014, 93035, 93057, 93087, 93105, 93145, 93156, 93167, 93189, 93200, 93239, 93346, 93377, 93384,
+        93411, 93438, 93485, 93546, 93793, 93847, 93867, 93901, 94001, 94024, 94057, 94090, 94130, 94156, 94269, 94289,
+        94348, 94375, 94538, 94566, 94719, 94814, 94895, 94919, 94949, 94980, 94993, 95034, 95062, 95086, 95106, 95293,
+        95343, 95352, 95391, 95431, 95465, 95496, 95724, 95834, 95882, 95904, 95936, 96016, 96048, 96119, 96141, 96203,
+        96234, 96354, 96421, 96744, 96759, 96793, 96838, 96873, 96942, 97004, 97066, 97092, 97138, 97236, 97348, 97374,
+        97480, 97493, 97517, 97547, 97575, 97607, 97623, 97643, 97672, 97694, 98014, 98122, 98142, 98177, 98204, 98240,
+        98265, 98294, 98358, 98419, 98435, 98553, 98587, 98631, 98660, 98694, 98751, 98850, 98937, 99017, 99048, 99063,
+        99081, 99088, 99098, 99120, 99238, 99356, 99383, 99444, 99500, 99586, 99645, 99764, 99795, 99806, 99859, 99882,
+        99987, 100007, 100027, 100052, 100125, 100198, 100246, 100255, 100267, 100298, 100407, 100444, 100500, 100516, 100523, 100545,
+        100560, 100593, 100604, 100752, 100844, 100855, 100866, 100892, 100934, 100983, 101012, 101032, 101252, 101263, 101291, 101366,
+        101399, 101419, 101516, 101553, 101712, 101732, 101760, 101790, 101965, 102114, 102121, 102262, 102355, 102379, 102403, 102483,
+        102536, 102599, 102662, 102738, 102818, 102926, 102941, 102976, 102998, 103020, 103040, 103055, 103113, 103133, 103147, 103158,
+        103178, 103213, 103260, 103279, 103353, 103540, 103660, 103754, 103765, 103842, 103912, 103959, 103983, 104014, 104038, 104110,
+        104144, 104174, 104236, 104402, 104529, 104564, 104575, 104595, 104623, 104651, 104677, 104703, 104723, 104754, 104774, 104789,
+        104798, 104907, 104925, 105004, 105011, 105052, 105102, 105116, 105142, 105241, 105293, 105354, 105383, 105394, 105405, 105416,
+        0},
+    [ML_PT] = {105433, 105438, 105460, 105484, 105503, 105522, 105536, 105576, 105611, 105627, 105660, 105693, 105708, 105746, 105799, 105847,
+        105876, 105905, 105960, 105991, 106041, 106060, 106103, 106128, 106192, 106219, 106235, 106255, 106258, 106276, 106293, 106526,
+        106537, 106548, 106575, 106620, 106691, 106746, 106800, 106857, 106867, 107007, 107150, 107174, 107182, 107232, 107449, 107460,
+        107638, 107660, 107665, 107701, 107710, 107729, 107783, 107880, 107886, 107895, 107909, 107928, 107943, 107958, 107965, 107985,
+        107998, 108023, 108037, 108054, 108070, 108083, 108105, 108190, 108231, 108253, 108344, 108353, 108383, 108415, 108464, 108508,
+        108559, 108596, 108647, 108703, 108785, 108811, 108850, 108900, 108949, 109004, 109059, 109123, 109172, 109231, 109278, 109319,
+        109355, 109392, 109445, 109480, 109510, 109590, 109619, 109664, 109679, 109694, 109769, 109830, 109854, 109881, 109907, 109930,
+        110020, 110037, 110089, 110119, 110199, 110210, 110376, 110385, 110407, 110417, 110432, 110522, 110532, 110541, 110593, 110738,
+        110770, 110837, 110864, 110874, 110881, 110981, 111008, 111029, 111055, 111063, 111077, 111094, 111114, 111199, 111312, 111331,
+        111347, 111375, 111383, 111392, 111404, 111425, 111470, 111477, 111490, 111540, 111600, 111666, 111730, 111804, 111826, 111836,
+        111925, 111994, 112001, 112090, 112103, 112130, 112136, 112147, 112166, 112173, 112181, 112187, 112368, 112405, 112419, 112527,
+        112623, 112665, 112702, 112718, 112727, 112742, 112749, 112754, 112812, 112882, 112943, 113037, 113055, 113070, 113086, 113106,
+        113117, 113134, 113149, 113237, 113256, 113288, 113291, 113417, 113508, 113516, 113712, 113735, 113762, 113777, 113833, 113849,
+        113858, 113873, 113978, 114001, 114027, 114038, 114088, 114172, 114180, 114234, 114419, 114435, 114447, 114479, 114598, 114613,
+        114625, 114638, 114654, 114741, 114823, 114889, 114906, 115000, 115113, 115134, 115154, 115166, 115180, 115232, 115247, 115265,
+        115286, 115312, 115325, 115366, 115382, 115397, 115424, 115535, 115649, 115778, 115791, 115827, 115850, 115861, 115909, 115985,
+        116047, 116058, 116113, 116128, 116146, 116162, 116176, 116195, 116198, 116203, 116224, 116228, 116254, 116345, 116363, 116369,
+        116385, 116405, 116459, 116493, 116696, 116733, 116741, 116775, 116842, 116860, 116884, 116905, 116929, 116950, 117031, 117039,
+        117071, 117083, 117186, 117202, 117298, 117352, 117403, 117422, 117440, 117463, 117467, 117490, 117510, 117526, 117537, 117629,
+        117667, 117672, 117696, 117722, 117742, 117755, 117909, 117999, 118037, 118048, 118069, 118116, 118131, 118165, 118184, 118222,
+        118258, 118342, 118379, 118572, 118582, 118596, 118624, 118641, 118677, 118706, 118746, 118756, 118780, 118851, 118904, 118915,
+        119011, 119021, 119038, 119053, 119074, 119095, 119103, 119117, 119132, 119147, 119335, 119395, 119411, 119433, 119455, 119487,
+        119506, 119521, 119556, 119590, 119596, 119677, 119697, 119718, 119736, 119756, 119787, 119839, 119882, 119944, 119972, 119978,
+        119994, 120003, 120016, 120033, 120106, 120173, 120199, 120242, 120277, 120337, 120386, 120467, 120489, 120501, 120526, 120538,
+        120622, 120634, 120646, 120671, 120714, 120757, 120790, 120796, 120805, 120824, 120897, 120919, 120946, 120954, 120966, 120984,
+        120999, 121024, 121030, 121106, 121185, 121193, 121199, 121215, 121237, 121272, 121296, 121311, 121459, 121467, 121480, 121537,
+        121555, 121564, 121638, 121662, 121755, 121763, 121774, 121794, 121904, 122002, 122008, 122103, 122170, 122195, 122217, 122296,
+        122328, 122371, 122411, 122455, 122507, 122579, 122588, 122607, 122622, 122637, 122648, 122661, 122703, 122725, 122742, 122751,
+        122761, 122778, 122816, 122828, 122887, 123025, 123103, 123169, 123183, 123247, 123302, 123345, 123361, 123387, 123411, 123467,
+        123491, 123510, 123544, 123661, 123748, 123771, 123777, 123797, 123819, 123836, 123853, 123869, 123886, 123914, 123927, 123935,
+        123941, 124013, 124027, 124066, 124073, 124095, 124139, 124147, 124158, 124193, 124224, 124270, 124279, 124284, 124290, 124297,
+        0},
+    [ML_ZH] = {124314, 124319, 124343, 124364, 124385, 124403, 124418, 124456, 124494, 124517, 124543, 124575, 124588, 124621, 124678, 124735,
+        124777, 124796, 124853, 124895, 124940, 124961, 125015, 125042, 125105, 125132, 125153, 125189, 125193, 125215, 125237, 125462,
+        125476, 125489, 125514, 125557, 125638, 125700, 125754, 125811, 125818, 125964, 126113, 126135, 126142, 126203, 126418, 126428,
+        126585, 126598, 126605, 126624, 126636, 126650, 126690, 126773, 126786, 126796, 126812, 126828, 126841, 126854, 126861, 126874,
+        126887, 126900, 126912, 126924, 126936, 126948, 126961, 127055, 127105, 127118, 127187, 127194, 127212, 127233, 127269, 127299,
+        127334, 127361, 127398, 127444, 127512, 127528, 127564, 127595, 127626, 127654, 127706, 127746, 127771, 127802, 127841, 127874,
+        127896, 127921, 127946, 127971, 127989, 128041, 128057, 128082, 128098, 128114, 128176, 128226, 128239, 128252, 128265, 128278,
+        128353, 128363, 128411, 128442, 128506, 128519, 128664, 128671, 128699, 128706, 128716, 128791, 128801, 128808, 128848, 128987,
+        129009, 129061, 129086, 129093, 129100, 129187, 129206, 129232, 129251, 129258, 129268, 129281, 129294, 129371, 129479, 129492,
+        129505, 129524, 129531, 129544, 129556, 129577, 129608, 129615, 129625, 129674, 129729, 129793, 129848, 129906, 129925, 129932,
+        130060, 130132, 130145, 130220, 130230, 130266, 130270, 130283, 130296, 130303, 130313, 130319, 130498, 130528, 130541, 130647,
+        130742, 130790, 130826, 130848, 130859, 130872, 130879, 130886, 130931, 130992, 131050, 131141, 131163, 131185, 131192, 131222,
+        131229, 131245, 131258, 131343, 131364, 131388, 131395, 131537, 131635, 131642, 131822, 131835, 131854, 131864, 131898, 131911,
+        131918, 131931, 132038, 132057, 132084, 132094, 132145, 132200, 132207, 132259, 132416, 132429, 132445, 132485, 132612, 132628,
+        132644, 132657, 132673, 132740, 132804, 132853, 132863, 132950, 133059, 133086, 133108, 133124, 133137, 133206, 133219, 133243,
+        133262, 133284, 133294, 133333, 133346, 133359, 133372, 133464, 133559, 133690, 133703, 133728, 133759, 133772, 133815, 133888,
+        133964, 133977, 134020, 134036, 134061, 134074, 134084, 134109, 134116, 134120, 134136, 134140, 134165, 134253, 134266, 134273,
+        134295, 134317, 134371, 134411, 134553, 134583, 134593, 134615, 134673, 134695, 134717, 134739, 134752, 134765, 134826, 134836,
+        134867, 134877, 134986, 134999, 135094, 135140, 135182, 135204, 135226, 135244, 135251, 135282, 135301, 135314, 135324, 135434,
+        135468, 135475, 135500, 135525, 135546, 135559, 135718, 135810, 135841, 135854, 135877, 135931, 135950, 136001, 136014, 136048,
+        136070, 136146, 136177, 136359, 136366, 136376, 136395, 136414, 136445, 136467, 136498, 136511, 136539, 136609, 136676, 136686,
+        136762, 136769, 136782, 136798, 136811, 136824, 136837, 136856, 136872, 136885, 137061, 137131, 137144, 137154, 137174, 137205,
+        137232, 137248, 137279, 137309, 137319, 137424, 137446, 137479, 137510, 137532, 137575, 137631, 137678, 137741, 137762, 137769,
+        137776, 137783, 137793, 137800, 137867, 137941, 137969, 138010, 138038, 138087, 138109, 138179, 138206, 138217, 138260, 138267,
+        138334, 138341, 138354, 138375, 138424, 138473, 138513, 138520, 138530, 138546, 138622, 138653, 138690, 138703, 138711, 138726,
+        138735, 138753, 138760, 138851, 138911, 138918, 138925, 138944, 138966, 139008, 139027, 139046, 139189, 139196, 139209, 139262,
+        139283, 139293, 139366, 139385, 139506, 139519, 139532, 139548, 139669, 139779, 139786, 139869, 139925, 139938, 139951, 140009,
+        140031, 140063, 140120, 140165, 140210, 140276, 140286, 140302, 140315, 140328, 140338, 140348, 140389, 140408, 140418, 140425,
+        140435, 140463, 140497, 140518, 140572, 140690, 140776, 140841, 140848, 140908, 140948, 140970, 140983, 141002, 141015, 141062,
+        141081, 141097, 141131, 141222, 141345, 141369, 141376, 141389, 141414, 141427, 141440, 141453, 141460, 141481, 141496, 141503,
+        141510, 141583, 141598, 141641, 141648, 141685, 141710, 141714, 141724, 141764, 141805, 141851, 141864, 141868, 141872, 141876,
+        0},
     [ML_AUTO] = {0},
 };
