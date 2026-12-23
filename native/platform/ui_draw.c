@@ -11,6 +11,7 @@
 #endif
 #endif
 
+/* ALBW_UI_BATCH_BLOCK_BEGIN: to ALBW_UI_BATCH_BLOCK_END (platform/test/menu_atlas_test.c) */
 typedef struct { float r, g, b, a; } UiCol;
 
 static const UiCol UI_COL_BACKDROP     = { 0.031f, 0.043f, 0.067f, 0.72f };
@@ -76,6 +77,7 @@ static const char *UI_VS =
 
 /* mode: 0 rectangle, 1 rounded, 2 outline, 5 circle; text (ui_text_mode): 3 Inter, 4 with a halo, 6 / 7 the same from the
  * Chinese atlas, 8 / 9 from the Arabic one */
+/* (platform/test/ui_fs_cpu.cpp runs this text as C++) */
 static const char *UI_FS =
     "#version 330 core\n"
     "in vec2 v_uv;\n"
@@ -138,7 +140,6 @@ static const char *UI_FS =
     "  }\n"
     "}\n";
 
-/* ALBW_ATLAS_BLOCK_BEGIN: to ALBW_ATLAS_BLOCK_END (platform/test/menu_atlas_test.c) */
 static struct {
     GLuint tex;
     int failed;   /* no second try before ui_gl_reset */
@@ -227,7 +228,6 @@ static void ui_script_atlas_bind(void) {
     }
     glActiveTexture(GL_TEXTURE0);
 }
-/* ALBW_ATLAS_BLOCK_END */
 
 static UI_DRAW_NOINLINE int ui_gl_init(void) {
     if (g_ui_gl_ready) return 1;
@@ -591,6 +591,8 @@ static UI_DRAW_NOINLINE void ui_draw_wrapped_text(UiRect box, float px, UiCol c,
         y += step;
     }
 }
+
+/* ALBW_UI_BATCH_BLOCK_END */
 
 static UI_DRAW_NOINLINE void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
     float pd = w ? SDL_GetWindowPixelDensity(w) : 1.0f;

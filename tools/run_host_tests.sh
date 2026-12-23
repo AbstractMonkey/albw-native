@@ -1204,16 +1204,22 @@ suite_layout() {
             native/platform/ui_layout.c native/platform/test/menu_font_test.c -lm -o "$TMP/menu_font_test$m" || return 1
         "$TMP/menu_font_test$m" || return 1
         # the path of every shown text in every script: glyphs of three atlases, Arabic order (arabic/ui_line.h), cutting,
-        # wrapping, the name box, tabs; then the atlases' loader (ui_draw.c) and the change of the language (menu.c)
+        # wrapping, the name box, tabs; then the atlases' loader and all that draws a text (ui_draw.c), its fragment shader
+        # run as C++, and the change of the language (menu.c), which plat_init calls once
         clang++ -m"$m" -std=c++17 -O1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
             -c native/arabic/test/ui_line.cpp -o "$TMP/ui_line$m.o" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform \
             native/platform/test/menu_text_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_text_test$m" || return 1
         "$TMP/menu_text_test$m" || return 1
-        sed -n '/ALBW_ATLAS_BLOCK_BEGIN/,/ALBW_ATLAS_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/atlas_block.inc" || return 1
+        sed -n '/ALBW_UI_BATCH_BLOCK_BEGIN/,/ALBW_UI_BATCH_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/ui_batch_block.inc" || return 1
+        sed -n '/^static const char \*UI_FS =/,/";$/{s/^    "//;s/\\n";\{0,1\}$//;/^static\|^#version/d;p}' native/platform/ui_draw.c > "$TMP/ui_fs.inc" || return 1
+        sed -n '/^int plat_init(/,/^}/p' native/platform/platform.c | grep -q '^    menu_lang_apply(menu_lang_get());' \
+            || { echo "platform.c: plat_init does not load the letters of the menu's language" >&2; return 1; }
+        clang++ -m"$m" -std=c++17 -O1 -Wall -Wextra -Werror -I"$TMP" \
+            -c native/platform/test/ui_fs_cpu.cpp -o "$TMP/ui_fs_cpu$m.o" || return 1
         sed -n '/ALBW_MENU_LANG_BLOCK_BEGIN/,/ALBW_MENU_LANG_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_lang_block.inc" || return 1
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform -I"$TMP" \
-            native/platform/ui_layout.c native/platform/test/menu_atlas_test.c -lm -o "$TMP/menu_atlas_test$m" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform -I"$TMP" \
+            native/platform/ui_layout.c native/platform/test/menu_atlas_test.c "$TMP/ui_fs_cpu$m.o" -lm -o "$TMP/menu_atlas_test$m" || return 1
         "$TMP/menu_atlas_test$m" 2> "$TMP/menu_atlas.log" || { cat "$TMP/menu_atlas.log" >&2; return 1; }
         # which characters a player name may hold, per font (name_chars.c), against the fonts' character lists
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \

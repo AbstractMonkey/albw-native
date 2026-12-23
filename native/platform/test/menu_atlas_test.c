@@ -1,12 +1,16 @@
-/* The loader of the Chinese and the Arabic atlas (ui_draw.c, ALBW_ATLAS_BLOCK) and the change of the menu's language
- * (menu.c, ALBW_MENU_LANG_BLOCK), the code itself on a mock GL: every way out leaves the GL state as it was, a failure
- * leaves no texture and is not tried again before the context is reset, and a language whose atlas fails is English.
- * tools/run_host_tests.sh cuts the blocks out of the files. */
+/* All that draws a text (ui_draw.c, ALBW_UI_BATCH_BLOCK) and the change of the menu's language (menu.c,
+ * ALBW_MENU_LANG_BLOCK), the code itself on a mock GL. The loader of the Chinese and the Arabic atlas: every way out leaves
+ * the GL state as it was, a failure leaves no texture and is not tried again before the context is reset, and a language
+ * whose atlas fails is English. The drawing: each glyph is sampled from its own atlas and looks as Inter's do (the fragment
+ * shader itself, run as C++: ui_fs_cpu.cpp), and wrapped text is never an older text's lines.
+ * tools/run_host_tests.sh cuts the blocks and the shader out of the files. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "gl.h"
+#include "menu_font.h"
 #include "ui_layout.h"
 
 static int g_fail;
@@ -39,6 +43,7 @@ static void m_get(GLenum e, GLint *v) {
     else if (e == 0x88EF) *v = gl.buffer;
     else if (e == 0x84E0) *v = GL_TEXTURE0 + gl.active;
     else if (unpack_at(e) >= 0) *v = gl.unpack[unpack_at(e)];
+    else if (e == 0x8009 || e == 0x883D) *v = 0x8006;   /* the blend equation */
     else CHECK(0, "glGetIntegerv(0x%X)", e);
 }
 static void m_store(GLenum e, GLint v) {
@@ -55,7 +60,7 @@ static void m_delete(GLsizei n, const GLuint *t) {
 }
 static void m_bind(GLenum e, GLuint t) { calls++; CHECK(e == GL_TEXTURE_2D, "target"); gl.bound[gl.active] = (GLint)t; }
 static void m_active(GLenum e) { calls++; gl.active = (GLint)(e - GL_TEXTURE0); }
-static void m_buffer(GLenum e, GLuint b) { calls++; CHECK(e == 0x88EC, "buffer target"); gl.buffer = (GLint)b; }
+static void m_buffer(GLenum e, GLuint b) { calls++; if (e == 0x88EC) gl.buffer = (GLint)b; else CHECK(e == GL_ARRAY_BUFFER, "buffer target"); }
 static void m_param(GLenum e, GLenum p, GLint v) {
     calls++; (void)e;
     if (p >= 0x8E42 && p <= 0x8E45) up.swizzle += v == 0x1903;
@@ -71,6 +76,54 @@ static void m_image(GLenum e, GLint level, GLint ifmt, GLsizei w, GLsizei h, GLi
 #define X(name, fn) __typeof__(name) name = fn;
 X(glGetError, m_error) X(glGetIntegerv, m_get) X(glPixelStorei, m_store) X(glGenTextures, m_gen) X(glDeleteTextures, m_delete)
 X(glBindTexture, m_bind) X(glActiveTexture, m_active) X(glBindBuffer, m_buffer) X(glTexParameteri, m_param) X(glTexImage2D, m_image)
+/* ---- the mock of the drawing: what the last picture was drawn with */
+#define FLOATS 12   /* of a vertex */
+static float buffer[4096][FLOATS];
+static struct { float v[4096][FLOATS]; int n, unit[3]; double range[3][2]; GLint bound[UNITS]; } pic;
+static int draws, unit_of[3];
+static double range_of[3][2];
+static void m_uniform1i(GLint at, GLint v) { if (at >= 1 && at <= 3) unit_of[at - 1] = v; }
+static void m_uniform2f(GLint at, GLfloat a, GLfloat b) { if (at >= 4 && at <= 6) range_of[at - 4][0] = a, range_of[at - 4][1] = b; }
+static GLint m_uniform_at(GLuint p, const GLchar *name) {
+    static const char *const names[] = { "u_res", "u_font", "u_font_zh", "u_font_ar", "u_unit_range", "u_unit_range_zh", "u_unit_range_ar" };
+    (void)p;
+    for (int i = 0; i < 7; i++) if (!strcmp(name, names[i])) return i;
+    CHECK(0, "no uniform %s", name);
+    return -1;
+}
+static void m_vertices(GLenum e, GLintptr at, GLsizeiptr n, const void *v) {
+    CHECK(e == GL_ARRAY_BUFFER && !at && (size_t)n <= sizeof buffer, "%ld bytes of vertices", (long)n);
+    memcpy(buffer, v, (size_t)n);
+}
+static void m_draw(GLenum e, GLint first, GLsizei n) {
+    (void)e;
+    CHECK(!first && n <= 4096, "%d vertices from %d", n, first);
+    draws++;
+    pic.n = n;
+    memcpy(pic.v, buffer, sizeof pic.v);
+    memcpy(pic.unit, unit_of, sizeof pic.unit);
+    memcpy(pic.range, range_of, sizeof pic.range);
+    memcpy(pic.bound, gl.bound, sizeof pic.bound);
+}
+static void m_name(GLsizei n, GLuint *v) { (void)n; *v = 1; }
+static void m_names(GLsizei n, const GLuint *v) { (void)n; (void)v; }
+static void m_enum(GLenum e) { (void)e; }
+static void m_enum2(GLenum a, GLenum b) { (void)a; (void)b; }
+static void m_uint(GLuint v) { (void)v; }
+static void m_data(GLenum e, GLsizeiptr n, const void *v, GLenum use) { (void)e; (void)n; (void)v; (void)use; }
+static void m_attrib(GLuint i, GLint n, GLenum t, GLboolean norm, GLsizei step, const void *at) { (void)i; (void)n; (void)t; (void)norm; (void)step; (void)at; }
+static void m_scissor(GLint x, GLint y, GLsizei w, GLsizei h) { (void)x; (void)y; (void)w; (void)h; }
+X(glUniform1i, m_uniform1i) X(glUniform2f, m_uniform2f) X(glGetUniformLocation, m_uniform_at) X(glBufferSubData, m_vertices)
+X(glDrawArrays, m_draw) X(glGenBuffers, m_name) X(glGenVertexArrays, m_name) X(glDeleteBuffers, m_names) X(glEnable, m_enum)
+X(glDisable, m_enum) X(glBlendFunc, m_enum2) X(glBindVertexArray, m_uint) X(glUseProgram, m_uint)
+X(glEnableVertexAttribArray, m_uint) X(glBufferData, m_data) X(glVertexAttribPointer, m_attrib) X(glScissor, m_scissor)
+static void (*p_glBlendEquationSeparate)(GLenum, GLenum) = m_enum2;
+GLuint gl_program(const char *vs, const char *fs) { return vs && fs ? 1 : 0; }
+static void gl_delete_program(GLuint p) { (void)p; }
+static void plat_qol_gl_reset(void) {}
+static GLuint blit_vao, blit_prog;
+int g_zoom_preview_active;
+
 int g_gl_err_window;
 unsigned g_gl_err_seen;
 
@@ -83,7 +136,7 @@ static int test_unpack(int atlas, uint8_t *plane, int bytes) { return !bad_data 
 #define MENU_NOINLINE
 #define malloc test_malloc
 #define ui_atlas_unpack test_unpack
-#include "atlas_block.inc"
+#include "ui_batch_block.inc"
 #undef malloc
 #undef ui_atlas_unpack
 
@@ -118,6 +171,133 @@ static void failure(int which, int tried) {
     CHECK(!ui_script_atlas_ready(which) && calls == before, "a second try");
     ui_script_atlas_reset();
     CHECK(ui_script_atlas_ready(which) && live == 1 && same_state(), "no new try after the reset");
+}
+
+/* ---- drawing */
+void test_shade(const float vtx[FLOATS], const double fw[2], const int unit[3], const double range[3][2], double rgba[4]);
+static int sampled;   /* the unit the shader read */
+static double texel[4];
+void test_texture(int unit, double u, double v, double rgba[4]) { (void)u; (void)v; sampled = unit; memcpy(rgba, texel, sizeof texel); }
+
+static void begin_picture(const char *name) {
+    begin(name);
+    ui_gl_reset();
+    memset(gl.unpack, 0, sizeof gl.unpack);   /* as plat_init leaves it */
+    gl.unpack[0] = 1;
+    gl.buffer = 0;
+    live = draws = 0;
+}
+
+/* the last picture's quads from `quad` on are the glyphs of cp: each has its place in its own atlas, samples that atlas'
+ * texture, and gets the colour that Inter's path of the shader gives for the same texel */
+static void check_glyphs(int quad, const uint32_t *cp, int n, int halo) {
+    static const double texels[][4] = { { 0.47, 0.52, 0.53, 0.30 }, { 0.2, 0.2, 0.2, 0.2 }, { 0.44, 0.44, 0.44, 0.44 }, { 0.9, 0.8, 0.7, 0.9 } };
+    const double fw[2] = { 0.0008, 0.0021 };
+    for (int i = 0; i < n; i++, quad++) {
+        const float *v = pic.v[6 * quad];
+        int k;
+        const UiGlyph *g = ui_glyph(cp[i], &k);
+        GLuint tex = k ? g_ui_script[k].tex : g_ui_font_tex;
+        CHECK(g->cp == cp[i] && tex, "U+%04X has a glyph and a texture", (unsigned)cp[i]);
+        CHECK(v[2] == g->al && v[3] == g->at, "U+%04X: another place of the atlas", (unsigned)cp[i]);
+        for (size_t t = 0; t < sizeof texels / sizeof *texels; t++) {
+            double got[4], want[4];
+            memcpy(texel, texels[t], sizeof texel);
+            sampled = -1;
+            test_shade(v, fw, pic.unit, (const double (*)[2])pic.range, got);
+            CHECK(sampled >= 0 && sampled < UNITS && pic.bound[sampled] == (GLint)tex, "U+%04X samples unit %d, which has texture %d, not %d",
+                  (unsigned)cp[i], sampled, sampled < 0 ? -1 : pic.bound[sampled], (int)tex);
+            UiAtlasInfo a;
+            ui_atlas_info(k, &a);
+            float as_inter[FLOATS];   /* a distance field of 4 texels in every atlas (SPEC-menu-language 5.2) */
+            const double range[3][2] = { { 4.0f / (float)a.w, 4.0f / (float)a.h } };
+            memcpy(as_inter, v, sizeof as_inter);
+            as_inter[11] = halo ? 4.0f : 3.0f;
+            test_shade(as_inter, fw, pic.unit, range, want);
+            for (int c = 0; c < 4; c++)
+                CHECK(fabs(got[c] - want[c]) < 1e-6, "U+%04X%s, texel %d: colour %d is %.4f, not %.4f", (unsigned)cp[i], halo ? " with a halo" : "", (int)t, c, got[c], want[c]);
+        }
+    }
+}
+
+static void test_draw(void) {
+    static const uint32_t cp[] = { 'A', 0x53D6, 0xFEF2, 'b' };   /* one of each atlas, and Inter again */
+    static const char s[] = "A\xe5\x8f\x96\xef\xbb\xb2" "b";
+    const UiCol c = { 0.9f, 0.8f, 0.7f, 1.0f }, red = { 0.8f, 0.1f, 0.2f, 1.0f };
+    begin_picture("three scripts in a picture");
+    for (int round = 0; round < 2; round++) {
+        CHECK(ui_begin(640, 480), "drawing");
+        ui_rect((UiRect){ 0, 0, 10, 10 }, c);
+        ui_text(10, 50, 20, c, s);
+        ui_text_halo(10, 90, 20, c, s);
+        ui_text_outlined(10, 130, 20, c, red, s);
+        gl.active = 3, gl.bound[0] = 77;   /* left by who drew before */
+        ui_end();
+        CHECK(draws == round + 1, "%d batches", draws);
+        CHECK(pic.n == 6 * 13, "%d vertices", pic.n);
+        check_glyphs(1, cp, 4, 0);
+        check_glyphs(5, cp, 4, 1);
+        check_glyphs(9, cp, 4, 1);
+    }
+    CHECK(live == 3, "%d textures", live);
+
+    begin_picture("English alone");
+    CHECK(ui_begin(640, 480), "drawing");
+    ui_text(10, 50, 20, c, "Ab");
+    ui_end();
+    check_glyphs(0, (const uint32_t[]){ 'A', 'b' }, 2, 0);
+    CHECK(live == 1 && uploads == 1, "%d textures: Inter's alone", live);
+
+    begin_picture("a new context");
+    menu_lang_apply(ML_ZH);
+    CHECK(ui_begin(640, 480) && live == 2, "%d textures: Inter's and the Chinese one", live);
+    ui_end();
+    ui_gl_reset();
+    CHECK(live == 0 && !g_ui_script[UI_ATLAS_ZH].tex, "%d textures left with the old context", live);
+    CHECK(menu_lang_get() == ML_ZH && ui_gl_init() && g_ui_script[UI_ATLAS_ZH].tex && live == 2, "the language's atlas is there again");
+    menu_lang_apply(ML_EN);
+}
+
+/* the vertices of a wrapped text */
+static int wrapped(float (*v)[FLOATS], const char *s, float px, float w) {
+    CHECK(ui_begin(1280, 720), "drawing");
+    pic.n = 0;
+    ui_draw_wrapped_text((UiRect){ 20, 20, w, 600 }, px, (UiCol){ 1, 1, 1, 1 }, s, 2);
+    ui_end();
+    memcpy(v, pic.v, sizeof pic.v);
+    return pic.n;
+}
+
+/* the lines are kept from picture to picture: after a change of the text, size, width or language they are new ones */
+static void test_wrapped(void) {
+    static float was[4096][FLOATS], got[4096][FLOATS], want[4096][FLOATS];
+    static const char zh[] = "\xe5\x8f\x96\xe6\xb6\x88\xe5\x8f\x96\xe6\xb6\x88 \xe5\x8f\x96\xe6\xb6\x88\xe5\x8f\x96\xe6\xb6\x88 Enter a b";
+    static char a[1200], b[1200];   /* longer than what is kept, different at the end only */
+    for (int i = 0; i < 1100; i++) a[i] = b[i] = i % 60 == 59 ? ' ' : i > 120 && i < 1000 ? ' ' : 'x';
+    memcpy(b + 1050, "yy yy", 5);
+    static const struct { const char *s, *s2; float px, px2, w, w2; int lang, lang2; } T[] = {
+        { zh, zh, 14, 20, 90, 90, ML_EN, ML_EN },
+        { zh, zh, 14, 14, 90, 200, ML_EN, ML_EN },
+        { zh, zh, 14, 14, 90, 90, ML_EN, ML_AR },   /* in an Arabic menu only at spaces */
+        { zh, "Enter", 14, 14, 90, 90, ML_EN, ML_EN },
+        { a, b, 14, 14, 900, 900, ML_EN, ML_EN },
+    };
+    begin_picture("wrapped text");
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        menu_lang_apply(T[i].lang2);
+        wrapped(want, "another text", 14, 90);
+        int n = wrapped(want, T[i].s2, T[i].px2, T[i].w2);
+        menu_lang_apply(T[i].lang);
+        wrapped(was, "another text", 14, 90);
+        int n0 = wrapped(was, T[i].s, T[i].px, T[i].w);
+        menu_lang_apply(T[i].lang2);
+        int n1 = wrapped(got, T[i].s2, T[i].px2, T[i].w2);
+        CHECK(n && n0 && (n != n0 || memcmp(want, was, (size_t)n * sizeof *want)), "%d: the two do not differ", (int)i);
+        CHECK(n == n1 && !memcmp(want, got, (size_t)n * sizeof *want), "%d: lines of the text before", (int)i);
+        n1 = wrapped(got, T[i].s2, T[i].px2, T[i].w2);
+        CHECK(n == n1 && !memcmp(want, got, (size_t)n * sizeof *want), "%d: another picture the second time", (int)i);
+    }
+    menu_lang_apply(ML_EN);
 }
 
 int main(void) {
@@ -172,6 +352,8 @@ int main(void) {
         CHECK(menu_lang_get() == (langs[i].zh || langs[i].ar ? ML_EN : langs[i].lang) && !ui_text_rtl(), "English for this run");
         CHECK(langs[i].lang == ML_PT || ui_glyph(langs[i].zh ? 0x53D6 : 0xFEF2, &atlas)->cp == '?', "measured as it is drawn: ?");
     }
+    test_draw();
+    test_wrapped();
     if (g_fail) return 1;
     printf("menu_atlas_test: ok (%d-bit)\n", (int)sizeof(void *) * 8);
     return 0;
