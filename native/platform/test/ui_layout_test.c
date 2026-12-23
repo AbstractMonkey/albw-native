@@ -1121,6 +1121,33 @@ static void test_value_boxes(void) {
         }
 }
 
+/* a question's buttons, down to a window with no room for them below it: always there, in their row and on the list */
+static void test_question_buttons(void) {
+    int below = 0, beside = 0;
+    for (int w = 240; w <= 700; w += 20)
+        for (int h = 100; h <= 400; h += 20)
+            for (int scale = 80; scale <= LAYOUT_UI_SCALE_MAX; scale += 10)
+                for (int k = 0; k < 4; k++) {
+                    UiMetrics m;
+                    UiRowSpec sp[4] = { { .kind = UI_ROW_CONFIRM, .enabled = 1 }, { .kind = UI_ROW_CONFIRM, .enabled = 1 },
+                                        { .kind = UI_ROW_RESTART_CYCLE, .enabled = 1, .has_stepper = 1 }, { .kind = UI_ROW_CONFIRM, .enabled = 1 } };
+                    ui_compute_metrics(&m, w, h, 1.0f, 1.0f, scale, 0, 0, 0, 0, 0, 0);
+                    sp[k].armed = 1, sp[k].yes = "Bestätigen", sp[k].no = "Abbrechen";
+                    for (int i = 0; i < 4; i++) ui_row_measure(&sp[i], &m, "¿Restablecer las asignaciones comunes a los mandos?", "");
+                    ui_workspace_compute(&g_wl, &m, sp, 4, 0.0f, 3);
+                    ui_workspace_compute(&g_wl, &m, sp, 4, ui_workspace_ensure_visible(&g_wl, k, 0.0f), 3);
+                    const UiRowLayout *r = &g_wl.rows[k];
+                    int ok = r->confirm_btn.w > 0.0f && r->cancel_btn.w > 0.0f && r->confirm_btn.h >= 13.9f * m.scale && r->cancel_btn.h >= 13.9f * m.scale &&
+                             rect_inside(r->confirm_btn, r->row) && rect_inside(r->cancel_btn, r->row) && rects_disjoint(r->confirm_btn, r->cancel_btn);
+                    if (!ok) fprintf(stderr, "question %d in %dx%d at %d%%: buttons %.1fx%.1f and %.1fx%.1f in a row of %.1fx%.1f\n", k, w, h, scale,
+                                     r->confirm_btn.w, r->confirm_btn.h, r->cancel_btn.w, r->cancel_btn.h, r->row.w, r->row.h);
+                    CHECK(ok);
+                    if (r->confirm_btn.y > r->label.y + r->label.h - 1.0f) below++;
+                    else beside++;
+                }
+    CHECK(below > 0 && beside > 0);
+}
+
 /* a percentage as the menu's language writes it */
 static void test_percent(void) {
     static const struct { int lang; const char *want; } T[] = {
@@ -1441,6 +1468,7 @@ int main(void) {
     test_detail_card();
     test_too_long();
     test_value_boxes();
+    test_question_buttons();
     test_percent();
     test_slot_boxes();
     test_loss_warning_fits();

@@ -839,7 +839,7 @@ UI_NOINLINE float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes
 
 /* An armed row (rl->row, rl->spec): the question and its two buttons side by side. Where the question would be cut there, or
  * the buttons' texts too small to read, the question gets the whole width, in one line or two, and the buttons stand below
- * it: the row gets as high as that needs, at most max_h (what the list shows) */
+ * it: the row gets as high as that needs, at most max_h (what the list shows). Without room for the buttons there: beside */
 static void ui_question_place(UiRowLayout *rl, const UiMetrics *m, float btn_h, float max_h) {
     float dp = m->scale, gap = UI_STACK_GAP_DP * dp, least = ui_label_min_px(m), line = ui_font_line_height_em();
     UiRect r = rl->row;
@@ -852,11 +852,17 @@ static void ui_question_place(UiRowLayout *rl, const UiMetrics *m, float btn_h, 
     ui_text_lines(&t, rl->spec.label, ui_row_label_box(rl, m), m->body_px, least);
     if (!t.cut && ui_confirm_px(rl, ui_dp_px(m, ui_text_dp(13.0f)), rl->spec.yes, rl->spec.no) >= ui_dp_px(m, 10.0f)) return;
 
+    UiRect beside = rl->label;
     rl->label = (UiRect){ r.x + 8.0f * dp, r.y + gap, r.w - 14.0f * dp, least * line * 2.0f };
     ui_text_lines(&t, rl->spec.label, ui_row_label_box(rl, m), m->body_px, least);
     if (t.lines == 1) rl->label.h = t.px * line;
-    rl->row.h = ui_maxf(ui_minf(rl->label.h + btn_h + gap * 3.0f, max_h), r.h);
-    btn_h = ui_minf(btn_h, rl->row.h - rl->label.h - gap * 3.0f);
+    float h = ui_maxf(ui_minf(rl->label.h + btn_h + gap * 3.0f, max_h), r.h);
+    btn_h = ui_minf(btn_h, h - rl->label.h - gap * 3.0f);
+    if (btn_h < 14.0f * dp) {
+        rl->label = beside;
+        return;
+    }
+    rl->row.h = h;
     cw = ui_minf((rl->label.w - 6.0f * dp) * 0.5f, 110.0f * dp), y = r.y + rl->row.h - gap - btn_h;
     rl->cancel_btn = (UiRect){ rl->label.x + rl->label.w - cw, y, cw, btn_h };
     rl->confirm_btn = (UiRect){ rl->cancel_btn.x - 6.0f * dp - cw, y, cw, btn_h };
