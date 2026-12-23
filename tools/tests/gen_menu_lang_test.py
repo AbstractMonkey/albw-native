@@ -6,8 +6,10 @@ import contextlib
 import errno
 import io
 import os
+import random
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
@@ -65,6 +67,8 @@ def fr(old, new):
 
 WHAT = '    ui_text(0, 0, 0, 0, what);'
 CHOICE = 'ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture")'
+SAMPLE_F = code('#define UI_NE_TITLE ', '#ifdef ALBW_X\n#define SAMPLE_F "x"\n#endif\n#define UI_NE_TITLE ')
+A, IF = '#ifdef ALBW_ANDROID\n', 'this #if line stands inside'
 
 
 # (name, what check must say, edits)
@@ -176,6 +180,47 @@ BAD = [
      code('static void sample_actions(', 'static void ui_osd_on_off(const char *name, int on) {\n    name = g_s.title;\n    ui_osd_toast(name, "", 1, 9);\n}\n'
           'static void sample_actions(')),
     ('a format as a toast\'s name', 'takes the English text', code(CHOICE, 'ui_osd_toast(sent[0]')),
+    # the same calls in another dress: a function whose arguments the script has to know stands only as NAME(...)
+    ('a call with its name in brackets', 'ui_fmt stands without its ( )', code(WHAT, '    (ui_fmt)(g_legend, sizeof g_legend, what);')),
+    ('another name for a call', 'ui_fmt stands without its ( )', code(WHAT, '#define PUT ui_fmt\n    PUT(g_legend, sizeof g_legend, what);')),
+    ('a pointer to a call', 'menu_set_note stands without its ( )', code(WHAT, '    void (*put)(const char *, ...) = menu_set_note;\n    put(what);')),
+    ('a toast\'s call in brackets', 'ui_osd_toast stands without its ( )', code(CHOICE, '(ui_osd_toast)(what')),
+    ('another name for a macro', 'TR stands without its ( )', code(WHAT, '#define SAMPLE_TR TR\n    ui_text(0, 0, 0, 0, SAMPLE_TR(PILL, "Off"));')),
+    ('a word before a call', 'what as a printf format', code(WHAT, '    UNLIKELY ui_fmt(g_legend, sizeof g_legend, what);')),
+    ('a printf function not on the list', 'asprintf() is not one', code(WHAT, '    asprintf(&z, what);')),
+    ('... SDL\'s', 'SDL_snprintf() is not one', code(WHAT, '    SDL_snprintf(g_s.name, 9, what);')),
+    ('... SDL\'s log', 'SDL_LogError() is not one', code(WHAT, '    SDL_LogError(0, what);')),
+    ('a variable with the name of a #define', 'SAMPLE_F as a printf format', SAMPLE_F +
+     code(WHAT, '    { const char *SAMPLE_F = what; snprintf(g_s.name, 9, SAMPLE_F); }')),
+    ('an argument with the name of a #define', 'SAMPLE_F as a printf format', SAMPLE_F + code(WHAT, '    snprintf(g_s.name, 9, SAMPLE_F);') +
+     code('static void sample_actions(int on,', 'static void sample_actions(int on, const char *const SAMPLE_F,')),
+    ('a format after a #define inside a function', 'what as a printf format',
+     code(WHAT, '#define SAMPLE_SET(x) x = 1;\n    ui_fmt(g_legend, sizeof g_legend, what);')),
+    ('a format in the second function of a line', 'what as a printf format',
+     code('static void sample_actions(', 'static int one(void) { return 1; } static void two(void) { in_err_add(what); }\nstatic void sample_actions(')),
+    # #if only around whole statements, functions and entries of a table: then what is read is what each branch says
+    ('#if around an argument', IF, code(WHAT, f'    ui_fmt(g_legend, sizeof g_legend,\n{A}  "%d",\n#else\n  what,\n#endif\n  on);')),
+    ('#if around a toast\'s name', IF, code(CHOICE, f'ui_osd_toast(\n{A}  N_(TOAST, "Picture")\n#else\n  what\n#endif\n')),
+    ('#if around a function\'s first line', IF, code('static void sample_actions(int on, const char *err) {',
+     f'{A}static void sample_actions(int on,\n#else\nstatic void sample_actions(long on,\n#endif\n    const char *err) {{')),
+    ('... the whole of it', IF, code('static void sample_actions(int on, const char *err) {',
+     f'{A}static void sample_actions(int on, const char *err) {{\n#else\nstatic void sample_actions(long on, const char *err) {{\n#endif')),
+    ('#if around an opening bracket', IF, code(WHAT, f'{A}    if (on) {{\n#endif\n{WHAT}\n    }}')),
+    ('#if around a closing bracket', IF, code(WHAT, f'    if (on) {{\n{A}    }}\n#endif\n{WHAT}')),
+    ('#if around an answer', IF, code('return N[n & 1];', f'return n ? N[0] :\n{A}  N[1];\n#else\n  g_s.name;\n#endif')),
+    ('#if around a part of an entry', IF, code('{ NF_(VALUE, "Slot %d") }', f'{{ NF_(VALUE, "Slot %d")\n{A}  , what\n#endif\n }}')),
+    ('#if around an initializer', IF, code('= { NF_(VALUE, "Slot %d") };', f'\n{A}  = {{ NF_(VALUE, "Slot %d") }};\n#else\n  = {{ what }};\n#endif')),
+    ('#if in brackets of an expression', IF, code(WHAT, f'    int z = (on\n{A}  + 1\n#endif\n  );')),
+    ('#if without #endif', IF, code(WHAT, f'{A}{WHAT}')),
+    # texts that no .po file or lookup can hold
+    ('an empty text', 'an empty text', code(WHAT, '    ui_text(0, 0, 0, 0, on ? what : TR(PILL, ""));')),
+    ('a text of spaces', 'an empty text', code('N_(TOAST, "Picture")', 'N_(TOAST, " ")')),
+    ('an empty text with a context', 'an empty text', code('"show fps", "Title"', '"show fps", ""')),
+    ('an empty context', 'an empty context', code('"show fps", "Title"', '"", "Title"')),
+    ('a line break in a context', 'control character', code('"show fps", "Title"', '"show fps\\n", "Title"')),
+    ('a carriage return', 'control character', code('"Picture"', '"Pic\\rture"')),
+    ('a separator of contexts in a text', 'control character', code('"Picture"', '"Pic\\004ture"')),
+    ('a byte that is not UTF-8', 'not UTF-8', code('"Picture"', '"Pic\\xffture"')),
     # the .po files
     ('empty translation', 'not translated: "Off"', fr('Non', '')),
     ('text missing from the .po', 'missing: run update: "Off"', [(FR, 'msgid "Off"\nmsgstr "Non"\n', '')]),
@@ -210,6 +255,7 @@ BAD = [
 # .po files that cannot be read whole: `update` and `header` must leave everything as it is
 OFF = 'msgid "Off"\nmsgstr "Non"\n'
 BROKEN = [
+    ('a line break of another kind in a text', 'cannot read this line', 'msgid "Off"\nmsgstr "No\rn"\n'),
     ('an unreadable line', 'cannot read this line', 'msgid "Off"\nmsgstr "Non\n'),
     ('a plural', 'cannot read this line', 'msgid "Off"\nmsgid_plural "Offs"\nmsgstr "Non"\n'),
     ('an escape no menu text has', 'cannot read this line', 'msgid "Off"\nmsgstr "Non\\xff"\n'),
@@ -337,12 +383,45 @@ def refused(name):
     """os.<name> fails"""
     def fail(*a, **k):
         raise PermissionError(errno.EACCES, 'Permission denied')
-    old = getattr(os, name)
-    setattr(os, name, fail)
+    with patched(os, name, fail):
+        yield
+
+
+@contextlib.contextmanager
+def patched(where, name, new):
+    old = getattr(where, name)
+    setattr(where, name, new)
     try:
         yield
     finally:
-        setattr(os, name, old)
+        setattr(where, name, old)
+
+
+@contextlib.contextmanager
+def held(root):
+    """another program has it.po open: it cannot be replaced"""
+    if os.name == 'nt':
+        with open(os.path.join(root, IT), 'rb'):
+            yield
+        return
+    replace = os.replace
+
+    def fail(a, b):
+        if b.endswith('it.po'):
+            raise PermissionError(errno.EACCES, 'Permission denied')
+        replace(a, b)
+    with patched(os, 'replace', fail):
+        yield
+
+
+@contextlib.contextmanager
+def read_only(root):
+    path = os.path.join(root, IT)
+    os.chmod(path, stat.S_IREAD)
+    try:
+        yield
+    finally:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
 @contextlib.contextmanager
@@ -356,14 +435,110 @@ def small_files():
         resource.setrlimit(resource.RLIMIT_FSIZE, old)
 
 
-FAILURES = [('a full disk', lambda: full_disk(1)), ('a disk full at the second file', lambda: full_disk(2)),
-            ('a disk full at the header', lambda: full_disk(3)), ('a disk that keeps nothing', lambda: refused('fsync')),
-            ('a file that cannot be replaced', lambda: refused('replace'))]
+FAILURES = [('a full disk', lambda root: full_disk(1)), ('a disk full at the second file', lambda root: full_disk(2)),
+            ('a disk full at the header', lambda root: full_disk(3)), ('a disk that keeps nothing', lambda root: refused('fsync')),
+            ('files that cannot be replaced', lambda root: refused('replace')), ('a second file that cannot be replaced', held)]
 if os.name == 'posix':
-    FAILURES.append(('a limit on file sizes', small_files))
+    FAILURES.append(('a limit on file sizes', lambda root: small_files()))
+if os.name == 'nt' or os.geteuid():   # root writes them
+    FAILURES.append(('a read-only file', read_only))
+
+
+def random_po(rnd, texts):
+    """a French .po file: every translation and note a word of its own (T1z, N2z), then up to two lines damaged"""
+    count, out = [0], [HEAD]
+
+    def word(kind):
+        count[0] += 1
+        return f'{kind}{count[0]}z'
+    entries = [(t, rnd.random() < .1) for t in texts if rnd.random() < .9] + [(rnd.choice(texts), rnd.random() < .5)] * (rnd.random() < .3)
+    for t, old in entries:
+        en = rnd.choice((t.en, t.en, t.en, t.en, word('T')))
+        s = rnd.choice(('', word('T'), ' '.join([word('T'), *g.conversions(en), *g.kept_words(en)]) + rnd.choice((' : ça !', ' "x" \\', ''))))
+        q = [f'{k} {g.po_string(v)}' for k, v in (('msgctxt', t.ctx), ('msgid', en), ('msgstr', s)) if v or k == 'msgstr']
+        out += [f'# {word("N")}\n'] * (rnd.random() < .3) + ['#, fuzzy\n'] * (rnd.random() < .15)
+        out.append('\n'.join('#~ ' * old + x for x in q) + '\n' * rnd.choice((1, 2, 2, 2, 2, 3)))
+    lines = ''.join(out).split('\n')
+    for _ in range(rnd.choice((0, 0, 1, 2))):
+        i, j = rnd.randrange(len(lines)), rnd.randrange(len(lines))
+        what = rnd.randrange(7)
+        if what == 0:
+            del lines[i]
+        elif what == 1:
+            lines.insert(i, rnd.choice(('=======', '#, fuzzy', '# N901z', '"T902z"', 'msgstr "T903z"', 'msgid "Off"', 'msgid ""', '#~', '')))
+        elif what == 2:
+            lines[i:i] = lines[j:j + 4]
+        elif what == 3:
+            lines[i], lines[j] = lines[j], lines[i]
+        elif what == 4:
+            k = rnd.randrange(len(lines[i]) + 1)
+            lines[i] = lines[i][:k] + rnd.choice('"\\#~ \t\r\x0b\u00a0%') + lines[i][k:]
+        elif what == 5:
+            lines[i] = '#~ ' + lines[i]
+        else:
+            del lines[i:]
+            lines = lines or ['']
+    return rnd.choice(('\n',) * 8 + ('\r\n', '\r')).join(lines)
+
+
+def random_po_files(rnd, count):
+    """whatever is in a .po file, and whatever changes in the code: a run that refuses changes nothing; one that writes keeps
+    every word; a second one changes nothing; the header holds what check accepts, and nothing that is marked"""
+    words, wrote = re.compile(r'[TN]\d+z'), 0
+    code_edits = [('"Off"', '"Of f"'), ('"Slot %d"', '"Slot no. %d"'), ('N_(TAB, "File"), N_(TAB, "Display")', 'N_(TAB, "Display"), N_(TAB, "File")')]
+    with tree() as root, patched(os, 'fsync', lambda fd: None):
+        src, texts = read(root, C), list(g.read_code(root)[0].values())
+        for n in range(count):
+            po, name = random_po(rnd, texts), f'random .po file {n}'
+            for path, s in ((FR, po), (C, src.replace(*rnd.choice(code_edits)) if rnd.random() < .5 else src)):
+                with open(os.path.join(root, path), 'w', encoding='utf-8', newline='') as f:
+                    f.write(s)
+            before = files(root)
+            rc, out = run(root, 'update')
+            after = files(root)
+            if 'nothing written' in out:
+                expect(f'{name}: refused, but changed', after == before, po)
+                continue
+            wrote += 1
+            new, head = read(root, FR), read(root, g.HEADER)
+            expect(f'{name}: words lost', set(words.findall(po)) <= set(words.findall(new)), (set(words.findall(po)) - set(words.findall(new)), po))
+            expect(f'{name}: a second update', run(root, 'update')[0] == rc and files(root) == after, po)
+            rc, out = run(root, 'check')
+            expect(f'{name}: check after update', 'run update' not in out, out)
+            now = g.read_code(root)[0]
+            good = {w for e in g.read_po('fr', new.encode()).entries for w in words.findall(e['msgstr'])
+                    if 'fuzzy' not in e['flags'] and not g.check_translation('fr', now[e['key']], e['msgstr'])}
+            expect(f'{name}: the header', set(words.findall(head)) == good, (set(words.findall(head)) ^ good, po))
+    expect('random .po files: both kinds', count / 4 < wrote < count, wrote)
+
+
+def random_formats(rnd, count):
+    """a text that is no proven format, somewhere in a printf call: check names it, whatever stands around it"""
+    plain = ['what', 'TR(PILL, "Off")', 'TRV(UI_NE_TITLE)', 'note[0]', 'g_s.title', 'sample_state(on)', 'sent[0]', 'UI_NE_LEGEND', 'TRFV(what)', '*sent']
+    good = ['"%d"', 'TRF(VALUE, "Slot %d")', 'TRFV(sent[0])', 'TRFV(UI_NE_LEGEND)']
+    inside = ['{0}', '({0})', 'on ? {0} : {1}', 'on ? {1} : {0}', 'on ? {1} : on > 1 ? {0} : {1}', '(on, {0})', '(const char *){0}', '{0} + 0', '&{0}[0]',
+              '{0} ?: {1}', f'\n{A} {{0}}\n#else\n {{1}}\n#endif\n', f'\n{A} {{1}}\n#else\n {{0}}\n#endif\n', 'ID({0})', '/* , */ {0}']
+    calls = ['ui_fmt(g_s.name, 9, {}, on);', 'menu_set_note({}, on);', 'snprintf(g_s.name, 9, {}, on);', 'in_err_add({});', 'LOG({}, on);',
+             'fprintf(stderr, {}, on);', 'QOL_PUT({});', 'sprintf(g_s.name, {});', '(menu_set_note)({});', 'asprintf(&z, {});', 'ui_fmt\n(g_s.name, 9,\n{});']
+    around = ['{}', 'if (on) {}', 'if (!on) {{ on = 1; }} else {}', 'do {} while (0);', 'switch (on) {{ case 0: {} }}', '{{ int q = 1; {} }}', 'out: {}', 'UNLIKELY {}',
+              '(void){}', '#define M(x) x = 1;\n    {}', '#define M {}\n    M', f'{A}    {{}}\n#endif', f'{A}    on = 1;\n#else\n    {{}}\n#endif',
+              f'{A}    if (on) {{{{\n#else\n    if (!on) {{{{\n#endif\n    {{}} }}}}']
+    with tree() as root:
+        src = read(root, C)
+        for n in range(count):
+            value = rnd.choice(inside).format(rnd.choice(plain), rnd.choice(good))
+            if rnd.random() < .3:
+                value = rnd.choice(inside[:5]).format(value, rnd.choice(good))
+            line = '    ' + rnd.choice(around).format(rnd.choice(calls).format(value))
+            with open(os.path.join(root, C), 'w', encoding='utf-8', newline='') as f:
+                f.write(src.replace(WHAT, line))
+            expect(f'random format {n}', g.read_code(root)[1], line)
 
 
 def main():
+    rnd = random.Random(193)
+    random_po_files(rnd, 100)
+    random_formats(rnd, 200)
     rc, out = run(FIXTURE, 'check')
     expect('the fixture passes', rc == 0, out)
     for name, want, edits in BAD:
@@ -414,7 +589,7 @@ def main():
         run(root, 'update')
         s = read(root, FR)
         expect('update: the text is back, for a look', '#, fuzzy, c-format\nmsgid "Slot %d"\nmsgstr "Emplacement %d"\n' in s and
-               '#~' not in s, s)
+               s.count('Emplacement') == 1, s)
         expect('... and not in the header before that', 'Emplacement' not in read(root, g.HEADER))
     for name, new in (('a mark "needs work"', '#, fuzzy\nmsgid "Off"'), ('it stays with others', '#, fuzzy, no-wrap\nmsgid "Off"')):
         with tree((FR, 'msgid "Off"', new)) as root:   # Poedit's "Needs work": only the translator takes it away
@@ -478,7 +653,7 @@ def main():
             f.write(src)
         run(root, 'update')
         s = read(root, FR)
-        expect('... and gives it back', '# que veut dire Slot ?\n#. value\n' in s and '#~' not in s, s)
+        expect('... and gives it back', '# que veut dire Slot ?\n#. value\n' in s and s.count('que veut') == 1, s)
     # a blank line between a comment and its text
     with tree((FR, '#. value, pill, badge, toast\n', '# à revoir\n\n#. value, pill, badge, toast\n')) as root:
         rc, out = run(root, 'update')
@@ -496,7 +671,7 @@ def main():
     for name, patch in FAILURES:
         with tree((C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
             before = files(root)
-            with patch():
+            with patch(root):
                 try:
                     rc, out = run(root, 'update')
                 except OSError as e:
@@ -505,6 +680,32 @@ def main():
             expect(f'update with {name} leaves the files alone', files(root) == before, [k for k, v in files(root).items() if before.get(k) != v])
             rc, out = run(root, 'update')
             expect(f'update after {name}', rc == 0 and 'msgid "Game"' in read(root, IT), out)
+    # what was written is read again before anything is replaced: a fault of the script itself loses nothing
+    for name, broken in (('a lost note', lambda s: s.replace('# à revoir\n', '')), ('a lost translation', lambda s: s.replace('"Non"', '""')),
+                         ('a line it cannot read', lambda s: s + 'x\n')):
+        with tree((FR, OFF, '# à revoir\n' + OFF)) as root, patched(g, 'write_po', lambda *a, f=g.write_po, b=broken: b(f(*a))):
+            before = files(root)
+            rc, out = run(root, 'update')
+            expect(f'update that would write {name}', rc == 1 and 'fault of this script' in out and files(root) == before, out)
+    # a translation typed into the English text's field: the entry is unknown and empty, but not worthless
+    for name, new, kept in (('in its place', 'msgid "Non"\nmsgstr ""\n', 'Non'), ('under it', 'msgid "Off"\n"Non"\nmsgstr ""\n', 'OffNon')):
+        with tree((FR, OFF, new)) as root:
+            for _ in range(2):
+                rc, out = run(root, 'update')
+                expect(f'update keeps a translation typed {name}', f'#~ msgid "{kept}"\n#~ msgstr ""\n' in read(root, FR), read(root, FR))
+    # the marks of the header, as msginit writes them
+    with tree((FR, HEAD, '#, fuzzy\n' + HEAD)) as root:
+        before = read(root, FR)
+        rc, out = run(root, 'update')
+        expect('update keeps the header\'s mark', rc == 0 and read(root, FR) == before, out + read(root, FR)[:200])
+    # Weblate types the no-break spaces of French itself; one anywhere else stays a fault (BAD)
+    with tree((FR, 'Impossible de sauvegarder : %s', 'Impossible de sauvegarder\u00a0: %s'),
+              (FR, 'Perdu avec « Reset » : êtes-vous sûr ?', 'Perdu avec «\u00a0Reset\u202f»\u00a0: êtes-vous sûr\u202f?')) as root:
+        rc, out = run(root, 'check')
+        expect('check with Weblate\'s no-break spaces', rc == 0, out)
+        rc, out = run(root, 'update')
+        expect('update with Weblate\'s no-break spaces', rc == 0 and read(root, FR) == read(FIXTURE, FR) and
+               read(root, g.HEADER) == read(FIXTURE, g.HEADER), out)
     for name, want, old, new in INVALID:
         with tree(*fr(old, new)) as root:
             for cmd in ('update', 'header'):
@@ -531,6 +732,10 @@ def main():
         run(root, 'update')
         rc, out = run(root, 'check')
         expect('update puts right: CR LF', rc == 0 and read(root, FR) == read(FIXTURE, FR), out)
+        with open(os.path.join(root, FR), 'w', encoding='utf-8', newline='') as f:   # one long "#. " line, for who knows only LF
+            f.write(crlf[crlf.index('#. name'):].replace('\r\n', '\r'))
+        rc, out = run(root, 'update')
+        expect('update puts right: CR alone', rc == 0 and read(root, FR) == read(FIXTURE, FR), out + read(root, FR)[:300])
     with tree((FR, HEAD, 'msgid ""\nmsgstr ""\n')) as root:   # a file whose header is not filled in: a new one
         src = read(root, FR)
         with open(os.path.join(root, FR), 'w', encoding='utf-8', newline='') as f:
@@ -549,6 +754,27 @@ def main():
     with tree(('translations/menu/pt_BR.po', None, '')) as root:
         rc, out = run(root, 'update')
         expect('update names a file it does not read', rc == 1 and 'pt_BR.po' in out and 'pt.po' in out, out)
+    # #if where it may stand: around statements, whole functions and entries, after a label or an if ( ), in the ( ) of an if
+    with tree(*code(WHAT, f'''    switch (on) {{
+    case 1:
+{A}        ui_fmt(g_legend, sizeof g_legend, "%d", on);
+#elif defined ALBW_X
+        ui_fmt(g_legend, sizeof g_legend, TRF(VALUE, "Slot %d"), on);
+#else
+        if (on) {{ ui_text(0, 0, 0, 0, what); }}
+#endif
+    }}
+    if (on < 9 && (on || (on > 2
+#ifdef ALBW_X
+        && on > 3
+#endif
+        )))
+#ifndef ALBW_X
+        ui_text(0, 0, 0, 0, what); else
+#endif
+        on = 1;'''), *code('N_(TAB, "File"), N_(TAB, "Display")', f'N_(TAB, "File"),\n{A}    N_(TAB, "Display"),\n#else\n    N_(TAB, "Display")  ,\n#endif\n')) as root:
+        rc, out = run(root, 'check')
+        expect('#if around whole statements and entries', rc == 0, out)
     # C joins a line that ends in a backslash with the next one
     with tree((C, 'TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Save \\\nstate (F6)")')) as root:
         rc, out = run(root, 'check')
@@ -557,7 +783,7 @@ def main():
     if failures:
         print(f'gen_menu_lang_test: {failures} failed', file=sys.stderr)
         return 1
-    print(f'gen_menu_lang_test: ok ({len(BAD) + len(BROKEN)} faults, {len(RULES)} language rules, {len(NBSP)} no-break spaces)')
+    print(f'gen_menu_lang_test: ok ({len(BAD) + len(BROKEN)} faults, {len(RULES)} language rules, {len(NBSP)} no-break spaces, 300 random ones)')
     return 0
 
 

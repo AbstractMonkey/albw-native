@@ -484,7 +484,12 @@ const char *menu_lang_key(int lang);     /* "fr": the layout.cfg value */
   toast's name. Such a name means nothing else anywhere in `native/platform`, and no variable holds one of these texts.
 - **A printf format is a string literal, `TRF("...")`, or `TRFV` of an `NF_` table's entry or `#define`,** never a variable.
   `TRV` takes the same of `N_` / `NC_`, or one of the four functions that answer in English (below); a name from outside (a
-  device, a folder) never goes through it.
+  device, a folder) never goes through it. The macros, the drawing functions and the printf functions stand in the code only as
+  `NAME(...)`: no `(ui_fmt)(...)`, no second name, no pointer to one; a printf function that the script does not list
+  (`asprintf`, `SDL_snprintf`) is refused.
+- **An `#if` stands around whole statements, functions or entries of a table** (their comma included), or in the condition
+  of an `if`; never inside a call or a `return`, and each branch closes the brackets it opens. So the script can read the
+  branches one after the other.
 - `ui_osd_toast` and `ui_osd_on_off` take the toast's name in English and translate it: the queue compares names to
   replace a toast, and two English names may be one word in another language. The name is an `N_` literal, an entry of an
   `N_` table, or one of the four functions.
@@ -545,18 +550,24 @@ msgstr "Titre"
   `%s` must have one that says what each `%s` is, with an example in quotes; the test uses the example. **A label or
   value the English leaves unclear has one that says what is meant** (6.4). `#:` names files without line numbers, so
   that the files do not change for nothing.
-- The script reads every branch of an `#if`, so the Android texts are always there.
+- The script reads every branch of an `#if` (6.1), so the Android texts are always there.
+- A text has at least one letter or sign, and no control characters but `\n` and `\t`; a context is not empty and has none.
 - `update` loses no work of a translator: notes and a "needs work" mark (`#, fuzzy`, Poedit's button) stay until the
   translator takes them away (`check` fails on the mark, and the menu shows English until then); of a text that is in a
   file twice, retired (`#~`) entries included, the translated entry stays with the notes and the marks of both, and two
   different translations stop `update`. **A translation that comes back from a `#~` entry is marked `fuzzy`,** so the menu
-  shows it only after a look. A text that leaves the code untranslated is kept as `#~` when it has a note. `update` puts
-  right line ends, a byte-order mark and the header's language line. **It writes nothing when it cannot read a file
+  shows it only after a look. A text that leaves the code untranslated is kept as `#~` too: it may be a translation that
+  was typed into the English text's field. `update` puts right line ends, a byte-order mark, the header's language line and
+  the no-break spaces that Weblate types in French. **It writes nothing when it cannot read a file
   whole:** a line it does not know, a second `msgstr`, fields out of order, an entry only partly marked `#~`, a note with
   no text after it, a second header, a `Language:` line that names another language (`fr_FR` or none is fine); nor when
   the code breaks a rule.
-- A write that fails leaves every file as it was: all texts are first written whole beside their files, then put in their
-  place.
+- What `update` is about to write is read again first. If a translation, a note or a mark is missing in it, or a second
+  `update` would change it, nothing is written.
+- A write that fails leaves every file as it was: all texts are first written whole beside their files, and put in their
+  place when every file has shown that it can be written and replaced (one that is read-only, or open in another program on
+  Windows, stops `update` before that). Only if a file is locked in the instant after that can some be new and some old,
+  each of them whole; the message names the new ones.
 - **The header holds only translations that pass `check`.** `update` and `header` leave any other out (the menu shows
   English), name it and exit 1.
 - No plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
@@ -703,7 +714,8 @@ fails on:
 - a lost `F1`..`F12`, `ALBW_*`, file or folder name. A name stands by itself: beside it only a space, quotes, brackets, the
   marks of a sentence, a letter of another script or a German noun (`input.cfg-Datei`), so `input.cfg2`, `input.cfg~` and
   `save-sets/../y` do not count; `{A}` more or less often than in the English;
-- a `%s` without a `TR:` comment and example;
+- a `%s` without a `TR:` comment and example; an empty text or context, a control character;
+- an `#if` anywhere else than 6.1 allows, a listed function or macro without its `( )`, a printf function not on the list;
 - a forbidden word (`ecrã`, `ficheiro`, `emulat`, `您`, `插槽`, `Spielstand` in a save-state text), a vowel mark in Arabic,
   `?` without `¿` in Spanish, a half-width comma next to a Chinese character;
 - a string literal passed to `ui_text*`, `ui_osd_toast`, `menu_set_note`, or written into a label, value or legend,
@@ -994,3 +1006,22 @@ since then: the script accepts what it can prove and refuses the rest with a mes
 | R4 a file of another language is accepted, or two headers | refused before anything is written | 6.2 |
 | R5 a toast's name in a translated variable | only `N_`, an entry of an `N_` table, or one of four listed functions, whose answers are checked too | 6.1, 8 |
 | R6 `input.cfg~`, `input.cfg/../x`, `save-sets/../y` count as the name | what may stand beside a name is listed | 8 |
+
+### 14.4 PR 1, third round
+
+Random tests of the script by a fresh session of the author's family (Claude), on `335f10cc`: 32,400 `.po` files, 70,000
+changes of the code, the seven finished files rewritten by gettext, polib and translate-toolkit. All seven findings are
+accepted. A small random test with a fixed seed is now part of `gen_menu_lang_test.py`.
+
+| Finding | Answer | Where |
+|---|---|---|
+| F1 the branches of an `#if` inside a call or a function's first line are read as one, so a plain text passes as a format | an `#if` stands only around whole statements, functions and entries. Also: after a `#define` with a `;` inside a function no format in it was checked | 6.1, 8 |
+| F2 a translation typed into `msgid` is deleted | every text that leaves the code is kept as `#~` | 6.2 |
+| F3 `update` writes files it cannot read again (an empty text, a line break in a context, `\r`) | such texts are refused; what is written is read again first | 6.2, 8 |
+| F4 a read-only or open file on Windows: some files new, some old, a temporary file left | every file is tried before the first is replaced | 6.2 |
+| F5 `(ui_fmt)(...)`, a second name, `asprintf`, a variable called like a `#define` | known names only as `NAME(...)`, other printf functions refused, a name that is also a variable is no format | 6.1, 8 |
+| F6 Weblate's no-break spaces in French are refused | read as normal spaces where the script puts its own | 6.2 |
+| F7 the header's marks are dropped; an empty context is never found | kept; refused | 6.2, 8 |
+
+Found while fixing: a file with the line ends of old Macs (CR alone) that begins with a comment was read as one comment, and
+emptied.

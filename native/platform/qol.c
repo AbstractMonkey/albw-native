@@ -580,11 +580,13 @@ int qol_fsync_file(FILE *f) {
     int fd = fileno(f);
     if (fd < 0) return -1;
     if (fsync(fd) == 0) return 0;
-    return (errno == EINVAL || errno == ENOTSUP
+    if (errno == EINVAL || errno == ENOTSUP
 #if defined(EOPNOTSUPP) && EOPNOTSUPP != ENOTSUP
-            || errno == EOPNOTSUPP
+        || errno == EOPNOTSUPP
 #endif
-            ) ? 0 : -1;
+        )
+        return 0;
+    return -1;
 }
 
 #define QOL_STALE_TMP_AGE_S 60
