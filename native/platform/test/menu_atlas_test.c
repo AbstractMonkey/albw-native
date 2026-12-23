@@ -2,7 +2,8 @@
  * ALBW_MENU_LANG_BLOCK), the code itself on a mock GL. The loader of the Chinese and the Arabic atlas: every way out leaves
  * the GL state as it was, a failure leaves no texture and is not tried again before the context is reset, and a language
  * whose atlas fails is English. The drawing: each glyph is sampled from its own atlas and looks as Inter's do (the fragment
- * shader itself, run as C++: ui_fs_cpu.cpp), and wrapped text is never an older text's lines.
+ * shader itself, run as C++: ui_fs_cpu.cpp), wrapped text is never an older text's lines, and a name keeps its signs over
+ * all of them.
  * tools/run_host_tests.sh cuts the blocks and the shader out of the files. */
 #include <math.h>
 #include <stdio.h>
@@ -21,10 +22,10 @@ static const char *g_case = "";
 /* ---- the mock */
 #define UNITS 16
 static struct { GLint active, bound[UNITS], buffer, unpack[4]; } gl, gl0;
-static int calls, uploads, live;   /* textures that exist */
+static int calls, uploads, params, live;   /* textures that exist */
 static GLenum pending[4];
 static int n_pending;
-static int no_name, bad_upload, no_memory, bad_data;
+static int no_name, bad_bind, bad_upload, no_memory, bad_data;   /* bad_bind: 1 with an error, 2 without */
 static GLuint next_name = 40;
 static struct { GLint ifmt; GLsizei w, h; GLenum fmt; int swizzle, filter; unsigned long sum; } up;
 
@@ -58,11 +59,19 @@ static void m_delete(GLsizei n, const GLuint *t) {
     live--;
     for (int i = 0; i < UNITS; i++) if (gl.bound[i] == (GLint)*t) gl.bound[i] = 0;
 }
-static void m_bind(GLenum e, GLuint t) { calls++; CHECK(e == GL_TEXTURE_2D, "target"); gl.bound[gl.active] = (GLint)t; }
+static void m_bind(GLenum e, GLuint t) {
+    calls++;
+    CHECK(e == GL_TEXTURE_2D, "target");
+    if (bad_bind && t == next_name - 1) {   /* the new texture: the one before stays bound */
+        if (bad_bind == 1) pending[n_pending++] = 0x0502;
+        return;
+    }
+    gl.bound[gl.active] = (GLint)t;
+}
 static void m_active(GLenum e) { calls++; gl.active = (GLint)(e - GL_TEXTURE0); }
 static void m_buffer(GLenum e, GLuint b) { calls++; if (e == 0x88EC) gl.buffer = (GLint)b; else CHECK(e == GL_ARRAY_BUFFER, "buffer target"); }
 static void m_param(GLenum e, GLenum p, GLint v) {
-    calls++; (void)e;
+    calls++; params++; (void)e;
     if (p >= 0x8E42 && p <= 0x8E45) up.swizzle += v == 0x1903;
     if (p == GL_TEXTURE_MIN_FILTER || p == GL_TEXTURE_MAG_FILTER) up.filter += v == GL_LINEAR;
 }
@@ -155,7 +164,7 @@ static void begin(const char *name) {
     gl0 = gl;
     ui_script_atlas_reset();
     memset(&up, 0, sizeof up);
-    calls = uploads = n_pending = no_name = bad_upload = no_memory = bad_data = 0;
+    calls = uploads = params = n_pending = no_name = bad_bind = bad_upload = no_memory = bad_data = 0;
     live = 0;
 }
 static int same_state(void) { return !memcmp(&gl, &gl0, sizeof gl); }
@@ -167,7 +176,7 @@ static void failure(int which, int tried) {
     CHECK((calls > 0) == tried, "%d GL calls", calls);
     CHECK(!n_pending, "an error is left for the next one who looks");
     int before = calls;
-    no_name = bad_upload = no_memory = bad_data = 0;
+    no_name = bad_bind = bad_upload = no_memory = bad_data = 0;
     CHECK(!ui_script_atlas_ready(which) && calls == before, "a second try");
     ui_script_atlas_reset();
     CHECK(ui_script_atlas_ready(which) && live == 1 && same_state(), "no new try after the reset");
@@ -221,8 +230,8 @@ static void check_glyphs(int quad, const uint32_t *cp, int n, int halo) {
 }
 
 static void test_draw(void) {
-    static const uint32_t cp[] = { 'A', 0x53D6, 0xFEF2, 'b' };   /* one of each atlas, and Inter again */
-    static const char s[] = "A\xe5\x8f\x96\xef\xbb\xb2" "b";
+    static const uint32_t cp[] = { 'A', 0x53D6, 0x061F, 'b' };   /* one of each atlas, and Inter again */
+    static const char s[] = "A\xe5\x8f\x96\xd8\x9f" "b";
     const UiCol c = { 0.9f, 0.8f, 0.7f, 1.0f }, red = { 0.8f, 0.1f, 0.2f, 1.0f };
     begin_picture("three scripts in a picture");
     for (int round = 0; round < 2; round++) {
@@ -300,6 +309,26 @@ static void test_wrapped(void) {
     menu_lang_apply(ML_EN);
 }
 
+/* the name of a key over many lines of an Arabic menu's text: "[" is drawn as "[" in each (the lines between the first and
+ * the last hold neither mark of UI_NAME) */
+static void test_wrapped_name(void) {
+    begin_picture("a name over many lines");
+    menu_lang_apply(ML_AR);
+    const char *s = UI_NAME("[ [ [ [ [ [ [ [ [ [ [ [");
+    const UiGlyph *open = ui_font_glyph('['), *close = ui_font_glyph(']');
+    for (int w = 20; w < 100; w += 8) {
+        static float v[4096][FLOATS];
+        int n = wrapped(v, s, 14, (float)w), right = 0, wrong = 0, lines = 1;
+        for (int i = 0; i < n; i += 6) {
+            right += v[i][2] == open->al && v[i][3] == open->at;
+            wrong += v[i][2] == close->al && v[i][3] == close->at;
+            lines += i && v[i][1] != v[i - 6][1];
+        }
+        CHECK(right == 12 && !wrong && lines >= 2 && (w > 40 || lines > 2), "%d px, %d lines: %d of 12 brackets, %d the wrong way round", w, lines, right, wrong);
+    }
+    menu_lang_apply(ML_EN);
+}
+
 int main(void) {
     static const int which[2] = { UI_ATLAS_ZH, UI_ATLAS_AR };
     ctx = current = &gl;
@@ -323,6 +352,11 @@ int main(void) {
         begin("the data is damaged"); bad_data = 1; failure(which[k], 0);
         begin("no memory"); no_memory = 1; failure(which[k], 0);
         begin("no texture name"); no_name = 1; failure(which[k], 1);
+        for (int silent = 0; silent < 2; silent++) {
+            begin("the new texture cannot be bound"); bad_bind = 1 + silent;
+            CHECK(!ui_script_atlas_ready(which[k]) && !params && !uploads, "%d parameters and %d uploads for another one's texture", params, uploads);
+            begin("the new texture cannot be bound"); bad_bind = 1 + silent; failure(which[k], 1);
+        }
         begin("the upload fails"); bad_upload = 1; failure(which[k], 1);
 
         begin("no context");
@@ -354,6 +388,7 @@ int main(void) {
     }
     test_draw();
     test_wrapped();
+    test_wrapped_name();
     if (g_fail) return 1;
     printf("menu_atlas_test: ok (%d-bit)\n", (int)sizeof(void *) * 8);
     return 0;
