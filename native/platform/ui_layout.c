@@ -343,6 +343,10 @@ UI_NOINLINE void ui_text_fit(const char *s, float px, float max_w, UiTextFit *f)
     f->cut = 1;
     if (g_ui_rtl || ui_has_rtl(s, NULL)) {
         f->bytes = ui_longest_start(s, (int)strcspn(s, "\r\n"), px, max_w, 1);
+        /* a path cut at "~/save-" would be drawn as "…-~/save": no loose sign before the cut */
+        int n = f->bytes;
+        while (n && strchr(" -_.,:;/(|~", s[n - 1])) n--;
+        if (n) f->bytes = n;
         f->width = ui_cut_width(s, f->bytes, px);
         return;
     }
@@ -612,8 +616,10 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
 }
 
 /* Chinese characters are dense: small text 14 dp, body text 15 (SPEC-menu-language 5.3); they are as wide as a line is
- * high, but the texts are about 0.7 times as long as the English ones */
+ * high, but the texts are about 0.7 times as long as the English ones. Arabic letters are low, and dots tell them apart:
+ * 12 dp at least */
 float ui_text_dp(float dp) {
+    if (menu_lang_get() == ML_AR) return ui_maxf(dp, 12.0f);
     return menu_lang_get() != ML_ZH || dp > 14.0f ? dp : dp == 14.0f ? 15.0f : 14.0f;
 }
 

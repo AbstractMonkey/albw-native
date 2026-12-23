@@ -151,6 +151,9 @@ static int next_letter(const char *s, int at) {
     return (int)(p - s);
 }
 
+/* a sign that a cut must not leave behind: loose before the cut sign, it would change sides in a right-to-left line */
+static int loose(char c) { return c && strchr(" -_.,:;/(|~", c) != NULL; }
+
 static void test_fit(void) {
     static const char *const text[] = {
         "حفظ الحالة 3 من 10 (Xbox Wireless Controller)", "سلام", "Reset bindings for all controllers",
@@ -173,7 +176,11 @@ static void test_fit(void) {
                 ui_utf8_trim(part);
                 CHECK((int)strlen(part) == f.bytes, "a letter cut in half");
                 UiTextFit more = f;
-                more.bytes = next_letter(s, f.bytes);
+                while ((l == ML_AR || t < 2) && loose(s[more.bytes])) more.bytes++;
+                more.bytes = next_letter(s, more.bytes);
+                int lead = 0;
+                while (loose(s[lead])) lead++;
+                CHECK((l == ML_EN && t >= 2) || f.bytes <= lead || !loose(s[f.bytes - 1]), "\"%s\" ends with a loose sign", part);
                 CHECK(ui_cut_width(s, more.bytes, 14.0f) > w - 0.01f, "\"%s\" could be longer in %.1f px", part, w);
                 uint16_t v[UI_LINE_UNITS];
                 int n = ui_text_fit_visual(s, &f, v, UI_LINE_UNITS), atlas;
@@ -413,12 +420,14 @@ static void test_tabs(void) {
 }
 
 static void test_sizes(void) {
-    static const float en[] = { 10.5f, 11.5f, 12, 13, 14, 15, 16, 18 }, zh[] = { 14, 14, 14, 14, 15, 15, 16, 18 };
+    static const float en[] = { 10.5f, 11.5f, 12, 13, 14, 15, 16, 18 }, zh[] = { 14, 14, 14, 14, 15, 15, 16, 18 }, ar[] = { 12, 12, 12, 13, 14, 15, 16, 18 };
     UiMetrics a, b;
     ui_compute_metrics(&a, 1280, 720, 1, 1, 100, 0, 0, 0, 0, 0, 0);
     for (int i = 0; i < LEN(en); i++) {
-        lang(ML_AR);
+        lang(ML_DE);
         CHECK(ui_text_dp(en[i]) == en[i], "%.1f dp", en[i]);
+        lang(ML_AR);
+        CHECK(ui_text_dp(en[i]) == ar[i], "%.1f dp is %.1f in Arabic", en[i], ui_text_dp(en[i]));
         lang(ML_ZH);
         CHECK(ui_text_dp(en[i]) == zh[i], "%.1f dp is %.1f in Chinese", en[i], ui_text_dp(en[i]));
     }

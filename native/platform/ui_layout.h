@@ -289,7 +289,7 @@ float ui_font_tab_adv_em(void);
 float ui_text_width(const char *s, float px);
 float ui_text_width_n(const char *s, int max_bytes, float px);
 float ui_text_u16_width(const uint16_t *v, int n, float px);   /* glyphs of ui_text_visual */
-float ui_text_dp(float dp);   /* the size of a text of dp in the menu's language: small Chinese text is larger */
+float ui_text_dp(float dp);   /* the size of a text of dp in the menu's language: small Chinese and Arabic text is larger */
 /* the size of a row's value s in `room`: 13 dp, in Chinese 14 where it fits (the 100% beside a slider does not) */
 float ui_value_px(const UiMetrics *m, const char *s, float room);
 /* Lines of at most max_w: broken at spaces, in Chinese also between characters, except beside marks that may not start

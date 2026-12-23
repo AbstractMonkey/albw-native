@@ -556,8 +556,8 @@ static UI_DRAW_NOINLINE void ui_text_centered_y(UiRect r, int align_x, float pad
     if (s && *s) ui_text_in(r, align_x, pad_x, px, c, s);
 }
 
-/* a text that is the same in every language, in the middle of r: arrows, the FPS pill. The layout is not mirrored in an
- * Arabic menu, so neither are they. */
+/* a text that does not follow the menu's direction, in the middle of r: arrows and the FPS pill (the layout is not mirrored
+ * in an Arabic menu, so neither are they), what the player types into the search */
 static UI_DRAW_NOINLINE void ui_text_sign(UiRect r, float pad_x, float px, UiCol c, const char *s) {
     int rtl = ui_text_rtl();
     ui_text_set_rtl(0);

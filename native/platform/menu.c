@@ -3052,7 +3052,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         if (pill.w > 0.0f) {
             ui_round_rect(pill, 8.0f * dp, g_search_on ? UI_COL_GOLD_SOFT : UI_COL_SURFACE_ALT);
             ui_round_rect_outline(pill, 8.0f * dp, 1.0f * dp, g_search_on ? UI_COL_GOLD : UI_COL_BORDER);
-            ui_text_centered_y(pill, 0, 12.0f * dp, sub_px, g_search_on ? UI_COL_GOLD : UI_COL_INK_MUTED, sq);
+            if (g_search_on && g_search_q[0]) ui_text_sign(pill, 12.0f * dp, sub_px, UI_COL_GOLD, sq);   /* typed text: its own direction */
+            else ui_text_centered_y(pill, 0, 12.0f * dp, sub_px, g_search_on ? UI_COL_GOLD : UI_COL_INK_MUTED, sq);
         }
         g_search_pill = pill;
         if (stag.x + stag.w < (pill.w > 0.0f ? pill.x : g_menu_wl.close_btn.x) - 10.0f * dp) {
