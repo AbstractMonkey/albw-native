@@ -453,23 +453,27 @@ static MENU_NOINLINE void set_scan(void) {
     qsort(set_names, (size_t)set_n, sizeof set_names[0], set_cmp);
     set_sel = 0;
     for (int k = 0; k < set_n; k++) if (!strcmp(set_names[k], keep)) set_sel = k;
+    if (set_armed() && (!set_n || strcmp(set_names[set_sel], keep))) menu_disarm_confirm();   /* the set asked about is gone */
     set_scanned = 1;
 }
 static void set_scan_once(void) { if (!set_scanned) set_scan(); }
 
+/* 0; -1: from cannot be read; 1: to cannot be written (it is removed) */
 static int copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     if (!in) return -1;
     FILE *out = fopen(to, "wb");
-    if (!out) { fclose(in); return -1; }
+    if (!out) { fclose(in); return 1; }
     char buf[8192];
     size_t k;
     int rc = 0;
     while ((k = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, k, out) != k) { rc = -1; break; }
+        if (fwrite(buf, 1, k, out) != k) { rc = 1; break; }
     if (ferror(in)) rc = -1;
     fclose(in);
-    if (fclose(out) != 0) rc = -1;
+    int bad = fflush(out) != 0;
+    if (!bad) fsync(fileno(out));   /* on disk before it takes a save's place */
+    if ((fclose(out) != 0 || bad) && !rc) rc = 1;
     if (rc != 0) remove(to);
     return rc;
 }
@@ -510,6 +514,72 @@ static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, cons
     return 0;
 }
 
+#define SET_FILES 4
+static const char *const set_files[SET_FILES] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
+
+static void set_unstage(const char *dst) {
+    for (int k = 0; k < SET_FILES; k++) {
+        char b[1500];
+        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
+        remove(b);
+    }
+}
+
+/* The set's files beside the game's, as NAME.new: the game's own are not touched. A bit for each file the set has;
+ * -1: one of them cannot be copied (the note says which) */
+static MENU_NOINLINE int set_stage(const char *sets, const char *dst) {
+    int got = 0;
+    for (int k = 0; k < SET_FILES; k++) {
+        char a[1500], b[1500];
+        FILE *t = NULL;
+        for (int sub = 0; sub < 2 && !t; sub++) {
+            snprintf(a, sizeof a, "%s/%s/%s%s", sets, set_names[set_sel], sub ? "savedata/" : "", set_files[k]);
+            errno = 0;
+            t = fopen(a, "rb");
+            if (!t && errno != ENOENT) break;
+        }
+        if (!t && errno == ENOENT) continue;
+        if (t) fclose(t);
+        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
+        int rc = t ? copy_file(a, b) : -1;
+        if (rc) {
+            menu_set_note(rc < 0 ? TRF(NOTE, "Cannot read %s") : TRF(NOTE, "Cannot write %s"),
+                          rc < 0 ? a + strlen(sets) + 1 : set_files[k]);
+            set_unstage(dst);
+            return -1;
+        }
+        got |= 1 << k;
+    }
+    return got;
+}
+
+/* Each staged file (got) takes its place. One that cannot: those before it get their old content back (from bdir; had:
+ * the files the game had; !bdir: it had the same ones), and -1 */
+static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int got, int had) {
+    char a[1500], b[1500];
+    for (int k = 0; k < SET_FILES; k++) {
+        if (!(got >> k & 1)) continue;
+        snprintf(a, sizeof a, "%s/%s.new", dst, set_files[k]);
+        snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
+        if (rename(a, b) == 0) continue;
+        menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+        while (k--) {
+            if (!(got >> k & 1)) continue;
+            snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
+            if (!(had >> k & 1)) { remove(b); continue; }
+            if (!bdir) continue;
+            char old[1500];
+            snprintf(old, sizeof old, "%s/%s", bdir, set_files[k]);
+            snprintf(a, sizeof a, "%s/%s.new", dst, set_files[k]);
+            if (copy_file(old, a) != 0 || rename(a, b) != 0)
+                fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
+        }
+        set_unstage(dst);
+        return -1;
+    }
+    return 0;
+}
+
 static MENU_NOINLINE void set_load(void) {
     set_scan();
     if (!set_n) {
@@ -525,47 +595,37 @@ static MENU_NOINLINE void set_load(void) {
         return;
     }
     menu_disarm_confirm();
-    static const char *const files[] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
-    char sets[1100], bk[1100], src[1400], dst[1400], bdir[1300];
+    char sets[1100], bk[1100], dst[1400], bdir[1300];
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
-    int copied = 0, differs = 0;
-    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
+    mkdir(dst, 0755);
+    int got = set_stage(sets, dst), had = 0, differs = 0;
+    if (got < 0) return;
+    /* TR: %s is the name of a save set, e.g. "any-percent" */
+    if (!got) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
+    for (int k = 0; k < SET_FILES; k++) {
         char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, files[k]);
-        snprintf(b, sizeof b, "%s/%s/%s", sets, set_names[set_sel], files[k]);
+        snprintf(a, sizeof a, "%s/%s", dst, set_files[k]);
+        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
         errno = 0;
         FILE *t = fopen(a, "rb");
         if (!t) {
             if (errno == ENOENT) continue;
-            menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
-            return;
+            differs = -1;
+            break;
         }
         fclose(t);
-        if (!same_file(a, b)) {
-            snprintf(b, sizeof b, "%s/%s/savedata/%s", sets, set_names[set_sel], files[k]);
-            if (!same_file(a, b)) differs = 1;
-        }
+        had |= 1 << k;
+        if (!same_file(a, b)) differs = 1;   /* or the set has none: kept too */
     }
     snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    if (differs && set_load_backup(dst, bdir, bk, files, sizeof files / sizeof *files) != 0) {
+    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk, set_files, SET_FILES) != 0)) {
+        set_unstage(dst);
         menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
         return;
     }
-    mkdir(dst, 0755);
-    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
-        char b[1500];
-        snprintf(src, sizeof src, "%s/%s/%s", sets, set_names[set_sel], files[k]);
-        FILE *t = fopen(src, "rb");
-        if (!t) { snprintf(src, sizeof src, "%s/%s/savedata/%s", sets, set_names[set_sel], files[k]); t = fopen(src, "rb"); }
-        if (!t) continue;
-        fclose(t);
-        snprintf(b, sizeof b, "%s/%s", dst, files[k]);
-        if (copy_file(src, b) == 0) copied++;
-    }
-    /* TR: %s is the name of a save set, e.g. "any-percent" */
-    if (!copied) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
-    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied,
+    if (set_commit(dst, differs ? bdir : NULL, got, had) != 0) return;
+    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], __builtin_popcount((unsigned)got),
             differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
     plat_restart();
 }

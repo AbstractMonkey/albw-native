@@ -2,7 +2,8 @@
  * language): menu.c itself, up to the menu's own loop (tools/run_host_tests.sh cuts off the title hint and Name Entry
  * behind it), with ui_layout.c, layout.c and the text tables. SDL, the GL drawing (it keeps a picture's texts), input.c
  * and platform.c are stand-ins; the save folders are files in a temporary folder. An answer counts only when its question
- * has been on the screen; no question outlives its row's selection, its time or its place in the visible list. Built a second time with ALBW_ANDROID: the touch bridge, the Back key and
+ * has been on the screen; no question outlives its row's selection, its time or its place in the visible list; a save
+ * folder that cannot be copied changes no save. Built a second time with ALBW_ANDROID: the touch bridge, the Back key and
  * the real vpad.c. */
 #include <assert.h>
 #include <dirent.h>
@@ -568,6 +569,101 @@ static void test_touch(void) {
 }
 #endif
 
+/* Q5: a save folder that cannot be copied is not an empty one, and changes no save */
+#define SWITCH EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN))
+static void test_save_sets(void) {
+    char big[6000];
+    memset(big, 'x', sizeof big - 1), big[sizeof big - 1] = 0;
+    saves();
+    choose("empty");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && !strcmp(g_menu_note, "Set empty has no Save_*.bin files") && LIVE("live0", "live1", "common"));
+
+    saves();
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("a0", "a1", "common") && files_in(at("save-backup")) == 1);
+    char bk[1][64];
+    CHECK(albw_list_subdirs(at("save-backup"), bk, 1) == 1 && holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0") &&
+          holds(at("save-backup/%s/Save_1.bin", bk[0]), "live1") && holds(at("save-backup/%s/SaveCommon.bin", bk[0]), "common"));
+    saves();
+    choose("b");   /* its files are in savedata/ */
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("b0", "live1", "common"));
+
+    /* a file that is there and cannot be read (a folder of that name: also for root) */
+    saves();
+    remove(at("save-sets/a/Save_1.bin"));
+    mkdir(at("save-sets/a/Save_1.bin"), 0755);
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && LIVE("live0", "live1", "common"));
+    if (strcmp(g_menu_note, "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
+    remove(at("save-sets/a/Save_0.bin"));
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && LIVE("live0", "live1", "common"));
+    if (strcmp(g_menu_note, "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
+
+    /* a file that cannot be written whole: no space */
+    saves();
+    put(at("save-sets/a/Save_1.bin"), big);
+    choose("a");
+    struct rlimit was, small;
+    getrlimit(RLIMIT_FSIZE, &was);
+    small = was, small.rlim_cur = 1000;
+    setrlimit(RLIMIT_FSIZE, &small);
+    RUN(MI_SET_LOAD, SWITCH);
+    setrlimit(RLIMIT_FSIZE, &was);
+    CHECK(!restarts && LIVE("live0", "live1", "common"));
+    if (strcmp(g_menu_note, "Cannot write Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
+
+    /* no backup, no change */
+    saves();
+    put(at("save-backup"), "a file");
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && LIVE("live0", "live1", "common") && !strcmp(g_menu_note, "Backup failed: save files left unchanged"));
+
+    /* a save that another program holds: the ones before it get their own content back, or go if there was none */
+    for (int nth = 1; nth <= 3; nth++)
+        for (int fresh = 0; fresh < 2; fresh++) {
+            saves();
+            put(at("save-sets/a/SaveCommon.bin"), "ac");
+            if (fresh) remove(at("save/savedata/Save_0.bin"));
+            choose("a");
+            rename_fails = nth;
+            RUN(MI_SET_LOAD, SWITCH);
+            if (rename_fails) FAIL("rename %d not reached", nth);
+            rename_fails = 0;
+            if (restarts || !LIVE(fresh ? NULL : "live0", "live1", "common")) FAIL("rename %d failed: the saves have changed", nth);
+        }
+
+    /* a set's file that is the game's own (a hard link) */
+    saves();
+    remove(at("save-sets/a/Save_0.bin"));
+    CHECK(!link(at("save/savedata/Save_0.bin"), at("save-sets/a/Save_0.bin")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("live0", "a1", "common") && holds(at("save-sets/a/Save_0.bin"), "live0"));
+
+    /* the folder that was asked about is gone: another one is not loaded in its place */
+    saves();
+    choose("b");
+    set_load();
+    CHECK(g_confirm_mi == MI_SET_LOAD);
+    CHECK(!remove(at("save-sets/b/savedata/Save_0.bin")) && !remove(at("save-sets/b/savedata")) && !remove(at("save-sets/b")));
+    restarts = 0;
+    set_load();
+    CHECK(!restarts && LIVE("live0", "live1", "common"));
+    menu_disarm_confirm();
+
+    /* a route's "saveset NAME": no menu, no question */
+    saves();
+    restarts = 0;
+    route_saveset("a");
+    CHECK(restarts == 1 && LIVE("a0", "a1", "common"));
+}
+
 int main(void) {
     signal(SIGXFSZ, SIG_IGN);
     snprintf(dir, sizeof dir, "/tmp/menu_confirm_test.XXXXXX");
@@ -585,10 +681,11 @@ int main(void) {
 #ifdef ALBW_ANDROID
     test_touch();
 #endif
+    test_save_sets();
     char cmd[100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) return 1;
     if (fails) return fprintf(stderr, "menu_confirm_test: %d failure(s)\n", fails), 1;
-    puts("menu questions: answered once seen, gone with their row and their time: passed");
+    puts("menu questions: answered once seen, gone with their row and their time; a save folder copied whole or not at all: passed");
     return 0;
 }
