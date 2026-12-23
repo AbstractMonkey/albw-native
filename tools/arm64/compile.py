@@ -199,17 +199,46 @@ def input_record_matches(obj, commands, tools):
     return None not in now['files'].values() and rec == now
 
 
+def frontend_sysroot(ndk):
+    """The ARM32 frontend's headers: the NDK's (Android), or with ndk None an armv7 glibc sysroot
+    (ALBW_ARMV7_SYSROOT, Linux: Arch Linux ARM armv7h glibc and linux-api-headers unpacked there)"""
+    if ndk is None:
+        root = os.environ.get('ALBW_ARMV7_SYSROOT')
+        if not root or not (Path(root) / 'usr/include/gnu/stubs-hard.h').is_file():
+            raise RuntimeError('ALBW_ARMV7_SYSROOT must name an armv7 hard-float glibc sysroot (usr/include/gnu/stubs-hard.h)')
+        return ['--sysroot=' + str(Path(root).resolve())]
+    sysroot = ndk_toolchain(ndk) / 'sysroot'
+    return ['--sysroot=' + str(sysroot), '-isystem', str(sysroot / 'usr/include/arm-linux-androideabi'),
+            '-D__ANDROID__', '-D__ANDROID_API__=24', '-D__ANDROID_MIN_SDK_VERSION__=24']
+
+
+def sdl3_pkgconfig(pkg_config='pkg-config'):
+    """Linux ARM64: SDL3's compile flags, link flags and library folder, from one pkg-config. link.py links
+    against that folder first and tools/gen_stubs.py reads libSDL3 from it (ALBW_SDL3_LIBDIR): the stubs
+    and the link see the same SDL3 (PR #188 review F2)."""
+    def ask(what):
+        return subprocess.check_output([pkg_config, what, 'sdl3'], text=True)
+    # a space in it comes escaped from some pkg-configs (pkgconf 1.8) and as it is from others: both read as one path
+    libdir = ' '.join(shlex.split(ask('--variable=libdir')))
+    if not libdir:
+        raise RuntimeError(f'{pkg_config}: sdl3 names no libdir')
+    return shlex.split(ask('--cflags')), shlex.split(ask('--libs')), libdir
+
+
+# C library functions whose result a game-layout source cannot hold (a host pointer in 32 bits), and the
+# port's own function its calls are compiled to instead (tools/arm64/game_env.c). layout_bridge.cpp
+# HOST_POINTER_FUNCTIONS refuses them and every other such function.
+GAME_SHIMS = {'getenv': 'albw_game_getenv'}
+
+
 def game_commands(source, output, ndk, llvm_bin, bridge, extra_flags=(), depfile=None):
     """The three commands that compile a game source (ARM32 frontend -> layout bridge -> llc), and
     their two intermediate files. depfile: the frontend also writes the files it read there (-MD)."""
     source, output = Path(source).resolve(), Path(output).resolve()
     front = output.with_suffix('.arm32.ll')
     lowered = output.with_suffix('.arm64.ll')
-    sysroot = ndk_toolchain(ndk) / 'sysroot'
     cpp = source.suffix in ('.cpp', '.cc', '.cxx')
-    cmd = [str(llvm_bin / 'clang'), '--target=armv7a-linux-gnueabihf',
-           '--sysroot=' + str(sysroot), '-isystem', str(sysroot / 'usr/include/arm-linux-androideabi'),
-           '-D__ANDROID__', '-D__ANDROID_API__=24', '-D__ANDROID_MIN_SDK_VERSION__=24',
+    cmd = [str(llvm_bin / 'clang'), '--target=armv7a-linux-gnueabihf', *frontend_sysroot(ndk),
            '-S', '-emit-llvm', '-O1', '-g0', '-w', '-fPIC', '-ffunction-sections', '-fdata-sections',
            '-fno-common', '-fno-strict-aliasing', '-fwrapv', '-fno-exceptions',
            '-ftrivial-auto-var-init=zero', '-ffp-contract=off', '-fsigned-char',
@@ -223,6 +252,7 @@ def game_commands(source, output, ndk, llvm_bin, bridge, extra_flags=(), depfile
         cmd += ['-std=gnu11', '-Wno-error=implicit-function-declaration',
                 '-Wno-error=int-conversion', '-Wno-error=incompatible-pointer-types',
                 '-Wno-error=incompatible-function-pointer-types', '-Wno-error=return-type']
+    cmd += [f'-D{name}={shim}' for name, shim in GAME_SHIMS.items()]
     cmd += list(extra_flags)
     if depfile:
         cmd += ['-MD', '-MF', str(depfile)]

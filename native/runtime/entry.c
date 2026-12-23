@@ -109,7 +109,14 @@ static void albw_portable_dirs(void) {
 }
 /* ALBW_PORTABLE_DIRS_END */
 
+#if defined(ALBW_ARM64_LAYOUT) && !defined(ALBW_ANDROID)
+int albw_arm64_init(void);   /* tools/arm64/layout_init.c: packaging/android/boot.c calls it on Android */
+#endif
+
 int main(int argc, char **argv) {
+#if defined(ALBW_ARM64_LAYOUT) && !defined(ALBW_ANDROID)
+    if (albw_arm64_init()) return 1;   /* the game's pointer words, before any game code runs */
+#endif
     albw_argv = argv;
 #ifdef ALBW_ANDROID
     albw_android_setup();   /* data folder, log, ROM (instead of portable mode) */
@@ -146,7 +153,7 @@ static int game_main(void *p) {
     albw_fp_set_3ds_mode();
     /* this is the game's main thread: it owns the app core from here on (native/sdk/os.md,
      * "App-core scheduling"; ALBW_SCHED=parallel turns the model off) */
-#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID) || defined(ALBW_ARM64_LAYOUT)
     { void albw_os_pin_main_tls(void); albw_os_pin_main_tls(); }   /* native/sdk/os.c: before they are used */
 #endif
     albw_sched_main_thread();
