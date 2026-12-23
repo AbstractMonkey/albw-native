@@ -93,6 +93,7 @@ typedef struct {
 #define UI_NOTE_BYTES        384
 #define UI_TOAST_LABEL_BYTES 96
 #define UI_TOAST_VALUE_BYTES 192
+#define UI_HELP_BYTES        768   /* a help text with button names in it */
 #define UI_LEGEND_BYTES      400   /* footer, zoom pill, badge, name box's legend */
 
 typedef struct {
@@ -259,6 +260,11 @@ void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out);
 /* One line in max_w: the first of the n strings that fits at px, else the last (the shortest) at the size that
  * fits it, but not below min_px (there it is still cut). Returns its index; *fit_px: the size to draw it at. */
 int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w, float *fit_px);
+/* The footer while a question waits whose answer loses unsaved progress: warn, then keys ("" none), on one line, or in two
+ * where that lets them be larger, at most px and at least 9 px high. Where not even that fits max_w x max_h, the keys go
+ * and never the warning. Returns the lines; *fit_px: the size to draw them at. */
+int ui_warn_lines(char out[2][UI_LEGEND_BYTES], const char *warn, const char *keys, float px, float max_w, float max_h,
+                  float *fit_px);
 /* Name Entry's legend (UI_NE_LEGEND*, the _AR ones with the Arabic letters) with the active controller's button
  * names (pad: a controller is connected; else the _KEYS one is the last), written to buf: the longest that fits
  * max_w at px (ui_fit_line; the last at down to 10 px). Where the last cannot fit one line at 10 px and max_lines
@@ -269,7 +275,7 @@ int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, 
                  float px, float max_w, int max_lines, float *fit_px, int *lines);
 
 /* The answers of the save-state interfaces (runtime/savestate.h) in the menu's language: a slot's date from
- * albw_ss_slot_when ("2026-12-22 14:05", with "(older build)"), and the outcome of the last request from
+ * albw_ss_slot_when ("2026-12-22 14:05", with "(other build)"), and the outcome of the last request from
  * albw_ss_note_kind, which returns the toast's kind: 0 nothing to say, 1 done, 2 failed. */
 void ui_state_date(char *buf, size_t n, int64_t when, int older);
 /* the compiler's __DATE__ ("Dec 22 2026") as "2026-12-22"; one that is not a date stays as it is */

@@ -995,11 +995,15 @@ EOF
                 grep -q 'menu_disarm_confirm();' &&
             grep -q 'g_confirm_mi == MI_BIND_RESET && reset_clipped' native/platform/menu.c &&
             grep -q 'ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx)' native/platform/menu.c &&
-            grep -q 'TR(LEGEND, "Reset (keyboard)?")' native/platform/menu.c &&
-            grep -q 'TR(LEGEND, "Reset (this controller)?")' native/platform/menu.c &&
-            grep -q 'TR(LEGEND, "Reset (all controllers)?")' native/platform/menu.c ||
+            grep -q 'TR(LEGEND, "Remove own bindings?")' native/platform/menu.c &&
+            grep -q 'TR(LEGEND, "Reset shared bindings?")' native/platform/menu.c ||
             { echo "menu.c: an armed prompt must disarm on another controller's axis and before the search's Name Entry," \
                    "and a clipped reset prompt must show its scope in the footer" >&2; return 1; }
+        # a question whose answer loses unsaved progress says so in the footer (#193): menu_rows_test asks which questions,
+        # ui_layout_test whether the warning fits; menu_draw must use both, for every one of them
+        grep -q 'int loss = menu_loss_question();' native/platform/menu.c &&
+            grep -q 'ui_warn_lines(line, TR(LEGEND, "Unsaved progress will be lost!"), padleg, sub_px, lr.w, lr.h, &fpx)' native/platform/menu.c ||
+            { echo "menu.c: the footer must warn of lost progress while such a question waits" >&2; return 1; }
         if [[ "${SDL_CFLAGS[0]:-}" != -I"$TMP/sdl_stub" ]]; then
             clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Inative/include -Inative/platform "${SDL_CFLAGS[@]}" \
                 native/platform/qol.c native/platform/test/input_test.c -lm -lpthread -o "$TMP/input_test$m" || return 1

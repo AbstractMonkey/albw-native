@@ -583,7 +583,7 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | `HELP` | detail card, wrapped | cut at the card's end |
 | `NOTE` | result of an action | two lines in the inspector card, where the "Default" pill gives way while a note shows; one line in the compact card and the footer, as today |
 | `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px |
-| `LEGEND` | footer, zoom pill | whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays |
+| `LEGEND` | footer, zoom pill | whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
 | `PAUSE` | the pause pages' help line (`pause_help`, `pause_view.c:131`; parts joined by four spaces) | smaller, as today |
 | `BADGE` | preview and slot badges | the badge is as wide as its text, cut at the card |
 | `TOAST` | toast name and value | cut |
@@ -608,8 +608,8 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | `"Press"` (A) `"or Enter"` on the title | one text, `"Press {A} or Enter"`, split at `{A}` |
 | Conflict list joined by `", "` | the separator is a text of its own (`، ` in Arabic, `、` in Chinese) |
 | Toggle colour by `strcmp` | `UiRowSpec.on` |
-| Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 folder name too long. The menu writes the date (`2026-12-22 14:05`) and "older build". `albw_ss_slot_info` stays for its tests |
-| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), cannot save now and cannot load now (trying again can help), cannot save in this run, unavailable. In English the toast is the log's sentence, word for word (`ss_load_mem_test`). The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are. Both functions have weak default bodies in `platform.c` (-2, nothing to say) for programs without save states |
+| Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 the folder's path is too long. The menu writes the date (`2026-12-22 14:05`) and "other build" (it knows only that the build is another one). `albw_ss_slot_info` stays for its tests |
+| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), cannot save now and cannot load now (trying again can help), cannot save in this run, unavailable. In English the toast is the log's sentence, word for word (`ss_load_mem_test`), except for a state of this run only: the toast says that first, because its end can be cut. The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are. Both functions have weak default bodies in `platform.c` (-2, nothing to say) for programs without save states |
 | "Updated to ..." | the texts the launchers send (`Updated to X`, on Windows with ` (backup in FOLDER/)`, `Rolled back to X`, `Update to X failed to start - went back to Y`) are recognised and shown translated; others as they come. Launchers keep sending ASCII English |
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
 | `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
@@ -618,7 +618,29 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | "Controller", for one without a name | `input_active_pad` gives "" and the row shows `TR`; a name from SDL is never translated; the log keeps English |
 | Bug report | `qol_report_text` runs under `menu_lang_force_english(1)`, which also makes the two language rows give English names (4.3), and adds `menu language: zh (set)` |
 
-**No English label or value is renamed** (Game language showing own names, 4.3, is part of the picker). What is unclear
+**What a question may cost.** Five questions can lose unsaved progress: game language, reset, quit, save folder, update.
+While one waits, the footer says "Unsaved progress will be lost!" and nothing else but Confirm and Cancel with their keys
+(`menu_loss_question`, `menu_loss_keys`; a finger has the row's buttons), so the question itself stays short and says what
+happens. `ui_warn_lines` puts both on one line, or on two where that lets them be larger, down to 9 px; if not even that
+fits (a window of 400x240) the keys go and never the warning. `menu_rows_test` fails on a new question without a ruling,
+`ui_layout_test` measures the footer in every window and menu style.
+
+| Text | Was | Now |
+|---|---|---|
+| update | Quit & install %s? (unsaved progress is lost) | Quit & update to %s? / Quit & update now? |
+| save folder | Apply save set & restart? | Replace saves & restart? |
+| reset, a controller with bindings of its own | Reset this controller's bindings? | Remove controller's own bindings? (footer: Remove own bindings?) |
+| reset, the shared bindings | Reset bindings for all controllers? | Reset shared controller bindings? (footer: Reset shared bindings?) |
+| their notes and toasts | one toast, "Defaults restored", for all | one each: own bindings removed, shared bindings reset, defaults restored (keyboard only) |
+| one binding of a controller's own reset | %s reset (saved (this controller)) | %s uses the shared binding again (saved); the toast shows that binding |
+| save state of this run only | Saved state %d (%s) - this run only | This run only: state %d saved (%s) |
+| save into a slot that holds a state | %s: save here (replaces this slot) | %s: replace this state |
+| reload `input.cfg` | Cannot read %s (defaults kept), for everything but a perfect file | what happened: no file (defaults), some lines skipped (which), unreadable (nothing changed). A read error counted as the end of the file; now nothing changes |
+| help with controller buttons, slot hint | "A" and "X" | the names on the player's controller (`input_menu_labels`), as in the footer |
+| update status | not drawn: an action row has no value box; values with "(Enter: ...)" | drawn, and short enough for the box |
+
+**No English label or value of a setting is renamed** (Game language showing own names, 4.3, is part of the picker). Questions,
+notes, help, toasts and results are corrected where they were not true (the table above; section 14.3). What is unclear
 in English gets a clearer help text, in PR 1, before seven languages copy it, and a `TR:` comment that tells translators
 what the label means. A help line quotes a value in the row's own word.
 
@@ -630,7 +652,7 @@ what the label means. A help line quotes a value in the row's own word.
 | Menu UI scale | Size of this menu (80% to 150%). |
 | Pause menu layout | Workspace: the sections at the side. Compact: the sections in a bar on top. |
 | On-screen controls | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
-| A binding row that can be hold-to-toggle | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). (Kept short: on an upright phone the card shows three lines. Without the word "start", which would bring every binding up in a search for it.) |
+| A binding row that can be hold-to-toggle (`A`, `X`: the controller's own names) | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). (Kept short: on an upright phone the card shows three lines. Without the word "start", which would bring every binding up in a search for it.) |
 | Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). |
 
 `TR:` comments at least for: those labels, the value "In game", "Camera zoom out" (the distance of the camera), "Warming
@@ -748,6 +770,10 @@ before the context reset, one after it.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
 English); `menu_lang_force_english`.
+
+**Of the English source** (6.4): `menu_rows_test` (which questions warn, the keys, help and slot hint with a PlayStation
+controller's names, the notes and toasts of the resets and the reload, the F4 row's help, the update status row has a value
+box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a partly wrong and an unreadable `input.cfg`).
 
 **Existing tests:**
 
@@ -972,3 +998,22 @@ findings are accepted; each was reproduced by a failing test before the fix.
 | F7 the toast queue compares translated names | it compares the English ones and translates when it queues; `check` refuses a translated name there | 6.1, 8 |
 | F8 protected words are found inside longer ones; one `{A}` for two | whole words; as many `{A}` as in the English | 8 |
 | F9 the log's sentence for a save refused by a full range table changed | the old sentence, with an outcome of its own ("Cannot save state 1: ...") for the toast | 6.4 |
+
+### 14.3 The English source, before PR 3
+
+Reviewer family: OpenAI (Codex, GPT-6.3 Astra), two reviews of the first translations. What both found wrong in the English
+itself was checked against the code and corrected there first; the translations follow.
+
+| Finding | Ruling |
+|---|---|
+| questions that cost progress: the warning is cut, or missing | accepted: the footer (6.4) |
+| the reset of a controller removes its own bindings, or resets the shared ones | accepted: question, footer, help, notes, toasts |
+| "(older build)" | accepted: only the build's hash is compared |
+| "this run only", "replaces this slot" at the cut end | accepted: they come first |
+| "folder name too long" | accepted: it is the path; in the log it stays |
+| "(defaults kept)" | accepted, and a fault behind it: a read error counted as the end of the file |
+| A and X in help and slot hint | accepted |
+| "not a 120 Hz display"; the F4 help in the custom arrangement; the save set's help; "Zoom" | accepted |
+| the update status has no value box | accepted. The same holds for the values of all action rows ("Resume", "Open", "24 h", the date beside "Load state"): they are only searched, never drawn. Left as it is |
+| "Arabic names show only in Arabic" needs "the game" | the comment says so; each language writes it out |
+| "Cannot load state %d: empty" | stays: the comment says that the slot is empty |

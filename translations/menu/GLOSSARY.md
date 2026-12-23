@@ -1,4 +1,4 @@
-# Menu glossary: English to seven languages (128 terms)
+# Menu glossary: English to seven languages (132 terms)
 
 For everyone who translates the port's menu, person or model. Read it with [STYLE-GUIDE.md](STYLE-GUIDE.md); the design is
 [SPEC-menu-language.md](../../docs/specs/SPEC-menu-language.md).
@@ -86,10 +86,13 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **Deadzone** | zone morte `ED` | Totzone `e` | zona morta `ED` | zona muerta `ED` | المنطقة الميتة `ED` | zona morta `ED` | 死区 `ED` |  |
 | **Binding (noun)** | assignation `e` | Belegung `e` | assegnazione `e` | asignación `e` | ربط `e` | atribuição `e` | 按键绑定 `e` | what an action is bound to: a key **or** a controller button, so never a word for only one of them. Chinese 按键 covers both |
 | **Unbound** | Aucune assignation `o` | Nicht belegt `o` | Non assegnato `o` | Sin asignar `e` | بلا ربط `o` | Sem atribuição `o` | 未绑定 `ED` | needs no agreement with the action's name. Dolphin's pt "Sem Limites" is a wrong translation of this word. Italian "Nessuna assegnazione" is cut in the value's box |
+| **Shared bindings** | assignations communes `o` | gemeinsame Belegung `o` | assegnazioni comuni `o` | asignaciones comunes `o` | الربط المشترك `o` | atribuições compartilhadas `o` | 共用绑定 `o` | the bindings that every controller without its own uses. The player can change them, so they are **not** "the defaults", and resetting them leaves own ones: never "of all controllers" |
+| **Own bindings (of a controller)** | assignations propres à cette manette `o` | eigene Belegung dieses Controllers `o` | assegnazioni proprie di questo controller `o` | asignaciones propias de este mando `o` | الربط الخاص بوحدة التحكم هذه `o` | atribuições próprias deste controle `o` | 此手柄的单独绑定 `o` | what only this controller has. "Own" is the controller's, not the player's |
+| **Remove own bindings** | Effacer les assignations propres `o` | Eigene Belegung entfernen `o` | Rimuovi le assegnazioni proprie `o` | Borrar las asignaciones propias `o` | مسح الربط الخاص `o` | Remover as atribuições próprias `o` | 清除单独绑定 `o` | **the controller then uses the shared bindings.** Not Reset, not "defaults", and always with the noun: a manette, a mando or a 手柄 is a device, not its bindings |
 | **Button layout** | Disposition des boutons `o` | Tastenanordnung `o` | Disposizione pulsanti `o` | Disposición de botones `o` | توزيع الأزرار `o` | Disposição dos botões `o` | 按键布局 `e` |  |
 | **Rumble / vibration** | Vibration `e` | Vibration `e` | Vibrazione `ED` | Vibración `ED` | الاهتزاز `ED` | Vibração `ED` | 震动 `ED` | never "rumore" or a sound word |
 | **Hold (keep pressed)** | Maintenir enfoncé `o` | Gedrückt halten `e` | Tieni premuto `e` | Mantener pulsado `e` | الضغط باستمرار `o` | Segurar `EP` | 按住 `e` | the action works as long as the button is down. Not a long press. Beside a key in "Default: %s, hold" the short form: fr maintenir, de halten, es mantener |
-| **Toggle** | Activer/désactiver `ET` | Umschalten `EDTZ` | Attiva/disattiva `EDPT` | Alternar `EDTZ` | تبديل `ET` | Alternar `EDTZ` | 切换 `EDTZ` | each press changes to the other state. "Turn hold-to-toggle on or off" is this too. After a key in "%s (toggle)": fr bascule, de Ein/Aus, it alterna, zh 点按切换. Chinese 切换 is a change between things; for a plain on/off setting write 开启或关闭 |
+| **Toggle** | Activer/désactiver `ET` | Umschalten `EDTZ` | Attiva/disattiva `EDPT` | Alternar `EDTZ` | تبديل `ET` | Alternar `EDTZ` | 切换 `EDTZ` | each press changes to the other state. "Turn hold-to-toggle on or off" is this too. After a key in "%s (toggle)": fr bascule, de Ein/Aus, it alterna, zh 切换 (the value's box is narrow; elsewhere 点按切换). Chinese 切换 is a change between things; for a plain on/off setting write 开启或关闭 |
 | **Long press** | Appui long `ET` | Langes Drücken `ET` | Pressione lunga `ET` | Pulsación larga `ET` | ضغطة مطولة `o` | Pressão longa `o` | 长按 `ET` | hold for a moment to trigger something once. The menu has none today: never use these words for Hold |
 | **Hold-to-toggle** | Mode bascule `e` | Umschalten statt Halten `o` | Alterna a ogni pressione `o` | Alternar al pulsar `o` | تبديل بكل ضغطة `o` | Alternar ao pressionar `o` | 点按切换 `o` | **the first press starts the action and keeps it on, the second ends it.** The help line says so in full (style guide, section 3). Not "lock", not "long press" |
 | **Walk** | Marcher `o` | Gehen `e` | Camminare `o` | Caminar `o` | المشي `o` | Andar `o` | 步行 `o` |  |
@@ -107,8 +110,8 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **Close** | Fermer `R` | Schließen `R` | Chiudi `R` | Cerrar `R` | إغلاق `A` | Fechar `EDZ` | 关闭 `EDZ` |  |
 | **Back** | Retour `EPT` | Zurück `R` | Indietro `EPT` | Atrás `EP` | رجوع `EPT` | Voltar `EPT` | 返回 `EPT` |  |
 | **Restart (the game)** | Redémarrer `EPTZ` | Neu starten `ET` | Riavvia `EPTZ` | Reiniciar `EPTZ` | إعادة التشغيل `EPT` | Reiniciar `EPTZ` | 重新启动 `EZ` | "Reset game" means this too; never the word for "erase". Chinese: always 重新启动, not 重启 |
-| **Reset (a setting)** | Réinitialiser `ET` | Zurücksetzen `EDPTZ` | Ripristina `EZ` | Restablecer `EPZ` | إعادة تعيين `EDT` | Restaurar `o` | 重置 `EDPT` | TRAP: Spanish Reiniciar = restart, Restablecer = reset. Portuguese "Redefinir controles" can also mean "map them anew": write "restaurar o padrão". One controller's own bindings are removed, not set to the defaults: it Rimuovere, pt Limpar |
-| **Restore defaults** | Restaurer les valeurs par défaut `EDP` | Standard wiederherstellen `ED` | Ripristina predefiniti `EDP` | Restaurar valores predeterminados `EDP` | استعادة الإعدادات الافتراضية `EP` | Restaurar padrões `EDPZ` | 恢复默认设置 `EZ` |  |
+| **Reset (a setting)** | Réinitialiser `ET` | Zurücksetzen `EDPTZ` | Ripristina `EZ` | Restablecer `EPZ` | إعادة تعيين `EDT` | Restaurar `o` | 重置 `EDPT` | TRAP: Spanish Reiniciar = restart, Restablecer = reset. Portuguese "Redefinir controles" can also mean "map them anew": write "restaurar o padrão". One controller's own bindings are **removed**, not reset: see "Remove own bindings" in section 3. Name what is reset ("the keyboard's bindings", not "the keyboard") |
+| **Restore defaults** | Restaurer les valeurs par défaut `EDP` | Standard wiederherstellen `ED` | Ripristina valori predefiniti `o` | Restaurar valores predeterminados `EDP` | استعادة الإعدادات الافتراضية `EP` | Restaurar padrões `EDPZ` | 恢复默认设置 `EZ` |  |
 | **Quit game** | Quitter le jeu `o` | Spiel beenden `R` | Esci dal gioco `R` | Salir del juego `e` | الخروج من اللعبة `A` | Sair do jogo `e` | 退出游戏 `e` | French: the value beside it is "Quitter" |
 | **Apply** | Appliquer `EDT` | Übernehmen `EDT` | Applica `EDT` | Aplicar `EDT` | تطبيق `ED` | Aplicar `EDT` | 应用 `EDT` |  |
 | **Clear (a binding)** | Effacer `EDTZ` | Entfernen `e` | Rimuovi `e` | Borrar `EDPTZ` | مسح `EDPT` | Limpar `EDPTZ` | 清除 `EDPTZ` | TRAP: Italian "Cancella" = erase, not Cancel. The result ("Cleared"): fr assignation effacée, de Belegung entfernt, it assegnazione rimossa; es, pt the word for Unbound |
@@ -171,7 +174,7 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 |---|---|---|---|---|---|---|---|---|
 | **Single-screen mode** | Un seul écran `EZ` | Einzelbildschirm `EZ` | Schermo singolo `EZ` | Pantalla única `EZ` | شاشة واحدة `o` | Tela única `EZ` | 单屏 `EZ` |  |
 | **Two windows** | Deux fenêtres `o` | Zwei Fenster `o` | Due finestre `o` | Dos ventanas `o` | نافذتان `o` | Duas janelas `o` | 双窗口 `o` | values of "Window mode (F5)". The label is "Windows", not "windowed", which would be the opposite of fullscreen (de Fenster, not Fenstermodus; zh 窗口, not 窗口模式) |
-| **Joined** | Une fenêtre `o` | Ein Fenster `o` | Finestra unica `o` | Una ventana `o` | نافذة واحدة `o` | Unidas `o` | 合并窗口 `o` | both 3DS screens in one window |
+| **Joined** | Une fenêtre `o` | Ein Fenster `o` | Finestra unica `o` | Una ventana `o` | نافذة واحدة `o` | Uma janela `o` | 单窗口 `o` | both 3DS screens in one window. A state beside "Two windows", not an action (zh 合并窗口 only for "merge the windows") |
 | **Screen layout** | Disposition des écrans `EZ` | Bildschirmanordnung `EZ` | Disposizione schermi `e` | Disposición de pantallas `o` | ترتيب الشاشات `o` | Disposição das telas `o` | 屏幕布局 `EZ` |  |
 | **Swap screens** | Permuter les écrans `EZ` | Bildschirme tauschen `EZ` | Inverti schermi `EZ` | Intercambiar pantallas `EZ` | تبديل الشاشتين `o` | Trocar telas `EZ` | 交换屏幕 `EZ` |  |
 | **Side by side** | Côte à côte `EZ` | Nebeneinander `EZ` | Affiancati `o` | Lado a lado `e` | جنبا إلى جنب `e` | Lado a lado `EZ` | 并排 `e` |  |
@@ -187,9 +190,10 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **In the background** | en arrière-plan `e` | im Hintergrund `e` | in background `e` | en segundo plano `e` | في الخلفية `e` | em segundo plano `e` | 后台 `e` | while another program has the focus |
 | **Mute** | Couper le son `e` | Stummschalten `ET` | Silenzia `e` | Silenciar `EDPT` | كتم الصوت `e` | Silenciar `e` | 静音 `EDPT` |  |
 | **Update (noun)** | mise à jour `EZ` | Update `EDZ` | aggiornamento `EZ` | actualización `EZ` | تحديث `e` | atualização `EZ` | 更新 `ED` |  |
+| **Auto check for updates (setting)** | Recherche automatique de mises à jour `o` | Automatische Update-Suche `o` | Controllo automatico aggiornamenti `o` | Búsqueda automática de actualizaciones `o` | البحث التلقائي عن تحديثات `o` | Verificação automática de atualizações `o` | 自动检查更新 `o` | a switch, so a noun: a verb reads as "check now" |
 | **Check for updates** | Rechercher des mises à jour `ED` | Nach Updates suchen `o` | Controlla aggiornamenti `o` | Buscar actualizaciones `EDZ` | البحث عن تحديثات `o` | Verificar atualizações `ED` | 检查更新 `EDZ` |  |
 | **Install** | Installer `EDP` | Installieren `EDP` | Installa `EDP` | Instalar `EDP` | تثبيت `EDP` | Instalar `EDP` | 安装 `EDP` |  |
-| **Remind me later** | Me rappeler plus tard `ED` | Später erinnern `o` | Ricorda più tardi `ED` | Recordar más tarde `ED` | ذكرني لاحقا `ED` | Lembrar mais tarde `e` | 稍后提醒 `o` |  |
+| **Remind me later** | Me rappeler plus tard `ED` | Später erinnern `o` | Ricordamelo più tardi `o` | Recordar más tarde `ED` | ذكرني لاحقا `ED` | Lembrar mais tarde `e` | 稍后提醒 `o` |  |
 | **Skip this version** | Ignorer cette version `o` | Diese Version überspringen `o` | Salta questa versione `o` | Omitir esta versión `o` | تخطي هذا الإصدار `o` | Pular esta versão `o` | 跳过此版本 `o` |  |
 | **Bug report** | rapport de bug `o` | Fehlerbericht `e` | segnalazione di bug `e` | informe de errores `o` | تقرير الأخطاء `o` | relatório de erros `o` | 错误报告 `e` | the report itself stays in English (D5) |
 | **Log file** | journal `EDT` | Protokolldatei `e` | file di log `e` | archivo de registro `e` | ملف السجل `o` | arquivo de log `o` | 日志文件 `e` |  |
@@ -205,6 +209,12 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **Distance fog** | Brouillard `e` | Nebel `e` | Nebbia `e` | Niebla `e` | الضباب `e` | Névoa `e` | 远景雾效 `o` |  |
 | **Warp** | se téléporter; zone / salle d'arrivée `o` | warpen; Warp-Gebiet `o` | teletrasportare `o` | ir al destino `o` | الانتقال `o` | teleportar `o` | 传送 `o` | developer tools |
 | **Spawn** | créer `o` | erzeugen `o` | generare `o` | crear `o` | إظهار `o` | criar `o` | 生成 `o` | developer tools |
+
+**Another build:** "(other build)" beside a save state means only that another version of this program made it, older or newer:
+fr autre version, de andere Version, it altra versione, es otra versión, ar إصدار مختلف, pt outra versão, zh 其他版本. Never "older".
+
+**The game's language, not the menu's:** "Arabic names show only in Arabic" depends on the game language. Write it out: "with the
+game in Arabic".
 
 ## False friends found while checking
 

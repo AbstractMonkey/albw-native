@@ -444,15 +444,15 @@ static void test_layout_ui_config_roundtrip(const char *dir) {
 
 /* F8 review F2 (PR #152): the armed "Reset controls to default" prompt names its scope (menu.c menu_describe_row,
  * MI_BIND_RESET). In a 400x240 window the row has about 154 px for the label at 100% UI scale and no detail card,
- * so "Reset bindings for all controllers?" is cut to "Reset bindings for ..."; menu_draw then shows the whole
+ * so "Reset shared controller bindings?" is cut to "Reset shared cont..."; menu_draw then shows the whole
  * label in the footer line, which must hold every one of them at every UI scale. Round 2 (R2-F1): at a higher
  * scale the footer cannot hold it either, so menu_draw fits the line (ui_fit_line): the whole label, else the
- * scope-first short one ("Reset (all controllers)?"), at a smaller size if need be. The scope must show in full. */
+ * scope-first short one ("Reset shared bindings?"), at a smaller size if need be. The scope must show in full. */
 static void test_reset_prompt_scope_fits(void) {
-    static const char *const armed[] = { "Reset keyboard bindings?", "Reset this controller's bindings?",
-                                         "Reset bindings for all controllers?" };
-    static const char *const brief[] = { "Reset (keyboard)?", "Reset (this controller)?", "Reset (all controllers)?" };
-    static const char *const scope[] = { "keyboard", "this controller", "all controllers" };
+    static const char *const armed[] = { "Reset keyboard bindings?", "Remove controller's own bindings?",
+                                         "Reset shared controller bindings?" };
+    static const char *const brief[] = { "Reset keyboard bindings?", "Remove own bindings?", "Reset shared bindings?" };
+    static const char *const scope[] = { "keyboard", "own", "shared" };
     static const int sizes[][2] = { { 400, 240 }, { 480, 272 }, { 400, 480 }, { 640, 360 } };
     static const int scales[] = { 100, 125, LAYOUT_UI_SCALE_MAX };
     /* round 2 (R2-F1): pixel density and display scale above 1 (a 400x480 framebuffer at 2x density and 150% UI
@@ -1043,12 +1043,64 @@ static void test_slot_boxes(void) {
             }
 }
 
+/* The footer while a question waits whose answer loses unsaved progress (ui_warn_lines, menu_draw): the warning is
+ * whole and first, and Confirm / Cancel stand behind or below it, in every window and menu style, in English and in the
+ * longest of the languages. Only in a window of 400x240 do the keys give way to a long warning: the row has both as
+ * buttons. */
+static void test_loss_warning_fits(void) {
+    static const char *const text[][2] = {
+        { "Unsaved progress will be lost!", "Enter Confirm   |   Esc Cancel" },
+        { "Unsaved progress will be lost!", "Triangle Confirm   |   Circle Cancel" },
+        { "La progression non sauvegardée sera perdue !", "Entrée : redémarrer   |   Échap : annuler" },
+        { "Nicht gespeicherter Fortschritt geht verloren!", "EINGABE: Bestätigen   |   Esc: Abbrechen" },
+        { "Unsaved progress will be lost!", "" },   /* a finger */
+    };
+    static const int scales[] = { 80, 100, 125, LAYOUT_UI_SCALE_MAX };
+    static const struct { int w, h; float ds; int touch; } more[] = {   /* tiny ones, a small phone at 267 dp */
+        { 400, 240, 1.0f, 0 }, { 480, 272, 1.0f, 0 }, { 400, 480, 1.0f, 0 }, { 640, 360, 1.0f, 0 }, { 480, 960, 1.8f, 1 },
+    };
+    int seen[3] = { 0 }, n = (int)(sizeof WINDOWS / sizeof *WINDOWS), m2 = (int)(sizeof more / sizeof *more);
+    for (int k = 0; k < n + m2; k++)
+        for (size_t s = 0; s < sizeof scales / sizeof *scales; s++)
+            for (int compact = 0; compact < 2; compact++)
+                for (size_t t = 0; t < sizeof text / sizeof *text; t++) {
+                    UiMetrics m;
+                    if (k < n) ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scales[s], WINDOWS[k].touch, WINDOWS[k].handheld, 0, 0, 0, 0);
+                    else ui_compute_metrics(&m, more[k - n].w, more[k - n].h, 1.0f, more[k - n].ds, scales[s], more[k - n].touch, 0, 0, 0, 0, 0);
+                    if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
+                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 } };
+                    ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
+                    float dp = m.scale, px = fmaxf(12.0f * dp, 12.0f), fpx = 0.0f;
+                    float w = g_wl.footer.w - 8.0f * dp, h = g_wl.footer.h - 4.0f * dp;   /* menu_draw's footer line */
+                    char out[2][UI_LEGEND_BYTES];
+                    int lines = ui_warn_lines(out, text[t][0], text[t][1], px, w, h, &fpx);
+                    int keys = strstr(out[lines - 1], text[t][1]) != NULL;
+                    const UiRowLayout *rl = &g_wl.rows[0];
+                    if (!keys && k == n) keys = rl->confirm_btn.w > 0.0f && rect_inside(rl->confirm_btn, g_wl.body) && rect_inside(rl->cancel_btn, g_wl.body);
+                    int ok = (lines == 1 || lines == 2) && !strncmp(out[0], text[t][0], strlen(text[t][0])) && fpx <= px && fpx >= 9.0f &&
+                             ui_text_width(out[0], fpx) <= w && (lines == 1 || ui_text_width(out[1], fpx) <= w) &&
+                             (lines == 1 || 2.0f * fpx * ui_font_line_height_em() <= h + 0.01f) && keys;
+                    if (!ok)
+                        fprintf(stderr, "warning: window %d at %d%%, text %d: %d line(s) at %.2f px in %.0fx%.0f: \"%s\"%s\n", k,
+                                scales[s], (int)t, lines, fpx, w, h, out[0], keys ? "" : " without the keys");
+                    CHECK(ok);
+                    seen[lines]++;
+                    if (k == 5 && scales[s] == 100) CHECK(fpx >= 10.5f * dp);   /* a phone, upright */
+                }
+    CHECK(seen[1] > 0 && seen[2] > 0);
+    /* room for the warning alone: the keys go, not the warning */
+    char out[2][UI_LEGEND_BYTES];
+    float fpx = 0.0f, w = ui_text_width(text[2][0], 9.5f);
+    CHECK(ui_warn_lines(out, text[2][0], text[2][1], 12.0f, w, 12.0f, &fpx) == 1 && !strcmp(out[0], text[2][0]));
+    CHECK(ui_text_width(out[0], fpx) <= w && fpx >= 9.0f);
+}
+
 /* a slot's date and the outcome of a save-state request, in words (runtime/savestate.h) */
 static void test_state_texts(void) {
     static const struct { int kind, slot; const char *why, *want; int toast; } T[] = {
         { SS_NOTE_NONE, 0, "", "", 0 },
         { SS_NOTE_SAVED, 0, "95 MB", "Saved state 1 (95 MB)", 1 },
-        { SS_NOTE_SAVED_RUN, 9, "95 MB", "Saved state 10 (95 MB) - this run only", 1 },
+        { SS_NOTE_SAVED_RUN, 9, "95 MB", "This run only: state 10 saved (95 MB)", 1 },
         { SS_NOTE_LOADED, 1, "", "Loaded state 2", 1 },
         { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
         { SS_NOTE_SAVE_REFUSED, 2, "range table overflow (1 dropped, limit 256)",
@@ -1070,10 +1122,10 @@ static void test_state_texts(void) {
     ui_state_date(b, sizeof b, 1797948300, 0);
     CHECK(!strcmp(b, "2026-12-22 14:05"));
     ui_state_date(b, sizeof b, 1797948300, 1);
-    CHECK(!strcmp(b, "2026-12-22 14:05 (older build)"));
+    CHECK(!strcmp(b, "2026-12-22 14:05 (other build)"));
     if (sizeof(time_t) == 8) {   /* a year that does not fit an int */
         ui_state_date(b, sizeof b, INT64_MAX, 1);
-        CHECK(!strcmp(b, "unknown date (older build)"));
+        CHECK(!strcmp(b, "unknown date (other build)"));
     }
 }
 
@@ -1112,6 +1164,7 @@ int main(void) {
     test_name_entry_legend_split_balanced();
     test_detail_card();
     test_slot_boxes();
+    test_loss_warning_fits();
     test_state_texts();
     test_build_date();
     char cmd[600];

@@ -1334,7 +1334,9 @@ static int in_parse_file(const char *path, InputConfig *c) {
             in_err_add("line %d: bad setting \"%s = %s\"", ln, k, v), bad++;
         }
     }
+    int err_read = !ferror(f) ? 0 : errno ? errno : EIO;   /* not the end of the file: what follows is not known */
     fclose(f);
+    if (err_read) { errno = err_read; return -1; }
     /* built-in defaults added after input.cfg existed (WALK = Left Shift, ZL = E, ZR = R): an existing file
      * that leaves the action out but already uses its key elsewhere keeps that key to itself */
     if (!walk_set && in_key_taken(c, IN_WALK, SDL_SCANCODE_LSHIFT)) c->key[IN_WALK][0] = 0;
@@ -1351,7 +1353,8 @@ int input_load(const char *path) {
     pthread_mutex_lock(&in_mu);
     in_last_err[0] = 0;
     int r = in_parse_file(path, &tmp);
-    if (r == -1) {
+    if (r == -1) {   /* nothing changes: the settings in use stay */
+        in_last_err[0] = 0;   /* (lines before a read error) */
         in_err_add("%s: %s", path, strerror(errno));
         fprintf(stderr, "input: %s\n", in_last_err);
     } else {

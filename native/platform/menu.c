@@ -177,7 +177,7 @@ static MENU_NOINLINE void menu_frame_rate_set(int fr) {
     plat_layout_changed();   /* saved */
     fprintf(stderr, "platform: frame rate %d (Esc menu)\n", plat_frame_rate());
     if (plat_frame_rate() == 120 && !g_sub.active)
-        /* TR: %s is the reason, e.g. "not a 120 Hz display" */
+        /* TR: %s is the reason, e.g. "the display does not run at 120 Hz" */
         menu_set_note(TRF(NOTE, "Saved; 120 Hz is off here: %s"), TRV(pace_sub_reason_name(g_sub_reason)));
 }
 
@@ -202,7 +202,6 @@ static void menu_scoped_label(char *buf, size_t n, const char *label, int scope)
     else if (scope == 2) ui_fmt(buf, n, TRF(LABEL, "%s (all controllers)"), label);
     else ui_fmt(buf, n, "%s", label);
 }
-/* ALBW_MENU_ROWS_BLOCK_END */
 
 /* reset: back to the default (the defaults' value, or an override's field cleared: it inherits again) */
 static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
@@ -216,10 +215,12 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
         const char *act = TRV(bind_action_label(a));
         if (reset)
             menu_set_note(scope == 1 ?
-                              /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
-                              TRF(NOTE, "%s reset (saved (this controller))")
+                              /* TR: %s is an action, e.g. "Walk". This controller had a button of its own for it; now the
+                               * button that all controllers share does it again, which need not be the default one */
+                              TRF(NOTE, "%s uses the shared binding again (saved)")
                           : scope == 2 ?
-                              /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
+                              /* TR: %s is an action whose button is the default one again for all controllers without one of
+                               * their own, e.g. "Walk" */
                               TRF(NOTE, "%s reset (saved (all controllers))") :
                               /* TR: %s is an action whose key or button is the default one again, e.g. "Walk" */
                               TRF(NOTE, "%s reset (saved)"), act);
@@ -241,6 +242,7 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
                               TRF(NOTE, "%s cleared (saved (all controllers))") :
                               /* TR: %s is an action that no key or button does now, e.g. "Walk" */
                               TRF(NOTE, "%s cleared (saved)"), act);
+        if (scope == 1 && reset) name = strcasecmp(c.pad.bind[a], "none") ? c.pad.bind[a] : "";   /* the one it inherits now */
         /* TR: beside an action's name: it has no key or button now */
         ui_osd_toast(bind_action_label(a), name[0] ? name : TR(TOAST, "Cleared"), 1, 1500);
     } else {
@@ -249,6 +251,46 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
     }
 }
 static MENU_NOINLINE void bind_set(int a, const char *name) { bind_set_ex(a, name, 0); }
+
+/* after "Reset controls to default", saved. scope: 1 this controller's own bindings are gone, 0 the shared ones are the
+ * defaults again (input_pad_reset_apply), else the keyboard's */
+static MENU_NOINLINE void menu_say_bindings_reset(int scope) {
+    if (scope == 1) {
+        /* TR: this controller had bindings of its own; they are gone and it uses the ones that all controllers share */
+        menu_set_note("%s", TR(NOTE, "Own bindings removed; shared ones apply (saved)"));
+        ui_osd_toast(N_(TOAST, "Controls"), /* TR: this controller's own ones; now it uses the ones that all controllers share */
+                     TR(TOAST, "Own bindings removed"), 1, 1600);
+    } else if (scope == 0) {
+        /* TR: the bindings that all controllers share are the defaults again; a controller that has its own keeps them */
+        menu_set_note("%s", TR(NOTE, "Shared bindings reset; controllers' own ones stay (saved)"));
+        ui_osd_toast(N_(TOAST, "Controls"), /* TR: the bindings that all controllers share are the defaults again */
+                     TR(TOAST, "Shared bindings reset"), 1, 1600);
+    } else {
+        menu_set_note("%s", TR(NOTE, "Keyboard bindings restored to defaults (saved)"));
+        ui_osd_toast(N_(TOAST, "Controls"), /* TR: the keyboard's keys are the default ones again */
+                     TR(TOAST, "Defaults restored"), 1, 1600);
+    }
+}
+
+/* after "Reload input.cfg": what input_reload returned */
+static MENU_NOINLINE void menu_say_reloaded(int r) {
+    if (r == 0)
+        /* TR: %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg" */
+        menu_set_note(TRF(NOTE, "Reloaded %s"), input_config_path());
+    else if (r == 1)
+        /* TR: there is no such file, so the default keys and buttons apply; %s is the file, e.g.
+         * "~/.config/albw-port/input.cfg" */
+        menu_set_note(TRF(NOTE, "File not found, defaults used: %s"), input_config_path());
+    else if (r == 2)
+        /* TR: the file with the keys and buttons was read, but some of its lines are wrong and were left out; %s says which
+         * ones, in English, e.g. "line 3: bad setting" */
+        menu_set_note(TRF(NOTE, "Reloaded; skipped: %s"), input_last_error());
+    else
+        /* TR: the file cannot be read; the keys and buttons in use stay as they are; %s is the file, e.g.
+         * "~/.config/albw-port/input.cfg" */
+        menu_set_note(TRF(NOTE, "Cannot read, nothing changed: %s"), input_config_path());
+}
+/* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void warp_init(void) {
     if (g_warp_course >= 0) return;
@@ -298,9 +340,12 @@ static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     int ver = update_ui_available(v, sizeof v);
     if (menu_upd_install_armed()) {
-        /* TR: %s is the new version, e.g. "v0.8.0"; a question that waits for Confirm */
-        if (ver) ui_fmt(buf, n, TRF(LABEL, "Quit & install %s? (unsaved progress is lost)"), v);
-        else ui_fmt(buf, n, "%s", TR(LABEL, "Quit & install the update? (unsaved progress is lost)"));
+        /* TR: a question that waits for Confirm: end the game and install the update? Another line warns of the loss of
+         * progress, so keep this one short, but say both. %s is the new version, e.g. "v0.8.0" */
+        if (ver) ui_fmt(buf, n, TRF(LABEL, "Quit & update to %s?"), v);
+        /* TR: a question that waits for Confirm: end the game and install the update? Another line warns of the loss of
+         * progress, so keep this one short, but say both */
+        else ui_fmt(buf, n, "%s", TR(LABEL, "Quit & update now?"));
     } else {
         /* TR: %s is the new version, e.g. "v0.8.0" */
         if (ver) ui_fmt(buf, n, TRF(LABEL, "Update to %s now"), v);
@@ -312,7 +357,7 @@ static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
 static MENU_NOINLINE void menu_upd_install_exit(void) {
     if (update_ui_write_install_request() != 0) {
         fprintf(stderr, "update: failed to write one-shot install request token\n");
-        menu_set_note("%s", TR(NOTE, "Cannot initiate update handoff (token write failed)"));
+        menu_set_note("%s", TR(NOTE, "Cannot start the update: its request file cannot be written"));
         return;
     }
     fprintf(stderr, "update: handoff to the launcher for install (exit %d)\n", ALBW_UPD_EXIT_INSTALL);
@@ -586,10 +631,10 @@ static void menu_zoom_set(int percent) {
     if (plat_zoom_set(percent)) {
         char zval[16];
         ui_fmt(zval, sizeof zval, "%d%%", g_layout_cfg.zoom);
-        /* TR: Preview is the small picture of the game at the right */
-        menu_set_note(TRF(NOTE, "Zoom %d%% saved. Press P or click Preview to test live in-game"), g_layout_cfg.zoom);
+        /* TR: the distance of the camera (the row "Camera zoom out"); Preview is the small picture of the game at the right */
+        menu_set_note(TRF(NOTE, "Camera zoom %d%% saved. Press P or click Preview to test it in-game"), g_layout_cfg.zoom);
         /* TR: how far away the camera is, in percent */
-        ui_osd_toast(N_(TOAST, "Zoom"), zval, 0, 1400);
+        ui_osd_toast(N_(TOAST, "Camera zoom"), zval, 0, 1400);
     }
 }
 
@@ -1040,22 +1085,39 @@ static MENU_NOINLINE int menu_reset_item(int i) {
 
 /* ------------------------------------------------------------------ Item Strings, Help & Activation */
 /* ALBW_MENU_ROWS_BLOCK_BEGIN */
-static MENU_NOINLINE const char *menu_help(int i) {
-    if (i >= MI_BIND_BASE + IN_WALK && i < MI_BIND_BASE + IN_ACTION_COUNT)
-        return TR(HELP, "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle "
-                        "(one press holds it, the next lets go).");
-    if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT && (IN_TOGGLE_ACTIONS & (1u << (i - MI_BIND_BASE))))
-        return TR(HELP, "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: "
-                        "hold-to-toggle (one press holds it, the next lets go).");
-    if (i >= MI_BIND_BASE)
-        return TR(HELP, "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.");
+/* buf: for a help text that names buttons of the player's controller, as the footer does */
+static MENU_NOINLINE const char *menu_help(int i, char *buf, size_t n) {
+    if (i >= MI_BIND_BASE) {
+        InputMenuLabels L;
+        input_menu_labels(input_active_pad(NULL, 0), &L);
+        if (i >= MI_BIND_BASE + IN_WALK && i < MI_BIND_BASE + IN_ACTION_COUNT)
+            /* TR: %s is a controller button, e.g. "A". Hold-to-toggle: the first press starts the action and keeps it on, the
+             * second ends it */
+            ui_fmt(buf, n, TRF(HELP, "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle "
+                                     "(one press holds it, the next lets go)."), L.confirm);
+        else if (i < MI_BIND_BASE + IN_ACTION_COUNT && (IN_TOGGLE_ACTIONS & (1u << (i - MI_BIND_BASE))))
+            /* TR: the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and
+             * keeps it on, the second ends it */
+            ui_fmt(buf, n, TRF(HELP, "Enter / %s binds; Delete clears; Backspace / %s restores default. T / right-stick click: "
+                                     "hold-to-toggle (one press holds it, the next lets go)."), L.confirm, L.reset);
+        else
+            /* TR: the %s are controller buttons, e.g. "A" and e.g. "X" */
+            ui_fmt(buf, n, TRF(HELP, "Press Enter / %s or click to bind a new key or button. Delete clears; Backspace / %s "
+                                     "restores default."), L.confirm, L.reset);
+        return buf;
+    }
     switch (i) {
     case MI_RESUME: return TR(HELP, "Close the menu and go back to the game.");
     case MI_SS_SLOT: return TR(HELP, "Select which of the 10 save-state slots Save and Load operate on.");
+    /* TR: the whole state of the game, not a picture of it */
     case MI_SS_SAVE: return TR(HELP, "Save an instant snapshot of game state to the active slot (shortcut F6).");
+    /* TR: the whole state of the game, not a picture of it */
     case MI_SS_LOAD: return TR(HELP, "Restore the saved snapshot from the active slot (shortcut F7).");
     case MI_SET_SEL: return TR(HELP, "Select a speedrun or practice save-set folder from save-sets/.");
-    case MI_SET_LOAD: return TR(HELP, "Back up current save files, apply the selected save set, and restart.");
+    /* TR: a save set is a folder with save files of the game; a set need not have all of them. The backup is made only if
+     * the game's files are not the same as the set's */
+    case MI_SET_LOAD: return TR(HELP, "Replace the game's save files with the chosen folder's and restart. If they differ, the old "
+                                      "ones are copied to save-backup/ first. Files the folder lacks stay.");
     case MI_LANG:
 #ifdef ALBW_ANDROID   /* no README or ~/.local on a phone: the app's own folder (android.c makes both). The whole
                        * path first: a portrait phone's detail card shows 2 or 3 lines (menu_help_fit_test) */
@@ -1072,14 +1134,19 @@ static MENU_NOINLINE const char *menu_help(int i) {
         return TR(HELP, "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost.");
     case MI_CONTROLS: return TR(HELP, "Reload input.cfg from disk after manual edits.");
     case MI_RESET: return TR(HELP, "Restart the game cleanly from boot. Unsaved game progress is lost.");
-    case MI_QUIT: return TR(HELP, "Close the application safely.");
+    case MI_QUIT: return TR(HELP, "Close ALBW. Unsaved game progress is lost.");
     case MI_PAD_LAYOUT: return TR(HELP, "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place.");
     case MI_BIND_DEV: return TR(HELP, "Switch between keyboard keys and controller buttons.");
     case MI_RUMBLE: return TR(HELP, "Controller vibration intensity preset (Off, Low, Medium, High).");
+    /* TR: how strong the long, steady vibrations are, and the quiet ones in the background such as the heartbeat */
     case MI_RUMBLE_SUSTAIN: return TR(HELP, "Continuous tremor and ambient rumble scaling (0% to 100%).");
+    /* TR: two short pulses each time, as a heart beats */
     case MI_RUMBLE_LOW_HP: return TR(HELP, "Gentle double-heartbeat pulse when Link has low hearts.");
-    case MI_BIND_RESET: return TR(HELP, "Keyboard: restore its default bindings. Controller: clear this controller's own "
-                                        "bindings if it has any, else restore the bindings shared by all controllers.");
+    /* TR: a controller can have bindings of its own; without them it uses the ones that all controllers share, which the
+     * player can change too. Two different resets: the first removes the own ones, the second makes the shared ones the
+     * defaults again */
+    case MI_BIND_RESET: return TR(HELP, "Keyboard: restore the default bindings. Controller: remove its own bindings, so that it "
+                                        "uses the shared ones; if it has none, reset the shared ones to default.");
     case MI_TOUCH: return TR(HELP, "On-screen buttons for touchscreens. Auto hides them when a controller is used.");
     case MI_SCREEN2: return TR(HELP, "Display the 3DS bottom screen on a connected external display.");
     case MI_WINDOWS: return TR(HELP, "Use separate OS windows per 3DS screen or one joined window (shortcut F5).");
@@ -1091,9 +1158,13 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_SS_ITEMS: return TR(HELP, "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode.");
     case MI_WIDE: return TR(HELP, "Render top screen at true 16:9 widescreen field of view without stretching (F10).");
     case MI_ZOOM: return TR(HELP, "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.");
-    case MI_ZOOM_PREVIEW: return TR(HELP, "Temporarily close the menu to preview and adjust zoom live in-game.");
+    case MI_ZOOM_PREVIEW: return TR(HELP, "Close the menu for a while to see and adjust the camera zoom in-game.");
     case MI_PRESET: return g_separate ? TR(HELP, "Choose which 3DS screen windows remain visible (F2).") : TR(HELP, "Joined-window arrangement preset (F2).");
-    case MI_SWAP: return TR(HELP, "Swap positions of the Top and Bottom 3DS screens (F4).");
+    case MI_SWAP:
+        /* TR: the row "Front screen": in the custom arrangement the two 3DS screens can overlap */
+        return g_layout_cfg.preset == LAYOUT_CUSTOM ? TR(HELP, "Choose which 3DS screen is in front where the two overlap (F4).")
+               /* TR: the row "Swap screens" */
+               : TR(HELP, "Swap positions of the Top and Bottom 3DS screens (F4).");
     case MI_FILTER: return TR(HELP, "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.");
     case MI_BRIGHT: return TR(HELP, "Adjust output picture brightness (50% to 150%; default 100%).");
     case MI_CONTRAST: return TR(HELP, "Adjust output picture contrast (50% to 150%; default 100%).");
@@ -1113,6 +1184,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_CVD: return TR(HELP, "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys.");
     case MI_VOLUME: return TR(HELP, "Master volume of the game's sound (0% to 100%).");
     case MI_AUDIO_DEV: return TR(HELP, "Playback device. System default follows the operating system's choice; switches at once.");
+    /* TR: how fast Link walks, as if the Circle Pad were pushed only so far */
     case MI_WALK_SPEED: return TR(HELP, "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%).");
     case MI_LED: return TR(HELP, "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others).");
     case MI_BG_PAUSE: return TR(HELP, "Pause the game while another program has focus or the window is minimized.");
@@ -1123,6 +1195,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
     case MI_ABOUT_BUILD: return TR(HELP, "Compilation timestamp.");
     case MI_ABOUT_SITE: return TR(HELP, "Open the ALBW native port repository on GitHub.");
     case MI_UPD_INSTALL: return TR(HELP, "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start.");
+    /* TR: "source build": the player made this copy from the source code */
     case MI_UPD_GET: return TR(HELP, "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to).");
     case MI_UPD_LATER: return TR(HELP, "Hide the title-screen update notice for 24 hours. The update stays here in Support.");
     case MI_UPD_SKIP: return TR(HELP, "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support.");
@@ -1150,6 +1223,64 @@ static MENU_NOINLINE int menu_slot_state(int slot, char *when, size_t n) {
     if (n) when[0] = 0;
     if (has == 1) ui_state_date(when, n, t, older);
     return has;
+}
+
+/* the preview card's line while a save-state row is selected (qol_plat.c): what it does to the slot, for the input in use.
+ * row: 0 slot, 1 save, 2 load; has: 1 the slot holds a state, 0 nothing, -1 a file that cannot be read */
+static MENU_NOINLINE void menu_slot_hint(char *buf, size_t n, int row, int has) {
+    int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
+    InputMenuLabels L;
+    input_menu_labels(input_active_pad(NULL, 0), &L);
+    /* what to press, before the ":" */
+    const char *ok_key = pad ? L.confirm : touch ? /* TR: with a finger, on the screen */ TR(LEGEND, "Tap") :
+                         /* TR: the key */ TR(LEGEND, "Enter");
+    if (g_search_on)   /* a search result jumps to its row (menu_search_jump): it neither saves nor loads */
+        /* TR: goes to this row in the menu's section File; %s is what to press, e.g. "Enter" */
+        ui_fmt(buf, n, TRF(LEGEND, "%s: show in File"), ok_key);
+    else if (row == 0)
+        /* TR: %s is what to press, e.g. "Left / Right" */
+        ui_fmt(buf, n, TRF(LEGEND, "%s: change slot"), pad ? TR(LEGEND, "D-pad Left / Right") : touch ? ok_key :
+               /* TR: the arrow keys */ TR(LEGEND, "Left / Right"));
+    else if (row == 1 && has)
+        /* TR: makes a save state; the one that is in this slot now is lost: say that first, because the end can be cut off;
+         * %s is what to press, e.g. "Enter" */
+        ui_fmt(buf, n, TRF(LEGEND, "%s: replace this state"), ok_key);
+    else if (row == 1)
+        /* TR: makes a save state in this slot; %s is what to press, e.g. "Enter" */
+        ui_fmt(buf, n, TRF(LEGEND, "%s: save here"), ok_key);
+    else if (has > 0)
+        /* TR: loads the save state in this slot; %s is what to press, e.g. "Enter" */
+        ui_fmt(buf, n, TRF(LEGEND, "%s: load this state"), ok_key);
+    else
+        ui_fmt(buf, n, "%s", TR(LEGEND, "Nothing to load"));
+}
+
+/* The question that waits and whose answer loses unsaved progress, else -1. The footer warns while it waits (menu_draw),
+ * so that the question itself can say what happens and stay short. A new one belongs here: menu_rows_test asks for it. */
+static MENU_NOINLINE int menu_loss_question(void) {
+    switch (g_confirm_mi) {
+    case MI_LANG: case MI_RESET: case MI_QUIT: return g_confirm_mi;
+    case MI_SET_LOAD: return set_armed() ? MI_SET_LOAD : -1;
+    case MI_UPD_INSTALL: return menu_upd_install_armed() ? MI_UPD_INSTALL : -1;
+    default: return -1;
+    }
+}
+/* the keys behind that warning, as the row's two buttons are called; a finger has the buttons: "" */
+static MENU_NOINLINE void menu_loss_keys(char *buf, size_t n, int mi) {
+    int restart = mi == MI_LANG;
+    buf[0] = 0;
+    if (g_input_hint_kind == 1) {
+        InputMenuLabels L;
+        input_menu_labels(input_active_pad(NULL, 0), &L);
+        /* TR: the %s are the controller buttons for Restart and Cancel, e.g. "A" and e.g. "B" */
+        ui_fmt(buf, n, restart ? TRF(LEGEND, "%s Restart   |   %s Cancel")
+                               /* TR: the %s are the controller buttons for Confirm and Cancel, e.g. "A" and e.g. "B" */
+                               : TRF(LEGEND, "%s Confirm   |   %s Cancel"), L.confirm, L.cancel);
+    } else if (g_input_hint_kind == 0)
+        /* TR: keys and what they do: restart the game, or not */
+        ui_fmt(buf, n, "%s", restart ? TR(LEGEND, "Enter Restart   |   Esc Cancel")
+                             /* TR: keys and what they do: say yes to a question, or no */
+                             : TR(LEGEND, "Enter Confirm   |   Esc Cancel"));
 }
 
 /* a row's label and value, in the menu's language */
@@ -1228,7 +1359,8 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         /* TR: %s is the date of the save state, e.g. "2026-12-22 14:05" */
         if (has == 1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: %s"), g_ss_slot + 1, when);
         else if (has == 0) ui_fmt(val, vn, TRF(VALUE, "Slot %d: empty"), g_ss_slot + 1);
-        else if (has == -1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: folder name too long"), g_ss_slot + 1);
+        /* TR: a save-state slot cannot be used: the path of the folder with the save states is too long */
+        else if (has == -1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: path too long"), g_ss_slot + 1);
         else ui_fmt(val, vn, TRF(VALUE, "Slot %d: Unavailable"), g_ss_slot + 1);
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
@@ -1260,8 +1392,9 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->has_stepper = set_n > 1;
         break;
     case MI_SET_LOAD:
-        /* TR: a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? */
-        LBL(set_armed() ? TR(LABEL, "Apply save set & restart?")
+        /* TR: a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another
+         * line warns of the loss of progress, so keep this one short, but say both */
+        LBL(set_armed() ? TR(LABEL, "Replace saves & restart?")
             /* TR: an action: replace the game's saves by those of the chosen folder */
             : TR(LABEL, "Switch save folder"));
         VAL(TR(VALUE, "Apply"));
@@ -1383,8 +1516,12 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         LBL(g_confirm_mi != i ? TR(LABEL, "Reset controls to default")
             /* TR: a question that waits for Confirm. A binding is the key or button of an action */
             : !g_bind_reset_pad ? TR(LABEL, "Reset keyboard bindings?")
-            : g_bind_reset.own ? TR(LABEL, "Reset this controller's bindings?")
-            : TR(LABEL, "Reset bindings for all controllers?"));
+            /* TR: a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones
+             * that all controllers share, which need not be the defaults: do not write "defaults" */
+            : g_bind_reset.own ? TR(LABEL, "Remove controller's own bindings?")
+            /* TR: a question that waits for Confirm: make the bindings that all controllers share the defaults again? A
+             * controller that has its own keeps them: do not write "of all controllers" */
+            : TR(LABEL, "Reset shared controller bindings?"));
         /* TR: an action: back to the defaults */
         VAL(TR(VALUE, "Reset"));
         spec->kind = UI_ROW_CONFIRM;
@@ -1557,8 +1694,10 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     case MI_UPD_STATUS:
         LBL(TR(LABEL, "Update status"));
         update_ui_status_text(val, vn);
+        spec->kind = UI_ROW_INFO;   /* its value is drawn; Enter opens the release notes all the same */
         break;
     case MI_UPD_CHECK:
+        /* TR: a setting, not an action: whether the game looks for an update by itself */
         LBL(TR(LABEL, "Auto check for updates"));
         VAL(g_layout_cfg.update_check && albw_upd_env_off(getenv("ALBW_NO_UPDATE_CHECK"))
                 /* TR: switched off from outside, by the environment variable ALBW_NO_UPDATE_CHECK */
@@ -1592,7 +1731,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     }
     case MI_ABOUT_BUILD: {
         char date[16];
-        /* TR: the day on which this version was made; a date stands beside it */
+        /* TR: the day on which this version was compiled, not the day it was released; a date stands beside it */
         LBL(TR(LABEL, "Built"));
         ui_build_date(date, sizeof date, __DATE__);
         VAL(date);
@@ -1715,14 +1854,15 @@ static MENU_NOINLINE int menu_search_items(int *out, int max_n) {
             int ids[UI_MAX_VISIBLE_ROWS];
             int k = menu_collect_section(s, ids, UI_MAX_VISIBLE_ROWS);
             for (int j = 0; j < k && cache_n < UI_MAX_VISIBLE_ROWS; j++) {
-                char lbl[2][UI_LABEL_BYTES], val[2][UI_VALUE_BYTES];
+                char lbl[2][UI_LABEL_BYTES], val[2][UI_VALUE_BYTES], help[2][UI_HELP_BYTES];
                 const char *f[8];
                 UiRowSpec sp;
                 int nf = 0;
                 for (int en = lang == ML_EN; en < 2; en++) {   /* the menu's language, then English */
                     int was = menu_lang_force_english(en);
                     menu_describe_row(ids[j], lbl[en], sizeof lbl[en], val[en], sizeof val[en], &sp);
-                    f[nf++] = lbl[en], f[nf++] = val[en], f[nf++] = menu_help(ids[j]), f[nf++] = TRV(UI_SEC_NAMES[s]);
+                    f[nf++] = lbl[en], f[nf++] = val[en], f[nf++] = menu_help(ids[j], help[en], sizeof help[en]);
+                    f[nf++] = TRV(UI_SEC_NAMES[s]);
                     menu_lang_force_english(was);
                 }
                 if (qol_search_match(g_search_q, f, nf)) cache[cache_n++] = ids[j];
@@ -1872,15 +2012,12 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
             memcpy(c.key, d.key, sizeof c.key);
         }
         if (scope == -1) {
+            /* TR: another controller is in use than the one the question was about; no binding was changed */
             menu_set_note("%s", TR(NOTE, "Controller changed: nothing reset"));
             break;
         }
         if (input_set_config(&c) == 0 && input_save(NULL) == 0) {
-            menu_set_note("%s", scope == 1 ? TR(NOTE, "This controller's bindings reset (saved)")
-                                : scope == 0 ? TR(NOTE, "Bindings reset for all controllers (saved)")
-                                : TR(NOTE, "Keyboard bindings restored to defaults (saved)"));
-            ui_osd_toast(N_(TOAST, "Controls"), /* TR: the keys and buttons are the default ones again */ TR(TOAST, "Defaults restored"),
-                         1, 1600);
+            menu_say_bindings_reset(scope);
         } else {
             menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
         }
@@ -2065,9 +2202,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         g_menu_open = 0;
         break;
     case MI_CONTROLS:
-        /* TR: %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg" */
-        menu_set_note(input_reload() == 0 ? TRF(NOTE, "Reloaded %s") : TRF(NOTE, "Cannot read %s (defaults kept)"),
-                      input_config_path());
+        menu_say_reloaded(input_reload());
         break;
     case MI_LOG_COPY: log_copy(); break;
     case MI_LOG_FOLDER: log_folder(); break;
@@ -2930,8 +3065,8 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 /* ------------------------------------------------------------------ Workspace Rendering */
 /* PR #152 D1: the controller legends name the buttons that really confirm, cancel, reset and do the
  * alternate action (input_menu_labels: the effective mapping, as the active controller prints them), so a
- * Nintendo-layout game on an Xbox pad (Android: east confirms) says "B Restart   A Cancel". */
-enum { LEG_MAIN, LEG_COMPACT, LEG_ZOOM, LEG_LANG };   /* Name Entry's: ne_draw (ui_ne_legend) */
+ * Nintendo-layout game on an Xbox pad (Android: east confirms) says "B Activate" and "A/Start/L3 Close". */
+enum { LEG_MAIN, LEG_COMPACT, LEG_ZOOM };   /* Name Entry's: ne_draw (ui_ne_legend) */
 static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which) {
     InputMenuLabels L;
     input_menu_labels(input_active_pad(NULL, 0), &L);
@@ -2942,13 +3077,10 @@ static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which)
         ui_fmt(buf, n, TRF(LEGEND, "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close"), L.confirm, L.cancel);
         break;
     case LEG_ZOOM:
-        /* TR: the %s are three controller buttons, e.g. "Y", e.g. "X" and e.g. "B" */
+        /* TR: "Zoom" and "Reset": the distance of the camera; the %s are three controller buttons, e.g. "Y", e.g. "X" and
+         * e.g. "B" */
         ui_fmt(buf, n, TRF(LEGEND, "Left/Right Zoom   |   %s Preview In-Game   |   %s Reset 100%%   |   %s Close"),
                L.alt, L.reset, L.cancel);
-        break;
-    case LEG_LANG:
-        /* TR: the %s are the controller buttons for Restart and Cancel, e.g. "A" and e.g. "B" */
-        ui_fmt(buf, n, TRF(LEGEND, "Unsaved progress will be lost!   %s Restart   %s Cancel"), L.confirm, L.cancel);
         break;
     default:
         /* TR: buttons and what they do: move and change a value, other section, press the row, back to its default, close
@@ -3106,7 +3238,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         UiCol lcol = !rl->spec.enabled ? UI_COL_INK_DIM : (conflict ? UI_COL_CRIMSON : (sel ? UI_COL_INK : UI_COL_INK_MUTED));
         ui_text_clipped_left(lrect, 2.0f * dp, body_px, lcol, lbls[i]);
         if (mi == MI_BIND_RESET && rl->spec.armed && ui_text_width(lbls[i], body_px) > lrect.w - 4.0f * dp)
-            reset_clipped = lbls[i];   /* its scope ("... for all controllers?") would be cut off: the footer says it */
+            reset_clipped = lbls[i];   /* its end would be cut off: the footer says it */
 
         /* Right-hand row controls */
         if (rl->spec.armed) {
@@ -3185,8 +3317,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (!g_slot_preview_shown && g_menu_wl.preview_card.w > 0.0f) {
         char pnote[UI_LEGEND_BYTES];
         if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW))
-            /* TR: under a small picture of the game (Preview): the P key, or a click on it, shows this in the game */
-            ui_fmt(pnote, sizeof pnote, TRF(LEGEND, "Zoom %d%% \xc2\xb7 P / click Preview: in-game"), g_layout_cfg.zoom);
+            /* TR: under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows
+             * it in the game */
+            ui_fmt(pnote, sizeof pnote, TRF(LEGEND, "Camera zoom %d%% \xc2\xb7 P / click: in-game"), g_layout_cfg.zoom);
         else if (g_layout_cfg.single_screen)
             /* TR: single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one */
             ui_fmt(pnote, sizeof pnote, "%s", g_layout_cfg.show_bottom ? TR(LEGEND, "Single-screen: Bottom shown (click to flip)")
@@ -3225,7 +3358,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         }
         if (d.note.w > 0.0f) ui_text_clipped_left(d.note, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
 
-        const char *htxt = menu_help(sel_mi);
+        char hbuf[UI_HELP_BYTES];
+        const char *htxt = menu_help(sel_mi, hbuf, sizeof hbuf);
         if (htxt && d.help.w > 0.0f) ui_draw_wrapped_text(d.help, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
     }
 
@@ -3235,17 +3369,23 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
         UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
         char padleg[UI_LEGEND_BYTES];
-        if (g_confirm_mi == MI_LANG) {
-            ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD,
-                g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_LANG) :
-                                         TR(LEGEND, "Unsaved progress will be lost!   Enter Restart   Esc Cancel"));
+        int loss = menu_loss_question();
+        if (loss >= 0) {   /* the warning first, whole: it gets the footer to itself, in two lines where one is too narrow */
+            char line[2][UI_LEGEND_BYTES];
+            float fpx = sub_px;
+            menu_loss_keys(padleg, sizeof padleg, loss);
+            int k = ui_warn_lines(line, TR(LEGEND, "Unsaved progress will be lost!"), padleg, sub_px, lr.w, lr.h, &fpx);
+            for (int i = 0; i < k; i++)
+                ui_text_clipped_left((UiRect){ lr.x, lr.y + lr.h * (float)i / (float)k, lr.w, lr.h / (float)k }, 0.0f, fpx,
+                                     UI_COL_GOLD, line[i]);
         } else if (g_confirm_mi == MI_BIND_RESET && reset_clipped) {
             /* the whole label, else (a high pixel density or UI scale: F8 round 2) its scope first, smaller if need
-             * be: the scope must not be cut ("Reset bindings f...") */
-            /* TR: a short question: put the keys or buttons back to the defaults? */
-            const char *scope = !g_bind_reset_pad ? TR(LEGEND, "Reset (keyboard)?")
-                                : g_bind_reset.own ? TR(LEGEND, "Reset (this controller)?")
-                                : TR(LEGEND, "Reset (all controllers)?");
+             * be: what is reset must not be cut */
+            const char *scope = !g_bind_reset_pad ? reset_clipped
+                                /* TR: "Remove controller's own bindings?", shorter, where there is no room for it */
+                                : g_bind_reset.own ? TR(LEGEND, "Remove own bindings?")
+                                /* TR: "Reset shared controller bindings?", shorter, where there is no room for it */
+                                : TR(LEGEND, "Reset shared bindings?");
             const char *const fit[2] = { reset_clipped, scope };
             float fpx = sub_px;
             int k = ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx);
@@ -3267,6 +3407,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
                                                   TR(LEGEND, "Up/Down   |   Tab   |   Enter Act   |   Esc Close");
             } else if (g_menu_cur == UI_SEC_DISPLAY && (sel_mi == MI_ZOOM || sel_mi == MI_ZOOM_PREVIEW)) {
                 legend = g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_ZOOM) :
+                                                  /* TR: keys and what they do; "Zoom": the distance of the camera */
                                                   TR(LEGEND, "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   "
                                                              "Backspace Reset   |   Esc Close");
             }

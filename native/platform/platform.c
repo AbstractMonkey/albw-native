@@ -2211,7 +2211,7 @@ static void plat_zoom_key(int step) {
         char zbuf[16];
         ui_fmt(zbuf, sizeof zbuf, "%d%%", g_layout_cfg.zoom);
         /* TR: how far away the camera is, as in "Camera zoom out" */
-        ui_osd_toast(N_(TOAST, "Zoom"), zbuf, 0, 1500);
+        ui_osd_toast(N_(TOAST, "Camera zoom"), zbuf, 0, 1500);
     }
 }
 /* render.c render_frame_end: after the present, before the next frame's game update builds its

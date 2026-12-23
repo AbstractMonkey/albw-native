@@ -66,7 +66,8 @@ int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = n
 #endif
 
 /* ---- the update */
-int update_ui_available(char *v, size_t n) { (void)v, (void)n; return 0; }
+static const char *upd_version;   /* NULL: none */
+int update_ui_available(char *v, size_t n) { if (upd_version && v) snprintf(v, n, "%s", upd_version); return upd_version != NULL; }
 int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
 int update_ui_can_install(void) { return 0; }
 void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
@@ -91,12 +92,19 @@ InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field,
     return *own ? &c->overrides[0] : &c->pad;
 }
 void input_pad_reset_arm(InputPadReset *r) { r->own = input.n_overrides; }
+int input_set_config(const InputConfig *c) { input = *c; return 0; }
+int input_save(const char *path) { (void)path; return 0; }
+const char *input_last_error(void) { return "line 3: unknown action \"JUMP\""; }
+const char *input_config_path(void) { return "/cfg/input.cfg"; }
+/* a controller whose buttons are not A, B, X, Y */
+void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputMenuLabels){"Cross", "Circle", "Square", "Triangle"}; }
 
 static int set_armed(void);
+static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
 static char g_menu_note[UI_NOTE_BYTES];
 #include "menu_rows_block.inc"
 static void set_scan_once(void) { set_scanned = 1; }
-static int set_armed(void) { return 0; }
+static int set_armed(void) { return g_confirm_mi == MI_SET_LOAD; }
 static void menu_sync_scroll(void) {}
 
 #include "toast_block.inc"
@@ -198,6 +206,140 @@ static void test_values(void) {
     PILL(MI_DBG_SPEED, "Default: 100%");
     PILL(MI_BRIGHT, "");
     ROW(MI_ABOUT_BUILD, "Built", NULL);
+    /* the result of the last update check is drawn: a row of the kind UI_ROW_ACTION has no box for its value */
+    line = __LINE__;
+    if (row(MI_UPD_STATUS, "Update status", "-").kind == UI_ROW_ACTION) FAIL("the update status is not shown");
+}
+
+/* ---- the questions that wait for Confirm */
+static void test_questions(void) {
+    char buf[UI_LEGEND_BYTES];
+    reset();
+    ROW(MI_SET_LOAD, "Switch save folder", "Apply");
+    int asked = 0;
+    for (int mi = 0; mi < MI_COUNT; mi++) {
+        menu_disarm_confirm();
+        line = __LINE__;
+        if (menu_loss_question() != -1) FAIL("a loss with no question");
+        menu_arm_confirm(mi);
+        if (mi == MI_UPD_INSTALL) g_upd_install_armed_ns = g_confirm_armed_ns;
+        UiRowSpec sp = row(mi, NULL, NULL);
+        int loses = sp.armed && mi != MI_BIND_RESET;   /* a new question that loses nothing belongs here */
+        if (menu_loss_question() != (loses ? mi : -1)) FAIL("item %d: %s about unsaved progress", mi, loses ? "no word" : "a word");
+        asked += loses;
+    }
+    line = __LINE__;
+    if (asked != 5) FAIL("%d questions about unsaved progress, not 5: language, restart, quit, saves, update", asked);
+    /* they say what happens and leave the loss to the footer */
+    menu_arm_confirm(MI_SET_LOAD);
+    ROW(MI_SET_LOAD, "Replace saves & restart?", "Apply");
+    menu_arm_confirm(MI_QUIT);
+    ROW(MI_QUIT, "Quit ALBW now?", "Quit");
+    menu_arm_confirm(MI_RESET);
+    ROW(MI_RESET, "Restart from boot now?", "Restart");
+    menu_arm_confirm(MI_UPD_INSTALL);
+    g_upd_install_armed_ns = g_confirm_armed_ns;
+    ROW(MI_UPD_INSTALL, "Quit & update now?", "Install");
+    upd_version = "v0.8.0";
+    ROW(MI_UPD_INSTALL, "Quit & update to v0.8.0?", "Install");
+    ticks += 8000000000ull;   /* it waits for 8 s */
+    line = __LINE__;
+    if (menu_loss_question() != -1) FAIL("a loss with a question that has ended");
+    upd_version = NULL;
+    /* the footer's keys, as the row's buttons are called; a finger has those */
+    static const char *const keys[3][2] = { { "Enter Confirm   |   Esc Cancel", "Enter Restart   |   Esc Cancel" },
+                                            { "Cross Confirm   |   Circle Cancel", "Cross Restart   |   Circle Cancel" },
+                                            { "", "" } };
+    for (int kind = 0; kind < 3; kind++)
+        for (int lang = 0; lang < 2; lang++) {
+            g_input_hint_kind = kind;
+            menu_loss_keys(buf, sizeof buf, lang ? MI_LANG : MI_QUIT);
+            if (strcmp(buf, keys[kind][lang])) FAIL("keys \"%s\", not \"%s\"", buf, keys[kind][lang]);
+        }
+    g_input_hint_kind = 0;
+    menu_disarm_confirm();
+}
+
+/* ---- help and hints name the buttons of the player's controller */
+static void help(int mi, const char *want, const char *not_this) {
+    char buf[UI_HELP_BYTES];
+    const char *s = menu_help(mi, buf, sizeof buf);
+    if (!s || !strstr(s, want)) FAIL("help of %d: \"%s\" without \"%s\"", mi, s ? s : "-", want);
+    else if (not_this && strstr(s, not_this)) FAIL("help of %d: \"%s\" with \"%s\"", mi, s, not_this);
+}
+#define HELP_HAS line = __LINE__, help
+static void hint(int kind, int at, int has, const char *want) {
+    char buf[UI_LEGEND_BYTES];
+    g_input_hint_kind = kind;
+    menu_slot_hint(buf, sizeof buf, at, has);
+    if (strcmp(buf, want)) FAIL("hint \"%s\", not \"%s\"", buf, want);
+}
+#define HINT line = __LINE__, hint
+static void test_help(void) {
+    reset();
+    HELP_HAS(MI_BIND_BASE + IN_WALK, "Enter / Cross binds", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_L, "Backspace / Square restores", "/ X");
+    HELP_HAS(MI_BIND_BASE + IN_L, "Enter / Cross binds", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_MENU, "Enter / Cross or click", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_MENU, "Backspace / Square restores", "/ X");
+    /* F4 swaps the screens; in the custom layout it chooses the one in front */
+    HELP_HAS(MI_SWAP, "Swap positions", NULL);
+    g_layout_cfg.preset = LAYOUT_CUSTOM;
+    HELP_HAS(MI_SWAP, "in front", "Swap");
+    HELP_HAS(MI_QUIT, "Unsaved game progress is lost", "safely");
+    /* the line under the picture of a save state; what is lost comes first */
+    HINT(0, 0, 1, "Left / Right: change slot");
+    HINT(1, 0, 1, "D-pad Left / Right: change slot");
+    HINT(2, 0, 1, "Tap: change slot");
+    HINT(0, 1, 0, "Enter: save here");
+    HINT(1, 1, 0, "Cross: save here");
+    HINT(1, 1, 1, "Cross: replace this state");
+    HINT(2, 1, -1, "Tap: replace this state");
+    HINT(1, 2, 1, "Cross: load this state");
+    HINT(1, 2, 0, "Nothing to load");
+    HINT(1, 2, -1, "Nothing to load");
+    g_search_on = 1;
+    HINT(1, 1, 1, "Cross: show in File");
+    g_search_on = 0;
+    g_input_hint_kind = 0;
+}
+
+/* ---- what the reset of the controls and the reload say */
+static void said(const char *note, const char *name, const char *value) {
+    if (strcmp(g_menu_note, note)) FAIL("note \"%s\", not \"%s\"", g_menu_note, note);
+    if (name && (g_osd_count != 1 || strcmp(g_osd_toasts[0].label, name) || strcmp(g_osd_toasts[0].value, value)))
+        FAIL("%d toast(s), \"%s\" \"%s\", not \"%s\" \"%s\"", g_osd_count, g_osd_toasts[0].label, g_osd_toasts[0].value, name, value);
+    g_osd_count = 0;
+    g_menu_note[0] = 0;
+}
+#define SAID line = __LINE__, said
+static void test_notes(void) {
+    reset();
+    menu_say_bindings_reset(1);
+    SAID("Own bindings removed; shared ones apply (saved)", "Controls", "Own bindings removed");
+    menu_say_bindings_reset(0);
+    SAID("Shared bindings reset; controllers' own ones stay (saved)", "Controls", "Shared bindings reset");
+    menu_say_bindings_reset(-2);
+    SAID("Keyboard bindings restored to defaults (saved)", "Controls", "Defaults restored");
+    /* one binding of a controller's own: the shared one applies again, which the player may have changed too */
+    g_bind_pad = 1;
+    input.n_overrides = 1;
+    snprintf(input.overrides[0].guid, sizeof input.overrides[0].guid, "pad");
+    snprintf(input.overrides[0].bind[IN_WALK], IN_BIND_LEN, "own");
+    snprintf(input.pad.bind[IN_WALK], IN_BIND_LEN, "shared");
+    bind_set_ex(IN_WALK, "pad 25", 1);
+    SAID("Walk uses the shared binding again (saved)", "Walk", "shared");
+    bind_set_ex(IN_WALK, "pad 25", 1);
+    SAID("Walk reset (saved (all controllers))", "Walk", "pad 25");
+    /* input.cfg: read; not there; read but for some lines; not readable, so what was set stays */
+    menu_say_reloaded(0);
+    SAID("Reloaded /cfg/input.cfg", NULL, NULL);
+    menu_say_reloaded(1);
+    SAID("File not found, defaults used: /cfg/input.cfg", NULL, NULL);
+    menu_say_reloaded(2);
+    SAID("Reloaded; skipped: line 3: unknown action \"JUMP\"", NULL, NULL);
+    menu_say_reloaded(-1);
+    SAID("Cannot read, nothing changed: /cfg/input.cfg", NULL, NULL);
 }
 
 static void test_controls(void) {
@@ -220,10 +362,10 @@ static void test_controls(void) {
     /* what the reset asks */
     ROW(MI_BIND_RESET, "Reset controls to default", "Reset");
     menu_arm_confirm(MI_BIND_RESET);
-    ROW(MI_BIND_RESET, "Reset this controller's bindings?", "Reset");
+    ROW(MI_BIND_RESET, "Remove controller's own bindings?", "Reset");
     input.n_overrides = 0;
     menu_arm_confirm(MI_BIND_RESET);
-    ROW(MI_BIND_RESET, "Reset bindings for all controllers?", "Reset");
+    ROW(MI_BIND_RESET, "Reset shared controller bindings?", "Reset");
     g_bind_pad = 0;
     menu_arm_confirm(MI_BIND_RESET);
     ROW(MI_BIND_RESET, "Reset keyboard bindings?", "Reset");
@@ -351,6 +493,9 @@ int main(void) {
     unsetenv("ALBW_NO_UPDATE_CHECK");
     test_values();
     test_controls();
+    test_questions();
+    test_help();
+    test_notes();
     test_search();
     test_toasts();
     if (fails) { fprintf(stderr, "menu_rows_test: %d failed\n", fails); return 1; }

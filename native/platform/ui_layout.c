@@ -249,6 +249,29 @@ UI_NOINLINE int ui_fit_line(const char *const *s, int n, float px, float min_px,
     return n - 1;
 }
 
+UI_NOINLINE int ui_warn_lines(char out[2][UI_LEGEND_BYTES], const char *warn, const char *keys, float px, float max_w,
+                              float max_h, float *fit_px) {
+    const float min_px = ui_minf(9.0f, px);
+    int lines = 1;
+    out[1][0] = 0;
+    ui_fmt(out[0], UI_LEGEND_BYTES, keys[0] ? "%s   |   %s" : "%s%s", warn, keys);
+    *fit_px = ui_minf(px, px * max_w * 0.995f / ui_maxf(ui_text_width(out[0], px), 1.0f));
+    if (*fit_px >= px || !keys[0]) {
+        *fit_px = ui_maxf(*fit_px, min_px);
+        return 1;
+    }
+    float w = ui_maxf(ui_text_width(warn, px), ui_text_width(keys, px));   /* one below the other */
+    float two = ui_minf(ui_minf(px, px * max_w * 0.995f / w), max_h * 0.5f / ui_font_line_height_em());
+    if (two > *fit_px) *fit_px = two, lines = 2;
+    if (*fit_px < min_px) {
+        lines = 1;
+        *fit_px = ui_maxf(min_px, ui_minf(px, px * max_w * 0.995f / ui_text_width(warn, px)));
+    } else if (lines == 1) return 1;
+    else ui_fmt(out[1], UI_LEGEND_BYTES, "%s", keys);
+    ui_fmt(out[0], UI_LEGEND_BYTES, "%s", warn);
+    return lines;
+}
+
 void ui_state_date(char *buf, size_t n, int64_t when, int older) {
     char date[UI_VALUE_BYTES];
     struct tm tm;
@@ -259,8 +282,9 @@ void ui_state_date(char *buf, size_t n, int64_t when, int older) {
         /* TR: when a save state was made */
         ui_fmt(date, sizeof date, "%s", TR(VALUE, "unknown date"));
     if (older)
-        /* TR: a save state made by an older version of the game; %s is its date, e.g. "2026-12-22 14:05" */
-        ui_fmt(buf, n, TRF(VALUE, "%s (older build)"), date);
+        /* TR: a save state made by another version of this program, which can be an older or a newer one; %s is its date,
+         * e.g. "2026-12-22 14:05" */
+        ui_fmt(buf, n, TRF(VALUE, "%s (other build)"), date);
     else ui_fmt(buf, n, "%s", date);
 }
 
@@ -281,8 +305,9 @@ int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
         ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s)"), slot + 1, why);
         return 1;
     case SS_NOTE_SAVED_RUN:
-        /* TR: a save state that can be loaded only until the game is closed; %d is its slot, %s its size, e.g. "95 MB" */
-        ui_fmt(buf, n, TRF(TOAST, "Saved state %d (%s) - this run only"), slot + 1, why);
+        /* TR: a save state was made, but it can be loaded only until the game is closed; say that first, because the end can
+         * be cut off. %d is its slot, %s its size, e.g. "95 MB" */
+        ui_fmt(buf, n, TRF(TOAST, "This run only: state %d saved (%s)"), slot + 1, why);
         return 1;
     case SS_NOTE_LOADED:
         ui_fmt(buf, n, TRF(TOAST, "Loaded state %d"), slot + 1);

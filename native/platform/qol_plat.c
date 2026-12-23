@@ -1189,7 +1189,7 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     ui_round_rect(card, 10.0f * dp, UI_COL_SURFACE);
     ui_round_rect_outline(card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
-    /* badge: SLOT n · date (older build), measured and clipped to the card */
+    /* badge: SLOT n · date (other build), measured and clipped to the card */
     char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
     if (has) {
@@ -1244,30 +1244,8 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     }
 
     /* what the selected row does to this slot, for the input in use */
-    int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
-    int full = g_ssp.state != QSP_EMPTY && g_ssp.state != QSP_BAD;
-    /* what to press, before the ":" of a hint */
-    const char *ok_key = pad ? "A" : touch ? /* TR: with a finger, on the screen */ TR(LEGEND, "Tap") :
-                         /* TR: the key */ TR(LEGEND, "Enter");
     char hint[UI_LEGEND_BYTES];
-    if (g_search_on)   /* a search result jumps to its row (menu_search_jump): it neither saves nor loads */
-        /* TR: goes to this row in the menu's section File; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: show in File"), ok_key);
-    else if (row == 0)
-        /* TR: %s is what to press, e.g. "Left / Right" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: change slot"), pad ? TR(LEGEND, "D-pad Left / Right") : touch ? ok_key :
-               /* TR: the arrow keys */ TR(LEGEND, "Left / Right"));
-    else if (row == 1 && (full || g_ssp.state == QSP_BAD))
-        /* TR: the save state that is in this slot now is lost; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here (replaces this slot)"), ok_key);
-    else if (row == 1)
-        /* TR: makes a save state in this slot; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here"), ok_key);
-    else if (full)
-        /* TR: loads the save state in this slot; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: load this state"), ok_key);
-    else
-        ui_fmt(hint, sizeof hint, "%s", TR(LEGEND, "Nothing to load"));
+    menu_slot_hint(hint, sizeof hint, row, g_ssp.state == QSP_EMPTY ? 0 : g_ssp.state == QSP_BAD ? -1 : 1);
     if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, note), UI_COL_INK_MUTED, hint);
 }
 

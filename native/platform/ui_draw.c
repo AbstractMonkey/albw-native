@@ -780,7 +780,7 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         input_menu_labels(input_active_pad(NULL, 0), &L);
         /* TR: the player tries how far away the camera is, with the left and right keys; Esc or %s goes back to the
          * menu, e.g. "B" */
-        ui_fmt(zbuf, sizeof zbuf, TRF(LEGEND, "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"),
+        ui_fmt(zbuf, sizeof zbuf, TRF(LEGEND, "Camera zoom: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"),
                g_layout_cfg.zoom, L.cancel);
         UiSlotBox z;
         ui_slot_box(&z, UI_BOX_ZOOM, &m, window, ui_text_width(zbuf, ui_slot_px(UI_BOX_ZOOM, &m, window)));

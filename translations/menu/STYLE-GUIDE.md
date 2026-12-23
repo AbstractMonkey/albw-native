@@ -26,7 +26,14 @@ the game's own system messages, and four emulators' translations. "Choice" marks
    (a button picture) and the separators `   |   `.
 9. Type only visible characters: no direction marks, no no-break spaces, no zero-width characters. The script and the menu add
    what is needed.
-10. Numbers in the menu are whole, apart from the FPS pill, which keeps its decimal point in every language (it also goes into bug reports).
+10. **A question that cannot be undone says what happens:** quit, restart, replace, remove. Shorten anything else first. That unsaved
+    progress is lost stands in the footer while such a question waits, so the question need not repeat it, and must not hint at it
+    instead of saying what happens ("Update without saving?").
+11. **What restricts comes first,** because the end of a line can be cut: "This run only: ...", "replace", "nothing changed".
+12. A reset names its object: the bindings, never the keyboard or the controller itself. Say which bindings: shared, own, the
+    keyboard's (glossary, section 3).
+13. A verb that needs an object gets one. "Une pression maintient" or "ein Druck hält" explains nothing: "keeps **the action** on".
+14. Numbers in the menu are whole, apart from the FPS pill, which keeps its decimal point in every language (it also goes into bug reports).
 
 ## 2. Per language
 
@@ -57,7 +64,7 @@ All are our own words, unreviewed.
 
 | English | fr | de | it | es | ar | pt | zh |
 |---|---|---|---|---|---|---|---|
-| Unsaved progress will be lost. | La progression non sauvegardée sera perdue. | Nicht gespeicherter Fortschritt geht verloren. | I progressi non salvati andranno persi. | El progreso sin guardar se perderá. | سيضيع التقدم غير المحفوظ. | O progresso não salvo será perdido. | 未保存的进度将会丢失。 |
+| Unsaved progress will be lost. (In the footer with "!", see rule 10.) | La progression non sauvegardée sera perdue. | Nicht gespeicherter Fortschritt geht verloren. | I progressi non salvati andranno persi. | El progreso sin guardar se perderá. | سيضيع التقدم غير المحفوظ. | O progresso não salvo será perdido. | 未保存的进度将会丢失。 |
 | Cannot save: %s | Impossible de sauvegarder : %s | Speichern nicht möglich: %s | Impossibile salvare: %s | No se puede guardar: %s | تعذر الحفظ: %s | Não foi possível salvar: %s | 无法保存：%s |
 | Restart the game to apply. | Redémarrez le jeu pour appliquer la modification. | Starte das Spiel neu, um die Änderung zu übernehmen. | Riavvia il gioco per applicare la modifica. | Reinicia el juego para aplicar el cambio. | أعد تشغيل اللعبة لتطبيق التغيير. | Reinicie o jogo para aplicar a alteração. | 重新启动游戏后生效。 |
 | Save slot %d is empty | L'emplacement %d est vide | Slot %d ist leer | Lo slot %d è vuoto | La ranura %d está vacía | الخانة %d فارغة | O slot %d está vazio | 存档位 %d 为空 |
@@ -77,7 +84,8 @@ letters Inter lacks count as "o"; Arabic is a character count, because its width
 | 25-50 | 1.33 / 1.72 | 1.25 / 1.58 | 1.18 / 1.51 | 1.29 / 1.69 | 0.90 / 1.20 | 1.25 / 1.60 | 0.64 / 0.84 |
 | 51-200 (help) | 1.25 / 1.49 | 1.22 / 1.44 | 1.15 / 1.36 | 1.23 / 1.51 | 0.89 / 1.06 | 1.19 / 1.42 | 0.62 / 0.79 |
 
-Working budget: a short label up to 1.6 times the English width (beyond that look for a shorter word), a help line up to 1.35 times. The
+Measure a label with the longest thing that can stand in it: "(this controller)", "(all controllers)", a version, a button named
+"Triangle". Working budget: a short label up to 1.6 times the English width (beyond that look for a shorter word), a help line up to 1.35 times. The
 real limit is the fit test, not this table. Keep a key hint such as "(F6)": a test looks for it. Shorten in this order: drop articles, use a noun in place of a
 sentence, then ask for a layout change. Do not invent abbreviations.
 

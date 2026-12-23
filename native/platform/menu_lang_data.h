@@ -2,32 +2,28 @@
  * edit. Offsets, not pointers, so that nothing is relocated at load; 0 = not translated. */
 #include <stdint.h>
 
-#define MENU_LANG_TEXTS 491
+#define MENU_LANG_TEXTS 455
 
 static const char menu_lang_keys[] =   /* sorted by strcmp */
     "%s (USA ROM: English)\0"
     "%s (all controllers)\0"
-    "%s (older build)\0"
     "%s (this controller)\0"
     "%s (toggle)\0"
     "%s = %s (saved (all controllers))\0"
     "%s = %s (saved (this controller))\0"
     "%s = %s (saved)\0"
-    "%s available (Enter: release notes)\0"
     "%s cannot be hold-to-toggle\0"
     "%s cleared (saved (all controllers))\0"
     "%s cleared (saved (this controller))\0"
     "%s cleared (saved)\0"
     "%s is not loaded here\0"
     "%s reset (saved (all controllers))\0"
-    "%s reset (saved (this controller))\0"
     "%s reset (saved)\0"
     "%s: change slot\0"
     "%s: held while pressed (saved)\0"
     "%s: load this state\0"
     "%s: press to hold, press again to let go (saved)\0"
     "%s: save here\0"
-    "%s: save here (replaces this slot)\0"
     "%s: show in File\0"
     ", \0"
     "120 Hz (60 for now)\0"
@@ -46,7 +42,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copy the translation files here, then restart.\0"
     "Application build version.\0"
     "Apply\0"
-    "Apply save set & restart?\0"
     "Arabic\0"
     "Arabic names show only in Arabic\0"
     "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address.\0"
@@ -56,10 +51,8 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Auto\0"
     "Auto check for updates\0"
     "Azahar textures\0"
-    "Back up current save files, apply the selected save set, and restart.\0"
     "Backup failed: save files left unchanged\0"
     "Begin writing stderr diagnostics to last-run.log if launched from terminal.\0"
-    "Bindings reset for all controllers (saved)\0"
     "Both\0"
     "Bottom\0"
     "Bottom Menu\0"
@@ -78,7 +71,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Cancel\0"
     "Cannot copy: %s\0"
     "Cannot create %s: %s\0"
-    "Cannot initiate update handoff (token write failed)\0"
     "Cannot load state %d now: %s\0"
     "Cannot load state %d: %s\0"
     "Cannot load state %d: empty\0"
@@ -87,7 +79,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Cannot open the Android folder picker\0"
     "Cannot open the browser: github.com/spacestate1/albw-native/releases\0"
     "Cannot read %s\0"
-    "Cannot read %s (defaults kept)\0"
     "Cannot save audio device\0"
     "Cannot save color vision setting\0"
     "Cannot save controller light setting\0"
@@ -113,7 +104,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Circle Pad Up\0"
     "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%).\0"
     "Cleared\0"
-    "Close the application safely.\0"
     "Close the menu and go back to the game.\0"
     "Color vision\0"
     "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys.\0"
@@ -171,7 +161,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Enabled\0"
     "English\0"
     "Enter\0"
-    "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go).\0"
     "Enter Name\0"
     "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK\0"
     "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK\0"
@@ -200,7 +189,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support.\0"
     "Hide the title-screen update notice for 24 hours. The update stays here in Support.\0"
     "Hold\0"
-    "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go).\0"
     "Hold-to-toggle\0"
     "In clipboard\0"
     "In game\0"
@@ -217,12 +205,10 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Keep reading controllers while another program has focus.\0"
     "Keyboard\0"
     "Keyboard bindings restored to defaults (saved)\0"
-    "Keyboard: restore its default bindings. Controller: clear this controller's own bindings if it has any, else restore the bindings shared by all controllers.\0"
     "LIVE PREVIEW\0"
     "Labels\0"
     "Language locked by ALBW_LANGUAGE\0"
     "Large top + small bottom\0"
-    "Latest release: %s (Enter: open)\0"
     "Layout\0"
     "Layout Editor\0"
     "Layout saved (all controllers). Custom button bindings take priority.\0"
@@ -257,7 +243,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "No picture\0"
     "No save sets: add folders to %s\0"
     "None loaded\0"
-    "Not checked yet (Enter: releases)\0"
     "Not swapped\0"
     "Nothing to load\0"
     "OK\0"
@@ -287,7 +272,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Playback device. System default follows the operating system's choice; switches at once.\0"
     "Port version\0"
     "Portuguese\0"
-    "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.\0"
     "Press a controller button or cancel with Back\0"
     "Press a controller button or cancel with Esc\0"
     "Press button...\0"
@@ -301,8 +285,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game.\0"
     "Put set folders in %s\0"
     "Quit\0"
-    "Quit & install %s? (unsaved progress is lost)\0"
-    "Quit & install the update? (unsaved progress is lost)\0"
     "Quit ALBW now?\0"
     "Quit game\0"
     "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start.\0"
@@ -315,15 +297,10 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Remind me later\0"
     "Render top screen at true 16:9 widescreen field of view without stretching (F10).\0"
     "Reset\0"
-    "Reset (all controllers)?\0"
-    "Reset (keyboard)?\0"
-    "Reset (this controller)?\0"
     "Reset Default\0"
-    "Reset bindings for all controllers?\0"
     "Reset controls to default\0"
     "Reset game\0"
     "Reset keyboard bindings?\0"
-    "Reset this controller's bindings?\0"
     "Restart\0"
     "Restart from boot now?\0"
     "Restart the game cleanly from boot. Unsaved game progress is lost.\0"
@@ -353,7 +330,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new\0"
     "Saved bottom only\0"
     "Saved state %d (%s)\0"
-    "Saved state %d (%s) - this run only\0"
     "Saved top & bottom\0"
     "Saved top only\0"
     "Saved; 120 Hz is off here: %s\0"
@@ -393,7 +369,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Slot %d: %s\0"
     "Slot %d: Unavailable\0"
     "Slot %d: empty\0"
-    "Slot %d: folder name too long\0"
     "Smooth\0"
     "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges.\0"
     "Snap screen sizes to integer multiples of 3DS native resolution.\0"
@@ -423,11 +398,9 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close\0"
     "Tap Section / Item   |   Swipe List   |   X Close\0"
     "Target device\0"
-    "Temporarily close the menu to preview and adjust zoom live in-game.\0"
     "Texture filter\0"
     "The update notice is back\0"
     "The update notice is hidden for 24 hours\0"
-    "This controller's bindings reset (saved)\0"
     "Toggle 3DS distance fog rendering on/off.\0"
     "Toggle 3DS particle effects rendering on/off.\0"
     "Toggle fullscreen mode on the primary display (F11 or Alt+Enter).\0"
@@ -443,9 +416,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Undo\0"
     "Unlimited\0"
     "Unreadable save state\0"
-    "Unsaved progress will be lost!   %s Restart   %s Cancel\0"
-    "Unsaved progress will be lost!   Enter Restart   Esc Cancel\0"
-    "Up to date (latest %s)\0"
     "Up/Down   |   Tab   |   Enter Act   |   Esc Close\0"
     "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close\0"
     "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK\0"
@@ -461,7 +431,6 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Update to %s now\0"
     "Updated to %s\0"
     "Updated to %s (backup in %s)\0"
-    "Updates: not checked (off)\0"
     "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost.\0"
     "Use separate OS windows per 3DS screen or one joined window (shortcut F5).\0"
     "Visible windows (F2)\0"
@@ -479,14 +448,9 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "Workspace: the sections at the side. Compact: the sections in a bar on top.\0"
     "Y / B: Close\0"
     "Y: Info    L / R: Page    B: Close\0"
-    "Zoom\0"
-    "Zoom %d%% saved. Press P or click Preview to test live in-game\0"
-    "Zoom %d%% · P / click Preview: in-game\0"
-    "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu\0"
     "bug report\004Save\0"
     "legacy pacing\0"
     "no frame interpolation here\0"
-    "not a 120 Hz display\0"
     "save folder\004None\0"
     "show fps\004Title\0"
     "swap interval 1 refused\0"
@@ -498,37 +462,35 @@ static const char menu_lang_keys[] =   /* sorted by strcmp */
     "vsync off\0"
     "";
 static const uint32_t menu_lang_key_at[MENU_LANG_TEXTS + 1] = {
-    0, 22, 43, 60, 81, 93, 127, 161, 177, 213, 241, 278, 315, 334, 356, 391,
-    426, 443, 459, 490, 510, 559, 573, 608, 625, 628, 648, 666, 879, 887, 895, 917,
-    954, 1019, 1069, 1131, 1191, 1200, 1331, 1465, 1492, 1498, 1524, 1531, 1564, 1769, 1780, 1950,
-    1963, 1968, 1991, 2007, 2077, 2118, 2194, 2237, 2242, 2249, 2261, 2274, 2286, 2305, 2316, 2327,
-    2333, 2347, 2360, 2373, 2387, 2398, 2414, 2421, 2437, 2458, 2510, 2539, 2564, 2592, 2615, 2649,
-    2687, 2756, 2771, 2802, 2827, 2860, 2897, 2935, 2969, 2996, 3031, 3060, 3083, 3108, 3135, 3162,
-    3178, 3194, 3224, 3236, 3244, 3258, 3311, 3327, 3343, 3360, 3374, 3445, 3453, 3483, 3523, 3536,
-    3694, 3702, 3725, 3733, 3746, 3805, 3814, 3825, 3859, 3984, 4008, 4072, 4098, 4107, 4112, 4191,
-    4211, 4234, 4252, 4258, 4265, 4276, 4287, 4350, 4455, 4467, 4476, 4495, 4503, 4530, 4542, 4560,
-    4578, 4585, 4598, 4646, 4693, 4751, 4806, 4870, 4890, 4898, 4982, 5045, 5058, 5151, 5164, 5195,
-    5201, 5212, 5228, 5235, 5243, 5251, 5257, 5399, 5410, 5495, 5573, 5609, 5617, 5626, 5639, 5646,
-    5651, 5719, 5773, 5844, 5857, 5869, 5880, 5887, 5905, 5916, 5933, 5947, 6003, 6010, 6029, 6056,
-    6059, 6168, 6252, 6257, 6387, 6402, 6415, 6423, 6471, 6482, 6490, 6504, 6590, 6608, 6616, 6640,
-    6647, 6686, 6744, 6753, 6800, 6957, 6970, 6977, 7010, 7035, 7068, 7075, 7089, 7159, 7229, 7281,
-    7294, 7371, 7463, 7479, 7495, 7506, 7515, 7565, 7573, 7592, 7606, 7630, 7644, 7692, 7706, 7725,
-    7807, 7892, 8003, 8017, 8046, 8065, 8074, 8111, 8171, 8226, 8237, 8269, 8281, 8315, 8327, 8343,
-    8346, 8350, 8363, 8366, 8384, 8463, 8482, 8487, 8503, 8519, 8567, 8608, 8746, 8769, 8777, 8793,
-    8812, 8830, 8850, 8868, 8943, 8950, 8979, 8998, 9087, 9100, 9111, 9212, 9258, 9303, 9319, 9332,
-    9351, 9359, 9380, 9396, 9412, 9423, 9521, 9543, 9548, 9594, 9648, 9663, 9673, 9829, 9910, 9948,
-    9955, 9972, 10019, 10031, 10047, 10129, 10135, 10160, 10178, 10203, 10217, 10253, 10279, 10290, 10315, 10349,
-    10357, 10380, 10447, 10510, 10519, 10593, 10600, 10612, 10630, 10646, 10661, 10669, 10683, 10693, 10704, 10863,
-    10936, 10948, 10960, 10982, 11007, 11023, 11039, 11072, 11100, 11106, 11175, 11193, 11213, 11249, 11268, 11283,
-    11313, 11360, 11401, 11446, 11465, 11473, 11484, 11491, 11501, 11516, 11579, 11645, 11662, 11693, 11721, 11766,
-    11786, 11795, 11816, 11829, 11906, 11913, 11927, 11951, 11995, 12036, 12069, 12074, 12082, 12100, 12152, 12175,
-    12208, 12216, 12228, 12249, 12264, 12294, 12301, 12368, 12433, 12439, 12447, 12453, 12465, 12484, 12518, 12537,
-    12548, 12661, 12669, 12682, 12737, 12755, 12763, 12816, 12835, 12920, 12927, 12942, 12960, 13047, 13127, 13131,
-    13203, 13253, 13267, 13335, 13350, 13376, 13417, 13458, 13500, 13546, 13612, 13616, 13626, 13635, 13651, 13662,
-    13674, 13708, 13723, 13731, 13736, 13746, 13768, 13824, 13884, 13907, 13957, 14074, 14138, 14190, 14197, 14251,
-    14288, 14311, 14322, 14337, 14351, 14398, 14415, 14429, 14458, 14485, 14568, 14643, 14664, 14669, 14680, 14705,
-    14715, 14724, 14734, 14745, 14767, 14784, 14792, 14802, 14878, 14891, 14926, 14931, 14994, 15034, 15108, 15124,
-    15138, 15166, 15187, 15204, 15219, 15243, 15291, 15304, 15319, 15333, 15350, 15360
+    0, 22, 43, 64, 76, 110, 144, 160, 188, 225, 262, 281, 303, 338, 355, 371,
+    402, 422, 471, 485, 502, 505, 525, 543, 756, 764, 772, 794, 831, 896, 946, 1008,
+    1068, 1077, 1208, 1342, 1369, 1375, 1382, 1415, 1620, 1631, 1801, 1814, 1819, 1842, 1858, 1899,
+    1975, 1980, 1987, 1999, 2012, 2024, 2043, 2054, 2065, 2071, 2085, 2098, 2111, 2125, 2136, 2152,
+    2159, 2175, 2196, 2225, 2250, 2278, 2301, 2335, 2373, 2442, 2457, 2482, 2515, 2552, 2590, 2624,
+    2651, 2686, 2715, 2738, 2763, 2790, 2817, 2833, 2849, 2879, 2891, 2899, 2913, 2966, 2982, 2998,
+    3015, 3029, 3100, 3108, 3148, 3161, 3319, 3327, 3350, 3358, 3371, 3430, 3439, 3450, 3484, 3609,
+    3633, 3697, 3723, 3732, 3737, 3816, 3836, 3859, 3877, 3883, 3890, 3901, 3912, 3975, 4080, 4092,
+    4101, 4120, 4128, 4155, 4167, 4185, 4203, 4210, 4223, 4271, 4318, 4376, 4431, 4495, 4515, 4523,
+    4607, 4670, 4683, 4776, 4789, 4820, 4826, 4837, 4853, 4860, 4868, 4876, 4882, 4893, 4978, 5056,
+    5092, 5100, 5109, 5122, 5129, 5134, 5202, 5256, 5327, 5340, 5352, 5363, 5370, 5388, 5399, 5416,
+    5430, 5486, 5493, 5512, 5539, 5542, 5651, 5735, 5740, 5755, 5768, 5776, 5824, 5835, 5843, 5857,
+    5943, 5961, 5969, 5993, 6000, 6039, 6097, 6106, 6153, 6166, 6173, 6206, 6231, 6238, 6252, 6322,
+    6392, 6444, 6457, 6534, 6626, 6642, 6658, 6669, 6678, 6728, 6736, 6755, 6769, 6793, 6807, 6855,
+    6869, 6888, 6970, 7055, 7166, 7180, 7209, 7228, 7237, 7274, 7334, 7389, 7400, 7432, 7444, 7456,
+    7472, 7475, 7479, 7492, 7495, 7513, 7592, 7611, 7616, 7632, 7648, 7696, 7737, 7875, 7898, 7906,
+    7922, 7941, 7959, 7979, 7997, 8072, 8079, 8108, 8127, 8216, 8229, 8240, 8286, 8331, 8347, 8360,
+    8379, 8387, 8408, 8424, 8440, 8451, 8549, 8571, 8576, 8591, 8601, 8757, 8838, 8876, 8883, 8900,
+    8947, 8959, 8975, 9057, 9063, 9077, 9103, 9114, 9139, 9147, 9170, 9237, 9300, 9309, 9383, 9390,
+    9402, 9420, 9436, 9451, 9459, 9473, 9483, 9494, 9653, 9726, 9738, 9750, 9772, 9797, 9813, 9829,
+    9862, 9890, 9896, 9965, 9983, 10003, 10022, 10037, 10067, 10114, 10155, 10200, 10219, 10227, 10238, 10245,
+    10255, 10270, 10333, 10399, 10416, 10447, 10475, 10520, 10540, 10549, 10570, 10583, 10660, 10667, 10681, 10705,
+    10749, 10790, 10823, 10828, 10836, 10854, 10906, 10929, 10962, 10970, 10982, 11003, 11018, 11025, 11092, 11157,
+    11163, 11171, 11177, 11189, 11208, 11242, 11261, 11272, 11385, 11393, 11406, 11461, 11479, 11487, 11540, 11559,
+    11644, 11651, 11666, 11684, 11771, 11851, 11855, 11927, 11977, 11991, 12006, 12032, 12073, 12115, 12161, 12227,
+    12231, 12241, 12250, 12266, 12277, 12289, 12323, 12338, 12346, 12351, 12361, 12383, 12433, 12550, 12614, 12666,
+    12673, 12727, 12764, 12787, 12798, 12813, 12827, 12874, 12891, 12905, 12934, 13017, 13092, 13113, 13118, 13129,
+    13154, 13164, 13173, 13183, 13194, 13216, 13233, 13241, 13251, 13327, 13340, 13375, 13391, 13405, 13433, 13450,
+    13465, 13489, 13537, 13550, 13565, 13579, 13596, 13606
 };
 
 static const char menu_lang_text[] =
@@ -536,27 +498,23 @@ static const char menu_lang_text[] =
     /* fr */
     "%s (ROM USA\302\240: anglais)\0"
     "%s (toutes les manettes)\0"
-    "%s (ancienne version)\0"
     "%s (cette manette)\0"
     "%s (bascule)\0"
     "%s = %s (sauvegardé pour toutes les manettes)\0"
     "%s = %s (sauvegardé pour cette manette)\0"
     "%s = %s (sauvegardé)\0"
-    "%s disponible (Entrée\302\240: notes)\0"
     "%s\302\240: mode bascule impossible\0"
     "%s\302\240: assignation effacée (sauvegardé pour toutes les manettes)\0"
     "%s\302\240: assignation effacée (sauvegardé pour cette manette)\0"
     "%s\302\240: assignation effacée (sauvegardé)\0"
     "%s n'est pas chargé ici\0"
     "%s\302\240: par défaut (sauvegardé pour toutes les manettes)\0"
-    "%s\302\240: par défaut (sauvegardé pour cette manette)\0"
     "%s\302\240: par défaut (sauvegardé)\0"
     "%s\302\240: changer d'emplacement\0"
     "%s\302\240: actif tant que l'appui dure (sauvegardé)\0"
     "%s\302\240: charger cet état\0"
     "%s\302\240: un appui active, le suivant arrête (sauvegardé)\0"
     "%s\302\240: sauvegarder ici\0"
-    "%s\302\240: sauvegarder ici (écrase cet état)\0"
     "%s\302\240: voir dans «\302\240Jeu\302\240»\0"
     ", \0"
     "120 Hz (réel\302\240: 60)\0"
@@ -575,7 +533,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese\302\240: copiez-y les fichiers de traduction, puis redémarrez le jeu.\0"
     "Version de l'application.\0"
     "Appliquer\0"
-    "Appliquer le lot et redémarrer\302\240?\0"
     "Arabe\0"
     "Nom arabe\302\240: visible en arabe seulement\0"
     "Demander à GitHub, à chaque lancement du jeu, s'il existe une version plus récente. La requête contient la version du jeu et, si la dernière réponse de GitHub est réutilisable, son étiquette (ETag)\302\240; GitHub voit aussi votre adresse IP.\0"
@@ -585,10 +542,8 @@ static const char menu_lang_text[] =
     "Auto\0"
     "Recherche de mises à jour\0"
     "Textures Azahar\0"
-    "Créer une copie de secours des sauvegardes actuelles, les remplacer par le lot choisi et redémarrer le jeu.\0"
     "Échec de la copie de secours\302\240: fichiers de sauvegarde inchangés\0"
     "Écrire les diagnostics (stderr) dans last-run.log si le jeu a été lancé depuis un terminal.\0"
-    "Assignations de toutes les manettes réinitialisées (sauvegardé)\0"
     "Les deux\0"
     "Inférieur\0"
     "Menu du bas\0"
@@ -607,7 +562,6 @@ static const char menu_lang_text[] =
     "Annuler\0"
     "Impossible de copier\302\240: %s\0"
     "Impossible de créer %s\302\240: %s\0"
-    "Impossible de lancer la mise à jour (échec d'écriture du jeton)\0"
     "Impossible de charger l'état %d pour l'instant\302\240: %s\0"
     "Impossible de charger l'état %d\302\240: %s\0"
     "Impossible de charger l'état %d\302\240: emplacement vide\0"
@@ -616,7 +570,6 @@ static const char menu_lang_text[] =
     "Impossible d'ouvrir le sélecteur de dossiers d'Android\0"
     "Impossible d'ouvrir le navigateur\302\240: github.com/spacestate1/albw-native/releases\0"
     "Impossible de lire %s\0"
-    "Impossible de lire %s (valeurs par défaut gardées)\0"
     "Impossible de sauvegarder la sortie audio\0"
     "Impossible de sauvegarder le réglage Daltonisme\0"
     "Impossible de sauvegarder le voyant de vie\0"
@@ -642,7 +595,6 @@ static const char menu_lang_text[] =
     "Pad circulaire haut\0"
     "Vitesse de Link tant que la touche Marcher (Maj gauche) est enfoncée (30\302\240% à 90\302\240%).\0"
     "Assignation effacée\0"
-    "Fermer l'application proprement.\0"
     "Fermer le menu et reprendre la partie.\0"
     "Daltonisme\0"
     "Correction pour le daltonisme (daltonisation, Machado et al. 2009)\302\240: remplace les couleurs que vous confondez par d'autres que vous distinguez, sans changer la luminosité ni les gris.\0"
@@ -700,7 +652,6 @@ static const char menu_lang_text[] =
     "Activé\0"
     "Anglais\0"
     "Entrée\0"
-    "Entrée / A\302\240: assigner\302\240; Suppr\302\240: effacer\302\240; Retour arrière / X\302\240: par défaut. T / clic du stick droit\302\240: mode bascule (un appui active, le suivant arrête).\0"
     "Entrez un nom\0"
     "Entrée OK / Échap Annuler   |   Manette\302\240: Haut/Bas lettre, Droite/%s ajouter, Gauche/%s effacer, Start OK\0"
     "Entrée OK / Échap Annuler  |  Haut/Bas lettre, Droite/%s ajouter, Gauche/%s effacer, Start OK\0"
@@ -729,7 +680,6 @@ static const char menu_lang_text[] =
     "Masquer l'avis de l'écran titre pour cette version\302\240; la prochaine l'affichera de nouveau. La mise à jour reste ici, dans Assistance.\0"
     "Masquer l'avis de l'écran titre pendant 24 heures. La mise à jour reste ici, dans Assistance.\0"
     "Maintenir enfoncé\0"
-    "Maintenir pour marcher lentement (Vitesse de marche). Entrée / A\302\240: assigner. T / clic du stick droit\302\240: mode bascule (un appui l'active, le suivant l'arrête).\0"
     "Mode bascule\0"
     "Dans le presse-papiers\0"
     "En jeu\0"
@@ -746,12 +696,10 @@ static const char menu_lang_text[] =
     "Laisser les manettes agir quand un autre programme est au premier plan.\0"
     "Clavier\0"
     "Assignations du clavier réinitialisées (sauvegardé)\0"
-    "Clavier\302\240: restaurer ses assignations par défaut. Manette\302\240: effacer les assignations propres à cette manette s'il y en a\302\240; sinon, restaurer celles communes à toutes les manettes.\0"
     "APERÇU EN DIRECT\0"
     "Selon la manette\0"
     "Langue imposée par ALBW_LANGUAGE\0"
     "Écran supérieur en grand\0"
-    "Dernière\302\240: %s (Entrée\302\240: ouvrir)\0"
     "Disposition\0"
     "Éditeur de disposition\0"
     "Disposition sauvegardée (toutes les manettes). Les assignations personnalisées restent prioritaires.\0"
@@ -786,7 +734,6 @@ static const char menu_lang_text[] =
     "Pas d'image\0"
     "Aucun lot de sauvegardes\302\240: ajoutez des dossiers dans %s\0"
     "Aucun chargé\0"
-    "Pas vérifié (Entrée\302\240: versions)\0"
     "Non permutés\0"
     "Rien à charger\0"
     "OK\0"
@@ -816,7 +763,6 @@ static const char menu_lang_text[] =
     "Sortie audio du jeu. Celle du système\302\240: suit le choix du système d'exploitation. Le changement est immédiat.\0"
     "Version du portage\0"
     "Portugais\0"
-    "Entrée / A ou clic\302\240: assigner une touche ou un bouton. Suppr\302\240: effacer\302\240; Retour arrière / X\302\240: par défaut.\0"
     "Appuyez sur un bouton de la manette, ou Retour pour annuler\0"
     "Appuyez sur un bouton de la manette, ou Échap pour annuler\0"
     "Pressez un bouton…\0"
@@ -830,8 +776,6 @@ static const char menu_lang_text[] =
     "Éloigner la caméra (100\302\240% = distance d'origine). P ou clic sur l'aperçu\302\240: voir le résultat en jeu.\0"
     "Placez les dossiers des lots dans %s\0"
     "Quitter\0"
-    "Installer %s sans sauvegarder\302\240?\0"
-    "Mettre à jour sans sauvegarder\302\240?\0"
     "Quitter ALBW maintenant\302\240?\0"
     "Quitter le jeu\0"
     "Quitter, télécharger la mise à jour, vérifier son SHA-256, l'installer et redémarrer\302\240; la version précédente reste en copie de secours et revient si la mise à jour ne démarre pas.\0"
@@ -844,15 +788,10 @@ static const char menu_lang_text[] =
     "Me rappeler plus tard\0"
     "Afficher l'écran supérieur en vrai 16:9, avec un champ plus large et sans étirement (F10).\0"
     "Réinitialiser\0"
-    "Réinitialiser (toutes les manettes)\302\240?\0"
-    "Réinitialiser (clavier)\302\240?\0"
-    "Réinitialiser (cette manette)\302\240?\0"
     "Valeur par défaut\0"
-    "Réinitialiser toutes les manettes\302\240?\0"
     "Réinitialiser les commandes\0"
     "Redémarrer le jeu\0"
     "Réinitialiser le clavier\302\240?\0"
-    "Réinitialiser cette manette\302\240?\0"
     "Redémarrer\0"
     "Redémarrer le jeu maintenant\302\240?\0"
     "Redémarrer complètement le jeu. La progression non sauvegardée sera perdue.\0"
@@ -882,7 +821,6 @@ static const char menu_lang_text[] =
     "%s sauvegardé\302\240: joignez-le sur github.com/spacestate1/albw-native/issues/new\0"
     "Écran inférieur seulement\0"
     "État %d sauvegardé (%s)\0"
-    "État %d sauvegardé (%s) - pour cette session seulement\0"
     "Deux écrans sauvegardés\0"
     "Écran supérieur seulement\0"
     "Sauvegardé\302\240; 120 Hz inactif ici\302\240: %s\0"
@@ -922,7 +860,6 @@ static const char menu_lang_text[] =
     "N° %d\302\240: %s\0"
     "N° %d\302\240: indisponible\0"
     "N° %d\302\240: vide\0"
-    "N° %d\302\240: nom trop long\0"
     "Lisse\0"
     "Lisse\302\240: contours doux (bilinéaire). Net\302\240: pixels marqués (plus proche voisin).\0"
     "Limiter la taille des écrans aux multiples entiers de la résolution de la 3DS.\0"
@@ -952,11 +889,9 @@ static const char menu_lang_text[] =
     "Toucher\302\240: section / élément   |   Glisser\302\240: curseurs   |   Balayer\302\240: liste   |   Retour\302\240: fermer\0"
     "Toucher\302\240: section / élément   |   Balayer\302\240: liste   |   X\302\240: fermer\0"
     "Clavier ou manette\0"
-    "Fermer un instant le menu pour voir et régler la distance en jeu.\0"
     "Filtrage des textures\0"
     "L'avis de mise à jour est rétabli\0"
     "Avis de mise à jour masqué pendant 24 heures\0"
-    "Assignations de cette manette réinitialisées (sauvegardé)\0"
     "Afficher ou non le brouillard au loin de la 3DS.\0"
     "Afficher ou non les effets de particules de la 3DS.\0"
     "Activer/désactiver le plein écran sur le moniteur principal (F11 ou Alt+Entrée).\0"
@@ -972,9 +907,6 @@ static const char menu_lang_text[] =
     "Rétablir l'avis\0"
     "Illimitée\0"
     "État illisible\0"
-    "La progression non sauvegardée sera perdue\302\240!   %s\302\240: redémarrer   %s\302\240: annuler\0"
-    "La progression non sauvegardée sera perdue\302\240!   Entrée\302\240: redémarrer   Échap\302\240: annuler\0"
-    "À jour (dernière\302\240: %s)\0"
     "Haut/Bas   |   Tab   |   Entrée\302\240: valider   |   Échap\302\240: fermer\0"
     "Haut/Bas\302\240: choisir   |   Gauche/Droite\302\240: régler   |   Tab\302\240: section   |   Entrée\302\240: valider   |   Retour arrière\302\240: par défaut   |   Échap\302\240: fermer\0"
     "Haut/Bas lettre, Droite/%s ajouter, Gauche/%s effacer, %s Alphabet, Start OK\0"
@@ -990,7 +922,6 @@ static const char menu_lang_text[] =
     "Mettre à jour vers %s\0"
     "%s installée\0"
     "%s installée (copie de secours dans %s)\0"
-    "Recherche désactivée\0"
     "< et >\302\240: choisir une langue. Redémarrez le jeu pour appliquer. La progression non sauvegardée sera perdue.\0"
     "Une fenêtre par écran 3DS ou une seule pour les deux (raccourci F5).\0"
     "Fenêtres visibles (F2)\0"
@@ -1008,14 +939,9 @@ static const char menu_lang_text[] =
     "Étendue\302\240: sections sur le côté. Compacte\302\240: sections dans une barre en haut.\0"
     "Y / B\302\240: fermer\0"
     "Y\302\240: infos    L / R\302\240: page    B\302\240: fermer\0"
-    "Distance de la caméra\0"
-    "Distance %d\302\240%% sauvegardée. P ou clic sur l'aperçu\302\240: tester en jeu\0"
-    "Distance %d\302\240%% · P / clic sur l'aperçu\302\240: en jeu\0"
-    "Distance de la caméra\302\240: %d\302\240%%   |   Gauche/Droite\302\240: régler   |   Échap / %s\302\240: retour au menu\0"
     "Sauvegarder\0"
     "ancien mode de cadence\0"
     "pas d'interpolation d'images ici\0"
-    "l'écran n'est pas à 120 Hz\0"
     "Aucun\0"
     "Titre\0"
     "le pilote graphique refuse la VSync\0"
@@ -1028,27 +954,23 @@ static const char menu_lang_text[] =
     /* de */
     "%s (US-ROM: Englisch)\0"
     "%s (alle Controller)\0"
-    "%s (alte Version)\0"
     "%s (dieser Controller)\0"
     "%s (Ein/Aus)\0"
     "%s = %s (alle Controller, gespeichert)\0"
     "%s = %s (dieser Controller, gespeichert)\0"
     "%s = %s (gespeichert)\0"
-    "%s verfügbar (EINGABE: Details)\0"
     "%s: Umschalten statt Halten nicht möglich\0"
     "%s: Belegung entfernt (alle Controller, gespeichert)\0"
     "%s: Belegung entfernt (dieser Controller, gespeichert)\0"
     "%s: Belegung entfernt (gespeichert)\0"
     "%s ist hier nicht geladen\0"
     "%s zurückgesetzt (alle Controller, gespeichert)\0"
-    "%s zurückgesetzt (dieser Controller, gespeichert)\0"
     "%s zurückgesetzt (gespeichert)\0"
     "%s: Slot wechseln\0"
     "%s: wirkt, solange gedrückt (gespeichert)\0"
     "%s: Diesen Savestate laden\0"
     "%s: ein Druck hält, der nächste löst (gespeichert)\0"
     "%s: Speichern\0"
-    "%s: Speichern (überschreibt Slot)\0"
     "%s: In „Spiel“ zeigen\0"
     ", \0"
     "120 Hz (zurzeit 60)\0"
@@ -1067,7 +989,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: Kopiere die Übersetzung hierher und starte das Spiel neu.\0"
     "Version dieses Programms.\0"
     "Übernehmen\0"
-    "Speicherdaten ersetzen, neu starten?\0"
     "Arabisch\0"
     "Arabische Namen: nur auf Arabisch sichtbar\0"
     "Fragt GitHub bei jedem Spielstart nach einer neueren Version. Gesendet werden die Spielversion und, falls wiederverwendbar, die Kennung (ETag) der letzten Antwort; GitHub sieht auch deine IP-Adresse.\0"
@@ -1077,10 +998,8 @@ static const char menu_lang_text[] =
     "Automatisch\0"
     "Nach Updates suchen\0"
     "Azahar-Texturen\0"
-    "Sichert die aktuellen Speicherdaten, ersetzt sie durch das gewählte Paket und startet das Spiel neu.\0"
     "Sicherung fehlgeschlagen: Speicherdaten unverändert\0"
     "Bei Start aus einem Terminal: schreibt das Protokoll (stderr) ab jetzt in last-run.log.\0"
-    "Belegung aller Controller zurückgesetzt (gespeichert)\0"
     "Beide\0"
     "Unterer\0"
     "Unterer Bildschirm\0"
@@ -1099,7 +1018,6 @@ static const char menu_lang_text[] =
     "Abbrechen\0"
     "Kopieren nicht möglich: %s\0"
     "%s lässt sich nicht erstellen: %s\0"
-    "Update nicht gestartet (Token nicht geschrieben)\0"
     "Laden jetzt nicht möglich (Slot %d): %s\0"
     "Laden nicht möglich (Slot %d): %s\0"
     "Laden nicht möglich: Slot %d ist leer\0"
@@ -1108,7 +1026,6 @@ static const char menu_lang_text[] =
     "Android-Ordnerauswahl lässt sich nicht öffnen\0"
     "Browser lässt sich nicht öffnen: github.com/spacestate1/albw-native/releases\0"
     "Lesen nicht möglich: %s\0"
-    "Lesen nicht möglich: %s (Standard bleibt)\0"
     "Audiogerät konnte nicht gespeichert werden\0"
     "Farbfehlsichtigkeit konnte nicht gespeichert werden\0"
     "Controllerlicht konnte nicht gespeichert werden\0"
@@ -1134,7 +1051,6 @@ static const char menu_lang_text[] =
     "Schiebepad oben\0"
     "Tempo, solange die Taste für „Gehen“ (UMSCHALT links) gehalten wird (30\302\240% bis 90\302\240%).\0"
     "Belegung entfernt\0"
-    "Beendet das Programm ordnungsgemäß.\0"
     "Schließt das Menü und setzt das Spiel fort.\0"
     "Farbfehlsichtigkeit\0"
     "Farbkorrektur (Daltonisierung nach Machado et al. 2009): Ersetzt Farben, die du nicht unterscheiden kannst, durch unterscheidbare; Helligkeit und Grautöne bleiben gleich.\0"
@@ -1192,7 +1108,6 @@ static const char menu_lang_text[] =
     "Eingeschaltet\0"
     "Englisch\0"
     "EINGABE\0"
-    "EINGABE / A: belegen; Entf: entfernen; RÜCK / X: Standard. T / rechten Stick drücken: Umschalten statt Halten (ein Druck hält, der nächste löst).\0"
     "Name eingeben\0"
     "EINGABE OK / Esc Abbrechen   |   Pad: Auf/Ab Buchstabe, Rechts/%s einfügen, Links/%s löschen, Start OK\0"
     "EINGABE OK / Esc Abbrechen  |  Auf/Ab Buchstabe, Rechts/%s einfügen, Links/%s löschen, Start OK\0"
@@ -1221,7 +1136,6 @@ static const char menu_lang_text[] =
     "Blendet den Hinweis im Titelbildschirm für diese Version aus; bei einer neueren erscheint er wieder. Das Update bleibt hier unter „Support“.\0"
     "Blendet den Update-Hinweis im Titelbildschirm für 24 Stunden aus. Das Update bleibt hier unter „Support“.\0"
     "Gedrückt halten\0"
-    "Halten, um langsam zu gehen (Gehtempo). EINGABE / A: belegen. T / rechten Stick drücken: Umschalten statt Halten (ein Druck hält, der nächste löst).\0"
     "Umschalten statt Halten\0"
     "In der Zwischenablage\0"
     "Im Spiel\0"
@@ -1238,12 +1152,10 @@ static const char menu_lang_text[] =
     "Controller steuern das Spiel auch, wenn ein anderes Programm aktiv ist.\0"
     "Tastatur\0"
     "Tastaturbelegung zurückgesetzt (gespeichert)\0"
-    "Tastatur: stellt den Standard wieder her. Controller: entfernt dessen eigene Belegung; hat er keine, wird die gemeinsame aller Controller zurückgesetzt.\0"
     "LIVE-VORSCHAU\0"
     "Beschriftung\0"
     "Spielsprache durch ALBW_LANGUAGE festgelegt\0"
     "Oben groß, unten klein\0"
-    "Neueste: %s (EINGABE: öffnen)\0"
     "Bildschirmanordnung\0"
     "Eigene Anordnung\0"
     "Tastenanordnung gespeichert (alle Controller). Eigene Belegungen haben Vorrang.\0"
@@ -1278,7 +1190,6 @@ static const char menu_lang_text[] =
     "Kein Bild\0"
     "Keine Speicherdaten-Pakete: Lege Ordner in %s an\0"
     "Keiner geladen\0"
-    "Nicht gesucht (EINGABE: Liste)\0"
     "Nicht getauscht\0"
     "Nichts zu laden\0"
     "OK\0"
@@ -1308,7 +1219,6 @@ static const char menu_lang_text[] =
     "Gerät für die Tonausgabe. „Systemstandard“ folgt dem Betriebssystem; der Wechsel wirkt sofort.\0"
     "Programmversion\0"
     "Portugiesisch\0"
-    "EINGABE / A oder Klick: neue Taste belegen. Entf: Belegung entfernen. RÜCK / X: Standard wiederherstellen.\0"
     "Drücke eine Controllertaste; Zurück bricht ab\0"
     "Drücke eine Controllertaste; Esc bricht ab\0"
     "Controllertaste …\0"
@@ -1322,8 +1232,6 @@ static const char menu_lang_text[] =
     "Rückt die Kamera weiter weg (100\302\240% = Original). Im Spiel testen: P oder Klick auf die Live-Vorschau.\0"
     "Lege Paket-Ordner in %s an\0"
     "Beenden\0"
-    "Update %s? Du verlierst Ungespeichertes\0"
-    "Update starten? Du verlierst Ungespeichertes\0"
     "ALBW jetzt beenden?\0"
     "Spiel beenden\0"
     "Beendet das Spiel, lädt und prüft das Update (SHA-256), installiert es und startet neu. Die alte Version bleibt als Sicherung und kehrt bei einem Fehlstart zurück.\0"
@@ -1336,15 +1244,10 @@ static const char menu_lang_text[] =
     "Später erinnern\0"
     "Zeigt den oberen Bildschirm in echtem 16:9-Breitbild, ohne ihn zu strecken (F10).\0"
     "Zurücksetzen\0"
-    "Zurücksetzen (alle Controller)?\0"
-    "Zurücksetzen (Tastatur)?\0"
-    "Zurücksetzen (dieser Controller)?\0"
     "Standardwert\0"
-    "Belegung aller Controller zurücksetzen?\0"
     "Steuerung zurücksetzen\0"
     "Spiel neu starten\0"
     "Tastaturbelegung zurücksetzen?\0"
-    "Nur diesen Controller zurücksetzen?\0"
     "Neu starten\0"
     "Spiel jetzt neu starten?\0"
     "Beendet das Spiel und startet es neu. Nicht gespeicherter Fortschritt geht verloren.\0"
@@ -1374,7 +1277,6 @@ static const char menu_lang_text[] =
     "%s gespeichert: Hänge den Ordner an auf github.com/spacestate1/albw-native/issues/new\0"
     "Nur unten gespeichert\0"
     "In Slot %d gespeichert (%s)\0"
-    "Slot %d: nur bis zum Beenden gespeichert (%s)\0"
     "Oben und unten gespeichert\0"
     "Nur oben gespeichert\0"
     "Gespeichert; 120 Hz ist hier aus: %s\0"
@@ -1414,7 +1316,6 @@ static const char menu_lang_text[] =
     "Slot %d: %s\0"
     "%d: nicht verfügbar\0"
     "Slot %d: leer\0"
-    "Slot %d: Ordnername zu lang\0"
     "Weich\0"
     "Weich: sanfte Übergänge (bilinear). Scharf: harte Pixelkanten (nearest-neighbor).\0"
     "Vergrößert die Bildschirme nur auf ganze Vielfache der 3DS-Auflösung.\0"
@@ -1444,11 +1345,9 @@ static const char menu_lang_text[] =
     "Bereich / Eintrag antippen   |   Regler ziehen   |   Liste wischen   |   Zurück: Schließen\0"
     "Bereich / Eintrag antippen   |   Liste wischen   |   X: Schließen\0"
     "Eingabegerät\0"
-    "Blendet das Menü aus, damit du den Kameraabstand direkt im Spiel einstellen kannst.\0"
     "Texturfilter\0"
     "Der Update-Hinweis erscheint wieder\0"
     "Update-Hinweis für 24 Stunden ausgeblendet\0"
-    "Belegung dieses Controllers zurückgesetzt (gespeichert)\0"
     "Blendet den Nebel in der Ferne ein oder aus.\0"
     "Blendet die Partikeleffekte des 3DS ein oder aus.\0"
     "Schaltet Vollbild auf dem Hauptmonitor ein oder aus (F11 oder Alt+EINGABE).\0"
@@ -1464,9 +1363,6 @@ static const char menu_lang_text[] =
     "Rückgängig\0"
     "Unbegrenzt\0"
     "Savestate nicht lesbar\0"
-    "Ungespeichertes geht verloren!   %s: Neu starten   %s: Abbrechen\0"
-    "Ungespeichertes geht verloren!   EINGABE: Neu starten   Esc: Abbrechen\0"
-    "Aktuell (neueste: %s)\0"
     "Auf/Ab   |   Tab   |   EINGABE: OK   |   Esc: Schließen\0"
     "Auf/Ab: Wählen   |   Links/Rechts: Ändern   |   Tab: Bereiche   |   EINGABE: Ausführen   |   RÜCK: Standard   |   Esc: Schließen\0"
     "Auf/Ab Buchstabe, Rechts/%s einfügen, Links/%s löschen, %s Schrift, Start OK\0"
@@ -1482,7 +1378,6 @@ static const char menu_lang_text[] =
     "Jetzt auf %s aktualisieren\0"
     "Auf %s aktualisiert\0"
     "Auf %s aktualisiert (Sicherung in %s)\0"
-    "Update-Suche ist aus\0"
     "Wähle mit < und > eine Sprache. Neustart des Spiels erforderlich: Nicht gespeicherter Fortschritt geht verloren.\0"
     "Getrennte Fenster für die beiden 3DS-Bildschirme oder ein gemeinsames (Taste F5).\0"
     "Sichtbare Fenster (F2)\0"
@@ -1500,14 +1395,9 @@ static const char menu_lang_text[] =
     "Vollansicht: Bereiche an der Seite. Kompakt: Bereiche in einer Leiste oben.\0"
     "Y / B: Schließen\0"
     "Y: Info    L / R: Seite    B: Schließen\0"
-    "Kameraabstand\0"
-    "Kameraabstand %d\302\240%% gespeichert. Im Spiel testen: P oder Klick auf Vorschau\0"
-    "Abstand %d\302\240%% · P / Klick: im Spiel\0"
-    "Kameraabstand: %d\302\240%%   |   Links/Rechts: Ändern   |   Esc / %s: Zurück zum Menü\0"
     "Speichern\0"
     "alte Bildtaktung aktiv\0"
     "hier sind keine Zwischenbilder möglich\0"
-    "kein 120-Hz-Monitor\0"
     "Keiner\0"
     "Im Titel\0"
     "Grafiktreiber lehnt VSync ab\0"
@@ -1520,27 +1410,23 @@ static const char menu_lang_text[] =
     /* it */
     "%s (ROM USA: inglese)\0"
     "%s (tutti i controller)\0"
-    "%s (versione precedente)\0"
     "%s (questo controller)\0"
     "%s (alterna)\0"
     "%s = %s (salvato, tutti i controller)\0"
     "%s = %s (salvato, questo controller)\0"
     "%s = %s (salvato)\0"
-    "%s disponibile (INVIO: note)\0"
     "%s: alterna a ogni pressione non disponibile\0"
     "%s: assegnazione rimossa (salvato, tutti i controller)\0"
     "%s: assegnazione rimossa (salvato, questo controller)\0"
     "%s: assegnazione rimossa (salvato)\0"
     "%s non è caricato qui\0"
     "%s: predefinito ripristinato (salvato, tutti i controller)\0"
-    "%s: predefinito ripristinato (salvato, questo controller)\0"
     "%s: predefinito ripristinato (salvato)\0"
     "%s: cambia slot\0"
     "%s: funziona finché tieni premuto (salvato)\0"
     "%s: carica questo stato\0"
     "%s: una pressione attiva, la successiva termina (salvato)\0"
     "%s: salva qui\0"
-    "%s: salva qui (sovrascrive questo slot)\0"
     "%s: mostra in Gioco\0"
     ", \0"
     "120 Hz (per ora 60)\0"
@@ -1559,7 +1445,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copia qui i file della traduzione, poi riavvia il gioco.\0"
     "Versione dell'applicazione.\0"
     "Applica\0"
-    "Sostituire i salvataggi e riavviare?\0"
     "Arabo\0"
     "Nomi in arabo visibili solo con gioco in arabo\0"
     "A ogni avvio chiede a GitHub se c'è una versione più recente. La richiesta contiene la versione del gioco e il tag dell'ultima risposta di GitHub (ETag), se riutilizzabile; GitHub vede anche il tuo indirizzo IP.\0"
@@ -1569,10 +1454,8 @@ static const char menu_lang_text[] =
     "Auto\0"
     "Controlla aggiornamenti\0"
     "Texture di Azahar\0"
-    "Fa una copia di backup dei salvataggi attuali, li sostituisce con il set scelto e riavvia il gioco.\0"
     "Copia di backup non riuscita: file di salvataggio invariati\0"
     "Inizia a scrivere la diagnostica (stderr) in last-run.log se il gioco è stato avviato da terminale.\0"
-    "Predefiniti di tutti i controller ripristinati (salvato)\0"
     "Entrambe\0"
     "Inferiore\0"
     "Menu inferiore\0"
@@ -1591,7 +1474,6 @@ static const char menu_lang_text[] =
     "Annulla\0"
     "Impossibile copiare: %s\0"
     "Impossibile creare %s: %s\0"
-    "Impossibile avviare l'aggiornamento (scrittura del token non riuscita)\0"
     "Impossibile caricare ora lo stato %d: %s\0"
     "Impossibile caricare lo stato %d: %s\0"
     "Impossibile caricare lo stato %d: vuoto\0"
@@ -1600,7 +1482,6 @@ static const char menu_lang_text[] =
     "Impossibile aprire il selettore di cartelle di Android\0"
     "Impossibile aprire il browser: github.com/spacestate1/albw-native/releases\0"
     "Impossibile leggere %s\0"
-    "Impossibile leggere %s (restano i valori predefiniti)\0"
     "Impossibile salvare il dispositivo audio\0"
     "Impossibile salvare l'impostazione del daltonismo\0"
     "Impossibile salvare la luce del controller\0"
@@ -1626,7 +1507,6 @@ static const char menu_lang_text[] =
     "Pad scorrevole su\0"
     "Velocità del pad scorrevole tenendo premuto Camminare (MAIUSC sinistro), dal 30% al 90%.\0"
     "Assegnazione rimossa\0"
-    "Chiude correttamente l'applicazione.\0"
     "Chiude il menu e riprende il gioco.\0"
     "Daltonismo\0"
     "Correzione per il daltonismo (daltonizzazione secondo Machado et al. 2009): sposta i colori che non distingui verso altri che distingui, mantenendo luminosità e grigi.\0"
@@ -1684,7 +1564,6 @@ static const char menu_lang_text[] =
     "Attivo\0"
     "Inglese\0"
     "INVIO\0"
-    "INVIO / A assegna; CANC rimuove; BACKSPACE / X ripristina il predefinito. T / clic levetta destra: alterna a ogni pressione (una attiva, la successiva termina).\0"
     "Inserisci il nome\0"
     "INVIO OK / Esc Annulla   |   Controller: Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, Start OK\0"
     "INVIO OK / Esc Annulla  |  Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, Start OK\0"
@@ -1713,7 +1592,6 @@ static const char menu_lang_text[] =
     "Nasconde l'avviso di questa versione nella schermata del titolo; tornerà con una più recente. L'aggiornamento resta qui in Supporto.\0"
     "Nasconde per 24 ore l'avviso nella schermata del titolo. L'aggiornamento resta qui in Supporto.\0"
     "Tieni premuto\0"
-    "Tieni premuto per camminare piano (Velocità camminata). INVIO / A assegna. T / clic levetta destra: alterna a ogni pressione (una attiva, la successiva termina).\0"
     "Alterna a ogni pressione\0"
     "Negli appunti\0"
     "In gioco\0"
@@ -1730,12 +1608,10 @@ static const char menu_lang_text[] =
     "I controller funzionano anche quando è attivo un altro programma.\0"
     "Tastiera\0"
     "Assegnazioni predefinite della tastiera ripristinate (salvato)\0"
-    "Tastiera: ripristina le assegnazioni predefinite. Controller: rimuove le assegnazioni proprie di questo controller, se ne ha; altrimenti ripristina quelle comuni a tutti i controller.\0"
     "ANTEPRIMA\0"
     "Del controller\0"
     "Lingua bloccata da ALBW_LANGUAGE\0"
     "Superiore in grande\0"
-    "Ultima: %s (INVIO: apri)\0"
     "Disposizione schermi\0"
     "Modifica disposizione\0"
     "Disposizione salvata (tutti i controller). Le assegnazioni personalizzate hanno la precedenza.\0"
@@ -1770,7 +1646,6 @@ static const char menu_lang_text[] =
     "Nessuna immagine\0"
     "Nessun set di salvataggi: aggiungi cartelle in %s\0"
     "Nessuno caricato\0"
-    "Non controllato (INVIO: versioni)\0"
     "Non invertiti\0"
     "Niente da caricare\0"
     "OK\0"
@@ -1800,7 +1675,6 @@ static const char menu_lang_text[] =
     "Dispositivo di riproduzione. \"Quello di sistema\" segue la scelta del sistema operativo; il cambio è immediato.\0"
     "Versione del port\0"
     "Portoghese\0"
-    "Premi INVIO / A o clicca per assegnare un nuovo tasto o pulsante. CANC rimuove; BACKSPACE / X ripristina il predefinito.\0"
     "Premi un pulsante del controller o annulla con Indietro\0"
     "Premi un pulsante del controller o annulla con Esc\0"
     "Premi un pulsante…\0"
@@ -1814,8 +1688,6 @@ static const char menu_lang_text[] =
     "Allontana la telecamera (100% = originale). Premi P o clicca su Anteprima per provare nel gioco.\0"
     "Metti le cartelle dei set in %s\0"
     "Esci\0"
-    "Installare %s? Perdi i progressi non salvati\0"
-    "Aggiornare? Perdi i progressi non salvati\0"
     "Uscire da ALBW ora?\0"
     "Esci dal gioco\0"
     "Esce, scarica l'aggiornamento, ne verifica lo SHA-256, lo installa e riavvia; la versione precedente resta come copia di backup e torna se l'aggiornamento non si avvia.\0"
@@ -1828,15 +1700,10 @@ static const char menu_lang_text[] =
     "Ricorda più tardi\0"
     "Mostra lo schermo superiore in vero 16:9, con più campo visivo e senza deformarlo (F10).\0"
     "Ripristina\0"
-    "Ripristinare predefiniti (tutti i controller)?\0"
-    "Ripristinare predefiniti (tastiera)?\0"
-    "Rimuovere assegnazioni (questo controller)?\0"
     "Valore predefinito\0"
-    "Ripristinare predefiniti di tutti i controller?\0"
     "Ripristina comandi predefiniti\0"
     "Riavvia il gioco\0"
     "Ripristinare i predefiniti della tastiera?\0"
-    "Rimuovere assegnazioni di questo controller?\0"
     "Riavvia\0"
     "Riavviare il gioco ora?\0"
     "Chiude e riavvia il gioco. I progressi non salvati andranno persi.\0"
@@ -1866,7 +1733,6 @@ static const char menu_lang_text[] =
     "Segnalazione salvata in %s: allegala su github.com/spacestate1/albw-native/issues/new\0"
     "Salvato solo inferiore\0"
     "Stato %d salvato (%s)\0"
-    "Stato %d salvato (%s) - solo per questa sessione\0"
     "Salvati entrambi\0"
     "Salvato solo superiore\0"
     "Salvato; qui i 120 Hz non sono attivi: %s\0"
@@ -1906,7 +1772,6 @@ static const char menu_lang_text[] =
     "Slot %d: %s\0"
     "%d: non disponibile\0"
     "Slot %d: vuoto\0"
-    "Slot %d: nome troppo lungo\0"
     "Morbido\0"
     "Morbido: ingrandimento bilineare. Nitido: pixel dai bordi netti (nearest-neighbor).\0"
     "Ingrandisce gli schermi solo per multipli interi della risoluzione nativa del 3DS.\0"
@@ -1936,11 +1801,9 @@ static const char menu_lang_text[] =
     "Tocca sezione / voce   |   Trascina cursori   |   Scorri elenco   |   Indietro: chiudi\0"
     "Tocca sezione / voce   |   Scorri elenco   |   X: chiudi\0"
     "Dispositivo di input\0"
-    "Chiude per un momento il menu per provare e regolare la distanza nel gioco.\0"
     "Filtro texture\0"
     "L'avviso di aggiornamento è di nuovo attivo\0"
     "Avviso di aggiornamento nascosto per 24 ore\0"
-    "Assegnazioni di questo controller rimosse (salvato)\0"
     "Attiva/disattiva la nebbia in lontananza del 3DS.\0"
     "Attiva/disattiva gli effetti di particelle del 3DS.\0"
     "Attiva/disattiva lo schermo intero sul monitor principale (F11 o Alt+INVIO).\0"
@@ -1956,9 +1819,6 @@ static const char menu_lang_text[] =
     "Non saltare\0"
     "Illimitata\0"
     "Stato illeggibile\0"
-    "I progressi non salvati andranno persi!   %s: riavvia   %s: annulla\0"
-    "I progressi non salvati andranno persi!   INVIO: riavvia   Esc: annulla\0"
-    "Aggiornato (ultima: %s)\0"
     "Su/Giù   |   TAB   |   INVIO: conferma   |   Esc: chiudi\0"
     "Su/Giù: scorri   |   Sinistra/Destra: regola   |   TAB: sezioni   |   INVIO: conferma   |   BACKSPACE: ripristina   |   Esc: chiudi\0"
     "Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, %s Alfabeto, Start OK\0"
@@ -1974,7 +1834,6 @@ static const char menu_lang_text[] =
     "Aggiorna ora a %s\0"
     "Aggiornato a %s\0"
     "Aggiornato a %s (copia di backup in %s)\0"
-    "Controllo disattivato\0"
     "Scegli una lingua con < e >. Riavvia il gioco per applicare. I progressi non salvati andranno persi.\0"
     "Usa una finestra per ogni schermo del 3DS o una finestra unica (tasto F5).\0"
     "Finestre visibili (F2)\0"
@@ -1992,14 +1851,9 @@ static const char menu_lang_text[] =
     "Estesa: le sezioni a lato. Compatta: le sezioni in una barra in alto.\0"
     "Y / B: chiudi\0"
     "Y: info    L / R: pagina    B: chiudi\0"
-    "Distanza telecamera\0"
-    "Distanza %d%% salvata. Premi P o clicca su Anteprima per provarla nel gioco\0"
-    "Distanza %d%% · P / clic su Anteprima: prova nel gioco\0"
-    "Prova distanza: %d%%   |   Sinistra/Destra: regola   |   Esc / %s: torna al menu\0"
     "Salva\0"
     "vecchia temporizzazione attiva\0"
     "interpolazione dei fotogrammi non disponibile\0"
-    "il monitor non è a 120 Hz\0"
     "Nessuna\0"
     "Titolo\0"
     "il driver grafico rifiuta il VSync\0"
@@ -2012,27 +1866,23 @@ static const char menu_lang_text[] =
     /* es */
     "%s (ROM USA: inglés)\0"
     "%s (todos los mandos)\0"
-    "%s (versión anterior)\0"
     "%s (este mando)\0"
     "%s (alternar)\0"
     "%s = %s (guardado, todos los mandos)\0"
     "%s = %s (guardado, este mando)\0"
     "%s = %s (guardado)\0"
-    "%s disponible (Intro: ver notas)\0"
     "%s no admite alternar al pulsar\0"
     "%s: sin asignar (guardado, todos los mandos)\0"
     "%s: sin asignar (guardado, este mando)\0"
     "%s: sin asignar (guardado)\0"
     "%s no está cargado aquí\0"
     "%s: restablecido (guardado, todos los mandos)\0"
-    "%s: restablecido (guardado, este mando)\0"
     "%s: restablecido (guardado)\0"
     "%s: cambiar de ranura\0"
     "%s: actúa mientras se mantiene pulsado (guardado)\0"
     "%s: cargar este estado\0"
     "%s: pulsa para mantener y otra vez para soltar (guardado)\0"
     "%s: guardar aquí\0"
-    "%s: guardar aquí (sobrescribe esta ranura)\0"
     "%s: ver en Juego\0"
     ", \0"
     "120 Hz (ahora 60)\0"
@@ -2051,7 +1901,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copia aquí los archivos de traducción y reinicia el juego.\0"
     "Versión de este programa.\0"
     "Aplicar\0"
-    "¿Reemplazar partidas y reiniciar?\0"
     "Árabe\0"
     "Los nombres árabes solo se ven con el juego en árabe\0"
     "Pregunta a GitHub en cada inicio si hay una versión nueva. Envía la versión del juego y, si se puede reutilizar, la etiqueta de la última respuesta de GitHub (ETag); GitHub también ve tu dirección IP.\0"
@@ -2061,10 +1910,8 @@ static const char menu_lang_text[] =
     "Auto\0"
     "Buscar actualizaciones\0"
     "Texturas de Azahar\0"
-    "Hace copia de seguridad de las partidas actuales, las reemplaza por el conjunto elegido y reinicia el juego.\0"
     "Falló la copia de seguridad: las partidas no han cambiado\0"
     "Empieza a escribir el diagnóstico en last-run.log si el juego se inició en una terminal.\0"
-    "Controles de todos los mandos restablecidos (guardado)\0"
     "Ambas\0"
     "Inferior\0"
     "Menú inferior\0"
@@ -2083,7 +1930,6 @@ static const char menu_lang_text[] =
     "Cancelar\0"
     "No se puede copiar: %s\0"
     "No se puede crear %s: %s\0"
-    "No se puede iniciar la actualización (no se pudo escribir el token)\0"
     "Ahora no se puede cargar el estado %d: %s\0"
     "No se puede cargar el estado %d: %s\0"
     "No se puede cargar el estado %d: vacío\0"
@@ -2092,7 +1938,6 @@ static const char menu_lang_text[] =
     "No se puede abrir el selector de carpetas de Android\0"
     "No se puede abrir el navegador: github.com/spacestate1/albw-native/releases\0"
     "No se puede leer %s\0"
-    "No se puede leer %s (se mantienen los valores predeterminados)\0"
     "No se puede guardar el dispositivo de audio\0"
     "No se puede guardar el ajuste de daltonismo\0"
     "No se puede guardar el ajuste de la luz del mando\0"
@@ -2118,7 +1963,6 @@ static const char menu_lang_text[] =
     "Botón deslizante arriba\0"
     "Velocidad del botón deslizante con Caminar pulsado (Mayús izquierda): de 30\302\240% a 90\302\240%.\0"
     "Sin asignar\0"
-    "Cierra el programa correctamente.\0"
     "Cierra el menú y reanuda la partida.\0"
     "Daltonismo\0"
     "Corrección para daltónicos (según Machado et al., 2009): cambia los colores que no distingues por otros que sí, sin alterar el brillo ni los grises.\0"
@@ -2176,7 +2020,6 @@ static const char menu_lang_text[] =
     "Activado\0"
     "Inglés\0"
     "Intro\0"
-    "Intro / A asigna; Supr borra; Retroceso / X restaura el valor predeterminado. T / clic del stick derecho: alternar al pulsar (una pulsación mantiene, otra suelta).\0"
     "Escribe el nombre\0"
     "Intro Aceptar / Esc Cancelar   |   Mando: Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s borrar, Start Aceptar\0"
     "Intro Aceptar / Esc Cancelar  |  Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s borrar, Start Aceptar\0"
@@ -2205,7 +2048,6 @@ static const char menu_lang_text[] =
     "Oculta el aviso de la pantalla de título para esta versión; con una más nueva vuelve a salir. La actualización sigue aquí, en Ayuda.\0"
     "Oculta el aviso de la pantalla de título durante 24 horas. La actualización sigue aquí, en Ayuda.\0"
     "Mantener pulsado\0"
-    "Mantén pulsado para ir despacio (Velocidad al caminar). Intro / A asigna. T / clic del stick derecho: alternar al pulsar (una pulsación mantiene, otra suelta).\0"
     "Alternar al pulsar\0"
     "En el portapapeles\0"
     "Al jugar\0"
@@ -2222,12 +2064,10 @@ static const char menu_lang_text[] =
     "Los mandos siguen funcionando mientras usas otro programa.\0"
     "Teclado\0"
     "Controles del teclado restablecidos (guardado)\0"
-    "Teclado: restaura sus asignaciones predeterminadas. Mando: borra las asignaciones propias de este mando, si las tiene; si no, restaura las comunes a todos los mandos.\0"
     "VISTA PREVIA\0"
     "Según el mando\0"
     "Idioma fijado por ALBW_LANGUAGE\0"
     "Superior en grande\0"
-    "Última versión: %s (Intro: abrir)\0"
     "Disposición\0"
     "Editor de disposición\0"
     "Disposición guardada (todos los mandos). Tus asignaciones de botones tienen prioridad.\0"
@@ -2262,7 +2102,6 @@ static const char menu_lang_text[] =
     "Sin imagen\0"
     "No hay conjuntos de partidas guardadas: añade carpetas a %s\0"
     "Ninguno cargado\0"
-    "Aún sin buscar (Intro: versiones)\0"
     "Sin intercambiar\0"
     "Nada que cargar\0"
     "Aceptar\0"
@@ -2292,7 +2131,6 @@ static const char menu_lang_text[] =
     "Dispositivo de reproducción. «El del sistema» es el que elige el sistema operativo; cambia al instante.\0"
     "Versión del port\0"
     "Portugués\0"
-    "Pulsa Intro / A o haz clic para asignar otra tecla o botón. Supr borra; Retroceso / X restaura el valor predeterminado.\0"
     "Pulsa un botón del mando o cancela con Atrás\0"
     "Pulsa un botón del mando o cancela con Esc\0"
     "Pulsa un botón…\0"
@@ -2306,8 +2144,6 @@ static const char menu_lang_text[] =
     "Aleja más la cámara (100\302\240% = original). Pulsa P o la vista previa para probarlo en el juego.\0"
     "Pon las carpetas de partidas en %s\0"
     "Salir\0"
-    "¿Instalar %s? Perderás lo no guardado\0"
-    "¿Actualizar? Perderás lo no guardado\0"
     "¿Salir de ALBW ahora?\0"
     "Salir del juego\0"
     "Cierra el juego, descarga la actualización, comprueba su SHA-256, la instala y reinicia; la versión anterior queda como copia de seguridad y vuelve si la nueva no arranca.\0"
@@ -2320,15 +2156,10 @@ static const char menu_lang_text[] =
     "Recordar más tarde\0"
     "Muestra la pantalla superior en formato panorámico 16:9 real, sin estirar la imagen (F10).\0"
     "Restablecer\0"
-    "¿Restablecer (todos los mandos)?\0"
-    "¿Restablecer (teclado)?\0"
-    "¿Restablecer (este mando)?\0"
     "Valor predeterminado\0"
-    "¿Restablecer controles de todos los mandos?\0"
     "Restablecer los controles\0"
     "Reiniciar el juego\0"
     "¿Restablecer controles del teclado?\0"
-    "¿Restablecer controles de este mando?\0"
     "Reiniciar\0"
     "¿Reiniciar el juego ahora?\0"
     "Cierra el juego y lo inicia de nuevo. El progreso sin guardar se perderá.\0"
@@ -2358,7 +2189,6 @@ static const char menu_lang_text[] =
     "Guardado en %s: adjúntalo en github.com/spacestate1/albw-native/issues/new\0"
     "Guardada solo la inferior\0"
     "Estado %d guardado (%s)\0"
-    "Estado %d guardado (%s), solo hasta cerrar el juego\0"
     "Guardadas ambas\0"
     "Guardada solo la superior\0"
     "Guardado; 120 Hz no funciona aquí: %s\0"
@@ -2398,7 +2228,6 @@ static const char menu_lang_text[] =
     "N.º %d: %s\0"
     "N.º %d: no disponible\0"
     "N.º %d: vacía\0"
-    "N.º %d: nombre muy largo\0"
     "Suave\0"
     "Suave: bordes difusos (bilineal). Nítido: píxeles marcados (vecino más cercano).\0"
     "Ajusta las pantallas a múltiplos enteros de la resolución original de la 3DS.\0"
@@ -2428,11 +2257,9 @@ static const char menu_lang_text[] =
     "Toca sección / opción   |   Arrastra los deslizadores   |   Desliza la lista   |   Atrás: cerrar\0"
     "Toca sección / opción   |   Desliza la lista   |   X: cerrar\0"
     "Dispositivo a configurar\0"
-    "Cierra el menú un momento para ver y ajustar la distancia en el juego.\0"
     "Filtrado de texturas\0"
     "El aviso de actualización vuelve a mostrarse\0"
     "Aviso de actualización oculto durante 24 horas\0"
-    "Controles de este mando restablecidos (guardado)\0"
     "Muestra u oculta la niebla de la distancia.\0"
     "Muestra u oculta los efectos de partículas.\0"
     "Activa o quita la pantalla completa en el monitor principal (F11 o Alt+Intro).\0"
@@ -2448,9 +2275,6 @@ static const char menu_lang_text[] =
     "Deshacer\0"
     "Ilimitada\0"
     "Estado ilegible\0"
-    "¡El progreso sin guardar se perderá!   %s: reiniciar   %s: cancelar\0"
-    "¡El progreso sin guardar se perderá!   Intro: reiniciar   Esc: cancelar\0"
-    "Al día (última: %s)\0"
     "Arriba/Abajo   |   Tab   |   Intro: activar   |   Esc: cerrar\0"
     "Arriba/Abajo: elegir   |   Izquierda/Derecha: ajustar   |   Tab: secciones   |   Intro: activar   |   Retroceso: restablecer   |   Esc: cerrar\0"
     "Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s borrar, %s Alfabeto, Start Aceptar\0"
@@ -2466,7 +2290,6 @@ static const char menu_lang_text[] =
     "Actualizar a %s ahora\0"
     "Actualizado a %s\0"
     "Actualizado a %s (copia de seguridad en %s)\0"
-    "Sin buscar (desactivado)\0"
     "Elige un idioma con < y >. Reinicia el juego para aplicarlo. El progreso sin guardar se perderá.\0"
     "Usa una ventana para cada pantalla de la 3DS o una sola para las dos (tecla F5).\0"
     "Ventanas visibles (F2)\0"
@@ -2484,14 +2307,9 @@ static const char menu_lang_text[] =
     "Amplia: las secciones al lado. Compacta: las secciones en una barra arriba.\0"
     "Y / B: cerrar\0"
     "Y: info    L / R: página    B: cerrar\0"
-    "Distancia de la cámara\0"
-    "Distancia %d\302\240%% guardada. Pulsa P o la vista previa para probarla en el juego\0"
-    "Distancia %d\302\240%% · P / clic en vista previa: ver en el juego\0"
-    "Distancia: %d\302\240%%   |   Izquierda/Derecha: ajustar   |   Esc / %s: volver al menú\0"
     "Guardar\0"
     "sincronización antigua\0"
     "sin interpolación de fotogramas\0"
-    "el monitor no es de 120 Hz\0"
     "Ninguna\0"
     "En el título\0"
     "el controlador gráfico no admite VSync\0"
@@ -2504,27 +2322,23 @@ static const char menu_lang_text[] =
     /* ar */
     "%s (نسخة أمريكية: الإنجليزية)\0"
     "%s (كل وحدات التحكم)\0"
-    "%s (إصدار أقدم)\0"
     "%s (وحدة التحكم هذه)\0"
     "%s (تبديل)\0"
     "%s = %s (تم الحفظ لكل وحدات التحكم)\0"
     "%s = %s (تم الحفظ لوحدة التحكم هذه)\0"
     "%s = %s (تم الحفظ)\0"
-    "%s متاح (Enter: ملاحظات الإصدار)\0"
     "«تبديل بكل ضغطة» غير ممكن مع %s\0"
     "تم مسح ربط %s (تم الحفظ لكل وحدات التحكم)\0"
     "تم مسح ربط %s (تم الحفظ لوحدة التحكم هذه)\0"
     "تم مسح ربط %s (تم الحفظ)\0"
     "%s غير محمل هنا\0"
     "تمت إعادة تعيين ربط %s (تم الحفظ لكل وحدات التحكم)\0"
-    "تمت إعادة تعيين ربط %s (تم الحفظ لوحدة التحكم هذه)\0"
     "تمت إعادة تعيين ربط %s (تم الحفظ)\0"
     "%s: تغيير الخانة\0"
     "%s: الفعل مستمر طوال الضغط فقط (تم الحفظ)\0"
     "%s: تحميل هذه الحالة\0"
     "%s: ضغطة تبقي الفعل مستمرا، والتالية تنهيه (تم الحفظ)\0"
     "%s: حفظ هنا\0"
-    "%s: حفظ هنا (يستبدل الحالة الموجودة)\0"
     "%s: عرض في «اللعبة»\0"
     "، \0"
     "120 Hz (60 حاليا)\0"
@@ -2543,7 +2357,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: انسخ ملفات الترجمة إلى هنا، ثم أعد تشغيل اللعبة.\0"
     "رقم إصدار البرنامج.\0"
     "تطبيق\0"
-    "استبدال ملفات الحفظ وإعادة التشغيل؟\0"
     "العربية\0"
     "الاسم العربي يظهر مع لغة اللعبة العربية فقط\0"
     "سؤال GitHub عن إصدار أحدث عند كل تشغيل للعبة. يحمل الطلب رقم إصدار اللعبة، ووسم آخر رد من GitHub (ETag) إن أمكن استخدام ذلك الرد من جديد. ويرى GitHub أيضا عنوان IP الخاص بالجهاز.\0"
@@ -2553,10 +2366,8 @@ static const char menu_lang_text[] =
     "تلقائي\0"
     "البحث التلقائي عن تحديثات\0"
     "نسيج Azahar\0"
-    "نسخ ملفات الحفظ الحالية احتياطيا، ثم وضع المجموعة المختارة مكانها وإعادة تشغيل اللعبة.\0"
     "تعذر إنشاء نسخة احتياطية: لم تتغير ملفات الحفظ\0"
     "بدء كتابة رسائل التشخيص (stderr) في last-run.log إذا تم تشغيل اللعبة من الطرفية.\0"
-    "تمت إعادة تعيين ربط كل وحدات التحكم (تم الحفظ)\0"
     "كلتاهما\0"
     "السفلية\0"
     "القائمة السفلية\0"
@@ -2575,7 +2386,6 @@ static const char menu_lang_text[] =
     "إلغاء\0"
     "تعذر النسخ: %s\0"
     "تعذر إنشاء %s: %s\0"
-    "تعذر بدء التحديث (تعذرت كتابة ملف الرمز)\0"
     "تعذر تحميل الحالة %d الآن: %s\0"
     "تعذر تحميل الحالة %d: %s\0"
     "تعذر تحميل الحالة %d: الخانة فارغة\0"
@@ -2584,7 +2394,6 @@ static const char menu_lang_text[] =
     "تعذر فتح نافذة اختيار المجلد في Android\0"
     "تعذر فتح المتصفح: github.com/spacestate1/albw-native/releases\0"
     "تعذرت قراءة %s\0"
-    "تعذرت قراءة %s (بقيت القيم الافتراضية)\0"
     "تعذر حفظ جهاز الصوت\0"
     "تعذر حفظ إعداد عمى الألوان\0"
     "تعذر حفظ إعداد ضوء وحدة التحكم\0"
@@ -2610,7 +2419,6 @@ static const char menu_lang_text[] =
     "القرص الدائري لأعلى\0"
     "سرعة القرص الدائري أثناء الضغط باستمرار على مفتاح المشي (Shift الأيسر)، من 30% إلى 90%.\0"
     "تم المسح\0"
-    "إغلاق البرنامج بشكل سليم.\0"
     "إغلاق القائمة ومتابعة اللعب.\0"
     "عمى الألوان\0"
     "تصحيح رؤية الألوان (daltonization وفق Machado et al., 2009): تحويل الألوان التي يصعب التمييز بينها إلى ألوان يمكن تمييزها، مع الحفاظ على السطوع والدرجات الرمادية.\0"
@@ -2668,7 +2476,6 @@ static const char menu_lang_text[] =
     "تم التفعيل\0"
     "الإنجليزية\0"
     "Enter\0"
-    "Enter / A للربط، Delete للمسح، Backspace / X لاستعادة الافتراضي. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي الفعل مستمرا، والتالية تنهيه).\0"
     "إدخال الاسم\0"
     "Enter: موافق / Esc: إلغاء   |   وحدة التحكم - أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذف، Start: موافق\0"
     "Enter: موافق / Esc: إلغاء  |  أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذف، Start: موافق\0"
@@ -2697,7 +2504,6 @@ static const char menu_lang_text[] =
     "إخفاء إشعار هذا الإصدار في شاشة العنوان؛ ويعود الإشعار مع إصدار أحدث. يبقى التحديث هنا في «الدعم».\0"
     "إخفاء إشعار التحديث في شاشة العنوان لمدة 24 ساعة. يبقى التحديث هنا في «الدعم».\0"
     "الضغط باستمرار\0"
-    "الضغط باستمرار للمشي ببطء (سرعة المشي). Enter / A للربط. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي المشي مستمرا، والتالية تنهيه).\0"
     "تبديل بكل ضغطة\0"
     "في الحافظة\0"
     "أثناء اللعب\0"
@@ -2714,12 +2520,10 @@ static const char menu_lang_text[] =
     "مواصلة الاستجابة لوحدات التحكم أثناء استخدام برنامج آخر.\0"
     "لوحة المفاتيح\0"
     "تمت استعادة الربط الافتراضي للوحة المفاتيح (تم الحفظ)\0"
-    "لوحة المفاتيح: استعادة ربطها الافتراضي. وحدة التحكم: مسح ربطها الخاص إن وجد، وإلا استعادة الربط الافتراضي المشترك بين كل وحدات التحكم.\0"
     "معاينة مباشرة\0"
     "كما هو مطبوع\0"
     "اللغة مثبتة عبر المتغير ALBW_LANGUAGE\0"
     "علوية كبيرة + سفلية صغيرة\0"
-    "أحدث إصدار: %s (Enter: فتح)\0"
     "ترتيب الشاشات\0"
     "محرر الترتيب\0"
     "تم حفظ التوزيع (كل وحدات التحكم). الأولوية لربط الأزرار المخصص.\0"
@@ -2754,7 +2558,6 @@ static const char menu_lang_text[] =
     "لا توجد صورة\0"
     "لا توجد مجموعات ملفات حفظ: أضف مجلدات إلى %s\0"
     "لا يوجد عدو\0"
-    "لم يتم البحث (Enter: الإصدارات)\0"
     "بلا تبديل\0"
     "لا شيء لتحميله\0"
     "موافق\0"
@@ -2784,7 +2587,6 @@ static const char menu_lang_text[] =
     "الجهاز الذي يخرج منه الصوت. «افتراضي النظام» يتبع اختيار نظام التشغيل. يسري التغيير فورا.\0"
     "إصدار البرنامج\0"
     "البرتغالية\0"
-    "اضغط على Enter / A أو انقر لربط مفتاح أو زر جديد. Delete للمسح، Backspace / X لاستعادة الافتراضي.\0"
     "اضغط على زر في وحدة التحكم، أو على زر الرجوع للإلغاء\0"
     "اضغط على زر في وحدة التحكم، أو على Esc للإلغاء\0"
     "اضغط على زر…\0"
@@ -2798,8 +2600,6 @@ static const char menu_lang_text[] =
     "إبعاد الكاميرا أكثر (100% هي المسافة الأصلية). اضغط على P أو انقر «معاينة مباشرة» للتجربة داخل اللعبة.\0"
     "ضع مجلدات المجموعات في %s\0"
     "خروج\0"
-    "تثبيت %s؟ (سيضيع التقدم غير المحفوظ)\0"
-    "تثبيت التحديث؟ (سيضيع التقدم غير المحفوظ)\0"
     "الخروج من ALBW الآن؟\0"
     "الخروج من اللعبة\0"
     "الخروج وتنزيل التحديث والتحقق من SHA-256، ثم تثبيته وإعادة التشغيل. تبقى النسخة السابقة نسخة احتياطية، وتعود إذا لم يعمل التحديث.\0"
@@ -2812,15 +2612,10 @@ static const char menu_lang_text[] =
     "ذكرني لاحقا\0"
     "عرض الشاشة العلوية بنسبة 16:9 ومجال رؤية أوسع، دون تمديد الصورة (F10).\0"
     "إعادة تعيين\0"
-    "إعادة تعيين (كل وحدات التحكم)؟\0"
-    "إعادة تعيين (لوحة المفاتيح)؟\0"
-    "إعادة تعيين (وحدة التحكم هذه)؟\0"
     "الإعداد الافتراضي\0"
-    "إعادة تعيين ربط كل وحدات التحكم؟\0"
     "استعادة التحكم الافتراضي\0"
     "إعادة تشغيل اللعبة\0"
     "إعادة تعيين ربط لوحة المفاتيح؟\0"
-    "إعادة تعيين ربط وحدة التحكم هذه؟\0"
     "إعادة التشغيل\0"
     "إعادة تشغيل اللعبة الآن؟\0"
     "إعادة تشغيل اللعبة بالكامل. سيضيع التقدم غير المحفوظ.\0"
@@ -2850,7 +2645,6 @@ static const char menu_lang_text[] =
     "تم حفظ التقرير في %s: أرفقه في github.com/spacestate1/albw-native/issues/new\0"
     "تم حفظ السفلية فقط\0"
     "تم حفظ الحالة %d (الحجم %s)\0"
-    "تم حفظ الحالة %d (الحجم %s) - حتى إغلاق اللعبة فقط\0"
     "تم حفظ العلوية والسفلية\0"
     "تم حفظ العلوية فقط\0"
     "تم الحفظ؛ لا يعمل 120 Hz هنا: %s\0"
@@ -2890,7 +2684,6 @@ static const char menu_lang_text[] =
     "الخانة %d: %s\0"
     "الخانة %d: غير متاحة\0"
     "الخانة %d: فارغة\0"
-    "الخانة %d: اسم طويل جدا\0"
     "ناعمة\0"
     "«ناعمة»: حواف متدرجة (bilinear). «حادة»: بكسلات واضحة الحواف (nearest-neighbor).\0"
     "تكبير الشاشتين بمضاعفات صحيحة فقط لدقة 3DS الأصلية.\0"
@@ -2920,11 +2713,9 @@ static const char menu_lang_text[] =
     "لمس: قسم أو عنصر   |   سحب: ضبط القيم   |   تمرير: تحريك القائمة   |   زر الرجوع: إغلاق\0"
     "لمس: قسم أو عنصر   |   تمرير: تحريك القائمة   |   X: إغلاق\0"
     "جهاز الإدخال\0"
-    "إغلاق القائمة مؤقتا لتجربة مسافة الكاميرا وضبطها داخل اللعبة.\0"
     "تصفية النسيج\0"
     "عاد إشعار التحديث إلى الظهور\0"
     "إشعار التحديث مخفي لمدة 24 ساعة\0"
-    "تمت إعادة تعيين ربط وحدة التحكم هذه (تم الحفظ)\0"
     "تشغيل رسم الضباب البعيد في 3DS أو إيقافه.\0"
     "تشغيل رسم تأثيرات الجسيمات في 3DS أو إيقافه.\0"
     "تشغيل ملء الشاشة أو إيقافه على الشاشة الرئيسية (F11 أو Alt+Enter).\0"
@@ -2940,9 +2731,6 @@ static const char menu_lang_text[] =
     "تراجع\0"
     "غير محدودة\0"
     "تعذرت قراءة الحالة\0"
-    "سيضيع التقدم غير المحفوظ!   %s: إعادة التشغيل   %s: إلغاء\0"
-    "سيضيع التقدم غير المحفوظ!   Enter: إعادة التشغيل   Esc: إلغاء\0"
-    "لا يوجد تحديث (الأحدث %s)\0"
     "أعلى/أسفل   |   Tab   |   Enter: تنفيذ   |   Esc: إغلاق\0"
     "أعلى/أسفل: اختيار   |   يسار/يمين: ضبط   |   Tab: الأقسام   |   Enter: تنفيذ   |   Backspace: إعادة تعيين   |   Esc: إغلاق\0"
     "أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذف، %s: نوع الحروف، Start: موافق\0"
@@ -2958,7 +2746,6 @@ static const char menu_lang_text[] =
     "التحديث إلى %s الآن\0"
     "تم التحديث إلى %s\0"
     "تم التحديث إلى %s (نسخة احتياطية: %s)\0"
-    "البحث عن تحديثات متوقف\0"
     "اختر اللغة بالسهمين < و >. أعد تشغيل اللعبة لتطبيق التغيير. سيضيع التقدم غير المحفوظ.\0"
     "نافذة منفصلة لكل شاشة من شاشتي 3DS، أو نافذة واحدة تجمعهما (الاختصار F5).\0"
     "النوافذ الظاهرة (F2)\0"
@@ -2976,14 +2763,9 @@ static const char menu_lang_text[] =
     "«موسع»: الأقسام على الجانب. «مدمج»: الأقسام في شريط بالأعلى.\0"
     "Y / B: إغلاق\0"
     "زر Y: معلومات    L / R: الصفحة    زر B: إغلاق\0"
-    "مسافة الكاميرا\0"
-    "تم حفظ المسافة %d%%. اضغط على P أو انقر المعاينة للتجربة داخل اللعبة\0"
-    "المسافة %d%% · للتجربة: P أو نقر المعاينة\0"
-    "معاينة المسافة: %d%%   |   يسار/يمين: ضبط   |   Esc / %s: العودة إلى القائمة\0"
     "حفظ\0"
     "توقيت الإطارات القديم\0"
     "لا يمكن توليد صور بينية هنا\0"
-    "الشاشة ليست بمعدل 120 Hz\0"
     "لا توجد\0"
     "عنوان النافذة\0"
     "برنامج تشغيل الرسومات رفض المزامنة\0"
@@ -2996,27 +2778,23 @@ static const char menu_lang_text[] =
     /* pt */
     "%s (ROM dos EUA: inglês)\0"
     "%s (todos os controles)\0"
-    "%s (versão mais antiga)\0"
     "%s (este controle)\0"
     "%s (alternar)\0"
     "%s = %s (salvo para todos os controles)\0"
     "%s = %s (salvo para este controle)\0"
     "%s = %s (salvo)\0"
-    "%s disponível (Enter: notas)\0"
     "%s não aceita alternar ao pressionar\0"
     "%s: sem atribuição (salvo para todos os controles)\0"
     "%s: sem atribuição (salvo para este controle)\0"
     "%s: sem atribuição (salvo)\0"
     "%s não está carregado aqui\0"
     "%s: padrão restaurado (salvo para todos os controles)\0"
-    "%s: padrão restaurado (salvo para este controle)\0"
     "%s: padrão restaurado (salvo)\0"
     "%s: trocar de slot\0"
     "%s: ativo só enquanto pressionado (salvo)\0"
     "%s: carregar este estado\0"
     "%s: pressione para manter, pressione de novo para soltar (salvo)\0"
     "%s: salvar aqui\0"
-    "%s: salvar aqui (substitui este slot)\0"
     "%s: mostrar em Jogo\0"
     ", \0"
     "120 Hz (agora a 60)\0"
@@ -3035,7 +2813,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copie os arquivos da tradução aqui e reinicie o jogo.\0"
     "Versão deste programa.\0"
     "Aplicar\0"
-    "Trocar jogos salvos e reiniciar?\0"
     "Árabe\0"
     "Nomes em árabe só aparecem em árabe\0"
     "Pergunta ao GitHub se há uma versão mais nova a cada início do jogo. O pedido leva a versão do jogo e, quando reutilizável, a etiqueta da última resposta do GitHub (ETag); o GitHub também vê seu endereço IP.\0"
@@ -3045,10 +2822,8 @@ static const char menu_lang_text[] =
     "Auto\0"
     "Verificar atualizações\0"
     "Texturas do Azahar\0"
-    "Faz backup dos jogos salvos atuais, troca-os pelo conjunto escolhido e reinicia o jogo.\0"
     "Falha no backup: os jogos salvos não foram alterados\0"
     "Começa a gravar os diagnósticos (stderr) em last-run.log se o jogo foi iniciado pelo terminal.\0"
-    "Padrão restaurado para todos os controles (salvo)\0"
     "Ambas\0"
     "Inferior\0"
     "Menu inferior\0"
@@ -3067,7 +2842,6 @@ static const char menu_lang_text[] =
     "Cancelar\0"
     "Não foi possível copiar: %s\0"
     "Não foi possível criar %s: %s\0"
-    "Não foi possível iniciar a atualização (falha ao gravar o token)\0"
     "Não é possível carregar o estado %d agora: %s\0"
     "Não foi possível carregar o estado %d: %s\0"
     "Não foi possível carregar o estado %d: vazio\0"
@@ -3076,7 +2850,6 @@ static const char menu_lang_text[] =
     "Não foi possível abrir o seletor de pastas do Android\0"
     "Não foi possível abrir o navegador: github.com/spacestate1/albw-native/releases\0"
     "Não foi possível ler %s\0"
-    "Não foi possível ler %s (padrões mantidos)\0"
     "Não foi possível salvar o dispositivo de áudio\0"
     "Não foi possível salvar a opção de daltonismo\0"
     "Não foi possível salvar a opção da luz do controle\0"
@@ -3102,7 +2875,6 @@ static const char menu_lang_text[] =
     "Botão Deslizante cima\0"
     "Velocidade do Botão Deslizante com a tecla Andar (Shift esquerdo) pressionada (30% a 90%).\0"
     "Sem atribuição\0"
-    "Encerra o programa corretamente.\0"
     "Fecha o menu e volta ao jogo.\0"
     "Daltonismo\0"
     "Correção de cores para daltonismo (método de Machado et al., 2009): troca as cores que você não distingue por outras que distingue, preservando brilho e cinzas.\0"
@@ -3160,7 +2932,6 @@ static const char menu_lang_text[] =
     "Ativado\0"
     "Inglês\0"
     "Enter\0"
-    "Enter / A atribui; Delete limpa; Backspace / X restaura o padrão. T / clique do analógico direito: alternar ao pressionar (uma pressão mantém, outra solta).\0"
     "Digite o nome\0"
     "Enter: OK / Esc: cancelar   |   Controle: Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, Start: OK\0"
     "Enter: OK / Esc: cancelar  |  Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, Start: OK\0"
@@ -3189,7 +2960,6 @@ static const char menu_lang_text[] =
     "Oculta o aviso desta versão na tela de título; uma mais nova volta a mostrá-lo. A atualização continua aqui, em Suporte.\0"
     "Oculta o aviso na tela de título por 24 horas. A atualização continua aqui, em Suporte.\0"
     "Segurar\0"
-    "Segure para andar devagar (Velocidade ao andar). Enter / A atribui. T / clique do analógico direito: alternar ao pressionar (uma pressão mantém, outra solta).\0"
     "Alternar ao pressionar\0"
     "Na área de transferência\0"
     "Durante o jogo\0"
@@ -3206,12 +2976,10 @@ static const char menu_lang_text[] =
     "Continua lendo os controles enquanto outro programa está em foco.\0"
     "Teclado\0"
     "Atribuições padrão do teclado restauradas e salvas\0"
-    "Teclado: restaura as atribuições padrão. Controle: limpa as atribuições próprias dele, se houver; senão, restaura o padrão das compartilhadas por todos os controles.\0"
     "PRÉVIA AO VIVO\0"
     "Do controle\0"
     "Idioma fixado por ALBW_LANGUAGE\0"
     "Superior maior\0"
-    "Última versão: %s (Enter: abrir)\0"
     "Disposição\0"
     "Editor de telas\0"
     "Disposição salva (todos os controles). Atribuições personalizadas têm prioridade.\0"
@@ -3246,7 +3014,6 @@ static const char menu_lang_text[] =
     "Sem imagem\0"
     "Nenhum conjunto de jogos salvos: adicione pastas em %s\0"
     "Nenhum carregado\0"
-    "Não verificado (Enter: versões)\0"
     "Não trocadas\0"
     "Nada para carregar\0"
     "OK\0"
@@ -3276,7 +3043,6 @@ static const char menu_lang_text[] =
     "Dispositivo de reprodução. \"Padrão do sistema\" segue a escolha do sistema operacional; a troca é imediata.\0"
     "Versão do port\0"
     "Português\0"
-    "Pressione Enter / A ou clique para atribuir uma tecla ou botão. Delete limpa; Backspace / X restaura o padrão.\0"
     "Pressione um botão do controle ou cancele com Voltar\0"
     "Pressione um botão do controle ou cancele com Esc\0"
     "Pressione botão…\0"
@@ -3290,8 +3056,6 @@ static const char menu_lang_text[] =
     "Afasta mais a câmera (100% = original). Pressione P ou clique na prévia ao vivo para ver no jogo.\0"
     "Coloque as pastas dos conjuntos em %s\0"
     "Sair\0"
-    "Instalar %s? Perde o que não foi salvo\0"
-    "Atualizar? Perde o progresso não salvo\0"
     "Sair do ALBW agora?\0"
     "Sair do jogo\0"
     "Fecha o jogo, baixa a atualização, verifica o SHA-256, instala e reinicia; a versão anterior fica como backup e volta se a atualização não iniciar.\0"
@@ -3304,15 +3068,10 @@ static const char menu_lang_text[] =
     "Lembrar mais tarde\0"
     "Mostra a tela superior em 16:9 real, com campo de visão maior e sem esticar (F10).\0"
     "Restaurar\0"
-    "Restaurar padrão (todos os controles)?\0"
-    "Restaurar padrão (teclado)?\0"
-    "Limpar atribuições (este controle)?\0"
     "Valor padrão\0"
-    "Restaurar padrão de todos os controles?\0"
     "Restaurar controles padrão\0"
     "Reiniciar o jogo\0"
     "Restaurar o padrão do teclado?\0"
-    "Limpar atribuições deste controle?\0"
     "Reiniciar\0"
     "Reiniciar o jogo agora?\0"
     "Fecha o jogo e o inicia de novo. O progresso não salvo será perdido.\0"
@@ -3342,7 +3101,6 @@ static const char menu_lang_text[] =
     "Salvo em %s: anexe em github.com/spacestate1/albw-native/issues/new\0"
     "Só a inferior salva\0"
     "Estado %d salvo (%s)\0"
-    "Estado %d salvo (%s) - só nesta sessão\0"
     "Superior e inferior salvas\0"
     "Só a superior salva\0"
     "Salvo; 120 Hz inativo aqui: %s\0"
@@ -3382,7 +3140,6 @@ static const char menu_lang_text[] =
     "Slot %d: %s\0"
     "Slot %d: indisponível\0"
     "Slot %d: vazio\0"
-    "Slot %d: nome longo demais\0"
     "Suave\0"
     "Ampliação da imagem: Suave (bilinear) ou Nítida (vizinho mais próximo).\0"
     "Limita o tamanho das telas a múltiplos inteiros da resolução nativa do 3DS.\0"
@@ -3412,11 +3169,9 @@ static const char menu_lang_text[] =
     "Toque: seção / item   |   Arraste: ajustar   |   Deslize: rolar a lista   |   Voltar: fechar\0"
     "Toque: seção / item   |   Deslize: rolar a lista   |   X: fechar\0"
     "Dispositivo a configurar\0"
-    "Fecha o menu por um momento para ver e ajustar a distância da câmera no jogo.\0"
     "Filtragem de texturas\0"
     "O aviso de atualização voltou\0"
     "Aviso de atualização oculto por 24 horas\0"
-    "Atribuições deste controle limpas (salvo)\0"
     "Mostra ou oculta a névoa do 3DS ao longe.\0"
     "Mostra ou oculta os efeitos de partículas do 3DS.\0"
     "Ativa ou desativa a tela cheia no monitor principal (F11 ou Alt+Enter).\0"
@@ -3432,9 +3187,6 @@ static const char menu_lang_text[] =
     "Desfazer\0"
     "Ilimitada\0"
     "Estado ilegível\0"
-    "O progresso não salvo será perdido!   %s: reiniciar   %s: cancelar\0"
-    "O progresso não salvo será perdido!   Enter: reiniciar   Esc: cancelar\0"
-    "Atualizado (última: %s)\0"
     "Cima/Baixo   |   Tab   |   Enter: ativar   |   Esc: fechar\0"
     "Cima/Baixo: selecionar   |   Esquerda/Direita: ajustar   |   Tab: seções   |   Enter: ativar   |   Backspace: padrão   |   Esc: fechar\0"
     "Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, %s: alfabeto, Start: OK\0"
@@ -3450,7 +3202,6 @@ static const char menu_lang_text[] =
     "Atualizar para %s agora\0"
     "Atualizado para %s\0"
     "Atualizado para %s (backup em %s)\0"
-    "Verificação desativada\0"
     "Use < e > para escolher um idioma. Reinicie o jogo para aplicar. O progresso não salvo será perdido.\0"
     "Duas janelas: uma para cada tela do 3DS. Unidas: as duas telas em uma só janela (atalho F5).\0"
     "Janelas visíveis (F2)\0"
@@ -3468,14 +3219,9 @@ static const char menu_lang_text[] =
     "Ampla: as seções ao lado. Compacta: as seções em uma barra no alto.\0"
     "Y / B: fechar\0"
     "Y: info    L / R: página    B: fechar\0"
-    "Distância da câmera\0"
-    "Distância de %d%% salva. Pressione P ou clique na prévia para ver no jogo\0"
-    "Distância %d%% · P / clique: ver no jogo\0"
-    "Distância da câmera: %d%%   |   Esquerda/Direita: ajustar   |   Esc / %s: voltar ao menu\0"
     "Salvar\0"
     "temporização antiga\0"
     "sem interpolação de quadros nesta versão\0"
-    "o monitor não é de 120 Hz\0"
     "Nenhuma\0"
     "No título\0"
     "o driver de vídeo recusou o VSync\0"
@@ -3488,27 +3234,23 @@ static const char menu_lang_text[] =
     /* zh */
     "%s（美版 ROM：英语）\0"
     "%s（所有手柄）\0"
-    "%s（旧版本）\0"
     "%s（此手柄）\0"
     "%s（点按切换）\0"
     "%s = %s（已保存，所有手柄）\0"
     "%s = %s（已保存，仅此手柄）\0"
     "%s = %s（已保存）\0"
-    "%s 可用（Enter：发布说明）\0"
     "“%s”不能设为点按切换\0"
     "“%s”绑定已清除（已保存，所有手柄）\0"
     "“%s”绑定已清除（已保存，仅此手柄）\0"
     "“%s”绑定已清除（已保存）\0"
     "此处未加载 %s\0"
     "已重置“%s”（已保存，所有手柄）\0"
-    "已重置“%s”（已保存，仅此手柄）\0"
     "已重置“%s”（已保存）\0"
     "%s：切换存档位\0"
     "%s：按住时有效，松开即停止（已保存）\0"
     "%s：读取此即时存档\0"
     "%s：按一次保持按住，再按一次松开（已保存）\0"
     "%s：保存到此处\0"
-    "%s：保存到此处（将覆盖原有内容）\0"
     "%s：在“游戏”中显示\0"
     "、\0"
     "120 Hz（目前 60）\0"
@@ -3527,7 +3269,6 @@ static const char menu_lang_text[] =
     "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese：将翻译文件复制到此处，然后重新启动游戏。\0"
     "程序的版本。\0"
     "应用\0"
-    "替换当前存档并重新启动？\0"
     "阿拉伯语\0"
     "阿拉伯文名字仅在阿拉伯语下显示\0"
     "每次启动游戏时，向 GitHub 查询是否有新版本。请求中包含游戏版本；如果可以沿用 GitHub 上次的应答，还包含该应答的标记（ETag）。GitHub 也会看到你的 IP 地址。\0"
@@ -3537,10 +3278,8 @@ static const char menu_lang_text[] =
     "自动\0"
     "自动检查更新\0"
     "Azahar 纹理\0"
-    "备份当前存档，换成所选存档集，然后重新启动游戏。\0"
     "备份失败：存档未作任何更改\0"
     "从终端启动游戏时，开始将诊断信息（stderr）写入 last-run.log。\0"
-    "已重置所有手柄的按键绑定（已保存）\0"
     "两个屏幕\0"
     "下屏幕\0"
     "下屏幕菜单\0"
@@ -3559,7 +3298,6 @@ static const char menu_lang_text[] =
     "取消\0"
     "无法复制：%s\0"
     "无法创建 %s：%s\0"
-    "无法开始更新（令牌写入失败）\0"
     "暂时无法读取存档位 %d：%s\0"
     "无法读取存档位 %d：%s\0"
     "无法读取存档位 %d：为空\0"
@@ -3568,7 +3306,6 @@ static const char menu_lang_text[] =
     "无法打开 Android 的文件夹选择界面\0"
     "无法打开浏览器：github.com/spacestate1/albw-native/releases\0"
     "无法读取 %s\0"
-    "无法读取 %s（使用默认设置）\0"
     "无法保存音频设备设置\0"
     "无法保存色觉辅助设置\0"
     "无法保存手柄灯设置\0"
@@ -3594,7 +3331,6 @@ static const char menu_lang_text[] =
     "滑控钮上\0"
     "按住步行键（左 Shift）时，用滑控钮移动的速度（30% 至 90%）。\0"
     "已清除\0"
-    "正常退出程序。\0"
     "关闭菜单并返回游戏。\0"
     "色觉辅助\0"
     "色觉校正（daltonization，基于 Machado 等人 2009 年的研究）：将难以分辨的颜色变为可以分辨的颜色，亮度和灰色保持不变。\0"
@@ -3652,7 +3388,6 @@ static const char menu_lang_text[] =
     "已启用\0"
     "英语\0"
     "Enter\0"
-    "Enter / A：绑定。Delete：清除。Backspace / X：恢复默认。T / 按下右摇杆：点按切换（按一次保持按住，再按一次松开）。\0"
     "输入名字\0"
     "Enter 确定 / Esc 取消   |   手柄：上/下 选字母，右/%s 添加，左/%s 删除，Start 确定\0"
     "Enter 确定 / Esc 取消  |  上/下 选字母，右/%s 添加，左/%s 删除，Start 确定\0"
@@ -3681,7 +3416,6 @@ static const char menu_lang_text[] =
     "不再在标题画面通知此版本；出现更高版本时会再次通知。仍可在“支持”中找到此更新。\0"
     "将标题画面的更新通知隐藏 24 小时。仍可在“支持”中找到此更新。\0"
     "按住\0"
-    "按住时慢速步行（速度见“步行速度”）。Enter / A：绑定。T / 按下右摇杆：点按切换（按一次保持按住，再按一次松开）。\0"
     "点按切换\0"
     "已在剪贴板中\0"
     "游戏中\0"
@@ -3698,12 +3432,10 @@ static const char menu_lang_text[] =
     "切换到其他程序时，手柄仍可操作游戏。\0"
     "键盘\0"
     "已恢复键盘的默认按键绑定（已保存）\0"
-    "键盘：恢复默认绑定。手柄：如果此手柄有单独的绑定，则清除这些绑定；如果没有，则将所有手柄共用的绑定恢复为默认。\0"
     "实时预览\0"
     "手柄标示\0"
     "语言已由 ALBW_LANGUAGE 锁定\0"
     "大上屏幕 + 小下屏幕\0"
-    "最新版本：%s（Enter：打开）\0"
     "屏幕布局\0"
     "布局编辑器\0"
     "按键布局已保存（所有手柄）。自定义绑定优先。\0"
@@ -3738,7 +3470,6 @@ static const char menu_lang_text[] =
     "没有截图\0"
     "没有存档集：请将文件夹放入 %s\0"
     "未加载敌人\0"
-    "尚未检查（Enter：发布页面）\0"
     "未交换\0"
     "没有可读取的内容\0"
     "确定\0"
@@ -3768,7 +3499,6 @@ static const char menu_lang_text[] =
     "播放声音的设备。选择“系统默认”时，跟随操作系统的设置；切换后立即生效。\0"
     "移植版版本\0"
     "葡萄牙语\0"
-    "按 Enter / A 或点击，绑定新的按键。Delete：清除。Backspace / X：恢复默认。\0"
     "请按下手柄按钮，或按返回键取消\0"
     "请按下手柄按钮，或按 Esc 取消\0"
     "请按下按钮…\0"
@@ -3782,8 +3512,6 @@ static const char menu_lang_text[] =
     "将镜头拉远（100% = 原始距离）。按 P 或点击“实时预览”，可在游戏中查看效果。\0"
     "请将存档集文件夹放入 %s\0"
     "退出\0"
-    "退出并安装 %s？未保存的进度将丢失\0"
-    "退出并安装更新？未保存的进度将丢失\0"
     "立即退出 ALBW？\0"
     "退出游戏\0"
     "退出游戏，下载更新，校验 SHA-256，安装并重新启动。旧版本会保留为备份；如果更新后无法启动，则自动恢复旧版本。\0"
@@ -3796,15 +3524,10 @@ static const char menu_lang_text[] =
     "稍后提醒\0"
     "上屏幕以真正的 16:9 宽屏视野显示，不拉伸画面（F10）。\0"
     "重置\0"
-    "重置（所有手柄）？\0"
-    "重置（键盘）？\0"
-    "重置（此手柄）？\0"
     "重置为默认\0"
-    "重置所有手柄的按键绑定？\0"
     "恢复默认按键绑定\0"
     "重新启动游戏\0"
     "重置键盘的按键绑定？\0"
-    "重置此手柄的按键绑定？\0"
     "重新启动\0"
     "立即重新启动游戏？\0"
     "关闭游戏程序并重新启动。未保存的进度将会丢失。\0"
@@ -3834,7 +3557,6 @@ static const char menu_lang_text[] =
     "已保存 %s：请在 github.com/spacestate1/albw-native/issues/new 附上\0"
     "仅保存了下屏幕\0"
     "已保存到存档位 %d（%s）\0"
-    "已保存到存档位 %d（%s），仅本次运行可用\0"
     "已保存上屏幕和下屏幕\0"
     "仅保存了上屏幕\0"
     "已保存；目前无法使用 120 Hz：%s\0"
@@ -3874,7 +3596,6 @@ static const char menu_lang_text[] =
     "存档位 %d：%s\0"
     "存档位 %d：不可用\0"
     "存档位 %d：空\0"
-    "存档位 %d：文件夹名过长\0"
     "平滑\0"
     "平滑：双线性缩放，边缘柔和。锐利：最近邻缩放，像素边缘分明。\0"
     "将屏幕大小限定为 3DS 原始分辨率的整数倍。\0"
@@ -3904,11 +3625,9 @@ static const char menu_lang_text[] =
     "点击 分类 / 项目   |   拖动 滑块   |   滑动 列表   |   返回键 关闭\0"
     "点击 分类 / 项目   |   滑动 列表   |   X 关闭\0"
     "绑定设备\0"
-    "暂时关闭菜单，在游戏中预览并调整镜头距离。\0"
     "纹理过滤\0"
     "已恢复更新通知\0"
     "更新通知将隐藏 24 小时\0"
-    "已重置此手柄的按键绑定（已保存）\0"
     "开启或关闭 3DS 远景雾效的显示。\0"
     "开启或关闭 3DS 粒子效果的显示。\0"
     "在主显示器上开启或关闭全屏（F11 或 Alt+Enter）。\0"
@@ -3924,9 +3643,6 @@ static const char menu_lang_text[] =
     "撤销\0"
     "无限制\0"
     "无法读取此即时存档\0"
-    "未保存的进度将会丢失！   %s 重新启动   %s 取消\0"
-    "未保存的进度将会丢失！   Enter 重新启动   Esc 取消\0"
-    "已是最新版本（%s）\0"
     "上/下   |   Tab   |   Enter 确定   |   Esc 关闭\0"
     "上/下 选择   |   左/右 调整   |   Tab 分类   |   Enter 确定   |   Backspace 重置   |   Esc 关闭\0"
     "上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母，Start 确定\0"
@@ -3942,7 +3658,6 @@ static const char menu_lang_text[] =
     "立即更新到 %s\0"
     "已更新到 %s\0"
     "已更新到 %s（备份在 %s）\0"
-    "未检查（自动检查已关闭）\0"
     "用 < 和 > 选择语言。重新启动游戏后生效。未保存的进度将会丢失。\0"
     "每个 3DS 屏幕各用一个窗口，或合并为一个窗口（快捷键 F5）。\0"
     "显示的窗口（F2）\0"
@@ -3960,14 +3675,9 @@ static const char menu_lang_text[] =
     "工作区：分类显示在侧边。紧凑：分类显示在顶部栏中。\0"
     "Y / B：关闭\0"
     "Y：说明    L / R：翻页    B：关闭\0"
-    "镜头距离\0"
-    "镜头距离 %d%% 已保存。按 P 或点击预览，可在游戏中查看效果\0"
-    "镜头距离 %d%% · P / 点击预览：在游戏中查看\0"
-    "镜头距离预览：%d%%   |   左/右 调整   |   Esc / %s 返回菜单\0"
     "保存\0"
     "使用旧版帧同步方式\0"
     "此版本不支持插帧\0"
-    "不是 120 Hz 显示器\0"
     "无\0"
     "标题栏\0"
     "显卡驱动不支持与每次刷新同步\0"
@@ -3979,222 +3689,208 @@ static const char menu_lang_text[] =
     "VSync 已关闭\0"
     "";
 static const uint32_t menu_lang_text_at[ML_COUNT][MENU_LANG_TEXTS + 1] = {
-    [ML_FR] = {1, 25, 50, 72, 91, 104, 151, 192, 214, 247, 277, 343, 403, 444, 469, 526,
-        577, 609, 637, 685, 709, 765, 787, 829, 857, 860, 881, 898, 1142, 1153, 1163, 1191,
-        1236, 1321, 1385, 1463, 1539, 1547, 1695, 1846, 1872, 1882, 1917, 1923, 1963, 2208, 2222, 2395,
-        2408, 2413, 2440, 2456, 2566, 2633, 2729, 2796, 2805, 2816, 2828, 2846, 2862, 2885, 2897, 2912,
-        2924, 2948, 2960, 2975, 2990, 3003, 3026, 3034, 3061, 3091, 3158, 3212, 3251, 3304, 3341, 3394,
-        3450, 3531, 3553, 3606, 3648, 3697, 3740, 3792, 3845, 3895, 3943, 4001, 4036, 4072, 4128, 4164,
-        4196, 4225, 4265, 4282, 4290, 4309, 4369, 4388, 4410, 4432, 4452, 4540, 4561, 4594, 4633, 4644,
-        4830, 4839, 4860, 4870, 4888, 4961, 4971, 4979, 5033, 5182, 5206, 5277, 5303, 5313, 5320, 5417,
-        5435, 5461, 5486, 5490, 5505, 5515, 5528, 5617, 5740, 5753, 5764, 5786, 5798, 5822, 5840, 5869,
-        5886, 5894, 5908, 5963, 6022, 6093, 6162, 6241, 6263, 6274, 6380, 6454, 6465, 6569, 6584, 6618,
-        6623, 6640, 6655, 6663, 6671, 6679, 6687, 6849, 6863, 6972, 7068, 7111, 7131, 7143, 7156, 7163,
-        7167, 7245, 7309, 7391, 7414, 7433, 7453, 7463, 7485, 7498, 7517, 7531, 7595, 7604, 7626, 7661,
-        7667, 7803, 7899, 7918, 8080, 8093, 8116, 8123, 8179, 8194, 8204, 8222, 8330, 8353, 8361, 8389,
-        8402, 8449, 8521, 8529, 8584, 8768, 8786, 8803, 8837, 8864, 8900, 8912, 8936, 9039, 9136, 9217,
-        9233, 9334, 9464, 9485, 9502, 9517, 9534, 9596, 9604, 9631, 9654, 9678, 9695, 9744, 9759, 9787,
-        9891, 9998, 10133, 10148, 10186, 10211, 10223, 10271, 10346, 10421, 10433, 10490, 10504, 10540, 10554, 10570,
-        10573, 10577, 10597, 10601, 10628, 10717, 10736, 10743, 10768, 10789, 10832, 10877, 11057, 11094, 11107, 11124,
-        11149, 11170, 11193, 11213, 11307, 11316, 11346, 11365, 11478, 11497, 11507, 11620, 11680, 11740, 11761, 11783,
-        11810, 11818, 11844, 11866, 11881, 11892, 11997, 12034, 12042, 12075, 12110, 12137, 12152, 12342, 12438, 12479,
-        12489, 12509, 12565, 12578, 12600, 12694, 12709, 12749, 12777, 12811, 12830, 12868, 12897, 12916, 12945, 12977,
-        12989, 13022, 13101, 13174, 13185, 13271, 13281, 13301, 13314, 13335, 13354, 13369, 13390, 13410, 13423, 13596,
-        13671, 13695, 13714, 13740, 13784, 13809, 13829, 13865, 13903, 13915, 13994, 14022, 14048, 14105, 14131, 14159,
-        14199, 14270, 14332, 14399, 14428, 14436, 14453, 14463, 14477, 14496, 14571, 14643, 14665, 14712, 14742, 14809,
-        14833, 14850, 14877, 14892, 14984, 14999, 15014, 15034, 15083, 15132, 15169, 15177, 15188, 15210, 15298, 15323,
-        15353, 15368, 15381, 15404, 15419, 15443, 15449, 15532, 15613, 15620, 15629, 15636, 15653, 15678, 15718, 15744,
-        15762, 15893, 15904, 15925, 15993, 16019, 16029, 16088, 16114, 16221, 16230, 16248, 16266, 16373, 16467, 16475,
-        16578, 16650, 16669, 16736, 16758, 16794, 16841, 16902, 16951, 17003, 17087, 17098, 17116, 17132, 17155, 17166,
-        17181, 17224, 17244, 17263, 17280, 17291, 17307, 17390, 17482, 17508, 17575, 17732, 17809, 17873, 17886, 17957,
-        18013, 18053, 18068, 18094, 18119, 18155, 18178, 18192, 18233, 18256, 18366, 18437, 18461, 18469, 18487, 18512,
-        18528, 18544, 18561, 18574, 18598, 18613, 18623, 18632, 18713, 18729, 18772, 18795, 18866, 18918, 19018, 19030,
-        19053, 19086, 19115, 19121, 19127, 19163, 19220, 19234, 19240, 19247, 19255, 0},
-    [ML_DE] = {19273, 19295, 19316, 19334, 19357, 19370, 19409, 19450, 19472, 19505, 19548, 19601, 19656, 19692, 19718, 19767,
-        19818, 19850, 19868, 19911, 19938, 19992, 20006, 20041, 20067, 20070, 20090, 20107, 20324, 20335, 20345, 20373,
-        20417, 20494, 20553, 20613, 20671, 20681, 20824, 20970, 20996, 21008, 21045, 21054, 21097, 21297, 21308, 21481,
-        21493, 21505, 21525, 21541, 21643, 21696, 21784, 21839, 21845, 21853, 21872, 21885, 21895, 21905, 21916, 21930,
-        21942, 21958, 21972, 21986, 22001, 22014, 22028, 22038, 22066, 22101, 22150, 22191, 22226, 22265, 22302, 22350,
-        22398, 22477, 22502, 22545, 22589, 22641, 22689, 22755, 22808, 22858, 22905, 22950, 22990, 23033, 23084, 23128,
-        23157, 23186, 23234, 23252, 23263, 23278, 23341, 23358, 23375, 23393, 23409, 23501, 23519, 23557, 23603, 23623,
-        23795, 23803, 23845, 23857, 23869, 23937, 23946, 23957, 24002, 24143, 24170, 24233, 24259, 24269, 24278, 24371,
-        24390, 24414, 24438, 24445, 24452, 24470, 24488, 24573, 24696, 24715, 24732, 24759, 24768, 24793, 24806, 24827,
-        24854, 24863, 24876, 24916, 24966, 25043, 25103, 25193, 25208, 25215, 25286, 25354, 25360, 25455, 25468, 25501,
-        25506, 25518, 25539, 25551, 25565, 25574, 25582, 25733, 25747, 25852, 25950, 25991, 26004, 26014, 26030, 26045,
-        26051, 26117, 26175, 26267, 26286, 26305, 26314, 26327, 26352, 26361, 26376, 26389, 26457, 26465, 26485, 26509,
-        26513, 26659, 26770, 26787, 26940, 26964, 26986, 26995, 27052, 27066, 27079, 27102, 27193, 27215, 27227, 27259,
-        27271, 27320, 27392, 27401, 27447, 27601, 27615, 27628, 27672, 27696, 27727, 27747, 27764, 27844, 27926, 27988,
-        28003, 28094, 28206, 28227, 28243, 28261, 28280, 28342, 28352, 28373, 28398, 28419, 28437, 28485, 28498, 28519,
-        28622, 28728, 28849, 28865, 28904, 28927, 28942, 28993, 29059, 29130, 29140, 29189, 29204, 29235, 29251, 29267,
-        29270, 29274, 29287, 29291, 29310, 29409, 29426, 29434, 29452, 29476, 29524, 29569, 29713, 29739, 29747, 29762,
-        29784, 29806, 29827, 29842, 29929, 29938, 29970, 29983, 30084, 30100, 30114, 30222, 30270, 30314, 30334, 30352,
-        30377, 30386, 30407, 30426, 30439, 30450, 30553, 30580, 30588, 30628, 30673, 30693, 30707, 30874, 30958, 31000,
-        31010, 31030, 31077, 31093, 31110, 31192, 31206, 31239, 31265, 31300, 31313, 31354, 31378, 31396, 31428, 31465,
-        31477, 31502, 31587, 31653, 31671, 31755, 31762, 31776, 31791, 31809, 31824, 31832, 31846, 31861, 31871, 32036,
-        32109, 32134, 32155, 32172, 32212, 32237, 32252, 32290, 32322, 32334, 32421, 32443, 32471, 32517, 32544, 32565,
-        32602, 32662, 32713, 32772, 32797, 32809, 32820, 32826, 32835, 32851, 32928, 32998, 33022, 33065, 33105, 33165,
-        33185, 33198, 33224, 33238, 33331, 33348, 33365, 33387, 33424, 33460, 33502, 33516, 33533, 33561, 33625, 33657,
-        33694, 33702, 33714, 33735, 33749, 33777, 33783, 33867, 33940, 33950, 33959, 33968, 33983, 34003, 34050, 34074,
-        34093, 34234, 34242, 34263, 34322, 34348, 34358, 34414, 34437, 34533, 34540, 34555, 34575, 34677, 34772, 34781,
-        34874, 34941, 34955, 35040, 35053, 35089, 35133, 35190, 35235, 35285, 35361, 35368, 35380, 35389, 35398, 35409,
-        35422, 35463, 35484, 35497, 35510, 35521, 35544, 35609, 35680, 35702, 35759, 35893, 35972, 36039, 36046, 36105,
-        36148, 36175, 36195, 36210, 36224, 36272, 36299, 36319, 36357, 36378, 36492, 36575, 36598, 36604, 36613, 36639,
-        36651, 36664, 36674, 36684, 36705, 36718, 36726, 36738, 36814, 36832, 36873, 36887, 36964, 37002, 37086, 37096,
-        37119, 37159, 37179, 37186, 37195, 37224, 37278, 37294, 37299, 37307, 37314, 0},
-    [ML_IT] = {37328, 37350, 37374, 37399, 37422, 37435, 37473, 37510, 37528, 37557, 37602, 37657, 37711, 37746, 37769, 37828,
-        37886, 37925, 37941, 37986, 38010, 38068, 38082, 38122, 38142, 38145, 38165, 38185, 38414, 38424, 38432, 38455,
-        38495, 38567, 38622, 38695, 38766, 38775, 38916, 39060, 39088, 39096, 39133, 39139, 39186, 39400, 39410, 39575,
-        39593, 39598, 39622, 39640, 39740, 39800, 39901, 39958, 39967, 39977, 39992, 40010, 40025, 40040, 40052, 40072,
-        40085, 40107, 40120, 40137, 40152, 40163, 40183, 40191, 40215, 40241, 40312, 40353, 40390, 40430, 40465, 40513,
-        40568, 40643, 40666, 40720, 40761, 40811, 40854, 40902, 40952, 40986, 41029, 41069, 41099, 41133, 41188, 41218,
-        41242, 41266, 41309, 41321, 41328, 41344, 41412, 41432, 41456, 41478, 41496, 41586, 41607, 41644, 41680, 41691,
-        41860, 41869, 41891, 41900, 41913, 41988, 41998, 42009, 42048, 42178, 42210, 42279, 42304, 42312, 42318, 42410,
-        42432, 42460, 42485, 42492, 42507, 42524, 42545, 42631, 42747, 42766, 42781, 42811, 42823, 42847, 42863, 42894,
-        42919, 42927, 42940, 43000, 43063, 43140, 43208, 43290, 43314, 43322, 43401, 43470, 43477, 43577, 43590, 43625,
-        43631, 43642, 43661, 43668, 43675, 43683, 43689, 43850, 43868, 43976, 44070, 44108, 44117, 44126, 44139, 44146,
-        44152, 44222, 44279, 44366, 44385, 44401, 44422, 44431, 44452, 44467, 44488, 44505, 44567, 44575, 44596, 44630,
-        44634, 44769, 44865, 44879, 45042, 45067, 45081, 45090, 45150, 45160, 45169, 45182, 45276, 45299, 45308, 45342,
-        45357, 45411, 45478, 45487, 45550, 45734, 45744, 45759, 45792, 45812, 45837, 45858, 45880, 45975, 46069, 46143,
-        46161, 46254, 46371, 46389, 46407, 46419, 46433, 46491, 46503, 46531, 46549, 46576, 46592, 46649, 46669, 46692,
-        46795, 46901, 47028, 47046, 47086, 47110, 47128, 47175, 47245, 47310, 47327, 47377, 47394, 47428, 47442, 47461,
-        47464, 47467, 47489, 47493, 47520, 47606, 47625, 47630, 47649, 47671, 47725, 47759, 47926, 47965, 47974, 47991,
-        48014, 48034, 48054, 48076, 48170, 48179, 48209, 48228, 48340, 48358, 48369, 48490, 48546, 48597, 48618, 48636,
-        48654, 48664, 48689, 48708, 48726, 48737, 48834, 48866, 48871, 48916, 48958, 48978, 48993, 49162, 49249, 49295,
-        49304, 49323, 49375, 49390, 49409, 49499, 49510, 49557, 49594, 49638, 49657, 49705, 49736, 49753, 49796, 49841,
-        49849, 49873, 49940, 50010, 50023, 50114, 50123, 50141, 50169, 50191, 50211, 50219, 50233, 50250, 50256, 50430,
-        50490, 50502, 50522, 50542, 50578, 50595, 50612, 50658, 50684, 50692, 50778, 50801, 50823, 50872, 50889, 50912,
-        50954, 51011, 51059, 51124, 51150, 51158, 51169, 51175, 51184, 51200, 51271, 51335, 51362, 51401, 51446, 51507,
-        51526, 51537, 51561, 51572, 51660, 51676, 51692, 51713, 51760, 51807, 51853, 51859, 51868, 51890, 51963, 51990,
-        52023, 52031, 52043, 52063, 52078, 52105, 52113, 52197, 52280, 52287, 52296, 52303, 52322, 52344, 52383, 52407,
-        52425, 52545, 52554, 52570, 52641, 52662, 52672, 52733, 52758, 52859, 52867, 52885, 52906, 53017, 53114, 53120,
-        53207, 53264, 53285, 53361, 53376, 53421, 53465, 53517, 53567, 53619, 53696, 53706, 53724, 53739, 53754, 53765,
-        53778, 53818, 53837, 53851, 53863, 53874, 53892, 53960, 54032, 54056, 54114, 54247, 54327, 54394, 54408, 54474,
-        54526, 54568, 54581, 54608, 54628, 54689, 54707, 54723, 54763, 54785, 54886, 54961, 54984, 54994, 55014, 55048,
-        55067, 55085, 55106, 55125, 55155, 55169, 55178, 55185, 55255, 55269, 55307, 55327, 55403, 55459, 55540, 55546,
-        55577, 55623, 55650, 55658, 55665, 55700, 55757, 55774, 55779, 55785, 55791, 0},
-    [ML_ES] = {55809, 55831, 55853, 55876, 55892, 55906, 55943, 55974, 55993, 56026, 56058, 56103, 56142, 56169, 56195, 56241,
-        56281, 56309, 56331, 56382, 56405, 56463, 56481, 56525, 56542, 56545, 56563, 56581, 56811, 56822, 56831, 56854,
-        56895, 56968, 57024, 57099, 57177, 57186, 57331, 57479, 57506, 57514, 57549, 57556, 57611, 57818, 57829, 58014,
-        58035, 58040, 58063, 58082, 58191, 58250, 58341, 58396, 58402, 58411, 58426, 58443, 58457, 58471, 58478, 58497,
-        58507, 58531, 58547, 58567, 58585, 58602, 58626, 58635, 58658, 58683, 58752, 58794, 58830, 58870, 58903, 58952,
-        59005, 59081, 59101, 59164, 59208, 59252, 59302, 59353, 59401, 59435, 59478, 59521, 59554, 59590, 59639, 59670,
-        59694, 59721, 59759, 59774, 59780, 59795, 59843, 59867, 59895, 59921, 59946, 60036, 60048, 60082, 60120, 60131,
-        60284, 60293, 60316, 60326, 60342, 60411, 60421, 60427, 60469, 60600, 60629, 60692, 60716, 60726, 60733, 60825,
-        60841, 60869, 60894, 60902, 60916, 60938, 60964, 61053, 61175, 61199, 61222, 61258, 61273, 61299, 61318, 61347,
-        61361, 61368, 61381, 61434, 61487, 61558, 61623, 61695, 61715, 61725, 61825, 61897, 61904, 62016, 62029, 62068,
-        62075, 62089, 62109, 62117, 62126, 62134, 62140, 62305, 62323, 62440, 62548, 62592, 62605, 62615, 62630, 62647,
-        62653, 62711, 62773, 62858, 62877, 62893, 62918, 62927, 62951, 62969, 62993, 63010, 63072, 63080, 63101, 63137,
-        63140, 63278, 63379, 63396, 63558, 63577, 63596, 63605, 63655, 63672, 63681, 63695, 63798, 63818, 63827, 63857,
-        63869, 63916, 63975, 63983, 64030, 64197, 64210, 64226, 64258, 64277, 64313, 64326, 64349, 64437, 64519, 64588,
-        64608, 64707, 64831, 64850, 64868, 64885, 64901, 64960, 64969, 64989, 65017, 65042, 65058, 65115, 65133, 65160,
-        65272, 65387, 65500, 65510, 65548, 65571, 65582, 65643, 65722, 65786, 65797, 65858, 65874, 65909, 65926, 65942,
-        65950, 65953, 65970, 65974, 65997, 66083, 66105, 66111, 66132, 66153, 66212, 66257, 66421, 66465, 66478, 66496,
-        66521, 66543, 66567, 66590, 66664, 66673, 66705, 66722, 66829, 66847, 66858, 66979, 67026, 67070, 67089, 67108,
-        67126, 67139, 67165, 67182, 67199, 67210, 67306, 67341, 67347, 67387, 67426, 67449, 67465, 67639, 67725, 67761,
-        67770, 67789, 67842, 67855, 67875, 67967, 67979, 68013, 68038, 68066, 68087, 68132, 68158, 68177, 68214, 68253,
-        68263, 68291, 68366, 68424, 68435, 68517, 68526, 68546, 68562, 68583, 68603, 68613, 68629, 68646, 68653, 68814,
-        68880, 68899, 68919, 68945, 68981, 69001, 69018, 69058, 69085, 69094, 69170, 69196, 69220, 69272, 69288, 69314,
-        69353, 69416, 69470, 69533, 69564, 69574, 69594, 69601, 69611, 69627, 69700, 69767, 69792, 69836, 69868, 69928,
-        69947, 69959, 69980, 69992, 70069, 70085, 70101, 70122, 70177, 70232, 70275, 70282, 70292, 70313, 70386, 70409,
-        70438, 70448, 70460, 70483, 70499, 70525, 70531, 70615, 70695, 70703, 70712, 70718, 70733, 70752, 70798, 70825,
-        70844, 70974, 70980, 71003, 71055, 71083, 71098, 71159, 71183, 71266, 71274, 71289, 71309, 71423, 71528, 71533,
-        71633, 71696, 71721, 71793, 71814, 71860, 71908, 71957, 72001, 72046, 72125, 72134, 72151, 72165, 72179, 72190,
-        72203, 72252, 72272, 72284, 72293, 72303, 72319, 72389, 72463, 72485, 72547, 72690, 72778, 72853, 72868, 72920,
-        72964, 72999, 73016, 73036, 73052, 73084, 73106, 73123, 73167, 73192, 73290, 73371, 73394, 73402, 73423, 73446,
-        73462, 73476, 73492, 73512, 73543, 73557, 73566, 73573, 73649, 73663, 73702, 73726, 73805, 73867, 73950, 73958,
-        73982, 74015, 74042, 74050, 74064, 74104, 74157, 74175, 74180, 74185, 74191, 0},
-    [ML_AR] = {74209, 74260, 74294, 74319, 74353, 74369, 74426, 74483, 74509, 74560, 74615, 74686, 74757, 74797, 74823, 74911,
-        74999, 75056, 75084, 75155, 75190, 75284, 75302, 75365, 75398, 75402, 75425, 75450, 75765, 75783, 75800, 75843,
-        75909, 76031, 76126, 76202, 76280, 76306, 76478, 76653, 76689, 76700, 76767, 76782, 76862, 77157, 77175, 77423,
-        77443, 77456, 77504, 77520, 77680, 77765, 77893, 77976, 77991, 78006, 78036, 78069, 78091, 78126, 78139, 78165,
-        78191, 78217, 78237, 78259, 78281, 78301, 78329, 78340, 78364, 78391, 78464, 78513, 78553, 78614, 78647, 78705,
-        78771, 78847, 78872, 78940, 78976, 79025, 79081, 79151, 79202, 79246, 79305, 79350, 79383, 79414, 79456, 79505,
-        79529, 79563, 79608, 79629, 79644, 79666, 79740, 79777, 79816, 79855, 79892, 80039, 80055, 80102, 80155, 80177,
-        80444, 80453, 80498, 80509, 80531, 80622, 80637, 80655, 80717, 80922, 80971, 81070, 81116, 81129, 81136, 81260,
-        81289, 81326, 81359, 81368, 81377, 81408, 81441, 81556, 81728, 81761, 81792, 81832, 81847, 81901, 81920, 81969,
-        82010, 82017, 82037, 82106, 82180, 82270, 82355, 82467, 82496, 82513, 82659, 82735, 82748, 82887, 82902, 82946,
-        82957, 82977, 82999, 83010, 83030, 83051, 83057, 83292, 83314, 83474, 83608, 83671, 83693, 83708, 83731, 83751,
-        83764, 83870, 83961, 84085, 84114, 84143, 84169, 84186, 84221, 84241, 84267, 84287, 84380, 84399, 84425, 84463,
-        84476, 84655, 84795, 84823, 85057, 85084, 85104, 85126, 85208, 85230, 85241, 85270, 85435, 85463, 85482, 85524,
-        85546, 85619, 85724, 85750, 85848, 86093, 86119, 86142, 86200, 86246, 86286, 86312, 86336, 86450, 86564, 86647,
-        86667, 86803, 86966, 86995, 87027, 87050, 87068, 87142, 87153, 87177, 87210, 87261, 87283, 87341, 87363, 87401,
-        87537, 87676, 87887, 87919, 87974, 88012, 88033, 88111, 88222, 88309, 88332, 88410, 88431, 88482, 88500, 88527,
-        88538, 88549, 88571, 88582, 88621, 88728, 88759, 88766, 88793, 88820, 88867, 88928, 89162, 89207, 89227, 89250,
-        89283, 89316, 89356, 89382, 89495, 89515, 89574, 89601, 89764, 89792, 89813, 89964, 90059, 90140, 90164, 90194,
-        90225, 90238, 90279, 90307, 90331, 90351, 90531, 90576, 90585, 90649, 90725, 90759, 90790, 91021, 91131, 91179,
-        91201, 91233, 91313, 91345, 91367, 91487, 91509, 91564, 91616, 91671, 91705, 91765, 91812, 91847, 91904, 91964,
-        91990, 92036, 92134, 92242, 92268, 92374, 92387, 92411, 92441, 92469, 92501, 92517, 92537, 92559, 92572, 92847,
-        92950, 92970, 93005, 93032, 93068, 93093, 93115, 93179, 93240, 93256, 93354, 93388, 93432, 93516, 93560, 93594,
-        93644, 93723, 93793, 93873, 93904, 93919, 93937, 93944, 93954, 93976, 94094, 94212, 94239, 94300, 94356, 94442,
-        94473, 94484, 94531, 94554, 94659, 94679, 94699, 94724, 94797, 94870, 94918, 94927, 94939, 94970, 95079, 95116,
-        95172, 95188, 95208, 95243, 95271, 95311, 95322, 95443, 95535, 95546, 95565, 95576, 95596, 95627, 95676, 95705,
-        95725, 95945, 95956, 95984, 96068, 96101, 96121, 96218, 96255, 96414, 96434, 96462, 96492, 96667, 96816, 96823,
-        96964, 97057, 97081, 97195, 97219, 97272, 97328, 97411, 97483, 97561, 97669, 97684, 97717, 97739, 97774, 97794,
-        97809, 97867, 97887, 97901, 97912, 97932, 97967, 98063, 98163, 98206, 98280, 98455, 98575, 98669, 98680, 98757,
-        98827, 98874, 98898, 98929, 98953, 99023, 99057, 99087, 99149, 99191, 99343, 99470, 99505, 99516, 99536, 99564,
-        99592, 99618, 99644, 99664, 99695, 99722, 99737, 99746, 99855, 99873, 99941, 99969, 100088, 100158, 100275, 100282,
-        100323, 100373, 100413, 100427, 100453, 100518, 100579, 100608, 100619, 100630, 100641, 0},
-    [ML_PT] = {100658, 100684, 100708, 100733, 100752, 100766, 100806, 100841, 100857, 100887, 100925, 100978, 101026, 101055, 101084, 101139,
-        101189, 101220, 101239, 101282, 101307, 101372, 101388, 101426, 101446, 101449, 101469, 101486, 101716, 101727, 101738, 101765,
-        101810, 101881, 101936, 101990, 102047, 102057, 102197, 102340, 102364, 102372, 102405, 102412, 102451, 102668, 102679, 102857,
-        102879, 102884, 102909, 102928, 103016, 103070, 103167, 103218, 103224, 103233, 103247, 103266, 103281, 103301, 103308, 103328,
-        103341, 103366, 103380, 103397, 103413, 103426, 103448, 103457, 103487, 103519, 103588, 103637, 103681, 103728, 103765, 103816,
-        103872, 103954, 103980, 104026, 104076, 104126, 104181, 104236, 104290, 104340, 104389, 104436, 104472, 104509, 104562, 104597,
-        104627, 104656, 104701, 104716, 104724, 104739, 104800, 104824, 104851, 104877, 104900, 104992, 105009, 105042, 105072, 105083,
-        105249, 105258, 105280, 105290, 105305, 105374, 105384, 105393, 105429, 105574, 105598, 105665, 105692, 105702, 105709, 105809,
-        105836, 105857, 105883, 105891, 105905, 105922, 105942, 106027, 106140, 106159, 106175, 106205, 106213, 106240, 106252, 106273,
-        106294, 106301, 106314, 106364, 106424, 106490, 106554, 106628, 106650, 106660, 106749, 106812, 106819, 106908, 106921, 106948,
-        106954, 106965, 106984, 106991, 106999, 107007, 107013, 107174, 107188, 107296, 107392, 107434, 107450, 107459, 107474, 107481,
-        107486, 107556, 107617, 107708, 107726, 107741, 107757, 107766, 107786, 107797, 107814, 107829, 107893, 107901, 107920, 107952,
-        107955, 108081, 108172, 108180, 108342, 108365, 108392, 108407, 108463, 108476, 108485, 108500, 108605, 108628, 108637, 108663,
-        108670, 108715, 108782, 108790, 108844, 109018, 109034, 109046, 109078, 109093, 109128, 109141, 109157, 109244, 109326, 109392,
-        109411, 109505, 109618, 109639, 109659, 109671, 109682, 109732, 109747, 109765, 109786, 109812, 109825, 109866, 109882, 109909,
-        110008, 110110, 110237, 110253, 110289, 110312, 110323, 110371, 110447, 110509, 110520, 110575, 110592, 110626, 110640, 110659,
-        110662, 110667, 110681, 110685, 110711, 110791, 110809, 110815, 110831, 110851, 110905, 110939, 111115, 111152, 111160, 111178,
-        111202, 111223, 111247, 111268, 111349, 111357, 111389, 111408, 111519, 111535, 111546, 111659, 111713, 111764, 111784, 111803,
-        111826, 111830, 111853, 111873, 111889, 111900, 112000, 112038, 112043, 112083, 112123, 112143, 112156, 112310, 112400, 112438,
-        112449, 112470, 112524, 112539, 112558, 112642, 112652, 112692, 112721, 112759, 112773, 112814, 112842, 112859, 112891, 112928,
-        112938, 112962, 113033, 113087, 113098, 113194, 113204, 113221, 113236, 113247, 113268, 113276, 113290, 113305, 113312, 113500,
-        113561, 113577, 113599, 113621, 113653, 113672, 113687, 113715, 113742, 113748, 113816, 113837, 113858, 113899, 113926, 113947,
-        113978, 114030, 114073, 114135, 114163, 114169, 114185, 114194, 114207, 114223, 114296, 114363, 114389, 114432, 114467, 114527,
-        114556, 114568, 114590, 114602, 114686, 114698, 114710, 114735, 114787, 114839, 114872, 114878, 114887, 114906, 114979, 115001,
-        115028, 115036, 115048, 115071, 115086, 115113, 115119, 115195, 115274, 115282, 115291, 115297, 115313, 115335, 115370, 115394,
-        115409, 115540, 115548, 115561, 115618, 115636, 115645, 115706, 115726, 115826, 115834, 115853, 115862, 115972, 116070, 116076,
-        116171, 116238, 116263, 116343, 116365, 116397, 116440, 116484, 116527, 116578, 116650, 116659, 116678, 116693, 116713, 116724,
-        116737, 116779, 116801, 116818, 116827, 116837, 116854, 116923, 116996, 117021, 117080, 117218, 117298, 117364, 117378, 117442,
-        117497, 117540, 117556, 117582, 117606, 117655, 117679, 117698, 117732, 117757, 117860, 117954, 117977, 117983, 118003, 118025,
-        118042, 118059, 118075, 118092, 118120, 118142, 118150, 118156, 118228, 118242, 118281, 118303, 118379, 118422, 118513, 118520,
-        118542, 118586, 118614, 118622, 118633, 118668, 118714, 118732, 118737, 118743, 118750, 0},
-    [ML_ZH] = {118767, 118795, 118816, 118834, 118852, 118873, 118911, 118949, 118972, 119008, 119041, 119095, 119149, 119188, 119207, 119255,
-        119303, 119336, 119357, 119411, 119438, 119501, 119522, 119570, 119600, 119604, 119626, 119648, 119873, 119882, 119890, 119915,
-        119958, 120033, 120092, 120146, 120203, 120210, 120356, 120505, 120524, 120531, 120568, 120581, 120627, 120842, 120852, 121009,
-        121022, 121029, 121048, 121062, 121135, 121175, 121258, 121310, 121323, 121333, 121349, 121365, 121378, 121391, 121398, 121411,
-        121424, 121437, 121449, 121461, 121473, 121485, 121498, 121505, 121523, 121544, 121587, 121623, 121653, 121687, 121714, 121751,
-        121797, 121865, 121881, 121921, 121952, 121983, 122011, 122060, 122100, 122125, 122156, 122195, 122217, 122242, 122267, 122292,
-        122310, 122326, 122351, 122367, 122374, 122390, 122440, 122453, 122466, 122479, 122492, 122576, 122586, 122608, 122639, 122652,
-        122813, 122820, 122845, 122852, 122865, 122916, 122926, 122933, 122973, 123106, 123128, 123180, 123202, 123209, 123216, 123303,
-        123322, 123348, 123367, 123374, 123384, 123397, 123410, 123487, 123598, 123611, 123624, 123643, 123650, 123675, 123687, 123708,
-        123730, 123737, 123747, 123796, 123851, 123915, 123970, 124028, 124047, 124054, 124164, 124224, 124237, 124312, 124322, 124358,
-        124362, 124375, 124388, 124395, 124405, 124412, 124418, 124574, 124587, 124693, 124788, 124833, 124855, 124866, 124879, 124886,
-        124893, 124951, 125003, 125094, 125116, 125138, 125145, 125152, 125173, 125180, 125196, 125209, 125279, 125286, 125307, 125331,
-        125338, 125459, 125551, 125558, 125722, 125735, 125754, 125764, 125801, 125814, 125821, 125834, 125941, 125960, 125973, 126000,
-        126013, 126061, 126116, 126123, 126175, 126341, 126354, 126367, 126401, 126429, 126467, 126480, 126496, 126563, 126627, 126676,
-        126686, 126776, 126879, 126906, 126928, 126944, 126957, 127017, 127030, 127054, 127073, 127095, 127105, 127150, 127163, 127179,
-        127271, 127366, 127491, 127504, 127529, 127560, 127573, 127616, 127686, 127747, 127760, 127803, 127819, 127858, 127868, 127893,
-        127900, 127904, 127920, 127924, 127949, 128037, 128050, 128057, 128079, 128101, 128155, 128195, 128328, 128358, 128368, 128390,
-        128412, 128434, 128450, 128463, 128524, 128534, 128565, 128575, 128684, 128700, 128713, 128810, 128856, 128898, 128917, 128942,
-        128960, 128967, 128998, 129017, 129030, 129040, 129150, 129184, 129191, 129240, 129292, 129313, 129326, 129485, 129561, 129592,
-        129605, 129628, 129682, 129701, 129714, 129790, 129797, 129825, 129847, 129872, 129888, 129925, 129950, 129969, 130000, 130034,
-        130047, 130075, 130145, 130212, 130222, 130298, 130305, 130318, 130334, 130347, 130360, 130373, 130392, 130408, 130421, 130597,
-        130667, 130680, 130690, 130710, 130741, 130768, 130784, 130815, 130845, 130855, 130930, 130952, 130985, 131042, 131073, 131095,
-        131138, 131194, 131241, 131304, 131325, 131332, 131339, 131346, 131356, 131372, 131439, 131513, 131541, 131582, 131610, 131659,
-        131686, 131697, 131725, 131732, 131799, 131806, 131819, 131840, 131883, 131926, 131966, 131973, 131983, 131999, 132057, 132088,
-        132125, 132138, 132156, 132181, 132200, 132234, 132241, 132332, 132392, 132399, 132412, 132419, 132438, 132460, 132502, 132521,
-        132540, 132661, 132668, 132681, 132734, 132755, 132765, 132811, 132830, 132960, 132973, 132986, 133002, 133117, 133221, 133228,
-        133314, 133372, 133385, 133449, 133462, 133484, 133516, 133565, 133610, 133655, 133721, 133731, 133747, 133760, 133773, 133783,
-        133793, 133834, 133853, 133863, 133870, 133880, 133908, 133972, 134040, 134067, 134121, 134233, 134316, 134381, 134388, 134448,
-        134488, 134510, 134523, 134542, 134555, 134602, 134621, 134637, 134671, 134708, 134799, 134883, 134907, 134914, 134927, 134952,
-        134965, 134978, 134991, 134998, 135019, 135034, 135041, 135051, 135127, 135142, 135185, 135198, 135280, 135339, 135414, 135421,
-        135449, 135474, 135498, 135502, 135512, 135555, 135601, 135614, 135618, 135622, 135626, 0},
+    [ML_FR] = {1, 25, 50, 69, 82, 129, 170, 192, 222, 288, 348, 389, 414, 471, 503, 531,
+        579, 603, 659, 681, 709, 712, 733, 750, 994, 1005, 1015, 1043, 1088, 1173, 1237, 1315,
+        1391, 1399, 1547, 1698, 1724, 1734, 1740, 1780, 2025, 2039, 2212, 2225, 2230, 2257, 2273, 2340,
+        2436, 2445, 2456, 2468, 2486, 2502, 2525, 2537, 2552, 2564, 2588, 2600, 2615, 2630, 2643, 2666,
+        2674, 2701, 2731, 2785, 2824, 2877, 2914, 2967, 3023, 3104, 3126, 3168, 3217, 3260, 3312, 3365,
+        3415, 3463, 3521, 3556, 3592, 3648, 3684, 3716, 3745, 3785, 3802, 3810, 3829, 3889, 3908, 3930,
+        3952, 3972, 4060, 4081, 4120, 4131, 4317, 4326, 4347, 4357, 4375, 4448, 4458, 4466, 4520, 4669,
+        4693, 4764, 4790, 4800, 4807, 4904, 4922, 4948, 4973, 4977, 4992, 5002, 5015, 5104, 5227, 5240,
+        5251, 5273, 5285, 5309, 5327, 5356, 5373, 5381, 5395, 5450, 5509, 5580, 5649, 5728, 5750, 5761,
+        5867, 5941, 5952, 6056, 6071, 6105, 6110, 6127, 6142, 6150, 6158, 6166, 6174, 6188, 6297, 6393,
+        6436, 6456, 6468, 6481, 6488, 6492, 6570, 6634, 6716, 6739, 6758, 6778, 6788, 6810, 6823, 6842,
+        6856, 6920, 6929, 6951, 6986, 6992, 7128, 7224, 7243, 7256, 7279, 7286, 7342, 7357, 7367, 7385,
+        7493, 7516, 7524, 7552, 7565, 7612, 7684, 7692, 7747, 7765, 7782, 7816, 7843, 7855, 7879, 7982,
+        8079, 8160, 8176, 8277, 8407, 8428, 8445, 8460, 8477, 8539, 8547, 8574, 8597, 8621, 8638, 8687,
+        8702, 8730, 8834, 8941, 9076, 9091, 9129, 9154, 9166, 9214, 9289, 9364, 9376, 9433, 9447, 9461,
+        9477, 9480, 9484, 9504, 9508, 9535, 9624, 9643, 9650, 9675, 9696, 9739, 9784, 9964, 10001, 10014,
+        10031, 10056, 10077, 10100, 10120, 10214, 10223, 10253, 10272, 10385, 10404, 10414, 10474, 10534, 10555, 10577,
+        10604, 10612, 10638, 10660, 10675, 10686, 10791, 10828, 10836, 10863, 10878, 11068, 11164, 11205, 11215, 11235,
+        11291, 11304, 11326, 11420, 11435, 11454, 11483, 11502, 11531, 11543, 11576, 11655, 11728, 11739, 11825, 11835,
+        11855, 11868, 11889, 11908, 11923, 11944, 11964, 11977, 12150, 12225, 12249, 12268, 12294, 12338, 12363, 12383,
+        12419, 12457, 12469, 12548, 12576, 12602, 12628, 12656, 12696, 12767, 12829, 12896, 12925, 12933, 12950, 12960,
+        12974, 12993, 13068, 13140, 13162, 13209, 13239, 13306, 13330, 13347, 13374, 13389, 13481, 13496, 13511, 13531,
+        13580, 13629, 13666, 13674, 13685, 13707, 13795, 13820, 13850, 13865, 13878, 13901, 13916, 13922, 14005, 14086,
+        14093, 14102, 14109, 14126, 14151, 14191, 14217, 14235, 14366, 14377, 14398, 14466, 14492, 14502, 14561, 14587,
+        14694, 14703, 14721, 14739, 14846, 14940, 14948, 15051, 15123, 15142, 15164, 15200, 15247, 15296, 15348, 15432,
+        15443, 15461, 15477, 15500, 15511, 15526, 15569, 15589, 15608, 15625, 15636, 15652, 15719, 15876, 15953, 16017,
+        16030, 16101, 16157, 16197, 16212, 16238, 16263, 16299, 16322, 16336, 16377, 16487, 16558, 16582, 16590, 16608,
+        16633, 16649, 16665, 16682, 16695, 16719, 16734, 16744, 16753, 16834, 16850, 16893, 16905, 16928, 16961, 16967,
+        16973, 17009, 17066, 17080, 17086, 17093, 17101, 0},
+    [ML_DE] = {17119, 17141, 17162, 17185, 17198, 17237, 17278, 17300, 17343, 17396, 17451, 17487, 17513, 17562, 17594, 17612,
+        17655, 17682, 17736, 17750, 17776, 17779, 17799, 17816, 18033, 18044, 18054, 18082, 18126, 18203, 18262, 18322,
+        18380, 18390, 18533, 18679, 18705, 18717, 18726, 18769, 18969, 18980, 19153, 19165, 19177, 19197, 19213, 19266,
+        19354, 19360, 19368, 19387, 19400, 19410, 19420, 19431, 19445, 19457, 19473, 19487, 19501, 19516, 19529, 19543,
+        19553, 19581, 19616, 19657, 19692, 19731, 19768, 19816, 19864, 19943, 19968, 20012, 20064, 20112, 20178, 20231,
+        20281, 20328, 20373, 20413, 20456, 20507, 20551, 20580, 20609, 20657, 20675, 20686, 20701, 20764, 20781, 20798,
+        20816, 20832, 20924, 20942, 20988, 21008, 21180, 21188, 21230, 21242, 21254, 21322, 21331, 21342, 21387, 21528,
+        21555, 21618, 21644, 21654, 21663, 21756, 21775, 21799, 21823, 21830, 21837, 21855, 21873, 21958, 22081, 22100,
+        22117, 22144, 22153, 22178, 22191, 22212, 22239, 22248, 22261, 22301, 22351, 22428, 22488, 22578, 22593, 22600,
+        22671, 22739, 22745, 22840, 22853, 22886, 22891, 22903, 22924, 22936, 22950, 22959, 22967, 22981, 23086, 23184,
+        23225, 23238, 23248, 23264, 23279, 23285, 23351, 23409, 23501, 23520, 23539, 23548, 23561, 23586, 23595, 23610,
+        23623, 23691, 23699, 23719, 23743, 23747, 23893, 24004, 24021, 24045, 24067, 24076, 24133, 24147, 24160, 24183,
+        24274, 24296, 24308, 24340, 24352, 24401, 24473, 24482, 24528, 24542, 24555, 24599, 24623, 24643, 24660, 24740,
+        24822, 24884, 24899, 24990, 25102, 25123, 25139, 25157, 25176, 25238, 25248, 25269, 25294, 25315, 25333, 25381,
+        25394, 25415, 25518, 25624, 25745, 25761, 25800, 25823, 25838, 25889, 25955, 26026, 26036, 26085, 26100, 26116,
+        26132, 26135, 26139, 26152, 26156, 26175, 26274, 26291, 26299, 26317, 26341, 26389, 26434, 26578, 26604, 26612,
+        26627, 26649, 26671, 26692, 26707, 26794, 26803, 26835, 26848, 26949, 26965, 26979, 27027, 27071, 27091, 27109,
+        27134, 27143, 27164, 27183, 27196, 27207, 27310, 27337, 27345, 27365, 27379, 27546, 27630, 27672, 27682, 27702,
+        27749, 27765, 27782, 27864, 27878, 27891, 27915, 27933, 27965, 27977, 28002, 28087, 28153, 28171, 28255, 28262,
+        28276, 28291, 28309, 28324, 28332, 28346, 28361, 28371, 28536, 28609, 28634, 28655, 28672, 28712, 28737, 28752,
+        28790, 28822, 28834, 28921, 28943, 28971, 28998, 29019, 29056, 29116, 29167, 29226, 29251, 29263, 29274, 29280,
+        29289, 29305, 29382, 29452, 29476, 29519, 29559, 29619, 29639, 29652, 29678, 29692, 29785, 29802, 29819, 29841,
+        29878, 29914, 29956, 29970, 29987, 30015, 30079, 30111, 30148, 30156, 30168, 30189, 30203, 30209, 30293, 30366,
+        30376, 30385, 30394, 30409, 30429, 30476, 30500, 30519, 30660, 30668, 30689, 30748, 30774, 30784, 30840, 30863,
+        30959, 30966, 30981, 31001, 31103, 31198, 31207, 31300, 31367, 31381, 31394, 31430, 31474, 31519, 31569, 31645,
+        31652, 31664, 31673, 31682, 31693, 31706, 31747, 31768, 31781, 31794, 31805, 31828, 31885, 32019, 32098, 32165,
+        32172, 32231, 32274, 32301, 32321, 32336, 32350, 32398, 32425, 32445, 32483, 32597, 32680, 32703, 32709, 32718,
+        32744, 32756, 32769, 32779, 32789, 32810, 32823, 32831, 32843, 32919, 32937, 32978, 32988, 33011, 33051, 33058,
+        33067, 33096, 33150, 33166, 33171, 33179, 33186, 0},
+    [ML_IT] = {33200, 33222, 33246, 33269, 33282, 33320, 33357, 33375, 33420, 33475, 33529, 33564, 33587, 33646, 33685, 33701,
+        33746, 33770, 33828, 33842, 33862, 33865, 33885, 33905, 34134, 34144, 34152, 34175, 34215, 34287, 34342, 34415,
+        34486, 34495, 34636, 34780, 34808, 34816, 34822, 34869, 35083, 35093, 35258, 35276, 35281, 35305, 35323, 35383,
+        35484, 35493, 35503, 35518, 35536, 35551, 35566, 35578, 35598, 35611, 35633, 35646, 35663, 35678, 35689, 35709,
+        35717, 35741, 35767, 35808, 35845, 35885, 35920, 35968, 36023, 36098, 36121, 36162, 36212, 36255, 36303, 36353,
+        36387, 36430, 36470, 36500, 36534, 36589, 36619, 36643, 36667, 36710, 36722, 36729, 36745, 36813, 36833, 36857,
+        36879, 36897, 36987, 37008, 37044, 37055, 37224, 37233, 37255, 37264, 37277, 37352, 37362, 37373, 37412, 37542,
+        37574, 37643, 37668, 37676, 37682, 37774, 37796, 37824, 37849, 37856, 37871, 37888, 37909, 37995, 38111, 38130,
+        38145, 38175, 38187, 38211, 38227, 38258, 38283, 38291, 38304, 38364, 38427, 38504, 38572, 38654, 38678, 38686,
+        38765, 38834, 38841, 38941, 38954, 38989, 38995, 39006, 39025, 39032, 39039, 39047, 39053, 39071, 39179, 39273,
+        39311, 39320, 39329, 39342, 39349, 39355, 39425, 39482, 39569, 39588, 39604, 39625, 39634, 39655, 39670, 39691,
+        39708, 39770, 39778, 39799, 39833, 39837, 39972, 40068, 40082, 40107, 40121, 40130, 40190, 40200, 40209, 40222,
+        40316, 40339, 40348, 40382, 40397, 40451, 40518, 40527, 40590, 40600, 40615, 40648, 40668, 40689, 40711, 40806,
+        40900, 40974, 40992, 41085, 41202, 41220, 41238, 41250, 41264, 41322, 41334, 41362, 41380, 41407, 41423, 41480,
+        41500, 41523, 41626, 41732, 41859, 41877, 41917, 41941, 41959, 42006, 42076, 42141, 42158, 42208, 42225, 42239,
+        42258, 42261, 42264, 42286, 42290, 42317, 42403, 42422, 42427, 42446, 42468, 42522, 42556, 42723, 42762, 42771,
+        42788, 42811, 42831, 42851, 42873, 42967, 42976, 43006, 43025, 43137, 43155, 43166, 43222, 43273, 43294, 43312,
+        43330, 43340, 43365, 43384, 43402, 43413, 43510, 43542, 43547, 43567, 43582, 43751, 43838, 43884, 43893, 43912,
+        43964, 43979, 43998, 44088, 44099, 44118, 44149, 44166, 44209, 44217, 44241, 44308, 44378, 44391, 44482, 44491,
+        44509, 44537, 44559, 44579, 44587, 44601, 44618, 44624, 44798, 44858, 44870, 44890, 44910, 44946, 44963, 44980,
+        45026, 45052, 45060, 45146, 45169, 45191, 45208, 45231, 45273, 45330, 45378, 45443, 45469, 45477, 45488, 45494,
+        45503, 45519, 45590, 45654, 45681, 45720, 45765, 45826, 45845, 45856, 45880, 45891, 45979, 45995, 46011, 46032,
+        46079, 46126, 46172, 46178, 46187, 46209, 46282, 46309, 46342, 46350, 46362, 46382, 46397, 46405, 46489, 46572,
+        46579, 46588, 46595, 46614, 46636, 46675, 46699, 46717, 46837, 46846, 46862, 46933, 46954, 46964, 47025, 47050,
+        47151, 47159, 47177, 47198, 47309, 47406, 47412, 47499, 47556, 47577, 47592, 47637, 47681, 47731, 47783, 47860,
+        47870, 47888, 47903, 47918, 47929, 47942, 47982, 48001, 48015, 48027, 48038, 48056, 48114, 48247, 48327, 48394,
+        48408, 48474, 48526, 48568, 48581, 48608, 48628, 48689, 48707, 48723, 48763, 48864, 48939, 48962, 48972, 48992,
+        49026, 49045, 49063, 49084, 49103, 49133, 49147, 49156, 49163, 49233, 49247, 49285, 49291, 49322, 49368, 49376,
+        49383, 49418, 49475, 49492, 49497, 49503, 49509, 0},
+    [ML_ES] = {49527, 49549, 49571, 49587, 49601, 49638, 49669, 49688, 49720, 49765, 49804, 49831, 49857, 49903, 49931, 49953,
+        50004, 50027, 50085, 50103, 50120, 50123, 50141, 50159, 50389, 50400, 50409, 50432, 50473, 50546, 50602, 50677,
+        50755, 50764, 50909, 51057, 51084, 51092, 51099, 51154, 51361, 51372, 51557, 51578, 51583, 51606, 51625, 51684,
+        51775, 51781, 51790, 51805, 51822, 51836, 51850, 51857, 51876, 51886, 51910, 51926, 51946, 51964, 51981, 52005,
+        52014, 52037, 52062, 52104, 52140, 52180, 52213, 52262, 52315, 52391, 52411, 52455, 52499, 52549, 52600, 52648,
+        52682, 52725, 52768, 52801, 52837, 52886, 52917, 52941, 52968, 53006, 53021, 53027, 53042, 53090, 53114, 53142,
+        53168, 53193, 53283, 53295, 53333, 53344, 53497, 53506, 53529, 53539, 53555, 53624, 53634, 53640, 53682, 53813,
+        53842, 53905, 53929, 53939, 53946, 54038, 54054, 54082, 54107, 54115, 54129, 54151, 54177, 54266, 54388, 54412,
+        54435, 54471, 54486, 54512, 54531, 54560, 54574, 54581, 54594, 54647, 54700, 54771, 54836, 54908, 54928, 54938,
+        55038, 55110, 55117, 55229, 55242, 55281, 55288, 55302, 55322, 55330, 55339, 55347, 55353, 55371, 55488, 55596,
+        55640, 55653, 55663, 55678, 55695, 55701, 55759, 55821, 55906, 55925, 55941, 55966, 55975, 55999, 56017, 56041,
+        56058, 56120, 56128, 56149, 56185, 56188, 56326, 56427, 56444, 56463, 56482, 56491, 56541, 56558, 56567, 56581,
+        56684, 56704, 56713, 56743, 56755, 56802, 56861, 56869, 56916, 56929, 56945, 56977, 56996, 57009, 57032, 57120,
+        57202, 57271, 57291, 57390, 57514, 57533, 57551, 57568, 57584, 57643, 57652, 57672, 57700, 57725, 57741, 57798,
+        57816, 57843, 57955, 58070, 58183, 58193, 58231, 58254, 58265, 58326, 58405, 58469, 58480, 58541, 58557, 58574,
+        58590, 58598, 58601, 58618, 58622, 58645, 58731, 58753, 58759, 58780, 58801, 58860, 58905, 59069, 59113, 59126,
+        59144, 59169, 59191, 59215, 59238, 59312, 59321, 59353, 59370, 59477, 59495, 59506, 59553, 59597, 59616, 59635,
+        59653, 59666, 59692, 59709, 59726, 59737, 59833, 59868, 59874, 59897, 59913, 60087, 60173, 60209, 60218, 60237,
+        60290, 60303, 60323, 60415, 60427, 60448, 60474, 60493, 60530, 60540, 60568, 60643, 60701, 60712, 60794, 60803,
+        60823, 60839, 60860, 60880, 60890, 60906, 60923, 60930, 61091, 61157, 61176, 61196, 61222, 61258, 61278, 61295,
+        61335, 61362, 61371, 61447, 61473, 61497, 61513, 61539, 61578, 61641, 61695, 61758, 61789, 61799, 61819, 61826,
+        61836, 61852, 61925, 61992, 62017, 62061, 62093, 62153, 62172, 62184, 62205, 62217, 62294, 62310, 62326, 62347,
+        62402, 62457, 62500, 62507, 62517, 62538, 62611, 62634, 62663, 62673, 62685, 62708, 62724, 62730, 62814, 62894,
+        62902, 62911, 62917, 62932, 62951, 62997, 63024, 63043, 63173, 63179, 63202, 63254, 63282, 63297, 63358, 63382,
+        63465, 63473, 63488, 63508, 63622, 63727, 63732, 63832, 63895, 63920, 63941, 63987, 64035, 64079, 64124, 64203,
+        64212, 64229, 64243, 64257, 64268, 64281, 64330, 64350, 64362, 64371, 64381, 64397, 64459, 64602, 64690, 64765,
+        64780, 64832, 64876, 64911, 64928, 64948, 64964, 64996, 65018, 65035, 65079, 65177, 65258, 65281, 65289, 65310,
+        65333, 65349, 65363, 65379, 65399, 65430, 65444, 65453, 65460, 65536, 65550, 65589, 65597, 65621, 65654, 65662,
+        65676, 65716, 65769, 65787, 65792, 65797, 65803, 0},
+    [ML_AR] = {65821, 65872, 65906, 65940, 65956, 66013, 66070, 66096, 66151, 66222, 66293, 66333, 66359, 66447, 66504, 66532,
+        66603, 66638, 66732, 66750, 66783, 66787, 66810, 66835, 67150, 67168, 67185, 67228, 67294, 67416, 67511, 67587,
+        67665, 67691, 67863, 68038, 68074, 68085, 68100, 68180, 68475, 68493, 68741, 68761, 68774, 68822, 68838, 68923,
+        69051, 69066, 69081, 69111, 69144, 69166, 69201, 69214, 69240, 69266, 69292, 69312, 69334, 69356, 69376, 69404,
+        69415, 69439, 69466, 69515, 69555, 69616, 69649, 69707, 69773, 69849, 69874, 69910, 69959, 70015, 70085, 70136,
+        70180, 70239, 70284, 70317, 70348, 70390, 70439, 70463, 70497, 70542, 70563, 70578, 70600, 70674, 70711, 70750,
+        70789, 70826, 70973, 70989, 71042, 71064, 71331, 71340, 71385, 71396, 71418, 71509, 71524, 71542, 71604, 71809,
+        71858, 71957, 72003, 72016, 72023, 72147, 72176, 72213, 72246, 72255, 72264, 72295, 72328, 72443, 72615, 72648,
+        72679, 72719, 72734, 72788, 72807, 72856, 72897, 72904, 72924, 72993, 73067, 73157, 73242, 73354, 73383, 73400,
+        73546, 73622, 73635, 73774, 73789, 73833, 73844, 73864, 73886, 73897, 73917, 73938, 73944, 73966, 74126, 74260,
+        74323, 74345, 74360, 74383, 74403, 74416, 74522, 74613, 74737, 74766, 74795, 74821, 74838, 74873, 74893, 74919,
+        74939, 75032, 75051, 75077, 75115, 75128, 75307, 75447, 75475, 75502, 75522, 75544, 75626, 75648, 75659, 75688,
+        75853, 75881, 75900, 75942, 75964, 76037, 76142, 76168, 76266, 76292, 76315, 76373, 76419, 76445, 76469, 76583,
+        76697, 76780, 76800, 76936, 77099, 77128, 77160, 77183, 77201, 77275, 77286, 77310, 77343, 77394, 77416, 77474,
+        77496, 77534, 77670, 77809, 78020, 78052, 78107, 78145, 78166, 78244, 78355, 78442, 78465, 78543, 78564, 78582,
+        78609, 78620, 78631, 78653, 78664, 78703, 78810, 78841, 78848, 78875, 78902, 78949, 79010, 79244, 79289, 79309,
+        79332, 79365, 79398, 79438, 79464, 79577, 79597, 79656, 79683, 79846, 79874, 79895, 79990, 80071, 80095, 80125,
+        80156, 80169, 80210, 80238, 80262, 80282, 80462, 80507, 80516, 80550, 80581, 80812, 80922, 80970, 80992, 81024,
+        81104, 81136, 81158, 81278, 81300, 81334, 81381, 81416, 81473, 81499, 81545, 81643, 81751, 81777, 81883, 81896,
+        81920, 81950, 81978, 82010, 82026, 82046, 82068, 82081, 82356, 82459, 82479, 82514, 82541, 82577, 82602, 82624,
+        82688, 82749, 82765, 82863, 82897, 82941, 82985, 83019, 83069, 83148, 83218, 83298, 83329, 83344, 83362, 83369,
+        83379, 83401, 83519, 83637, 83664, 83725, 83781, 83867, 83898, 83909, 83956, 83979, 84084, 84104, 84124, 84149,
+        84222, 84295, 84343, 84352, 84364, 84395, 84504, 84541, 84597, 84613, 84633, 84668, 84696, 84707, 84828, 84920,
+        84931, 84950, 84961, 84981, 85012, 85061, 85090, 85110, 85330, 85341, 85369, 85453, 85486, 85506, 85603, 85640,
+        85799, 85819, 85847, 85877, 86052, 86201, 86208, 86349, 86442, 86466, 86490, 86543, 86599, 86671, 86749, 86857,
+        86872, 86905, 86927, 86962, 86982, 86997, 87055, 87075, 87089, 87100, 87120, 87155, 87229, 87404, 87524, 87618,
+        87629, 87706, 87776, 87823, 87847, 87878, 87902, 87972, 88006, 88036, 88098, 88250, 88377, 88412, 88423, 88443,
+        88471, 88499, 88525, 88551, 88571, 88602, 88629, 88644, 88653, 88762, 88780, 88848, 88855, 88896, 88946, 88960,
+        88986, 89051, 89112, 89141, 89152, 89163, 89174, 0},
+    [ML_PT] = {89191, 89217, 89241, 89260, 89274, 89314, 89349, 89365, 89403, 89456, 89504, 89533, 89562, 89617, 89648, 89667,
+        89710, 89735, 89800, 89816, 89836, 89839, 89859, 89876, 90106, 90117, 90128, 90155, 90200, 90271, 90326, 90380,
+        90437, 90447, 90587, 90730, 90754, 90762, 90769, 90808, 91025, 91036, 91214, 91236, 91241, 91266, 91285, 91339,
+        91436, 91442, 91451, 91465, 91484, 91499, 91519, 91526, 91546, 91559, 91584, 91598, 91615, 91631, 91644, 91666,
+        91675, 91705, 91737, 91786, 91830, 91877, 91914, 91965, 92021, 92103, 92129, 92179, 92229, 92284, 92339, 92393,
+        92443, 92492, 92539, 92575, 92612, 92665, 92700, 92730, 92759, 92804, 92819, 92827, 92842, 92903, 92927, 92954,
+        92980, 93003, 93095, 93112, 93142, 93153, 93319, 93328, 93350, 93360, 93375, 93444, 93454, 93463, 93499, 93644,
+        93668, 93735, 93762, 93772, 93779, 93879, 93906, 93927, 93953, 93961, 93975, 93992, 94012, 94097, 94210, 94229,
+        94245, 94275, 94283, 94310, 94322, 94343, 94364, 94371, 94384, 94434, 94494, 94560, 94624, 94698, 94720, 94730,
+        94819, 94882, 94889, 94978, 94991, 95018, 95024, 95035, 95054, 95061, 95069, 95077, 95083, 95097, 95205, 95301,
+        95343, 95359, 95368, 95383, 95390, 95395, 95465, 95526, 95617, 95635, 95650, 95666, 95675, 95695, 95706, 95723,
+        95738, 95802, 95810, 95829, 95861, 95864, 95990, 96081, 96089, 96112, 96139, 96154, 96210, 96223, 96232, 96247,
+        96352, 96375, 96384, 96410, 96417, 96462, 96529, 96537, 96591, 96607, 96619, 96651, 96666, 96679, 96695, 96782,
+        96864, 96930, 96949, 97043, 97156, 97177, 97197, 97209, 97220, 97270, 97285, 97303, 97324, 97350, 97363, 97404,
+        97420, 97447, 97546, 97648, 97775, 97791, 97827, 97850, 97861, 97909, 97985, 98047, 98058, 98113, 98130, 98144,
+        98163, 98166, 98171, 98185, 98189, 98215, 98295, 98313, 98319, 98335, 98355, 98409, 98443, 98619, 98656, 98664,
+        98682, 98706, 98727, 98751, 98772, 98853, 98861, 98893, 98912, 99023, 99039, 99050, 99104, 99155, 99175, 99194,
+        99217, 99221, 99244, 99264, 99280, 99291, 99391, 99429, 99434, 99454, 99467, 99621, 99711, 99749, 99760, 99781,
+        99835, 99850, 99869, 99953, 99963, 99977, 100005, 100022, 100054, 100064, 100088, 100159, 100213, 100224, 100320, 100330,
+        100347, 100362, 100373, 100394, 100402, 100416, 100431, 100438, 100626, 100687, 100703, 100725, 100747, 100779, 100798, 100813,
+        100841, 100868, 100874, 100942, 100963, 100984, 101011, 101032, 101063, 101115, 101158, 101220, 101248, 101254, 101270, 101279,
+        101292, 101308, 101381, 101448, 101474, 101517, 101552, 101612, 101641, 101653, 101675, 101687, 101771, 101783, 101795, 101820,
+        101872, 101924, 101957, 101963, 101972, 101991, 102064, 102086, 102113, 102121, 102133, 102156, 102171, 102177, 102253, 102332,
+        102340, 102349, 102355, 102371, 102393, 102428, 102452, 102467, 102598, 102606, 102619, 102676, 102694, 102703, 102764, 102784,
+        102884, 102892, 102911, 102920, 103030, 103128, 103134, 103229, 103296, 103321, 103343, 103375, 103418, 103461, 103512, 103584,
+        103593, 103612, 103627, 103647, 103658, 103671, 103713, 103735, 103752, 103761, 103771, 103788, 103847, 103985, 104065, 104131,
+        104145, 104209, 104264, 104307, 104323, 104349, 104373, 104422, 104446, 104465, 104499, 104602, 104696, 104719, 104725, 104745,
+        104767, 104784, 104801, 104817, 104834, 104862, 104884, 104892, 104898, 104970, 104984, 105023, 105030, 105052, 105096, 105104,
+        105115, 105150, 105196, 105214, 105219, 105225, 105232, 0},
+    [ML_ZH] = {105249, 105277, 105298, 105316, 105337, 105375, 105413, 105436, 105469, 105523, 105577, 105616, 105635, 105683, 105716, 105737,
+        105791, 105818, 105881, 105902, 105932, 105936, 105958, 105980, 106205, 106214, 106222, 106247, 106290, 106365, 106424, 106478,
+        106535, 106542, 106688, 106837, 106856, 106863, 106876, 106922, 107137, 107147, 107304, 107317, 107324, 107343, 107357, 107397,
+        107480, 107493, 107503, 107519, 107535, 107548, 107561, 107568, 107581, 107594, 107607, 107619, 107631, 107643, 107655, 107668,
+        107675, 107693, 107714, 107750, 107780, 107814, 107841, 107878, 107924, 107992, 108008, 108039, 108070, 108098, 108147, 108187,
+        108212, 108243, 108282, 108304, 108329, 108354, 108379, 108397, 108413, 108438, 108454, 108461, 108477, 108527, 108540, 108553,
+        108566, 108579, 108663, 108673, 108704, 108717, 108878, 108885, 108910, 108917, 108930, 108981, 108991, 108998, 109038, 109171,
+        109193, 109245, 109267, 109274, 109281, 109368, 109387, 109413, 109432, 109439, 109449, 109462, 109475, 109552, 109663, 109676,
+        109689, 109708, 109715, 109740, 109752, 109773, 109795, 109802, 109812, 109861, 109916, 109980, 110035, 110093, 110112, 110119,
+        110229, 110289, 110302, 110377, 110387, 110423, 110427, 110440, 110453, 110460, 110470, 110477, 110483, 110496, 110602, 110697,
+        110742, 110764, 110775, 110788, 110795, 110802, 110860, 110912, 111003, 111025, 111047, 111054, 111061, 111082, 111089, 111105,
+        111118, 111188, 111195, 111216, 111240, 111247, 111368, 111460, 111467, 111480, 111499, 111509, 111546, 111559, 111566, 111579,
+        111686, 111705, 111718, 111745, 111758, 111806, 111861, 111868, 111920, 111933, 111946, 111980, 112008, 112021, 112037, 112104,
+        112168, 112217, 112227, 112317, 112420, 112447, 112469, 112485, 112498, 112558, 112571, 112595, 112614, 112636, 112646, 112691,
+        112704, 112720, 112812, 112907, 113032, 113045, 113070, 113101, 113114, 113157, 113227, 113288, 113301, 113344, 113360, 113370,
+        113395, 113402, 113406, 113422, 113426, 113451, 113539, 113552, 113559, 113581, 113603, 113657, 113697, 113830, 113860, 113870,
+        113892, 113914, 113936, 113952, 113965, 114026, 114036, 114067, 114077, 114186, 114202, 114215, 114261, 114303, 114322, 114347,
+        114365, 114372, 114403, 114422, 114435, 114445, 114555, 114589, 114596, 114617, 114630, 114789, 114865, 114896, 114909, 114932,
+        114986, 115005, 115018, 115094, 115101, 115117, 115142, 115161, 115192, 115205, 115233, 115303, 115370, 115380, 115456, 115463,
+        115476, 115492, 115505, 115518, 115531, 115550, 115566, 115579, 115755, 115825, 115838, 115848, 115868, 115899, 115926, 115942,
+        115973, 116003, 116013, 116088, 116110, 116143, 116174, 116196, 116239, 116295, 116342, 116405, 116426, 116433, 116440, 116447,
+        116457, 116473, 116540, 116614, 116642, 116683, 116711, 116760, 116787, 116798, 116826, 116833, 116900, 116907, 116920, 116941,
+        116984, 117027, 117067, 117074, 117084, 117100, 117158, 117189, 117226, 117239, 117257, 117282, 117301, 117308, 117399, 117459,
+        117466, 117479, 117486, 117505, 117527, 117569, 117588, 117607, 117728, 117735, 117748, 117801, 117822, 117832, 117878, 117897,
+        118027, 118040, 118053, 118069, 118184, 118288, 118295, 118381, 118439, 118452, 118465, 118487, 118519, 118564, 118609, 118675,
+        118685, 118701, 118714, 118727, 118737, 118747, 118788, 118807, 118817, 118824, 118834, 118862, 118916, 119028, 119111, 119176,
+        119183, 119243, 119283, 119305, 119318, 119337, 119350, 119397, 119416, 119432, 119466, 119557, 119641, 119665, 119672, 119685,
+        119710, 119723, 119736, 119749, 119756, 119777, 119792, 119799, 119809, 119885, 119900, 119943, 119950, 119978, 120003, 120007,
+        120017, 120060, 120106, 120119, 120123, 120127, 120131, 0},
     [ML_AUTO] = {0},
 };

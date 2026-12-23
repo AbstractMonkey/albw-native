@@ -474,8 +474,9 @@ static inline const char *pace_sub_reason_name(int r) {
         N_(NOTE, "legacy pacing"),
         /* TR: why 120 pictures a second are not possible: the setting VSync is off */
         N_(NOTE, "vsync off"),
-        /* TR: why 120 pictures a second are not possible: the display's refresh rate is another one */
-        N_(NOTE, "not a 120 Hz display"),
+        /* TR: why 120 pictures a second are not possible: the display is set to another refresh rate now; perhaps it can
+         * do 120 Hz */
+        N_(NOTE, "the display does not run at 120 Hz"),
         /* TR: why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display */
         N_(NOTE, "swap interval 1 refused"),
         /* TR: why 120 pictures a second are not possible */

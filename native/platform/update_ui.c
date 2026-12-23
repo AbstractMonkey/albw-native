@@ -402,25 +402,29 @@ void update_ui_status_text(char *buf, size_t n) {
     char v[ALBW_UPD_VER_MAX + 2];
     update_ui_ensure();
     if (!n) return;
-    if (!g_upd.enabled) { ui_fmt(buf, n, "%s", TR(VALUE, "Updates: not checked (off)")); return; }
+    if (!g_upd.enabled) {
+        /* TR: beside "Update status": the game did not look for an update, because "Auto check for updates" is off */
+        ui_fmt(buf, n, "%s", TR(VALUE, "Not checked (off)"));
+        return;
+    }
     if (update_ui_available(v, sizeof v)) {
-        /* TR: a new version can be had, Enter opens its release notes; %s is the version, e.g. "v0.8.0" */
-        ui_fmt(buf, n, TRF(VALUE, "%s available (Enter: release notes)"), v);
+        /* TR: beside "Update status": a new version can be had; %s is the version, e.g. "v0.8.0" */
+        ui_fmt(buf, n, TRF(VALUE, "%s available"), v);
         return;
     }
     if (!g_upd.have_cache || !g_upd.cache.latest_ver[0]) {
-        /* TR: no look for a new version yet; Enter opens the web page with all versions */
-        ui_fmt(buf, n, "%s", TR(VALUE, "Not checked yet (Enter: releases)"));
+        /* TR: beside "Update status": the game has not looked for an update yet */
+        ui_fmt(buf, n, "%s", TR(VALUE, "Not checked yet"));
         return;
     }
     AlbwUpdVer cur;
     if (albw_upd_parse_ver(g_upd.cur_ver, &cur)) {   /* a dev build without a version: just name the latest */
-        /* TR: Enter opens its web page; %s is the newest version, e.g. "v0.8.0" */
-        ui_fmt(buf, n, TRF(VALUE, "Latest release: %s (Enter: open)"), g_upd.cache.latest_ver);
+        /* TR: beside "Update status": %s is the newest version there is, e.g. "v0.8.0" */
+        ui_fmt(buf, n, TRF(VALUE, "Latest: %s"), g_upd.cache.latest_ver);
         return;
     }
-    /* TR: %s is the newest version, the one that runs, e.g. "v0.8.0" */
-    ui_fmt(buf, n, TRF(VALUE, "Up to date (latest %s)"), g_upd.cache.latest_ver);
+    /* TR: beside "Update status": no newer version than the one that runs; %s is the newest one, e.g. "v0.8.0" */
+    ui_fmt(buf, n, TRF(VALUE, "Up to date (%s)"), g_upd.cache.latest_ver);
 }
 
 int update_ui_banner_due(void) {

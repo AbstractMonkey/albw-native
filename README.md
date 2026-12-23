@@ -450,7 +450,7 @@ Keep several sets of save files and switch between them in the game. Make a fold
 to the game's `save` folder (`~/.local/share/albw-port/save-sets`) and put one folder per set in it
 (for example `Hyrule`, `TurtleLCastle`), each holding `Save_0.bin` to `Save_2.bin` and
 `SaveCommon.bin`. In the game press `Esc > File > Save folder` to pick one, then **Switch save
-folder** and confirm **Apply save set & restart?**. The current save files are backed up to `save-backup/<time>/` (only when
+folder** and confirm **Replace saves & restart?**. The current save files are backed up to `save-backup/<time>/` (only when
 they differ from the set), the set is copied in and the game restarts, so every attempt starts from
 the same files.
 
