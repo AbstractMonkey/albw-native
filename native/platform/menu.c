@@ -191,8 +191,9 @@ static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
  * the help's and the footer's again */
 static MENU_NOINLINE void menu_note_drawn(void) {
     static int cur, sel;
-    if (g_menu_note_new) cur = g_menu_cur, sel = g_menu_sel;
-    else if (cur != g_menu_cur || sel != g_menu_sel) g_menu_note_live[0] = 0;
+    int at = g_menu_lang_focus ? -1 : g_menu_sel;   /* -1: the language button */
+    if (g_menu_note_new) cur = g_menu_cur, sel = at;
+    else if (cur != g_menu_cur || sel != at) g_menu_note_live[0] = 0;
     g_menu_note_new = 0;
 }
 
