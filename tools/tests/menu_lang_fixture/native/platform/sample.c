@@ -43,13 +43,13 @@ static void sample_actions(int on, const char *err) {
     menu_set_note(TRF(NOTE, "Cannot save: %s"), err);
     menu_set_note(on ? TRF(NOTE, "Zoom %d%% saved") : /* TR: %s is a folder, e.g. "~/save-sets" */ TRF(NOTE, "No sets in %s"), on);
     menu_set_note("%s", TR(NOTE, "Lost on \"Reset\": are you sure?"));
-    ui_osd_toast(TR(TOAST, "Save state (F6)"), TR(TOAST, "Off"), 1, 1500);
+    ui_osd_toast(N_(TOAST, "Save state (F6)"), TR(TOAST, "Off"), 1, 1500);
+    ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture"), err, 1, 1500);   /* one word in French */
     static const char *const sent[] = { NF_(VALUE, "Slot %d") };
     const char *const note[] = { TRV(UI_NE_TITLE), "%d" };
     const char *what = on ? TR(PILL, "Off") : sample_state(on);
     ui_fmt(g_legend, sizeof g_legend, TRFV(sent[0]), on);
-    snprintf(g_s.name, sizeof g_s.name, "%s", sdl_name() ? sdl_name() : N_(VALUE, "Controller"));
-    ui_text(0, 0, 0, 0, TRV(g_s.name));
+    ui_text(0, 0, 0, 0, sdl_name() ? sdl_name() : TR(VALUE, "Controller"));
     g_s.err = N_(PILL, "Off");
     ui_text(0, 0, 0, 0, TRV(g_s.err));
     ui_text(0, 0, 0, 0, note[0]);

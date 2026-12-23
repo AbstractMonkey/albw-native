@@ -1243,6 +1243,15 @@ suite_layout() {
             native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
             -lm -lz -o "$TMP/menu_rows_test$m" || return 1
         "$TMP/menu_rows_test$m" || return 1
+        # ... and in a program without savestate.c: platform.c's own bodies of its functions (AGENTS.md section 1)
+        sed -n '/ALBW_SS_HOOKS_BLOCK_BEGIN/,/ALBW_SS_HOOKS_BLOCK_END/p' native/platform/platform.c > "$TMP/ss_hooks_block.inc" || return 1
+        grep -q 'albw_ss_slot_when(int slot' "$TMP/ss_hooks_block.inc" || { echo "platform.c: no ALBW_SS_HOOKS_BLOCK" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -fno-strict-aliasing \
+            -DNO_SAVE_STATES -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
+            -lm -lz -o "$TMP/menu_rows_nostate$m" || return 1
+        "$TMP/menu_rows_nostate$m" || return 1
         # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
         sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
         grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1

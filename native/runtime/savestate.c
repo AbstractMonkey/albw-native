@@ -1318,10 +1318,9 @@ void albw_ss_request(int op, int slot) {
     int overflowed = g_ranges_overflow;
     pthread_mutex_unlock(&g_reg_m);
     if (overflowed) {
-        note(op == SS_SAVE ? SS_NOTE_SAVE_FAILED : SS_NOTE_LOAD_FAILED, slot,
-             op == SS_SAVE ? "Save state %d failed: range table overflow (%d dropped, limit %d)"
-                           : "Cannot load state %d: range table overflow (%d dropped, limit %d)",
-             slot + 1, overflowed, SS_MAX_RANGES);
+        note(op == SS_SAVE ? SS_NOTE_SAVE_REFUSED : SS_NOTE_LOAD_FAILED, slot,
+             "Cannot %s state %d: range table overflow (%d dropped, limit %d)",
+             op == SS_SAVE ? "save" : "load", slot + 1, overflowed, SS_MAX_RANGES);
         return;
     }
     ss_state_dir();   /* named here, before the request runs inside do_save / do_load */

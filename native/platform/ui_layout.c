@@ -291,6 +291,11 @@ int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
         /* TR: a save state could not be made; %d is its slot, %s the reason in English, e.g. "cannot write state" */
         ui_fmt(buf, n, TRF(TOAST, "Save state %d failed: %s"), slot + 1, why);
         return 2;
+    case SS_NOTE_SAVE_REFUSED:
+        /* TR: no save state can be made until the game is started again; %d is the slot, %s the reason in English, e.g.
+         * "range table overflow (1 dropped, limit 256)" */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot save state %d: %s"), slot + 1, why);
+        return 2;
     case SS_NOTE_LOAD_EMPTY:
         /* TR: %d is the save-state slot, which holds nothing */
         ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: empty"), slot + 1);

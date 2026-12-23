@@ -11,6 +11,7 @@ __attribute__((weak)) void albw_sched_block_end(void) {}
 #include "../render/render.h"
 #include "../render/interp.h"   /* render_cfg_gen bumps (interp_note_cfg_event): resize, zoom, pause, display; debug present */
 #include "../render/prog_cache.h"
+#include "../runtime/savestate.h"   /* SS_NOTE_NONE */
 /* render/interp.c's render_cfg_gen bumps: no-ops in builds without the renderer (asset viewer) */
 __attribute__((weak)) void interp_note_cfg_event(InterpCfgEvent ev) { (void)ev; }
 __attribute__((weak)) int interp_note_present_geom(const int *sig, int n) { (void)sig; (void)n; return 0; }
@@ -502,13 +503,21 @@ int g_dbg_eft_off, g_dbg_fog_off;
 static int g_dbg_show_fps, g_dbg_speed = 100;
 /* save states (native/runtime/savestate.c; weak: the asset viewer has none): F6 save, F7 load,
  * F8 next slot, File menu */
+/* ALBW_SS_HOOKS_BLOCK_BEGIN: to ALBW_SS_HOOKS_BLOCK_END (platform/test/menu_rows_test.c, -DNO_SAVE_STATES) */
 __attribute__((weak)) void albw_ss_request(int op, int slot);
 __attribute__((weak)) void albw_ss_frame_point(void);
-__attribute__((weak)) int albw_ss_slot_when(int slot, int64_t *when, int *older);
+__attribute__((weak)) int albw_ss_slot_when(int slot, int64_t *when, int *older) {
+    (void)slot, *when = 0, *older = 0;
+    return -2;   /* no save states in this program */
+}
 __attribute__((weak)) int albw_ss_slot_path(int slot, char *buf, size_t n);
 __attribute__((weak)) const char *albw_ss_note(void);
 __attribute__((weak)) uint32_t albw_ss_note_seq(void) { return 0; }
-__attribute__((weak)) int albw_ss_note_kind(int *slot, const char **reason);
+__attribute__((weak)) int albw_ss_note_kind(int *slot, const char **reason) {
+    *slot = 0, *reason = "";
+    return SS_NOTE_NONE;
+}
+/* ALBW_SS_HOOKS_BLOCK_END */
 #define SS_SLOTS_UI 10
 static int g_ss_slot;
 static char g_title_fps[160];
@@ -1767,8 +1776,8 @@ static int g_title_prompt;     /* the bottom screen shows "Press A" */
 static long g_title_pending;   /* frame of the press that is waiting for the file list, 0 = none */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
 static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
-static __attribute__((noinline)) void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms);
-static void ui_osd_on_off(const char *label, int on);
+static __attribute__((noinline)) void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
+static void ui_osd_on_off(const char *name, int on);
 static void menu_update_opened(void);   /* menu.c */
 static __attribute__((noinline)) void ui_osd_draw(const Layout *l);
 static __attribute__((noinline)) void ui_draw_prewarm_card(SDL_Window *target, int ww, int wh, int done, int total);
@@ -2178,7 +2187,7 @@ static __attribute__((noinline)) int plat_fullscreen_toggle(int scancode_to_supp
     if (g_separate && !layout_separate_visible(&g_layout_cfg, SCREEN_TOP)) return 0;
     int on = !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN);
     plat_fullscreen_set(on);
-    ui_osd_on_off(TR(TOAST, "Fullscreen"), on);
+    ui_osd_on_off(N_(TOAST, "Fullscreen"), on);
     return 1;
 #endif
 }
@@ -2202,7 +2211,7 @@ static void plat_zoom_key(int step) {
         char zbuf[16];
         ui_fmt(zbuf, sizeof zbuf, "%d%%", g_layout_cfg.zoom);
         /* TR: how far away the camera is, as in "Camera zoom out" */
-        ui_osd_toast(TR(TOAST, "Zoom"), zbuf, 0, 1500);
+        ui_osd_toast(N_(TOAST, "Zoom"), zbuf, 0, 1500);
     }
 }
 /* render.c render_frame_end: after the present, before the next frame's game update builds its
@@ -2454,7 +2463,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 if (g_layout_cfg.single_screen) plat_single_screen_set(0);   /* F5 leaves single-screen mode */
                 else plat_set_windows(!g_separate, 1);
                 /* TR: the windows in which the game shows its two screens, not Microsoft Windows */
-                ui_osd_toast(TR(TOAST, "Windows"),
+                ui_osd_toast(N_(TOAST, "Windows"),
                              /* TR: one window that shows one of the two screens at a time */
                              g_layout_cfg.single_screen ? TR(TOAST, "Single") :
                              /* TR: a window for each of the two screens */
@@ -2474,7 +2483,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 g_ss_slot = (g_ss_slot + ((mod & SDL_KMOD_SHIFT) ? SS_SLOTS_UI - 1 : 1)) % SS_SLOTS_UI;
                 ui_fmt(sbuf, sizeof sbuf, TRF(TOAST, "Slot %d"), g_ss_slot + 1);
                 /* TR: the slot that Save state and Load state use */
-                ui_osd_toast(TR(TOAST, "Save Slot"), sbuf, 0, 1500);
+                ui_osd_toast(N_(TOAST, "Save Slot"), sbuf, 0, 1500);
                 fprintf(stderr, "savestate: slot %d\n", g_ss_slot + 1);
             }
             return 1;
@@ -2486,7 +2495,7 @@ static int plat_layout_event(const SDL_Event *e) {
                                    res == 1 ? /* TR: a picture of the top screen */ TR(TOAST, "Saved top only") :
                                    res == 2 ? /* TR: a picture of the bottom screen */ TR(TOAST, "Saved bottom only") :
                                    TR(TOAST, "Save failed");
-                ui_osd_toast(TR(TOAST, "Screenshot"), what, res == 3 ? 1 : res == 1 || res == 2 ? 0 : 2, 1800);
+                ui_osd_toast(N_(TOAST, "Screenshot"), what, res == 3 ? 1 : res == 1 || res == 2 ? 0 : 2, 1800);
             }
             return 1;
         }
@@ -2494,7 +2503,7 @@ static int plat_layout_event(const SDL_Event *e) {
             if (!e->key.repeat) {
                 int on = !plat_widescreen_effective();
                 plat_widescreen_set(on);
-                ui_osd_toast(TR(TOAST, "Widescreen"), on ? TR(TOAST, "16:9 On") : TR(TOAST, "4:3 Off"), on ? 1 : 0, 1600);
+                ui_osd_toast(N_(TOAST, "Widescreen"), on ? TR(TOAST, "16:9 On") : TR(TOAST, "4:3 Off"), on ? 1 : 0, 1600);
             }
             return 1;
         }
@@ -2506,7 +2515,7 @@ static int plat_layout_event(const SDL_Event *e) {
             if (!e->key.repeat) {
                 plat_single_screen_set(!g_layout_cfg.single_screen);
                 /* TR: single-screen mode: one of the game's two screens at a time */
-                ui_osd_on_off(TR(TOAST, "Single-Screen"), g_layout_cfg.single_screen);
+                ui_osd_on_off(N_(TOAST, "Single-Screen"), g_layout_cfg.single_screen);
             }
             return 1;
         }
@@ -2516,7 +2525,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 int t = layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
                 int b = layout_separate_visible(&g_layout_cfg, SCREEN_BOTTOM);
                 /* TR: the windows in which the game shows its two screens, not Microsoft Windows */
-                ui_osd_toast(TR(TOAST, "Windows"),
+                ui_osd_toast(N_(TOAST, "Windows"),
                              /* TR: both windows are open */
                              t && b ? TR(TOAST, "Both") :
                              /* TR: only the top screen's window is open */
@@ -2532,7 +2541,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 g_layout_cfg.preset = (g_layout_cfg.preset + step) % n;
                 plat_layout_changed();
                 /* TR: how the game's two screens are arranged in the window */
-                ui_osd_toast(TR(TOAST, "Layout"), TRV(layout_preset_name(g_layout_cfg.preset)), 0, 1500);
+                ui_osd_toast(N_(TOAST, "Layout"), TRV(layout_preset_name(g_layout_cfg.preset)), 0, 1500);
             }
             return 1;
         }
@@ -2549,7 +2558,7 @@ static int plat_layout_event(const SDL_Event *e) {
                 plat_layout_cursor(0);
                 plat_layout_changed();
                 /* TR: in it the player moves the game's two screens in the window */
-                ui_osd_toast(TR(TOAST, "Layout Editor"),
+                ui_osd_toast(N_(TOAST, "Layout Editor"),
                              /* TR: the player can now drag the screens with the mouse */
                              g_layout_editing ? TR(TOAST, "On (drag screens)") :
                              TR(TOAST, "Saved"), g_layout_editing ? 0 : 1, 1800);
@@ -2559,7 +2568,7 @@ static int plat_layout_event(const SDL_Event *e) {
         if (e->key.key == SDLK_F4 && g_separate) {
             if (!e->key.repeat) {
                 fprintf(stderr, "layout: F4 (swap) applies to the joined window (F5 joins)\n");
-                ui_osd_toast(TR(TOAST, "Swap Screens"),
+                ui_osd_toast(N_(TOAST, "Swap Screens"),
                              /* TR: this works only with both screens in one window; F5 does that */
                              TR(TOAST, "Join windows first (F5)"), 0, 1600);
             }
@@ -2576,7 +2585,7 @@ static int plat_layout_event(const SDL_Event *e) {
                     g_layout_cfg.custom_front ? TR(TOAST, "Bottom front") :
                     /* TR: the top screen lies in front of the bottom one */
                     TR(TOAST, "Top front");
-                ui_osd_toast(TR(TOAST, "Swap Screens"), what, 0, 1500);
+                ui_osd_toast(N_(TOAST, "Swap Screens"), what, 0, 1500);
             }
             return 1;
         }
@@ -2585,7 +2594,7 @@ static int plat_layout_event(const SDL_Event *e) {
             layout_edit_end(&g_layout_edit);
             plat_layout_cursor(0);
             plat_layout_changed();
-            ui_osd_toast(TR(TOAST, "Layout Editor"), TR(TOAST, "Saved"), 1, 1500);
+            ui_osd_toast(N_(TOAST, "Layout Editor"), TR(TOAST, "Saved"), 1, 1500);
             return 1;
         }
         return 0;

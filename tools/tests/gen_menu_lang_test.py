@@ -109,8 +109,8 @@ BAD = [
     ('comment too far from its text', 'before it: "where the FPS number',
      code("title */\n", "title */\n\n")),
     ('comment inside another text\'s line', 'before it: "lost"', code('ui_fmt(val, vn, "%d%%", i);', '/* TR: lost */ ui_fmt(val, vn, "%d%%", i);')),
-    ('one comment, two texts', 'also goes to "Save state (F6)", "Off"', code('    ui_osd_toast(TR(TOAST, "Save state (F6)")',
-     '    /* TR: of which? */\n    ui_osd_toast(TR(TOAST, "Save state (F6)")')),
+    ('one comment, two texts', 'also goes to "Save state (F6)", "Off"', code('    ui_osd_toast(N_(TOAST, "Save state (F6)")',
+     '    /* TR: of which? */\n    ui_osd_toast(N_(TOAST, "Save state (F6)")')),
     # the .po files
     ('empty translation', 'not translated: "Off"', fr('Non', '')),
     ('text missing from the .po', 'missing: run update: "Off"', [(FR, 'msgid "Off"\nmsgstr "Non"\n', '')]),

@@ -26,6 +26,7 @@ uint32_t albw_ss_note_seq(void);
  * request failed, in English (after a save: the state's size, "95 MB"). The text is replaced by the next request */
 enum { SS_NOTE_NONE, SS_NOTE_SAVED, SS_NOTE_SAVED_RUN /* loads in this run only */, SS_NOTE_LOADED, SS_NOTE_SAVE_FAILED,
        SS_NOTE_LOAD_EMPTY /* no state in the slot */, SS_NOTE_LOAD_FAILED, SS_NOTE_UNAVAILABLE,
-       SS_NOTE_SAVE_NOT_NOW, SS_NOTE_LOAD_NOT_NOW /* the game's threads did not stop in time: trying again can help */ };
+       SS_NOTE_SAVE_NOT_NOW, SS_NOTE_LOAD_NOT_NOW /* the game's threads did not stop in time: trying again can help */,
+       SS_NOTE_SAVE_REFUSED /* a save is not possible in this run ("Cannot save state 1: ...") */ };
 int albw_ss_note_kind(int *slot, const char **reason);
 #endif

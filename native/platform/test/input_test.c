@@ -65,7 +65,8 @@ SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID id) {
     return id == MOCK_PAD_ID ? MOCK_PAD : id == MOCK_PAD2_ID ? MOCK_PAD2 : NULL;
 }
 void SDL_CloseGamepad(SDL_Gamepad *g) { (void)g; }
-const char *SDL_GetGamepadName(SDL_Gamepad *g) { (void)g; return "Mock Pad"; }
+static const char *g_pad_name = "Mock Pad";
+const char *SDL_GetGamepadName(SDL_Gamepad *g) { (void)g; return g_pad_name; }
 SDL_GUID SDL_GetGamepadGUIDForID(SDL_JoystickID id) {
     SDL_GUID g;
     memset(&g, 0, sizeof g);
@@ -603,6 +604,32 @@ static void test_face_layouts(void) {
     input_shutdown();
 }
 
+/* a controller SDL has no name for: "" for the menu, which has a word for it in its own language; "Controller" in the log
+ * and the settings window, and for a real controller of that name nothing changes */
+static void test_unnamed_pad(void) {
+    static const char *const T[][3] = {   /* SDL's name, the menu's, the settings window's */
+        { NULL, "", "Controller" }, { "", "", "Controller" }, { "Controller", "Controller", "Controller" }, { "Display", "Display", "Display" },
+    };
+    InputConfig cfg;
+    input_defaults(&cfg);
+    CHECK(input_set_config(&cfg) == 0);
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        SDL_Event ev = {0};
+        g_pad_name = T[i][0];
+        ev.type = SDL_EVENT_GAMEPAD_ADDED;
+        ev.gdevice.which = MOCK_PAD_ID;
+        input_handle_event(&ev);
+        char name[64] = "x";
+        InputControllerInfo info;
+        CHECK(input_active_pad(name, sizeof name) == MOCK_PAD_ID && !strcmp(name, T[i][1]));
+        CHECK(input_controllers(&info, 1) == 1 && !strcmp(info.name, T[i][2]));
+        ev.type = SDL_EVENT_GAMEPAD_REMOVED;
+        input_handle_event(&ev);
+    }
+    g_pad_name = "Mock Pad";
+    input_shutdown();
+}
+
 /* D1 (PR #152): the menu legends name the button that really does each menu action: the physical button that
  * input_menu_button turns into south (confirm), east (cancel / close), west (reset) or north, as the active
  * controller prints it. Android follows the A/B/X/Y layout; desktop keeps the physical meaning. */
@@ -1049,6 +1076,7 @@ int main(void) {
     test_l3_r3_and_suppression();
     test_screen_in_quit_chord();
     test_face_layouts();
+    test_unnamed_pad();
     test_menu_legend_labels();
     test_edit_profile();
     test_pad_reset();

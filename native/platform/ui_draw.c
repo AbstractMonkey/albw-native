@@ -666,6 +666,7 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
 /* ALBW_TOAST_BLOCK_BEGIN: to ALBW_TOAST_BLOCK_END (platform/test/menu_rows_test.c) */
 #define UI_OSD_MAX 4
 typedef struct {
+    const char *name;   /* the label in English, a string literal: two names may be one word in the menu's language */
     char label[UI_TOAST_LABEL_BYTES];
     char value[UI_TOAST_VALUE_BYTES];
     uint64_t expire_ns;
@@ -675,45 +676,36 @@ typedef struct {
 static UiOsdToast g_osd_toasts[UI_OSD_MAX];
 static int g_osd_count;
 
-static UI_DRAW_NOINLINE void ui_osd_toast(const char *label, const char *value, int kind, int duration_ms) {
-    if (!label) label = "";
+/* name: a string literal in English (N_); it is translated here. value: as shown */
+static UI_DRAW_NOINLINE void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms) {
+    if (!name) name = "";
     if (!value) value = "";
     uint64_t exp = plat_ticks_ns() + (uint64_t)(duration_ms > 0 ? duration_ms : 1800) * 1000000ull;
 
-    /* Update existing matching label in place to avoid clutter on repeated key presses */
-    for (int i = 0; i < g_osd_count; i++) {
-        if (!strcmp(g_osd_toasts[i].label, label)) {
-            ui_fmt(g_osd_toasts[i].value, sizeof g_osd_toasts[i].value, "%s", value);
-            g_osd_toasts[i].expire_ns = exp;
-            g_osd_toasts[i].kind = kind;
-            return;
-        }
-    }
-    if (g_osd_count < UI_OSD_MAX) {
-        UiOsdToast *t = &g_osd_toasts[g_osd_count++];
-        ui_fmt(t->label, sizeof t->label, "%s", label);
-        ui_fmt(t->value, sizeof t->value, "%s", value);
-        t->expire_ns = exp;
-        t->kind = kind;
-    } else {
+    /* Update an existing toast of this name in place to avoid clutter on repeated key presses */
+    int i = 0;
+    while (i < g_osd_count && strcmp(g_osd_toasts[i].name, name)) i++;
+    if (i == UI_OSD_MAX) {
         memmove(&g_osd_toasts[0], &g_osd_toasts[1], (UI_OSD_MAX - 1) * sizeof(UiOsdToast));
-        UiOsdToast *t = &g_osd_toasts[UI_OSD_MAX - 1];
-        ui_fmt(t->label, sizeof t->label, "%s", label);
-        ui_fmt(t->value, sizeof t->value, "%s", value);
-        t->expire_ns = exp;
-        t->kind = kind;
-    }
+        i--;
+    } else if (i == g_osd_count) g_osd_count++;
+    UiOsdToast *t = &g_osd_toasts[i];
+    t->name = name;
+    ui_fmt(t->label, sizeof t->label, "%s", TRV(name));
+    ui_fmt(t->value, sizeof t->value, "%s", value);
+    t->expire_ns = exp;
+    t->kind = kind;
 }
 
 /* a setting that was switched on or off */
-static void ui_osd_on_off(const char *label, int on) {
-    ui_osd_toast(label, on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
+static void ui_osd_on_off(const char *name, int on) {
+    ui_osd_toast(name, on ? TR(TOAST, "On") : TR(TOAST, "Off"), on ? 1 : 0, 1600);
 }
 
 /* the outcome of a save-state request (savestate.c), once */
 static UI_DRAW_NOINLINE void ui_osd_state_toast(void) {
     static uint32_t last_seq;
-    uint32_t seq = albw_ss_note_kind ? albw_ss_note_seq() : 0;
+    uint32_t seq = albw_ss_note_seq();   /* 0 without save states */
     if (seq == last_seq) return;
     char note[UI_TOAST_VALUE_BYTES];
     const char *why;
@@ -721,7 +713,7 @@ static UI_DRAW_NOINLINE void ui_osd_state_toast(void) {
     last_seq = seq;
     int kind = ui_state_note(note, sizeof note, what, slot, why);
     /* TR: the name of the message a save or load of a save state gives */
-    if (kind) ui_osd_toast(TR(TOAST, "Save State"), note, kind, 2200);
+    if (kind) ui_osd_toast(N_(TOAST, "Save State"), note, kind, 2200);
 }
 /* ALBW_TOAST_BLOCK_END */
 

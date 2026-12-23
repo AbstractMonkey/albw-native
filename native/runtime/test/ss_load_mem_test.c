@@ -148,7 +148,7 @@ static const Case cases[] = {
     {"a thread that does not stop, ranges that do not fit", 0, {
         {'s', 0, "Saved"}, {'w', 0, NULL}, {'s', 0, "Cannot save state 1 now: thread 3 is busy: file"},
         {'l', 0, "Cannot load state 1 now: thread 3 is busy: file"}, {'q', 0, NULL}, {'l', 0, "Loaded state 1"},
-        {'v', 0, NULL}, {'s', 0, "Save state 1 failed: range table overflow (1 dropped, limit "},
+        {'v', 0, NULL}, {'s', 0, "Cannot save state 1: range table overflow (1 dropped, limit "},
         {'l', 0, "Cannot load state 1: range table overflow (1 dropped, limit "}, {'v', 0, NULL},
         {'u', 0, NULL}, {'s', 0, "Save states unavailable: no list"}, {'l', 0, "Save states unavailable: no list"}, {'u', 0, NULL},
         {'l', 0, "Loaded state 1"}}},
@@ -243,7 +243,7 @@ static void note_is(char op, int slot, int refused) {
     const char *note = albw_ss_note();
     if (refused && !strncmp(note, "Save states", 11)) want = SS_NOTE_UNAVAILABLE;
     else if (refused && strstr(note, " now: ")) want = op == 'l' ? SS_NOTE_LOAD_NOT_NOW : SS_NOTE_SAVE_NOT_NOW;
-    else if (refused && op != 'l') want = SS_NOTE_SAVE_FAILED;
+    else if (refused && op != 'l') want = !strncmp(note, "Cannot", 6) ? SS_NOTE_SAVE_REFUSED : SS_NOTE_SAVE_FAILED;
     int64_t when = -1;
     const char *why = NULL;
     k = albw_ss_note_kind(&got, &why);

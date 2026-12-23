@@ -1,7 +1,8 @@
 /* What the Esc menu's rows say (menu.c ALBW_MENU_ROWS_BLOCK: label, value, the green of a toggle, the "Default" pill,
  * the search) and what the toasts say (ui_draw.c ALBW_TOAST_BLOCK), cut out by tools/run_host_tests.sh, on a made-up
  * input.cfg and controller. The English texts are the ones players know; the second language is the French table of
- * tools/tests/menu_lang_fixture. */
+ * tools/tests/menu_lang_fixture. With -DNO_SAVE_STATES: a program without savestate.c (the asset viewer), which has only
+ * platform.c's own bodies of the save-state functions (ALBW_SS_HOOKS_BLOCK). */
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -51,16 +52,18 @@ static const char *spawn_choice(int *k, int *n) { (void)k; if (n) *n = 0; return
 static void set_scan_once(void);
 
 /* ---- save states */
+#ifdef NO_SAVE_STATES
+#include "ss_hooks_block.inc"
+#else
 static int note_kind, note_slot = 2;
 static uint32_t note_seq;
 static const char *note_why = "";
-__attribute__((weak)) void albw_ss_request(int op, int slot);   /* as platform.c declares them */
-__attribute__((weak)) int albw_ss_slot_when(int slot, int64_t *when, int *older);
-__attribute__((weak)) int albw_ss_note_kind(int *slot, const char **why);
+__attribute__((weak)) void albw_ss_request(int op, int slot);   /* as platform.c declares it */
 void albw_ss_request(int op, int slot) { (void)op, (void)slot; }
 int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
 uint32_t albw_ss_note_seq(void) { return note_seq; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = note_why; return note_kind; }
+#endif
 
 /* ---- the update */
 int update_ui_available(char *v, size_t n) { (void)v, (void)n; return 0; }
@@ -70,7 +73,7 @@ void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
 
 /* ---- the controls: one binding per action, and one controller, "pad", with a name */
 static InputConfig input;
-static const char *pad_name = "Xbox Controller";
+static const char *pad_name = "Xbox Controller";   /* "": SDL knows none; NULL: no controller */
 void input_get_config(InputConfig *c) { *c = input; }
 void input_defaults(InputConfig *c) {
     memset(c, 0, sizeof *c);
@@ -80,7 +83,7 @@ void input_defaults(InputConfig *c) {
     }
 }
 int input_walk_speed(void) { return IN_WALK_DEFAULT; }
-uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "%s", pad_name); return pad_name[0] != 0; }
+uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "%s", pad_name ? pad_name : ""); return pad_name != NULL; }
 int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
 int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
 InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field, int *own) {
@@ -224,16 +227,23 @@ static void test_controls(void) {
     g_bind_pad = 0;
     menu_arm_confirm(MI_BIND_RESET);
     ROW(MI_BIND_RESET, "Reset keyboard bindings?", "Reset");
-    /* whose bindings: the controller's own name, our word for one without a name, none */
+    /* whose bindings: the controller's own name, which is never translated, our word for one without a name, none */
     ROW(MI_BIND_DEV, "Target device", "Keyboard");
     g_bind_pad = 1;
     ROW(MI_BIND_DEV, "Target device", "Xbox Controller");
     menu_lang_set(ML_FR);
     ROW(MI_BIND_DEV, NULL, "Xbox Controller");
+    pad_name = "Display";
+    ROW(MI_BIND_DEV, NULL, "Display");
     pad_name = "Controller";
-    ROW(MI_BIND_DEV, NULL, "Manette");
+    ROW(MI_BIND_DEV, NULL, "Controller");
     pad_name = "";
+    ROW(MI_BIND_DEV, NULL, "Manette");
+    pad_name = NULL;
     ROW(MI_BIND_DEV, NULL, "No controller");
+    menu_lang_set(ML_EN);
+    pad_name = "";
+    ROW(MI_BIND_DEV, "Target device", "Controller");
     pad_name = "Xbox Controller";
 }
 
@@ -282,10 +292,40 @@ static void toast(const char *label, const char *value, int kind) {
 }
 #define TOAST_IS line = __LINE__, toast
 static void test_toasts(void) {
-    ui_osd_on_off(TR(TOAST, "Fullscreen"), 1);
+    ui_osd_on_off(N_(TOAST, "Fullscreen"), 1);
     TOAST_IS("Fullscreen", "On", 1);
-    ui_osd_on_off(TR(TOAST, "Fullscreen"), 0);
+    ui_osd_on_off(N_(TOAST, "Fullscreen"), 0);
     TOAST_IS("Fullscreen", "Off", 0);
+    /* a second toast of one name takes the first one's place; two names that are one word in French are two toasts */
+    static const char *const names[] = { N_(TOAST, "Screenshot"), N_(TOAST, "Picture"), N_(TOAST, "Screenshot") };
+    menu_lang_set(ML_FR);
+    for (int i = 0; i < 3; i++) ui_osd_toast(names[i], i == 2 ? "c" : i ? "b" : "a", i, 1000);
+    line = __LINE__;
+    if (g_osd_count != 2 || strcmp(g_osd_toasts[0].label, "Image") || strcmp(g_osd_toasts[0].value, "c") || g_osd_toasts[0].kind != 2 ||
+        strcmp(g_osd_toasts[1].label, "Image") || strcmp(g_osd_toasts[1].value, "b"))
+        FAIL("%d toasts, \"%s\" \"%s\", \"%s\" \"%s\"", g_osd_count, g_osd_toasts[0].label, g_osd_toasts[0].value,
+             g_osd_toasts[1].label, g_osd_toasts[1].value);
+    menu_lang_set(ML_EN);
+    /* a full queue lets the oldest go */
+    g_osd_count = 0;
+    static const char *const five[] = { "a", "b", "c", "d", "e" };
+    for (int i = 0; i < 5; i++) ui_osd_toast(five[i], "", 0, 1000);
+    if (g_osd_count != UI_OSD_MAX || strcmp(g_osd_toasts[0].label, "b") || strcmp(g_osd_toasts[UI_OSD_MAX - 1].label, "e"))
+        FAIL("%d toasts, \"%s\" first", g_osd_count, g_osd_toasts[0].label);
+    g_osd_count = 0;
+#ifdef NO_SAVE_STATES
+    ui_osd_state_toast();
+    if (g_osd_count) FAIL("a toast about save states without save states");
+    ROW(MI_SS_SLOT, "Save state slot", "Slot 1: Unavailable");
+    ROW(MI_SS_LOAD, "Load state (F7)", "Empty");
+    char when[8] = "x";
+    if (menu_slot_state(0, when, sizeof when) != -2 || when[0]) FAIL("a slot without save states");
+    int64_t t = 1;
+    int older = 1, slot = 9;
+    const char *why = NULL;
+    if (albw_ss_slot_when(0, &t, &older) != -2 || t || older) FAIL("the slot's answer is not initialised");
+    if (albw_ss_note_kind(&slot, &why) != SS_NOTE_NONE || slot || !why || *why) FAIL("the outcome is not initialised");
+#else
     /* a save-state request's outcome is said once */
     line = __LINE__;
     ui_osd_state_toast();
@@ -299,15 +339,21 @@ static void test_toasts(void) {
     note_kind = SS_NOTE_SAVED, note_why = "95 MB", note_seq++;
     ui_osd_state_toast();
     TOAST_IS("Save State", "Saved state 3 (95 MB)", 1);
+#endif
 }
 
 int main(void) {
+#ifdef NO_SAVE_STATES
+    const char *ss = ", no save states";
+#else
+    const char *ss = "";
+#endif
     unsetenv("ALBW_NO_UPDATE_CHECK");
     test_values();
     test_controls();
     test_search();
     test_toasts();
     if (fails) { fprintf(stderr, "menu_rows_test: %d failed\n", fails); return 1; }
-    printf("menu_rows_test: ok (%d-bit)\n", (int)(sizeof(void *) * 8));
+    printf("menu_rows_test: ok (%d-bit%s)\n", (int)(sizeof(void *) * 8), ss);
     return 0;
 }

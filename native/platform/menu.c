@@ -242,7 +242,7 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
                               /* TR: %s is an action that no key or button does now, e.g. "Walk" */
                               TRF(NOTE, "%s cleared (saved)"), act);
         /* TR: beside an action's name: it has no key or button now */
-        ui_osd_toast(act, name[0] ? name : TR(TOAST, "Cleared"), 1, 1500);
+        ui_osd_toast(bind_action_label(a), name[0] ? name : TR(TOAST, "Cleared"), 1, 1500);
     } else {
         /* TR: %s is the reason, in English, e.g. "cannot write input.cfg" */
         menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
@@ -360,7 +360,7 @@ static MENU_NOINLINE void log_copy(void) {
     if (!path) {
         menu_set_note("%s", TR(NOTE, "No log file: started from a terminal (output is in console)"));
         /* TR: the log could not be copied: the game was started from a terminal and has no log file */
-        ui_osd_toast(TR(TOAST, "Log Copy"), TR(TOAST, "No file (terminal)"), 0, 1800);
+        ui_osd_toast(N_(TOAST, "Log Copy"), TR(TOAST, "No file (terminal)"), 0, 1800);
         return;
     }
     fflush(stderr);
@@ -383,7 +383,7 @@ static MENU_NOINLINE void log_copy(void) {
     buf[hoff + got] = 0;
     if (SDL_SetClipboardText(buf)) {
         menu_set_note(TRF(NOTE, "Log copied (%zu KB): paste into your GitHub issue"), (hoff + got + 1023) / 1024);
-        ui_osd_toast(TR(TOAST, "Log Copied"), TR(TOAST, "In clipboard"), 1, 1800);
+        ui_osd_toast(N_(TOAST, "Log Copied"), TR(TOAST, "In clipboard"), 1, 1800);
     } else {
         /* TR: %s is the system's reason, in English, e.g. "Clipboard is not available" */
         menu_set_note(TRF(NOTE, "Cannot copy: %s"), SDL_GetError());
@@ -410,7 +410,7 @@ static MENU_NOINLINE void log_enable(void) {
     /* TR: %s is the log file, e.g. "~/.local/state/albw-port/last-run.log" */
     menu_set_note(TRF(NOTE, "Logging to %s"), path);
     /* TR: the game now writes its log to a file */
-    ui_osd_toast(TR(TOAST, "Logging"), TR(TOAST, "Enabled"), 1, 1600);
+    ui_osd_toast(N_(TOAST, "Logging"), TR(TOAST, "Enabled"), 1, 1600);
 }
 
 static MENU_NOINLINE void log_folder(void) {
@@ -589,7 +589,7 @@ static void menu_zoom_set(int percent) {
         /* TR: Preview is the small picture of the game at the right */
         menu_set_note(TRF(NOTE, "Zoom %d%% saved. Press P or click Preview to test live in-game"), g_layout_cfg.zoom);
         /* TR: how far away the camera is, in percent */
-        ui_osd_toast(TR(TOAST, "Zoom"), zval, 0, 1400);
+        ui_osd_toast(N_(TOAST, "Zoom"), zval, 0, 1400);
     }
 }
 
@@ -1033,7 +1033,7 @@ static MENU_NOINLINE int menu_reset_item(int i) {
     default: return 0;
     }
     /* TR: a setting has its default value again */
-    ui_osd_toast(TR(TOAST, "Reset Default"), TR(TOAST, "Restored"), 1, 1400);
+    ui_osd_toast(N_(TOAST, "Reset Default"), TR(TOAST, "Restored"), 1, 1400);
     menu_set_note("%s", TR(NOTE, "Setting restored to default"));
     return 1;
 }
@@ -1146,7 +1146,7 @@ static MENU_NOINLINE const char *menu_help(int i) {
  * -2 no save states in this program */
 static MENU_NOINLINE int menu_slot_state(int slot, char *when, size_t n) {
     int64_t t = 0;
-    int older = 0, has = albw_ss_slot_when ? albw_ss_slot_when(slot, &t, &older) : -2;
+    int older = 0, has = albw_ss_slot_when(slot, &t, &older);
     if (n) when[0] = 0;
     if (has == 1) ui_state_date(when, n, t, older);
     return has;
@@ -1319,7 +1319,9 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         /* TR: whose keys or buttons the rows below show and change: the keyboard's or the controller's */
         LBL(TR(LABEL, "Target device"));
         if (!g_bind_pad) VAL(TR(VALUE, "Keyboard"));
-        else VAL(input_active_pad(name, sizeof name) ? TRV(name) : TR(VALUE, "No controller"));
+        else if (!input_active_pad(name, sizeof name)) VAL(TR(VALUE, "No controller"));
+        /* TR: a controller whose name is not known */
+        else VAL(name[0] ? name : TR(VALUE, "Controller"));   /* its own name is never translated */
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
@@ -1877,7 +1879,7 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
             menu_set_note("%s", scope == 1 ? TR(NOTE, "This controller's bindings reset (saved)")
                                 : scope == 0 ? TR(NOTE, "Bindings reset for all controllers (saved)")
                                 : TR(NOTE, "Keyboard bindings restored to defaults (saved)"));
-            ui_osd_toast(TR(TOAST, "Controls"), /* TR: the keys and buttons are the default ones again */ TR(TOAST, "Defaults restored"),
+            ui_osd_toast(N_(TOAST, "Controls"), /* TR: the keys and buttons are the default ones again */ TR(TOAST, "Defaults restored"),
                          1, 1600);
         } else {
             menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
@@ -1978,7 +1980,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     case MI_CVD:
         g_layout_cfg.cvd = (g_layout_cfg.cvd + (dir < 0 ? LAYOUT_CVD_COUNT - 1 : 1)) % LAYOUT_CVD_COUNT;
         if (layout_save(&g_layout_cfg, NULL)) menu_set_note("%s", TR(NOTE, "Cannot save color vision setting"));
-        else ui_osd_toast(TR(TOAST, "Color vision"), menu_value_name(MI_CVD, g_layout_cfg.cvd), 1, 1400);
+        else ui_osd_toast(N_(TOAST, "Color vision"), menu_value_name(MI_CVD, g_layout_cfg.cvd), 1, 1400);
         break;
     case MI_AUDIO_DEV: {
         static char names[32][128];
@@ -2444,7 +2446,7 @@ static MENU_NOINLINE void menu_toggle_hold(int mi) {
                   /* TR: %s is an action, e.g. "Walk": it works as long as its key or button is down */
                   : TRF(NOTE, "%s: held while pressed (saved)"), act);
     /* TR: beside an action's name: the first press starts the action and keeps it on, the second ends it */
-    ui_osd_toast(act, on ? TR(TOAST, "Hold-to-toggle") :
+    ui_osd_toast(bind_action_label(a), on ? TR(TOAST, "Hold-to-toggle") :
                  /* TR: beside an action's name: it works as long as its key or button is down */
                  TR(TOAST, "Hold"), 1, 1400);
 }
@@ -3488,9 +3490,9 @@ static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
             char st[UI_TOAST_VALUE_BYTES];
             update_ui_startup_text(st, sizeof st);
             /* TR: a noun: the program has a new version */
-            ui_osd_toast(kind == 1 ? TR(TOAST, "Update")
+            ui_osd_toast(kind == 1 ? N_(TOAST, "Update")
                          /* TR: an update did not work, and the old version is back */
-                         : TR(TOAST, "Update problem"), st, kind == 1 ? 1 : 2, 8000);
+                         : N_(TOAST, "Update problem"), st, kind == 1 ? 1 : 2, 8000);
             fprintf(stderr, "update: %s\n", update_ui_startup_status());
             status_until_ns = plat_ticks_ns() + 8000000000ull;
         }
@@ -3866,7 +3868,7 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
         ui_round_rect(r, 6.0f * dp, UI_COL_SURFACE_ALT);
         ui_round_rect_outline(r, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
         if (g_ne_page == UI_NE_ARABIC) {
-            ui_text_centered_y(r, 0, 2.0f, bpx, UI_COL_GOLD, TRV(UI_NE_BTN_LATIN));
+            ui_text_centered_y(r, 0, 2.0f, bpx, UI_COL_GOLD, UI_NE_BTN_LATIN);
         } else {
             static const uint16_t vis[] = UI_NE_BTN_ARABIC_VIS;   /* visual order, as ui_ne_button_px measures */
             int nv = (int)(sizeof vis / sizeof vis[0]);

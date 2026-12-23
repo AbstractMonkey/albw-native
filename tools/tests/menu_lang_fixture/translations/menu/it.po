@@ -98,6 +98,16 @@ msgstr "Nessun set in %s"
 msgid "Lost on \"Reset\": are you sure?"
 msgstr "Perso con \"Reset\": vuoi continuare?"
 
+#. toast
+#: native/platform/sample.c
+msgid "Screenshot"
+msgstr "Immagine"
+
+#. toast
+#: native/platform/sample.c
+msgid "Picture"
+msgstr "Immagine"
+
 #. value
 #: native/platform/sample.c
 msgid "Controller"
