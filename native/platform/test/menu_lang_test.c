@@ -125,10 +125,105 @@ static void cut_text(void) {
     num("no buffer is not written", none, 'x');
 }
 
+static void tags(void) {
+    static const struct { const char *tag; int want; } T[] = {
+        { "en", ML_EN }, { "en_GB.UTF-8", ML_EN }, { "fr-CA", ML_FR }, { "DE_at", ML_DE }, { "it_CH", ML_IT }, { "es-419", ML_ES },
+        { "ar_EG", ML_AR }, { "pt_PT", ML_PT }, { "pt-BR", ML_PT }, { "de_DE@euro", ML_DE },
+        { "zh", ML_ZH }, { "zh_CN", ML_ZH }, { "zh_SG", ML_ZH }, { "zh-MY", ML_ZH }, { "zh_Hans", ML_ZH }, { "zh_Hans_HK", ML_ZH },
+        { "zh-hans-TW", ML_ZH }, { "zh_CN.UTF-8", ML_ZH }, { "zh_TW", 0 }, { "zh-HK", 0 }, { "zh_mo", 0 }, { "zh_Hant", 0 },
+        { "zh_Hant_CN", 0 }, { "zh_TW.UTF-8", 0 }, { "ja_JP", 0 }, { "est", 0 }, { "arn", 0 }, { "C", 0 }, { "C.UTF-8", 0 },
+        { "POSIX", 0 }, { "", 0 }, { "_", 0 }, { NULL, 0 },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) num(T[i].tag ? T[i].tag : "no tag", menu_lang_from_tag(T[i].tag), T[i].want);
+}
+
+static void auto_choice(void) {
+    /* SPEC 3.2, "Cases the test holds" */
+    static const struct { int setting; const char *var; int game; const char *sys[4]; int want; const char *why; } T[] = {
+        { 0, NULL, 0, { "de_DE" }, ML_DE, "auto: system language" },
+        { 0, NULL, 0, { "zh_CN", "en_US" }, ML_ZH, "auto: system language" },
+        { 0, NULL, 0, { "zh_TW", "ja_JP", "fr_FR" }, ML_FR, "auto: system language" },
+        { 0, NULL, 0, { "zh_TW" }, ML_EN, "auto: no other found" },
+        { 0, NULL, 0, { "zh_Hans_HK" }, ML_ZH, "auto: system language" },
+        { 0, NULL, 0, { "ja_JP" }, ML_EN, "auto: no other found" },
+        { 0, NULL, 0, { NULL }, ML_EN, "auto: no other found" },
+        { 0, NULL, 0, { "pt_PT" }, ML_PT, "auto: system language" },
+        { 0, NULL, ML_IT, { "de_DE" }, ML_IT, "auto: game language" },
+        { 0, NULL, ML_EN, { "zh_CN" }, ML_EN, "auto: game language" },
+        { 0, NULL, ML_ZH, { "en_US" }, ML_ZH, "auto: game language" },   /* the player's files missing: the choice counts */
+        { 0, NULL, ML_DE, { "en_US" }, ML_DE, "auto: game language" },   /* ... or the USA ROM without German */
+        { 0, "ar", ML_FR, { "de_DE" }, ML_AR, "auto: ALBW_LANGUAGE" },
+        { 0, "9", 0, { "de_DE" }, ML_PT, "auto: ALBW_LANGUAGE" },
+        { 0, "6", 0, { "de_DE" }, ML_ZH, "auto: ALBW_LANGUAGE" },
+        { 0, "3", 0, { "fr_FR" }, ML_DE, "auto: ALBW_LANGUAGE" },
+        { 0, "German", 0, { "fr_FR" }, ML_DE, "auto: ALBW_LANGUAGE" },
+        { 0, "Chinese", 0, { "fr_FR" }, ML_ZH, "auto: ALBW_LANGUAGE" },
+        { 0, "ru", ML_FR, { "de_DE" }, ML_FR, "auto: game language" },
+        { 0, "0", ML_FR, { "de_DE" }, ML_FR, "auto: game language" },
+        { 0, "10", 0, { "de_DE" }, ML_DE, "auto: system language" },
+        { 0, "xx", 0, { "de_DE" }, ML_DE, "auto: system language" },
+        { 0, "", 0, { "de_DE" }, ML_DE, "auto: system language" },
+        { ML_EN, "ar", ML_FR, { "zh_CN" }, ML_EN, "set" },
+        { ML_ZH, NULL, 0, { "en_US" }, ML_ZH, "set" },
+        { ML_COUNT, NULL, 0, { "it" }, ML_IT, "auto: system language" },   /* not a language */
+        { 0, NULL, 99, { "it" }, ML_IT, "auto: system language" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        char what[40];
+        const char *why = NULL;
+        int n = 0;
+        while (n < 4 && T[i].sys[n]) n++;
+        snprintf(what, sizeof what, "Auto, case %zu", i);
+        num(what, menu_lang_resolve(T[i].setting, T[i].var, T[i].game, T[i].sys, n, &why), T[i].want);
+        is(what, why, T[i].why);
+    }
+}
+
+static void linux_list(void) {
+    static const struct { const char *language, *lc_all, *lc_messages, *lang, *want; } T[] = {
+        { NULL, "C", NULL, "es_ES.UTF-8", "es_ES.UTF-8 " },
+        { "fr:en", NULL, NULL, "de_DE", "fr en de_DE " },
+        { NULL, "C.UTF-8", NULL, NULL, "" },
+        { "fr", NULL, NULL, "C", "" },
+        { "", "", "it_IT", "de_DE", "it_IT " },
+        { NULL, "pt_BR", "it_IT", "de_DE", "pt_BR " },
+        { ":fr::", NULL, NULL, "POSIX", "" },
+        { ":fr::en", NULL, NULL, "de", "fr en de " },
+        { "a-name-longer-than-its-place-in-the-list", NULL, NULL, "de", "a-name-longer-than-its- de " },
+        { "a:b:c:d:e:f:g", NULL, NULL, "de", "a b c de " },   /* the list of four full: the locale stays */
+        { NULL, NULL, NULL, NULL, "" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        char out[4][24], got[120] = "", what[40];
+        int n = menu_lang_linux_list(T[i].language, T[i].lc_all, T[i].lc_messages, T[i].lang, out, 4);
+        for (int k = 0; k < n; k++) strcat(got, out[k]), strcat(got, " ");
+        snprintf(what, sizeof what, "Linux list, case %zu", i);
+        is(what, got, T[i].want);
+    }
+}
+
+static void names(void) {
+    static const char *const own[ML_COUNT] = { "", "English", "Français", "Deutsch", "Italiano", "Español", "العربية",
+                                               "Português (Brasil)", "简体中文" };
+    menu_lang_set(ML_FR);
+    for (int l = ML_EN; l < ML_COUNT; l++) is("own name", menu_lang_own_name(l), own[l]), is("shown", menu_lang_shown_name(l), own[l]);
+    is("no language's name", menu_lang_own_name(ML_COUNT), "English");
+    menu_lang_force_english(1);   /* the bug report */
+    is("Chinese while English is forced", menu_lang_shown_name(ML_ZH), "Chinese");
+    is("Portuguese while English is forced", menu_lang_shown_name(ML_PT), "Portuguese");
+    is("the own name stays", menu_lang_own_name(ML_ZH), own[ML_ZH]);
+    menu_lang_force_english(0);
+    menu_lang_set(ML_EN);
+}
+
 int main(void) {
     lookup();
     force_english();
     cut_text();
+    tags();
+    auto_choice();
+    linux_list();
+    names();
     if (failures) {
         fprintf(stderr, "menu_lang_test: %d failed\n", failures);
         return 1;

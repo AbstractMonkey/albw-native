@@ -27,6 +27,7 @@ static void user_cfg(LayoutConfig *c) {
     c->fullscreen = 1;
     c->brightness = 120;
     c->language = 6;
+    c->menu_language = 8;
     c->rumble_low_hp = 1;
     c->window[LAYOUT_SCREEN_TOP] = (LayoutWindowGeom){40, 90, 2880, 1620, 1, 1};
     c->window[LAYOUT_SCREEN_BOTTOM] = (LayoutWindowGeom){2970, 90, 800, 600, 1, 1};
@@ -44,6 +45,7 @@ static void check_same(const LayoutConfig *a, const LayoutConfig *b) {
     CHECK(a->fullscreen == b->fullscreen);
     CHECK(a->brightness == b->brightness);
     CHECK(a->language == b->language);
+    CHECK(a->menu_language == b->menu_language);
     CHECK(a->rumble_low_hp == b->rumble_low_hp);
     for (int s = 0; s < 2; s++) CHECK(!memcmp(&a->window[s], &b->window[s], sizeof a->window[s]));
 }
@@ -284,6 +286,39 @@ static void test_language_cycle(void) {
     CHECK(layout_language_next(6, 1, 1) == 7);
 }
 
+/* the Esc menu's own language: read by the first two letters as `language` is, written as its key; missing or not one of
+ * them: Auto, and neither key changes the other */
+static void test_menu_language(const char *dir) {
+    static const struct { const char *word; int want; } T[] = {
+        { "auto", 0 }, { "en", 1 }, { "fr", 2 }, { "de", 3 }, { "it", 4 }, { "es", 5 }, { "ar", 6 }, { "pt", 7 }, { "zh", 8 },
+        { "FR", 2 }, { "Deutsch", 3 }, { "Arabic", 6 }, { "pt-BR", 7 }, { "Portuguese", 7 }, { "zh_CN", 8 }, { "Chinese", 8 },
+        { "Auto", 0 }, { "ru", -1 }, { "system", -1 }, { "2", -1 }, { "", -1 },
+    };
+    char path[600];
+    snprintf(path, sizeof path, "%s/menu_language.cfg", dir);
+    LayoutConfig c, back;
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        CHECK(layout_menu_language(T[i].word) == T[i].want);
+        FILE *f = fopen(path, "w");
+        fprintf(f, "language it\nmenu_language %s\n", T[i].word);
+        fclose(f);
+        CHECK(layout_load(&c, path) == 0);
+        CHECK(c.menu_language == (T[i].want < 0 ? 0 : T[i].want) && c.language == 4);
+        CHECK(layout_save(&c, path) == 0 && layout_load(&back, path) == 0);
+        CHECK(back.menu_language == c.menu_language && back.language == 4);
+    }
+    FILE *f = fopen(path, "w");
+    fputs("menu_language de\nlanguage 2\n", f);
+    fclose(f);
+    CHECK(layout_load(&c, path) == 0 && c.menu_language == 3 && c.language == 2);
+    f = fopen(path, "w");
+    fputs("language ar\n", f);
+    fclose(f);
+    CHECK(layout_load(&c, path) == 0 && c.menu_language == 0 && c.language == 6);
+    c.menu_language = 99;   /* never an unknown word in the file */
+    CHECK(layout_save(&c, path) == 0 && layout_load(&back, path) == 0 && back.menu_language == 0);
+}
+
 /* a config folder whose UTF-8 path is over 1024 bytes (ALBW.exe's UTF-8 code page, a long non-ASCII profile):
  * layout.cfg's default path and the folders made for it are the whole path (the Codex F4 class, PR #180) */
 static void test_long_utf8_config_dir(const char *dir) {
@@ -317,6 +352,7 @@ int main(void) {
     test_qol_keys(dir);
     test_frame_rate(dir);
     test_language_cycle();
+    test_menu_language(dir);
     test_long_utf8_config_dir(dir);
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

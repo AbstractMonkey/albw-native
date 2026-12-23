@@ -557,6 +557,19 @@ static int layout_onoff(const char *arg, int cur) {
     return cur;
 }
 
+static const char *const LANGUAGE_KEYS[] = {"system", "en", "fr", "de", "it", "es", "ar", "pt", "zh"};
+/* 1 (en) .. 8 (zh) from a word that begins with its two letters, "Portuguese" and "Chinese" too; else 0 */
+static int layout_language_from(const char *word) {
+    int l = 0;
+    for (int i = 1; i < 9; i++) if (!strncasecmp(word, LANGUAGE_KEYS[i], 2)) l = i;
+    if (!strncasecmp(word, "portuguese", 10)) l = 7;
+    if (!strncasecmp(word, "chinese", 7)) l = 8;
+    return l;
+}
+int layout_menu_language(const char *word) {
+    int l = layout_language_from(word);
+    return l || !strncasecmp(word, "auto", 4) ? l : -1;
+}
 int layout_language_available(int lang, int usa) {
     if ((unsigned)lang >= 9) return 0;
     return !usa || (lang != 3 && lang != 4);   /* sdk/rom_region.c gives those English */
@@ -671,12 +684,11 @@ int layout_load(LayoutConfig *c, const char *path) {
         else if (!strcmp(key, "brightness")) c->brightness = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
         else if (!strcmp(key, "contrast")) c->contrast = iv < LAYOUT_PIC_MIN ? LAYOUT_PIC_MIN : iv > LAYOUT_PIC_MAX ? LAYOUT_PIC_MAX : iv;
         else if (!strcmp(key, "language")) {
-            static const char *const k[] = {"system", "en", "fr", "de", "it", "es", "ar", "pt", "zh"};
-            for (int i = 0; i < 9; i++) if (!strncasecmp(arg, k[i], 2) && (i || !strncasecmp(arg, "system", 6))) c->language = i;
-            if (!strncasecmp(arg, "portuguese", 10)) c->language = 7;
-            if (!strncasecmp(arg, "chinese", 7)) c->language = 8;
+            int l = layout_language_from(arg);
+            if (l || !strncasecmp(arg, "system", 6)) c->language = l;
             if (arg[0] >= '1' && arg[0] <= '5' && !arg[1]) c->language = iv;
         }
+        else if (!strcmp(key, "menu_language")) { int l = layout_menu_language(arg); c->menu_language = l < 0 ? 0 : l; }
         else if (!strcmp(key, "custom")) {
             int s = !strcmp(arg, "top") ? 0 : !strcmp(arg, "bottom") ? 1 : -1;
             if (s < 0) continue;
@@ -743,10 +755,11 @@ int layout_save(const LayoutConfig *c, const char *path) {
     layout_fmt_float(r, sizeof r, clamp_ratio(c->large_ratio));
     fprintf(f, "# ALBW native port: screen layout (shared by the SDL and Qt frontends; see native/platform/layout.h)\n"
                "windows %s\npreset %s\nswap %d\ninteger_scale %d\nlinear_filter %d\nlarge_ratio %s\nkeep_aspect %d\nsnap %d\n"
-               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nss_start %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nshader_loading %s\nupdate_check %d\nrumble %s\nrumble_sustain %d\nrumble_low_hp %d\nui_scale %d\nshow_fps %s\n",
+               "render_scale %d\nmenu_style %s\ncustom_front %s\nsingle_screen %d\nss_items %d\nss_start %d\nwidescreen %d\nzoom %d\nbrightness %d\ncontrast %d\nlanguage %s\nmenu_language %s\ntouch_controls %s\nsecond_screen %s\nvsync %s\nfullscreen %d\nshader_loading %s\nupdate_check %d\nrumble %s\nrumble_sustain %d\nrumble_low_hp %d\nui_scale %d\nshow_fps %s\n",
             c->separate ? "separate" : "joined", layout_preset_key(c->preset), c->swap, c->integer_scale, c->linear_filter, r, c->keep_aspect, c->snap,
             c->render_scale < 1 ? 1 : c->render_scale, c->menu_centered ? "centered" : "bar", c->custom_front ? "bottom" : "top", c->single_screen, c->ss_items, c->ss_start, c->widescreen, c->zoom, c->brightness, c->contrast,
-            (const char *const[]){"system", "en", "fr", "de", "it", "es", "ar", "pt", "zh"}[(unsigned)c->language < 9 ? c->language : 0],
+            LANGUAGE_KEYS[(unsigned)c->language < 9 ? c->language : 0],
+            (unsigned)c->menu_language - 1u < 8u ? LANGUAGE_KEYS[c->menu_language] : "auto",
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->touch_controls < 3 ? c->touch_controls : 1],
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->second_screen < 3 ? c->second_screen : 2],
             (const char *const[]){"off", "on", "auto"}[(unsigned)c->vsync < 3 ? c->vsync : LAYOUT_VSYNC_AUTO],
