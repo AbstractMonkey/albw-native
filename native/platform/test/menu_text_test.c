@@ -21,7 +21,7 @@ static const char *const word[7] = { "", "حفظ", "الحالة", "خطأ", "م
 
 static void put_words(char *out, const char *s) {
     for (; *s; s++) {
-        if (*s < 7) out += sprintf(out, "%s", word[(int)*s]);
+        if (*s > 0 && *s < 7) out += sprintf(out, "%s", word[(int)*s]);
         else *out++ = *s;
     }
     *out = 0;
@@ -79,6 +79,9 @@ static void test_arabic_order(void) {
     ORDER("Xbox: 50%", "%50 :Xbox");
     ORDER("\1: -5%", "%-5 :\1");
     ORDER("\1 50% \2 (50% Zoom)", "(50% Zoom) \2 %50 \1");
+    /* a dot parts as a "|" does: camera distance 110% . P / click; slot 3 . its date ("~": the dot) */
+    ORDER("\1 \2 110% \xc2\xb7 P / \3", "\3 / P ~ %110 \2 \1");
+    ORDER("\1 3 \xc2\xb7 2026-12-22 14:05", "2026-12-22 14:05 ~ 3 \1");
     /* a run ends where Arabic begins, and the sign between the two parts them */
     ORDER("A/\1", "\1/A");
     ORDER("\1/A", "A/\1");

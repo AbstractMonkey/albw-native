@@ -53,7 +53,7 @@ inline int run_end(const u16* c, int n, int i) {
             if (!depth) end = k + 1;   // what stands in an open bracket counts when that is closed
             continue;
         }
-        if (ch == '|' || run_arabic(ch)) break;
+        if (ch == '|' || ch == 0x00B7 || run_arabic(ch)) break;
         if (!depth && !around && (ch == '.' || ch == ':' || ch == ';') && k + 1 < n && run_space(c[k + 1])) break;
         if (u32 cl = closing_bracket(ch)) {
             if (depth == kDepth) break;
