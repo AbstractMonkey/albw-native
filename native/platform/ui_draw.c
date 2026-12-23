@@ -688,7 +688,11 @@ static UI_DRAW_NOINLINE void ui_draw_lang_picker(const UiLangPicker *p, const Ui
     ui_text_from_left(p->ok, p->ok.x, p->foot_px, UI_COL_INK_MUTED, ok);
     ui_text_from_left(p->ok, p->ok.x + p->ok.w - p->foot_px, p->foot_px, UI_COL_EMERALD, "\xe2\x9c\x93");
     ui_text_from_left(p->cancel, p->cancel.x, p->foot_px, UI_COL_INK_MUTED, cancel);
-    ui_text_from_left(p->cancel, p->cancel.x + p->cancel.w - p->foot_px, p->foot_px, UI_COL_INK_MUTED, "X");
+    /* the X of the title, not a button called X */
+    UiRect x = { p->cancel.x + p->cancel.w - p->foot_px, p->cancel.y + (p->cancel.h - p->foot_px * 1.3f) * 0.5f, p->foot_px * 1.3f, p->foot_px * 1.3f };
+    ui_round_rect(x, 3.0f * dp, UI_COL_SURFACE_ALT);
+    ui_round_rect_outline(x, 3.0f * dp, 1.0f * dp, UI_COL_BORDER_HI);
+    ui_text_sign(x, 0.0f, p->foot_px * 0.85f, UI_COL_INK_MUTED, "X");
 }
 
 /* ------------------------------------------------------------------ Sol double-framed Live Preview */

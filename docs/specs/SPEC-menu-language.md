@@ -242,7 +242,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - One column when title and nine entries fit the panel's height, else two columns with Auto across the top. If five
   lines still do not fit, all entries shrink equally. No scrolling.
 - **A bottom line shows the two buttons without words,** unless the last input was touch: the confirm button's name
-  with a tick, the cancel button's name with X, from `input_menu_labels` (keyboard: Enter, Esc). On Android the two
+  with a tick, the cancel button's name with X, from `input_menu_labels` (keyboard: Enter, Esc). The X has the
+  frame of the X above, so that it is not read as a button called X. On Android the two
   follow the game's layout, so a player cannot know them. It is left out where the entries would shrink for it.
 
 **Behaviour:**
@@ -264,6 +265,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - Opened during a search: closing returns to the query; choosing closes the search.
 - If saving fails, the language still applies for this run, and a note says: "The menu language could not be saved. It
   lasts until you close the game."
+- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. The second one
+  would land beside the picker and close it, or on a row that came under the pointer ("Save state").
 - No "keep this language?" countdown: the way back is short and needs no reading.
 - The two script atlases (5.2) are loaded when the picker opens, for its two names. If one cannot be loaded, its entry
   reads "Chinese" or "Arabic" in Latin letters, and choosing it saves the setting but shows English for this run. The
@@ -279,15 +282,17 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 ### 4.3 Rows, and the wait for a key
 
 - **`MI_MENU_LANG` "Menu language"** in File, directly above Game language. Value: `"Auto: %s"`, or the own name.
-  With a long name the value gets smaller, like a button, instead of being cut. Accept, Left or Right open the picker;
+  Its box has half the row (`UI_ROW_PICK`); with a long name the value gets smaller, like a button, instead of being cut.
+  Accept, Left or Right open the picker;
   reset goes to Auto. Help: "Language of this menu. Auto: the game language if
   you chose one, else the language of your computer or phone. Changes at once."
 - **Game language** shows own names (the picker's table) instead of "French", "German" ...; "System" stays,
   translated. It is not called Auto, because it does something else: it never looks at the menu's language.
   `"%s (USA ROM: English)"` becomes one format. The restart confirmation is unchanged. The log line at `menu.c:1540`
   prints the `layout.cfg` key instead of the name.
-- **One helper for both rows,** `menu_lang_shown_name(lang)`: the own name, but the English name ("Chinese") while
-  English is forced for the bug report (D5). The own names do not pass `albw_tr`, so forcing English alone would put
+- **One helper for both rows, the button and the picker,** `ui_lang_name(lang)`: the own name, but the English name
+  ("Chinese") where its letters did not load, and (`menu_lang_shown_name`) while English is forced for the bug report (D5).
+  The own names do not pass `albw_tr`, so forcing English alone would put
   "简体中文" in the report.
 - **A row that waits for a key** ("Press key...") must let go of someone who cannot read it. The menu bug PR (section 7)
   does that: with a keyboard target the controller's cancel button ends the wait; **a mouse click ends it for either
@@ -502,6 +507,7 @@ int  menu_lang_linux_list(const char *language, const char *lc_all, const char *
 int  menu_lang_resolve(int setting, const char *albw_language, int game_language,
                        const char *const *system_tags, int n, const char **why);
 const char *menu_lang_own_name(int lang);
+const char *menu_lang_english_name(int lang);
 const char *menu_lang_shown_name(int lang);   /* 4.3: the own name, or the English one while English is forced */
 const char *menu_lang_key(int lang);     /* "fr": the layout.cfg value */
 ```
