@@ -233,6 +233,7 @@ static void note_is(char op, int slot, int refused) {
     int64_t when = -1;
     const char *why = NULL;
     k = albw_ss_note_kind(&got, &why);
+    if (refused && !strcmp(why, "empty")) want = SS_NOTE_LOAD_EMPTY;   /* the menu has a word of its own for it */
     CHECK(k == want && got == slot, "step %d: note kind %d of slot %d, not %d of %d", at, k, got, want, slot);
     if (refused) CHECK(!strcmp(why, strstr(albw_ss_note(), ": ") + 2), "step %d: reason \"%s\"", at, why);
     else if (op == 'l') CHECK(!why[0], "step %d: reason \"%s\"", at, why);

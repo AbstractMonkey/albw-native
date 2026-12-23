@@ -594,7 +594,7 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | Conflict list joined by `", "` | the separator is a text of its own (`، ` in Arabic, `、` in Chinese) |
 | Toggle colour by `strcmp` | `UiRowSpec.on` |
 | Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 folder name too long. The menu writes the date (`2026-12-22 14:05`) and "older build". `albw_ss_slot_info` stays for its tests |
-| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, unavailable. The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are |
+| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), unavailable. The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are |
 | "Updated to ..." | the texts the launchers send (`Updated to X`, on Windows with ` (backup in FOLDER/)`, `Rolled back to X`, `Update to X failed to start - went back to Y`) are recognised and shown translated; others as they come. Launchers keep sending ASCII English |
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
 | `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
@@ -613,8 +613,8 @@ what the label means. A help line quotes a value in the row's own word.
 | Menu UI scale | Size of this menu (80% to 150%). |
 | Pause menu layout | Workspace: the sections at the side. Compact: the sections in a bar on top. |
 | On-screen controls | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
-| A binding row that can be hold-to-toggle | Enter / A binds a new key or button; Delete clears; Backspace / X restores default. T / right-stick click turns hold-to-toggle on or off: the first press starts the action and keeps it on, the second ends it. |
-| Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click turns hold-to-toggle on or off: the first press starts the slow walk, the second ends it. |
+| A binding row that can be hold-to-toggle | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press starts the action, the next ends it). (Kept short: on an upright phone the card shows three lines.) |
+| Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press starts the slow walk, the next ends it). |
 
 `TR:` comments at least for: those labels, the value "In game", "Camera zoom out" (the distance of the camera), "Warming
 Graphics Shaders", "Shared key with: %s" (a key **or** a controller button), "(toggle)", "Hold", "Hold-to-toggle".

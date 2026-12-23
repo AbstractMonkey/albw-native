@@ -1028,12 +1028,11 @@ static MENU_NOINLINE int menu_reset_item(int i) {
 /* ------------------------------------------------------------------ Item Strings, Help & Activation */
 static MENU_NOINLINE const char *menu_help(int i) {
     if (i >= MI_BIND_BASE + IN_WALK && i < MI_BIND_BASE + IN_ACTION_COUNT)
-        return TR(HELP, "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click turns "
-                        "hold-to-toggle on or off: the first press starts the slow walk, the second ends it.");
+        return TR(HELP, "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle "
+                        "(one press starts the slow walk, the next ends it).");
     if (i >= MI_BIND_BASE && i < MI_BIND_BASE + IN_ACTION_COUNT && (IN_TOGGLE_ACTIONS & (1u << (i - MI_BIND_BASE))))
-        return TR(HELP, "Enter / A binds a new key or button; Delete clears; Backspace / X restores default. T / "
-                        "right-stick click turns hold-to-toggle on or off: the first press starts the action and "
-                        "keeps it on, the second ends it.");
+        return TR(HELP, "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: "
+                        "hold-to-toggle (one press starts the action, the next ends it).");
     if (i >= MI_BIND_BASE)
         return TR(HELP, "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default.");
     switch (i) {

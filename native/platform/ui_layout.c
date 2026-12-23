@@ -282,6 +282,10 @@ int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why) {
         /* TR: a save state could not be made; %d is its slot, %s the reason in English, e.g. "cannot write state" */
         ui_fmt(buf, n, TRF(TOAST, "Save state %d failed: %s"), slot + 1, why);
         return 2;
+    case SS_NOTE_LOAD_EMPTY:
+        /* TR: %d is the save-state slot, which holds nothing */
+        ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: empty"), slot + 1);
+        return 2;
     case SS_NOTE_LOAD_FAILED:
         /* TR: %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)" */
         ui_fmt(buf, n, TRF(TOAST, "Cannot load state %d: %s"), slot + 1, why);

@@ -1095,11 +1095,12 @@ static void main_restore_tramp(void *p) {
     albw_ctx_jump(&g_lmh.ctx, 1);
 }
 
+/* 0 = read, -2 = the slot is empty, -1 = refused; why: the reason */
 static int read_state(int slot, SsBuf *b, char *why, size_t whylen, int *other_build) {
     char path[4200];
     if (slot_path(slot, path, sizeof path)) { snprintf(why, whylen, "the save-state folder's name is too long"); return -1; }
     FILE *f = fopen(path, "rb");
-    if (!f) { snprintf(why, whylen, "empty"); return -1; }
+    if (!f) { snprintf(why, whylen, "empty"); return -2; }
     FileHdr h;
     if (fread(&h, sizeof h, 1, f) != 1 || memcmp(h.magic, "ALBWSTA1", 8)) { fclose(f); snprintf(why, whylen, "not a state file"); return -1; }
     *other_build = h.build != build_hash();
@@ -1127,8 +1128,9 @@ static void do_load(int slot) {
     SsBuf lb = {0}, *b = &lb;   /* the unpacked state, about 100 MB: freed on every way out (GitHub #163) */
     uint8_t *mstack = NULL;       /* the main thread's stack, copied out of it: g_lmain once nothing can refuse the load */
     int other = 0;
-    if (read_state(slot, b, why, sizeof why, &other)) {
-        note(SS_NOTE_LOAD_FAILED, slot, "Cannot load state %d: %s", slot + 1, why);
+    int no = read_state(slot, b, why, sizeof why, &other);
+    if (no) {
+        note(no == -2 ? SS_NOTE_LOAD_EMPTY : SS_NOTE_LOAD_FAILED, slot, "Cannot load state %d: %s", slot + 1, why);
         return;
     }
     if (other) {   /* another build: rewrite it for this one (ss_convert.c) */
