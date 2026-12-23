@@ -385,23 +385,25 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   measuring, cutting, wrapping and drawing agree. `ui_text_u16` stays for the name box and uses `ui_glyph`.
 - Left-to-right text takes the loop it takes today; English must look the same.
 - `ui_text_centered_y` cuts text wider than its box instead of drawing past it. A cut ends in "…", not "...".
-- **Arabic is measured shaped, never letter by letter.** The atlas has only the joined forms, not the base letters
-  U+0621 to U+064A, and a letter's width depends on its neighbours, so today's loops (add one character's advance at a
-  time: `ui_text_wrap`, `ui_text_clipped_left`) would add up the width of `?`. For a text that holds Arabic,
-  `ui_text_wrap` breaks only at spaces and measures each candidate line as a whole, word by word (a space ends joining);
-  a cut takes whole letters off the logical end, shapes again, then adds "…". `ui_draw_wrapped_text` keeps its last
-  result (text, language, size, width), because the help text would otherwise be wrapped again on every frame.
+- **Arabic is measured shaped, never letter by letter.** The atlas has only the joined forms, not the base letters U+0621
+  to U+064A, and a letter's width depends on its neighbours, so today's loops (add one character's advance at a time:
+  `ui_text_wrap`, `ui_text_clipped_left`) would add up the width of `?`. For a text that holds Arabic, `ui_text_wrap`
+  breaks only at spaces and measures each candidate line as a whole, word by word (a space ends joining); a cut takes
+  whole letters off the logical end, shapes again, then adds "…". A path wider than the line is broken where both parts
+  keep their order: not behind a loose `.`, `-` or `_`, nor inside a pair of brackets. `ui_draw_wrapped_text` keeps its
+  last result (text, language, size, width), because the help text would otherwise be wrapped again on every frame.
 - **Chinese line breaks** (`ui_text_wrap`): a break is allowed at a space and next to any character from U+2E80 on,
   except
-  - before `、 。 ， ． ： ； ！ ？ ） 》 〉 」 』 】 〕 〗 ］ ｝ ’ ” — … · ‧ ～ ／ ％ ‰ ° %` and the half-width
+  - before `、 。 ， ． ： ； ！ ？ ） 》 〉 」 』 】 〕 〗 ］ ｝ ’ ” — – … · ‧ ～ ／ ％ ‰ ° %` and the half-width
     `, . : ; ! ? ) ] } / ~ -`,
-  - after `（ 《 〈 「 『 【 〔 〖 ［ ｛ ‘ “` and `( [ {`,
+  - after `（ 《 〈 「 『 【 〔 〖 ［ ｛ ‘ “ ／` and `( [ { /`,
   - inside `——` and `……` (a dash or an ellipsis starts no line).
 
   The last allowed break before the edge is taken, never only the last space, so a Latin word or a number is not cut.
-  Text without such characters wraps as today. The lists follow 6.1.1 (strict level) and 6.1.2 of W3C's [Requirements
-  for Chinese Text Layout](https://www.w3.org/TR/clreq/), read on 2026-12-22. That text names the kinds of marks; the
-  half-width forms were added here. A word that is wider than the line with its brackets is still cut.
+  Text without such characters wraps as today. The lists follow 6.1.1 (strict level) and 6.1.2 of W3C's [Requirements for
+  Chinese Text Layout](https://www.w3.org/TR/clreq/), read on 2026-12-22. That text names the kinds of marks; the
+  half-width forms were added here. A space is a break also behind a `/`, and a word that is wider than the line with its
+  brackets is still cut.
 - **Chinese sizes:** small text 14 dp instead of 12, values 14 instead of 13, body 15 instead of 14; at 12 px, dense
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
   Smaller texts (badges 10.5, preview note 11.5, the name box's legend 11) get 14 dp too. A value that does not fit at
@@ -431,17 +433,24 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
 - **Latin runs keep their own order.** By the standard, "120 Hz" after an Arabic word shows as "Hz 120", and a date as
   "22-12-2026". So before ordering, `rtl_ui_line` (with `runs`) puts U+200E before each Latin run and U+200E U+200F
   after it, and takes them out again afterwards. The U+200F keeps two runs with only a `|` between them apart. A run:
-  1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ #` directly before one at the start of a word;
+  1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ # _` directly before one at the start of a word;
   2. goes on over spaces and signs, ends after its last letter or digit, and stops at an Arabic letter or mark, at
      `|` or `·`, and at `.`, `:` or `;` followed by a space. What a pair of brackets holds stays whole: "(error 5: Access
      denied.)";
   3. takes a closing bracket when it holds the opening one; a bracket left open cuts the run before it;
-  4. takes `/ \ + *` directly after its end, unless an Arabic letter follows directly: there the sign parts the two;
+  4. takes `/ \ + *` directly after its end, and `%` when it has a letter ("Speed 100%"), unless an Arabic letter follows
+     directly: there the sign parts the two;
   5. gets no marks when it is digits alone, but a U+200F when `%` follows: "100%" by itself would otherwise keep the
      sign on the right, and "50%" in a sentence have it on the left.
 
-  Translators and code never type an invisible mark. The rule was tried on real menu lines with the repo's own bidi
-  code (test vectors, section 8).
+- **Names from outside the translations** can be a sign alone or end with one: the keys `[`, `]`, `Keypad +`, `Keypad (`,
+  a device `[USB] Pad`. By the rules above 26 of SDL's 247 key names would be drawn wrong, `[` as `]`. So the names of
+  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`): in an Arabic menu it puts them
+  between U+2066 and U+2069, and `rtl_ui_line` treats what stands there as letters of one run and leaves the two marks
+  out. In other languages, in the bug report, and for a name with Arabic or Hebrew letters nothing is added.
+
+  Translators never type an invisible mark, and code only with `UI_NAME()`. The rule was tried on real menu lines with the
+  repo's own bidi code (test vectors, section 8).
 - **Percent:** typed `100%`, drawn with the sign on the left, as Microsoft's Arabic guide shows it. Digits are 0-9.
 - **Alignment:** in Arabic, "left" and "right" inside a box swap (`ui_text_clipped_left`, `ui_text_centered_y`,
   `ui_draw_wrapped_text`); the cut is at the left end, and the signs directly before it go too: a path cut at `~/save-`
@@ -788,11 +797,15 @@ fails on:
 | `aa = Left Shift, Backspace (aa aa)` | `(aa aa) Left Shift, Backspace = aa` |
 | `aa aa: cannot write file (No space left on device)` | `cannot write file (No space left on device) :aa aa` |
 | `aa 50% aa 150%` | `%150 aa %50 aa` |
+| `Emulation speed 100%` | `Emulation speed 100%` |
+| `aa = [ (aa aa)`, the key `[` with `UI_NAME()` | `(aa aa) [ = aa` |
 
-**`native/platform/test/menu_atlas_test.c`** (new): the loader's block of `ui_draw.c` with a mock GL, one case each:
-unpacking fails (no GL call); `glGenTextures` gives 0; the upload reports an error; an error was pending before (not the
-loader's); all well. After each: binding, active unit and unpack state as before, no texture left over after a failure, no second try
-before the context reset, one after it.
+**`native/platform/test/menu_atlas_test.c`** (new): the part of `ui_draw.c` that draws text, with a mock GL. The loader,
+one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the upload reports an error; an error was pending
+before (not the loader's); all well. After each: binding, active unit and unpack state as before, no texture left over
+after a failure, no second try before the context reset, one after it. The drawing: every glyph samples its own atlas and
+gets the colour Inter's path of the shader gives (`ui_fs_cpu.cpp` runs the shader's text as C++), with and without a halo;
+the textures go and come with the GL context; a wrapped text is wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
 English); `menu_lang_force_english`.
@@ -909,9 +922,9 @@ In PR 3, except the player-name rule and the font licences, which come in PR 2.
   globe.
 - **`AGENTS.md`** section 10, one point: "**Every text the port draws is wrapped** (`TR(slot, "...")`, a printf format in
   `TRF`, `native/platform/menu_lang.h`) and translated in the seven files of `translations/menu/`: run `python3
-  tools/gen_menu_lang.py update`, fill in the new entries by the glossary and style guide, then `check`. Never compare
-  shown text in code, never build a sentence from pieces, never log a translated text." Section 6: the suite count, if
-  it changes.
+  tools/gen_menu_lang.py update`, fill in the new entries by the glossary and style guide, then `check`. A key's, device's
+  or folder's name goes into it through `UI_NAME`. Never compare shown text in code, never build a sentence from pieces,
+  never log a translated text." Section 6: the suite count, if it changes.
 - **`packaging/licenses/`**: `NotoSansSC-OFL.txt`, and its line and Noto Kufi's ("menu and Name Entry") in
   `README.txt`.
 - **[SPEC-player-names-i18n](SPEC-player-names-i18n.md)**: D4 and the LATIN_STOCK list (5.1).
@@ -954,7 +967,7 @@ Each has a default, so none stops the work.
 | A reserve of 200 characters nobody uses yet | D3 says only what is needed; the glossary's words are the reserve |
 | The picker's names and the globe inside Inter's atlas | a second font pipeline to save one load of the script atlases when the picker opens |
 | Both atlases in one RGBA texture | 3 MB more |
-| Marks (U+200E) typed by translators or added by each `snprintf` | invisible, easy to lose; one rule at one place does it (5.4) |
+| Marks (U+200E) typed by translators or added by each `snprintf` | invisible, easy to lose; one rule at one place does it, and one macro for names (5.4) |
 | L key and left trigger as shortcuts | 4.1 |
 | `.incbin` for the Chinese atlas | 5.2 |
 | Flags | a flag is a country, not a language |

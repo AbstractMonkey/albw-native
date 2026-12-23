@@ -11,6 +11,7 @@
  *
  * slot: where the text shows, which is what limits its length (SPEC 6.3): TAB LABEL VALUE PILL HELP NOTE BUTTON LEGEND
  * PAUSE BADGE TOAST ENTRY CARD NAME. The compiler ignores it.
+ * The name of a key, a device or a folder goes into a %s through UI_NAME (ui_layout.h).
  * Only the thread that draws calls these. A translated text is never kept, compared or logged, and no sentence is put
  * together from pieces.
  * An N_, NC_ or NF_ text stands in a "static const char *const NAME[] = {...}" of its own kind (NF_, or N_ and NC_) or is

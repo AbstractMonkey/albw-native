@@ -202,7 +202,6 @@ static void menu_scoped_label(char *buf, size_t n, const char *label, int scope)
     else if (scope == 2) ui_fmt(buf, n, TRF(LABEL, "%s (all controllers)"), label);
     else ui_fmt(buf, n, "%s", label);
 }
-/* ALBW_MENU_ROWS_BLOCK_END */
 
 /* reset: back to the default (the defaults' value, or an override's field cleared: it inherits again) */
 static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
@@ -231,7 +230,7 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
                               /* TR: an action, e.g. "Walk", and its new key or button, e.g. "Left Shift" */
                               TRF(NOTE, "%s = %s (saved (all controllers))") :
                               /* TR: an action, e.g. "Walk", and its new key or button, e.g. "Left Shift" */
-                              TRF(NOTE, "%s = %s (saved)"), act, name);
+                              TRF(NOTE, "%s = %s (saved)"), act, UI_NAME(name));
         else
             menu_set_note(scope == 1 ?
                               /* TR: %s is an action that no key or button does now, e.g. "Walk" */
@@ -242,12 +241,13 @@ static MENU_NOINLINE void bind_set_ex(int a, const char *name, int reset) {
                               /* TR: %s is an action that no key or button does now, e.g. "Walk" */
                               TRF(NOTE, "%s cleared (saved)"), act);
         /* TR: beside an action's name: it has no key or button now */
-        ui_osd_toast(bind_action_label(a), name[0] ? name : TR(TOAST, "Cleared"), 1, 1500);
+        ui_osd_toast(bind_action_label(a), name[0] ? UI_NAME(name) : TR(TOAST, "Cleared"), 1, 1500);
     } else {
         /* TR: %s is the reason, in English, e.g. "cannot write input.cfg" */
         menu_set_note(TRF(NOTE, "Cannot save: %s"), input_last_error());
     }
 }
+/* ALBW_MENU_ROWS_BLOCK_END */
 static MENU_NOINLINE void bind_set(int a, const char *name) { bind_set_ex(a, name, 0); }
 
 static MENU_NOINLINE void warp_init(void) {
@@ -567,7 +567,7 @@ static MENU_NOINLINE void set_load(void) {
         if (copy_file(src, b) == 0) copied++;
     }
     /* TR: %s is the name of a save set, e.g. "any-percent" */
-    if (!copied) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), set_names[set_sel]); return; }
+    if (!copied) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
     fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied,
             differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
     plat_restart();
@@ -881,10 +881,10 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
         if (mod && def_buf && tog)
             /* TR: %s is a key or controller button, e.g. "Left Shift". "hold": by default the action works only while the
              * key is held; this one is set so that one press turns it on and the next one off */
-            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s, hold"), nd[0] ? nd : "-");
+            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s, hold"), nd[0] ? UI_NAME(nd) : "-");
         else if (mod && def_buf)
             /* TR: %s is a value as the row shows it, or a key or controller button, e.g. "At startup" */
-            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), nd[0] ? nd : "-");
+            ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), nd[0] ? UI_NAME(nd) : "-");
         return mod;
     }
     int now, dv, percent = 0;   /* the value, the default */
@@ -1183,7 +1183,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
                 if (id && !input_effective_binding(id, (InAction)a, resolved, sizeof resolved)) b = resolved;
             }
             /* TR: no key or button does this action */
-            if (bind_is_empty(b)) b = TR(VALUE, "Unbound");
+            b = bind_is_empty(b) ? TR(VALUE, "Unbound") : UI_NAME(b);
             /* TR: %s is a key or controller button, e.g. "Left Shift"; "toggle": the first press starts the action and
              * keeps it on, the second ends it (Hold-to-toggle) */
             ui_fmt(val, vn, (c.toggle >> a) & 1 ? TRF(VALUE, "%s (toggle)") : "%s", b);
@@ -1255,7 +1255,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         /* TR: which save set: a folder with saves of the game to practise with */
         LBL(TR(LABEL, "Save folder"));
         /* TR: there is no folder to choose */
-        VAL(set_n ? set_names[set_sel] : TRC(VALUE, "save folder", "None"));
+        VAL(set_n ? UI_NAME(set_names[set_sel]) : TRC(VALUE, "save folder", "None"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = set_n > 1;
         break;
@@ -1321,7 +1321,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         if (!g_bind_pad) VAL(TR(VALUE, "Keyboard"));
         else if (!input_active_pad(name, sizeof name)) VAL(TR(VALUE, "No controller"));
         /* TR: a controller whose name is not known */
-        else VAL(name[0] ? name : TR(VALUE, "Controller"));   /* its own name is never translated */
+        else VAL(name[0] ? UI_NAME(name) : TR(VALUE, "Controller"));   /* its own name is never translated */
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;
@@ -1353,7 +1353,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     case MI_AUDIO_DEV:
         LBL(TR(LABEL, "Audio device"));
-        VAL(g_layout_cfg.audio_device[0] ? g_layout_cfg.audio_device : menu_value_name(i, 0));
+        VAL(g_layout_cfg.audio_device[0] ? UI_NAME(g_layout_cfg.audio_device) : menu_value_name(i, 0));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = 1;
         break;

@@ -267,6 +267,11 @@ const UiGlyph *ui_glyph(uint32_t cp, int *atlas);
  * and right inside a box change places. Off, a text's own first letter decides, and boxes are filled from the left. */
 void ui_text_set_rtl(int on);
 int  ui_text_rtl(void);
+/* A name from outside the translations in a text that is shown: a key (some are only a sign: "[", "Keypad +"), a device, a
+ * folder. In an Arabic menu it is put between U+2066 and U+2069, which ui_text_visual takes out again: it is drawn as it
+ * is spelled, and the signs around it stay out of it. Else (and for a name with right-to-left letters) the name itself. */
+#define UI_NAME(name) ui_name((char[UI_VALUE_BYTES]){ 0 }, UI_VALUE_BYTES, name)
+const char *ui_name(char *buf, size_t n, const char *name);
 /* The glyphs of a line from left to right, joined and in order; 0: it is drawn as it is typed. */
 #define UI_LINE_UNITS 512   /* the longest line, as native/arabic/ui_line.h */
 int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);

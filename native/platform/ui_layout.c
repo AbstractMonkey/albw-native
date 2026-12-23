@@ -6,6 +6,7 @@
 #include "menu_lang.c"      /* the menu's translations: whoever builds this file has them */
 #include "../runtime/savestate.h"   /* SS_NOTE_* */
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,15 +258,26 @@ static int ui_has_rtl(const char *s, const char *end) {
     return 0;
 }
 
+const char *ui_name(char *buf, size_t n, const char *name) {
+    if (menu_lang_get() != ML_AR || g_menu_lang_english || n < 8 || !*name || ui_has_rtl(name, NULL)) return name;
+    snprintf(buf, n - 3, "\xe2\x81\xa6%s", name);   /* U+2066 */
+    ui_utf8_trim(buf);
+    strcat(buf, "\xe2\x81\xa9");   /* U+2069 */
+    return buf;
+}
+
 /* ui_text_visual, with "…" behind s when it is cut */
 static int ui_visual(const char *s, int max_bytes, int cut, uint16_t *v, int cap) {
     if (!s || max_bytes == 0) return 0;
     const char *end = max_bytes > 0 ? s + max_bytes : NULL;
     if (!*s || (!g_ui_rtl && !ui_has_rtl(s, end))) return 0;
     uint16_t line[UI_LINE_UNITS];
-    int n = 0;
-    for (uint32_t cp; n < UI_LINE_UNITS - 1 && (cp = ui_utf8_next_n(&s, end)) && cp != '\n' && cp != '\r';)
+    int n = 0, name = 0;   /* inside a name (UI_NAME) */
+    for (uint32_t cp; n < UI_LINE_UNITS - 2 && (cp = ui_utf8_next_n(&s, end)) && cp != '\n' && cp != '\r';) {
         line[n++] = (uint16_t)(cp <= 0xFFFFu ? cp : 0xFFFDu);
+        if (cp == 0x2066u || cp == 0x2069u) name = cp == 0x2066u;
+    }
+    if (cut && name) line[n++] = 0x2069u;   /* the cut sign is not the name's */
     if (cut) line[n++] = 0x2026u;
     return rtl_ui_line(line, n, g_ui_rtl ? 1 : -1, g_ui_rtl, v, cap, NULL);
 }
@@ -519,15 +531,27 @@ UI_NOINLINE int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const cha
 }
 
 /* Chinese line breaks: the marks that start no line and those that end none (W3C, Requirements for Chinese Text Layout,
- * 6.1.1, strict level, with their half-width forms; 6.1.2: percent, per-mille and degree signs stay with the number) */
+ * 6.1.1, strict level, with their half-width forms; 6.1.2: percent, per-mille and degree signs stay with the number). A
+ * space is a break whatever stands beside it. */
 static int ui_cp_in(uint32_t cp, const char *set) {
     while (*set) if (ui_utf8_next(&set) == cp) return 1;
     return 0;
 }
 static int ui_zh_break(uint32_t prev, uint32_t cp) {   /* between two characters, neither of them a space */
     if (prev < 0x2E80u && cp < 0x2E80u) return 0;
-    if (ui_cp_in(cp, "、。，．：；！？）》〉」』】〕〗］｝’”—…·‧～／％‰°%,.:;!?)]}/~-")) return 0;
-    return !ui_cp_in(prev, "（《〈「『【〔〖［｛‘“([{");
+    if (ui_cp_in(cp, "、。，．：；！？）》〉」』】〕〗］｝’”—–…·‧～／％‰°%,.:;!?)]}/~-")) return 0;
+    return !ui_cp_in(prev, "（《〈「『【〔〖［｛‘“([{／/");
+}
+
+/* may a word wider than the line be cut before s[at]? Both parts of a path keep their order then (ui_line.h run_end): the
+ * start "~/save-" would be drawn as "-~/save" */
+static int ui_path_break(const char *s, int at) {
+    if (((unsigned char)s[at] & 0xC0u) == 0x80u) return 0;                        /* in a letter */
+    if (at >= 3 && !memcmp(s + at - 3, "\xe2\x81\xa6", 3)) return 0;              /* behind UI_NAME's first mark */
+    int open = 0;                                                                 /* in a pair of brackets */
+    for (int k = 0; k < at; k++) open += (s[k] == '(' || s[k] == '[' || s[k] == '{') - (s[k] == ')' || s[k] == ']' || s[k] == '}');
+    unsigned char a = (unsigned char)s[at - 1], b = (unsigned char)s[at + (int)strspn(s + at, "/~.\\-+@#_")];
+    return !open && (a >= 0x80u || isalnum(a) || a == '/' || a == '\\') && (b >= 0x80u || isalnum(b));
 }
 
 /* the end of the line that starts at s (n bytes to the end of its paragraph), for text that ui_text_visual orders: only at
@@ -540,7 +564,12 @@ static int ui_wrap_shaped(const char *s, int n, float px, float max_w) {
         if (ui_text_width_n(s, at, px) > max_w) break;
         fit = at;
     }
-    if (!fit) fit = ui_longest_start(s, n, px, max_w, 0);
+    if (!fit) {
+        int at = fit = ui_longest_start(s, n, px, max_w, 0);
+        /* (measured again: an Arabic letter that is the last one now can be wider) */
+        while (at && (!ui_path_break(s, at) || ui_text_width_n(s, at, px) > max_w)) at--;
+        if (at) fit = at;
+    }
     if (!fit) {
         const char *p = s;
         ui_utf8_next_n(&p, s + n);

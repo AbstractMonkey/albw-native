@@ -36,7 +36,7 @@ static void name_words(char *out, const uint16_t *v, int n) {
             int m = ui_text_visual(word[k], -1, w, 16);
             if (m <= n - i && !memcmp(v + i, w, (size_t)m * sizeof *w)) *out++ = (char)k, i += m, found = 1;
         }
-        if (!found) *out++ = v[i] < 0x80 ? (char)v[i] : v[i] == 0x2026 ? '_' : '~', i++;
+        if (!found) *out++ = v[i] < 0x80 ? (char)v[i] : v[i] == 0x2026 ? '^' : '~', i++;
     }
     *out = 0;
 }
@@ -56,6 +56,16 @@ static void order(int line, const char *typed, const char *drawn) {
     }
 }
 #define ORDER(typed, drawn) order(__LINE__, typed, drawn)
+
+/* format with a name put in by UI_NAME for its "$"; the same in what is drawn, where the name is as it is spelled */
+static void order_name(int line, const char *format, const char *name, const char *drawn) {
+    char typed[400], want[400];
+    const char *a = strchr(format, '$'), *b = strchr(drawn, '$');
+    snprintf(typed, sizeof typed, "%.*s%s%s", (int)(a - format), format, UI_NAME(name), a + 1);
+    snprintf(want, sizeof want, "%.*s%s%s", (int)(b - drawn), drawn, name, b + 1);
+    order(line, typed, want);
+}
+#define ORDER_NAME(format, name, drawn) order_name(__LINE__, format, name, drawn)
 
 static void test_arabic_order(void) {
     lang(ML_AR);
@@ -92,11 +102,44 @@ static void test_arabic_order(void) {
     ORDER("disk [C:] full) \1", "\1 (disk [C:] full");
     ORDER("open (file \1", "\1 file) open");
     ORDER("12 / 300  (4%)", "12 / 300  (4%)");
+    /* a percent sign stays with a run that has letters */
+    ORDER("Emulation speed 100%", "Emulation speed 100%");
+    ORDER("\1 Volume 50% to 150% \2", "\2 Volume 50% to 150% \1");
+    ORDER("Left/Right Zoom | A Reset 100% | Esc \1", "\1 Esc | A Reset 100% | Left/Right Zoom");
+    ORDER("Left Ctrl = 100% (\1)", "(\1) Left Ctrl = 100%");
     /* nothing Arabic: a run of its own */
     ORDER("ALBW Workspace", "ALBW Workspace");
     ORDER("/storage/emulated/0/Android/data/x.y/files", "/storage/emulated/0/Android/data/x.y/files");
 
-    lang(ML_EN);   /* the first letter decides, and the runs have no rule of their own, as in Name Entry */
+    ORDER("\1 _old/x", "_old/x \1");
+    /* names of keys, devices and folders, as SDL and the player spell them */
+    static const char *const names[] = {
+        "[", "]", "/", "\\", "-", ".", "'", ";", "A", "Keypad +", "Keypad -", "Keypad *", "Keypad /", "Keypad .", "Keypad (", "Keypad )",
+        "Keypad %", "Keypad <", "Keypad &&", "Keypad |", "Left Shift, [", "], [", "-leftx, lefttrigger&righttrigger", "[USB] Pad", "Pad (2)",
+        "(old) 1. a: b", "5", "Speakers (Realtek(R) Audio)",
+    };
+    for (int i = 0; i < LEN(names); i++) {
+        ORDER_NAME("$", names[i], "$");
+        ORDER_NAME("\1 = $ (\2 \3)", names[i], "(\3 \2) $ = \1");
+        ORDER_NAME("\1: $, \2", names[i], "\2 ,$ :\1");
+        ORDER_NAME("$ \1", names[i], "\1 $");
+        ORDER_NAME("$/Start/L3 \1", names[i], "\1 $/Start/L3");
+        ORDER_NAME("\1 $ | Esc \2", names[i], "\2 Esc | $ \1");
+    }
+    char buf[16];
+    CHECK(ui_name(buf, sizeof buf, word[1]) == word[1], "a name with Arabic letters takes the line's order");
+    CHECK(!strcmp(ui_name(buf, sizeof buf, "0123456789"), "\xe2\x81\xa6" "012345678" "\xe2\x81\xa9"), "a name cut to its buffer is closed");
+    CHECK(!strcmp(ui_name(buf, sizeof buf, "01234567é"), "\xe2\x81\xa6" "01234567" "\xe2\x81\xa9"), "without half a letter");
+    menu_lang_force_english(1);
+    CHECK(!strcmp(UI_NAME("["), "["), "the bug report has no marks");
+    menu_lang_force_english(0);
+    CHECK(ui_text_width(UI_NAME("Keypad +"), 14.0f) == ui_text_width("Keypad +", 14.0f), "the marks have no width");
+    ORDER("[\xe2\x81\xa9 = \1", "\1 = [");   /* a line that begins inside a name (ui_text_wrap) */
+    ORDER("\1 = \xe2\x81\xa6[", "[ = \1");
+
+    lang(ML_EN);
+    CHECK(!strcmp(UI_NAME("["), "["), "marks only in an Arabic menu");
+    /* the first letter decides, and the runs have no rule of their own, as in Name Entry */
     ORDER("Auto: \1 \2", "Auto: \2 \1");
     ORDER("\1 (Link)", "(Link) \1");
     uint16_t v[8];
@@ -113,6 +156,17 @@ static void test_arabic_order(void) {
     s[1998] = 0;
     int n = ui_text_visual(s, -1, big, UI_LINE_UNITS);
     CHECK(n > 500 && n <= UI_LINE_UNITS && big[UI_LINE_UNITS] == 0x5A5A, "%d units of a long line", n);
+    /* more letters than a line can have, cut and wrapped: ui_longest_start has a place for UI_LINE_UNITS of them */
+    static char letters[2 * 20000 + 1];
+    for (int i = 0; i < 20000; i++) memcpy(letters + 2 * i, "\xd8\xb3", 2);
+    UiTextFit f;
+    ui_text_fit(letters, 14.0f, 1e6f, &f);
+    CHECK(!f.cut, "the drawn part of a long text fits");
+    ui_text_fit(letters, 14.0f, 300.0f, &f);
+    CHECK(f.cut && f.bytes > 20 && f.width <= 300.0f, "a long text cut to %d bytes", f.bytes);
+    UiWrapLines l;
+    ui_text_wrap(letters, 14.0f, 300.0f, &l);
+    CHECK(l.line_count == UI_WRAP_MAX_LINES && l.len[0] > 20 && l.width[0] <= 300.0f, "a long text in %d lines", l.line_count);
     lang(ML_EN);
 }
 
@@ -264,6 +318,43 @@ static void test_wrap_arabic(void) {
                     CHECK(!(v[k] >= 0x0621 && v[k] <= 0x064A) && ui_glyph(v[k], &a)->cp == v[k], "U+%04X is asked for", v[k]);
             }
         }
+    /* a path wider than the line: every part of it is drawn as it is typed */
+    static const char *const path[] = {
+        "Android/data/io.github.spacestate1.albwnative/files/share/albw-port/save_sets/_old", "C:\\Users\\a-b\\albw_port\\last-run.log",
+        "~/.local/state/albw--port/x__y/files(old)/a[1]/last-run.log", "--------------------------------", "é-é-é-é-é-é-é-é-é-é-é-é-é-é-é-é",
+    };
+    for (int t = 0; t < LEN(path); t++)
+        for (float w = 60.0f; w < 700.0f; w += 1.0f) {
+            UiWrapLines l;
+            ui_text_wrap(path[t], 14.0f, w, &l);
+            check_lines(path[t], &l, 14.0f, w);
+            for (int i = 0; i < l.line_count; i++) {
+                uint16_t v[UI_LINE_UNITS];
+                int n = ui_text_visual(path[t] + l.start[i], l.len[i], v, UI_LINE_UNITS), k = 0;
+                const char *p = path[t] + l.start[i];
+                while (k < n && ui_utf8_next(&p) == v[k]) k++;
+                CHECK(n && k == n, "%.0f px: \"%.*s\" is drawn in another order", w, l.len[i], path[t] + l.start[i]);
+            }
+        }
+    /* a note with a key in it, broken anywhere: the key's sign is never mirrored */
+    char note[200];
+    snprintf(note, sizeof note, "%s %s = %s (%s)", word[1], word[2], UI_NAME("Keypad (, Left Shift, ["), word[3]);
+    for (float w = 90.0f; w < 400.0f; w += 1.0f) {
+        UiWrapLines l;
+        ui_text_wrap(note, 14.0f, w, &l);
+        check_lines(note, &l, 14.0f, w);
+        UiTextFit f;   /* cut: the cut sign is at the left end, not at the end of the name */
+        uint16_t cut[UI_LINE_UNITS];
+        ui_text_fit(note, 14.0f, w, &f);
+        CHECK(!f.cut || (ui_text_fit_visual(note, &f, cut, UI_LINE_UNITS) > 1 && cut[0] == 0x2026), "%.0f px: \"%.*s\" and the cut sign", w, f.bytes, note);
+        int sign[4] = { 0 };
+        for (int i = 0; i < l.line_count; i++) {
+            uint16_t v[UI_LINE_UNITS];
+            int n = ui_text_visual(note + l.start[i], l.len[i], v, UI_LINE_UNITS);
+            for (int k = 0; k < n; k++) sign[0] += v[k] == '[', sign[1] += v[k] == ']', sign[2] += v[k] == '(', sign[3] += v[k] == ')';
+        }
+        CHECK(sign[0] == 1 && !sign[1] && sign[2] == 2 && sign[3] == 1, "%.0f px: signs %d %d %d %d", w, sign[0], sign[1], sign[2], sign[3]);
+    }
     lang(ML_EN);
     UiWrapLines l;   /* and Arabic in another menu */
     ui_text_wrap(word[2], 14.0f, 500.0f, &l);
@@ -282,6 +373,7 @@ static void test_wrap_chinese(void) {
         "使用 120 Hz 显示器时，画面更流畅。",
         "文件（save-sets/）保存在“ALBW”中，重启后生效……请确认——之后按 Enter：100% 完成！",
         "重启游戏?未保存(100%)的进度会丢失",
+        "手柄：上/下选字母，左／右移动，周一–周五，关闭",
     };
     lang(ML_ZH);
     for (int t = 0; t < LEN(text); t++)
@@ -294,8 +386,8 @@ static void test_wrap_chinese(void) {
                 const char *p = s + l.start[i];
                 int end = l.start[i] + l.len[i];
                 uint32_t first = ui_utf8_next(&p), last = last_cp(s + l.start[i], l.len[i]);
-                CHECK(!ui_cp_in(first, "、。，：；！？）》」』】’”—…·%.,:;!?)") || !i, "%.0f px: line %d of %d starts with U+%04X", w, i, t, (unsigned)first);
-                CHECK(!ui_cp_in(last, "（《「『【‘“("), "%.0f px: line %d of %d ends with U+%04X", w, i, t, (unsigned)last);
+                CHECK(!ui_cp_in(first, "、。，：；！？）》」』】’”—–…·／/%.,:;!?)") || !i, "%.0f px: line %d of %d starts with U+%04X", w, i, t, (unsigned)first);
+                CHECK(!ui_cp_in(last, "（《「『【‘“(／/"), "%.0f px: line %d of %d ends with U+%04X", w, i, t, (unsigned)last);
                 CHECK(i + 1 == l.line_count || !(s[end - 1] > ' ' && s[end] > ' '), "%.0f px: a word or number is cut in \"%s\"", w, s);
             }
         }
