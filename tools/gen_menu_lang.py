@@ -42,19 +42,26 @@ ALLOWED = {
     'pace_sub_reason_name: only in the log': ['ok', 'frame rate 60'],
 }
 ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
+# ... in one function only: the picker is the same in every language, for who cannot read the menu (SPEC 4.2)
+ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc')}
 
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)
 SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0, 'ui_text_centered_y': 0,
          'ui_text_clipped_left': 0, 'ui_text_in': 0, 'ui_text_sign': 0, 'ui_text_fit': 0, 'ui_text_place': 0, 'ui_text_visual': 0,
          'ui_draw_wrapped_text': 0, 'ui_text_fitted': 0, 'ui_slot_line': 0, 'ui_text_lines': 0, 'ui_legend_fit': 0,
-         'ui_text_width': 0, 'ui_text_width_n': 0, 'ui_text_wrap': 0, 'ui_text_wrap_kept': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
+         'ui_text_width': 0, 'ui_text_width_n': 0, 'ui_text_wrap': 0, 'ui_text_wrap_kept': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2,
+         'ui_text_from_left': 0, 'ui_text_at_right': 0, 'ui_text_drawn': 0, 'ui_text_line': 0, 'ui_text_mode_n': 0, 'ui_text_fit_visual': 0,
+         'ui_wrap_visual': 0, 'ui_draw_lang_button': 0, 'ui_draw_lang_picker': 0, 'ui_draw_live_preview': 0, 'ui_header_compute': 0,
+         'ui_lang_picker_compute': 0, 'ui_ne_layout_compute_page': 0, 'ui_ne_legend': 0, 'ui_state_note': 0, 'ui_fit_line': 0,
+         'ui_warn_lines': 0, 'ui_footer_note': 0, 'ui_value_px': 0, 'ui_row_measure': 0, 'ui_confirm_px': 0, 'ui_detail_compute': 0}
 # their arguments that take the English text, called name in them: the function compares it, and translates it when it shows it
 ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
 # functions that answer with a text of a table of N_(), in English, also for the log: TRV() where it is shown
 ENGLISH = {'bind_action_label', 'layout_preset_name', 'pace_sub_reason_name', 'qol_cvd_name'}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
-SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
+SCOPES = ('menu_lang_draw', 'menu_lang_entry', 'menu_slot_hint', 'menu_loss_keys', 'ui_draw_lang_button', 'ui_draw_lang_picker', 'ui_lang_name',
+          'UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
           'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_slot_value', 'menu_pad_legend', 'menu_draw',
           'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
           'ui_draw_prewarm_card', 'plat_qol_slot_preview', 'pause_help_text', 'qol_cvd_name', 'layout_preset_name', 'NAMES',
@@ -467,7 +474,8 @@ def read_code(root):
             if j > i:
                 t, s = toks[i], literal(toks[i:j])
                 wide = i and toks[i - 1].kind == 'id' and toks[i - 1].val in ('u', 'L', 'U')
-                if id(t) not in marked and not wide and s not in ALLOWED_TEXTS and has_words(s) and (
+                if id(t) not in marked and not wide and s not in ALLOWED_TEXTS and (t.scope, s) not in ALLOWED_IN and \
+                        has_words(s) and (
                         shown(t) or not t.calls and not FILE_NAME.match(s) and
                         ((path, t.scope) in drawing or t.scope in called and (t.ret or (path, t.scope, t.tab) in given))):
                     bad.append((f'{path}:{t.line}', 'shown without TR(LABEL, "...") or another macro of menu_lang.h (TRF, TRC, '

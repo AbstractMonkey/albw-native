@@ -88,6 +88,15 @@ BAD = [
     ('text in a helper\'s table', 'stays English: "Fog"', code('N_(PILL, "Off"), /* sizes */', '"Fog", /* sizes */')),
     ('separator without a macro', 'stays English: ", "', code('ui_fmt(val, vn, "%d%%", i);', 'ui_fmt(val, vn, "%s%s", ", ", lbl);')),
     ('the compiler\'s date', '__DATE__', code('ui_fmt(val, vn, "%d%%", i);', 'ui_fmt(val, vn, "%s", __DATE__);')),
+    ('text of the picker without a macro', 'shown without TR(LABEL, "...")', code(WHAT, '    ui_text_from_left(p->entry[0], x, px, c, "Choose a language");')),
+    ('... among its names', 'shown without TR(LABEL, "...")', code('static void sample_actions(', '''static void menu_lang_draw(const UiMetrics *m) {
+    const char *names[2] = { 0 };
+    names[1] = "Automatic";
+    ui_draw_lang_picker(&g_lang_box, m, names, 0, 0, "A", "B");
+}
+static void sample_actions(''')),
+    ('... a key\'s name elsewhere', 'shown without TR(LABEL, "...")', code(WHAT, '    ui_text_from_left(p->ok, x, px, c, "Enter");')),
+    ('... for its keys', 'shown without TR(LABEL, "...")', code(WHAT, '    ui_draw_lang_picker(p, m, names, 0, 0, "Return key", "B");')),
     ('unknown slot', 'unknown slot LABLE', code('TR(LABEL, "Save state (F6)")', 'TR(LABLE, "Save state (F6)")')),
     ('a choice inside a macro', 'string literals only', code('TR(TOAST, "Off")', 'TR(TOAST, on ? "On" : "Off")')),
     ('plain text as a format', 'TR(NOTE,"Lost on \\"Reset\\": are you sure?") as a printf format',
@@ -828,6 +837,14 @@ def main():
                'msgid "On"\nmsgstr ""\n"开，"\n"关"\n\nmsgid "New"\nmsgstr ""\n\n#~ msgid "Old"\n#~ msgstr "旧"\n')) as root:
         rc, out = run(root, 'chars', 'zh')
         expect('chars', rc == 0 and out == '关开，\n', out)
+    # every function that draws or measures a text is on the list of those whose texts are checked
+    own = {'ui_utf8_next', 'ui_utf8_next_n', 'ui_name', 'ui_build_date'}   # one sign; what a name is wrapped in; the compiler's __DATE__
+    found = set()
+    for path in ('ui_draw.c', 'ui_layout.h'):
+        src = re.sub(r'/\*.*?\*/', '', read(os.path.join(HERE, '..', '..'), 'native/platform/' + path), flags=re.S)
+        found |= {name for name, args in re.findall(r'^\w[\w *]*?\b(\w+)\(([^;{}()]*)\)(?:\s*\{|;)', src, re.M) if 'const char' in args}
+    expect('the helpers of the picker', {'ui_text_from_left', 'ui_draw_lang_picker', 'ui_text', 'ui_text_width'} <= found, found)
+    expect('helpers whose texts are not checked', found - own <= set(g.SINKS), sorted(found - own - set(g.SINKS)))
     expect('chars without a file', g.chars(FIXTURE, 'zh') == '')
     # every language of the menu has its file
     expect('the languages', len(LANGUAGES) == 7 and LANGUAGES == g.LANGS, LANGUAGES)
