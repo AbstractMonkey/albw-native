@@ -1280,10 +1280,13 @@ suite_layout() {
             python3 tools/gen_menu_lang.py fit-list "$lang" > "$TMP/fit_$lang.txt" || return 1
             fit_lists+=("$lang" "$TMP/fit_$lang.txt")
         done
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-pointer-bool-conversion \
-            -fno-strict-aliasing -Inative/platform -I"$TMP" native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c \
-            native/platform/test/menu_fit_test.c "$TMP/ui_line$m.o" -lm -lz -o "$TMP/menu_fit_test$m" || return 1
-        "$TMP/menu_fit_test$m" "${fit_lists[@]}" || return 1
+        local def
+        for def in DESKTOP ANDROID; do
+            clang -m"$m" -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-pointer-bool-conversion \
+                -fno-strict-aliasing "-DALBW_$def" -Inative/platform -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \
+                native/platform/qol.c native/platform/test/menu_fit_test.c "$TMP/ui_line$m.o" -lm -lz -o "$TMP/menu_fit_test$m" || return 1
+            "$TMP/menu_fit_test$m" "${fit_lists[@]}" || return 1
+        done
         # ... and in a program without savestate.c: platform.c's own bodies of its functions (AGENTS.md section 1)
         sed -n '/ALBW_SS_HOOKS_BLOCK_BEGIN/,/ALBW_SS_HOOKS_BLOCK_END/p' native/platform/platform.c > "$TMP/ss_hooks_block.inc" || return 1
         grep -q 'albw_ss_slot_when(int slot' "$TMP/ss_hooks_block.inc" || { echo "platform.c: no ALBW_SS_HOOKS_BLOCK" >&2; return 1; }

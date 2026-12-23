@@ -834,7 +834,7 @@ draw it (`ui_workspace_compute`, `ui_detail_compute`, `ui_slot_box` and the fitt
 handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2) both ways round, in both menu styles:
 - the rows as the menu makes them (its own code, through `menu_rows_test.c`) with the real translations, in 31 settings that show
   each value, question and scope: label, value, buttons, the detail card's title, pill and whole help text, at a menu size of
-  100% and 150%; a label, value or pill that no setting shows is a fault;
+  100% and 150%; a label, value or pill that no setting shows is a fault; once for the desktop's rows, once for Android's;
 - the arrows of a row stand still whatever its value;
 - the footer: no piece cut, the last there, never the last alone; the warning of lost progress whole, with its keys, not under
   10 dp (Chinese 13, Arabic 12); section names; at 100% and 150%;

@@ -2,7 +2,7 @@
  * rows as the menu makes them (menu.c ALBW_MENU_ROWS_BLOCK, through menu_rows_test.c) with their real translations in many
  * settings, and the other texts of the lists that tools/gen_menu_lang.py fit-list writes, with their examples filled in.
  * The boxes and sizes are the ones the menu is drawn with (ui_layout.c). Windows: desktop, handheld, small ones, phones both
- * ways round, both menu styles. At a menu size of 150% what must always be readable.
+ * ways round, both menu styles. With -DALBW_ANDROID the rows of a phone. At a menu size of 150% what must always be readable.
  *   menu_fit_test fr FILE de FILE ...     (FIT_ALL=1: every fault, not the first 60) */
 #include <math.h>
 #include "menu_lang.h"
@@ -297,6 +297,8 @@ static void test_text(const Text *t, const char *s) {
     }
     if (has(t, "legend")) test_legend(t, s);
     if (at.scale > 100) return;
+    /* on the game's top screen, as wide as the window at most: the line under the pause pages, the title's prompt */
+    if (has(t, "pause") || strstr(s, "{A}")) fits("line on the picture", s, 15.0f, window.w * 0.96f);
     if (has(t, "note")) {   /* the detail card, else one or two lines in the footer */
         UiDetailLayout d;
         ui_detail_compute(&d, &wl, "-", 0, 1, s, NULL);
@@ -475,11 +477,16 @@ int main(int argc, char **argv) {
                     int from = l == ML_EN ? ML_FR : l;
                     for (int i = 0; i < n_texts[from]; i++, checked++) test_text(&texts[from][i], l == ML_EN ? texts[from][i].en : texts[from][i].tr);
                 }
-    /* nothing was forgotten above: the rows showed each text of a row (Android's rows are not here), and none is too long for
+    /* nothing was forgotten above: the rows showed each text of a row (those of this build: the suite runs it as Android too), and none is too long for
      * the memory it is written into */
     static const char *const elsewhere[] = {
         "unknown date", "%s (other build)", "%d%%",   /* ui_layout.c, inside the values above */
-        "Azahar textures", "Choose folder", "On-screen controls", "Second display",   /* Android's rows */
+#ifdef ALBW_ANDROID   /* the rows that only the other build has */
+        "Audio device", "System default", "Controllers in background", "Frame rate", "120 Hz (60 for now)", "120 Hz (inactive)",
+        "Fullscreen (F11)", "Window mode (F5)", "Two windows",
+#else
+        "Azahar textures", "Choose folder", "On-screen controls", "Second display",
+#endif
         "None", "save folder\004None", "Unlimited", ", ", "Shared key with: %s", "Controls", "Fullscreen", "Joined",
     };
     for (int i = 0; i < n_texts[ML_FR]; i++) {
