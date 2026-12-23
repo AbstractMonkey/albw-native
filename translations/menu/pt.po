@@ -2834,7 +2834,7 @@ msgstr "Tab: alfabeto  |  Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga
 #: native/platform/ui_layout.h
 #, c-format
 msgid "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-msgstr "Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, %s: alfabeto, Start: OK"
+msgstr "Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, %s alfabeto, Start OK"
 
 #. name
 #. the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters

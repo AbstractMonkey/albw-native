@@ -366,6 +366,62 @@ static void test_slot_badge(void) {
     fault("the badge's date", s, 0.0f, 0.0f);
 }
 
+/* ---- the name box (menu.c ne_draw): the settings search and the game's own names */
+typedef struct { float button, legend, note; int cut; } NameBox;   /* sizes; cut: something is not whole */
+static NameBox name_box(const UiMetrics *m, int page, const char *const *pad, char *what, size_t n) {
+    NameBox r = { 0 };
+    UiNeLayout l;
+    ui_ne_layout_compute_page(&l, m, page, pad);
+    const char *label[4] = { albw_trc(UI_NE_BTN_SPACE), albw_trc(UI_NE_BTN_DELETE), albw_trc(UI_NE_BTN_CANCEL), albw_trc(UI_NE_BTN_OK) };
+    const UiRect *at_[4] = { &l.space_btn, &l.del_btn, &l.cancel_btn, &l.ok_btn };
+    what[0] = 0;
+    r.button = ui_ne_button_px(&l, ui_dp_px(m, ui_text_dp(12.0f)));
+    for (int b = 0; b < 4; b++)
+        if (ui_text_width(label[b], r.button) > at_[b]->w) r.cut = 1, snprintf(what, n, "%s", label[b]);
+    float tpx = fmaxf(16.0f * m->scale, 14.0f);
+    const char *title = albw_trc(UI_NE_TITLE);
+    if (ui_text_width(title, tpx) > l.title.w) r.cut = 1, snprintf(what, n, "%s", title);
+    r.note = 9.0f;
+    if (l.note.w > 0.0f) {
+        const char *const note[2] = { albw_trc(UI_NE_NOTE_AR), albw_trc(UI_NE_NOTE_AR_SHORT) };
+        const char *s = note[ui_fit_line(note, 2, ui_dp_px(m, ui_text_dp(11.0f)), 9.0f, l.note.w, &r.note)];
+        if (ui_text_width(s, r.note) > l.note.w + 0.02f) r.cut = 1, snprintf(what, n, "%s", s);
+    }
+    r.legend = 10.0f;
+    if (l.hint.h > 0.0f) {
+        char leg[UI_LEGEND_BYTES];
+        int lines = 1;
+        ui_ne_legend(leg, sizeof leg, page != UI_NE_LATIN, pad != NULL, pad ? pad[0] : "A", pad ? pad[1] : "B", pad ? pad[2] : "Y",
+                     ui_dp_px(m, ui_text_dp(11.0f)), l.hint.w, l.hint_lines, &r.legend, &lines);
+        char *second = lines == 2 ? strchr(leg, '\n') : NULL;
+        if (second) *second++ = 0;
+        if (ui_text_width(leg, r.legend) > l.hint.w + 0.02f || (second && ui_text_width(second, r.legend) > l.hint.w + 0.02f)) r.cut = 1, snprintf(what, n, "%s", leg);
+    }
+    return r;
+}
+
+static void test_name_box(int l) {
+    at.lang = l;
+    static const struct { int w, h; float pd; int scale; } tiny[] = { { 300, 400, 1.0f, 150 }, { 800, 288, 2.0f, 150 } };
+    static const char *const names[3] = { "Cross", "Circle", "Triangle" };
+    for (int w = 0; w < LEN(WIN) * 2 + LEN(tiny); w++)
+        for (int page = UI_NE_LATIN; page <= UI_NE_ARABIC; page++)
+            for (int pad = 0; pad < 2; pad++) {
+                UiMetrics m;
+                char what[UI_LEGEND_BYTES], en_what[UI_LEGEND_BYTES];
+                const int t = w - LEN(WIN) * 2;
+                at.win = t < 0 ? w / 2 : 0, at.compact = 0, at.scale = t < 0 ? w % 2 ? 150 : 100 : 150;
+                lang(ML_EN);
+                if (t < 0) metrics(&m);
+                else ui_compute_metrics(&m, tiny[t].w, tiny[t].h, tiny[t].pd, 1.0f, tiny[t].scale, 0, 0, 0, 0, 0, 0);
+                NameBox en = name_box(&m, page, pad ? names : NULL, en_what, sizeof en_what);
+                lang(l);
+                NameBox r = name_box(&m, page, pad ? names : NULL, what, sizeof what);
+                if (r.cut && !en.cut) fault("name box", what, (float)page, (float)pad);
+                if (r.button < 9.0f && r.button < en.button * 0.6f) fault("name box's buttons", "size", r.button, en.button);
+            }
+}
+
 static int bytes_of(const Text *t) {
     return has(t, "label") ? UI_LABEL_BYTES : has(t, "value") || has(t, "pill") ? UI_VALUE_BYTES : has(t, "note") ? UI_NOTE_BYTES :
            has(t, "toast") ? UI_TOAST_VALUE_BYTES : has(t, "help") ? UI_HELP_BYTES : UI_LEGEND_BYTES;
@@ -399,6 +455,7 @@ int main(int argc, char **argv) {
     for (int l = ML_FR; l < ML_COUNT; l++)
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
+    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l);
     static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
         for (int s = 0; s < LEN(scales); s++)

@@ -2834,7 +2834,7 @@ msgstr "Tab Alfabeto  |  Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s bo
 #: native/platform/ui_layout.h
 #, c-format
 msgid "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-msgstr "Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s borrar, %s Alfabeto, Start Aceptar"
+msgstr "Arriba/Abajo letra, Derecha/%s añadir, Izquierda/%s borrar, %s ABC, Start Aceptar"
 
 #. name
 #. the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters
