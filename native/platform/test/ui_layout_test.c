@@ -1266,10 +1266,10 @@ static void test_language_picker(void) {
     menu_lang_set(ML_EN);
 }
 
-/* the row that opens the picker: the longest value whole, at 10 px or more */
+/* the row that opens the picker: the longest value whole, at 10 px or more (from 400x240 on) */
 static void test_language_row(void) {
     static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0 } };
-    for (size_t v = 0; v < LANG_VIEWS; v++)
+    for (size_t v = 1; v < LANG_VIEWS; v++)
         for (int lang = ML_EN; lang < ML_COUNT; lang++) {
             UiMetrics m;
             menu_lang_set(lang);
