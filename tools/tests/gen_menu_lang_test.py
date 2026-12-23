@@ -17,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 import gen_menu_lang as g  # noqa: E402
 
+LANGUAGES, g.NEEDED = g.NEEDED, ('fr', 'it')   # the fixture's
+
 FIXTURE = os.path.join(HERE, 'menu_lang_fixture')
 C, FR, IT = 'native/platform/sample.c', 'translations/menu/fr.po', 'translations/menu/it.po'
 failures = 0
@@ -588,7 +590,9 @@ def main():
     with tree() as root:
         shutil.rmtree(os.path.join(root, 'translations'))
         run(root, 'header')
+        g.NEEDED = ()
         rc, out = run(root, 'check')
+        g.NEEDED = ('fr', 'it')
         expect('no .po files', rc == 0 and '#define MENU_LANG_TEXTS 0\n' in read(root, g.HEADER), out)
 
     # update: changes nothing when nothing changed; a changed English text loses its translation, which stays as #~
@@ -825,6 +829,22 @@ def main():
         rc, out = run(root, 'chars', 'zh')
         expect('chars', rc == 0 and out == '关开，\n', out)
     expect('chars without a file', g.chars(FIXTURE, 'zh') == '')
+    # every language of the menu has its file
+    expect('the languages', len(LANGUAGES) == 7 and LANGUAGES == g.LANGS, LANGUAGES)
+    g.NEEDED = ('fr', 'it', 'zh')
+    rc, out = run(FIXTURE, 'check')
+    expect('a missing file', rc == 1 and 'translations/menu/zh.po: missing' in out, out)
+    g.NEEDED = ('fr', 'it')
+    # the texts with their examples, twice where they name a button
+    with tree(*code('e.g. "Cross"', 'e.g. "A"')) as root:
+        rc, out = run(root, 'fit-list', 'fr')
+    lines = [line.split('\t') for line in out.splitlines()]
+    expect('fit-list', rc == 0 and len(lines) == len(g.read_code(FIXTURE)[0]) + 1 and all(len(x) == 4 for x in lines), out)
+    for want in (['note', 'Cannot save: %s', 'Cannot save: disk full', 'Impossible de sauvegarder\u00a0: disk full'],
+                 ['name', 'Right/%s add', 'Right/Cross add', 'Droite/Cross ajouter'],
+                 ['note', 'Zoom %d%% saved', 'Zoom 150% saved', 'Zoom 150\u00a0% enregistré']):
+        expect('fit-list', want in lines, [x for x in lines if x[1] == want[1]])
+    expect('numbers and examples', g.filled('%d%% of %d, %s and %s', ['a', 'b']) == '150% of 10, a and b')
     # #if where it may stand: around statements, whole functions and entries, after a label or an if ( ), in the ( ) of an if
     with tree(*code(WHAT, f'''    switch (on) {{
     case 1:

@@ -2221,7 +2221,7 @@ static void plat_zoom_key(int step) {
     plat_zoom_set(g_layout_cfg.zoom + step);
     if (!g_zoom_preview_active) {
         char zbuf[16];
-        ui_fmt(zbuf, sizeof zbuf, "%d%%", g_layout_cfg.zoom);
+        ui_percent(zbuf, sizeof zbuf, g_layout_cfg.zoom);
         /* TR: how far away the camera is, as in "Camera zoom out" */
         ui_osd_toast(N_(TOAST, "Camera zoom"), zbuf, 0, 1500);
     }

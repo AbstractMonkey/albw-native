@@ -10,6 +10,8 @@ of both, committed).
                                 out of the header); when the code breaks one, or a .po file cannot be read whole, they
                                 write nothing
     gen_menu_lang.py check      every rule below; exit 1 with place, reason and text
+    gen_menu_lang.py fit-list fr   every text with its examples filled in, in English and in one language, for
+                                native/platform/test/menu_fit_test.c
     gen_menu_lang.py chars zh   the characters one language's translations use (for gen_menu_font.py)
 
 --root DIR: another tree than this one (tools/tests/gen_menu_lang_test.py)."""
@@ -21,6 +23,7 @@ import sys
 import unicodedata
 
 LANGS = ('fr', 'de', 'it', 'es', 'ar', 'pt', 'zh')
+NEEDED = LANGS   # check asks for these files (its test's tree has two)
 SRC = 'native/platform'
 PO = 'translations/menu'
 HEADER = SRC + '/menu_lang_data.h'
@@ -44,19 +47,19 @@ ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 # calls whose string arguments are shown (from this argument on)
 SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0, 'ui_text_centered_y': 0,
          'ui_text_clipped_left': 0, 'ui_text_in': 0, 'ui_text_sign': 0, 'ui_text_fit': 0, 'ui_text_place': 0, 'ui_text_visual': 0,
-         'ui_draw_wrapped_text': 0, 'ui_text_width': 0, 'ui_text_width_n': 0,
-         'ui_text_wrap': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
+         'ui_draw_wrapped_text': 0, 'ui_text_fitted': 0, 'ui_slot_line': 0, 'ui_text_lines': 0, 'ui_legend_fit': 0,
+         'ui_text_width': 0, 'ui_text_width_n': 0, 'ui_text_wrap': 0, 'ui_text_wrap_kept': 0, 'ui_osd_toast': 0, 'ui_osd_on_off': 0, 'menu_set_note': 0, 'ui_fmt': 2}
 # their arguments that take the English text, called name in them: the function compares it, and translates it when it shows it
 ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
 # functions that answer with a text of a table of N_(), in English, also for the log: TRV() where it is shown
 ENGLISH = {'bind_action_label', 'layout_preset_name', 'pace_sub_reason_name', 'qol_cvd_name'}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
 SCOPES = ('UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
-          'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_pad_legend', 'menu_draw',
+          'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_slot_value', 'menu_pad_legend', 'menu_draw',
           'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
           'ui_draw_prewarm_card', 'plat_qol_slot_preview', 'pause_help_text', 'qol_cvd_name', 'layout_preset_name', 'NAMES',
           'pace_sub_reason_name', 'update_ui_startup_text', 'update_ui_status_text', 'update_ui_banner_text',
-          'update_ui_open_releases', 'ui_state_date', 'ui_state_note', 'ui_ne_legend', 'ui_ne_hint_lines', 'UI_NE_*')
+          'update_ui_open_releases', 'ui_state_date', 'ui_percent', 'ui_state_note', 'ui_ne_legend', 'ui_ne_hint_lines', 'UI_NE_*')
 # text that a function above may keep in English: file names
 FILE_NAME = re.compile(r'[\w.-]+\.(?:bin|cfg|log|txt)$')
 # where a table's text is used in English on purpose, outside the log: (function, name of the table or of its function)
@@ -907,6 +910,35 @@ def chars(root, lang):
     return ''.join(sorted({c for e in po.entries for c in e['msgstr'] if c >= ' '}))
 
 
+PADS = {'A': 'Cross', 'B': 'Circle', 'X': 'Square', 'Y': 'Triangle'}   # an example's button on the controller with the longest names
+
+
+def filled(s, examples):
+    """the printf format s with its examples, each number a long one"""
+    left = list(examples)
+
+    def one(m):
+        c = m[0]
+        if c == '%%':
+            return '%'
+        if c[-1] == 's':
+            return left.pop(0) if left else '?'
+        return '150' if s[m.end():].lstrip(' \u00a0').startswith('%%') else '10'
+    return CONV.sub(one, s)
+
+
+def fit_list(texts, po, lang):
+    """a line for each text of the menu, for native/platform/test/menu_fit_test.c: slots, key, English, translation, the
+    formats with their examples; one that names buttons a second time, with the long names of another controller"""
+    done, out = by_key(po.entries), []
+    for key, t in texts.items():
+        tr = add_nbsp(lang, done[key]['msgstr'] if key in done and translated(done[key]) else t.en, t.cformat)
+        for ex in [t.examples] + ([[PADS.get(e, e) for e in t.examples]] if set(t.examples) & set(PADS) else []):
+            shown = [filled(s, ex) if t.cformat else s for s in (t.en, tr)]
+            out.append('\t'.join([','.join(t.slots), key, *shown]).replace('\n', '\\n'))
+    return out
+
+
 def check_pos(texts, pos):
     bad = []
     for lang, po in pos.items():
@@ -1041,6 +1073,12 @@ def main(argv):
     if len(argv) == 2 and argv[0] == 'chars' and argv[1] in LANGS:
         print(chars(root, argv[1]))
         return 0
+    if len(argv) == 2 and argv[0] == 'fit-list' and argv[1] in LANGS:
+        texts, po = read_code(root)[0], read_pos(root)[0].get(argv[1])
+        if not po:
+            raise SystemExit(f'{PO}/{argv[1]}.po is missing')
+        print('\n'.join(fit_list(texts, po, argv[1])))
+        return 0
     if len(argv) != 1 or argv[0] not in ('extract', 'update', 'header', 'check'):
         print(__doc__, file=sys.stderr)
         return 2
@@ -1076,7 +1114,7 @@ def main(argv):
             return 1
         report(left_out)
         return 1 if left_out else 0
-    bad += strange + check_pos(texts, pos)
+    bad += strange + check_pos(texts, pos) + [(f'{PO}/{lang}.po', 'missing: the menu has this language', '') for lang in NEEDED if lang not in pos]
     path, head = os.path.join(root, HEADER), make_header(texts, pos)[0]
     if not os.path.exists(path) or open(path, encoding='utf-8', newline='').read() != head:
         bad.append((HEADER, 'not made from these texts and translations: run update', ''))
@@ -1086,4 +1124,5 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8', newline='\n')   # on Windows a pipe has another encoding
     sys.exit(main(sys.argv[1:]))

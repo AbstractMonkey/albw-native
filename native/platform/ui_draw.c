@@ -575,30 +575,41 @@ static UI_DRAW_NOINLINE void ui_text_clipped_left(UiRect r, float pad_x, float p
     ui_text_in(r, -1, pad_x, px, c, s);
 }
 
+/* line i of a wrapped text, from the start of the box r (in an Arabic menu its right end) */
+static UI_DRAW_NOINLINE void ui_text_line(UiRect r, float baseline_y, float px, UiCol c, const char *s, const UiWrapLines *wl, int i) {
+    uint16_t v[UI_LINE_UNITS];
+    int n = ui_wrap_visual(s, wl, i, v, UI_LINE_UNITS);
+    float x = ui_text_rtl() ? r.x + r.w - wl->width[i] : r.x;
+    if (n) ui_text_u16(x, baseline_y, px, c, v, n);
+    else ui_text_n(x, baseline_y, px, c, s + wl->start[i], wl->len[i]);
+}
+
 static UI_DRAW_NOINLINE void ui_draw_wrapped_text(UiRect box, float px, UiCol c,
                                                   const char *s, float line_gap) {
-    if (!s || !*s || box.w <= 8.0f || box.h <= px) return;
-    /* the last text's lines are kept: the help stands there for many frames, and an Arabic line is shaped per word */
-    static struct { char s[1024]; int lang; float px, w; UiWrapLines wl; } last;
-    if (last.lang != menu_lang_get() || last.px != px || last.w != box.w || strcmp(last.s, s)) {
-        ui_text_wrap(s, px, box.w, &last.wl);
-        last.lang = menu_lang_get();
-        last.px = strlen(s) < sizeof last.s ? px : 0.0f;   /* 0: too long to keep */
-        last.w = box.w;
-        snprintf(last.s, sizeof last.s, "%s", s);
-    }
-    const UiWrapLines *wl = &last.wl;
+    if (!s || !*s) return;
+    const UiWrapLines *wl = ui_text_wrap_kept(s, px, box.w);
+    int shown = ui_wrap_shown(wl, box, px, line_gap);
     float step = px * ui_font_line_height_em() + line_gap;
     float y = box.y + ui_font_cap_height_em() * px + 2.0f;
-    for (int i = 0; i < wl->line_count; i++) {
-        if (y > box.y + box.h) break;
-        uint16_t v[UI_LINE_UNITS];
-        int n = ui_wrap_visual(s, wl, i, v, UI_LINE_UNITS);
-        float x = ui_text_rtl() ? box.x + box.w - wl->width[i] : box.x;
-        if (n) ui_text_u16(x, y, px, c, v, n);
-        else ui_text_n(x, y, px, c, s + wl->start[i], wl->len[i]);
-        y += step;
+    for (int i = 0; i < shown; i++, y += step) {
+        if (i == shown - 1 && i + 1 < wl->line_count && !(wl->in_name >> i & 1u))   /* more follows: the line ends in "…" */
+            ui_text_in((UiRect){ box.x, y - ui_font_cap_height_em() * 0.5f * px, box.w, 0.0f }, -1, 0.0f, px, c, s + wl->start[i]);
+        else ui_text_line(box, y, px, c, s, wl, i);
     }
+}
+
+/* a text at the start of r in one line, smaller or in two lines when it is too long (ui_text_lines) */
+static UI_DRAW_NOINLINE void ui_text_fitted(UiRect r, float px, float min_px, UiCol c, const char *s) {
+    UiTextLines t;
+    if (!s || !*s || r.w <= 0.0f) return;
+    ui_text_lines(&t, s, r, px, min_px);
+    if (t.lines < 2) {
+        ui_text_in(r, -1, 0.0f, t.px, c, s);
+        return;
+    }
+    for (int i = 0; i < 2; i++)
+        ui_text_line(r, ui_baseline_center_y((UiRect){ r.x, r.y + r.h * 0.5f + ((float)i - 1.0f) * t.px * ui_font_line_height_em(),
+                                                       r.w, t.px * ui_font_line_height_em() }, t.px), t.px, c, s, &t.wrap, i);
 }
 
 /* ALBW_UI_BATCH_BLOCK_END */
@@ -751,6 +762,11 @@ static UI_DRAW_NOINLINE void ui_blit_preview_target(int screen_idx, UiRect frame
     }
 }
 
+/* a text at the start of its room r, at its box's size, a little smaller when it is too long */
+static UI_DRAW_NOINLINE void ui_slot_line(UiBoxId id, const UiMetrics *m, UiRect in, UiRect r, UiCol c, const char *s) {
+    ui_text_clipped_left(r, 0.0f, ui_slot_fit_px(id, m, in, ui_text_width(s, ui_slot_px(id, m, in)), r.w), c, s);
+}
+
 static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, int zoom_pct,
                                                   const char *note_text, int is_paused_msg) {
     if (wl->preview_card.w <= 0.0f || wl->preview_card.h <= 0.0f) return;
@@ -762,17 +778,18 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
     /* TR: over a small picture of the game as it looks now, in capitals */
     const char *live = TR(BADGE, "LIVE PREVIEW");
     UiSlotBox badge, tag;
-    ui_slot_box(&badge, UI_BOX_BADGE, &wl->m, card, ui_text_width(live, ui_slot_px(UI_BOX_BADGE, &wl->m, card)));
+    float live_w = ui_text_width(live, ui_slot_px(UI_BOX_BADGE, &wl->m, card));
+    ui_slot_box(&badge, UI_BOX_BADGE, &wl->m, card, live_w);
     ui_round_rect(badge.box, 5.0f * dp, UI_COL_EMERALD_SOFT);
     ui_circle(badge.box.x + 10.0f * dp, badge.box.y + badge.box.h * 0.5f, 3.5f * dp, UI_COL_EMERALD);
-    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_EMERALD, live);
+    ui_text_clipped_left(badge.text, 0.0f, ui_slot_fit_px(UI_BOX_BADGE, &wl->m, card, live_w, badge.text.w), UI_COL_EMERALD, live);
 
     const char *word = g_separate ? /* TR: a window for each of the game's two screens */ TR(BADGE, "Dual Windows") :
                        is_paused_msg ? /* TR: the game waits while the menu is open */ TR(BADGE, "Paused") : NULL;
     if (word) {
         float x = badge.box.x + badge.box.w;
         ui_slot_box(&tag, UI_BOX_TAG, &wl->m, (UiRect){ x, card.y, card.x + card.w - x, card.h }, 0.0f);
-        ui_text_centered_y(tag.text, 1, 0.0f, tag.px, UI_COL_INK_DIM, word);
+        ui_text_centered_y(tag.text, 1, 0.0f, ui_slot_fit_px(UI_BOX_TAG, &wl->m, card, ui_text_width(word, tag.px), tag.text.w), UI_COL_INK_DIM, word);
     }
 
     if (wl->top_shown)
@@ -781,8 +798,7 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
         ui_blit_preview_target(SCREEN_BOTTOM, wl->preview_bot_frame, wl->m.fb_w, wl->m.fb_h, dp, zoom_pct);
 
     if (note_text && *note_text && wl->preview_note.w > 20.0f) {
-        ui_text_clipped_left(wl->preview_note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, wl->preview_note),
-                             UI_COL_INK_MUTED, note_text);
+        ui_slot_line(UI_BOX_PREVIEW_NOTE, &wl->m, wl->preview_note, wl->preview_note, UI_COL_INK_MUTED, note_text);
     }
 }
 
@@ -907,10 +923,13 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         ui_fmt(zbuf, sizeof zbuf, TRF(LEGEND, "Camera zoom: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"),
                g_layout_cfg.zoom, L.cancel);
         UiSlotBox z;
-        ui_slot_box(&z, UI_BOX_ZOOM, &m, window, ui_text_width(zbuf, ui_slot_px(UI_BOX_ZOOM, &m, window)));
+        char legend[UI_LEGEND_BYTES];
+        ui_slot_box(&z, UI_BOX_ZOOM, &m, window, (float)l->ww);   /* the widest */
+        float zpx = ui_legend_fit(legend, sizeof legend, zbuf, z.px, ui_dp_px(&m, ui_least_dp(11.0f)), z.text.w);
+        ui_slot_box(&z, UI_BOX_ZOOM, &m, window, ui_text_width(legend, zpx));
         ui_round_rect(z.box, z.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.92f));
         ui_round_rect_outline(z.box, z.box.h * 0.5f, 1.2f * dp, UI_COL_GOLD);
-        ui_text_clipped_left(z.text, 0.0f, z.px, UI_COL_INK, zbuf);
+        ui_text_clipped_left(z.text, 0.0f, zpx, UI_COL_INK, legend);
     }
 
     /* Unified OSD toasts: stacked cleanly at top-center */
@@ -922,6 +941,8 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         float vw = t->value[0] ? ui_text_width(t->value, px) + 12.0f * dp : 0.0f;
         UiSlotBox b;
         ui_slot_box(&b, UI_BOX_TOAST, &m, window, lw + vw);
+        float tpx = ui_slot_fit_px(UI_BOX_TOAST, &m, window, lw + vw, b.text.w);   /* a long one a little smaller */
+        lw *= tpx / px;
         UiRect tr = b.box;
         tr.y += down;
         float ph = tr.h;
@@ -929,11 +950,11 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         ui_round_rect_outline(tr, ph * 0.5f, 1.0f * dp, UI_COL_BORDER_HI);
         ui_circle(tr.x + 12.0f * dp, tr.y + ph * 0.5f, 4.0f * dp, acol);
         int rtl = ui_text_rtl();   /* the name at the right then, the value left of it; the dot stays */
-        ui_text(rtl ? b.text.x + b.text.w - lw : b.text.x, ui_baseline_center_y(tr, px), px, UI_COL_INK, t->label);
+        ui_text(rtl ? b.text.x + b.text.w - lw : b.text.x, ui_baseline_center_y(tr, tpx), tpx, UI_COL_INK, t->label);
         if (t->value[0]) {
             UiRect vr = { b.text.x + lw + 8.0f * dp, tr.y, tr.w - (28.0f * dp + lw), ph };
             if (rtl) vr = (UiRect){ b.text.x - 2.0f * dp, tr.y, b.text.w - lw - 6.0f * dp, ph };
-            ui_text_clipped_left(vr, 2.0f * dp, px, acol, t->value);
+            ui_text_clipped_left(vr, 2.0f * dp, tpx, acol, t->value);
         }
         down += ph + 6.0f * dp;
     }
@@ -963,15 +984,19 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
     ui_round_rect(card, 12.0f * dp, UI_COL_PANEL);
     ui_round_rect_outline(card, 12.0f * dp, 1.2f * dp, UI_COL_BORDER_HI);
 
-    /* TR: shaders (small programs for the graphics card) are prepared before the game starts */
-    ui_text_clipped_left(title.text, 0.0f, title.px, UI_COL_INK, TR(CARD, "Warming Graphics Shaders"));
-
     int pct = total > 0 ? (done * 100) / total : 100;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    char cbuf[48];
-    ui_fmt(cbuf, sizeof cbuf, "%d / %d  (%d%%)", done, total, pct);
-    ui_text_centered_y(title.text, 1, 0.0f, uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f)), UI_COL_GOLD, cbuf);
+    char cbuf[48], pbuf[16];
+    ui_percent(pbuf, sizeof pbuf, pct);
+    ui_fmt(cbuf, sizeof cbuf, "%d / %d  (%s)", done, total, pbuf);
+    float cpx = ui_dp_px(&m, ui_text_dp(13.0f));
+    ui_text_centered_y(title.text, 1, 0.0f, cpx, UI_COL_GOLD, cbuf);
+    UiRect head = title.text;   /* what the count leaves: right of it in an Arabic menu */
+    head.w -= ui_text_width(cbuf, cpx) + 10.0f * dp;
+    if (ui_text_rtl()) head.x = title.text.x + title.text.w - head.w;
+    /* TR: shaders (small programs for the graphics card) are prepared before the game starts */
+    ui_slot_line(UI_BOX_CARD_TITLE, &m, window, head, UI_COL_INK, TR(CARD, "Warming Graphics Shaders"));
 
     UiRect track = { title.text.x, card.y + 52.0f * dp, title.text.w, 16.0f * dp };
     ui_round_rect(track, track.h * 0.5f, UI_COL_SURFACE_ALT);
@@ -981,9 +1006,9 @@ static UI_DRAW_NOINLINE void ui_draw_prewarm_card(SDL_Window *target, int ww, in
         ui_round_rect(fill, track.h * 0.5f, UI_COL_GOLD);
     }
 
-    ui_text_clipped_left(line.text, 0.0f, line.px, UI_COL_INK_MUTED,
-                         /* TR: this is done once, at the first start, so that play does not stutter */
-                         TR(CARD, "First run compiles shaders once for stutter-free play"));
+    ui_slot_line(UI_BOX_CARD_LINE, &m, window, line.text, UI_COL_INK_MUTED,
+                 /* TR: this is done once, at the first start, so that play does not stutter */
+                 TR(CARD, "First run compiles shaders once for stutter-free play"));
 
     ui_end();
 }

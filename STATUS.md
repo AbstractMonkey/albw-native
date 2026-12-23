@@ -54,7 +54,9 @@ Only these are accepted until 1.0:
 - performance work for low-end devices;
 - work already in flight: player names in the supported languages
   ([SPEC-player-names-i18n](docs/specs/SPEC-player-names-i18n.md); Arabic is in, PRs #182 and #183), the route gate,
-  and the experimental ARM64 Linux build (PR #188, non-blocking).
+  the experimental ARM64 Linux build (PR #188, non-blocking), and the Esc menu in the supported languages
+  ([SPEC-menu-language](docs/specs/SPEC-menu-language.md); admitted by the owner on 2026-12-22, #193; no new game
+  language).
 
 New languages beyond those already supported are out of scope until after 1.0.
 
@@ -74,6 +76,7 @@ crashes and for lost saves.
 | [SPEC-frame-interpolation](docs/specs/SPEC-frame-interpolation.md) | Complete for 1.0 (Phases 0-2, frame rate 120, v0.7.0). Phase 3 and 2F.3 parked until after 1.0 |
 | [SPEC-route-gate](docs/specs/SPEC-route-gate.md) | Implemented; must pass before every release (a 1.0 requirement) |
 | [SPEC-player-names-i18n](docs/specs/SPEC-player-names-i18n.md) | Arabic names merged (PRs #182, #183). Phase 1, accented names typed on a keyboard: implemented after v0.7.0, in no release yet. Phase T (Arabic names readable in other languages) follows it and does not block 1.0; Phase 2 (accents by controller and touch) parked until after 1.0 |
+| [SPEC-menu-language](docs/specs/SPEC-menu-language.md) | Admitted during the freeze by the owner (#193). Implemented after v0.7.0, in no release yet: the Esc menu in the eight supported languages (the marking of the texts, PR #198; fonts and text path, PR #200; the languages, the setting and the globe button). A globe on the title screen (PR 4) follows. Does not block 1.0. No native speaker has read the translations yet. Text outside the game window: parked until after 1.0 |
 | [SPEC-matched-coverage-scaling](docs/specs/SPEC-matched-coverage-scaling.md) | Waves 1-2 and W0.1 dropped (coverage % has no player value). Kept: the L1, L5 and L7 fixes only, not done yet |
 | [SPEC-high-refresh](docs/specs/SPEC-high-refresh.md) | Parked until after 1.0 |
 | [SPEC-fsr1-present-upscale](docs/specs/SPEC-fsr1-present-upscale.md) | Parked ("do not build now") |
