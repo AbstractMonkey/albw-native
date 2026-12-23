@@ -31,8 +31,8 @@ static void menu_describe_row(int i, char *lbl, size_t ln, char *val, size_t vn)
     if (!strcmp(getenv("SAMPLE"), "Not shown")) fprintf(stderr, "menu: %s\n", UI_SEC_NAMES[0]);
 }
 
-/* in English, also for the log: TRV() where it is shown */
-static const char *size_name(int n) {
+/* gen_menu_lang.py lists it as a function that answers in English */
+static const char *layout_preset_name(int n) {
     static const char *const N[] = { N_(PILL, "Off"), /* sizes */ N_(BADGE, "Display") };
     return N[n & 1];
 }
@@ -50,12 +50,10 @@ static void sample_actions(int on, const char *err) {
     const char *what = on ? TR(PILL, "Off") : sample_state(on);
     ui_fmt(g_legend, sizeof g_legend, TRFV(sent[0]), on);
     ui_text(0, 0, 0, 0, sdl_name() ? sdl_name() : TR(VALUE, "Controller"));
-    g_s.err = N_(PILL, "Off");
-    ui_text(0, 0, 0, 0, TRV(g_s.err));
     ui_text(0, 0, 0, 0, note[0]);
     ui_text(0, 0, 0, 0, what);
-    ui_text(0, 0, 0, 0, TRV(size_name(on)));
-    fprintf(stderr, "sample: %s, %d of them\n", size_name(on), (int)(sizeof sent / sizeof *sent));
+    ui_text(0, 0, 0, 0, TRV(layout_preset_name(on)));
+    fprintf(stderr, "sample: %s, %d of them\n", layout_preset_name(on), (int)(sizeof sent / sizeof *sent));
     ui_text(0, 0, 0, 0, TRV(UI_NE_TITLE));
     ui_fmt(g_legend, sizeof g_legend, TRFV(UI_NE_LEGEND), "A");
     ui_text(0, 0, 0, 0, TRV(UI_SEC_NAMES[on]));

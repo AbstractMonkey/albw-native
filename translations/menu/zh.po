@@ -2835,6 +2835,16 @@ msgstr "上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母表�
 msgid "Enter OK / Esc Cancel / Tab Letters"
 msgstr "Enter 确定 / Esc 取消 / Tab 切换字母表"
 
+#. note
+#: native/platform/update_ui.c
+msgid "Refused to open an unexpected address"
+msgstr "已拒绝打开异常的网址"
+
+#. note
+#: native/platform/update_ui.c
+msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
+msgstr "无法打开浏览器：github.com/spacestate1/albw-native/releases"
+
 #. toast
 #. the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one, e.g. "backup-0.7.0/"
 #: native/platform/update_ui.c
@@ -2902,16 +2912,6 @@ msgstr "已是最新（%s）"
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
 msgstr "新版本 %s 已发布：打开菜单（Esc / L3）> 支持"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Refused to open an unexpected address"
-msgstr "已拒绝打开异常的网址"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
-msgstr "无法打开浏览器：github.com/spacestate1/albw-native/releases"
 
 #~ msgid "%s reset (saved (this controller))"
 #~ msgstr "已重置“%s”（已保存，仅此手柄）"

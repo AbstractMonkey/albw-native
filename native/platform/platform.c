@@ -34,13 +34,6 @@ __attribute__((weak)) int albw_rom_usa(void) { return 0; }
 #include "name_chars.h"
 #include "ui_layout.h"      /* UI_*_BYTES; menu_lang.h: TR(), ui_fmt() */
 __attribute__((weak)) int albw_name_font(void) { return NAME_FONT_STOCK; }
-/* arabic/hooks.cpp: a line of text as the glyphs to draw (shaped, visual order). Without it: the text as it is */
-__attribute__((weak)) int rtl_visual_line(const uint16_t *s, int n, uint16_t *out, int cap, int *rtl) {
-    int k = 0;
-    for (; s && out && k < n && k < cap; k++) out[k] = s[k];
-    if (rtl) *rtl = 0;
-    return k;
-}
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <time.h>
@@ -439,6 +432,8 @@ static void plat_qol_report(void);
 static void plat_qol_prewarm_done(void);
 static void plat_qol_ss_loaded(void);
 static void plat_qol_gl_reset(void);
+static __attribute__((noinline)) void ui_gl_reset(void);
+static __attribute__((noinline)) void menu_lang_apply(int lang);
 static void plat_qol_cursor_show(void);
 /* perf metrics (perf.c, #included after qol_plat.c) */
 static void perf_init(void);
@@ -1237,6 +1232,7 @@ sdl_ok:
     blit_rect_loc = glGetUniformLocation(blit_prog, "rect");
     blit_pic_loc = glGetUniformLocation(blit_prog, "pic");
     glGenVertexArrays(1, &blit_vao);
+    menu_lang_apply(menu_lang_get());   /* the port's own texts: the language's letters */
     /* separate: the bottom screen's window (shares ctx); sets the swap intervals in both modes */
     plat_set_windows(g_separate, 0);
 #ifdef ALBW_DRM_LEASE
@@ -1257,7 +1253,6 @@ sdl_ok:
 }
 
 void texpack_shutdown_bounded(void) __attribute__((weak));
-static __attribute__((noinline)) void ui_gl_reset(void);
 
 void plat_shutdown(void) {
     perf_shutdown();   /* the "perf: total" line */
@@ -4032,7 +4027,7 @@ static __attribute__((noinline)) void frame_pace(uint64_t now, uint64_t swap_ret
 }
 
 #include "ui_layout.c" /* Pure-C layout metrics & MTSDF unpacking */
-#include "ui_draw.c"   /* OpenGL 6-mode SDF/MTSDF widget kit, live preview & OSD */
+#include "ui_draw.c"   /* OpenGL SDF/MTSDF widget kit, live preview & OSD */
 #include "name_chars.c" /* which characters a player name may hold */
 #include "menu.c"      /* Pause workspace & Name Entry overlay (pauses inside plat_end_frame) */
 #include "pause_view.c" /* single-screen Items / Gear / map: backdrop, description popup, button help */

@@ -81,6 +81,8 @@ def defined_and_strong_undefs(objs):
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if os.environ.get("ALBW_ARCH") == "x86_64":
     _DIRS = ["/usr/lib", "/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib64", "/lib64"]
+elif os.environ.get("ALBW_ARCH") == "linux-arm64":   # built on a 64-bit ARM system (tools/arm64/link.py)
+    _DIRS = ["/usr/lib", "/usr/lib/aarch64-linux-gnu", "/lib/aarch64-linux-gnu", "/usr/lib64"]
 elif os.environ.get("ALBW_ARCH") == "armhf":   # built on a 32-bit ARM system (tools/link.sh ALBW_ARCH=armhf)
     _DIRS = ["/usr/lib", "/usr/lib/arm-linux-gnueabihf", "/lib/arm-linux-gnueabihf"]
 elif os.environ.get("ALBW_ARCH") in ("android", "android-arm64"):   # NDK sysroot (API 24) + build/deps/sdl3-android-armeabi-v7a
@@ -98,12 +100,23 @@ else:
         _DIRS += ["/usr/lib", "/lib"]   # Fedora / openSUSE: 32-bit in /usr/lib (64-bit on Arch)
 
 
+def _sdl_dirs():
+    """Where libSDL3 is read. ALBW_ARCH=linux-arm64: the one folder tools/arm64/link.py chose with pkg-config
+    and links against (ALBW_SDL3_LIBDIR), so the stubs never come from another SDL3 than the linked one
+    (PR #188 review F2); other builds, and gen_stubs.py run without it: _DIRS."""
+    chosen = os.environ.get("ALBW_SDL3_LIBDIR")
+    if os.environ.get("ALBW_ARCH") == "linux-arm64" and chosen:
+        return [chosen]
+    return _DIRS
+
+
 def _find(name):
-    for d in _DIRS:
+    dirs = _sdl_dirs() if name.startswith("libSDL3") else _DIRS
+    for d in dirs:
         p = os.path.join(d, name)
         if os.path.exists(p):
             return p
-    sys.exit("gen_stubs: %s not found in %s (32-bit library missing?)" % (name, ", ".join(_DIRS)))
+    sys.exit("gen_stubs: %s not found in %s (32-bit library missing?)" % (name, ", ".join(dirs)))
 
 
 def _system_libs():
@@ -111,13 +124,19 @@ def _system_libs():
         names = ("libc.so", "libm.so", "libdl.so", "libSDL3.so", "libz.so", "liblog.so", "libandroid.so", "libEGL.so")
     else:
         names = ("libc.so.6", "libm.so.6", "libSDL3.so.0", "libz.so.1")  # libz: save states
-    return [_find(n) for n in names]
+    libs = [_find(n) for n in names]
+    if os.environ.get("ALBW_ARCH") == "linux-arm64":
+        # glibc before 2.34 has pthread_* and dl* in libraries of their own, next to libc (later ones keep
+        # empty ones there, or none): tools/arm64/link.py links both (-pthread, -ldl)
+        beside = [os.path.join(os.path.dirname(libs[0]), n) for n in ("libpthread.so.0", "libdl.so.2")]
+        libs += [p for p in beside if os.path.exists(p)]
+    return libs
 
 
 def system_symbols():
     """Names the system libraries provide: never stub those (a stub would shadow libc)."""
     out = set()
-    if os.environ.get("ALBW_ARCH") == "android-arm64":
+    if os.environ.get("ALBW_ARCH") in ("android-arm64", "linux-arm64"):
         # ELF section boundaries are supplied by lld at the final shared-library link.
         out.update({"__start_albw_layout_fixups", "__stop_albw_layout_fixups",
                     "__start_albw_data_fixups", "__stop_albw_data_fixups"})
@@ -134,6 +153,11 @@ def system_symbols():
                   + [os.path.join(_DIRS[0], "crtbegin_so.o")]):
             r = subprocess.run([_NM, "--defined-only", "--format=just-symbols", a], capture_output=True, text=True)
             out |= set(r.stdout.split())
+    # Linux ARM64: the compiler runtime archive every program links (libgcc.a: the outline atomics __aarch64_*)
+    if os.environ.get("ALBW_ARCH") == "linux-arm64":
+        rt = subprocess.run(["clang", "--print-libgcc-file-name"], capture_output=True, text=True, check=True).stdout.strip()
+        r = subprocess.run([_NM, "--defined-only", "--format=just-symbols", rt], capture_output=True, text=True, check=True)
+        out |= set(r.stdout.split())
     # and the static part of the C library every program links (ARM glibc has atexit only there)
     for d in _DIRS:
         nonshared = os.path.join(d, "libc_nonshared.a")

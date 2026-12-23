@@ -1,6 +1,6 @@
 Copyright 2019 Google LLC. All Rights Reserved. (Noto Kufi Arabic 2.102, https://github.com/notofonts/arabic; the Debian / Ubuntu
-package fonts-noto-core, /usr/share/fonts/truetype/noto/NotoKufiArabic-Regular.ttf: the Name Entry overlay's
-Arabic letters, native/platform/menu_font_ar.h)
+package fonts-noto-core, /usr/share/fonts/truetype/noto/NotoKufiArabic-Regular.ttf: the Arabic letters
+of the menu and the Name Entry overlay, native/platform/menu_font_ar.h)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

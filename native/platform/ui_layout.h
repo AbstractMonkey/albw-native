@@ -48,6 +48,7 @@ typedef struct {
     float safe_l, safe_t, safe_r, safe_b; /* safe area insets in px */
     UiBreakpoint bp;
     int has_touch;
+    float tab_label_em;   /* the widest section name at 1 px, set by the caller of ui_workspace_compute; 0: not known */
 } UiMetrics;
 
 #define UI_WRAP_MAX_LINES 16
@@ -203,7 +204,7 @@ enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
 /* TR: the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic */
 #define UI_NE_NOTE_AR_SHORT N_(NAME, "Shown only in Arabic")
 /* Name Entry's action buttons' labels (menu.c ne_draw). The letter switch names the other keypad: "ABC" on the Arabic
- * letters; on the Latin ones Arabic "عربي", here in visual order (rtl_visual_line: native/arabic/test.cpp checks). */
+ * letters; on the Latin ones Arabic. */
 /* TR: button that types a space */
 #define UI_NE_BTN_SPACE   N_(BUTTON, "Space")
 /* TR: button that deletes the last letter */
@@ -211,7 +212,7 @@ enum { UI_NE_LATIN, UI_NE_LATIN_SWITCH, UI_NE_ARABIC };
 #define UI_NE_BTN_CANCEL  N_(BUTTON, "Cancel")
 #define UI_NE_BTN_OK      N_(BUTTON, "OK")
 #define UI_NE_BTN_LATIN   "ABC"
-#define UI_NE_BTN_ARABIC_VIS { 0xFEF2, 0xFE91, 0xFEAE, 0xFECB }
+#define UI_NE_BTN_ARABIC  "عربي"
 /* Name Entry's legend in its hint line (ui_ne_legend; ui_layout_test checks that it fits the hint whole at 10 px
  * or more with every controller's button names at every UI scale and on the compact viewports): %s confirm, cancel
  * and, with the Arabic letters, alt. The middle one drops "Pad:". The last one with a controller drops the keys
@@ -247,15 +248,58 @@ uint32_t ui_utf8_next_n(const char **p, const char *end);
 uint32_t ui_utf8_next(const char **p);
 const UiGlyph *ui_font_glyph(uint32_t cp);
 float ui_font_kern(uint32_t prev_cp, uint32_t cp);
-/* Name Entry's Arabic atlas (menu_font_ar.h): the glyph of an Arabic presentation form, else NULL; the atlas
- * as RGBA8 (MENU_FONT_AR_ATLAS_W x _H) */
-const UiGlyph *ui_font_ar_glyph(uint32_t cp);
-int ui_font_ar_decompress_rgba(uint8_t *dst_rgba, int dst_bytes);
+const UiGlyph *ui_font_ar_glyph(uint32_t cp);   /* menu_font_ar.h: an Arabic letter's joined form, else NULL */
+
+/* The atlases: Inter's, always there, and one for each of the two other scripts, one channel, loaded when first needed */
+enum { UI_ATLAS_INTER, UI_ATLAS_ZH, UI_ATLAS_AR, UI_ATLASES };
+typedef struct {
+    int w, h;
+    float px_range;   /* of its distance field, in texels */
+    float em;         /* texels */
+} UiAtlasInfo;
+void ui_atlas_info(int atlas, UiAtlasInfo *a);
+int ui_atlas_unpack(int atlas, uint8_t *plane, int bytes);   /* a script's: w x h bytes; 0 = failed */
+/* asked before a script's glyph is given out: can it be drawn (ui_draw.c loads its atlas)? NULL: yes */
+extern int (*ui_atlas_ready)(int atlas);
+/* the glyph every text is measured and drawn with: of the first atlas that has cp and is there, else Inter's '?' */
+const UiGlyph *ui_glyph(uint32_t cp, int *atlas);
+
+/* The menu's language is Arabic: every text is a right-to-left paragraph, in which a Latin run keeps its order, and left
+ * and right inside a box change places. Off, a text's own first letter decides, and boxes are filled from the left. */
+void ui_text_set_rtl(int on);
+int  ui_text_rtl(void);
+/* A name from outside the translations in a text that is shown: a key (some are only a sign: "[", "Keypad +"), a device, a
+ * folder. In an Arabic menu it is put between U+2066 and U+2069, which ui_text_visual takes out again: it is drawn as it
+ * is spelled, and the signs around it stay out of it. Else (and for a name with right-to-left letters) the name itself. */
+#define UI_NAME(name) ui_name((char[UI_VALUE_BYTES]){ 0 }, UI_VALUE_BYTES, name)
+const char *ui_name(char *buf, size_t n, const char *name);
+/* The glyphs of a line from left to right, joined and in order; 0: it is drawn as it is typed. */
+#define UI_LINE_UNITS 512   /* the longest line, as native/arabic/ui_line.h */
+int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);
+
+/* A text on one line of a given width: whole, or its start with "…" (at the left in a right-to-left paragraph). */
+typedef struct {
+    int   bytes;   /* of the text */
+    int   cut;     /* "…" stands behind them */
+    float width;   /* with it */
+} UiTextFit;
+void ui_text_fit(const char *s, float px, float max_w, UiTextFit *f);
+int  ui_text_fit_visual(const char *s, const UiTextFit *f, uint16_t *v, int cap);   /* as ui_text_visual */
+/* Where a text stands in r, cut to it: align -1 at its start (left; in an Arabic menu right), 0 in the middle, 1 at its
+ * end; pad on both sides unless in the middle. Returns the left edge. */
+float ui_text_place(UiRect r, int align, float pad, float px, const char *s, UiTextFit *f);
+
 float ui_font_cap_height_em(void);
 float ui_font_line_height_em(void);
 float ui_font_tab_adv_em(void);
 float ui_text_width(const char *s, float px);
 float ui_text_width_n(const char *s, int max_bytes, float px);
+float ui_text_u16_width(const uint16_t *v, int n, float px);   /* glyphs of ui_text_visual */
+float ui_text_dp(float dp);   /* the size of a text of dp in the menu's language: small Chinese and Arabic text is larger */
+/* the size of a row's value s in `room`: 13 dp, in Chinese 14 where it fits (the 100% beside a slider does not) */
+float ui_value_px(const UiMetrics *m, const char *s, float room);
+/* Lines of at most max_w: broken at spaces, in Chinese also between characters, except beside marks that may not start
+ * or end a line */
 void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out);
 /* One line in max_w: the first of the n strings that fits at px, else the last (the shortest) at the size that
  * fits it, but not below min_px (there it is still cut). Returns its index; *fit_px: the size to draw it at. */
@@ -268,7 +312,7 @@ int ui_warn_lines(char out[2][UI_LEGEND_BYTES], const char *warn, const char *ke
 /* Name Entry's legend (UI_NE_LEGEND*, the _AR ones with the Arabic letters) with the active controller's button
  * names (pad: a controller is connected; else the _KEYS one is the last), written to buf: the longest that fits
  * max_w at px (ui_fit_line; the last at down to 10 px). Where the last cannot fit one line at 10 px and max_lines
- * is 2, it is split after a comma into two lines ('\n' between them) at the largest size from px down to 10 px
+ * is 2, it is split after a comma (", ", "، ", "，") into two lines ('\n' between them) at the largest size from px down to 10 px
  * that fits both; else it is cut. Returns its index (0 the whole legend); *fit_px: the size to draw it at;
  * *lines: 1 or 2. */
 int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, const char *cancel, const char *alt,
@@ -292,13 +336,16 @@ void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           const UiRowSpec *specs, int row_count,
                           float scroll_y, int preview_mask);
 
+/* The size of the section names: one for all six, the largest at which the widest (m.tab_label_em) fits its tab */
+#define UI_TAB_MIN_PX 11.0f
+float ui_tab_px(const UiWorkspaceLayout *wl);
+
 void ui_ne_layout_compute(UiNeLayout *out, const UiMetrics *m);   /* UI_NE_LATIN, no controller */
 /* pad_names: the connected controller's button names for the legend (confirm, cancel, alt; input_menu_labels),
  * NULL with none: they decide whether the hint takes two lines (hint_lines) */
 void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page, const char *const *pad_names);
-/* The size Name Entry's action buttons' labels are drawn at (centred), from px: with the letter switch's five
- * buttons the largest up to px at which every label (the switch's both) fits its button, across (round 3 Q2) and
- * up and down (round 4 W1); the Latin page's four keep px */
+/* The size Name Entry's action buttons' labels are drawn at (centred), from px: the largest up to px at which every
+ * label, with the letter switch both of its, fits its button, across (round 3 Q2) and up and down (round 4 W1) */
 float ui_ne_button_px(const UiNeLayout *l, float px);
 
 /* The detail card of the selected row (wl->detail_card), top down; a box of zero size is not shown */

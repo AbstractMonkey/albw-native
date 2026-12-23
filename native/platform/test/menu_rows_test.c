@@ -100,8 +100,8 @@ const char *input_config_path(void) { return "/cfg/input.cfg"; }
 void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputMenuLabels){"Cross", "Circle", "Square", "Triangle"}; }
 
 static int set_armed(void);
+static char g_menu_note[UI_NOTE_BYTES], g_menu_note_live[UI_NOTE_BYTES];
 static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
-static char g_menu_note[UI_NOTE_BYTES];
 #include "menu_rows_block.inc"
 static void set_scan_once(void) { set_scanned = 1; }
 static int set_armed(void) { return g_confirm_mi == MI_SET_LOAD; }
@@ -387,6 +387,32 @@ static void test_controls(void) {
     pad_name = "";
     ROW(MI_BIND_DEV, "Target device", "Controller");
     pad_name = "Xbox Controller";
+    /* in an Arabic menu names from outside the translations stand between two marks (ui_layout.h UI_NAME); the search,
+     * which also reads the row in English, finds them. (The table has no Arabic: the other words are English here.) */
+    reset();
+    menu_lang_set(ML_AR);
+    snprintf(input.key[IN_A], IN_BIND_LEN, "Left Shift, [");
+#define NAMED(s) "\xe2\x81\xa6" s "\xe2\x81\xa9"
+    ROW(MI_BIND_BASE + IN_A, "A", NAMED("Left Shift, ["));
+    PILL(MI_BIND_BASE + IN_A, "Default: " NAMED("key 0"));
+    input.toggle = 1u << IN_A;
+    ROW(MI_BIND_BASE + IN_A, "A", NAMED("Left Shift, [") " (toggle)");
+    PILL(MI_BIND_BASE + IN_A, "Default: " NAMED("key 0") ", hold");
+    line = __LINE__;
+    bind_set_ex(IN_A, "[", 0);
+    if (strcmp(input.key[IN_A], "[") || strcmp(g_menu_note, "A = " NAMED("[") " (saved)") || strcmp(g_osd_toasts[0].value, NAMED("[")))
+        FAIL("bound to \"%s\", note \"%s\", toast \"%s\"", input.key[IN_A], g_menu_note, g_osd_toasts[0].value);
+    g_osd_count = 0;
+    input.key[IN_B][0] = 0;
+    ROW(MI_BIND_BASE + IN_B, "B", "Unbound");
+    snprintf(g_layout_cfg.audio_device, sizeof g_layout_cfg.audio_device, "[USB] 1");
+    ROW(MI_AUDIO_DEV, NULL, NAMED("[USB] 1"));
+    g_bind_pad = 1;
+    ROW(MI_BIND_DEV, NULL, NAMED("Xbox Controller"));
+    menu_lang_force_english(1);
+    ROW(MI_BIND_DEV, NULL, "Xbox Controller");
+    menu_lang_force_english(0);
+    reset();
 }
 
 static int found(const char *query, int mi) {

@@ -2835,6 +2835,16 @@ msgstr "أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذ�
 msgid "Enter OK / Esc Cancel / Tab Letters"
 msgstr "Enter: موافق / Esc: إلغاء / Tab: نوع الحروف"
 
+#. note
+#: native/platform/update_ui.c
+msgid "Refused to open an unexpected address"
+msgstr "تم رفض فتح عنوان غير متوقع"
+
+#. note
+#: native/platform/update_ui.c
+msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
+msgstr "تعذر فتح المتصفح: github.com/spacestate1/albw-native/releases"
+
 #. toast
 #. the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one, e.g. "backup-0.7.0/"
 #: native/platform/update_ui.c
@@ -2902,16 +2912,6 @@ msgstr "لا جديد (%s)"
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
 msgstr "التحديث %s متاح - افتح القائمة (Esc / L3) > الدعم"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Refused to open an unexpected address"
-msgstr "تم رفض فتح عنوان غير متوقع"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
-msgstr "تعذر فتح المتصفح: github.com/spacestate1/albw-native/releases"
 
 #~ msgid "%s reset (saved (this controller))"
 #~ msgstr "تمت إعادة تعيين ربط %s (تم الحفظ لوحدة التحكم هذه)"

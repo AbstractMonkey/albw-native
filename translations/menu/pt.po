@@ -2835,6 +2835,16 @@ msgstr "Cima/Baixo escolhe, Direita/%s põe, Esquerda/%s apaga, %s: alfabeto, St
 msgid "Enter OK / Esc Cancel / Tab Letters"
 msgstr "Enter: OK / Esc: cancelar / Tab: alfabeto"
 
+#. note
+#: native/platform/update_ui.c
+msgid "Refused to open an unexpected address"
+msgstr "Endereço inesperado: não foi aberto"
+
+#. note
+#: native/platform/update_ui.c
+msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
+msgstr "Não foi possível abrir o navegador: github.com/spacestate1/albw-native/releases"
+
 #. toast
 #. the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one, e.g. "backup-0.7.0/"
 #: native/platform/update_ui.c
@@ -2902,16 +2912,6 @@ msgstr "Em dia (%s)"
 #, c-format
 msgid "Update %s is out - open the menu (Esc / L3) > Support"
 msgstr "Atualização %s disponível - abra o menu (Esc / L3) > Suporte"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Refused to open an unexpected address"
-msgstr "Endereço inesperado: não foi aberto"
-
-#. note
-#: native/platform/update_ui.c
-msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
-msgstr "Não foi possível abrir o navegador: github.com/spacestate1/albw-native/releases"
 
 #~ msgid "%s reset (saved (this controller))"
 #~ msgstr "%s: padrão restaurado (salvo para este controle)"
