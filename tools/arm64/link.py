@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Link the experimental Android ARM64 port after --arch android-arm64."""
+"""Link the experimental ARM64 port after build_decomp.py --arch android-arm64 (libmain.so) or
+--arch linux-arm64 (ALBW_ARCH=linux-arm64: the executable build/arm64-linux/albw)."""
 import concurrent.futures as cf
 import json
 import os
@@ -11,8 +12,9 @@ import sys
 import time
 
 from compile import (ROOT, HERE, build_bridge, compile_source, game_commands, input_record_matches,
-                     ndk_toolchain, retry_tools, write_input_record)
+                     ndk_toolchain, retry_tools, sdl3_pkgconfig, write_input_record)
 from data_fixups import rewrite
+import exe_layout  # (tools/arm64/exe_layout.py: the Linux executable's segments in the game range)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import buildcache  # noqa: E402  (tools/buildcache.py: the tree lock tools/link.sh and build_decomp.py take)
@@ -33,21 +35,39 @@ def take_tree_lock():
 os.chdir(ROOT)
 LLVM = Path(os.environ.get('ALBW_LLVM_BIN', str(Path(shutil.which('clang')).parent)))
 os.environ['PATH'] = str(LLVM) + os.pathsep + os.environ['PATH']
-os.environ['ALBW_ARCH'] = 'android-arm64'
-NDK = Path(os.environ['ANDROID_NDK_HOME'])
-TC = ndk_toolchain(NDK)
-CC = str(TC / 'bin/aarch64-linux-android24-clang')
-B = ROOT / 'build/arm64'
-D = ROOT / 'build/decomp-android-arm64'
-SDL = ROOT / 'build/deps/sdl3-android-arm64-v8a'
+LINUX = os.environ.get('ALBW_ARCH') == 'linux-arm64'
+os.environ['ALBW_ARCH'] = 'linux-arm64' if LINUX else 'android-arm64'
 GAME_DIRS = ('game', 'robust', 'gameplay', 'compilefix', 'framework', 'core', 'route', 'hot')
-EXTRA = ['-DALBW_LINK_GAME_003E6AA8', '-DALBW_V4', '-DALBW_ANDROID', '-DALBW_GLES']
+EXTRA = ['-DALBW_LINK_GAME_003E6AA8', '-DALBW_V4']
+if LINUX:
+    NDK = None   # game sources: tools/arm64/compile.py frontend_sysroot (ALBW_ARMV7_SYSROOT)
+    CC = str(LLVM / 'clang')
+    NATIVE_TARGET = ['--target=aarch64-linux-gnu']
+    B = ROOT / 'build/arm64-linux'
+    D = ROOT / 'build/decomp-linux-arm64'
+    # one SDL3 for the compile, the link and the stubs (gen_stubs.py reads it from ALBW_SDL3_LIBDIR)
+    SDL_CFLAGS, SDL_LIBS, SDL_LIBDIR = sdl3_pkgconfig()
+    os.environ['ALBW_SDL3_LIBDIR'] = SDL_LIBDIR
+    PLATFORM = ['native/platform/platform.c', 'native/platform/drmlease.c', 'native/platform/lease_touch.c',
+                'third_party/wayland/drm-lease-v1-protocol.c']
+else:
+    NDK = Path(os.environ['ANDROID_NDK_HOME'])
+    TC = ndk_toolchain(NDK)
+    CC = str(TC / 'bin/aarch64-linux-android24-clang')
+    NATIVE_TARGET = ['--target=aarch64-linux-android24', '--sysroot=' + str(TC / 'sysroot')]
+    B = ROOT / 'build/arm64'
+    D = ROOT / 'build/decomp-android-arm64'
+    SDL = ROOT / 'build/deps/sdl3-android-arm64-v8a'
+    SDL_CFLAGS = ['-I', str(SDL / 'include')]
+    PLATFORM = ['native/platform/platform.c', 'native/platform/android.c']
+    EXTRA += ['-DALBW_ANDROID', '-DALBW_GLES']
 for name in GAME_DIRS:
     EXTRA += ['-I', str(ROOT / 'native' / name)]
 FLAGS = ['-std=gnu11', '-fms-extensions', '-O2', '-g', '-fPIC', '-femulated-tls', '-fno-strict-aliasing',
-         '-ffp-contract=off', '-fsigned-char', '-DALBW_ANDROID', '-DALBW_GLES',
-         '-DALBW_ARM64_LAYOUT', '-include', 'native/include/android_compat.h',
-         '-I', str(ROOT / 'native/include'), '-I', str(SDL / 'include'), *EXTRA]
+         '-ffp-contract=off', '-fsigned-char', '-DALBW_ARM64_LAYOUT', '-I', str(ROOT / 'native/include'),
+         *SDL_CFLAGS, *EXTRA]
+if not LINUX:
+    FLAGS += ['-include', 'native/include/android_compat.h']
 
 ODIN_LAYOUT = os.environ.get('ALBW_ODIN_LAYOUT') == '1'
 if ODIN_LAYOUT:
@@ -77,8 +97,7 @@ def main():
     tools = retry_tools(bridge, LLVM)
     sources = [ROOT / p for p in (
         'native/arabic/archive.c', 'native/arabic/hooks.cpp',
-        'native/platform/platform.c', 'native/platform/android.c',
-        'native/audio/mixer.c', 'native/audio/fx.c', 'native/audio/output.c',
+        *PLATFORM, 'native/audio/mixer.c', 'native/audio/fx.c', 'native/audio/output.c',
         'native/assets/romfs.c', 'native/assets/yaz0.c', 'native/assets/sarc.c',
         'native/assets/bch.c', 'native/assets/texture.c')]
     for group in ('runtime', 'render', 'sdk', *GAME_DIRS):
@@ -86,7 +105,7 @@ def main():
     # AArch64 passes LMS's alloc and free callbacks in separate registers.
     # The matched long long setter loses the second callback on dialogue cleanup.
     lms_setter = ROOT / 'native/refs/lms/func_0011F054.c'
-    sources += [HERE / 'layout_init.c', lms_setter]
+    sources += [HERE / 'layout_init.c', HERE / 'game_env.c', lms_setter]
     native = []
 
     def one(source):
@@ -120,6 +139,8 @@ def main():
                     more += ['-DALBW_REAL_SND']
                 if source.name == 'layout_init.c':
                     more += ['-DALBW_ARM64_GAME']
+                if source.name == 'drmlease.c' or rel.parts[0] == 'third_party':
+                    more += ['-I', str(ROOT / 'third_party/wayland')]
                 flags = FLAGS
                 if source.suffix == '.cpp':
                     flags = [f for f in FLAGS if not f.startswith('-std=')]
@@ -127,8 +148,7 @@ def main():
                 ir = obj.with_suffix('.native.ll')
                 fixed = obj.with_suffix('.fixed.ll')
                 # Use the same LLVM major for the frontend and layout tool.
-                commands = [[str(LLVM / 'clang'), '--target=aarch64-linux-android24', '--sysroot=' + str(TC / 'sysroot'),
-                             *flags, *more, '-w', '-S', '-emit-llvm', '-g0', '-MD', '-MF', dep, source, '-o', ir],
+                commands = [[str(LLVM / 'clang'), *NATIVE_TARGET, *flags, *more, '-w', '-S', '-emit-llvm', '-g0', '-MD', '-MF', dep, source, '-o', ir],
                             [bridge, ir, fixed, '--native'],
                             [LLVM / 'llc', '-relocation-model=pic', '-filetype=obj', '--function-sections',
                              '--data-sections', '--emulated-tls', fixed, '-o', obj]]
@@ -164,7 +184,7 @@ def main():
     if '--native-only' in sys.argv:
         return
     if not (D / 'report.json').exists():
-        raise SystemExit('Run tools/build_decomp.py --snapshot decomp --arch android-arm64 first')
+        raise SystemExit(f"Run tools/build_decomp.py --snapshot decomp --arch {os.environ['ALBW_ARCH']} first")
     report = json.loads((D / 'report.json').read_text())
     if report['failed']:
         raise SystemExit(f"decomp build has {len(report['failed'])} failures")
@@ -252,14 +272,21 @@ def main():
     names = output([sys.executable, 'tools/gen_names.py', 'native/names.txt', defined]).split()
     layout = (ROOT / 'native/runtime/arm64_layout.h').read_text()
     base = re.search(r'^#define ALBW_A64_GAME_BASE +([0-9a-fA-Fx]+)u', layout, re.M).group(1)
-    out = B / 'libmain.so'
+    out = B / ('albw' if LINUX else 'libmain.so')
     # An interrupted relink must not leave the previous layout marker valid.
     marker = B / 'arm64-layout.txt'
     marker.unlink(missing_ok=True)
-    run([CC, '-shared', '-Wl,-Bsymbolic', '-Wl,-soname,libmain.so', '-Wl,-z,max-page-size=16384',
-         f'-Wl,--image-base={base}', '-Wl,--build-id=sha1', '-o', out, *native, stubobj, gameobj,
-         '-L', SDL / 'lib', '-lSDL3', '-lm', '-lz', '-llog', '-landroid', '-lEGL', '-ldl',
-         *names, '-Wl,-Map=' + str(out) + '.map'])
+    if LINUX:   # a position-dependent executable at the layout's game base: code and data below 2 GiB
+        run([CC, '-fuse-ld=lld', '-no-pie', f'-Wl,--image-base={base}', '-Wl,--build-id=sha1', '-o', out,
+             *native, stubobj, gameobj, '-L', SDL_LIBDIR, *SDL_LIBS, '-lm', '-lz', '-ldl', '-pthread', '-rdynamic',
+             *names, '-Wl,-Map=' + str(out) + '.map'])
+        # every LOAD segment in runtime/arm64_layout.h's game range, below 2 GiB (as build_apk.sh checks libmain.so)
+        exe_layout.check_executable(LLVM / 'llvm-readelf', out, layout)
+    else:
+        run([CC, '-shared', '-Wl,-Bsymbolic', '-Wl,-soname,libmain.so', '-Wl,-z,max-page-size=16384',
+             f'-Wl,--image-base={base}', '-Wl,--build-id=sha1', '-o', out, *native, stubobj, gameobj,
+             '-L', SDL / 'lib', '-lSDL3', '-lm', '-lz', '-llog', '-landroid', '-lEGL', '-ldl',
+             *names, '-Wl,-Map=' + str(out) + '.map'])
     dyn = output(['llvm-readelf', '-W', '--dyn-syms', out])
     for line in dyn.splitlines():
         fields = line.split()

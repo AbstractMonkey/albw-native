@@ -3,7 +3,7 @@
 #   tools/link.sh            (after tools/build_decomp.py and tools/gen_data.py)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ${ALBW_ARCH:-} == android-arm64 ]]; then
+if [[ ${ALBW_ARCH:-} == android-arm64 || ${ALBW_ARCH:-} == linux-arm64 ]]; then
     # (the experimental ARM64 link takes this tree's build lock itself, as this script does below:
     # tools/arm64/link.py take_tree_lock; ALBW_TREE_LOCK set by a build that already holds it is honoured)
     exec python3 tools/arm64/link.py

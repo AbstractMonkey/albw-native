@@ -36,6 +36,16 @@ the bridge refuses it with an "unsupported variadic" error naming the function.
 Compile such a file natively instead (`native_varargs` in `link.py`). Calls *to*
 variadic functions are fine.
 
+**Host pointers.** Game-layout code keeps a pointer in 32 bits, so a C library function that returns a
+host pointer (an environment string, a `FILE *`, C heap memory, `strerror`, `errno`) must not be called
+there: the pointer loses its upper half and reading through it crashes. `getenv` is compiled as
+`albw_game_getenv` (`GAME_SHIMS` in `compile.py`), which returns a copy in the program's own data
+(`game_env.c`); `stderr` is passed on at full width by the bridge. The bridge refuses every other name
+in its `HOST_POINTER_FUNCTIONS` list with an "unsupported host pointer" error, and so does the host test
+`arm64_tools` (`HostPointers`), which reads the sources and needs no ARM64 build. Do such work in a
+native source, or add a shim. Functions that return a pointer into their argument (`strchr`, `memchr`)
+are fine.
+
 The platform, renderer, audio, and SDK replacements use the Android LP64 ABI.
 Game pointer fields in those modules use `ALBW_GP`. The three handwritten
 variadic formatting overrides also use LP64 compilation, so `va_list` has the
@@ -95,6 +105,40 @@ rebuilds every object without asking the cache. The bridge executable itself is
 rebuilt when its source text, `llvm-config --version`, the LLVM flags or the
 clang++ differ from what built it (a stamp in `build/arm64-tools`), not by
 timestamp. `--native-only` compiles just the native layer.
+
+## Linux
+
+**Experimental and non-blocking** (PR #188): like the Android ARM64 build, it is in no release, no CI
+job builds it, and a change that breaks it does not block `master`. Its contributor (cerroverb)
+maintains it.
+
+The same build runs natively on 64-bit ARM Linux (glibc), without 32-bit support. Build it on that
+system with the pinned LLVM, its development headers and SDL3. The ARM32 frontend reads the headers of
+an armv7 hard-float glibc, for example Arch Linux ARM's `glibc` and `linux-api-headers` armv7h
+packages unpacked into one folder:
+
+```sh
+export ALBW_ARMV7_SYSROOT=/path/to/armv7-sysroot   # holds usr/include/gnu/stubs-hard.h
+python3 tools/extract_code.py /path/to/your/decrypted-european-game.cci
+python3 tools/build_decomp.py --snapshot decomp --arch linux-arm64
+ALBW_ARCH=linux-arm64 tools/link.sh
+```
+
+The output is `build/arm64-linux/albw`, a position-dependent executable linked at the default layout's
+game base (`native/runtime/arm64_layout.h`); `main` fills the game's pointer words
+(`albw_arm64_init`) before any game code runs. The program has its own hidden `__stack_chk_guard`, as
+the Android library does, so a state load leaves glibc's guard alone.
+
+- SDL3 comes from `pkg-config sdl3`: the compile flags, the link (its `libdir` first) and
+  `tools/gen_stubs.py` (passed as `ALBW_SDL3_LIBDIR`) all use that one library.
+- After the link, `tools/arm64/exe_layout.py` refuses an executable with a LOAD segment outside the
+  game range or past 2 GiB, as `build_apk.sh` does for `libmain.so`.
+- `runtime/emutls.c` keeps a thread's emulated thread-locals for the thread-exit destructors on glibc
+  Linux ARM64 only (glibc clears every key first; `sdk/os.c` `thread_finished` must still see `t_sched`
+  to release the scheduler). The Windows payload and Android do not take that path.
+- ROM-free host tests, no ARM hardware: `arm64_tools` (`LinuxSdl`, `LinuxSysroot`, `LinuxStubs`,
+  `LinuxExeLayout`), `build_cache` (`Arm64JobKey`) and `runtime_ss_compile` (`emutls_exit_checks`).
+  None of them builds or runs the Linux executable; that needs an AArch64 Linux system and the ROM.
 
 ## Golden IR
 

@@ -54,6 +54,9 @@ ANDROID_TARGET = "armv7a-linux-gnueabihf"
 ANDROID_FLAGS = ["-march=armv8-a", "-mfpu=neon-fp-armv8", "-mfloat-abi=hard", "-fsigned-char", "-ffp-contract=off",
                  "-fPIC", "-femulated-tls", "-D__ANDROID__", "-D__ANDROID_API__=" + ANDROID_API, "-D__ANDROID_MIN_SDK_VERSION__=" + ANDROID_API,
                  "--sysroot=" + _NDK_SYSROOT, "-isystem", os.path.join(_NDK_SYSROOT, "usr", "include", "arm-linux-androideabi")]
+# linux-arm64: the same ARM32 game layouts as android-arm64 for AArch64 Linux; the frontend reads an armv7
+# glibc sysroot's headers (ALBW_ARMV7_SYSROOT, tools/arm64/compile.py frontend_sysroot)
+LINUX_ARM64_FLAGS = ARM_FLAGS + ["-fPIC", "-femulated-tls"]
 ARM64_BRIDGE = None   # --arch android-arm64: the layout bridge executable (tools/arm64/compile.py build_bridge)
 # --arch android-arm64: what else makes an object besides the compile command and the source (JobCache
 # key): the bridge's source, the in-place source rewrites, the bridge's build rules; and the backend
@@ -944,8 +947,13 @@ class JobCache:
             parts += ["layout_bridge", self.digests.digest(ARM64_BRIDGE) or "<missing>",
                       buildcache.tool_id(ARM64_LLC)]
             # the NDK's sysroot headers are outside the include scan: its revision stands for them
-            from arm64.compile import ndk_revision
-            parts += ["ndk", ndk_revision(NDK) or "<unknown>"]
+            if os.environ.get("ALBW_ARCH") == "linux-arm64":   # the sysroot's glibc version (features.h) stands for its headers
+                from arm64.compile import frontend_sysroot
+                sysroot = frontend_sysroot(None)[0].split("=", 1)[1]
+                parts += ["armv7-sysroot", sysroot, self.digests.digest(os.path.join(sysroot, "usr/include/features.h")) or "<missing>"]
+            else:
+                from arm64.compile import ndk_revision
+                parts += ["ndk", ndk_revision(NDK) or "<unknown>"]
         if buildcache.compiler_env():   # CPATH and the like (none set: the key is as before)
             parts.append(buildcache.compiler_env())
         self.tools = buildcache.sha256_text(*parts)
@@ -1709,10 +1717,10 @@ def main():
     ap.add_argument("--snapshot", default="",
                     help="build from a source snapshot (tools/export_snapshot.py: decomp/), no Ghidra dump or decomp repo; "
                          "with --arch x86_64, <snapshot>/ghidra_alt/<ADDR>.c replaces a layout-critical matched source")
-    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android", "android-arm64"), default="x86",
+    ap.add_argument("--arch", choices=("x86", "x86_64", "armhf", "android", "android-arm64", "linux-arm64"), default="x86",
                     help="x86 = 32-bit intermediate build; x86_64 = the release target (tracks 64-bit health). "
                          "armhf = 32-bit ARM Linux (build/decomp-armhf); android = 32-bit ARM Android (build/decomp-android); "
-                         "android-arm64 = experimental native AArch64 with ARM32 game layouts")
+                         "android-arm64 = experimental native AArch64 with ARM32 game layouts; linux-arm64 = the same for Linux")
     a = ap.parse_args()
     global OUT, TARGET, CTORS, ARCH64, FPFLAGS, ARM64_BRIDGE, ARM64_LLC
     take_tree_lock()
@@ -1722,14 +1730,16 @@ def main():
     if a.arch == "android":
         OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-android"), ANDROID_TARGET, ANDROID_FLAGS
         os.environ["ALBW_ARCH"] = "android"
-    if a.arch == "android-arm64":
+    if a.arch in ("android-arm64", "linux-arm64"):
         from pathlib import Path
-        from arm64.compile import build_bridge
+        from arm64.compile import build_bridge, frontend_sysroot
         llvm_bin = Path(shutil.which("clang")).parent
         ARM64_BRIDGE = str(build_bridge(llvm_bin, Path(ROOT) / "build" / "arm64-tools"))
         ARM64_LLC = str(llvm_bin / "llc")   # the frontend's own LLVM, as tools/arm64/link.py does
-        OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-android-arm64"), ANDROID_TARGET, ANDROID_FLAGS
-        os.environ["ALBW_ARCH"] = "android-arm64"
+        OUT, TARGET, FPFLAGS = os.path.join(ROOT, "build", "decomp-" + a.arch), ANDROID_TARGET, ANDROID_FLAGS
+        if a.arch == "linux-arm64":
+            FPFLAGS = LINUX_ARM64_FLAGS + frontend_sysroot(None)
+        os.environ["ALBW_ARCH"] = a.arch
     if a.arch == "x86_64":
         OUT, TARGET, ARCH64 = os.path.join(ROOT, "build", "decomp64"), "x86_64-linux-gnu", True
         os.environ["ALBW_ARCH"] = "x86_64"  # gen_stubs.system_symbols(): 64-bit libraries

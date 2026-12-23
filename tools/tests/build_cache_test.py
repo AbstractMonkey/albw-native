@@ -1804,6 +1804,50 @@ class Arm64JobKey(unittest.TestCase):
             finally:
                 bd.ARM64_BRIDGE, bd.NDK = saved
 
+    def test_linux_sysroot_in_key(self):
+        """--arch linux-arm64: the armv7 glibc sysroot's headers stand in the key by its path and its
+        features.h (the glibc version), the NDK's revision does not (PR #188 review F4)"""
+        saved = (bd.ARM64_BRIDGE, bd.NDK, os.environ.get("ALBW_ARCH"), os.environ.get("ALBW_ARMV7_SYSROOT"))
+        with tempfile.TemporaryDirectory() as t:
+            try:
+                bd.ARM64_BRIDGE = os.path.join(t, "bridge")
+                write(bd.ARM64_BRIDGE, "bridge\n")
+                bd.NDK = os.path.join(t, "ndk")
+                write(os.path.join(bd.NDK, "source.properties"), "Pkg.Revision = 30.0.14904198\n")
+                os.environ["ALBW_ARCH"] = "linux-arm64"
+                n = [0]
+
+                def key():
+                    n[0] += 1
+                    return bd.JobCache(os.path.join(t, "out%d" % n[0])).tools
+
+                roots = []
+                for name in ("a", "b"):
+                    root = os.path.join(t, name)
+                    write(os.path.join(root, "usr/include/gnu/stubs-hard.h"), "\n")
+                    write(os.path.join(root, "usr/include/features.h"), "#define __GLIBC_MINOR__ 41\n")
+                    roots.append(root)
+                os.environ["ALBW_ARMV7_SYSROOT"] = roots[0]
+                k0 = key()
+                self.assertEqual(key(), k0)
+                write(os.path.join(bd.NDK, "source.properties"), "Pkg.Revision = 30.0.14904199\n")
+                self.assertEqual(key(), k0, "the NDK is not the Linux build's")
+                write(os.path.join(roots[0], "usr/include/features.h"), "#define __GLIBC_MINOR__ 42\n")
+                k1 = key()
+                self.assertNotEqual(k1, k0, "another glibc in the same sysroot")
+                write(os.path.join(roots[1], "usr/include/features.h"), "#define __GLIBC_MINOR__ 42\n")
+                os.environ["ALBW_ARMV7_SYSROOT"] = roots[1]
+                self.assertNotEqual(key(), k1, "another sysroot, same glibc version")
+                os.environ["ALBW_ARCH"] = "android-arm64"
+                self.assertNotEqual(key(), k1, "the Android key is the NDK's")
+            finally:
+                bd.ARM64_BRIDGE, bd.NDK = saved[:2]
+                for var, value in (("ALBW_ARCH", saved[2]), ("ALBW_ARMV7_SYSROOT", saved[3])):
+                    if value is None:
+                        os.environ.pop(var, None)
+                    else:
+                        os.environ[var] = value
+
 
 class Arm64SourceFixStaging(unittest.TestCase):
     """--arch android-arm64: tools/arm64/source_fixes.py rewrites the staged copy of a snapshot text in

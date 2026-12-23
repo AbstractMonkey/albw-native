@@ -105,12 +105,18 @@ uintptr_t albw_ctx_sp(const AlbwCtx *c) {
 #if defined(__arm__) || defined(__aarch64__)
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(ALBW_ARM64_LAYOUT) && !defined(ALBW_ANDROID)
+/* Linux ARM64: the program's own guard, as platform/android.c's on Android. Hidden, so libc keeps
+ * glibc's: a load leaves the libc frames of threads parked in pthread_cond_wait (sdk/os.c ss_park) valid */
+__attribute__((visibility("hidden"))) uintptr_t __stack_chk_guard = 0x2f6a91c3u;
+#else
 extern uintptr_t __stack_chk_guard;
+#endif
 uintptr_t albw_canary_get(void) { return __stack_chk_guard; }
 void albw_canary_set(uintptr_t v) {
     if (__stack_chk_guard == v) return;
-#ifdef ALBW_ANDROID
-    /* Android: the game library's own guard (platform/android.c), plain data; bionic's stays as it is */
+#if defined(ALBW_ANDROID) || defined(ALBW_ARM64_LAYOUT)
+    /* Android, Linux ARM64: the program's own guard, plain data; the C library's stays as it is */
     __stack_chk_guard = v;
     return;
 #endif
