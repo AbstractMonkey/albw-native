@@ -318,7 +318,7 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
 | Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. Expected 500 to 650 | 256 KB (1 MB today, as RGBA) |
-| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; about 3 MB of text *(estimate)* | `menu_font_ar.h`, as today |
+| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; 211 characters (PR 2) are 1024x320, 150 KB packed and 0.96 MB of text *(measured)* | `menu_font_ar.h`, as today |
 
 - **One channel, not Inter's four:** in a copy of the shader's formula it was as good at 12 to 31 px, at a quarter of
   the memory.
@@ -356,6 +356,16 @@ into the header:
 | Inter Medium 4.0 (Debian `fonts-inter` 4.0+ds-1); has the advances and boxes of today's header *(verified; the digits get their equal width from the script)* | `1e65171fccd6f445b7742728454620ec2867356c849af78e71bf2c4f0e3d97ba` |
 | Noto Sans SC Medium 2.004 | `7633f5a016d4dd95e685a69633d818aabc4644c4b08e26bd35b1b30c45ed5dda` |
 | Noto Kufi Arabic Regular (Debian `fonts-noto-core` 20201225-2); today's header does not say which file it came from | `befb9d07506942ba2a7e0e85c65a24a76792c937d812bc80f1095d0f660cf330` |
+
+After a change to `zh.po` a maintainer runs, in Linux with `msdf-atlas-gen` 1.4, Pillow and NumPy,
+
+```
+python3 tools/gen_menu_font.py --chinese NotoSansSC-Medium.otf
+```
+
+It reads `zh.po` and the glossary itself; without the font's path it says where the file comes from. The other two atlases
+do not depend on the translations. `menu_font_test.c` checks all three headers: every character once, boxes inside the
+atlas and apart, unpacks to the stated size.
 
 Builds, CI and translators never run it. The host test checks that every character has a glyph, not that a rebuilt atlas
 is the same bytes.
