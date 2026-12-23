@@ -570,6 +570,11 @@ static UI_DRAW_NOINLINE void ui_text_sign(UiRect r, float pad_x, float px, UiCol
     ui_text_set_rtl(rtl);
 }
 
+/* a text at the right end of r in an Arabic menu too: something else stands at the left */
+static UI_DRAW_NOINLINE void ui_text_at_right(UiRect r, float px, UiCol c, const char *s) {
+    ui_text_centered_y(r, ui_text_rtl() ? -1 : 1, 0.0f, px, c, s);
+}
+
 static UI_DRAW_NOINLINE void ui_text_clipped_left(UiRect r, float pad_x, float px, UiCol c, const char *s) {
     if (!s || !*s || r.w <= pad_x * 2.0f) return;
     ui_text_in(r, -1, pad_x, px, c, s);
@@ -789,7 +794,7 @@ static UI_DRAW_NOINLINE void ui_draw_live_preview(const UiWorkspaceLayout *wl, i
     if (word) {
         float x = badge.box.x + badge.box.w;
         ui_slot_box(&tag, UI_BOX_TAG, &wl->m, (UiRect){ x, card.y, card.x + card.w - x, card.h }, 0.0f);
-        ui_text_centered_y(tag.text, 1, 0.0f, ui_slot_fit_px(UI_BOX_TAG, &wl->m, card, ui_text_width(word, tag.px), tag.text.w), UI_COL_INK_DIM, word);
+        ui_text_at_right(tag.text, ui_slot_fit_px(UI_BOX_TAG, &wl->m, card, ui_text_width(word, tag.px), tag.text.w), UI_COL_INK_DIM, word);
     }
 
     if (wl->top_shown)

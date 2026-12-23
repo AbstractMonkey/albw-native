@@ -329,6 +329,23 @@ static void test_wrapped_name(void) {
     menu_lang_apply(ML_EN);
 }
 
+/* "Paused" stays at the right of the preview card, its badge at the left, in an Arabic menu too */
+static void test_at_right(void) {
+    static const char *const s[2] = { "Paused", "\xd8\xa5\xd9\x8a\xd9\x82\xd8\xa7\xd9\x81 \xd9\x85\xd8\xa4\xd9\x82\xd8\xaa" };
+    for (int ar = 0; ar < 2; ar++) {
+        begin_picture(ar ? "at the right, Arabic" : "at the right");
+        menu_lang_apply(ar ? ML_AR : ML_EN);
+        CHECK(ui_begin(640, 480), "drawing");
+        pic.n = 0;
+        ui_text_at_right((UiRect){ 100, 20, 300, 20 }, 14, (UiCol){ 1, 1, 1, 1 }, s[ar]);
+        ui_end();
+        float right = 0, left = 640;
+        for (int i = 0; i < pic.n; i++) right = fmaxf(right, pic.v[i][0]), left = fminf(left, pic.v[i][0]);
+        CHECK(pic.n && right > 390 && right < 410 && left > 250, "from %.0f to %.0f in a box from 100 to 400", left, right);
+    }
+    menu_lang_apply(ML_EN);
+}
+
 int main(void) {
     static const int which[2] = { UI_ATLAS_ZH, UI_ATLAS_AR };
     ctx = current = &gl;
@@ -389,6 +406,7 @@ int main(void) {
     test_draw();
     test_wrapped();
     test_wrapped_name();
+    test_at_right();
     if (g_fail) return 1;
     printf("menu_atlas_test: ok (%d-bit)\n", (int)sizeof(void *) * 8);
     return 0;
