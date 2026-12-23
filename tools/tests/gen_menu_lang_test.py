@@ -68,13 +68,14 @@ def fr(old, new):
 WHAT = '    ui_text(0, 0, 0, 0, what);'
 CHOICE = 'ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture")'
 SAMPLE_F = code('#define UI_NE_TITLE ', '#ifdef ALBW_X\n#define SAMPLE_F "x"\n#endif\n#define UI_NE_TITLE ')
+TOASTS = 'static void ui_osd_toast(const char *name, const char *value) {{\n    if (name == NULL) name = "";\n    {}\n}}\nstatic void sample_actions('
 A, IF = '#ifdef ALBW_ANDROID\n', 'this #if line stands inside'
 
 
 # (name, what check must say, edits)
 BAD = [
     # the code
-    ('text without a macro', 'shown without', code('TR(LABEL, "Save state (F6)")', '"Load state"')),
+    ('text without a macro', 'shown without TR(LABEL, "...")', code('TR(LABEL, "Save state (F6)")', '"Load state"')),
     ('format without a macro', 'shown without', code('TRF(VALUE, "Slot %d")', '"Slot %d"')),
     ('toast without a macro', 'shown without', code('TR(TOAST, "Off"), 1', 'on ? "Fog on" : "Fog off", 1')),
     ('table without a macro', 'shown without', code('N_(TAB, "Display")', '"Display"')),
@@ -94,7 +95,7 @@ BAD = [
     ('format as plain text', 'only for the format argument', code('TR(TOAST, "Off"), 1', 'TRF(TOAST, "Slot %d"), 1')),
     ('format in a variable', 'only for the format argument',
      code(WHAT, '    const char *f = TRF(VALUE, "Slot %d");')),
-    ('plain text with %s', 'marked as plain text', code('TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Slot %s")')),
+    ('plain text with %s', 'marked as plain text: write TRF(LABEL, "...")', code('TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Slot %s")')),
     ('one text of both kinds', 'both plain text', code('TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Zoom %d%% saved")')),
     ('a lone % in a format', 'that is no conversion', code('"Zoom %d%% saved"', '"Zoom %d% , saved"')),
     ('%s without a comment', 'no comment', code('    /* TR: %s is a file error, e.g. "disk full" */\n', '')),
@@ -155,9 +156,10 @@ BAD = [
      code(WHAT, '    const char *fmt = on ? NF_(VALUE, "Slot %d") : TR(PILL, "Off");\n    ui_fmt(g_legend, sizeof g_legend, TRFV(fmt), 37);')),
     ('a format variable that changes', 'TRFV(fmt)',
      code(WHAT, '    const char *fmt = sent[0];\n    fmt = what;\n    ui_fmt(g_legend, sizeof g_legend, TRFV(fmt), 37);')),
+    ('a format argument, with what to write', 'TRF(NOTE, "...") or TRFV(NAME[i])', code(WHAT, '    menu_set_note(what);')),
     ('a pointer to a table\'s format', 'sent is shown without TRFV()', code(WHAT, '    const char *const *p = sent;')),
     ('a sum with a table\'s format', 'TRFV(sent[0]+on)', code('TRFV(sent[0])', 'TRFV(sent[0] + on)')),
-    ('two formats in one TRFV()', 'write TRF("...")', code('TRFV(sent[0])', 'TRFV(on ? sent[0] : UI_NE_LEGEND)')),
+    ('two formats in one TRFV()', 'write TRF(VALUE, "..."), or TRFV(', code('TRFV(sent[0])', 'TRFV(on ? sent[0] : UI_NE_LEGEND)')),
     ('a format behind a #define', 'as a printf format',
      code(WHAT, '#define SAMPLE_FMT TR(PILL, "Off")\n    snprintf(g_s.name, sizeof g_s.name, SAMPLE_FMT);')),
     ('the format argument changed on its way', 'fmt only goes on',
@@ -167,18 +169,22 @@ BAD = [
     ('table\'s format called plain text', 'TRV(NF_(', code('TRV(layout_preset_name(on)));', 'TRV(NF_(VALUE, "Slot %d")));')),
     ('TRV() of a name from outside', 'TRV(sdl_name())', code(WHAT, '    ui_text(0, 0, 0, 0, TRV(sdl_name()));')),
     ('... in one of two cases', 'sdl_name()', code('TRV(UI_SEC_NAMES[on])', 'TRV(on ? UI_SEC_NAMES[on] : sdl_name())')),
-    ('TRV() of a text already translated', 'TRV(what)', code(WHAT, '    ui_text(0, 0, 0, 0, TRV(what));')),
-    ('N_() where a text is shown', 'N_() stands only', code(WHAT, '    ui_text(0, 0, 0, 0, N_(PILL, "Off"));')),
+    ('TRV() of a text already translated', 'TRV(what): write TR(LABEL, "...")', code(WHAT, '    ui_text(0, 0, 0, 0, TRV(what));')),
+    ('N_() where a text is shown', 'Elsewhere: TR(PILL, "..."), or TRF(PILL, "...")', code(WHAT, '    ui_text(0, 0, 0, 0, N_(PILL, "Off"));')),
     # a toast's name: the queue compares it
     ('toast\'s name translated before the queue', 'takes the English text',
      code('ui_osd_toast(N_(TOAST, "Save state (F6)")', 'ui_osd_toast(TR(TOAST, "Save state (F6)")')),
     ('... by TRV()', 'takes the English text', code(CHOICE, 'ui_osd_toast(TRV(layout_preset_name(on))')),
-    ('... in a variable', 'takes the English text', code(CHOICE, 'ui_osd_toast(what')),
+    ('... in a variable', 'write N_(TOAST, "...")', code(CHOICE, 'ui_osd_toast(what')),
     ('... in one of two cases', 'takes the English text', code(CHOICE, 'ui_osd_toast(on ? N_(TOAST, "Screenshot") : (what)')),
     ('... by another function', 'takes the English text', code(CHOICE, 'ui_osd_on_off(sample_state(on)')),
     ('... on its way to the queue', 'name is changed',
      code('static void sample_actions(', 'static void ui_osd_on_off(const char *name, int on) {\n    name = g_s.title;\n    ui_osd_toast(name, "", 1, 9);\n}\n'
           'static void sample_actions(')),
+    ('... in the queue\'s function, as a format', 'TRFV(name)',
+     code('static void sample_actions(', TOASTS.format('ui_fmt(g_legend, sizeof g_legend, TRFV(name), 1);'))),
+    ('... in the queue\'s function, changed after a comparison', 'name is changed',
+     code('static void sample_actions(', TOASTS.format('if (name == value) name = value;'))),
     ('a format as a toast\'s name', 'takes the English text', code(CHOICE, 'ui_osd_toast(sent[0]')),
     # the same calls in another dress: a function whose arguments the script has to know stands only as NAME(...)
     ('a call with its name in brackets', 'ui_fmt stands without its ( )', code(WHAT, '    (ui_fmt)(g_legend, sizeof g_legend, what);')),
@@ -216,7 +222,7 @@ BAD = [
     ('an empty text', 'an empty text', code(WHAT, '    ui_text(0, 0, 0, 0, on ? what : TR(PILL, ""));')),
     ('a text of spaces', 'an empty text', code('N_(TOAST, "Picture")', 'N_(TOAST, " ")')),
     ('an empty text with a context', 'an empty text', code('"show fps", "Title"', '"show fps", ""')),
-    ('an empty context', 'an empty context', code('"show fps", "Title"', '"", "Title"')),
+    ('an empty context', 'write TR(VALUE, "...")', code('"show fps", "Title"', '"", "Title"')),
     ('a line break in a context', 'control character', code('"show fps", "Title"', '"show fps\\n", "Title"')),
     ('a carriage return', 'control character', code('"Picture"', '"Pic\\rture"')),
     ('a separator of contexts in a text', 'control character', code('"Picture"', '"Pic\\004ture"')),
@@ -246,7 +252,10 @@ BAD = [
      fr('Copiez les fichiers dans le dossier save-sets/, puis redémarrez.', 'Copiez les fichiers.')),
     ('lost path', 'Android/data/x.y/files is missing',
      fr('Copiez les fichiers dans Android/data/x.y/files, puis redémarrez.', 'Copiez les fichiers.')),
-    ('typed no-break space', 'invisible character', fr('Non', 'Non\u00a0')),
+    ('typed no-break space', 'NO-BREAK SPACE (U+00A0): type a normal space', fr('Non', 'Non\u00a0')),
+    ('... before a conversion', 'NO-BREAK SPACE (U+00A0)', fr('Emplacement %d', 'Emplacement\u00a0%d')),
+    ('a soft hyphen', 'SOFT HYPHEN (U+00AD): delete it', fr('Non', 'N\u00adon')),
+    ('fuzzy, as gettext 1.0 writes it', 'marked fuzzy', [(FR, 'msgid "Off"', '#= fuzzy\nmsgid "Off"')]),
     ('forbidden word', 'emulat', fr('Jeu', 'Émulation')),
     # the header
     ('old header', 'not made from these texts', fr('Non', 'Nein')),
@@ -282,6 +291,7 @@ OTHER_HEADS = [   # ... because the file may be another language's
     ('another language of that country', 'write "Language: fr"', HEAD, HEAD.replace('fr', 'it_FR')),
     ('a second language', 'write "Language: fr"', HEAD, HEAD + '"Language: it\\n"\n'),
     ('a second language, in small letters', 'write "Language: fr"', HEAD, HEAD + '"language: it\\n"\n'),
+    ('a second language, indented', 'write "Language: fr"', HEAD, HEAD + '" Language: it\\n"\n'),
     ('a second header', 'a second header', OFF, OFF + '\nmsgid ""\nmsgstr "Language: it\\n"\n'),
     ('the same header twice', 'a second header', OFF, OFF + '\n' + HEAD),
     ('a retired header', 'a second header', OFF, OFF + '\n#~ msgid ""\n#~ msgstr "Language: it\\n"\n'),
@@ -335,6 +345,10 @@ RULES = [
         'Ricarica input.cfg.', 'Ricarica input.cfg...', 'Ricarica (input.cfg).', 'Ricarica "input.cfg"?', 'input.cfg: ricarica', 'input.cfg, poi',
         'Ricarica input.cfg…', 'Ricarica “input.cfg”; poi')),
     ('de', 'Reload input.cfg', '„input.cfg“ und die input.cfg-Änderung', ''), ('de', 'Reload input.cfg', 'die input.cfg-Datei.', ''),
+    *(('de', 'Reload input.cfg', f'{x} neu laden', 'input.cfg is missing') for x in (
+        'input.cfg-Backup.bak', 'input.cfg-Datei2', 'input.cfg-Backup~', 'input.cfg-Backup/x', 'input.cfg-Backup_x', 'input.cfg-B', 'input.cfg-datei')),
+    *(('de', 'Reload input.cfg', x, '') for x in ('„input.cfg-Datei“ laden', 'input.cfg-Datei...', 'Datei laden (input.cfg-Datei)')),
+    ('it', 'Reload input.cfg', 'Ricarica input.cfg-Datei', 'input.cfg is missing'), ('fr', 'Reload input.cfg', 'input.cfg-Datei', 'input.cfg is missing'),
     ('de', 'the folder save-sets/, then', 'der save-sets/-Ordner', ''), ('de', 'Press F6 now', 'F6-Taste, Umschalt+F6/F8', ''),
     ('zh', 'Reload input.cfg', '请重新加载“input.cfg”。', ''), ('zh', 'Reload input.cfg', '重新加载（input.cfg），然后', ''),
     ('ar', 'Reload input.cfg', 'إعادة تحميل الملف input.cfg؟', ''), ('ar', 'Reload input.cfg', 'لـinput.cfg، ثم', ''),
@@ -545,6 +559,7 @@ def main():
         with tree(*edits) as root:
             rc, out = run(root, 'check')
             expect(name, rc == 1 and want in out, f'exit {rc}, wanted "{want}" in:\n{out}')
+            expect(f'{name}: an example without a slot', not re.search(r'\b(TRF?|N_|NF_)\("', out), out)
     for lang_, en, s, want in RULES:
         t = g.Text('', en)
         got = g.check_translation(lang_, t, s)
@@ -552,6 +567,16 @@ def main():
     for lang_, fmt, typed, drawn in NBSP:
         got = g.add_nbsp(lang_, typed, fmt).replace('\u00a0', '~')
         expect(f'no-break spaces {lang_} "{typed}"', got == drawn, got)
+        for c in '\u00a0\u202f':   # an editor typed them itself
+            got = g.read_po(lang_, f'msgid "{"x %%" if fmt else "x 1%"}"\nmsgstr "{drawn.replace("~", c)}"\n'.encode()).entries[0]['msgstr']
+            expect(f'no-break spaces {lang_} "{drawn}" in the file', got == typed, ascii(got))
+    for lang_, en, s in (('de', 'Slot %d', 'Platz\u00a0%d'), ('it', '50%', '50\u00a0%'), ('de', 'Off', 'Aus\u00a0: x')):
+        got = g.read_po(lang_, f'msgid "{en}"\nmsgstr "{s}"\n'.encode()).entries[0]['msgstr']
+        expect(f'no-break space {lang_} "{s}" elsewhere', got == s, ascii(got))
+    # a toast's own function: the name is compared, and translated as a plain text
+    with tree(*code('static void sample_actions(', TOASTS.format('ui_fmt(g_legend, sizeof g_legend, "%s", TRV(name));'))) as root:
+        rc, out = run(root, 'check')
+        expect('the toast\'s own function', rc == 0, out)
 
     # no .po files: English only, and an empty table
     with tree() as root:
@@ -658,6 +683,12 @@ def main():
     with tree((FR, '#. value, pill, badge, toast\n', '# à revoir\n\n#. value, pill, badge, toast\n')) as root:
         rc, out = run(root, 'update')
         expect('update keeps a comment above a blank line', rc == 0 and '# à revoir\n#. value, pill, badge, toast\n' in read(root, FR), out + read(root, FR))
+    # gettext 1.0 writes "#=" for some marks; every mark goes back as "#,"
+    with tree((FR, HEAD, '#= fuzzy\n' + HEAD), (FR, OFF, '#= fuzzy, no-wrap\n' + OFF)) as root:
+        run(root, 'update')
+        s = read(root, FR)
+        expect('update reads "#=" as marks', s.startswith('#, fuzzy\n' + HEAD) and '\n#, fuzzy, no-wrap\n' + OFF in s and '#=' not in s and '# =' not in s, s)
+        expect('... not in the header', '"Non\\0"' not in read(root, g.HEADER))
     # msgmerge's and Poedit's "previous text" lines are no text of ours
     with tree((FR, OFF, '#| msgid "Of"\n' + OFF), (FR, None, '\n#~| msgid "Old"\n#~ msgid "Older"\n#~ msgstr "Ancien"\n')) as root:
         rc, out = run(root, 'update')
@@ -680,6 +711,26 @@ def main():
             expect(f'update with {name} leaves the files alone', files(root) == before, [k for k, v in files(root).items() if before.get(k) != v])
             rc, out = run(root, 'update')
             expect(f'update after {name}', rc == 0 and 'msgid "Game"' in read(root, IT), out)
+    # an editor saves a .po file while the script runs, at the last moment before the files are replaced: its text stays
+    for cmd in ('update', 'header'):
+        with tree((C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
+            fr_path, replace = os.path.realpath(os.path.join(root, FR)), os.replace
+
+            def saved(a, b):
+                if a == b and b.endswith('menu_lang_data.h'):
+                    with open(fr_path, 'ab') as f:
+                        f.write('\n#~ msgid "Older"\n#~ msgstr "Ancien"\n'.encode())
+                replace(a, b)
+            before = files(root)
+            with patched(os, 'replace', saved):
+                rc, out = run(root, cmd)
+            now = files(root)
+            expect(f'{cmd} while an editor saves', rc == 1 and 'fr.po' in out and 'run update again' in out and 'written' not in out, f'exit {rc}: {out}')
+            expect(f'{cmd} while an editor saves: its text stays', '"Ancien"' in read(root, FR), read(root, FR))
+            expect(f'{cmd} while an editor saves: nothing else changes', [k for k in {**before, **now} if before.get(k) != now.get(k)] == [
+                k for k in before if k.endswith('fr.po')])
+            rc, out = run(root, 'update')
+            expect(f'update after {cmd}', rc == 0 and '"Ancien"' in read(root, FR) and 'msgid "Game"' in read(root, FR), out)
     # what was written is read again before anything is replaced: a fault of the script itself loses nothing
     for name, broken in (('a lost note', lambda s: s.replace('# à revoir\n', '')), ('a lost translation', lambda s: s.replace('"Non"', '""')),
                          ('a line it cannot read', lambda s: s + 'x\n')):
@@ -706,6 +757,13 @@ def main():
         rc, out = run(root, 'update')
         expect('update with Weblate\'s no-break spaces', rc == 0 and read(root, FR) == read(FIXTURE, FR) and
                read(root, g.HEADER) == read(FIXTURE, g.HEADER), out)
+    with tree(*fr('Zoom %d %% enregistré', 'Zoom %d\u202f%% enregistré')) as root:
+        rc, out = run(root, 'check')
+        expect('check with a no-break space before a percent sign', rc == 0, out)
+    with tree(*renamed, *fr('Emplacement %d', 'Emplacement\u00a0%d')) as root:   # a wrong one stays as it is, also in a retired text
+        for _ in range(2):
+            rc, out = run(root, 'update')
+            expect('update keeps a wrong no-break space', rc == 0 and '#~ msgstr "Emplacement\u00a0%d"' in read(root, FR), out)
     for name, want, old, new in INVALID:
         with tree(*fr(old, new)) as root:
             for cmd in ('update', 'header'):
@@ -718,6 +776,7 @@ def main():
     # what update puts right by itself
     for name, edits in (('a country in the header', [(FR, 'Language: fr', 'Language: fr_FR')]),
                         ('two countries in the header', [(FR, 'Language: fr\\n', 'Language: fr_FR\\n"\n"language: fr-CA\\n')]),
+                        ('an indented language in the header', [(FR, 'Language: fr', ' Language: fr')]),
                         ('no language in the header', [(FR, '"Language: fr\\n"\n', '')]),
                         ('a byte-order mark', [(FR, 'msgid ""\nmsgstr ""\n', '\ufeffmsgid ""\nmsgstr ""\n')])):
         with tree(*edits) as root:

@@ -552,13 +552,13 @@ msgstr "Titre"
   that the files do not change for nothing.
 - The script reads every branch of an `#if` (6.1), so the Android texts are always there.
 - A text has at least one letter or sign, and no control characters but `\n` and `\t`; a context is not empty and has none.
-- `update` loses no work of a translator: notes and a "needs work" mark (`#, fuzzy`, Poedit's button) stay until the
-  translator takes them away (`check` fails on the mark, and the menu shows English until then); of a text that is in a
+- `update` loses no work of a translator: notes and a "needs work" mark (`#, fuzzy`, Poedit's button; newer gettext
+  also writes `#=`, read alike and written back as `#,`) stay until the translator takes them away (`check` fails on the mark, and the menu shows English until then); of a text that is in a
   file twice, retired (`#~`) entries included, the translated entry stays with the notes and the marks of both, and two
   different translations stop `update`. **A translation that comes back from a `#~` entry is marked `fuzzy`,** so the menu
   shows it only after a look. A text that leaves the code untranslated is kept as `#~` too: it may be a translation that
   was typed into the English text's field. `update` puts right line ends, a byte-order mark, the header's language line and
-  the no-break spaces that Weblate types in French. **It writes nothing when it cannot read a file
+  the no-break spaces that an editor (Weblate) typed where the script puts its own. **It writes nothing when it cannot read a file
   whole:** a line it does not know, a second `msgstr`, fields out of order, an entry only partly marked `#~`, a note with
   no text after it, a second header, a `Language:` line that names another language (`fr_FR` or none is fine); nor when
   the code breaks a rule.
@@ -568,6 +568,8 @@ msgstr "Titre"
   place when every file has shown that it can be written and replaced (one that is read-only, or open in another program on
   Windows, stops `update` before that). Only if a file is locked in the instant after that can some be new and some old,
   each of them whole; the message names the new ones.
+- A `.po` file that an editor saves while the script runs keeps what was saved: right before the first file is replaced, each
+  one is compared with what was read. If one differs, nothing changes, and the message asks to run `update` again.
 - **The header holds only translations that pass `check`.** `update` and `header` leave any other out (the menu shows
   English), name it and exit 1.
 - No plural forms (no menu text needs one), no `%1$s`: the same conversions in the same order. A `{A}`
@@ -712,7 +714,7 @@ fails on:
 - a `TRF` text used as anything but a printf format; a format argument, or what `TRV`, `TRFV` or a toast's name gets, that
   is not one of the forms of 6.1; an `N_`, `NC_` or `NF_` anywhere else than 6.1 allows;
 - a lost `F1`..`F12`, `ALBW_*`, file or folder name. A name stands by itself: beside it only a space, quotes, brackets, the
-  marks of a sentence, a letter of another script or a German noun (`input.cfg-Datei`), so `input.cfg2`, `input.cfg~` and
+  marks of a sentence, a letter of another script or, in German only, a whole noun (`input.cfg-Datei`), so `input.cfg2`, `input.cfg~` and
   `save-sets/../y` do not count; `{A}` more or less often than in the English;
 - a `%s` without a `TR:` comment and example; an empty text or context, a control character;
 - an `#if` anywhere else than 6.1 allows, a listed function or macro without its `( )`, a printf function not on the list;
@@ -1025,3 +1027,18 @@ accepted. A small random test with a fixed seed is now part of `gen_menu_lang_te
 
 Found while fixing: a file with the line ends of old Macs (CR alone) that begins with a comment was read as one comment, and
 emptied.
+
+### 14.5 PR 1, fourth round
+
+Author family: Claude (Anthropic). Reviewer family: OpenAI (Codex), on `51c13906`. All seven findings are accepted, each shown
+by a failing test first.
+
+| Finding | Answer | Where |
+|---|---|---|
+| G1 `TRFV(name)` passes inside the toast helpers | only `TRV(name)` | 6.1, 8 |
+| G2 `#= fuzzy` is read as a comment, and the translation is shown | a mark like `#, fuzzy` | 6.2 |
+| G3 an indented `Language:` line of another language is accepted | every such line counts, indented or not | 6.2 |
+| G4 a `.po` file saved while `update` runs is overwritten | compared again right before the files are replaced | 6.2 |
+| G5 `input.cfg-Backup.bak` counts as the name, in every language | German only, a whole noun, then what may end a name | 8 |
+| G6 `if (name == NULL)` is reported as a change of the name | a comparison is none | 8 |
+| G7 messages with examples that do not compile; an unnamed invisible character; a no-break space before a percent sign refused | whole calls with a slot; its name and what to type; read as a normal space where the script puts its own | 6.2 |

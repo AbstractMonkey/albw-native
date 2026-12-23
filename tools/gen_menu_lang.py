@@ -389,7 +389,8 @@ def read_code(root):
             if slot not in SLOTS:
                 bad.append((here, f'unknown slot {slot}', en))
             if has_ctx and not ctx:
-                bad.append((here, 'an empty context: the menu does not find such a text. TR(), or N_()', en))
+                bad.append((here, f'an empty context: the menu does not find such a text. Without a context: write '
+                            f'TR({slot}, "..."), or N_({slot}, "...") in a table', en))
             e = Text(ctx, en)
             e = texts.setdefault(e.key, e)
             add_new(e.slots, [slot.lower()])
@@ -400,7 +401,8 @@ def read_code(root):
             add_new(used.setdefault(t.line - 1, []), [e.key])
             if t.val in RAW and id(t) not in placed and (fmt or t.calls[-1:] not in ((x,) for x in ENGLISH_ARG.items())):
                 bad.append((here, f'{t.val}() stands only in a "static const char *const NAME[] = {{...}}" of its own kind (NF_, or '
-                            'N_ and NC_), as a whole #define, or as a toast\'s name (N_). Elsewhere: TR(), or TRF() for a format', en))
+                            'N_ and NC_), as a whole #define, or as a toast\'s name (N_). Elsewhere: '
+                            f'TR({slot}, "..."), or TRF({slot}, "...") for a format', en))
     for path, tr, used in lost:
         for line, notes in tr.items():
             keys, at = used.get(line, []), f'{path}:{line + 1}'
@@ -440,8 +442,8 @@ def read_code(root):
                 n = FORMAT_ARG[t.val] - any(a[0].val == 'PERF_FMT' for a in args[:1] if a)   # a macro for two arguments
                 for c in cases(args[n]) if n < len(args) else [[]]:
                     if not is_format(c, t.val, t.scope, macros):
-                        bad.append((here, f'{code(c)} as a printf format: write a string literal ("%s", for a plain text), TRF("...") '
-                                    'or TRFV() there', ''))
+                        bad.append((here, f'{code(c)} as a printf format: write a string literal ("%s", for a plain text), '
+                                    'TRF(NOTE, "...") or TRFV(NAME[i]) there', ''))
             if t.val == 'fmt' and t.scope in FORMAT_ARG and not any(n in ('va_start', 'vsnprintf') for n, _ in t.calls):
                 bad.append((here, f'fmt only goes on to vsnprintf() in {t.scope}()', ''))
             if t.val == 'snprintf' and call and not t.define:
@@ -463,8 +465,8 @@ def read_code(root):
                 if id(t) not in marked and not wide and s not in ALLOWED_TEXTS and has_words(s) and (
                         shown(t) or not t.calls and not FILE_NAME.match(s) and
                         ((path, t.scope) in drawing or t.scope in called and (t.ret or (path, t.scope, t.tab) in given))):
-                    bad.append((f'{path}:{t.line}', 'shown without TR(), TRF(), TRC(), N_(), NC_() or NF_(), and not on the '
-                                'list of what stays English', s))
+                    bad.append((f'{path}:{t.line}', 'shown without TR(LABEL, "...") or another macro of menu_lang.h (TRF, TRC, '
+                                'N_, NC_, NF_), and not on the list of what stays English', s))
             i = max(j, i + 1)
     for e in texts.values():
         bad += check_text(e)
@@ -529,15 +531,15 @@ def raw_uses(files, names, own):
                                 'name', ''))
             if t.val in LOOKUPS and call:
                 a = args_of(toks, i)[0]
-                if kind(a) != LOOKUPS[t.val] and not (t.scope in ENGLISH_ARG and code(a) == 'name'):
-                    bad.append((at, f'{t.val}({code(a)}): ' + ('write TRF("..."), or TRFV() of one entry of a table of NF_() or of a '
-                                '#define of one' if LOOKUPS[t.val] else f'write TR("..."), or TRV() of {english}'), ''))
+                if kind(a) != LOOKUPS[t.val] and not (t.val == 'TRV' and t.scope in ENGLISH_ARG and code(a) == 'name'):
+                    bad.append((at, f'{t.val}({code(a)}): ' + ('write TRF(VALUE, "..."), or TRFV() of one entry of a table of NF_() or of a '
+                                '#define of one' if LOOKUPS[t.val] else f'write TR(LABEL, "..."), or TRV() of {english}'), ''))
             if t.val in ENGLISH_ARG and call and t.scope:
-                bad += [(at, f'{t.val}() takes the English text, not {code(c)}: write N_("..."), {english}', '')
+                bad += [(at, f'{t.val}() takes the English text, not {code(c)}: write N_(TOAST, "..."), {english}', '')
                         for c in cases(args_of(toks, i)[ENGLISH_ARG[t.val]])
                         if not (whole_call(c) and c[0].val == 'N_' or kind(c) == 0 or t.scope in ENGLISH_ARG and code(c) == 'name')]
             if t.val == 'name' and t.scope in ENGLISH_ARG and toks[i - 1].val != '->' and \
-                    toks[i + 1].val == '=' and toks[i + 2].val != '""':
+                    toks[i + 1].val == '=' and toks[i + 2].val not in ('""', '='):
                 bad.append((at, f'name is changed in {t.scope}(), which compares the English text', ''))
             if t.val == 'return' and t.scope in ENGLISH:
                 end = next((j for j in range(i, len(toks)) if toks[j].val == ';'), len(toks))
@@ -572,7 +574,7 @@ def has_words(s):
 
 def check_text(e):
     """the rules for an English text by itself"""
-    bad, at = [], e.places[0]
+    bad, at, slot = [], e.places[0], e.slots[0].upper()
     if not e.en.strip():
         bad.append((at, 'an empty text: write "" without a macro', e.ctx))
     if any(c < ' ' for c in e.ctx + re.sub('[\n\t]', '', e.en)):
@@ -589,7 +591,7 @@ def check_text(e):
             bad.append((at, f'{n} x %s, but no comment /* TR: ... e.g. "..." */ with an example for each, on the line before '
                         'or right before the macro', e.en))
     elif re.search(r'%[sd%]', e.en):
-        bad.append((at, 'a printf format marked as plain text: TRF(), or NF_()', e.en))
+        bad.append((at, f'a printf format marked as plain text: write TRF({slot}, "..."), or NF_({slot}, "...") in a table', e.en))
     return bad
 
 
@@ -600,6 +602,7 @@ class Po:
         self.entries, self.old, self.bad = [], [], []   # entries, #~ entries: dicts; problems (line, reason, text)
         self.form = []         # problems that `update` puts right
         self.readable = True   # False: not UTF-8, nothing was read
+        self.data = b''        # the file as it was read
 
     def torn(self):
         """problems: a text with two different translations, retired (#~) ones too, of which `update` would have to drop one"""
@@ -641,14 +644,13 @@ PO_HEAD = 'Language: {}\nContent-Type: text/plain; charset=UTF-8\nContent-Transf
           'X-Checked-By: \nX-Native-Reviewer: none yet\n'
 
 
-# no-break spaces where add_nbsp() puts one in French: Weblate types these by itself
-TYPED_NBSP = re.compile('[\u00a0\u202f](?=[:;!?»])|(?<=«)[\u00a0\u202f]')
 PO_LINE = re.compile(r'(msgctxt|msgid|msgstr)?\s*("(?:[^"\\]|\\[nt"\\])*")$')   # the escapes po_string() writes
 
 
 def read_po(lang, data):
     """a line, or an order of lines, that this does not know is a problem in po.bad: `update` writes only what is read here"""
     po = Po()
+    po.data = data
     try:
         src = data.decode('utf-8')
     except UnicodeDecodeError as x:
@@ -676,8 +678,7 @@ def read_po(lang, data):
                 po.bad += [(e['line'], f'the header says "Language: {x}". Is this the right file? Then write "Language: {lang}"', '')
                            for x in LANGUAGE.findall(po.head) if x and re.split(r'[-_.@]', x.lower())[0] != lang]
             else:
-                if lang == 'fr':
-                    e['msgstr'] = TYPED_NBSP.sub(' ', e['msgstr'])
+                e['msgstr'] = without_nbsp(lang, e['msgstr'], re.search('%[sd%]', e['msgid']))
                 (po.old if e['old'] else po.entries).append(e)
         elif 'msgid' in e or 'msgctxt' in e:
             po.bad.append((e['line'], 'msgid without msgstr', e.get('msgid', '')))
@@ -707,7 +708,7 @@ def read_po(lang, data):
                 e['auto'].append(rest)
             elif kind == ':':
                 e['refs'] += rest.split()
-            elif kind == ',':
+            elif kind in (',', '='):   # gettext 1.0 writes some of the marks as "#="
                 e['flags'] += [x.strip() for x in rest.split(',')]
             elif kind != '|':
                 e['notes'].append(s[1:].strip())
@@ -739,14 +740,16 @@ def po_string(s):
     return '\n'.join(['""'] + [f'"{x}\\n"' for x in s.split('\n')[:-1]] + ([f'"{s.split(chr(10))[-1]}"'] if s[-1] != '\n' else []))
 
 
-LANGUAGE = re.compile(r'^Language[ \t]*:[ \t]*(.*?)[ \t]*$\n?', re.M | re.I)
+LANGUAGE = re.compile(r'^[ \t]*Language[ \t]*:[ \t]*(.*?)[ \t]*$\n?', re.M | re.I)
 
 
 def header_of(lang, po):
     """the header with its Language line put right"""
     if not po.head:
         return PO_HEAD.format(lang)
-    return po.head if LANGUAGE.findall(po.head) == [lang] else f'Language: {lang}\n' + LANGUAGE.sub('', po.head)
+    if [m.group().rstrip() for m in LANGUAGE.finditer(po.head)] == [f'Language: {lang}']:
+        return po.head
+    return f'Language: {lang}\n' + LANGUAGE.sub('', po.head)
 
 
 def write_po(lang, texts, po):
@@ -800,6 +803,12 @@ def add_nbsp(lang, s, cformat):
     return s
 
 
+def without_nbsp(lang, s, cformat):
+    """normal spaces where add_nbsp() puts a no-break one: some editors (Weblate) type these by themselves"""
+    drawn = add_nbsp(lang, re.sub('[\u00a0\u202f]', ' ', s), cformat)
+    return ''.join(' ' if d == NBSP else c for c, d in zip(s, drawn))
+
+
 FORBIDDEN = {'pt': ('ecrã', 'ficheiro'), 'zh': ('您', '插槽')}
 KEEP = re.compile(r'(?<![A-Za-z0-9])F(?:[1-9]|1[0-2])(?![0-9A-Za-z])|ALBW_\w+|\bREADME\b|\b(?:portuguese|chinese)\b(?= folder)')
 FILE = re.compile(r'\.(?:cfg|log|bin|png|txt|md)$|^[\w.~-]+/$|/.*[.~]|[.~].*/')
@@ -815,16 +824,17 @@ def kept_words(en):
 LATIN = 'A-Za-z0-9_\u00c0-\u024f'
 
 
-# what may stand beside a name: a space, a sign that no path goes on with, a letter of another script; after it also a German
-# noun ("input.cfg-Datei") and the dots that end a sentence
+# what may stand beside a name: a space, a sign that no path goes on with, a letter of another script; after it also the
+# dots that end a sentence, and in German first a noun ("input.cfg-Datei")
 BESIDE = r'\s"\'«»“…|=،؛؟，。、；：！？（）《》「」\u0621-\u064a\u3400-\u9fff'
-NAMED = rf'(?:(?<=[{BESIDE}(‘‚„])|^)%s(?:-[A-ZÄÖÜ][a-zäöüß]|(?:\.|\.\.\.)?(?:[{BESIDE})’”]|[,;:!?](?![{LATIN}])|$))'
+NAMED = rf'(?:(?<=[{BESIDE}(‘‚„])|^)%s(?:\.|\.\.\.)?(?:[{BESIDE})’”]|[,;:!?](?![{LATIN}])|$)'
 KEY = rf'(?<![{LATIN}])%s(?![{LATIN}])'
 
 
-def holds(s, word):
+def holds(lang, s, word):
     """whether the name stands in s by itself, not as a part of a longer one"""
-    return re.search((KEY if re.fullmatch(r'F\d+', word) else NAMED) % re.escape(word), s) is not None
+    noun = '(?:-[A-ZÄÖÜ][a-zäöüß]+)?' if lang == 'de' else ''
+    return re.search(KEY % word if re.fullmatch(r'F\d+', word) else NAMED % (re.escape(word) + noun), s) is not None
 
 
 def fold(s):
@@ -844,7 +854,7 @@ def check_translation(lang, t, s):
     elif len(t.kinds) > 1 and '%' in s:
         bad.append('a % in a text that is used both as plain text and as a printf format')
     for w in dict.fromkeys(kept_words(t.en)):
-        if not holds(s, w):
+        if not holds(lang, s, w):
             bad.append(f'{w} is missing')
     if s.count('{A}') != t.en.count('{A}'):
         bad.append(f'{s.count("{A}")} x {{A}} for {t.en.count("{A}")}: the button\'s picture, as often as in English')
@@ -863,8 +873,9 @@ def check_translation(lang, t, s):
         bad.append('a half-width comma next to a Chinese character')
     if [c for c in s if c < ' '] != [c for c in t.en if c < ' ']:
         bad.append('other line breaks or tabs than in the English text: nothing after one is shown')
-    if re.search('[\u00a0\u00ad\u061c\u200b-\u200f\u202a-\u202f\u2060-\u2069\ufeff]', s):
-        bad.append('an invisible character: the script and the menu add those')
+    for c in dict.fromkeys(re.findall('[\u00a0\u00ad\u061c\u200b-\u200f\u202a-\u202f\u2060-\u2069\ufeff]', s)):
+        bad.append(f'an invisible character, {unicodedata.name(c, "without a name")} (U+{ord(c):04X}): ' + (
+            'type a normal space' if c in '\u00a0\u202f' else 'delete it') + '. The script and the menu add what is needed')
     return bad
 
 
@@ -965,9 +976,10 @@ def make_header(texts, pos):
 
 
 # ---------------------------------------------------------------------- commands
-def write(root, texts):
-    """{path: text}. First every text whole into a file beside its own, then all of them in place of the old ones, once each old
-    one has shown that it can be written and replaced: a write that fails leaves the old files"""
+def write(root, texts, read):
+    """texts: {path: text}, read: {path: the bytes they were made from}. First every text whole into a file beside its own, then
+    all of them in place of the old ones, once each old one has shown that it can be written and replaced, and each one read that
+    it is still the same: a write that fails leaves the old files"""
     new = {}
     try:
         for path, text in texts.items():
@@ -989,6 +1001,10 @@ def write(root, texts):
         for _, old in new.values():
             if os.path.exists(old):
                 os.replace(old, old)   # changes nothing; Windows refuses it while another program has the file open
+        for path, data in read.items():
+            with open(os.path.join(root, path), 'rb') as f:
+                if f.read() != data:
+                    raise OSError(f'{path} was changed by another program in the meantime: run update again')
         for path in list(new):
             os.replace(*new[path])
             del new[path]
@@ -1026,7 +1042,7 @@ def main(argv):
             report(bad)
             print('nothing written')
             return 1
-        out = {}
+        out, was = {}, {f'{PO}/{lang}.po': po.data for lang, po in pos.items()}
         if argv[0] == 'update':
             for lang in pos:
                 out[f'{PO}/{lang}.po'] = text = write_po(lang, texts, pos[lang])
@@ -1037,7 +1053,7 @@ def main(argv):
                     return 1
         out[HEADER], left_out = make_header(texts, pos)
         try:
-            write(root, out)
+            write(root, out, was)
         except OSError as e:
             print(f'cannot write: {e}. The files not named above are as they were', file=sys.stderr)
             return 1
