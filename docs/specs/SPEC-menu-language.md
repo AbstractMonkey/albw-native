@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in work, its two reviews answered (14.2, 14.3)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in review, its two reviews answered (14.2, 14.3); PR 2 is built on it** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -23,7 +23,8 @@ named symbol. *(verified)* means read in this checkout or run for this SPEC. *(m
   where each language is written in its own script. A choice applies at once, with no restart.
 - The way out of a wrong language is the way in: same button, same place, same list, same order, in every language.
 - With the menu open, a mouse alone is enough. **Opening it still takes a key, a controller button or, on a phone, a
-  finger:** no click opens the menu today (question 3).
+  finger:** no click opens the menu today. A small globe on the title screen that a click or a tap opens is decided and
+  comes as PR 4 (question 3).
 - Logs, the bug report and the config files stay in English.
 
 **Decided before this SPEC:** D1 own setting, Auto by default; D2 the globe and the picker; D3 a Chinese font with
@@ -317,7 +318,7 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | Font | Noto Sans SC Medium 2.004, SIL OFL 1.1 | Noto Kufi Arabic Regular, as today |
 | Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
-| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. Expected 500 to 650 | 256 KB (1 MB today, as RGBA) |
+| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the drafts of the seven translations (branch `menu-translations`, 2026-12-23): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
 | File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; 211 characters (PR 2) are 1024x320, 150 KB packed and 0.96 MB of text *(measured)* | `menu_font_ar.h`, as today |
 
 - **One channel, not Inter's four:** in a copy of the shader's formula it was as good at 12 to 31 px, at a quarter of
@@ -405,6 +406,8 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
   Smaller texts (badges 10.5, preview note 11.5, the name box's legend 11) get 14 dp too. A value that does not fit at
   14 dp gets smaller, down to 13: "100%" beside a slider would be cut otherwise (seen in the game).
+- **Arabic sizes:** not under 12 dp (badges 10.5, preview note 11.5, the name box's legend 11 in English): the letters are
+  low and only their dots tell many of them apart.
 - **The name box's buttons** (`ui_ne_button_px`): today the Latin page's four return the wished size unfitted, and the
   letter switch is measured by a fixed list of Arabic glyphs. It now fits all sets, the Latin-only page included, with
   the label's real glyphs, shaped (`ui_text_visual`), across and up and down. English labels that fit keep their size.
@@ -430,7 +433,7 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   after it, and takes them out again afterwards. The U+200F keeps two runs with only a `|` between them apart. A run:
   1. starts at a Latin letter or a digit, or at `/ ~ . \ - + @ #` directly before one at the start of a word;
   2. goes on over spaces and signs, ends after its last letter or digit, and stops at an Arabic letter or mark, at
-     `|`, and at `.`, `:` or `;` followed by a space. What a pair of brackets holds stays whole: "(error 5: Access
+     `|` or `·`, and at `.`, `:` or `;` followed by a space. What a pair of brackets holds stays whole: "(error 5: Access
      denied.)";
   3. takes a closing bracket when it holds the opening one; a bracket left open cuts the run before it;
   4. takes `/ \ + *` directly after its end, unless an Arabic letter follows directly: there the sign parts the two;
@@ -441,11 +444,13 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   code (test vectors, section 8).
 - **Percent:** typed `100%`, drawn with the sign on the left, as Microsoft's Arabic guide shows it. Digits are 0-9.
 - **Alignment:** in Arabic, "left" and "right" inside a box swap (`ui_text_clipped_left`, `ui_text_centered_y`,
-  `ui_draw_wrapped_text`); the cut is at the left end. In a toast and in the title hint the first part goes on the
-  right. A row's violet "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The
-  picker does not swap (4.2).
+  `ui_draw_wrapped_text`); the cut is at the left end, and the signs directly before it go too: a path cut at `~/save-`
+  would be drawn as `…-~/save`. In a toast and in the title hint the first part goes on the right. A row's violet
+  "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The picker does not swap
+  (4.2).
 - **Signs keep their direction:** the arrows `<` and `>` of a row, X and the FPS pill are drawn left to right in every
-  language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`.
+  language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`. What is typed into the search has its own
+  direction, as a name has: the caret after `volume` would stand before it otherwise.
 - **The layout is not mirrored.** Panels, sliders, arrows, tabs and the globe stay where they are. D6 asks for correct
   text, and the text is correct without mirroring. Mirroring would touch every place that reads the pointer, the safe
   areas, Left/Right and LB/RB, and it would move the one button that gets a lost player out. If Arabic readers ask for
@@ -699,7 +704,7 @@ and enemy names in Advanced (developer tools; the official area names would need
 The `.po` header records who made and checked it. The README says plainly that models made the translations, which
 languages no native speaker has read, and how to correct one.
 
-## 7. Four PRs, by layer
+## 7. The PRs, by layer
 
 Each is complete by itself, passes the host tests and its own gates (section 9), and is reviewed separately. Before
 PR 3 players see only clearer help texts and four more letters in names, so no release mixes languages.
@@ -710,6 +715,7 @@ PR 3 players see only clearer help texts and four more letters in names, so no r
 | 1. **Marking** | `menu_lang.*` with an empty table, the script, `TR` everywhere, section 6.4, `ui_fmt`, `ui_detail_compute` and `ui_slot_box` (6.3), `menu_game_language`. `check` accepts no `.po` files | English |
 | 2. **Fonts and text path** | 5.1 to 5.4. The Chinese atlas holds the glossary's characters and the picker's name for now. The wider player-name rule is a commit of its own | English |
 | 3. **Languages** | setting, Auto, button, picker, rows; seven `.po` files; the Chinese atlas baked again from `zh.po`; the documents (section 10). From here `check` demands all seven, complete | all eight |
+| 4. **Globe on the title screen** (small, after PR 3) | the way in for a mouse or a finger that question 3 decides | all eight |
 
 - All seven languages come in one PR: the search opens the name box and the F-keys reuse the menu's words, so a part of
   them would mix languages in the first minute. The translations can be made and checked (6.6) as soon as PR 1 has
@@ -814,12 +820,14 @@ screenshots, and `drawtime N` (draw the open menu N times and log the median), f
 ## 9. Gates before merging
 
 Each PR: 1, 7 and the parts of 8 it touches. PR 1: also 2 and 3. PR 2: also 2. PR 3: all but 2.
+PR 4: also screenshots of the title screen, desktop and phone, with the update notice and with the on-screen buttons.
 
 1. `bash tools/run_host_tests.sh`, and the Linux, Windows and Android builds, with no `albw_*` or `rtl_*` stub.
 2. **English is unchanged:** screenshots of the six sections, a toast, the name box and the slot card at 1280x720 and
    1920x1080 on software GL, before and after PR 1 and PR 2. Only the texts named in 6.4, the "…" at a cut
    and name-box labels that did not fit before (5.3) differ, and no other pixel by more than 2 of 255. A bigger difference
-   is explained in the PR or fixed.
+   is explained in the PR or fixed. After PR 2 a few pixels at the edges of letters differ by 3 to 5, because the letters
+   have other places in Inter's atlas (5.1).
 3. `tools/route_gate.sh check vane` passes (`savestate.c` is touched). **A state saved by a build loads in that same build:**
    in the same process and in a fresh one; in PR 3 also in a fresh process with another menu language.
 4. **Drawing time (PR 3):** the menu's drawing alone, from before `menu_draw` to after a `glFinish`, without swap and
@@ -918,9 +926,15 @@ Each has a default, so none stops the work.
    in `menu_lang_from_tag`.
 2. **Text and rows are small on phones** (the scale is capped at 1.2, `ui_layout.c:372`). The header row and the picker
    get finger size here (4.1, 4.2). Shall the rest of the menu follow? Default: not here; a change of its own.
-3. **A small globe pill on the title screen** ("(globe) Menü: Esc") for players who do not know that the menu exists? New
-   fact: **a mouse alone cannot open the menu today,** so for someone with only a mouse in hand such a pill, if it can be
-   clicked, would be the only way in. Default: no. It is a second feature, and Auto and the README cover most of it.
+3. **A small globe on the title screen** for players who do not know that the menu exists? **A mouse alone cannot open the
+   menu today,** so for someone with only a mouse in hand it is the only way in. **Decided by the owner on 2026-12-22:
+   yes,** as a small PR of its own after PR 3:
+   - the globe of 4.1 with the button that opens the menu (Esc; with a controller its menu button, as the footer names
+     it), on the title screen only;
+   - a click or a tap on it opens the menu, as Esc does. It is one more way in: UI-BASELINE.md section 1 and
+     `ui_reach_test` get it;
+   - it stands clear of the "Press A or Enter" hint, the update notice (top middle of the top screen) and Android's
+     on-screen MENU button, in every window, layout and language; a host test computes all four boxes.
 4. **The game's "System" language can differ from the menu's Auto:** on phones nothing sets `LANG`, so a German phone
    gets a German menu over an English game; on Windows the game follows the regional format
    (`windows/loader.c:2788`) and the menu the display language. Default: left as it is here, listed in section 13, and
@@ -970,9 +984,20 @@ Each has a default, so none stops the work.
 - Binding rows show key names as `input.cfg` has them ("Return"), also where the help says "Entrée".
 - The Portuguese and Chinese words for Items, Gear and Pouch may differ from the fan translations the player adds.
 
-**Not verified:** for this SPEC nothing was built. Not checked on a device: the Android sizes, the cost of drawing,
-`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. The Chinese character count
-comes from a rough draft (490 characters), not from a translation. How an AppImage started from Steam sees `LC_ALL`
+**Measured with PR 2** (2026-12-23, a throwaway build with the drafted translations; llvmpipe, 1280x720, the desktop of the
+build machine; medians of five runs of 300 draws, over the six sections):
+
+| | Before PR 2, English | After, English | Chinese | Arabic |
+|---|---|---|---|---|
+| the menu drawn, to the end of `glFinish` | 3.36 to 3.61 ms | 3.38 to 3.60 ms | 3.25 to 3.47 ms | 3.46 to 3.65 ms |
+| of it texts, layout and vertices, without GL | 0.54 to 0.75 ms | 0.54 to 0.76 ms | 0.54 to 0.74 ms | 0.67 to 0.84 ms |
+| batches in a picture | 5 | 5 | 5 | 5 |
+| font textures | 512 KB (and 1 MB once Arabic letters were shown) | 544 KB | 544 + 736 KB | 544 + 256 KB |
+
+Arabic costs up to 0.16 ms more processor time here. A phone is several times slower, so gate 4 has to be measured on one.
+
+**Not verified:** not checked on a device: the Android sizes, the cost of drawing,
+`SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. How an AppImage started from Steam sees `LC_ALL`
 and `LANG` was not tested. The Steam, SteamOS, Android and W3C statements come from the research and were not read again.
 
 ## 14. Review record
@@ -983,7 +1008,7 @@ Author family: Claude (Anthropic). Reviewer family: OpenAI (Codex, GPT-6.3 Astra
 
 | Finding | Ruling | Where |
 |---|---|---|
-| F1 a mouse cannot open the menu | partly: said plainly, by-hand list corrected; the pill stays the owner's question | 1, 4.1, 9, 11 |
+| F1 a mouse cannot open the menu | partly: said plainly, by-hand list corrected; the pill was the owner's question: yes, as PR 4 (section 11) | 1, 4.1, 9, 11 |
 | F2 Tab in a search | accepted; the eight presses exclude a wait for a key | 4.1, 8 |
 | F3 tests against stand-ins | accepted: the real handlers, the real touch bridge | 4.2, 8 |
 | F4 name-box buttons unfitted | accepted | 5.3, 8 |
