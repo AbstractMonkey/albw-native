@@ -91,6 +91,7 @@ static UiWorkspaceLayout g_menu_wl;
 static int g_menu_wl_valid;
 static int g_menu_ensured_sec = -1;
 static int g_menu_ensured_sel = -1;
+static int g_menu_ensured_ask;   /* its question waited then */
 static char g_menu_note_live[UI_NOTE_BYTES];
 
 /* ALBW_MENU_EVENT_BLOCK_BEGIN (the menu's own language: SPEC-menu-language 3, 4) */
@@ -1879,9 +1880,27 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     default: break;
     }
+    if (spec->armed)
+        spec->yes = i == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), spec->no = TR(BUTTON, "Cancel");
 #undef LBL
 #undef VAL
     spec->modified = menu_item_modified(i, NULL, 0);
+}
+
+/* every box of the menu. It scrolls to the selected row when that is another one, and when its question comes up: the
+ * buttons can stand below it (ui_question_place) */
+static MENU_NOINLINE void menu_place_rows(const UiMetrics *m, const UiRowSpec *specs, int n, int preview_mask) {
+    int ask = g_menu_sel >= 0 && g_menu_sel < n && specs[g_menu_sel].armed;
+    ui_workspace_compute(&g_menu_wl, m, specs, n, g_menu_scroll_y, preview_mask);
+    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel || ask > g_menu_ensured_ask) {
+        g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
+        ui_workspace_compute(&g_menu_wl, m, specs, n, g_menu_scroll_y, preview_mask);
+        g_menu_ensured_sec = g_menu_cur;
+        g_menu_ensured_sel = g_menu_sel;
+    }
+    g_menu_ensured_ask = ask;
+    g_menu_scroll_y = g_menu_wl.scroll_y;
+    g_menu_wl_valid = 1;
 }
 
 static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n);
@@ -3452,15 +3471,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     else if (g_layout_cfg.preset == LAYOUT_BOTTOM_ONLY) prev_mask = 2;
     if (plat_widescreen_effective()) prev_mask |= UI_PREVIEW_WIDESCREEN;
 
-    ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
-    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel) {
-        g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
-        ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
-        g_menu_ensured_sec = g_menu_cur;
-        g_menu_ensured_sel = g_menu_sel;
-    }
-    g_menu_scroll_y = g_menu_wl.scroll_y;
-    g_menu_wl_valid = 1;
+    menu_place_rows(&m, specs, n, prev_mask);
 
     float dp = m.scale;
     float body_px = m.body_px;
@@ -3569,7 +3580,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 
         /* Right-hand row controls */
         if (rl->spec.armed) {
-            const char *yes = mi == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), *no = TR(BUTTON, "Cancel");
+            const char *yes = rl->spec.yes, *no = rl->spec.no;
             float button_px = ui_confirm_px(rl, val_px, yes, no);
             ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
             ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, yes);

@@ -105,6 +105,9 @@ const char *input_config_path(void) { return "/cfg/input.cfg"; }
 void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputMenuLabels){"Cross", "Circle", "Square", "Triangle"}; }
 
 static int set_armed(void);
+static UiWorkspaceLayout g_menu_wl;
+static int g_menu_wl_valid, g_menu_ensured_sec, g_menu_ensured_sel, g_menu_ensured_ask;
+static float g_menu_scroll_y;
 static char g_menu_note[UI_NOTE_BYTES], g_menu_note_live[UI_NOTE_BYTES];
 static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
 #include "menu_rows_block.inc"

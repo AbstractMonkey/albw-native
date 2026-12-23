@@ -90,6 +90,8 @@ typedef struct {
     int on;          /* a toggle that is on: its value is drawn green */
     int wide;        /* its values can be long: their box takes what the label leaves (arrows: one place for all values) */
     float label_w, value_w;   /* what label and value need, in px (ui_row_measure); 0: not known */
+    const char *label;        /* the text of label_w */
+    const char *yes, *no;     /* an armed row: its buttons */
 } UiRowSpec;
 
 /* Bytes for a shown text, by kind (menu_lang.h's slots). A Chinese character takes three, an Arabic letter two. Fill
@@ -415,7 +417,7 @@ float ui_ne_button_px(const UiNeLayout *l, float px);
 void ui_row_measure(UiRowSpec *sp, const UiMetrics *m, const char *label, const char *value);
 UiRect ui_row_label_box(const UiRowLayout *rl, const UiMetrics *m);   /* the label's, beside the "changed" dot */
 float ui_label_min_px(const UiMetrics *m);   /* a label's (ui_text_lines) */
-/* one size for the two buttons of an armed row: px, smaller where a text needs it, down to 10 px */
+/* one size for the two buttons of an armed row: px, smaller where a text or the button's height needs it, down to 10 px */
 float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes, const char *no);
 UiRect ui_footer_box(const UiWorkspaceLayout *wl);   /* the footer's text */
 /* a note there, where there is no detail card: ui_text_lines, and down to 9 dp before the end of it (a folder) is cut */

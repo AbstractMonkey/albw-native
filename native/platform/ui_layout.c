@@ -814,6 +814,7 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
 }
 
 UI_NOINLINE void ui_row_measure(UiRowSpec *sp, const UiMetrics *m, const char *label, const char *value) {
+    sp->label = label;
     sp->label_w = ui_text_width(label, m->body_px) + 4.0f * m->scale + 1.0f;   /* the margins of ui_row_label_box */
     sp->value_w = value[0] ? ui_text_width(value, ui_dp_px(m, ui_text_dp(13.0f))) + 16.0f * m->scale + 1.0f : 0.0f;
 }
@@ -829,8 +830,36 @@ UiRect ui_row_label_box(const UiRowLayout *rl, const UiMetrics *m) {
 float ui_label_min_px(const UiMetrics *m) { return ui_dp_px(m, ui_least_dp(12.0f)); }
 
 UI_NOINLINE float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes, const char *no) {
+    px = ui_minf(px, ui_maxf(rl->confirm_btn.h / ui_font_line_height_em(), 10.0f));
     float fit = ui_shrink(px, 10.0f, ui_text_width(yes, px), rl->confirm_btn.w * 0.92f);
     return ui_minf(fit, ui_shrink(px, 10.0f, ui_text_width(no, px), rl->cancel_btn.w * 0.92f));
+}
+
+#define UI_STACK_GAP_DP 2.0f   /* above, between and below a text and the controls under it */
+
+/* An armed row (rl->row, rl->spec): the question and its two buttons side by side. Where the question would be cut there, or
+ * the buttons' texts too small to read, the question gets the whole width, in one line or two, and the buttons stand below
+ * it: the row gets as high as that needs, at most max_h (what the list shows) */
+static void ui_question_place(UiRowLayout *rl, const UiMetrics *m, float btn_h, float max_h) {
+    float dp = m->scale, gap = UI_STACK_GAP_DP * dp, least = ui_label_min_px(m), line = ui_font_line_height_em();
+    UiRect r = rl->row;
+    UiTextLines t;
+    float cw = ui_minf(82.0f * dp, r.w * 0.24f), xw = ui_minf(78.0f * dp, r.w * 0.22f), y = r.y + (r.h - btn_h) * 0.5f;
+    rl->cancel_btn = (UiRect){ r.x + r.w - 10.0f * dp - xw, y, xw, btn_h };
+    rl->confirm_btn = (UiRect){ rl->cancel_btn.x - 6.0f * dp - cw, y, cw, btn_h };
+    rl->label = (UiRect){ r.x + 12.0f * dp, r.y, ui_maxf(rl->confirm_btn.x - 20.0f * dp - r.x, 20.0f), r.h };
+    if (!rl->spec.yes || !rl->spec.label) return;
+    ui_text_lines(&t, rl->spec.label, ui_row_label_box(rl, m), m->body_px, least);
+    if (!t.cut && ui_confirm_px(rl, ui_dp_px(m, ui_text_dp(13.0f)), rl->spec.yes, rl->spec.no) >= ui_dp_px(m, 10.0f)) return;
+
+    rl->label = (UiRect){ r.x + 8.0f * dp, r.y + gap, r.w - 14.0f * dp, least * line * 2.0f };
+    ui_text_lines(&t, rl->spec.label, ui_row_label_box(rl, m), m->body_px, least);
+    if (t.lines == 1) rl->label.h = t.px * line;
+    rl->row.h = ui_maxf(ui_minf(rl->label.h + btn_h + gap * 3.0f, max_h), r.h);
+    btn_h = ui_minf(btn_h, rl->row.h - rl->label.h - gap * 3.0f);
+    cw = ui_minf((rl->label.w - 6.0f * dp) * 0.5f, 110.0f * dp), y = r.y + rl->row.h - gap - btn_h;
+    rl->cancel_btn = (UiRect){ rl->label.x + rl->label.w - cw, y, cw, btn_h };
+    rl->confirm_btn = (UiRect){ rl->cancel_btn.x - 6.0f * dp - cw, y, cw, btn_h };
 }
 
 UiRect ui_footer_box(const UiWorkspaceLayout *wl) {
@@ -1100,9 +1129,30 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         ? ui_minf(46.0f * dp, ui_maxf(22.0f * dp, clip_h - bpad * 2.0f))
         : (compact_rows ? 66.0f : (m->has_touch ? 46.0f : 38.0f)) * dp;
     wl->row_gap = 4.0f * dp;
-    wl->total_content_h = wl->row_count > 0
+    float step_sz = (m->bp == UI_BP_COMPACT || m->has_touch ? 30.0f : 26.0f) * dp;
+    float btn_h = (m->bp == UI_BP_COMPACT ? 28.0f : (m->has_touch ? 32.0f : 26.0f)) * dp;
+    float reset_w = (m->bp == UI_BP_COMPACT || m->has_touch ? 28.0f : 24.0f) * dp;
+    if (short_vp) {
+        btn_h = ui_minf(btn_h, ui_maxf(16.0f * dp, wl->row_h - 4.0f * dp));
+        step_sz = ui_minf(step_sz, btn_h);
+        reset_w = ui_minf(reset_w, btn_h);
+    }
+    float rows_h = wl->row_count > 0
         ? (float)wl->row_count * wl->row_h + (float)(wl->row_count - 1) * wl->row_gap + bpad * 2.0f
         : bpad * 2.0f;
+
+    /* the row of a question with its buttons below it is higher; with the scrollbar the list is narrower: asked again then */
+    int question = -1;
+    float grown = 0.0f, bar_w = 14.0f * dp, max_row_h = clip_h - bpad * 2.0f;
+    for (int i = 0; specs && !compact_rows && i < wl->row_count; i++)
+        if (specs[i].armed && specs[i].kind != UI_ROW_RESTART_CYCLE) question = i;
+    for (int pass = 0; question >= 0 && pass < 2; pass++) {
+        float w = ui_maxf(wl->body.w - 4.0f * dp - (rows_h + grown - clip_h > 1.0f ? bar_w : 0.0f), 40.0f);
+        UiRowLayout q = { .spec = specs[question], .row = { 0.0f, 0.0f, ui_maxf(w - bpad * 2.0f, 80.0f), wl->row_h } };
+        ui_question_place(&q, m, btn_h, max_row_h);
+        grown = q.row.h - wl->row_h;
+    }
+    wl->total_content_h = rows_h + grown;
 
     wl->max_scroll_y = ui_maxf(0.0f, wl->total_content_h - clip_h);
     wl->scroll_y = ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
@@ -1112,7 +1162,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     wl->body_clip = (UiRect){
         wl->body.x + 2.0f * dp,
         wl->body.y + 2.0f * dp,
-        ui_maxf(wl->body.w - 4.0f * dp - (has_scroll ? sb_w + 4.0f * dp : 0.0f), 40.0f),
+        ui_maxf(wl->body.w - 4.0f * dp - (has_scroll ? bar_w : 0.0f), 40.0f),
         clip_h
     };
     if (has_scroll) {
@@ -1133,54 +1183,52 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         };
     }
 
-    float step_sz = (m->bp == UI_BP_COMPACT || m->has_touch ? 30.0f : 26.0f) * dp;
-    float btn_h = (m->bp == UI_BP_COMPACT ? 28.0f : (m->has_touch ? 32.0f : 26.0f)) * dp;
-    float reset_w = (m->bp == UI_BP_COMPACT || m->has_touch ? 28.0f : 24.0f) * dp;
-    if (short_vp) {
-        btn_h = ui_minf(btn_h, ui_maxf(16.0f * dp, wl->row_h - 4.0f * dp));
-        step_sz = ui_minf(step_sz, btn_h);
-        reset_w = ui_minf(reset_w, btn_h);
-    }
-
     for (int i = 0; i < wl->row_count; i++) {
         UiRowLayout *rl = &wl->rows[i];
         rl->spec = specs ? specs[i] : (UiRowSpec){ .kind = UI_ROW_ACTION, .enabled = 1 };
-        float ry = wl->body_clip.y + bpad + (float)i * (wl->row_h + wl->row_gap) - wl->scroll_y;
+        float ry = wl->body_clip.y + bpad + (float)i * (wl->row_h + wl->row_gap) + (question >= 0 && i > question ? grown : 0.0f) - wl->scroll_y;
         float rx = wl->body_clip.x + bpad;
         float rw = ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f);
         rl->row = (UiRect){ rx, ry, rw, wl->row_h };
-        rl->active = (ry + wl->row_h >= wl->body_clip.y - 2.0f) && (ry <= wl->body_clip.y + wl->body_clip.h + 2.0f);
+        if (i == question) ui_question_place(rl, m, btn_h, max_row_h);
+        rl->active = (ry + rl->row.h >= wl->body_clip.y - 2.0f) && (ry <= wl->body_clip.y + wl->body_clip.h + 2.0f);
 
         /* Keep arrows stationary while browsing. A second click on either
          * arrow must never land on Restart, even after the debounce time. */
         if (rl->spec.kind == UI_ROW_RESTART_CYCLE) {
             float gap = 4.0f * dp;
             float left = rx + 10.0f * dp, right = rx + rw - 10.0f * dp;
-            float cy = compact_rows ? ry + 32.0f * dp : ry + (wl->row_h - btn_h) * 0.5f;
+            /* in a narrow and low window the label has a line of its own too, whether or not the row is armed */
+            float line = ui_dp_px(m, ui_text_dp(14.0f)) * ui_font_line_height_em(), sgap = UI_STACK_GAP_DP * dp;
+            int low = !compact_rows && short_vp && right - left < 360.0f * dp && wl->row_h >= 42.0f * dp;
+            int own_line = compact_rows || low;
+            float bh = low ? ui_minf(btn_h, wl->row_h - line - sgap * 3.0f) : btn_h;
+            float cy = compact_rows ? ry + 32.0f * dp : low ? ry + wl->row_h - sgap - bh : ry + (wl->row_h - bh) * 0.5f;
             float available = right - left;
-            if (!compact_rows) available -= ui_minf(96.0f * dp, available * 0.40f);
-            float step = ui_minf(step_sz, available * 0.16f);
+            if (!own_line) available -= ui_minf(96.0f * dp, available * 0.40f);
+            float step = ui_minf(low ? bh : step_sz, available * 0.16f);
             float w = ui_minf(78.0f * dp, (available - 2 * step - 3 * gap) * 0.5f);
             if (rl->spec.label_w > 0.0f) {   /* the value gets what the label leaves; the arrows stay where they are */
-                float taken = compact_rows ? 0.0f : rl->spec.label_w + UI_DOT_DP * dp + gap;
+                float taken = own_line ? 0.0f : rl->spec.label_w + UI_DOT_DP * dp + gap;
                 w = ui_clampf((right - left - taken - 2 * step - 3 * gap) * 0.5f, w, ui_maxf(w, 110.0f * dp));
             }
             float x = right - step - gap - 2 * w - gap;
-            rl->inc_btn = (UiRect){ right - step, cy, step, btn_h };
-            rl->dec_btn = (UiRect){ x - gap - step, cy, step, btn_h };
+            rl->inc_btn = (UiRect){ right - step, cy, step, bh };
+            rl->dec_btn = (UiRect){ x - gap - step, cy, step, bh };
             if (rl->spec.armed) {
-                rl->confirm_btn = (UiRect){ x, cy, w, btn_h };
-                rl->cancel_btn = (UiRect){ x + w + gap, cy, w, btn_h };
+                rl->confirm_btn = (UiRect){ x, cy, w, bh };
+                rl->cancel_btn = (UiRect){ x + w + gap, cy, w, bh };
             } else {
                 float width = 2 * w + gap;
                 if (rl->spec.modified) {
                     float reset = ui_minf(reset_w, width * 0.30f);
                     width -= reset + gap;
-                    rl->reset_btn = (UiRect){ x + width + gap, cy, reset, btn_h };
+                    rl->reset_btn = (UiRect){ x + width + gap, cy, reset, bh };
                 }
-                rl->value_pill = (UiRect){ x, cy, width, btn_h };
+                rl->value_pill = (UiRect){ x, cy, width, bh };
             }
             rl->label = compact_rows ? (UiRect){ left, ry + 2 * dp, right - left, 30 * dp }
+                      : low          ? (UiRect){ left, ry + sgap, right - left, line }
                                      : (UiRect){ left, ry, rl->dec_btn.x - gap - left, wl->row_h };
             continue;
         }
@@ -1237,14 +1285,8 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         float cy = ry + (wl->row_h - btn_h) * 0.5f;
         float right_cursor = rx + rw - 10.0f * dp;
 
-        if (rl->spec.armed) {
-            float cw = ui_minf(82.0f * dp, rw * 0.24f);
-            float xw = ui_minf(78.0f * dp, rw * 0.22f);
-            rl->cancel_btn = (UiRect){ right_cursor - xw, cy, xw, btn_h };
-            right_cursor = rl->cancel_btn.x - 6.0f * dp;
-            rl->confirm_btn = (UiRect){ right_cursor - cw, cy, cw, btn_h };
-            right_cursor = rl->confirm_btn.x - 8.0f * dp;
-        } else if (rl->spec.has_slider) {
+        if (rl->spec.armed) continue;   /* ui_question_place */
+        if (rl->spec.has_slider) {
             float tw = ui_clampf(rw * 0.24f, 64.0f * dp, 128.0f * dp);
             float vw = ui_minf(56.0f * dp, rw * 0.16f);
             rl->inc_btn = (UiRect){ right_cursor - step_sz, cy, step_sz, btn_h };
@@ -1624,8 +1666,8 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
     if (row_idx < 0 || row_idx >= wl->row_count || wl->max_scroll_y <= 0.0f)
         return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
     float bpad = (wl->m.dp_h < 320.0f ? 4.0f : 8.0f) * wl->m.scale;
-    float row_top = bpad + (float)row_idx * (wl->row_h + wl->row_gap);
-    float row_bot = row_top + wl->row_h + bpad;
+    float row_top = wl->rows[row_idx].row.y - wl->body_clip.y + wl->scroll_y;
+    float row_bot = row_top + wl->rows[row_idx].row.h + bpad;
     if (row_top - bpad < scroll_y)
         scroll_y = ui_maxf(0.0f, row_top - bpad);
     else if (row_bot > scroll_y + wl->body_clip.h)

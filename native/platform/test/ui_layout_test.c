@@ -189,12 +189,12 @@ static void test_font_and_typography(void) {
 static void test_responsive_breakpoints_and_hit(void) {
     UiRowSpec specs[16];
     for (int i = 0; i < 16; i++) {
-        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0, 0, 0, 0 };
+        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
     }
-    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0, 0, 0, 0 };
-    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 };
-    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0, 0, 0, 0 };
-    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 };
+    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
 
     struct {
         int w, h;
@@ -457,8 +457,8 @@ static void test_reset_prompt_scope_fits(void) {
      * scale is scale 3: a 316 px footer for 36 px text) */
     static const float dens[][2] = { { 1.0f, 1.0f }, { 1.5f, 1.0f }, { 2.0f, 1.0f }, { 1.0f, 2.0f }, { 2.0f, 2.0f },
                                      { 3.0f, 1.0f }, { 4.0f, 1.0f } };
-    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 },
-                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
+    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 },
+                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     static UiWorkspaceLayout wl;
     int clipped_rows = 0, brief_lines = 0, smaller_lines = 0;
     for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
@@ -966,7 +966,7 @@ static void window_layout(size_t k, int scale) {
     UiMetrics m;
     ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scale, WINDOWS[k].touch, WINDOWS[k].handheld,
                        0, 0, 0, 0);
-    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 } };
+    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
 }
 
@@ -1201,7 +1201,7 @@ static void test_loss_warning_fits(void) {
                     if (k < n) ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scales[s], WINDOWS[k].touch, WINDOWS[k].handheld, 0, 0, 0, 0);
                     else ui_compute_metrics(&m, more[k - n].w, more[k - n].h, 1.0f, more[k - n].ds, scales[s], more[k - n].touch, 0, 0, 0, 0, 0);
                     if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
-                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 } };
+                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
                     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
                     float dp = m.scale, px = fmaxf(12.0f * dp, 12.0f), fpx = 0.0f;
                     float w = g_wl.footer.w - 8.0f * dp, h = g_wl.footer.h - 4.0f * dp;   /* menu_draw's footer line */
@@ -1299,7 +1299,7 @@ static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
 }
 static void test_language_button(void) {
     static const int scales[] = { 80, 100, 125, 150 };
-    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
+    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     int pills = 0, tags = 0, no_arrow = 0;
     for (size_t v = 0; v < LANG_VIEWS; v++)
         for (size_t u = 0; u < 4; u++)
@@ -1405,7 +1405,7 @@ static void test_language_picker(void) {
 
 /* the row that opens the picker: the longest value whole, at 10 px or more (from 400x240 on) */
 static void test_language_row(void) {
-    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
+    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     for (size_t v = 1; v < LANG_VIEWS; v++)
         for (int lang = ML_EN; lang < ML_COUNT; lang++) {
             UiMetrics m;

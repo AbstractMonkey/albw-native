@@ -3,6 +3,7 @@
  * settings, and the other texts of the lists that tools/gen_menu_lang.py fit-list writes, with their examples filled in.
  * The boxes and sizes are the ones the menu is drawn with (ui_layout.c). Windows: desktop, handheld, small ones, phones both
  * ways round, both menu styles. With -DALBW_ANDROID the rows of a phone. At a menu size of 150% what must always be readable.
+ * In the smallest windows (`small`) the questions with their buttons and the warning: there the English rows are cut too.
  *   menu_fit_test fr FILE de FILE ...     (FIT_ALL=1: every fault, not the first 60) */
 #include <math.h>
 #include "menu_lang.h"
@@ -42,10 +43,10 @@ static const char *seen_ctx(const char *key) { return note_key(key, albw_trc(key
 static const char *seen_format(const char *key) { return note_key(key, albw_trf(key)); }
 
 static int bad;
-static const struct { int w, h; float ds; int touch, handheld; } WIN[] = {
-    { 1920, 1080, 1.0f, 0, 0 }, { 1280, 720, 1.0f, 0, 0 }, { 1280, 800, 1.0f, 0, 1 }, { 800, 480, 1.0f, 0, 0 },
-    { 640, 480, 1.0f, 0, 0 },   { 1080, 2400, 2.625f, 1, 0 }, { 2400, 1080, 2.625f, 1, 0 }, { 720, 1600, 2.0f, 1, 0 },
-    { 1600, 720, 2.0f, 1, 0 },
+static const struct { int w, h; float ds; int touch, handheld, small; } WIN[] = {
+    { 1920, 1080, 1.0f, 0, 0, 0 }, { 1280, 720, 1.0f, 0, 0, 0 }, { 1280, 800, 1.0f, 0, 1, 0 }, { 800, 480, 1.0f, 0, 0, 0 },
+    { 640, 480, 1.0f, 0, 0, 0 },   { 1080, 2400, 2.625f, 1, 0, 0 }, { 2400, 1080, 2.625f, 1, 0, 0 }, { 720, 1600, 2.0f, 1, 0, 0 },
+    { 1600, 720, 2.0f, 1, 0, 0 },  { 400, 240, 1.0f, 0, 0, 1 }, { 640, 480, 1.5f, 0, 0, 1 },
 };
 static struct { int lang, win, compact, scale; } at;
 static void fault(const char *what, const char *s, float is, float room) {
@@ -159,6 +160,47 @@ static int hidden(const char *s, UiRect box, float px) {
     return l->line_count - ui_wrap_shown(l, box, px, UI_DETAIL_GAP(&wl.m));
 }
 
+static int within(UiRect a, UiRect b) {
+    return a.x >= b.x - 0.02f && a.y >= b.y - 0.02f && a.x + a.w <= b.x + b.w + 0.02f && a.y + a.h <= b.y + b.h + 0.02f;
+}
+static int apart(UiRect a, UiRect b) {
+    return a.x + a.w <= b.x + 0.02f || b.x + b.w <= a.x + 0.02f || a.y + a.h <= b.y + 0.02f || b.y + b.h <= a.y + 0.02f;
+}
+/* an armed row: the whole question and both buttons, each whole, and all to be seen as soon as the question comes up, with
+ * the row at the lower end of the list before (menu.c menu_place_rows, twice: before the question and with it) */
+static void test_question(const UiMetrics *m, int n, int i, const char *q, const char *yes, const char *no) {
+    UiRowSpec ask = specs[i];
+    g_menu_scroll_y = 0.0f, g_menu_sel = i, g_menu_ensured_sel = -1;
+    specs[i].armed = 0;
+    menu_place_rows(m, specs, n, 3);
+    if (!within(g_menu_wl.rows[i].row, g_menu_wl.body_clip)) fault("row out of sight", q, 0.0f, 0.0f);
+    specs[i] = ask;
+    menu_place_rows(m, specs, n, 3);
+    const UiRowLayout *r = &g_menu_wl.rows[i];
+    UiRect text = ui_row_label_box(r, m);
+    UiTextLines t;
+    float px = ui_confirm_px(r, ui_dp_px(m, ui_text_dp(13.0f)), yes, no), line = ui_font_line_height_em();
+    ui_text_lines(&t, q, text, m->body_px, ui_label_min_px(m));
+    if (t.cut) fault("question", q, ui_text_width(q, t.px), text.w);
+    if (t.px * line * (float)t.lines > text.h + 0.05f) fault("question, up and down", q, t.px * line * (float)t.lines, text.h);
+    if (!r->active || !within(r->row, g_menu_wl.body_clip)) fault("question's row out of sight", q, r->row.h, g_menu_wl.body_clip.h);
+    if (i + 1 < n && r[1].row.y < r->row.y + r->row.h) fault("the next row over the question's", q, r[1].row.y, r->row.y + r->row.h);
+    if (g_menu_wl.max_scroll_y > 0.0f && fabsf(g_menu_wl.rows[n - 1].row.y + g_menu_wl.rows[n - 1].row.h + g_menu_wl.scroll_y - g_menu_wl.max_scroll_y -
+                                               g_menu_wl.body_clip.y - g_menu_wl.body_clip.h) > 9.0f * m->scale) fault("the end of the list", q, 0.0f, 0.0f);
+    if (ui_workspace_hit(&g_menu_wl, r->confirm_btn.x + 1.0f, r->confirm_btn.y + r->confirm_btn.h - 1.0f).kind != UI_HIT_ROW_CONFIRM ||
+        ui_workspace_hit(&g_menu_wl, r->cancel_btn.x + 1.0f, r->cancel_btn.y + r->cancel_btn.h - 1.0f).kind != UI_HIT_ROW_CANCEL)
+        fault("button that no click reaches", q, 0.0f, 0.0f);
+    const struct { const char *s; UiRect r; } b[2] = { { yes, r->confirm_btn }, { no, r->cancel_btn } };
+    for (int k = 0; k < 2; k++) {
+        fits("button", b[k].s, px, b[k].r.w);
+        if (px * line > b[k].r.h) fault("button, up and down", b[k].s, px * line, b[k].r.h);
+        if (px < ui_dp_px(m, 10.0f) - 0.01f) fault("the buttons' size", b[k].s, px, ui_dp_px(m, 10.0f));
+        if (t.lines == 1 && b[k].r.h < 20.0f * m->scale) fault("button lower than its row has room for", b[k].s, b[k].r.h, 20.0f * m->scale);
+        if (!within(b[k].r, r->row) || !apart(b[k].r, text) || !apart(b[k].r, b[!k].r)) fault("button's place", q, b[k].r.x, b[k].r.y);
+        if (r->inc_btn.w > 0.0f && (!apart(b[k].r, r->inc_btn) || !apart(b[k].r, r->dec_btn))) fault("button over an arrow", q, 0.0f, 0.0f);
+    }
+}
+
 static void test_rows(int l) {
     static float arrow[UI_SEC_COUNT][MI_BIND_BASE];   /* where a row's "<" stands */
     memset(arrow, 0, sizeof arrow);
@@ -179,11 +221,12 @@ static void test_rows(int l) {
             for (int i = 0; i < n; i++) {
                 const UiRowLayout *r = &wl.rows[i];
                 const char *label = rows_of[1][i].label;
+                if (WIN[at.win].small && !specs[i].armed && items[i] != MI_LANG) continue;
                 char *value = rows_of[1][i].value, def[UI_VALUE_BYTES] = "", help[UI_HELP_BYTES];
                 UiTextLines t;
                 ui_text_lines(&t, label, ui_row_label_box(r, &m), m.body_px, ui_label_min_px(&m));
-                if (t.cut) fault("label", label, ui_text_width(label, t.px), ui_row_label_box(r, &m).w);
-                if (r->value_pill.w > 0.0f && value[0]) {
+                if (t.cut && !specs[i].armed) fault("label", label, ui_text_width(label, t.px), ui_row_label_box(r, &m).w);
+                if (r->value_pill.w > 0.0f && value[0] && !WIN[at.win].small) {
                     float pad, px = menu_fit_value(items[i], value, UI_VALUE_BYTES, &m, r->value_pill.w, &pad);
                     fits("value", value, px, r->value_pill.w - pad * 2.0f);
                 }
@@ -192,12 +235,7 @@ static void test_rows(int l) {
                     if (*x > 0.0f && fabsf(*x - r->dec_btn.x) > 0.01f && specs[i].kind != UI_ROW_SLIDER) fault("the arrow moves", label, r->dec_btn.x, *x);
                     *x = r->dec_btn.x;
                 }
-                if (specs[i].armed) {
-                    const char *yes = items[i] == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), *no = TR(BUTTON, "Cancel");
-                    float px = ui_confirm_px(r, ui_dp_px(&m, ui_text_dp(13.0f)), yes, no);
-                    fits("button", yes, px, r->confirm_btn.w);
-                    fits("button", no, px, r->cancel_btn.w);
-                }
+                if (specs[i].armed) test_question(&m, n, i, label, specs[i].yes, specs[i].no);
                 /* the detail card with this row selected */
                 int mod = menu_item_modified(items[i], def, sizeof def), en_hidden = 0;
                 UiDetailLayout d;
@@ -280,8 +318,8 @@ static void test_warning(int l) {   /* the footer while a question waits that co
             int n = ui_warn_lines(out, warn, keys, px, lr.w, lr.h, &fpx);
             for (int i = 0; i < n; i++) fits("warning", out[i], fpx, lr.w);
             if (strncmp(out[0], warn, strlen(warn))) fault("not the whole warning", out[0], 0.0f, 0.0f);
-            if (!strstr(out[n - 1], keys)) fault("warning without its keys", out[n - 1], 0.0f, 0.0f);
-            float least = l == ML_AR ? 12.0f : l == ML_ZH ? 13.0f : 10.0f;
+            if (!strstr(out[n - 1], keys) && !WIN[at.win].small) fault("warning without its keys", out[n - 1], 0.0f, 0.0f);
+            float least = WIN[at.win].small ? 10.0f : l == ML_AR ? 12.0f : l == ML_ZH ? 13.0f : 10.0f;
             if (fpx < least - 0.01f) fault("the warning's size", out[0], fpx, least);
         }
     g_input_hint_kind = 0;
@@ -482,6 +520,7 @@ int main(int argc, char **argv) {
                     metrics(&m);
                     ui_workspace_compute(&wl, &m, &sp, 1, 0.0f, 3);
                     test_warning(l);
+                    if (WIN[w].small) continue;
                     test_slot_badge();
                     int from = l == ML_EN ? ML_FR : l;
                     for (int i = 0; i < n_texts[from]; i++, checked++) test_text(&texts[from][i], l == ML_EN ? texts[from][i].en : texts[from][i].tr);
