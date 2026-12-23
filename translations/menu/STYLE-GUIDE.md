@@ -19,6 +19,7 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 6. No jokes, no exclamation mark except where data is lost, no slang. Never "emulator".
 7. If the English is unclear, go by the entry's comment, which says what is meant; if there is none, ask for one instead of guessing.
    English labels are not renamed. A help line that names a value uses exactly the word the row shows.
+   Put a label or value of several words in the language's quotation marks when it stands inside a sentence.
    A value should need no agreement with its label ("Oui", not "Activé"); where that is impossible the entry has a context (`msgctxt`) that
    names the label.
 8. In an entry marked `c-format`, keep every `%s`, `%d` and `%%`, in the same order as in the English; everywhere else `%` is a plain percent sign. If your language wants another order, rephrase. Keep `{A}`
@@ -38,6 +39,7 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 | Capitals | first word and names only (Microsoft p. 22) | nouns, as always; after a colon a full sentence starts with a capital | first word only (p. 27-28); key names in capitals | first word only (p. 25) | none | first word only (choice: Microsoft p. 27-28 follows the English source, which the game's languages here do not) | none; Latin words as they are |
 | Before : ; ! ? | a no-break space (Microsoft p. 33). The game's American French has none, the European has one | none | none (p. 34) | none; ¿…? and ¡…! open and close (p. 35) | none | none | none |
 | Marks | « … » with no-break spaces inside; straight apostrophe ' (as in the game; easier to type than ’) | „…“ | "…" | «…» | ، ؛ ؟ (Microsoft p. 22-23); quotation « » as in the shipped translation | "…" | full width ，。、：；！？（）and “ ” (choice; Microsoft p. 27-28 uses half width : ! ? ( ) in software, full width ，。、) |
+| Footer lines (key and what it does) | "Entrée : valider" | "EINGABE: Ausführen" | "INVIO: conferma" | "Intro: activar" | "Enter: تنفيذ" | "Enter: ativar" | a space: "Enter 确定" |
 | Percent | 60 % (no-break space, Microsoft p. 33) | 60 % (no-break space; own knowledge, DIN 5008) | 60% | 60 % (no-break space; own knowledge, RAE) | 60% typed in that order; the menu draws the sign on the left (Microsoft p. 24) | 60% | 60% |
 | Units | 120 Hz, 25 MB (choice: one unit sign everywhere, not Mo) | 120 Hz | 120 Hz | 120 Hz | 120 Hz, in Latin letters, left to right | 120 Hz | 120 Hz; a space between Chinese and Latin is optional: choose **one** space, as the emulators do |
 | Digits | 0-9 | 0-9 | 0-9 | 0-9 | 0-9, not ٠-٩ (Microsoft p. 21) | 0-9 | 0-9 |
