@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is merged, its reviews answered (14.2 to 14.5); PR 2 (branch `menu-fonts`) is in review; PR 3 is built on it, with the corrected English texts (14.7)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -467,7 +467,7 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   `ui_draw_wrapped_text`); the cut is at the left end, and the signs directly before it go too: a path cut at `~/save-`
   would be drawn as `…-~/save`. In a toast and in the title hint the first part goes on the right. A row's violet
   "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The picker does not swap
-  (4.2).
+  (4.2), nor does "Paused" at the right of the preview card, whose badge stays at the left (`ui_text_at_right`).
 - **Signs keep their direction:** the arrows `<` and `>` of a row, X and the FPS pill are drawn left to right in every
   language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`. What is typed into the search has its own
   direction, as a name has: the caret after `volume` would stand before it otherwise.
@@ -1066,6 +1066,9 @@ build machine; medians of five runs of 300 draws, over the six sections):
 | font textures | 512 KB (and 1 MB once Arabic letters were shown) | 544 KB | 544 + 736 KB | 544 + 256 KB |
 
 Arabic costs up to 0.16 ms more processor time here. A phone is several times slower, so gate 4 has to be measured on one.
+
+**Measured with PR 3** (2026-12-23, the same machine and size, Controls, `drawtime 300`, five runs per language in turn):
+English 3.58 to 3.61 ms, Chinese 3.52 to 3.54 ms, Arabic 3.81 to 3.89 ms.
 
 **Not verified:** not checked on a device: the Android sizes, the cost of drawing,
 `SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. How an AppImage started from Steam sees `LC_ALL`
