@@ -1046,6 +1046,45 @@ static void test_tap_after_pad(void) {
         }
     }
 }
+/* ... and a second finger's end does not move them from under the first */
+static void test_second_finger_after_pad(void) {
+    static const int ends[] = { SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED };
+    UiRect far_off = { 1, 1, 0, 0 };
+    for (int k = 0; k < 2; k++) {
+        for (int i = 0; i < 20; i++) {
+            open_menu(ML_EN, UI_SEC_CONTROLS, 0);
+            EV(PAD(DPAD_UP));
+            UiRect b = g_menu_hdr.lang, at = { b.x + b.w * ((float)i + 0.5f) / 20.0f, b.y + b.h / 2, 0, 0 };
+            ev(F_DOWN(at)), ev(finger(SDL_EVENT_FINGER_DOWN, 2, far_off)), ev(finger(ends[k], 2, far_off));
+            CHECK(g_input_hint_kind == 1);
+            ev(F_UP(at));
+            STATE(ON_BUTTON, 1, ML_EN);
+            CHECK(g_input_hint_kind == 2);
+        }
+        for (int lang = ML_AUTO; lang < ML_COUNT; lang++)
+            for (int i = 0; i < 20; i++) {
+                open_menu(ML_EN, UI_SEC_CONTROLS, 0);
+                EV(PAD(DPAD_UP), PAD(SOUTH));
+                later();
+                UiRect b = g_lang_box.entry[lang], at = { b.x + b.w / 2, b.y + b.h * ((float)i + 0.5f) / 20.0f, 0, 0 };
+                ev(F_DOWN(at)), ev(finger(SDL_EVENT_FINGER_DOWN, 2, far_off)), ev(finger(ends[k], 2, far_off));
+                STATE(ON_BUTTON, 1, ML_EN);
+                CHECK(shown.foot && g_input_hint_kind == 1);
+                ev(F_UP(at));
+                STATE(ON_BUTTON, 0, lang);
+                CHECK(g_input_hint_kind == 2);
+            }
+    }
+    /* one that nothing follows (it was down when the list came up) still shows the hints of touch when it is lifted */
+    open_menu(ML_EN, UI_SEC_CONTROLS, 0);
+    UiRect b = g_menu_hdr.lang;
+    ev(F_DOWN(b));
+    EV(PAD(DPAD_UP), PAD(SOUTH));
+    CHECK(shown.foot);
+    ev(F_UP(b));
+    STATE(ON_BUTTON, 1, ML_EN);
+    CHECK(g_input_hint_kind == 2);
+}
 static void test_picker_fingers(void) {
     static const float views[2][2] = { { 1080, 2400 }, { 2400, 1080 } };
     for (int v = 0; v < 2; v++) {
@@ -1135,6 +1174,7 @@ static void test_picker_fingers(void) {
         CHECK(!g_menu_scroll_y && g_lang_pick);
         test_double_taps();
         test_tap_after_pad();
+        test_second_finger_after_pad();
     }
     view(1280, 720, 1);
 }

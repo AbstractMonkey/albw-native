@@ -2436,6 +2436,7 @@ static MENU_NOINLINE void menu_search_pad(void);
 #ifdef ALBW_ANDROID
 static void vpad_menu_reset(void);   /* vpad.c */
 static int vpad_menu_event(const SDL_Event *e);
+static int vpad_menu_finger(void);
 #endif
 static MENU_NOINLINE void menu_sync_scroll(void) {
     if (!g_menu_wl_valid) return;
@@ -2955,8 +2956,9 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         return;
     }
     if (vpad_menu_event(e)) {
-        /* once it is lifted: without the keys' hints the button and the list's entries move, away from under it */
-        if (e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED) g_input_hint_kind = 2;
+        /* once it is lifted: without the keys' hints the button and the list's entries move, away from under it. (Not at
+         * the end of a second finger, which does nothing) */
+        if ((e->type == SDL_EVENT_FINGER_UP || e->type == SDL_EVENT_FINGER_CANCELED) && !vpad_menu_finger()) g_input_hint_kind = 2;
         return;
     }
     if (g_lang_pick && menu_lang_event(e)) return;
