@@ -1185,6 +1185,32 @@ msgstr "实时显示 FPS。画面上：显示为半透明的小标签。标题�
 msgid "Speed of the game (default 100%)."
 msgstr "游戏的运行速度（默认 100%）。"
 
+#. value
+#. %s is the date of the save state, e.g. "2026-12-22 14:05"
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: %s"
+msgstr "%d：%s"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: empty"
+msgstr "%d：空"
+
+#. value
+#. a save-state slot cannot be used: the path of the folder with the save states is too long
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: path too long"
+msgstr "%d：路径过长"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: Unavailable"
+msgstr "%d：不可用"
+
 #. legend
 #. with a finger, on the screen
 #: native/platform/menu.c
@@ -1356,32 +1382,6 @@ msgstr "继续"
 #: native/platform/menu.c
 msgid "Save state slot"
 msgstr "即时存档位"
-
-#. value
-#. %s is the date of the save state, e.g. "2026-12-22 14:05"
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: %s"
-msgstr "%d：%s"
-
-#. value
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: empty"
-msgstr "%d：空"
-
-#. value
-#. a save-state slot cannot be used: the path of the folder with the save states is too long
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: path too long"
-msgstr "%d：路径过长"
-
-#. value
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: Unavailable"
-msgstr "%d：不可用"
 
 #. label
 #. an action: make a save state; F6 is its key
@@ -2254,7 +2254,7 @@ msgstr "取消"
 #: native/platform/menu.c
 #, c-format
 msgid "Camera zoom %d%% · P / click: in-game"
-msgstr "镜头距离 %d%% · P / 点击：在游戏中查看"
+msgstr "镜头距离 %d%% · P / 点击：游戏中查看"
 
 #. legend
 #. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
@@ -2663,6 +2663,13 @@ msgstr "正在预编译着色器"
 #: native/platform/ui_draw.c
 msgid "First run compiles shaders once for stutter-free play"
 msgstr "仅在首次启动时编译一次，避免游戏中卡顿"
+
+#. value
+#. a number and the percent sign, e.g. of a volume
+#: native/platform/ui_layout.c
+#, c-format
+msgid "%d%%"
+msgstr "%d%%"
 
 #. value
 #. when a save state was made

@@ -1185,6 +1185,32 @@ msgstr "Zeigt die FPS halbtransparent im Bild, im Fenstertitel oder gar nicht."
 msgid "Speed of the game (default 100%)."
 msgstr "Geschwindigkeit des Spiels (Standard: 100 %)."
 
+#. value
+#. %s is the date of the save state, e.g. "2026-12-22 14:05"
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: %s"
+msgstr "Slot %d: %s"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: empty"
+msgstr "Slot %d: leer"
+
+#. value
+#. a save-state slot cannot be used: the path of the folder with the save states is too long
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: path too long"
+msgstr "%d: Pfad zu lang"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: Unavailable"
+msgstr "%d: nicht verfügbar"
+
 #. legend
 #. with a finger, on the screen
 #: native/platform/menu.c
@@ -1356,32 +1382,6 @@ msgstr "Weiter"
 #: native/platform/menu.c
 msgid "Save state slot"
 msgstr "Savestate-Slot"
-
-#. value
-#. %s is the date of the save state, e.g. "2026-12-22 14:05"
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: %s"
-msgstr "Slot %d: %s"
-
-#. value
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: empty"
-msgstr "Slot %d: leer"
-
-#. value
-#. a save-state slot cannot be used: the path of the folder with the save states is too long
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: path too long"
-msgstr "%d: Pfad zu lang"
-
-#. value
-#: native/platform/menu.c
-#, c-format
-msgid "Slot %d: Unavailable"
-msgstr "%d: nicht verfügbar"
 
 #. label
 #. an action: make a save state; F6 is its key
@@ -2663,6 +2663,13 @@ msgstr "Shader werden vorbereitet"
 #: native/platform/ui_draw.c
 msgid "First run compiles shaders once for stutter-free play"
 msgstr "Einmalig beim ersten Start, damit das Spiel nicht ruckelt"
+
+#. value
+#. a number and the percent sign, e.g. of a volume
+#: native/platform/ui_layout.c
+#, c-format
+msgid "%d%%"
+msgstr "%d %%"
 
 #. value
 #. when a save state was made

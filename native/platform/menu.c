@@ -630,7 +630,7 @@ static void route_saveset(const char *name) {
 static void menu_zoom_set(int percent) {
     if (plat_zoom_set(percent)) {
         char zval[16];
-        ui_fmt(zval, sizeof zval, "%d%%", g_layout_cfg.zoom);
+        ui_percent(zval, sizeof zval, g_layout_cfg.zoom);
         /* TR: the distance of the camera (the row "Camera zoom out"); Preview is the small picture of the game at the right */
         menu_set_note(TRF(NOTE, "Camera zoom %d%% saved. Press P or click Preview to test it in-game"), g_layout_cfg.zoom);
         /* TR: how far away the camera is, in percent */
@@ -983,7 +983,7 @@ static MENU_NOINLINE int menu_item_modified(int i, char *def_buf, size_t def_n) 
     if (now == dv) return 0;
     if (def_buf && percent) {
         char v[16];
-        ui_fmt(v, sizeof v, "%d%%", dv);
+        ui_percent(v, sizeof v, dv);
         ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"), v);
     } else if (def_buf) {
         ui_fmt(def_buf, def_n, TRF(PILL, "Default: %s"),
@@ -1215,14 +1215,36 @@ static MENU_NOINLINE const char *menu_help(int i, char *buf, size_t n) {
     }
 }
 
-/* what save-state slot `slot` holds: 1 a state, *when: its date as shown; 0 nothing; -1 the folder's name is too long;
+/* what save-state slot `slot` holds: 1 a state, *when: its date as shown (form: ui_state_date); 0 nothing; -1 the folder's name is too long;
  * -2 no save states in this program */
-static MENU_NOINLINE int menu_slot_state(int slot, char *when, size_t n) {
+static MENU_NOINLINE int menu_slot_state(int slot, char *when, size_t n, int form) {
     int64_t t = 0;
     int older = 0, has = albw_ss_slot_when(slot, &t, &older);
     if (n) when[0] = 0;
-    if (has == 1) ui_state_date(when, n, t, older);
+    if (has == 1) ui_state_date(when, n, t, older, form);
     return has;
+}
+
+/* the value of the row "Save state slot" */
+static MENU_NOINLINE void menu_slot_value(char *val, size_t vn, int form) {
+    char when[UI_VALUE_BYTES];
+    int has = menu_slot_state(g_ss_slot, when, sizeof when, form);
+    /* TR: %s is the date of the save state, e.g. "2026-12-22 14:05" */
+    if (has == 1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: %s"), g_ss_slot + 1, when);
+    else if (has == 0) ui_fmt(val, vn, TRF(VALUE, "Slot %d: empty"), g_ss_slot + 1);
+    /* TR: a save-state slot cannot be used: the path of the folder with the save states is too long */
+    else if (has == -1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: path too long"), g_ss_slot + 1);
+    else ui_fmt(val, vn, TRF(VALUE, "Slot %d: Unavailable"), g_ss_slot + 1);
+}
+
+/* the size and margin (*pad) of row i's value val in its box, w wide; a save state's date gets shorter rather than cut */
+static MENU_NOINLINE float menu_fit_value(int i, char *val, size_t vn, const UiMetrics *m, float w, float *pad) {
+    float px = ui_value_px(m, val, w, pad);
+    for (int form = 1; i == MI_SS_SLOT && form < UI_DATE_FORMS && ui_text_width(val, px) > w - *pad * 2.0f + 0.01f; form++) {
+        menu_slot_value(val, vn, form);
+        px = ui_value_px(m, val, w, pad);
+    }
+    return px;
 }
 
 /* the preview card's line while a save-state row is selected (qol_plat.c): what it does to the slot, for the input in use.
@@ -1330,7 +1352,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->kind = UI_ROW_SLIDER;
         spec->has_slider = 1;
         spec->slider_t = hi > lo ? (float)(*sptr - lo) / (float)(hi - lo) : 0.0f;
-        ui_fmt(val, vn, "%d%%", *sptr);
+        ui_percent(val, vn, *sptr);
         /* TR: the distance of the camera: 100% is the game's own, more is farther away */
         if (i == MI_ZOOM) LBL(TR(LABEL, "Camera zoom out"));
         else if (i == MI_BRIGHT) LBL(TR(LABEL, "Brightness"));
@@ -1351,21 +1373,13 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         /* TR: closes this menu and goes back to the game */
         LBL(TR(LABEL, "Resume game")); VAL(TR(VALUE, "Resume"));
         break;
-    case MI_SS_SLOT: {
-        char when[UI_VALUE_BYTES];
-        int has = menu_slot_state(g_ss_slot, when, sizeof when);
+    case MI_SS_SLOT:
         /* TR: which of the 10 places for save states is used; a save state is a snapshot, not the game's own save */
         LBL(TR(LABEL, "Save state slot"));
-        /* TR: %s is the date of the save state, e.g. "2026-12-22 14:05" */
-        if (has == 1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: %s"), g_ss_slot + 1, when);
-        else if (has == 0) ui_fmt(val, vn, TRF(VALUE, "Slot %d: empty"), g_ss_slot + 1);
-        /* TR: a save-state slot cannot be used: the path of the folder with the save states is too long */
-        else if (has == -1) ui_fmt(val, vn, TRF(VALUE, "Slot %d: path too long"), g_ss_slot + 1);
-        else ui_fmt(val, vn, TRF(VALUE, "Slot %d: Unavailable"), g_ss_slot + 1);
+        menu_slot_value(val, vn, 0);
         spec->kind = UI_ROW_CYCLE;
-        spec->has_stepper = 1;
+        spec->has_stepper = spec->wide = 1;
         break;
-    }
     case MI_SS_SAVE:
         /* TR: an action: make a save state; F6 is its key */
         LBL(TR(LABEL, "Save state (F6)"));
@@ -1374,7 +1388,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     case MI_SS_LOAD: {
         char when[UI_VALUE_BYTES];
-        int has = menu_slot_state(g_ss_slot, when, sizeof when) == 1;
+        int has = menu_slot_state(g_ss_slot, when, sizeof when, 0) == 1;
         /* TR: an action: go back to a save state; F7 is its key */
         LBL(TR(LABEL, "Load state (F7)"));
         /* TR: the save-state slot holds nothing */
@@ -1390,6 +1404,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         VAL(set_n ? UI_NAME(set_names[set_sel]) : TRC(VALUE, "save folder", "None"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = set_n > 1;
+        spec->wide = 1;
         break;
     case MI_SET_LOAD:
         /* TR: a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another
@@ -1456,7 +1471,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         /* TR: a controller whose name is not known */
         else VAL(name[0] ? UI_NAME(name) : TR(VALUE, "Controller"));   /* its own name is never translated */
         spec->kind = UI_ROW_CYCLE;
-        spec->has_stepper = 1;
+        spec->has_stepper = spec->wide = 1;
         break;
     }
     case MI_CONTROLS:
@@ -1488,7 +1503,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         LBL(TR(LABEL, "Audio device"));
         VAL(g_layout_cfg.audio_device[0] ? UI_NAME(g_layout_cfg.audio_device) : menu_value_name(i, 0));
         spec->kind = UI_ROW_CYCLE;
-        spec->has_stepper = 1;
+        spec->has_stepper = spec->wide = 1;
         break;
     case MI_LED:
         /* TR: the controller's light shows how many hearts Link has left */
@@ -1621,7 +1636,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
             : TR(LABEL, "Screen layout (F2)"));
         VAL(menu_value_name(i, g_separate ? menu_windows_shown() : g_layout_cfg.preset));
         spec->kind = UI_ROW_CYCLE;
-        spec->has_stepper = 1;
+        spec->has_stepper = spec->wide = 1;
         break;
     case MI_SWAP:
         /* TR: which of the two 3DS screens lies in front where they overlap */
@@ -1758,7 +1773,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
     case MI_DBG_SPEED:
         /* TR: the speed of the game; never "emulation": this program is no emulator */
         LBL(TR(LABEL, "Emulation speed"));
-        if (g_dbg_speed) ui_fmt(val, vn, "%d%%", g_dbg_speed);
+        if (g_dbg_speed) ui_percent(val, vn, g_dbg_speed);
         /* TR: the game's speed: as fast as the computer can */
         else VAL(TR(VALUE, "Unlimited"));
         spec->kind = UI_ROW_CYCLE;
@@ -1788,7 +1803,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         LBL(TR(LABEL, "Warp area"));
         VAL(dbg_courses[warp_course()].label);
         spec->kind = UI_ROW_CYCLE;
-        spec->has_stepper = 1;
+        spec->has_stepper = spec->wide = 1;
         break;
     case MI_WARP_ROOM:
         warp_init();
@@ -1816,6 +1831,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         else VAL(TR(VALUE, "Start game"));
         spec->kind = UI_ROW_CYCLE;
         spec->has_stepper = count > 1;
+        spec->wide = 1;
         spec->enabled = count > 0;
         break;
     }
@@ -2262,7 +2278,7 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
     case MI_SS_LOAD: {
         if (!albw_ss_request) { menu_set_note("%s", TR(NOTE, "Save states are unavailable here")); break; }
         char when[UI_VALUE_BYTES];
-        if (menu_slot_state(g_ss_slot, when, sizeof when) != 1) {
+        if (menu_slot_state(g_ss_slot, when, sizeof when, 0) != 1) {
             menu_set_note(TRF(NOTE, "Save slot %d is empty"), g_ss_slot + 1);
             break;
         }
@@ -3123,6 +3139,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (!g_layout_cfg.menu_centered && m.bp == UI_BP_DESKTOP)
         m.bp = UI_BP_HANDHELD; /* Compact style option selects cleaner 2-pane compact bar view */
     for (int s = 0; s < UI_SEC_COUNT; s++) m.tab_label_em = uid_maxf(m.tab_label_em, ui_text_width(TRV(UI_SEC_NAMES[s]), 1.0f));
+    for (int i = 0; i < n; i++)   /* the armed language row shows the language as its label: its arrows must not move */
+        ui_row_measure(&specs[i], &m, items[i] == MI_LANG ? TR(LABEL, "Game language") : lbls[i], vals[i]);
 
     int prev_mask = 3;
     if (g_layout_cfg.single_screen)
@@ -3245,25 +3263,24 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         }
 
         /* Fable Lorule-violet modified dot */
-        float lx = rl->label.x, dot = rl->spec.modified ? 13.0f * dp : 0.0f;
+        float lx = rl->label.x;
         int rtl = ui_text_rtl();   /* the dot before the label: at the right */
         if (rl->spec.modified)
             ui_circle(rtl ? lx + rl->label.w - 4.0f * dp : lx + 4.0f * dp, rl->label.y + rl->label.h * 0.5f, 3.5f * dp,
                       UI_COL_VIOLET);
-        if (!rtl) lx += dot;
-        UiRect lrect = { lx, rl->label.y, uid_maxf(12.0f, rl->label.x + rl->label.w - (rtl ? dot : 0.0f) - lx), rl->label.h };
+        UiRect lrect = ui_row_label_box(rl, &m);
         UiCol lcol = !rl->spec.enabled ? UI_COL_INK_DIM : (conflict ? UI_COL_CRIMSON : (sel ? UI_COL_INK : UI_COL_INK_MUTED));
-        ui_text_clipped_left(lrect, 2.0f * dp, body_px, lcol, lbls[i]);
-        if (mi == MI_BIND_RESET && rl->spec.armed && ui_text_width(lbls[i], body_px) > lrect.w - 4.0f * dp)
-            reset_clipped = lbls[i];   /* its end would be cut off: the footer says it */
+        ui_text_fitted(lrect, body_px, ui_label_min_px(&m), lcol, lbls[i]);
+        if (mi == MI_BIND_RESET && rl->spec.armed) {
+            UiTextLines fit;
+            ui_text_lines(&fit, lbls[i], lrect, body_px, ui_label_min_px(&m));
+            if (fit.cut) reset_clipped = lbls[i];   /* its end is cut off: the footer says it */
+        }
 
         /* Right-hand row controls */
         if (rl->spec.armed) {
-            float button_px = val_px;
             const char *yes = mi == MI_LANG ? TR(BUTTON, "Restart") : TR(BUTTON, "Confirm"), *no = TR(BUTTON, "Cancel");
-            float width = uid_maxf(ui_text_width(yes, val_px), ui_text_width(no, val_px));
-            if (width > rl->confirm_btn.w * 0.92f)
-                button_px = uid_maxf(button_px * rl->confirm_btn.w * 0.92f / width, uid_minf(10.0f, val_px));
+            float button_px = ui_confirm_px(rl, val_px, yes, no);
             ui_round_rect(rl->confirm_btn, 6.0f * dp, UI_COL_CRIMSON);
             ui_text_centered_y(rl->confirm_btn, 0, 4.0f * dp, button_px, UI_COL_INK, yes);
             ui_round_rect(rl->cancel_btn, 6.0f * dp, UI_COL_SURFACE);
@@ -3312,7 +3329,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
                              UI_COL_INK;
                 ui_round_rect(rl->value_pill, 6.0f * dp, pbg);
                 if (active_bind) ui_round_rect_outline(rl->value_pill, 6.0f * dp, 1.0f * dp, UI_COL_GOLD);
-                ui_text_clipped_left(rl->value_pill, 8.0f * dp, ui_value_px(&m, vals[i], rl->value_pill.w - 16.0f * dp), vcol, vals[i]);
+                float pad, vpx = menu_fit_value(mi, vals[i], sizeof vals[i], &m, rl->value_pill.w, &pad);
+                ui_text_clipped_left(rl->value_pill, pad, vpx, vcol, vals[i]);
             }
         }
     }
@@ -3358,31 +3376,32 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         int has_conf = (sel_mi >= MI_BIND_BASE && sel_mi < MI_BIND_BASE + IN_ACTION_COUNT)
                        ? menu_bind_conflict(sel_mi - MI_BIND_BASE, conf_txt, sizeof conf_txt) : 0;
 
+        char hbuf[UI_HELP_BYTES];
+        const char *htxt = menu_help(sel_mi, hbuf, sizeof hbuf);
         UiDetailLayout d;
-        ui_detail_compute(&d, &g_menu_wl, has_conf, mod && def_txt[0], g_menu_note_live[0] != 0);
+        const char *title = g_menu_sel >= 0 && g_menu_sel < n ? lbls[g_menu_sel] : "";
+        ui_detail_compute(&d, &g_menu_wl, title, has_conf, mod && def_txt[0], g_menu_note_live, htxt);
         if (d.title.w > 0.0f)
-            ui_text_clipped_left(d.title, 0.0f, uid_maxf(ui_text_dp(14.0f) * dp, ui_text_dp(14.0f)), UI_COL_INK,
-                                 (g_menu_sel >= 0 && g_menu_sel < n) ? lbls[g_menu_sel] : "");
+            ui_text_fitted(d.title, ui_dp_px(&m, ui_text_dp(14.0f)), ui_dp_px(&m, ui_least_dp(11.0f)), UI_COL_INK, title);
         if (d.pill.w > 0.0f) {
             char msg[UI_NOTE_BYTES];
             /* TR: this key OR controller button also does other actions; %s is their list, e.g. "D-Pad Up, Walk" */
             if (has_conf) ui_fmt(msg, sizeof msg, TRF(PILL, "Shared key with: %s"), conf_txt);
             if (d.tall) ui_round_rect(d.pill, 5.0f * dp, has_conf ? UI_COL_CRIMSON_SOFT : UI_COL_VIOLET_SOFT);
-            ui_text_clipped_left(d.pill, d.tall ? 6.0f * dp : 0.0f, sub_px, has_conf ? UI_COL_CRIMSON : UI_COL_VIOLET,
-                                 has_conf ? msg : def_txt);
+            UiRect pr = d.pill;
+            if (d.tall) pr.x += 6.0f * dp, pr.w -= 12.0f * dp;
+            ui_text_fitted(pr, d.px, ui_dp_px(&m, ui_least_dp(11.0f)), has_conf ? UI_COL_CRIMSON : UI_COL_VIOLET, has_conf ? msg : def_txt);
         }
-        if (d.note.w > 0.0f) ui_text_clipped_left(d.note, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
-
-        char hbuf[UI_HELP_BYTES];
-        const char *htxt = menu_help(sel_mi, hbuf, sizeof hbuf);
-        if (htxt && d.help.w > 0.0f) ui_draw_wrapped_text(d.help, sub_px, UI_COL_INK_MUTED, htxt, 3.0f * dp);
+        if (d.note.w > 0.0f) ui_draw_wrapped_text(d.note, d.note_px, UI_COL_GOLD, g_menu_note_live, UI_DETAIL_GAP(&m));
+        if (htxt && d.help.w > 0.0f) ui_draw_wrapped_text(d.help, d.help_px, UI_COL_INK_MUTED, htxt, UI_DETAIL_GAP(&m));
     }
 
     /* Dynamic KB / Pad / Touch Footer Legend (or transient feedback when detail card is absent) */
     {
         UiRect fr = g_menu_wl.footer;
         ui_rect((UiRect){ fr.x, fr.y, fr.w, 1.0f }, UI_COL_BORDER);
-        UiRect lr = { fr.x + 4.0f * dp, fr.y + 4.0f * dp, fr.w - 8.0f * dp, fr.h - 4.0f * dp };
+        UiRect lr = ui_footer_box(&g_menu_wl);
+        float small_px = ui_dp_px(&m, ui_least_dp(11.0f));
         char padleg[UI_LEGEND_BYTES];
         int loss = menu_loss_question();
         if (loss >= 0) {   /* the warning first, whole: it gets the footer to itself, in two lines where one is too narrow */
@@ -3406,7 +3425,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
             int k = ui_fit_line(fit, 2, sub_px, 12.0f, lr.w, &fpx);
             ui_text_clipped_left(lr, 0.0f, fpx, UI_COL_GOLD, fit[k]);
         } else if (g_menu_wl.detail_card.w <= 0.0f && g_menu_note_live[0]) {
-            ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_GOLD, g_menu_note_live);
+            ui_text_fitted(lr, sub_px, small_px, UI_COL_GOLD, g_menu_note_live);
         } else {
             const char *legend =
                 g_input_hint_kind == 1 ? menu_pad_legend(padleg, sizeof padleg, LEG_MAIN) :
@@ -3426,7 +3445,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
                                                   TR(LEGEND, "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   "
                                                              "Backspace Reset   |   Esc Close");
             }
-            ui_text_clipped_left(lr, 0.0f, sub_px, UI_COL_INK_MUTED, legend);
+            char shown[UI_LEGEND_BYTES];
+            float fpx = ui_legend_fit(shown, sizeof shown, legend, sub_px, small_px, lr.w);
+            ui_text_clipped_left(lr, 0.0f, fpx, UI_COL_INK_MUTED, shown);
         }
     }
 
@@ -3687,7 +3708,7 @@ draw:
     if (!ui_begin(l->ww, l->wh)) return;
     ui_round_rect(b.box, b.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
     ui_round_rect_outline(b.box, b.box.h * 0.5f, 1.0f * dp, UI_COL_GOLD);
-    ui_text_clipped_left(b.text, 0.0f, b.px, UI_COL_GOLD, txt);
+    ui_slot_line(UI_BOX_NOTICE, &m, top, b.text, UI_COL_GOLD, txt);
     ui_end();
 }
 

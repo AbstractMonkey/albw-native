@@ -1192,17 +1192,22 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     /* badge: SLOT n · date (other build), measured and clipped to the card */
     char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
-    if (has) {
-        char date[UI_VALUE_BYTES];
-        ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older);
-        /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
-        ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
-    } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
     UiSlotBox badge;
-    ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card,
-                ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card)));
+    float badge_px = 0.0f;
+    for (int form = 0; form < UI_DATE_FORMS; form++) {   /* the date gets shorter rather than cut */
+        if (has) {
+            char date[UI_VALUE_BYTES];
+            ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older, form);
+            /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
+            ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
+        } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
+        float w = ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card));
+        ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card, w);
+        badge_px = ui_slot_fit_px(UI_BOX_SLOT_BADGE, &wl->m, card, w, badge.text.w);
+        if (!has || w * badge_px / badge.px <= badge.text.w + 0.01f) break;
+    }
     ui_round_rect(badge.box, 5.0f * dp, UI_COL_GOLD_SOFT);
-    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_GOLD, badge_txt);
+    ui_text_clipped_left(badge.text, 0.0f, badge_px, UI_COL_GOLD, badge_txt);
 
     UiRect note = wl->preview_note;
     UiRect area = {card.x + ip, card.y + ip + head_h, card.w - ip * 2.0f,
@@ -1240,13 +1245,13 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
         ui_slot_box(&b, UI_BOX_SLOT_STATE, &wl->m, card, 0.0f);
         ui_round_rect(b.box, 8.0f * dp, UI_COL_BEZEL);
         ui_round_rect_outline(b.box, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-        ui_text_centered_y(b.text, 0, 0.0f, b.px, UI_COL_INK_MUTED, t1);
+        ui_text_centered_y(b.text, 0, 0.0f, ui_slot_fit_px(UI_BOX_SLOT_STATE, &wl->m, card, ui_text_width(t1, b.px), b.text.w), UI_COL_INK_MUTED, t1);
     }
 
     /* what the selected row does to this slot, for the input in use */
     char hint[UI_LEGEND_BYTES];
     menu_slot_hint(hint, sizeof hint, row, g_ssp.state == QSP_EMPTY ? 0 : g_ssp.state == QSP_BAD ? -1 : 1);
-    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, note), UI_COL_INK_MUTED, hint);
+    if (note.w > 20.0f) ui_slot_line(UI_BOX_PREVIEW_NOTE, &wl->m, note, note, UI_COL_INK_MUTED, hint);
 }
 
 /* ------------------------------------------------------------------ ALBW_QOL_SCRIPT (debug) */

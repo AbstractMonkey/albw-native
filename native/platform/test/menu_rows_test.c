@@ -42,10 +42,12 @@ static int plat_widescreen_effective(void) { return g_layout_cfg.widescreen; }
 static int plat_frame_rate(void) { return g_layout_cfg.frame_rate; }
 static void plat_frame_rate_apply(int again) { (void)again; }
 static void plat_layout_changed(void) {}
-int albw_rom_usa(void) { return 0; }
+static int rom_usa;
+int albw_rom_usa(void) { return rom_usa; }
 static const char *log_file(void) { return NULL; }
 static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule", 3}};
-static int dbg_in_game(void) { return 0; }
+static int in_game;
+static int dbg_in_game(void) { return in_game; }
 static void warp_init(void) {}
 static int warp_course(void) { return 0; }
 static const char *spawn_choice(int *k, int *n) { (void)k; if (n) *n = 0; return NULL; }
@@ -60,7 +62,8 @@ static uint32_t note_seq;
 static const char *note_why = "";
 __attribute__((weak)) void albw_ss_request(int op, int slot);   /* as platform.c declares it */
 void albw_ss_request(int op, int slot) { (void)op, (void)slot; }
-int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+static int slot_has, slot_older;   /* what albw_ss_slot_when answers, of a state of 2026-12-22 */
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 1797948300, *older = slot_older; return slot_has; }
 uint32_t albw_ss_note_seq(void) { return note_seq; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = note_why; return note_kind; }
 #endif
@@ -68,9 +71,11 @@ int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = n
 /* ---- the update */
 static const char *upd_version;   /* NULL: none */
 int update_ui_available(char *v, size_t n) { if (upd_version && v) snprintf(v, n, "%s", upd_version); return upd_version != NULL; }
-int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
-int update_ui_can_install(void) { return 0; }
-void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+static int upd_notice = ALBW_UPD_NOTICE_NONE, upd_install;
+static const char *upd_status = "-";
+int update_ui_notice_state(void) { return upd_notice; }
+int update_ui_can_install(void) { return upd_install; }
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "%s", upd_status); }
 
 /* ---- the controls: one binding per action, and one controller, "pad", with a name */
 static InputConfig input;
@@ -496,7 +501,7 @@ static void test_toasts(void) {
     ROW(MI_SS_SLOT, "Save state slot", "Slot 1: Unavailable");
     ROW(MI_SS_LOAD, "Load state (F7)", "Empty");
     char when[8] = "x";
-    if (menu_slot_state(0, when, sizeof when) != -2 || when[0]) FAIL("a slot without save states");
+    if (menu_slot_state(0, when, sizeof when, 0) != -2 || when[0]) FAIL("a slot without save states");
     int64_t t = 1;
     int older = 1, slot = 9;
     const char *why = NULL;

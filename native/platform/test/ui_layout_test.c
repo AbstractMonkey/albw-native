@@ -189,12 +189,12 @@ static void test_font_and_typography(void) {
 static void test_responsive_breakpoints_and_hit(void) {
     UiRowSpec specs[16];
     for (int i = 0; i < 16; i++) {
-        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0 };
+        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0, 0, 0, 0 };
     }
-    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0 };
-    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 };
-    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0 };
-    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 };
+    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0, 0, 0, 0 };
+    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 };
+    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0, 0, 0, 0 };
+    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 };
 
     struct {
         int w, h;
@@ -457,8 +457,8 @@ static void test_reset_prompt_scope_fits(void) {
      * scale is scale 3: a 316 px footer for 36 px text) */
     static const float dens[][2] = { { 1.0f, 1.0f }, { 1.5f, 1.0f }, { 2.0f, 1.0f }, { 1.0f, 2.0f }, { 2.0f, 2.0f },
                                      { 3.0f, 1.0f }, { 4.0f, 1.0f } };
-    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 },
-                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 } };
+    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 },
+                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
     static UiWorkspaceLayout wl;
     int clipped_rows = 0, brief_lines = 0, smaller_lines = 0;
     for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
@@ -966,7 +966,7 @@ static void window_layout(size_t k, int scale) {
     UiMetrics m;
     ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scale, WINDOWS[k].touch, WINDOWS[k].handheld,
                        0, 0, 0, 0);
-    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 } };
+    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0 } };
     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
 }
 
@@ -980,14 +980,14 @@ static void test_detail_card(void) {
                 int conflict = has & 1, modified = has >> 1 & 1, note = has >> 2 & 1;
                 window_layout(k, scale);
                 UiDetailLayout d;
-                ui_detail_compute(&d, &g_wl, conflict, modified, note);
+                ui_detail_compute(&d, &g_wl, "Title", conflict, modified, note ? "Saved" : "", "Help.");
                 if (g_wl.detail_card.w <= 0.0f || g_wl.detail_card.h <= 30.0f) {
                     CHECK(d.title.w == 0.0f && d.pill.w == 0.0f && d.note.w == 0.0f && d.help.w == 0.0f);
                     continue;
                 }
                 *(d.tall ? &tall : &small) += 1;
                 CHECK((d.title.w > 0.0f) == d.tall);
-                CHECK((d.pill.w > 0.0f) == (conflict || (modified && d.tall)));
+                CHECK((d.pill.w > 0.0f) == (conflict || (modified && d.tall && !note)));   /* the note's place */
                 CHECK((d.note.w > 0.0f) == (note && (d.tall || !conflict)));
                 const UiRect r[4] = { d.title, d.pill, d.note, d.help };
                 float y = g_wl.detail_card.y;
@@ -999,7 +999,130 @@ static void test_detail_card(void) {
                 }
                 CHECK(d.help.w > 0.0f || !d.tall || has);   /* help shows where nothing pushes it down */
             }
-    CHECK(tall > 100 && small > 100);
+    CHECK(tall > 100 && small > 10);
+
+    /* a long help text pushes the title out, then gets smaller, then pushes the "Default" pill out; a short one leaves all
+     * as it is. A long note has as many lines as it needs, in the place of the pill */
+    char text[400] = "";
+    int seen = 0;
+    float px = 0.0f;
+    window_layout(3, 100);
+    for (int n = 0; n < 60; n++) {
+        UiDetailLayout d;
+        strcat(text, "words ");
+        ui_detail_compute(&d, &g_wl, "Title", 0, 1, NULL, text);
+        int what = d.title.w > 0.0f ? 1 : d.help_px == d.px ? 2 : d.pill.w > 0.0f ? 4 : 8;
+        CHECK(what >= seen);   /* in this order */
+        seen = what;
+        const UiWrapLines *l = ui_text_wrap_kept(text, d.help_px, d.help.w);
+        if (what < 8) CHECK(ui_wrap_shown(l, d.help, d.help_px, UI_DETAIL_GAP(&g_wl.m)) == l->line_count);
+        px = d.help_px;
+    }
+    CHECK(seen == 8 && px == 11.0f);
+    UiDetailLayout d;
+    ui_detail_compute(&d, &g_wl, "Title", 1, 1, "Saved", "Help.");
+    CHECK(d.pill.w > 0.0f && d.note.w > 0.0f && d.note.y >= d.pill.y + d.pill.h);   /* a conflict stays */
+    ui_detail_compute(&d, &g_wl, "Title", 0, 1, "~/.local/state/albw-port/bug-reports/2026-12-22: words words words words words words", NULL);
+    CHECK(d.pill.w == 0.0f && d.note.h > 2.0f * d.note_px && ui_text_wrap_kept("Saved", d.px, d.note.w)->line_count == 1);
+}
+
+/* what is too long for its line: smaller, then two lines, then cut (labels); without whole pieces, and never without the last
+ * (the footer) */
+static void test_too_long(void) {
+    static const char s[] = "Eigene Belegung dieses Controllers entfernen?";
+    UiTextLines t;
+    float w = ui_text_width(s, 14.0f);
+    static const struct { float w, h; int lines, cut; float least; } T[] = {
+        { 1.01f, 38, 1, 0, 14.0f }, { 0.90f, 38, 1, 0, 12.5f }, { 0.60f, 38, 2, 0, 12.0f }, { 0.60f, 20, 1, 1, 12.0f }, { 0.20f, 38, 1, 1, 12.0f },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        ui_text_lines(&t, s, (UiRect){ 0, 0, w * T[i].w, T[i].h }, 14.0f, 12.0f);
+        CHECK(t.lines == T[i].lines && t.cut == T[i].cut && t.px >= T[i].least && t.px <= 14.0f);
+        if (t.cut) continue;
+        if (t.lines == 1) CHECK(ui_text_width(s, t.px) <= w * T[i].w + 0.02f);
+        else CHECK(t.wrap.line_count == 2 && t.wrap.width[0] <= w * T[i].w && t.wrap.width[1] <= w * T[i].w && 2.0f * t.px * ui_font_line_height_em() <= T[i].h);
+    }
+
+    static const char legend[] = "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
+    static const char *const shorter[] = {
+        legend,
+        "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Esc Close",
+        "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Esc Close",
+        "Up/Down Select   |   Left/Right Adjust   |   Esc Close",
+        "Up/Down Select   |   Esc Close",
+        "Esc Close",
+    };
+    char out[UI_LEGEND_BYTES];
+    for (size_t i = 0; i < sizeof shorter / sizeof *shorter; i++) {
+        float room = ui_text_width(shorter[i], 12.0f) + 0.5f;
+        CHECK(ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, room) == 12.0f && !strcmp(out, shorter[i]));
+        float px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, room * 0.95f);   /* a little smaller before a piece goes */
+        CHECK(px >= 11.0f && px < 12.0f && !strcmp(out, shorter[i]) && ui_text_width(out, px) <= room * 0.95f);
+    }
+    float px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, 10.0f);
+    CHECK(px == 9.0f && !strcmp(out, "Esc Close"));
+    window_layout(4, 100);   /* 640x480 */
+    px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, ui_footer_box(&g_wl).w);
+    CHECK(px >= 11.0f && !strcmp(out, legend));
+}
+
+/* A value's box takes what the label leaves where its values can be long, and the arrows stand still whatever the value; one
+ * without arrows gets wider for a long value and narrower for a long label */
+static void test_value_boxes(void) {
+    for (size_t k = 0; k < sizeof WINDOWS / sizeof *WINDOWS; k++)
+        for (int scale = 100; scale <= 150; scale += 50) {
+            window_layout(k, scale);
+            const UiMetrics m = g_wl.m;
+            static const char *const value[3] = { "Off", "Large top + small bottom", "Default (top above bottom)" };
+            float dec = 0.0f;
+            for (int v = 0; v < 6; v++) {
+                UiRowSpec sp[4] = {
+                    { .kind = UI_ROW_CYCLE, .enabled = 1, .modified = v & 1, .has_stepper = 1, .wide = 1 },
+                    { .kind = UI_ROW_CYCLE, .enabled = 1, .modified = v & 1 },
+                    { .kind = UI_ROW_RESTART_CYCLE, .enabled = 1, .modified = v & 1, .armed = v == 3, .has_stepper = 1 },
+                    { .kind = UI_ROW_SLIDER, .enabled = 1, .modified = v & 1, .has_slider = 1 },
+                };
+                const char *label[4] = { "Screen layout (F2)", "A", "Game language", "Distancia de la cámara" };
+                for (int i = 0; i < 4; i++) ui_row_measure(&sp[i], &m, label[i], i == 3 ? "100%" : value[v % 3]);
+                ui_workspace_compute(&g_wl, &m, sp, 4, 0.0f, 3);
+                for (int i = 0; i < 4; i++) {
+                    const UiRowLayout *r = &g_wl.rows[i];
+                    const UiRect box[6] = { r->label, r->dec_btn, r->value_pill, r->inc_btn, r->reset_btn, r->slider_track };
+                    for (int a = 0; a < 6; a++) {
+                        if (box[a].w <= 0.0f) continue;
+                        CHECK(rect_inside(box[a], r->row));
+                        for (int b = a + 1; b < 6; b++) CHECK(box[b].w <= 0.0f || rects_disjoint(box[a], box[b]));
+                    }
+                    CHECK(ui_text_width(label[i], m.body_px) <= ui_row_label_box(r, &m).w + 0.02f);
+                }
+                float pad, px = ui_value_px(&m, value[v % 3], g_wl.rows[0].value_pill.w, &pad);
+                CHECK(ui_text_width(value[v % 3], px) <= g_wl.rows[0].value_pill.w - pad * 2.0f + 0.02f);
+                CHECK(ui_text_width(value[v % 3], px) <= g_wl.rows[1].value_pill.w - pad * 2.0f + 0.02f);
+                if (v == 3) {   /* the two buttons of an armed row: one size, for the longer text */
+                    const UiRowLayout *r = &g_wl.rows[2];
+                    float all = ui_dp_px(&m, 13.0f), long_px = ui_confirm_px(r, all, "OK", "Restablecer todo ahora");
+                    CHECK(ui_confirm_px(r, all, "OK", "No") == all && long_px >= 10.0f && long_px < all);
+                    CHECK(ui_confirm_px(r, all, "Restablecer todo ahora", "OK") <= all && (long_px == 10.0f || ui_text_width("Restablecer todo ahora", long_px) <= r->cancel_btn.w));
+                }
+                CHECK(!v || fabsf(dec - g_wl.rows[0].dec_btn.x - g_wl.rows[2].dec_btn.x) < 0.01f);
+                dec = g_wl.rows[0].dec_btn.x + g_wl.rows[2].dec_btn.x;
+            }
+        }
+}
+
+/* a percentage as the menu's language writes it */
+static void test_percent(void) {
+    static const struct { int lang; const char *want; } T[] = {
+        { ML_EN, "60%" }, { ML_FR, "60\302\240%" }, { ML_DE, "60\302\240%" }, { ML_IT, "60%" }, { ML_ES, "60\302\240%" }, { ML_AR, "60%" },
+        { ML_PT, "60%" }, { ML_ZH, "60%" },
+    };
+    char b[16];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        menu_lang_set(T[i].lang);
+        ui_percent(b, sizeof b, 60);
+        CHECK(!strcmp(b, T[i].want));
+    }
+    menu_lang_set(ML_EN);
 }
 
 /* The other boxes (ui_slot_box): the text's room lies in the box and the box in its place, for a short text and one that
@@ -1067,7 +1190,7 @@ static void test_loss_warning_fits(void) {
                     if (k < n) ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scales[s], WINDOWS[k].touch, WINDOWS[k].handheld, 0, 0, 0, 0);
                     else ui_compute_metrics(&m, more[k - n].w, more[k - n].h, 1.0f, more[k - n].ds, scales[s], more[k - n].touch, 0, 0, 0, 0, 0);
                     if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
-                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 } };
+                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0 } };
                     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
                     float dp = m.scale, px = fmaxf(12.0f * dp, 12.0f), fpx = 0.0f;
                     float w = g_wl.footer.w - 8.0f * dp, h = g_wl.footer.h - 4.0f * dp;   /* menu_draw's footer line */
@@ -1118,12 +1241,15 @@ static void test_state_texts(void) {
         CHECK(strlen(s) < sizeof s && !strncmp(b, s, strlen(s)));
     }
     setenv("TZ", "UTC", 1);
-    ui_state_date(b, sizeof b, 1797948300, 0);
+    ui_state_date(b, sizeof b, 1797948300, 0, 0);
     CHECK(!strcmp(b, "2026-12-22 14:05"));
-    ui_state_date(b, sizeof b, 1797948300, 1);
-    CHECK(!strcmp(b, "2026-12-22 14:05 (other build)"));
+    static const char *const form[UI_DATE_FORMS] = { "2026-12-22 14:05 (other build)", "12-22 14:05 (other build)", "12-22 14:05" };
+    for (int i = 0; i < UI_DATE_FORMS; i++) {
+        ui_state_date(b, sizeof b, 1797948300, 1, i);
+        CHECK(!strcmp(b, form[i]));
+    }
     if (sizeof(time_t) == 8) {   /* a year that does not fit an int */
-        ui_state_date(b, sizeof b, INT64_MAX, 1);
+        ui_state_date(b, sizeof b, INT64_MAX, 1, 0);
         CHECK(!strcmp(b, "unknown date (other build)"));
     }
 }
@@ -1162,7 +1288,7 @@ static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
 }
 static void test_language_button(void) {
     static const int scales[] = { 80, 100, 125, 150 };
-    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 } };
+    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
     int pills = 0, tags = 0, no_arrow = 0;
     for (size_t v = 0; v < LANG_VIEWS; v++)
         for (size_t u = 0; u < 4; u++)
@@ -1268,7 +1394,7 @@ static void test_language_picker(void) {
 
 /* the row that opens the picker: the longest value whole, at 10 px or more */
 static void test_language_row(void) {
-    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0 } };
+    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0, 0, 0, 0 } };
     for (size_t v = 0; v < LANG_VIEWS; v++)
         for (int lang = ML_EN; lang < ML_COUNT; lang++) {
             UiMetrics m;
@@ -1302,6 +1428,9 @@ int main(void) {
     test_name_entry_latin_no_pad_matches_master();
     test_name_entry_legend_split_balanced();
     test_detail_card();
+    test_too_long();
+    test_value_boxes();
+    test_percent();
     test_slot_boxes();
     test_loss_warning_fits();
     test_state_texts();

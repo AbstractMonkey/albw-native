@@ -1,7 +1,7 @@
 /* PR #152 review round 2 (F2) and round 3 (F5): the Android help line of Esc > File > Game language for Portuguese /
  * Chinese must show where the files go in the Esc menu's detail card. menu_draw draws menu_help() there with
  * ui_draw_wrapped_text, which wraps with ui_text_wrap (the real font advances) and stops at the card's bottom: the
- * compact phone card (72 dp high) holds about 3 lines, and a long line lost the end of the path off its end.
+ * compact phone card (72 to 112 dp high) holds 3 to 5 lines, and a long line lost the end of the path off its end.
  *
  * For phone screens (portrait: the compact card; landscape: the inspector card, with the "Default: System" pill a
  * non-default language shows) this lays the card out with ui_compute_metrics, ui_workspace_compute and ui_detail_compute,
@@ -20,20 +20,6 @@
 #include "ui_layout.h"
 
 static int failures;
-
-/* the lines of s that ui_draw_wrapped_text(box, px, ..., line_gap) draws */
-static int drawn_lines(UiRect box, float px, float line_gap, const UiWrapLines *wl) {
-    if (box.w <= 8.0f || box.h <= px) return 0;
-    float step = px * ui_font_line_height_em() + line_gap;
-    float y = box.y + ui_font_cap_height_em() * px + 2.0f;
-    int n = 0;
-    for (int i = 0; i < wl->line_count; i++) {
-        if (y > box.y + box.h) break;
-        n++;
-        y += step;
-    }
-    return n;
-}
 
 int main(int argc, char **argv) {
     if (argc < 3 || argc % 2 == 0) {
@@ -75,11 +61,10 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < 8; i++) sp[i].enabled = 1;
                 UiWorkspaceLayout wl;
                 ui_workspace_compute(&wl, &m, sp, 8, 0.0f, 3);
-                float dp = m.scale;
-                float sub_px = 12.0f * dp > 12.0f ? 12.0f * dp : 12.0f;
+                float gap = UI_DETAIL_GAP(&m);
                 for (int note = 0; note < 2; note++) {
                     UiDetailLayout d;   /* with the "Default" pill: Portuguese / Chinese are not the default language */
-                    ui_detail_compute(&d, &wl, 0, 1, note);
+                    ui_detail_compute(&d, &wl, "Game language", 0, 1, note ? "Cannot save language. Game unchanged." : NULL, text);
                     UiRect hb = d.help;
                     if (hb.w <= 0.0f) {
                         if (!note && scales[k] == 100) {
@@ -90,8 +75,9 @@ int main(int argc, char **argv) {
                         continue;
                     }
                     UiWrapLines w;
+                    float sub_px = d.help_px;
                     ui_text_wrap(text, sub_px, hb.w, &w);
-                    int shown = drawn_lines(hb, sub_px, 3.0f * dp, &w);
+                    int shown = ui_wrap_shown(&w, hb, sub_px, gap);
                     int end = shown > 0 ? w.start[shown - 1] + w.len[shown - 1] : 0;
                     int dest_shown = dest_end <= end;   /* lines are in order: the path may wrap, not be cut */
                     if (getenv("HELP_FIT_VERBOSE"))
@@ -108,7 +94,7 @@ int main(int argc, char **argv) {
                      * fit, and what shows must be its start (the help line starts with it); not without a note */
                     UiWrapLines pw;
                     ui_text_wrap(dest, sub_px, hb.w, &pw);
-                    int path_fits = drawn_lines(hb, sub_px, 3.0f * dp, &pw) >= pw.line_count;
+                    int path_fits = ui_wrap_shown(&pw, hb, sub_px, gap) >= pw.line_count;
                     if (!dest_shown && !path_fits && note && shown > 0 && at == text) {
                         if (getenv("HELP_FIT_VERBOSE"))
                             printf("menu_help_fit_test: %dx%d pd %.2f ds %.2f ui %d%% with a note: %d lines show, "

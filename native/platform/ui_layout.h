@@ -88,6 +88,8 @@ typedef struct {
     int has_stepper;
     float slider_t;  /* 0..1 */
     int on;          /* a toggle that is on: its value is drawn green */
+    int wide;        /* its values can be long: their box takes what the label leaves (arrows: one place for all values) */
+    float label_w, value_w;   /* what label and value need, in px (ui_row_measure); 0: not known */
 } UiRowSpec;
 
 /* Bytes for a shown text, by kind (menu_lang.h's slots). A Chinese character takes three, an Arabic letter two. Fill
@@ -300,11 +302,31 @@ float ui_text_width(const char *s, float px);
 float ui_text_width_n(const char *s, int max_bytes, float px);
 float ui_text_u16_width(const uint16_t *v, int n, float px);   /* glyphs of ui_text_visual */
 float ui_text_dp(float dp);   /* the size of a text of dp in the menu's language: small Chinese and Arabic text is larger */
-/* the size of a row's value s in `room`: 13 dp, in Chinese 14 where it fits (the 100% beside a slider does not) */
-float ui_value_px(const UiMetrics *m, const char *s, float room);
+float ui_least_dp(float dp);   /* the least size a text gets that is made smaller to fit: dp, in Chinese 13, in Arabic 12 */
+float ui_dp_px(const UiMetrics *m, float dp);   /* dp in pixels, at least dp */
+/* the size of a row's value s in a box w wide, 13 dp (Chinese 14); one that is too long gets a smaller margin (*pad), then
+ * smaller letters, 11 dp at least */
+float ui_value_px(const UiMetrics *m, const char *s, float w, float *pad);
+/* a text in a box: on one line at px, else smaller, but not under min_px, else on two lines where the box is high enough,
+ * else on one, cut */
+typedef struct {
+    float px;
+    int   lines, cut;
+    UiWrapLines wrap;   /* two lines */
+} UiTextLines;
+void ui_text_lines(UiTextLines *t, const char *s, UiRect r, float px, float min_px);
+/* A legend, its pieces parted by "   |   ", in max_w: whole at px, a little smaller (not under min_px), else without whole
+ * pieces, the one before the last first: the last, which closes, stays. Returns the size. */
+float ui_legend_fit(char *out, size_t n, const char *s, float px, float min_px, float max_w);
+/* "60%" as the menu's language writes it ("60 %" in French) */
+void ui_percent(char *buf, size_t n, int percent);
 /* Lines of at most max_w: broken at spaces, in Chinese also between characters, except beside marks that may not start
  * or end a line */
 void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out);
+/* the same, kept from frame to frame: a help text stands there for many, and an Arabic line is shaped per word */
+const UiWrapLines *ui_text_wrap_kept(const char *s, float px, float max_w);
+/* how many of its lines a box shows (ui_draw_wrapped_text) */
+int ui_wrap_shown(const UiWrapLines *l, UiRect box, float px, float line_gap);
 /* ui_text_visual of line i. A line in the middle of a name has neither of its marks and is still the name's. */
 int ui_wrap_visual(const char *s, const UiWrapLines *l, int i, uint16_t *v, int cap);
 /* One line in max_w: the first of the n strings that fits at px, else the last (the shortest) at the size that
@@ -325,9 +347,10 @@ int ui_ne_legend(char *buf, size_t n, int arabic, int pad, const char *confirm, 
                  float px, float max_w, int max_lines, float *fit_px, int *lines);
 
 /* The answers of the save-state interfaces (runtime/savestate.h) in the menu's language: a slot's date from
- * albw_ss_slot_when ("2026-12-22 14:05", with "(other build)"), and the outcome of the last request from
+ * albw_ss_slot_when ("2026-12-22 14:05", with "(other build)"; form: UI_DATE_FORMS), and the outcome of the last request from
  * albw_ss_note_kind, which returns the toast's kind: 0 nothing to say, 1 done, 2 failed. */
-void ui_state_date(char *buf, size_t n, int64_t when, int older);
+#define UI_DATE_FORMS 3   /* whole; without the year; then without "(other build)" too: for a box that has no room */
+void ui_state_date(char *buf, size_t n, int64_t when, int older, int form);
 /* the compiler's __DATE__ ("Dec 22 2026") as "2026-12-22"; one that is not a date stays as it is */
 void ui_build_date(char *buf, size_t n, const char *date);
 int ui_state_note(char *buf, size_t n, int kind, int slot, const char *why);
@@ -388,17 +411,30 @@ void ui_ne_layout_compute_page(UiNeLayout *out, const UiMetrics *m, int page, co
  * label, with the letter switch both of its, fits its button, across (round 3 Q2) and up and down (round 4 W1) */
 float ui_ne_button_px(const UiNeLayout *l, float px);
 
+/* What a row's texts need, for ui_workspace_compute. label: of a row with arrows the one it has when it is not armed */
+void ui_row_measure(UiRowSpec *sp, const UiMetrics *m, const char *label, const char *value);
+UiRect ui_row_label_box(const UiRowLayout *rl, const UiMetrics *m);   /* the label's, beside the "changed" dot */
+float ui_label_min_px(const UiMetrics *m);   /* a label's (ui_text_lines) */
+/* one size for the two buttons of an armed row: px, smaller where a text needs it, down to 10 px */
+float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes, const char *no);
+UiRect ui_footer_box(const UiWorkspaceLayout *wl);   /* the footer's text */
+
 /* The detail card of the selected row (wl->detail_card), top down; a box of zero size is not shown */
 typedef struct {
     UiRect title;   /* the row's label; tall cards only */
     UiRect pill;    /* the conflict line, else the "Default" one */
-    UiRect note;    /* the last action's result */
+    UiRect note;    /* the last action's result, wrapped */
     UiRect help;    /* wrapped */
+    float  px, note_px, help_px;   /* of the pill, note and help; the two get smaller where they do not fit */
     int    tall;    /* room for the title; the pill has a background and the note stands beside it */
 } UiDetailLayout;
-/* Which of them the row has: a key conflict, a value that is not the default, a note. A short card shows one of the
- * conflict and the note, and no "Default" pill. */
-void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified, int note);
+#define UI_DETAIL_GAP(m) (3.0f * (m)->scale)   /* between the lines of note and help */
+/* Which of them the row has: a key conflict, a value that is not the default, a note ("" none), a help text (NULL none).
+ * title: the row's label; one too long for a line gets two. The "Default" pill gives way to a note. A short card shows one of
+ * the conflict and the note, and no "Default" pill. Where note or help would be cut, the title goes (the row says it too),
+ * then they get smaller, then the "Default" pill goes. */
+void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, const char *title, int conflict, int modified,
+                       const char *note, const char *help);
 
 /* The texts outside the rows, the detail card and the name box: their size and the room they have, for the code that
  * draws them and for the tests. `in` is what the box stands in: the window, or as given here. */
@@ -423,6 +459,8 @@ typedef struct {
 } UiSlotBox;
 float ui_slot_px(UiBoxId id, const UiMetrics *m, UiRect in);
 void ui_slot_box(UiSlotBox *out, UiBoxId id, const UiMetrics *m, UiRect in, float text_w);   /* text_w: at ui_slot_px */
+/* the size at which a text as wide as text_w at ui_slot_px fits into room: at most that one, and not much smaller */
+float ui_slot_fit_px(UiBoxId id, const UiMetrics *m, UiRect in, float text_w, float room);
 
 UiHitResult ui_workspace_hit(const UiWorkspaceLayout *wl, float mx, float my);
 
