@@ -570,9 +570,12 @@ def main():
         for c in '\u00a0\u202f':   # an editor typed them itself
             got = g.read_po(lang_, f'msgid "{"x %%" if fmt else "x 1%"}"\nmsgstr "{drawn.replace("~", c)}"\n'.encode()).entries[0]['msgstr']
             expect(f'no-break spaces {lang_} "{drawn}" in the file', got == typed, ascii(got))
-    for lang_, en, s in (('de', 'Slot %d', 'Platz\u00a0%d'), ('it', '50%', '50\u00a0%'), ('de', 'Off', 'Aus\u00a0: x')):
+    for lang_, en, s in (('de', 'Slot %d', 'Platz\u00a0%d'), ('it', '50%', '50\u00a0%'), ('de', 'Off', 'Aus\u00a0: x'),
+                         ('de', 'Slot %02d', 'Platz\u00a0%02d'), ('de', 'Log (%zu KB)', 'Log\u00a0%zu'), ('de', '%-5.1f', 'x\u00a0%-5.1f')):
         got = g.read_po(lang_, f'msgid "{en}"\nmsgstr "{s}"\n'.encode()).entries[0]['msgstr']
         expect(f'no-break space {lang_} "{s}" elsewhere', got == s, ascii(got))
+    got = g.read_po('de', '#, c-format\nmsgid "% i"\nmsgstr "x\u00a0% i"\n'.encode()).entries[0]['msgstr']   # the file's own mark counts
+    expect('no-break space before a conversion the mark names', got == 'x\u00a0% i', ascii(got))
     # a toast's own function: the name is compared, and translated as a plain text
     with tree(*code('static void sample_actions(', TOASTS.format('ui_fmt(g_legend, sizeof g_legend, "%s", TRV(name));'))) as root:
         rc, out = run(root, 'check')
