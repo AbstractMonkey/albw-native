@@ -1203,15 +1203,15 @@ suite_layout() {
                 native/sdk/test/thread_dtor_test.c -o "$TMP/thread_dtor_test" || return 1
             "$TMP/thread_dtor_test" || return 1
         fi
-        # the font headers of tools/gen_menu_font.py, whole and in order
+        clang++ -m"$m" -std=c++17 -O1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
+            -c native/arabic/test/ui_line.cpp -o "$TMP/ui_line$m.o" || return 1
+        # the font headers of tools/gen_menu_font.py, whole and in order, with every character of every translation
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
-            native/platform/ui_layout.c native/platform/test/menu_font_test.c -lm -o "$TMP/menu_font_test$m" || return 1
+            native/platform/ui_layout.c native/platform/test/menu_font_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_font_test$m" || return 1
         "$TMP/menu_font_test$m" || return 1
         # the path of every shown text in every script: glyphs of three atlases, Arabic order (arabic/ui_line.h), cutting,
         # wrapping, the name box, tabs; then the atlases' loader and all that draws a text (ui_draw.c), its fragment shader
         # run as C++, and the change of the language (menu.c), which plat_init calls once
-        clang++ -m"$m" -std=c++17 -O1 -fno-exceptions -fno-rtti -Wall -Wextra -Werror \
-            -c native/arabic/test/ui_line.cpp -o "$TMP/ui_line$m.o" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform \
             native/platform/test/menu_text_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_text_test$m" || return 1
         "$TMP/menu_text_test$m" || return 1

@@ -318,8 +318,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | Font | Noto Sans SC Medium 2.004, SIL OFL 1.1 | Noto Kufi Arabic Regular, as today |
 | Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
-| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the drafts of the seven translations (branch `menu-translations`, 2026-12-23): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
-| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; 211 characters (PR 2) are 1024x320, 150 KB packed and 0.96 MB of text *(measured)* | `menu_font_ar.h`, as today |
+| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the seven translations (PR 3): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
+| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; the 509 characters are 2.4 MB of text *(measured)* | `menu_font_ar.h`, as today |
 
 - **One channel, not Inter's four:** in a copy of the shader's formula it was as good at 12 to 31 px, at a quarter of
   the memory.
@@ -366,7 +366,7 @@ python3 tools/gen_menu_font.py --chinese NotoSansSC-Medium.otf
 
 It reads `zh.po` and the glossary itself; without the font's path it says where the file comes from. The other two atlases
 do not depend on the translations. `menu_font_test.c` checks all three headers: every character once, boxes inside the
-atlas and apart, unpacks to the stated size.
+atlas and apart, unpacks to the stated size; and that every character of every translated text is in one of them.
 
 Builds, CI and translators never run it. The host test checks that every character has a glyph, not that a rebuilt atlas
 is the same bytes.
@@ -787,7 +787,7 @@ fails on:
 - `menu_lang_data.h` that differs from a fresh one.
 
 **`native/platform/test/menu_text_test.c`** (new, with `ui_line.h`), for every language and text:
-- every character has a glyph after shaping: none falls back to `?`; the nine picker names too;
+- (that every character has a glyph after shaping, the picker's names included, is checked by `menu_font_test.c`;)
 - it fits its slot's box, computed by the functions that draw it (`ui_workspace_compute`, `ui_header_compute`,
   `ui_lang_picker_compute`, `ui_detail_compute`, `ui_slot_box`, `ui_ne_layout_compute_page`), at UI scale 100% in
   1920x1080, 1280x720, 1280x800 handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2)
