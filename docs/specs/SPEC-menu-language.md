@@ -670,8 +670,8 @@ detail card of an upright phone is up to 112 dp high instead of 72.
 
 **A question and its buttons** stand side by side where the question is whole there and the buttons' texts are at least 10 dp
 high. Else (`ui_question_place`) the question gets the row's whole width, in one line or two, and the buttons stand below it:
-the row grows as far as the list's height allows, the rows after it move down, and the menu scrolls to it when the question
-comes up (`menu_place_rows`). Without room for buttons of 14 dp below it (560x120) they stay beside it. In a low and narrow window the game language's row has a line for its label too, armed or
+the row grows as far as the list's height allows, the rows after it move down, and the menu keeps it in view as long as the
+question waits (`menu_place_rows`). Without room for buttons of 14 dp below it (560x120) they stay beside it. In a low and narrow window the game language's row has a line for its label too, armed or
 not, so that its arrows stay under the pointer. Upright phones and small windows of the compact style had that already.
 
 **One source for the boxes.** Today `menu_draw` works out the detail card's boxes itself, `ui_osd_draw`,
@@ -707,6 +707,12 @@ While one waits, the footer says "Unsaved progress will be lost!" and nothing el
 happens. `ui_warn_lines` puts both on one line, or on two where that lets them be larger, down to 9 px; if not even that
 fits (a window of 400x240) the keys go and never the warning. `menu_rows_test` fails on a new question without a ruling,
 `ui_layout_test` measures the footer in every window and menu style.
+
+**When a question is answered, and when it is over** (branch `menu-questions`). An answer counts once the question has been on
+the screen for 350 ms, counted from the end of the buffer swap (`menu_confirm_ready`): the second press of a double press is
+none. The question is over when another row is selected or pressed, when the section, the search or the language picker is
+opened, when the list is scrolled, and after 3 s (save folder) or 8 s (update) (`menu_confirm_check`). The pointer selects no
+row while a question waits: on its way to Confirm it passes over others.
 
 | Text | Was | Now |
 |---|---|---|
@@ -897,6 +903,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `ui_menu_check.py` | `menu_game_language()`; `MI_MENU_LANG` in `REQUIRED`, both platforms; `--android-lang-help` reads through `TR` and prints the two path texts in every language for `menu_help_fit_test` |
 | `qol_test.c` | search: folded accents |
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
+| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question; the switch of the save folder with files that cannot be read, written or put in place |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
@@ -1249,3 +1256,20 @@ from before this work: they have a PR of their own, from `master` (branch `menu-
 
 No character is new: the Chinese atlas is the same. The questions were looked at in the game too, at 400x240 and at 640x480 with a
 display scale of 1.5, a menu of 150% and a controller, in all eight languages (Linux, llvmpipe); not on a device.
+
+### 14.10 Questions that wait: `menu-questions`, merged here
+
+The branch answers the findings on armed questions of 14.9. An independent check of it drove the real `menu.c` and `vpad.c` with
+random events and made every file operation of a save-folder switch fail in turn: no action without its own question, no save
+lost. Its findings, each shown by a failing test first:
+
+| Finding | Ruling | Where |
+|---|---|---|
+| F1 the pointer, on its way to Confirm, ends the question when it passes over another row | accepted: it selects none meanwhile | 6.4 |
+| F2 the test does not pin the 350 ms, and one of its checks cannot fail | accepted: 340 and 360 ms, a menu that cannot be drawn | 8 |
+| F3 a failed `fsync` counts as a copy | accepted: it is a failed one, as in `save_guard.h` | |
+| F4 a press made while the question's first picture hangs in the buffer swap answers it | accepted: the time starts after the swap | 6.4 |
+| F5 a file cannot take its place, and those before it cannot be put back: a mix of two save folders, and no word of it | accepted: the note names the folder in `save-backup/` with the old ones (one new text). A process that ends between two renames still leaves a mix; the old saves are whole in that folder | |
+| F6 Enter on a search result and a click in one poll: the click is looked up in the old picture | accepted, though older than this work | |
+
+The new text uses no new character.

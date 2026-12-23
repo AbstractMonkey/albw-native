@@ -106,7 +106,7 @@ void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputM
 
 static int set_armed(void);
 static UiWorkspaceLayout g_menu_wl;
-static int g_menu_ensured_sec, g_menu_ensured_sel, g_menu_ensured_ask;
+static int g_menu_ensured_sec, g_menu_ensured_sel;
 static float g_menu_scroll_y;
 static char g_menu_note[UI_NOTE_BYTES], g_menu_note_live[UI_NOTE_BYTES];
 static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
@@ -231,7 +231,6 @@ static void test_questions(void) {
         line = __LINE__;
         if (menu_loss_question() != -1) FAIL("a loss with no question");
         menu_arm_confirm(mi);
-        if (mi == MI_UPD_INSTALL) g_upd_install_armed_ns = g_confirm_armed_ns;
         UiRowSpec sp = row(mi, NULL, NULL);
         int loses = sp.armed && mi != MI_BIND_RESET;   /* a new question that loses nothing belongs here */
         if (menu_loss_question() != (loses ? mi : -1)) FAIL("item %d: %s about unsaved progress", mi, loses ? "no word" : "a word");
@@ -247,13 +246,9 @@ static void test_questions(void) {
     menu_arm_confirm(MI_RESET);
     ROW(MI_RESET, "Restart from boot now?", "Restart");
     menu_arm_confirm(MI_UPD_INSTALL);
-    g_upd_install_armed_ns = g_confirm_armed_ns;
     ROW(MI_UPD_INSTALL, "Quit & update now?", "Install");
     upd_version = "v0.8.0";
     ROW(MI_UPD_INSTALL, "Quit & update to v0.8.0?", "Install");
-    ticks += 8000000000ull;   /* it waits for 8 s */
-    line = __LINE__;
-    if (menu_loss_question() != -1) FAIL("a loss with a question that has ended");
     upd_version = NULL;
     /* the footer's keys, as the row's buttons are called; a finger has those */
     static const char *const keys[3][2] = { { "Enter Confirm   |   Esc Cancel", "Enter Restart   |   Esc Cancel" },

@@ -212,6 +212,8 @@ static const int full_rows[UI_SEC_COUNT][20] = {   /* 0 ends */
     { MI_PLAIN + 22, MI_PLAIN + 23, MI_PLAIN + 24, MI_PLAIN + 25, MI_PLAIN + 26, MI_PLAIN + 27, MI_PLAIN + 28 },
 };
 static void menu_disarm_confirm(void) { g_confirm_mi = -1; }
+static void menu_confirm_check(void) {}   /* (the questions: menu_confirm_test.c) */
+static void menu_confirm_shown(void) {}
 static void menu_update_sync(void) {}
 /* 100 x 100 pixels: the menu with the row in its middle, a slider in the row's right half for MI_ZOOM */
 static int menu_collect_items(int sec, int *out, int max_n);
@@ -306,7 +308,6 @@ static int unexpected(const char *what, ...) {
 #define menu_adjust UNEXPECTED
 #define menu_reset_item UNEXPECTED
 #define menu_exec_confirm UNEXPECTED
-#define menu_confirm_click_ready UNEXPECTED
 #define menu_wheel_scroll UNEXPECTED
 #define input_active_pad_left UNEXPECTED
 #define input_toggle_actions UNEXPECTED

@@ -470,6 +470,13 @@ msgid "Cannot open folder: %s"
 msgstr "无法打开文件夹：%s"
 
 #. note
+#. only some of the game's saves could be replaced by another save folder's; save-backup is a folder, %s the one in it with the saves from before, e.g. "1766500000"
+#: native/platform/menu.c
+#, c-format
+msgid "Only some saves were replaced; the old ones are in save-backup/%s"
+msgstr "只替换了部分存档；原存档在 save-backup/%s 中"
+
+#. note
 #. a save set is a folder of practice saves; %s is where they go, e.g. "~/.local/share/albw-port/save-sets"
 #: native/platform/menu.c
 #, c-format
@@ -477,16 +484,16 @@ msgid "No save sets: add folders to %s"
 msgstr "没有存档集：请将文件夹放入 %s"
 
 #. note
-#: native/platform/menu.c
-msgid "Backup failed: save files left unchanged"
-msgstr "备份失败：存档未作任何更改"
-
-#. note
 #. %s is the name of a save set, e.g. "any-percent"
 #: native/platform/menu.c
 #, c-format
 msgid "Set %s has no Save_*.bin files"
 msgstr "存档集 %s 中没有 Save_*.bin 文件"
+
+#. note
+#: native/platform/menu.c
+msgid "Backup failed: save files left unchanged"
+msgstr "备份失败：存档未作任何更改"
 
 #. note
 #. the distance of the camera (the row "Camera zoom out"); Preview is the small picture of the game at the right

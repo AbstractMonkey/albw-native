@@ -135,7 +135,6 @@ static void state(int k, int l) {
         upd_version = k == 23 ? NULL : "v0.8.0", upd_install = 1;
         menu_arm_confirm(mi);
         if (mi == MI_LANG) pending_language = 7;
-        if (mi == MI_UPD_INSTALL) g_upd_install_armed_ns = g_confirm_armed_ns;
     } else if (k == 24 || k == 25) {   /* an update whose version is not known */
         upd_version = NULL, upd_notice = k == 24 ? ALBW_UPD_NOTICE_SKIPPED : ALBW_UPD_NOTICE_SHOW;
         c->preset = LAYOUT_TOP_ONLY;
