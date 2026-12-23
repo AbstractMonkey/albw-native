@@ -253,7 +253,8 @@ int ui_text_rtl(void) { return g_ui_rtl; }
 /* a right-to-left letter in s, before the line's end */
 static int ui_has_rtl(const char *s, const char *end) {
     for (const unsigned char *p = (const unsigned char *)s; (!end || (const char *)p < end) && *p && *p != '\n' && *p != '\r'; p++)
-        if ((*p >= 0xD6u && *p <= 0xDFu) || *p == 0xE0u || (*p == 0xEFu && p[1] >= 0xACu && p[1] <= 0xBBu)) return 1;
+        if ((*p >= 0xD6u && *p <= 0xDFu) || *p == 0xE0u || (*p == 0xEFu && (!end || (const char *)p + 1 < end) && p[1] >= 0xACu && p[1] <= 0xBBu))
+            return 1;
     return 0;
 }
 
@@ -265,13 +266,14 @@ const char *ui_name(char *buf, size_t n, const char *name) {
     return buf;
 }
 
-/* ui_text_visual, with "…" behind s when it is cut */
-static int ui_visual(const char *s, int max_bytes, int cut, uint16_t *v, int cap) {
+/* ui_text_visual, with "…" behind s when it is cut; name: s begins inside a name (UI_NAME) */
+static int ui_visual(const char *s, int max_bytes, int cut, int name, uint16_t *v, int cap) {
     if (!s || max_bytes == 0) return 0;
     const char *end = max_bytes > 0 ? s + max_bytes : NULL;
     if (!*s || (!g_ui_rtl && !ui_has_rtl(s, end))) return 0;
     uint16_t line[UI_LINE_UNITS];
-    int n = 0, name = 0;   /* inside a name (UI_NAME) */
+    int n = 0;
+    if (name) line[n++] = 0x2066u;
     for (uint32_t cp; n < UI_LINE_UNITS - 2 && (cp = ui_utf8_next_n(&s, end)) && cp != '\n' && cp != '\r';) {
         line[n++] = (uint16_t)(cp <= 0xFFFFu ? cp : 0xFFFDu);
         if (cp == 0x2066u || cp == 0x2069u) name = cp == 0x2066u;
@@ -281,7 +283,7 @@ static int ui_visual(const char *s, int max_bytes, int cut, uint16_t *v, int cap
     return rtl_ui_line(line, n, g_ui_rtl ? 1 : -1, g_ui_rtl, v, cap, NULL);
 }
 
-int ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap) { return ui_visual(s, max_bytes, 0, v, cap); }
+int ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap) { return ui_visual(s, max_bytes, 0, 0, v, cap); }
 
 float ui_text_u16_width(const uint16_t *v, int n, float px) {
     float w = 0.0f;
@@ -325,7 +327,7 @@ float ui_text_width(const char *s, float px) {
 /* the width of the first `bytes` of s with the cut sign behind them */
 static float ui_cut_width(const char *s, int bytes, float px) {
     uint16_t v[UI_LINE_UNITS];
-    int n = ui_visual(s, bytes, 1, v, UI_LINE_UNITS);
+    int n = ui_visual(s, bytes, 1, 0, v, UI_LINE_UNITS);
     return n ? ui_text_u16_width(v, n, px) : ui_text_width_n(s, bytes, px) + ui_text_width(UI_CUT, px);
 }
 
@@ -343,6 +345,10 @@ static int ui_longest_start(const char *s, int n, float px, float max_w, int cut
         if (w <= max_w) lo = mid;
         else hi = mid;
     }
+    /* the next letter can make the last one narrower ("خانة فا" fits where "خانة ف" does not): two letters further at most,
+     * in every text of the menu */
+    for (int i = lo + 1, last = lo + 4; i <= last && i <= letters; i++)
+        if ((cut ? ui_cut_width(s, at[i], px) : ui_text_width_n(s, at[i], px)) <= max_w) lo = i;
     return at[lo];
 }
 
@@ -378,7 +384,7 @@ UI_NOINLINE void ui_text_fit(const char *s, float px, float max_w, UiTextFit *f)
 }
 
 int ui_text_fit_visual(const char *s, const UiTextFit *f, uint16_t *v, int cap) {
-    return ui_visual(s, f->bytes, f->cut, v, cap);
+    return ui_visual(s, f->bytes, f->cut, 0, v, cap);
 }
 
 float ui_text_place(UiRect r, int align, float pad, float px, const char *s, UiTextFit *f) {
@@ -605,6 +611,10 @@ static int ui_wrap_shaped(const char *s, int n, float px, float max_w) {
     return fit;
 }
 
+int ui_wrap_visual(const char *s, const UiWrapLines *l, int i, uint16_t *v, int cap) {
+    return ui_visual(s + l->start[i], l->len[i], 0, l->in_name >> i & 1u, v, cap);
+}
+
 UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out) {
     memset(out, 0, sizeof(*out));
     if (!s || !*s || px <= 0.0f) return;
@@ -612,6 +622,9 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
 
     int total_len = (int)strlen(s);
     int line_start = 0;
+    int zh = 0;     /* a character that ui_zh_break is about; the lines of a text without one stay as they always were */
+    int name = 0;   /* inside a name (UI_NAME) */
+    for (const char *p = s; !zh && *p;) zh = ui_utf8_next(&p) >= 0x2E80u;
     while (line_start < total_len && out->line_count < UI_WRAP_MAX_LINES) {
         while (line_start < total_len && s[line_start] == ' ') line_start++;
         if (line_start >= total_len) break;
@@ -628,6 +641,11 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
             out->start[idx] = line_start;
             out->len[idx] = ui_wrap_shaped(s + line_start, para, px, max_w);
             out->width[idx] = ui_text_width_n(s + line_start, out->len[idx], px);
+            out->in_name |= (uint32_t)name << idx;
+            for (const char *p = s + line_start, *end = p + out->len[idx]; p < end;) {
+                uint32_t cp = ui_utf8_next_n(&p, end);
+                if (cp == 0x2066u || cp == 0x2069u) name = cp == 0x2066u;
+            }
             line_start += out->len[idx];
             continue;
         }
@@ -646,6 +664,7 @@ UI_NOINLINE void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines 
             float kw = ui_font_kern(prev, cp) * px;
             float gw = ui_glyph(cp, &atlas)->adv * px;
             if (prev && prev != ' ' && cp != ' ' && ui_zh_break(prev, cp)) last_break = cur_off;
+            if (zh && cp == ' ') last_break = cur_off;   /* the word before it fits, whether or not the space does */
             if (cur_off > line_start && (w + kw + gw) > max_w) {
                 break_pos = last_break > line_start ? last_break : cur_off;
                 break;

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is merged, its reviews answered (14.2 to 14.5); PR 2 (branch `menu-fonts`) is in review; PR 3 is built on it, with the corrected English texts (14.6)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is merged, its reviews answered (14.2 to 14.5); PR 2 (branch `menu-fonts`) is in review; PR 3 is built on it, with the corrected English texts (14.7)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -329,7 +329,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
   reads them as it reads today's Arabic one. One loader, `ui_script_atlas_ready(which)`, replaces `ui_ar_atlas_ready`.
   A loaded atlas stays until the GL context goes (the reset that calls `plat_qol_gl_reset`).
 - **The loader checks what it did.** Unpack; `gl_err_drain()` (older errors are not its own); create the texture (name 0
-  is a failure), set it up and upload; `gl_err_drain()` again (`gl.h:160`: every GL error goes through these wrappers).
+  is a failure), bind it and ask which one is bound (GL keeps the one before when it refuses, and no write may reach that),
+  set it up and upload; `gl_err_drain()` again (`gl.h:160`: every GL error goes through these wrappers).
   On every way out it restores the active unit, that unit's binding, the unpack buffer and `GL_UNPACK_*`
   (`qol_plat.c:1021` shows how). On a failure it also deletes the texture, frees the memory and remembers the failure
   until the GL context is reset; the log says whether unpacking or uploading failed.
@@ -389,9 +390,11 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   to U+064A, and a letter's width depends on its neighbours, so today's loops (add one character's advance at a time:
   `ui_text_wrap`, `ui_text_clipped_left`) would add up the width of `?`. For a text that holds Arabic, `ui_text_wrap`
   breaks only at spaces and measures each candidate line as a whole, word by word (a space ends joining); a cut takes
-  whole letters off the logical end, shapes again, then adds "…". A path wider than the line is broken where both parts
-  keep their order: not behind a loose `.`, `-` or `_`, nor inside a pair of brackets. `ui_draw_wrapped_text` keeps its
-  last result (text, language, size, width), because the help text would otherwise be wrapped again on every frame.
+  whole letters off the logical end, shapes again, then adds "…". A longer start can be narrower ("خانة فا" than "خانة ف"),
+  so the search also tries the next four letters; two were enough in every text of `ar.po` *(measured)*. A path wider
+  than the line is broken where both parts keep their order: not behind a loose `.`, `-` or `_`, nor inside a pair of
+  brackets. `ui_draw_wrapped_text` keeps its last result (text, language, size, width), because the help text would
+  otherwise be wrapped again on every frame.
 - **Chinese line breaks** (`ui_text_wrap`): a break is allowed at a space and next to any character from U+2E80 on,
   except
   - before `、 。 ， ． ： ； ！ ？ ） 》 〉 」 』 】 〕 〗 ］ ｝ ’ ” — – … · ‧ ～ ／ ％ ‰ ° %` and the half-width
@@ -402,8 +405,9 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   The last allowed break before the edge is taken, never only the last space, so a Latin word or a number is not cut.
   Text without such characters wraps as today. The lists follow 6.1.1 (strict level) and 6.1.2 of W3C's [Requirements for
   Chinese Text Layout](https://www.w3.org/TR/clreq/), read on 2026-12-22. That text names the kinds of marks; the
-  half-width forms were added here. A space is a break also behind a `/`, and a word that is wider than the line with its
-  brackets is still cut.
+  half-width forms were added here. A space is a break also behind a `/`, and after a word that fits when the space
+  itself does not (in a text without Chinese the word then goes to the next line, as today); and a word that is wider
+  than the line with its brackets is still cut.
 - **Chinese sizes:** small text 14 dp instead of 12, values 14 instead of 13, body 15 instead of 14; at 12 px, dense
   characters are a blur in any font. Chinese texts are about 0.7 times as long as English, which pays for it.
   Smaller texts (badges 10.5, preview note 11.5, the name box's legend 11) get 14 dp too. A value that does not fit at
@@ -448,7 +452,8 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`), and so do the reasons in English behind a
   message (`thread 3 is busy: file` has a colon, `unknown action "JUMP"` ends with a quote): in an Arabic menu it puts them
   between U+2066 and U+2069, and `rtl_ui_line` treats what stands there as letters of one run and leaves the two marks
-  out. In other languages, in the bug report, and for a name with Arabic or Hebrew letters nothing is added.
+  out. A line in the middle of a name has neither mark; `UiWrapLines.in_name` tells it apart. In other languages, in the
+  bug report, and for a name with Arabic or Hebrew letters nothing is added.
 
   Translators never type an invisible mark, and code only with `UI_NAME()`. The rule was tried on real menu lines with the
   repo's own bidi code (test vectors, section 8).
@@ -697,7 +702,7 @@ fits (a window of 400x240) the keys go and never the warning. `menu_rows_test` f
 | update status | not drawn: an action row has no value box; values with "(Enter: ...)" | drawn, and short enough for the box |
 
 **No English label or value of a setting is renamed** (Game language showing own names, 4.3, is part of the picker). Questions,
-notes, help, toasts and results are corrected where they were not true (the table above; section 14.6). What is unclear
+notes, help, toasts and results are corrected where they were not true (the table above; section 14.7). What is unclear
 in English gets a clearer help text, in PR 1, before seven languages copy it, and a `TR:` comment that tells translators
 what the label means. A help line quotes a value in the row's own word.
 
@@ -800,8 +805,8 @@ fails on:
 - it is under its slot's `UI_*_BYTES` with the examples filled in; the conflict line with every action in it is cut but
   stays valid UTF-8;
 - Arabic wrap: every line is as wide as it is drawn and inside the box, and no base letter is ever asked of `ui_glyph`;
-- Chinese wrap: "使用 120 Hz 显示器时，画面更流畅。" at every width from 60 to 400 px: no line starts or ends with a forbidden
-  mark, "120" and "Hz" are never cut;
+- Chinese wrap: "启用 120 Hz 显示后，画面更平滑。" and four more, all with glyphs, at every width from 60 to 400 px: no line
+  starts or ends with a forbidden mark, "120" and "Hz" are never cut, and no line could hold more;
 - Arabic order, as glyphs from left to right (`aa` = an Arabic word):
 
 | Typed | Drawn |
@@ -824,11 +829,12 @@ fails on:
 | `aa = [ (aa aa)`, the key `[` with `UI_NAME()` | `(aa aa) [ = aa` |
 
 **`native/platform/test/menu_atlas_test.c`** (new): the part of `ui_draw.c` that draws text, with a mock GL. The loader,
-one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the upload reports an error; an error was pending
-before (not the loader's); all well. After each: binding, active unit and unpack state as before, no texture left over
-after a failure, no second try before the context reset, one after it. The drawing: every glyph samples its own atlas and
-gets the colour Inter's path of the shader gives (`ui_fs_cpu.cpp` runs the shader's text as C++), with and without a halo;
-the textures go and come with the GL context; a wrapped text is wrapped anew when text, size, width or language change.
+one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the new texture cannot be bound (no write at all); the
+upload reports an error; an error was pending before (not the loader's); all well. After each: binding, active unit and
+unpack state as before, no texture left over after a failure, no second try before the context reset, one after it. The
+drawing: every glyph samples its own atlas and gets the colour Inter's path of the shader gives (`ui_fs_cpu.cpp` runs
+the shader's text as C++), with and without a halo; the textures go and come with the GL context; a wrapped text is
+wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
 English); `menu_lang_force_english`.
@@ -1128,7 +1134,21 @@ by a failing test first.
 | G6 `if (name == NULL)` is reported as a change of the name | a comparison is none | 8 |
 | G7 messages with examples that do not compile; an unnamed invisible character; a no-break space before a percent sign refused | whole calls with a slot; its name and what to type; read as a normal space where the script puts its own | 6.2 |
 
-### 14.6 The English source, before PR 3
+### 14.6 PR 2
+
+Author family: Claude (Anthropic). Reviewer family: OpenAI (GPT-6.3 Astra), on PR #200 at `98f4ea9f`. All six findings are
+accepted, each shown by a failing test first.
+
+| Finding | Answer | Where |
+|---|---|---|
+| F1 when `glBindTexture` fails, the loader writes into the texture bound before | the binding is read back; a refused one is a failed load without a write | 5.2, 8 |
+| F2 a word that fits goes to the next line when the space after it does not fit: a Chinese help text needed four lines, of which three are drawn | the space counts first, in a text with Chinese. All others keep their lines: compared at 0.5 million widths for each of six languages | 5.3, 8 |
+| F3 the search for right-to-left letters reads one byte past a text of given length | not read | 8 |
+| F4 an Arabic text is cut too early, because a longer start can be narrower | the next four letters are tried too | 5.3, 8 |
+| F5 a name wrapped over three lines or more has its signs the wrong way round on the lines between | the lines know that they begin inside a name | 5.4, 8 |
+| F6 `menu_text_test` fails where `char` is unsigned, and its Chinese samples have characters without a glyph | ASCII words are asked for as such, the suite runs it with `-funsigned-char` too; every Chinese sample is checked for its glyphs first | 8 |
+
+### 14.7 The English source, before PR 3
 
 Reviewer family: OpenAI (Codex, GPT-6.3 Astra), two reviews of the first translations. What both found wrong in the English
 itself was checked against the code and corrected there first; the translations follow.

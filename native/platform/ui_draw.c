@@ -173,8 +173,13 @@ static UI_DRAW_NOINLINE int ui_script_atlas_ready(int which) {
     glBindBuffer(0x88EC /* PIXEL_UNPACK_BUFFER */, 0);
     GLuint tex = 0;
     glGenTextures(1, &tex);
+    GLint now = 0;
     if (tex) {
         glBindTexture(GL_TEXTURE_2D, tex);
+        glGetIntegerv(0x8069, &now);
+    }
+    int ok = tex && (GLuint)now == tex;   /* a bind that GL refuses leaves the texture before: not one write into that */
+    if (ok) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -188,7 +193,7 @@ static UI_DRAW_NOINLINE int ui_script_atlas_ready(int which) {
     glBindBuffer(0x88EC, (GLuint)buffer);
     for (int i = 0; i < 4; i++) glPixelStorei(unpack[i], was[i]);
     free(plane);
-    if (!tex || err) {
+    if (!ok || err) {
         if (tex) glDeleteTextures(1, &tex);
         g_ui_script[which].failed = 1;
         fprintf(stderr, "ui: no %s letters: the upload failed (GL error 0x%X)\n", name, (unsigned)err);
@@ -587,7 +592,11 @@ static UI_DRAW_NOINLINE void ui_draw_wrapped_text(UiRect box, float px, UiCol c,
     float y = box.y + ui_font_cap_height_em() * px + 2.0f;
     for (int i = 0; i < wl->line_count; i++) {
         if (y > box.y + box.h) break;
-        ui_text_n(ui_text_rtl() ? box.x + box.w - wl->width[i] : box.x, y, px, c, s + wl->start[i], wl->len[i]);
+        uint16_t v[UI_LINE_UNITS];
+        int n = ui_wrap_visual(s, wl, i, v, UI_LINE_UNITS);
+        float x = ui_text_rtl() ? box.x + box.w - wl->width[i] : box.x;
+        if (n) ui_text_u16(x, y, px, c, v, n);
+        else ui_text_n(x, y, px, c, s + wl->start[i], wl->len[i]);
         y += step;
     }
 }

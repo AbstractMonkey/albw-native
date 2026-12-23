@@ -148,6 +148,14 @@ static void test_arabic_order(void) {
     CHECK(ui_text_visual("", -1, v, 8) == 0 && ui_text_visual(NULL, -1, v, 8) == 0 && ui_text_visual(word[1], 0, v, 8) == 0, "nothing");
     CHECK(ui_text_visual(word[1], 2, v, 8) == 1 && v[0] == 0xFEA1, "the first letter alone: isolated");
     CHECK(ui_text_visual("سلام\nx", -1, v, 8) == 3 && v[1] == 0xFEFC, "a line ends at its line end; lam-alef is one glyph");
+    /* the first byte of a letter whose others are not the text's: neither read nor a right-to-left letter's */
+    char *one = malloc(1);
+    CHECK(one != NULL, "memory");
+    *one = (char)0xEF;
+    CHECK(ui_text_visual(one, 1, v, 8) == 0 && ui_text_width_n(one, 1, 14.0f) == ui_text_width("?", 14.0f), "one byte");
+    free(one);
+    CHECK(ui_text_visual("\xef\xac\x9d", 1, v, 8) == 0, "the first byte of U+FB1D");
+    CHECK(ui_text_visual("\xef\xac\x9d", 3, v, 8) == 1, "U+FB1D");
     char s[2000];   /* longer than a line can be: cut, nothing written past it */
     uint16_t big[UI_LINE_UNITS + 1];
     big[UI_LINE_UNITS] = 0x5A5A;
@@ -213,7 +221,8 @@ static int loose(char c) { return c && strchr(" -_.,:;/(|~", c) != NULL; }
 
 static void test_fit(void) {
     static const char *const text[] = {
-        "حفظ الحالة 3 من 10 (Xbox Wireless Controller)", "سلام", "Reset bindings for all controllers",
+        "حفظ الحالة 3 من 10 (Xbox Wireless Controller)", "سلام", "خانة فارغة", "أعلى/أسفل: حرف، يمين: إضافة",
+        "Reset bindings for all controllers",
         "取消 确定 120 Hz 取消确定", "~/.local/state/albw-port/last-run.log",
     };
     for (int l = ML_EN; l <= ML_AR; l += ML_AR - ML_EN)
@@ -233,15 +242,18 @@ static void test_fit(void) {
                 ui_utf8_trim(part);
                 CHECK((int)strlen(part) == f.bytes, "a letter cut in half");
                 UiTextFit more = f;
-                while ((l == ML_AR || t < 2) && loose(s[more.bytes])) more.bytes++;
+                while ((l == ML_AR || t < 4) && loose(s[more.bytes])) more.bytes++;
                 more.bytes = next_letter(s, more.bytes);
                 int lead = 0;
                 while (loose(s[lead])) lead++;
-                CHECK((l == ML_EN && t >= 2) || f.bytes <= lead || !loose(s[f.bytes - 1]), "\"%s\" ends with a loose sign", part);
-                CHECK(ui_cut_width(s, more.bytes, 14.0f) > w - 0.01f, "\"%s\" could be longer in %.1f px", part, w);
+                CHECK((l == ML_EN && t >= 4) || f.bytes <= lead || !loose(s[f.bytes - 1]), "\"%s\" ends with a loose sign", part);
+                for (;; more.bytes = next_letter(s, more.bytes)) {   /* a longer start can be narrower: "ف" before "ا" */
+                    CHECK(ui_cut_width(s, more.bytes, 14.0f) > w - 0.01f, "\"%s\" could have %d bytes in %.1f px", part, more.bytes, w);
+                    if (more.bytes == (int)strlen(s)) break;
+                }
                 uint16_t v[UI_LINE_UNITS];
                 int n = ui_text_fit_visual(s, &f, v, UI_LINE_UNITS), atlas;
-                CHECK((n > 0) == (l == ML_AR && f.bytes > 0) || t < 2, "visual only in an Arabic menu");
+                CHECK((n > 0) == (l == ML_AR && f.bytes > 0) || t < 4, "visual only in an Arabic menu");
                 if (!n) continue;
                 CHECK(fabsf(ui_text_u16_width(v, n, 14.0f) - f.width) < 0.01f, "measured as it is drawn");
                 CHECK(v[0] == 0x2026, "the cut is at the left end");
@@ -339,7 +351,7 @@ static void test_wrap_arabic(void) {
     /* a note with a key in it, broken anywhere: the key's sign is never mirrored */
     char note[200];
     snprintf(note, sizeof note, "%s %s = %s (%s)", word[1], word[2], UI_NAME("Keypad (, Left Shift, ["), word[3]);
-    for (float w = 90.0f; w < 400.0f; w += 1.0f) {
+    for (float w = 50.0f; w < 400.0f; w += 1.0f) {
         UiWrapLines l;
         ui_text_wrap(note, 14.0f, w, &l);
         check_lines(note, &l, 14.0f, w);
@@ -350,7 +362,8 @@ static void test_wrap_arabic(void) {
         int sign[4] = { 0 };
         for (int i = 0; i < l.line_count; i++) {
             uint16_t v[UI_LINE_UNITS];
-            int n = ui_text_visual(note + l.start[i], l.len[i], v, UI_LINE_UNITS);
+            int n = ui_wrap_visual(note, &l, i, v, UI_LINE_UNITS);
+            CHECK(fabsf(ui_text_u16_width(v, n, 14.0f) - l.width[i]) < 0.01f, "%.0f px: line %d is as wide as it is drawn", w, i);
             for (int k = 0; k < n; k++) sign[0] += v[k] == '[', sign[1] += v[k] == ']', sign[2] += v[k] == '(', sign[3] += v[k] == ')';
         }
         CHECK(sign[0] == 1 && !sign[1] && sign[2] == 2 && sign[3] == 1, "%.0f px: signs %d %d %d %d", w, sign[0], sign[1], sign[2], sign[3]);
@@ -368,14 +381,36 @@ static uint32_t last_cp(const char *s, int n) {
     return ui_utf8_next(&p);
 }
 
+/* a sample with a character that no atlas has would be measured with "?" in its place */
+static void check_glyphs(const char *s) {
+    int atlas;
+    for (uint32_t cp; (cp = ui_utf8_next(&s)) != 0;)
+        CHECK(ui_glyph(cp, &atlas)->cp == cp, "the sample's U+%04X has no glyph", (unsigned)cp);
+}
+
+static int ascii_word(char c) { return c > ' ' && c < 0x7F; }   /* char is unsigned on ARM */
+
+/* where the line that ends at s[at] could have ended next: the next space, or the next place between two characters */
+static int next_break(const char *s, int at) {
+    const char *p = s + at;
+    uint32_t prev = ui_utf8_next(&p), cp;
+    for (;; prev = cp) {
+        int here = (int)(p - s);
+        if (!(cp = ui_utf8_next(&p)) || cp == ' ' || (prev != ' ' && ui_zh_break(prev, cp))) return here;
+    }
+}
+
 static void test_wrap_chinese(void) {
     static const char *const text[] = {
-        "使用 120 Hz 显示器时，画面更流畅。",
-        "文件（save-sets/）保存在“ALBW”中，重启后生效……请确认——之后按 Enter：100% 完成！",
-        "重启游戏?未保存(100%)的进度会丢失",
-        "手柄：上/下选字母，左／右移动，周一–周五，关闭",
+        "启用 120 Hz 显示后，画面更平滑。",
+        "备份（save-sets/）放回“ALBW”中，重启后更新……请确认——之后按 Enter：100% 显示！",
+        "重启游戏?未保存(100%)进度清除",
+        "手柄：上/下选字，右/回退出，按键–文字，关闭",
+        "Enter / A：绑定。Delete：清除。Backspace / X：恢复默认。T / 按下右摇杆：打开、关闭“Hold to Run”（按 Shift 停用）。",
     };
     lang(ML_ZH);
+    for (int t = 0; t < LEN(text); t++) check_glyphs(text[t]);
+    CHECK(!ui_zh_break(0x4E0A, 0xFF0F) && !ui_zh_break(0xFF0F, 0x4E0A), "no break beside a full-width slash (it has no glyph)");
     for (int t = 0; t < LEN(text); t++)
         for (float w = t ? 100.0f : 60.0f; w <= 400.0f; w += 1.0f) {   /* text 1 has a word and its brackets of 97 px */
             UiWrapLines l;
@@ -386,9 +421,13 @@ static void test_wrap_chinese(void) {
                 const char *p = s + l.start[i];
                 int end = l.start[i] + l.len[i];
                 uint32_t first = ui_utf8_next(&p), last = last_cp(s + l.start[i], l.len[i]);
-                CHECK(!ui_cp_in(first, "、。，：；！？）》」』】’”—–…·／/%.,:;!?)") || !i, "%.0f px: line %d of %d starts with U+%04X", w, i, t, (unsigned)first);
-                CHECK(!ui_cp_in(last, "（《「『【‘“(／/"), "%.0f px: line %d of %d ends with U+%04X", w, i, t, (unsigned)last);
-                CHECK(i + 1 == l.line_count || !(s[end - 1] > ' ' && s[end] > ' '), "%.0f px: a word or number is cut in \"%s\"", w, s);
+                CHECK(!ui_cp_in(first, "、。，：；！？）》」』】’”—–…·／/%.,:;!?)") || !i || s[l.start[i] - 1] == ' ', "%.0f px: line %d of %d starts with U+%04X", w, i, t, (unsigned)first);
+                CHECK(!ui_cp_in(last, "（《「『【‘“(／/") || s[end] == ' ', "%.0f px: line %d of %d ends with U+%04X", w, i, t, (unsigned)last);
+                CHECK(i + 1 == l.line_count || !(ascii_word(s[end - 1]) && ascii_word(s[end])), "%.0f px: a word or number is cut in \"%s\"", w, s);
+                if (i + 1 == l.line_count) continue;
+                int longer = next_break(s, end) - l.start[i];
+                CHECK(ui_text_width_n(s + l.start[i], longer, 14.0f) > w - 0.01f, "%.0f px: line %d, \"%.*s\", could be \"%.*s\"", w, i,
+                      l.len[i], s + l.start[i], longer, s + l.start[i]);
             }
         }
     lang(ML_EN);
@@ -396,22 +435,25 @@ static void test_wrap_chinese(void) {
     ui_text_wrap("abcdefghijklmnopqrstuvwxyz", 14.0f, 60.0f, &l);
     CHECK(l.line_count >= 3, "a long word: %d lines", l.line_count);
     check_lines("abcdefghijklmnopqrstuvwxyz", &l, 14.0f, 60.0f);
+    /* without Chinese the space after a word counts too, as before (English must look the same) */
+    ui_text_wrap("one two three", 14.0f, ui_text_width("one two", 14.0f) + 1.0f, &l);
+    CHECK(l.line_count == 3 && l.len[0] == 3, "English lines as they were: %d", l.line_count);
 }
 
 /* ---- the name box in every script */
 static Sample g_table[] = {
-    { "Space", { [ML_AR] = "مسافة", [ML_ZH] = "空格" } },
-    { "Delete", { [ML_DE] = "Entfernen", [ML_AR] = "حذف", [ML_ZH] = "移除" } },
+    { "Space", { [ML_AR] = "مسافة", [ML_ZH] = "空位" } },
+    { "Delete", { [ML_DE] = "Entfernen", [ML_AR] = "حذف", [ML_ZH] = "清除" } },
     { "Cancel", { [ML_DE] = "Abbrechen", [ML_AR] = "إلغاء", [ML_ZH] = "取消" } },
     { "OK", { [ML_AR] = "موافق", [ML_ZH] = "确定" } },
-    { "Enter Name", { [ML_AR] = "أدخل الاسم", [ML_ZH] = "输入名字" } },
+    { "Enter Name", { [ML_AR] = "أدخل الاسم", [ML_ZH] = "选择名字" } },
     { "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK",
       { [ML_AR] = "أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذف، %s: الحروف، Start: موافق",
-        [ML_ZH] = "上/下选择字，右/%s 添加，左/%s 删除，%s 切换，Start 确定" } },
+        [ML_ZH] = "上/下选择字，右/%s 选取，后/%s 清除，%s 切换，Start 确定" } },
     { "Up/Down letter, Right/%s add, Left/%s del, Start OK",
       { [ML_AR] = "أعلى/أسفل: حرف، يمين/%s: إضافة، يسار/%s: حذف، Start: موافق",
-        [ML_ZH] = "上/下选择字，右/%s 添加，左/%s 删除，Start 确定" } },
-    { "Shown only in Arabic", { [ML_AR] = "يظهر بالعربية فقط", [ML_ZH] = "仅在阿拉伯语中显示" } },
+        [ML_ZH] = "上/下选择字，右/%s 选取，后/%s 清除，Start 确定" } },
+    { "Shown only in Arabic", { [ML_AR] = "يظهر بالعربية فقط", [ML_ZH] = "语言设置确定后显示" } },
 };
 
 static const struct { int w, h; float pd, ds; int scale; } win[] = {
@@ -571,6 +613,7 @@ static void test_pills(void) {
 }
 
 int main(void) {
+    for (int i = 0; i < LEN(g_table); i++) check_glyphs(g_table[i].tr[ML_ZH]);
     sample_table(g_table, LEN(g_table));
     test_arabic_order();
     test_glyphs();

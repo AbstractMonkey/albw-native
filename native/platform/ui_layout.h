@@ -57,6 +57,7 @@ typedef struct {
     int start[UI_WRAP_MAX_LINES];
     int len[UI_WRAP_MAX_LINES];
     float width[UI_WRAP_MAX_LINES];
+    uint32_t in_name;   /* bit i: line i begins inside a name (UI_NAME) */
 } UiWrapLines;
 
 #ifndef UI_FONT_TYPES_DEFINED
@@ -302,6 +303,8 @@ float ui_value_px(const UiMetrics *m, const char *s, float room);
 /* Lines of at most max_w: broken at spaces, in Chinese also between characters, except beside marks that may not start
  * or end a line */
 void ui_text_wrap(const char *s, float px, float max_w, UiWrapLines *out);
+/* ui_text_visual of line i. A line in the middle of a name has neither of its marks and is still the name's. */
+int ui_wrap_visual(const char *s, const UiWrapLines *l, int i, uint16_t *v, int cap);
 /* One line in max_w: the first of the n strings that fits at px, else the last (the shortest) at the size that
  * fits it, but not below min_px (there it is still cut). Returns its index; *fit_px: the size to draw it at. */
 int ui_fit_line(const char *const *s, int n, float px, float min_px, float max_w, float *fit_px);

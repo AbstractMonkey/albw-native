@@ -1215,6 +1215,10 @@ suite_layout() {
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform \
             native/platform/test/menu_text_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_text_test$m" || return 1
         "$TMP/menu_text_test$m" || return 1
+        # ... and with an unsigned char, as on ARM
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -funsigned-char -Inative/platform \
+            native/platform/test/menu_text_test.c "$TMP/ui_line$m.o" -lm -o "$TMP/menu_text_uchar$m" || return 1
+        "$TMP/menu_text_uchar$m" > /dev/null || return 1
         sed -n '/ALBW_UI_BATCH_BLOCK_BEGIN/,/ALBW_UI_BATCH_BLOCK_END/p' native/platform/ui_draw.c > "$TMP/ui_batch_block.inc" || return 1
         sed -n '/^static const char \*UI_FS =/,/";$/{s/^    "//;s/\\n";\{0,1\}$//;/^static\|^#version/d;p}' native/platform/ui_draw.c > "$TMP/ui_fs.inc" || return 1
         sed -n '/^int plat_init(/,/^}/p' native/platform/platform.c | grep -q '^    menu_lang_apply(menu_lang_get());' \
@@ -1223,7 +1227,7 @@ suite_layout() {
             -c native/platform/test/ui_fs_cpu.cpp -o "$TMP/ui_fs_cpu$m.o" || return 1
         sed -n '/ALBW_MENU_LANG_BLOCK_BEGIN/,/ALBW_MENU_LANG_BLOCK_END/p' native/platform/menu.c > "$TMP/menu_lang_block.inc" || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -Inative/platform -I"$TMP" \
-            native/platform/ui_layout.c native/platform/test/menu_atlas_test.c "$TMP/ui_fs_cpu$m.o" -lm -o "$TMP/menu_atlas_test$m" || return 1
+            native/platform/ui_layout.c native/platform/test/menu_atlas_test.c "$TMP/ui_line$m.o" "$TMP/ui_fs_cpu$m.o" -lm -o "$TMP/menu_atlas_test$m" || return 1
         "$TMP/menu_atlas_test$m" 2> "$TMP/menu_atlas.log" || { cat "$TMP/menu_atlas.log" >&2; return 1; }
         # which characters a player name may hold, per font (name_chars.c), against the fonts' character lists
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -Inative/platform \
