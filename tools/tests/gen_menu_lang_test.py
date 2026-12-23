@@ -111,14 +111,43 @@ BAD = [
     ('comment inside another text\'s line', 'before it: "lost"', code('ui_fmt(val, vn, "%d%%", i);', '/* TR: lost */ ui_fmt(val, vn, "%d%%", i);')),
     ('one comment, two texts', 'also goes to "Save state (F6)", "Off"', code('    ui_osd_toast(N_(TOAST, "Save state (F6)")',
      '    /* TR: of which? */\n    ui_osd_toast(N_(TOAST, "Save state (F6)")')),
+    ('table of both kinds', 'sent has plain texts (N_) and printf formats (NF_)',
+     code('{ NF_(VALUE, "Slot %d") }', '{ N_(VALUE, "Off"), NF_(VALUE, "Slot %d") }')),
+    ('table of both kinds, the plain text last', 'sent has plain texts (N_) and printf formats (NF_)',
+     code('{ NF_(VALUE, "Slot %d") }', '{ NF_(VALUE, "Slot %d"), N_(VALUE, "Off") }')),
+    ('table of both kinds, taken from a header', 'both has plain texts (N_) and printf formats (NF_)',
+     code('    ui_text(0, 0, 0, 0, what);', '    static const char *const both[] = { UI_NE_TITLE, UI_NE_LEGEND };\n    ui_text(0, 0, 0, 0, what);')),
+    ('function of both kinds', 'size_name has plain texts (N_) and printf formats (NF_)',
+     code('return N[n & 1];', 'return n > 8 ? NF_(PILL, "Slot %d") : N[n & 1];')),
+    ('variable of both kinds', 'g_s.err has plain texts (N_) and printf formats (NF_)',
+     code('    ui_text(0, 0, 0, 0, TRV(g_s.err));', '    if (on) g_s.err = NF_(PILL, "Slot %d");\n    ui_text(0, 0, 0, 0, TRV(g_s.err));')),
+    ('plain text of a variable as a format', 'what as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    ui_fmt(g_legend, sizeof g_legend, what);')),
+    ('... in one of two cases', 'what as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(on ? TRF(VALUE, "Slot %d") : (what), on);')),
+    ('... given to snprintf', 'what as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    snprintf(g_s.name, sizeof g_s.name, what);')),
+    ('... given on by a function of ours', 'what as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    in_err_add(what);')),
+    ('plain text of a function as a format', 'sample_state as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(sample_state(on));')),
+    ('plain text of a table\'s field as a format', 'g_s.title as a printf format',
+     code('    ui_text(0, 0, 0, 0, what);', '    menu_set_note(g_s.title);')),
+    ('plain text called a format', 'TRFV() of a plain text', code('TRFV(sent[0])', 'TRFV(N_(PILL, "Off"))')),
+    ('table\'s format called plain text', 'TRV() of a printf format', code('TRV(size_name(on)));', 'TRV(NF_(VALUE, "Slot %d")));')),
+    ('TRV() of a name from outside', 'sdl_name is no text of N_()', code('TRV(g_s.err)', 'TRV(sdl_name())')),
+    ('... in one of two cases', 'sdl_name is no text of N_()', code('TRV(g_s.err)', 'TRV(on ? g_s.err : sdl_name())')),
+    ('TRV() of a text already translated', 'what is no text of N_()', code('ui_text(0, 0, 0, 0, what);', 'ui_text(0, 0, 0, 0, TRV(what));')),
+    ('N_() where a text is shown', 'N_() is shown in English', code('TRV(g_s.err)', 'N_(PILL, "Off")')),
+    ('toast\'s name translated before the queue', 'takes the English text',
+     code('ui_osd_toast(N_(TOAST, "Save state (F6)")', 'ui_osd_toast(TR(TOAST, "Save state (F6)")')),
+    ('... by TRV()', 'takes the English text', code('ui_osd_toast(on ? N_(TOAST, "Screenshot") : N_(TOAST, "Picture")', 'ui_osd_toast(TRV(size_name(on))')),
     # the .po files
     ('empty translation', 'not translated: "Off"', fr('Non', '')),
     ('text missing from the .po', 'missing: run update: "Off"', [(FR, 'msgid "Off"\nmsgstr "Non"\n', '')]),
     ('text no longer in the code', 'no longer in the code: run update: "Off "',
      [(FR, 'msgid "Off"', 'msgid "Off "')]),
     ('text twice', 'twice in this file', [(FR, None, 'msgid "Off"\nmsgstr "Non"\n')]),
-    ('unreadable line', 'cannot read this line', [(FR, 'msgstr "Non"', 'msgstr "Non')]),
-    ('msgid without msgstr', 'msgid without msgstr', [(FR, '\nmsgstr "Non"\n', '\n')]),
     ('CR LF', 'CR LF', [(FR, 'msgstr "Non"\n', 'msgstr "Non"\r\n')]),
     ('fuzzy', 'marked fuzzy', [(FR, 'msgid "Off"', '#, fuzzy\nmsgid "Off"')]),
     ('another name for a language', 'pt_BR.po: not read', [('translations/menu/pt_BR.po', None, 'msgid ""\nmsgstr ""\n')]),
@@ -144,6 +173,37 @@ BAD = [
     ('old header', 'not made from these texts', fr('Non', 'Nein')),
 ]
 
+# .po files that cannot be read whole: `update` and `header` must leave everything as it is
+OFF = 'msgid "Off"\nmsgstr "Non"\n'
+BROKEN = [
+    ('an unreadable line', 'cannot read this line', 'msgid "Off"\nmsgstr "Non\n'),
+    ('a plural', 'cannot read this line', 'msgid "Off"\nmsgid_plural "Offs"\nmsgstr "Non"\n'),
+    ('an escape no menu text has', 'cannot read this line', 'msgid "Off"\nmsgstr "Non\\xff"\n'),
+    ('msgid without msgstr', 'msgid without msgstr', 'msgid "Off"\n'),
+    ('msgctxt without msgid', 'msgid without msgstr', OFF + '\nmsgctxt "x"\n'),
+    ('a second msgstr', 'msgstr without a msgid', OFF + 'msgstr "Arrêt"\n'),
+    ('a second msgstr after a comment', 'msgstr without a msgid', OFF + '# ou :\nmsgstr "Arrêt"\n'),
+    ('a msgstr alone', 'msgstr without a msgid', OFF + '\nmsgstr "Arrêt"\n'),
+    ('a retired msgstr alone', 'msgstr without a msgid', OFF + '\n#~ msgstr "Arrêt"\n'),
+    ('two msgid', 'msgid without msgstr', 'msgid "On"\n' + OFF),
+    ('msgctxt after msgid', 'msgctxt after its msgid', 'msgid "Off"\nmsgctxt "x"\nmsgstr "Non"\n'),
+    ('msgctxt after msgstr', 'msgid without msgstr', OFF + 'msgctxt "x"\n'),
+    ('two msgctxt', 'msgid without msgstr', OFF + '\nmsgctxt "x"\nmsgctxt "y"\nmsgid "Off"\nmsgstr "Arrêt"\n'),
+    ('an entry half retired', 'only partly marked #~', 'msgid "Off"\n#~ msgstr "Non"\n'),
+    ('a text half retired', 'only partly marked #~', '#~ msgid "Off"\n#~ msgstr ""\n"Non"\n'),
+    ('two translations', 'two translations', OFF + '\nmsgid "Off"\nmsgstr "Arrêt"\n'),
+    ('two translations, one retired', 'two translations', OFF + '\n# mieux ?\n#~ msgid "Off"\n#~ msgstr "Arrêt"\n'),
+    ('two translations, the first one retired', 'two translations', '#~ msgid "Off"\n#~ msgstr "Arrêt"\n\n' + OFF),
+]
+
+# translations `check` refuses: left out of the header, and `update` says so
+INVALID = [
+    ('wrong conversions', 'conversions', 'Emplacement %d', 'Emplacement %s'),
+    ('a lone %', 'conversions', 'Zoom %d %% enregistré', 'Zoom %d % enregistré'),
+    ('a lost key', 'F6 is missing', "Sauvegarder l'état (F6)", "Sauvegarder l'état"),
+    ('a line break', 'line breaks', 'Non', 'Non\\nplus'),
+]
+
 # rules of single languages: (language, English, translation, what must be said)
 RULES = [
     ('pt', 'File', 'Ecrã', 'ecrã'), ('pt', 'File', 'Ficheiro', 'ficheiro'), ('pt', 'File', 'Jogo', ''),
@@ -157,6 +217,24 @@ RULES = [
     ('it', 'Press {A} or Enter', 'Premi A o Invio', '{A}'), ('it', 'Saved; ALBW_RUMBLE overrides it', 'Salvato', 'ALBW_RUMBLE'),
     ('it', 'Reload input.cfg', 'Ricarica', 'input.cfg'), ('it', 'Left/Right Adjust', 'Sinistra/Destra', ''),
     ('it', 'attach it at github.com/a/b/issues/new', 'allegalo', 'github.com/a/b/issues/new'),
+    ('it', 'attach it at github.com/a/b/issues/new', 'allegalo su github.com/a/b/issues/newer', 'github.com/a/b/issues/new'),
+    # whole words: a longer name is another one
+    ('it', 'Saved; ALBW_RUMBLE overrides it', 'Salvato; vale ALBW_RUMBLE_OFF', 'ALBW_RUMBLE is missing'),
+    ('it', 'Saved; ALBW_RUMBLE overrides it', 'Salvato; vale MY_ALBW_RUMBLE', 'ALBW_RUMBLE is missing'),
+    ('it', 'Saved; ALBW_RUMBLE overrides it', 'Salvato (vale ALBW_RUMBLE=1).', ''),
+    ('it', 'Reload input.cfg', 'Ricarica input.cfg2', 'input.cfg is missing'), ('it', 'Reload input.cfg', 'Ricarica myinput.cfg', 'input.cfg is missing'),
+    ('it', 'Reload input.cfg', 'Ricarica input.cfg.bak', 'input.cfg is missing'), ('it', 'Reload input.cfg', 'Ricarica old/input.cfg', 'input.cfg is missing'),
+    ('it', 'Reload input.cfg', 'Ricarica «input.cfg».', ''), ('fr', 'Reload input.cfg', "Recharger l'input.cfg...", ''),
+    ('de', 'Reload input.cfg', 'input.cfg-Datei neu laden', ''), ('zh', 'Reload input.cfg', '重新加载input.cfg文件', ''),
+    ('ar', 'Reload input.cfg', 'إعادة تحميل input.cfg', ''),
+    ('it', 'the folder save-sets/, then', 'la cartella save-sets/nuovi, poi', 'save-sets/ is missing'),
+    ('it', 'the folder save-sets/, then', 'la cartella my-save-sets/, poi', 'save-sets/ is missing'),
+    ('zh', 'the folder save-sets/, then', '复制到save-sets/文件夹', ''),
+    ('pt', 'copy them to the portuguese folder', 'copie para a pasta portugueses', 'portuguese is missing'),
+    ('it', 'See README', 'Vedi README2', 'README is missing'), ('it', 'See README', 'Vedi README.', ''),
+    # as often as in English
+    ('it', 'Press {A} or Enter', 'Premi {A} o Invio', ''), ('it', 'Press {A} or Enter', 'Premi {A} o {A}', '2 x {A}'),
+    ('it', 'Press Enter', 'Premi {A} o Invio', '1 x {A}'),
 ]
 
 NBSP = [   # (language, printf format, typed, drawn; ~ stands for the no-break space)
@@ -238,10 +316,53 @@ def main():
     with tree((FR, 'msgstr "Non"', 'msgstr ""'), (FR, None, '#~ msgid "Off"\n#~ msgstr "Non"\n')) as root:
         run(root, 'update')
         expect('update with a retired copy', read(root, FR) == read(FIXTURE, FR), read(root, FR))
-    with tree((FR, None, 'msgid "Off"\nmsgstr "Arrêt"\n')) as root:
+    # what cannot be read whole, or would lose one of two translations: check says why, nothing is written
+    for name, want, text in BROKEN:
+        with tree((FR, OFF, text), (C, 'N_(TAB, "File")', 'N_(TAB, "Game")')) as root:
+            before = read(root, FR), read(root, IT), read(root, g.HEADER)
+            for cmd in ('check', 'update', 'header'):
+                rc, out = run(root, cmd)
+                expect(f'{cmd} with {name}', rc == 1 and want in out, f'exit {rc}, wanted "{want}" in:\n{out}')
+                expect(f'{cmd} with {name} writes nothing', (read(root, FR), read(root, IT), read(root, g.HEADER)) == before)
+    with tree((FR, None, '\n# à revoir\n')) as root:
         before = read(root, FR)
+        for cmd in ('check', 'update'):
+            rc, out = run(root, cmd)
+            expect(f'{cmd} with a comment at the end', rc == 1 and 'comment with no text after it' in out and read(root, FR) == before, out)
+    # a retired copy that says the same: its comment stays
+    with tree((FR, None, '# demandé en #193\n#~ msgid "Off"\n#~ msgstr "Non"\n')) as root:
         rc, out = run(root, 'update')
-        expect('update with two different copies', rc == 1 and 'two translations' in out and read(root, FR) == before, out)
+        s = read(root, FR)
+        expect('update keeps the comment of a retired copy', rc == 0 and '# demandé en #193\n#. value' in s and '#~' not in s, out + s)
+    # a text that leaves the code before it is translated: the translator's comment stays, and comes back with it
+    with tree(*renamed, (FR, '#, c-format\nmsgid "Slot %d"\nmsgstr "Emplacement %d"', '# que veut dire Slot ?\n#, c-format\nmsgid "Slot %d"\nmsgstr ""')) as root:
+        run(root, 'update')
+        run(root, 'update')
+        s = read(root, FR)
+        expect('update keeps the comment of an untranslated text', '# que veut dire Slot ?\n#~ msgid "Slot %d"\n#~ msgstr ""\n' in s, s)
+        src = read(root, C).replace('Slot no. %d', 'Slot %d')
+        with open(os.path.join(root, C), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(src)
+        run(root, 'update')
+        s = read(root, FR)
+        expect('... and gives it back', '# que veut dire Slot ?\n#. value\n' in s and '#~' not in s, s)
+    # a blank line between a comment and its text
+    with tree((FR, '#. value, pill, badge, toast\n', '# à revoir\n\n#. value, pill, badge, toast\n')) as root:
+        rc, out = run(root, 'update')
+        expect('update keeps a comment above a blank line', rc == 0 and '# à revoir\n#. value, pill, badge, toast\n' in read(root, FR), out + read(root, FR))
+    # msgmerge's and Poedit's "previous text" lines are no text of ours
+    with tree((FR, OFF, '#| msgid "Of"\n' + OFF), (FR, None, '\n#~| msgid "Old"\n#~ msgid "Older"\n#~ msgstr "Ancien"\n')) as root:
+        rc, out = run(root, 'update')
+        expect('update with previous texts', rc == 0 and '#~ msgstr "Ancien"' in read(root, FR), out)
+    for name, want, old, new in INVALID:
+        with tree(*fr(old, new)) as root:
+            for cmd in ('update', 'header'):
+                rc, out = run(root, cmd)
+                expect(f'{cmd} with {name}', rc == 1 and want in out and 'fr.po:' in out and 'left out' in out, f'exit {rc}: {out}')
+                h = read(root, g.HEADER)
+                expect(f'{cmd} with {name}: not in the header', g.c_literal(new.replace('\\n', '\n')) + '\\0' not in h and '"Jeu\\0"' in h, h)
+            left = [e['msgstr'] for e in g.read_po(os.path.join(root, FR)).entries]
+            expect(f'update with {name}: the translation stays in the file', new.replace('\\n', '\n') in left, left)
     # what update puts right by itself
     for name, edits in (('a country in the header', [(FR, 'Language: fr', 'Language: fr_FR')]),
                         ('no language in the header', [(FR, '"Language: fr\\n"\n', '')]),
@@ -274,15 +395,11 @@ def main():
     with tree((C, 'TR(LABEL, "Save state (F6)")', 'TR(LABEL, "Save \\\nstate (F6)")')) as root:
         rc, out = run(root, 'check')
         expect('a string over two lines', rc == 0, out)
-    with tree((FR, 'msgstr "Non"', 'msgstr "Non')) as root:   # what it cannot read, it must not drop
-        before = read(root, FR)
-        rc, out = run(root, 'update')
-        expect('update of an unreadable file', rc == 1 and read(root, FR) == before, out)
 
     if failures:
         print(f'gen_menu_lang_test: {failures} failed', file=sys.stderr)
         return 1
-    print(f'gen_menu_lang_test: ok ({len(BAD)} faults, {len(RULES)} language rules, {len(NBSP)} no-break spaces)')
+    print(f'gen_menu_lang_test: ok ({len(BAD) + len(BROKEN)} faults, {len(RULES)} language rules, {len(NBSP)} no-break spaces)')
     return 0
 
 
