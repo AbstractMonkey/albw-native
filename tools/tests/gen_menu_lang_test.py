@@ -576,6 +576,9 @@ def main():
         expect(f'no-break space {lang_} "{s}" elsewhere', got == s, ascii(got))
     got = g.read_po('de', '#, c-format\nmsgid "% i"\nmsgstr "x\u00a0% i"\n'.encode()).entries[0]['msgstr']   # the file's own mark counts
     expect('no-break space before a conversion the mark names', got == 'x\u00a0% i', ascii(got))
+    for c in ('%d', '%02d', '%u', '%zu', '%hhu', '%jd', '%td', '%E', '%G'):   # a retired text has no mark
+        got = g.read_po('de', f'#~ msgid "a {c}"\n#~ msgstr "x\u00a0{c}"\n'.encode()).old[0]['msgstr']
+        expect(f'no-break space before {c} in a retired text', got == f'x\u00a0{c}', ascii(got))
     # a toast's own function: the name is compared, and translated as a plain text
     with tree(*code('static void sample_actions(', TOASTS.format('ui_fmt(g_legend, sizeof g_legend, "%s", TRV(name));'))) as root:
         rc, out = run(root, 'check')

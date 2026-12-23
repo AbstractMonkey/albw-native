@@ -679,7 +679,7 @@ def read_po(lang, data):
                            for x in LANGUAGE.findall(po.head) if x and re.split(r'[-_.@]', x.lower())[0] != lang]
             else:
                 # a retired text has no c-format mark any more: then by its look ("50% to" is no conversion)
-                cformat = 'c-format' in e['flags'] or re.search(r'%[-+#0-9.*]*(?:z|l|ll)?[diouxXfgcsp%]', e['msgid'])
+                cformat = 'c-format' in e['flags'] or any(' ' not in c for c in CONV.findall(e['msgid']))
                 e['msgstr'] = without_nbsp(lang, e['msgstr'], cformat)
                 (po.old if e['old'] else po.entries).append(e)
         elif 'msgid' in e or 'msgctxt' in e:
