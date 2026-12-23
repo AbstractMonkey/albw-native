@@ -158,6 +158,7 @@ static const char *bind_action_label(int a) {
     return (unsigned)a < IN_ACTION_COUNT ? LABELS[a] : "?";
 }
 
+static int g_menu_note_new;
 __attribute__((format(printf, 1, 2)))
 static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
     va_list ap;
@@ -166,6 +167,15 @@ static MENU_NOINLINE void menu_set_note(const char *fmt, ...) {
     va_end(ap);
     ui_utf8_trim(g_menu_note);
     snprintf(g_menu_note_live, sizeof g_menu_note_live, "%s", g_menu_note);
+    g_menu_note_new = 1;
+}
+/* once a frame: a note stands there while its row is selected (the one selected when it is first drawn); then its place is
+ * the help's and the footer's again */
+static MENU_NOINLINE void menu_note_drawn(void) {
+    static int cur, sel;
+    if (g_menu_note_new) cur = g_menu_cur, sel = g_menu_sel;
+    else if (cur != g_menu_cur || sel != g_menu_sel) g_menu_note_live[0] = 0;
+    g_menu_note_new = 0;
 }
 
 /* Display > Frame rate: 60 or 120 Hz (layout.cfg frame_rate; over ALBW_FPS from now on). Applies at once: frame
@@ -3170,6 +3180,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     float sub_px = uid_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
     float val_px = uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f));
 
+    menu_note_drawn();
     if (!ui_begin(ww, wh)) return;
 
     /* Dim backdrop */

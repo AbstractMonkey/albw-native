@@ -644,7 +644,7 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | `VALUE` | value pill | the pill takes the room that the label leaves; a smaller margin; smaller, down to 11 dp; cut. **A date is never cut:** `2026-12-22 14:05 (other build)`, `12-22 14:05 (other build)`, `12-22 14:05` |
 | `PILL` | "Default: %s", conflict line | smaller, down to 11 dp; cut |
 | `HELP` | detail card, wrapped | the card's title goes (the row says the same), then smaller, down to 11 dp, then the "Default" pill goes; cut at the card's end, with "…" |
-| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines |
+| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines. It goes when another row is selected |
 | `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px |
 | `LEGEND` | footer, zoom pill | smaller, down to 11 dp; then whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
 | `PAUSE` | the pause pages' help line (`pause_help`, `pause_view.c:131`; parts joined by four spaces) | smaller, as today |

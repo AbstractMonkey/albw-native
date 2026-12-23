@@ -345,6 +345,21 @@ static void test_notes(void) {
     SAID("Reloaded; skipped: line 3: unknown action \"JUMP\"", NULL, NULL);
     menu_say_reloaded(-1);
     SAID("Cannot read, nothing changed: /cfg/input.cfg", NULL, NULL);
+    /* a note goes when another row is selected, also one that an action itself has moved the selection to */
+    line = __LINE__;
+    for (int moved = 0; moved < 2; moved++) {
+        g_menu_cur = 0, g_menu_sel = 3;
+        menu_say_reloaded(0);
+        g_menu_sel += moved;
+        for (int i = 0; i < 3; i++) menu_note_drawn();
+        if (!g_menu_note_live[0]) FAIL("the note went by itself");
+        if (moved) g_menu_cur = 1;
+        else g_menu_sel = 4;
+        menu_note_drawn();
+        if (g_menu_note_live[0]) FAIL("the note is still there beside another row");
+        g_menu_note[0] = 0;
+    }
+    g_menu_cur = g_menu_sel = 0;
 }
 
 static void test_controls(void) {
