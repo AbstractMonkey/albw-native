@@ -1554,6 +1554,7 @@ msgid "Controllers in background"
 msgstr "Controller im Hintergrund"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
 msgstr "Tastenbelegung zurücksetzen"
@@ -1957,6 +1958,16 @@ msgstr "Neben Link erzeugen"
 msgid "Spawn"
 msgstr "Erzeugen"
 
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "Bestätigen"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "Abbrechen"
+
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
@@ -2222,16 +2233,6 @@ msgstr "Suche  /"
 msgid "Search"
 msgstr "Suche"
 
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "Bestätigen"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "Abbrechen"
-
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game
 #: native/platform/menu.c
@@ -2332,7 +2333,7 @@ msgstr "Update-Problem"
 #. why 120 pictures a second are not possible, after "Saved; 120 Hz is off here:": this version cannot make them
 #: native/platform/pacing.h
 msgid "no frame interpolation here"
-msgstr "diese Version kann keine Zwischenbilder erzeugen"
+msgstr "hier können keine Zwischenbilder erzeugt werden"
 
 #. note
 #. why 120 pictures a second are not possible: ALBW_PACING_LEGACY is set, an old way to time the pictures

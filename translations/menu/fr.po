@@ -1396,7 +1396,7 @@ msgstr "Aucun"
 #. a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another line warns of the loss of progress, so keep this one short, but say both
 #: native/platform/menu.c
 msgid "Replace saves & restart?"
-msgstr "Remplacer sauvegardes et redémarrer ?"
+msgstr "Remplacer les sauvegardes et redémarrer ?"
 
 #. label
 #. an action: replace the game's saves by those of the chosen folder
@@ -1554,6 +1554,7 @@ msgid "Controllers in background"
 msgstr "Manettes en arrière-plan"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
 msgstr "Réinitialiser les commandes"
@@ -1568,7 +1569,7 @@ msgstr "Réinitialiser les touches du clavier ?"
 #. a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Remove controller's own bindings?"
-msgstr "Manette : effacer ses assignations ?"
+msgstr "Effacer les assignations propres à cette manette ?"
 
 #. label
 #. a question that waits for Confirm: make the bindings that all controllers share the defaults again? A controller that has its own keeps them: do not write "of all controllers"
@@ -1764,7 +1765,7 @@ msgstr "Version ignorée (aucun avis)"
 #. do not skip that version any more: its notice comes back
 #: native/platform/menu.c
 msgid "Undo"
-msgstr "Rétablir l'avis"
+msgstr "Ne plus ignorer"
 
 #. label
 #. no notice of this update any more; %s is its version, e.g. "v0.8.0"
@@ -1956,6 +1957,16 @@ msgstr "Créer à côté de Link"
 #: native/platform/menu.c
 msgid "Spawn"
 msgstr "Créer"
+
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "Confirmer"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "Annuler"
 
 #. note
 #: native/platform/menu.c
@@ -2221,16 +2232,6 @@ msgstr "Rechercher  /"
 #: native/platform/menu.c
 msgid "Search"
 msgstr "Recherche"
-
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "Confirmer"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "Annuler"
 
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game

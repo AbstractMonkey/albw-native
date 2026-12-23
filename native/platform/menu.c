@@ -1565,7 +1565,10 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         break;
     }
     case MI_BIND_RESET:
-        LBL(g_confirm_mi != i ? TR(LABEL, "Reset controls to default")
+        LBL(g_confirm_mi != i ?
+            /* TR: an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and
+             * uses the ones that all controllers share, which need not be the defaults: do not write "defaults" */
+            TR(LABEL, "Reset controls to default")
             /* TR: a question that waits for Confirm. A binding is the key or button of an action */
             : !g_bind_reset_pad ? TR(LABEL, "Reset keyboard bindings?")
             /* TR: a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones

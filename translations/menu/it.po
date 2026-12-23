@@ -1554,9 +1554,10 @@ msgid "Controllers in background"
 msgstr "Controller in background"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
-msgstr "Ripristina comandi predefiniti"
+msgstr "Ripristina assegnazioni"
 
 #. label
 #. a question that waits for Confirm. A binding is the key or button of an action
@@ -1957,6 +1958,16 @@ msgstr "Genera accanto a Link"
 msgid "Spawn"
 msgstr "Genera"
 
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "Conferma"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "Annulla"
+
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
@@ -2221,16 +2232,6 @@ msgstr "Cerca  /"
 #: native/platform/menu.c
 msgid "Search"
 msgstr "Cerca"
-
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "Conferma"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "Annulla"
 
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game

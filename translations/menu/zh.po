@@ -631,7 +631,7 @@ msgstr "Tab / 右摇杆"
 #. both windows are open
 #: native/platform/menu.c native/platform/platform.c
 msgid "Both"
-msgstr "两个屏幕"
+msgstr "两个窗口"
 
 #. value, toast
 #. only the top screen's window is open
@@ -746,7 +746,7 @@ msgstr "设置已恢复为默认值"
 #: native/platform/menu.c
 #, c-format
 msgid "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr "按住时慢速步行（见“步行速度”）。Enter / %s：绑定。T / 按下右摇杆：开启或关闭“点按切换”（按一次持续步行，再按一次停止）。"
+msgstr "按住时慢速步行（见“步行速度”）。Enter / %s：绑定。T / 按下右摇杆：开启或关闭“点按切换”（按一次开启慢速移动，再按一次关闭）。"
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
@@ -1554,6 +1554,7 @@ msgid "Controllers in background"
 msgstr "后台接收手柄输入"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
 msgstr "重置按键绑定"
@@ -1957,6 +1958,16 @@ msgstr "在林克旁边生成"
 msgid "Spawn"
 msgstr "生成"
 
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "确认"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "取消"
+
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
@@ -2222,16 +2233,6 @@ msgstr "搜索  /"
 msgid "Search"
 msgstr "搜索"
 
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "确认"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "取消"
-
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game
 #: native/platform/menu.c
@@ -2356,7 +2357,7 @@ msgstr "显示器当前的刷新率不是 120 Hz"
 #. why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display
 #: native/platform/pacing.h
 msgid "swap interval 1 refused"
-msgstr "显卡驱动未与显示器刷新同步"
+msgstr "显卡驱动未能与每次屏幕刷新同步"
 
 #. note
 #. why 120 pictures a second are not possible

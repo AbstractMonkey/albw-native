@@ -1554,9 +1554,10 @@ msgid "Controllers in background"
 msgstr "Controles em segundo plano"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
-msgstr "Restaurar controles padrão"
+msgstr "Restaurar atribuições"
 
 #. label
 #. a question that waits for Confirm. A binding is the key or button of an action
@@ -1957,6 +1958,16 @@ msgstr "Criar ao lado de Link"
 msgid "Spawn"
 msgstr "Criar"
 
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "Confirmar"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "Cancelar"
+
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
@@ -2222,16 +2233,6 @@ msgstr "Pesquisar  /"
 msgid "Search"
 msgstr "Pesquisa"
 
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "Confirmar"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "Cancelar"
-
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game
 #: native/platform/menu.c
@@ -2279,7 +2280,7 @@ msgstr "Remover as atribuições próprias?"
 #. "Reset shared controller bindings?", shorter, where there is no room for it
 #: native/platform/menu.c
 msgid "Reset shared bindings?"
-msgstr "Restaurar as compartilhadas?"
+msgstr "Restaurar atribuições compartilhadas?"
 
 #. legend
 #: native/platform/menu.c

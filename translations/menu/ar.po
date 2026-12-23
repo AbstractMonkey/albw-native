@@ -746,7 +746,7 @@ msgstr "تمت استعادة الإعداد الافتراضي"
 #: native/platform/menu.c
 #, c-format
 msgid "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr "الضغط باستمرار للمشي ببطء (انظر «سرعة المشي»). Enter / %s للربط. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي المشي مستمرا، والتالية تنهيه)."
+msgstr "الضغط باستمرار للمشي ببطء (انظر «سرعة المشي»). Enter / %s للربط. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تشغل المشي البطيء، والتالية توقفه)."
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
@@ -1277,7 +1277,7 @@ msgstr "Enter: تأكيد   |   Esc: إلغاء"
 #. the row waits for a button of the controller
 #: native/platform/menu.c
 msgid "Press button..."
-msgstr "اضغط على زر…"
+msgstr "اضغط زر وحدة التحكم…"
 
 #. value
 #. the row waits for a key of the keyboard
@@ -1554,9 +1554,10 @@ msgid "Controllers in background"
 msgstr "عمل وحدات التحكم في الخلفية"
 
 #. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Reset controls to default"
-msgstr "استعادة الربط الافتراضي"
+msgstr "إعادة ضبط الربط"
 
 #. label
 #. a question that waits for Confirm. A binding is the key or button of an action
@@ -1957,6 +1958,16 @@ msgstr "إضافة العدو بجوار لينك"
 msgid "Spawn"
 msgstr "إضافة"
 
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "تأكيد"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "إلغاء"
+
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
@@ -2221,16 +2232,6 @@ msgstr "بحث  /"
 #: native/platform/menu.c
 msgid "Search"
 msgstr "بحث"
-
-#. button
-#: native/platform/menu.c
-msgid "Confirm"
-msgstr "تأكيد"
-
-#. button
-#: native/platform/menu.c native/platform/ui_layout.h
-msgid "Cancel"
-msgstr "إلغاء"
 
 #. legend
 #. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game

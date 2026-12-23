@@ -101,7 +101,7 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **Long press** | Appui long `ET` | Langes Drücken `ET` | Pressione lunga `ET` | Pulsación larga `ET` | ضغطة مطولة `o` | Pressão longa `o` | 长按 `ET` | hold for a moment to trigger something once. The menu has none today: never use these words for Hold |
 | **Hold-to-toggle** | Mode bascule `e` | Umschalten statt Halten `o` | Alterna a ogni pressione `o` | Alternar al pulsar `o` | تبديل بكل ضغطة `o` | Alternar ao pressionar `o` | 点按切换 `o` | **the first press starts the action and keeps it on, the second ends it.** The help line says so in full (style guide, section 3). Not "lock", not "long press" |
 | **Walk** | Marcher `o` | Gehen `e` | Camminare `o` | Caminar `o` | المشي `o` | Andar `o` | 步行 `o` |  |
-| **Press a button…** | Quel bouton ? `o` | Controllertaste … `o` | Premi un pulsante… `e` | Pulsa un botón… `e` | اضغط على زر… `o` | Aperte o botão… `o` | 请按手柄按钮… `o` | the menu waits for a **controller** button. The value's box is narrow; in a sentence: Appuyez sur un bouton, Drücke eine Controllertaste, Pressione um botão, 请按下手柄按钮. French and Portuguese are short here because the plain sentence is cut |
+| **Press a button…** | Quel bouton ? `o` | Controllertaste … `o` | Premi un pulsante… `e` | Pulsa un botón… `e` | اضغط زر وحدة التحكم… `o` | Aperte o botão… `o` | 请按手柄按钮… `o` | the menu waits for a **controller** button. The value's box is narrow; in a sentence: Appuyez sur un bouton, Drücke eine Controllertaste, Pressione um botão, 请按下手柄按钮. French and Portuguese are short here because the plain sentence is cut |
 | **Press key…** | Quelle touche ? `o` | Tastaturtaste … `o` | Premi un tasto… `o` | Pulsa una tecla… `o` | اضغط على مفتاح… `o` | Aperte a tecla… `o` | 请按键盘按键… `o` | the menu waits for a **keyboard** key and refuses a controller button: say which |
 
 ## 4. Actions
@@ -115,14 +115,14 @@ Key names stand here and nowhere else, in the form to use everywhere (capitals t
 | **Close** | Fermer `R` | Schließen `R` | Chiudi `R` | Cerrar `R` | إغلاق `A` | Fechar `EDZ` | 关闭 `EDZ` |  |
 | **Back** | Retour `EPT` | Zurück `R` | Indietro `EPT` | Atrás `EP` | رجوع `EPT` | Voltar `EPT` | 返回 `EPT` |  |
 | **Restart (the game)** | Redémarrer `EPTZ` | Neu starten `ET` | Riavvia `EPTZ` | Reiniciar `EPTZ` | إعادة التشغيل `EPT` | Reiniciar `EPTZ` | 重新启动 `EZ` | "Reset game" means this too; never the word for "erase". Chinese: always 重新启动, not 重启 |
-| **Reset (a setting)** | Réinitialiser `ET` | Zurücksetzen `EDPTZ` | Ripristina `EZ` | Restablecer `EPZ` | استعادة (الافتراضي) `o` | Restaurar `o` | 重置 `EDPT` | TRAP: Spanish Reiniciar = restart, Restablecer = reset. Portuguese "Redefinir controles" can also mean "map them anew": write "restaurar o padrão". One controller's own bindings are **removed**, not reset: see "Remove own bindings" in section 3. Name what is reset ("the keyboard's bindings", not "the keyboard"). Arabic إعادة تعيين also means "assign again", a trap beside bindings: not used |
+| **Reset (a setting)** | Réinitialiser `ET` | Zurücksetzen `EDPTZ` | Ripristina `EZ` | Restablecer `EPZ` | استعادة (الافتراضي) `o` | Restaurar `o` | 重置 `EDPT` | TRAP: Spanish Reiniciar = restart, Restablecer = reset. Portuguese "Redefinir controles" can also mean "map them anew": write "restaurar o padrão". One controller's own bindings are **removed**, not reset: see "Remove own bindings" in section 3. Name what is reset ("the keyboard's bindings", not "the keyboard"). Arabic إعادة تعيين also means "assign again", a trap beside bindings: not used. The label "Reset controls to default" says "reset the bindings" (it Ripristina assegnazioni, ar إعادة ضبط الربط, pt Restaurar atribuições) and names no defaults: a controller's own bindings give way to the shared ones |
 | **Restore defaults** | Restaurer les valeurs par défaut `EDP` | Standard wiederherstellen `ED` | Ripristina valori predefiniti `o` | Restaurar valores predeterminados `EDP` | استعادة الإعدادات الافتراضية `EP` | Restaurar padrões `EDPZ` | 恢复默认设置 `EZ` |  |
 | **Quit game** | Quitter le jeu `o` | Spiel beenden `R` | Esci dal gioco `R` | Salir del juego `e` | الخروج من اللعبة `A` | Sair do jogo `e` | 退出游戏 `e` | French: the value beside it is "Quitter" |
 | **Apply** | Appliquer `EDT` | Übernehmen `EDT` | Applica `EDT` | Aplicar `EDT` | تطبيق `ED` | Aplicar `EDT` | 应用 `EDT` |  |
 | **Clear (a binding)** | Effacer `EDTZ` | Entfernen `e` | Rimuovi `e` | Borrar `EDPTZ` | مسح `EDPT` | Limpar `EDPTZ` | 清除 `EDPTZ` | TRAP: Italian "Cancella" = erase, not Cancel. The result ("Cleared"): fr assignation effacée, de Belegung entfernt, it assegnazione rimossa; es, pt the word for Unbound |
 | **Search** | Rechercher `EDPTZ` | Suche `EDPZ` | Cerca `EDPTZ` | Buscar `EDPTZ` | بحث `EDT` | Pesquisar `EDT` | 搜索 `EDPTZ` |  |
 | **Choose folder** | Choisir un dossier `e` | Ordner wählen `e` | Scegli cartella `e` | Elegir carpeta `e` | اختيار مجلد `e` | Escolher pasta `e` | 选择文件夹 `e` |  |
-| **Undo** | Rétablir l'avis `o` | Rückgängig `e` | Non saltare `o` | Deshacer `e` | تراجع `e` | Desfazer `e` | 撤销 `e` | only use: a skipped version is not skipped any more. French and Italian "Annuler" / "Annulla" would read as Cancel there |
+| **Undo** | Ne plus ignorer `o` | Rückgängig `e` | Non saltare `o` | Deshacer `e` | تراجع `e` | Desfazer `e` | 撤销 `e` | only use: a skipped version is not skipped any more. French and Italian "Annuler" / "Annulla" would read as Cancel there |
 | **Open** | Ouvrir `e` | Öffnen `e` | Apri `e` | Abrir `e` | فتح `e` | Abrir `e` | 打开 `e` |  |
 
 ## 5. Values
@@ -247,7 +247,7 @@ game in Arabic".
 | Portuguese "Redefinir" for the reset of the controls | "map them anew": a player would wipe the bindings by mistake |
 | Chinese 窗口模式, Spanish "Modo de ventana" for Window mode | windowed as opposed to fullscreen; the row chooses one window or two |
 | Spanish "de forma segura", German "sicher" for "close safely" | sounds as if progress were saved; it is not: write "correctly" |
-| Arabic إعادة تعيين for Reset, beside bindings | also "assign again": write استعادة الافتراضي |
+| Arabic إعادة تعيين for Reset, beside bindings | also "assign again": write استعادة الافتراضي, or إعادة ضبط where the result need not be the defaults |
 | "Monitor" or "external" for Second display | the row is for a handheld's built-in second screen too |
 | Portuguese "controle" and "controles" | first is the gamepad, second the controls: never abbreviate |
 | Arabic خانة الولاية (RetroArch, State Slot) | "slot of the province": a machine-translation error of "state" |
