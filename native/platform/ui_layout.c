@@ -339,7 +339,7 @@ UI_NOINLINE void ui_text_fit(const char *s, float px, float max_w, UiTextFit *f)
     f->bytes = (int)strlen(s);
     f->cut = 0;
     f->width = ui_text_width(s, px);
-    if (f->width <= max_w) return;
+    if (f->width <= max_w + 0.01f) return;   /* a pill as wide as its text, less its padding again: rounded */
     f->cut = 1;
     if (g_ui_rtl || ui_has_rtl(s, NULL)) {
         f->bytes = ui_longest_start(s, (int)strcspn(s, "\r\n"), px, max_w, 1);

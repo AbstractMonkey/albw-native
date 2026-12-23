@@ -449,6 +449,23 @@ static void test_values(void) {
     lang(ML_EN);
 }
 
+/* a pill made as wide as its text holds the whole text, at any scale */
+static void test_pills(void) {
+    static const char s[] = "SLOT 3 \xc2\xb7 2026-12-22 14:05";
+    static const UiBoxId id[] = { UI_BOX_TOAST, UI_BOX_ZOOM, UI_BOX_NOTICE, UI_BOX_BADGE, UI_BOX_SLOT_BADGE };
+    for (int k = 0; k < LEN(id); k++)
+        for (int w = 700; w < 3900; w += 3) {
+            UiMetrics m;
+            UiSlotBox b;
+            UiTextFit f;
+            ui_compute_metrics(&m, w, w * 9 / 16, 1, 1, 100, 0, 0, 0, 0, 0, 0);
+            UiRect in = { 7.3f, 5.1f, (float)w * 0.9f, (float)w * 0.5f };
+            ui_slot_box(&b, id[k], &m, in, ui_text_width(s, ui_slot_px(id[k], &m, in)));
+            ui_text_fit(s, b.px, b.text.w, &f);
+            CHECK(!f.cut, "box %d, window %d: cut in %.4f of %.4f px", id[k], w, b.text.w, ui_text_width(s, b.px));
+        }
+}
+
 int main(void) {
     sample_table(g_table, LEN(g_table));
     test_arabic_order();
@@ -461,6 +478,7 @@ int main(void) {
     test_tabs();
     test_sizes();
     test_values();
+    test_pills();
     if (g_fail) { fprintf(stderr, "menu_text_test: %d failed\n", g_fail); return 1; }
     puts("menu_text_test: glyphs of three atlases, Arabic order, cutting, wrapping, the name box, tabs and sizes in every script ok");
     return 0;
