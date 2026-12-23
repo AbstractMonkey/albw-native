@@ -722,6 +722,9 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
     m->fb_w = ui_maxi(fb_w, 1);
     m->fb_h = ui_maxi(fb_h, 1);
     m->has_touch = has_touch ? 1 : 0;
+    /* the display's scale as it is: the menu's own is capped below */
+    if (has_touch)
+        m->touch_px = ui_minf(48.0f * ui_maxf(display_scale, 1.0f), 0.12f * ui_minf((float)m->fb_w, (float)m->fb_h));
 
     /* Non-HiDPI windows (pixel_density <= 1.05) already receive logical pixel counts in fb_w/fb_h;
      * prevent OS fractional scaling (e.g. 150%) from compressing small/720p windows out of layout tiers. */
@@ -789,6 +792,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     float avail_h = ui_maxf(uy1 - uy0, 100.0f);
 
     float max_w = m->bp == UI_BP_DESKTOP ? 1080.0f * dp : (m->bp == UI_BP_HANDHELD ? 940.0f * dp : 560.0f * dp);
+    if (m->bp == UI_BP_COMPACT) max_w = ui_maxf(max_w, 5.5f * m->touch_px);   /* the header with its finger-size buttons */
     float max_h = m->bp == UI_BP_DESKTOP ? 670.0f * dp : (m->bp == UI_BP_HANDHELD ? 620.0f * dp : avail_h);
     float ow = ui_minf(avail_w, max_w);
     float oh = ui_minf(avail_h, max_h);
@@ -796,11 +800,13 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
 
     float opad = (short_vp ? 6.0f : (m->bp == UI_BP_COMPACT ? 10.0f : 16.0f)) * dp;
     float header_h = (short_vp ? 26.0f : (m->bp == UI_BP_COMPACT ? 42.0f : 44.0f)) * dp;
+    header_h = ui_maxf(header_h, m->touch_px);
     float footer_h = (short_vp ? 22.0f : (m->bp == UI_BP_COMPACT ? 34.0f : 36.0f)) * dp;
     float gap = (short_vp ? 4.0f : (m->bp == UI_BP_COMPACT ? 8.0f : 12.0f)) * dp;
 
     wl->header = (UiRect){ wl->outer.x + opad, wl->outer.y + opad * 0.75f, ow - opad * 2.0f, header_h };
     float close_sz = (short_vp ? 22.0f : ((m->has_touch || m->bp == UI_BP_COMPACT) ? 36.0f : 30.0f)) * dp;
+    close_sz = ui_maxf(close_sz, m->touch_px);
     wl->close_btn = (UiRect){
         wl->header.x + wl->header.w - close_sz,
         wl->header.y + (header_h - close_sz) * 0.5f,
@@ -1112,7 +1118,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                     right_cur = rl->inc_btn.x - 4.0f * dp;
                     rl->value_pill = (UiRect){ left_cur, cy, ui_maxf(right_cur - left_cur, 60.0f), btn_h };
                 } else {
-                    float vw = ui_clampf(rw * 0.48f, 92.0f * dp, 172.0f * dp);
+                    float vw = rl->spec.kind == UI_ROW_PICK ? right_cur - lx : ui_clampf(rw * 0.48f, 92.0f * dp, 172.0f * dp);
                     rl->value_pill = (UiRect){ right_cur - vw, cy, vw, btn_h };
                 }
             }
@@ -1149,7 +1155,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
             rl->dec_btn = (UiRect){ right_cursor - step_sz, cy, step_sz, btn_h };
             right_cursor = rl->dec_btn.x - 6.0f * dp;
         } else if (rl->spec.kind != UI_ROW_ACTION) {
-            float vw = ui_clampf(rw * 0.30f, 72.0f * dp, 152.0f * dp);
+            float vw = rl->spec.kind == UI_ROW_PICK ? ui_minf(rw * 0.52f, 260.0f * dp) : ui_clampf(rw * 0.30f, 72.0f * dp, 152.0f * dp);
             rl->value_pill = (UiRect){ right_cursor - vw, cy, vw, btn_h };
             right_cursor = rl->value_pill.x - 6.0f * dp;
         }
@@ -1162,6 +1168,130 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         float lx = rx + 12.0f * dp;
         rl->label = (UiRect){ lx, ry, ui_maxf(right_cursor - lx, 20.0f), wl->row_h };
     }
+}
+
+/* ---- the language button and the picker (SPEC-menu-language 4) */
+UI_NOINLINE void ui_header_compute(UiHeaderLayout *h, const UiWorkspaceLayout *wl, const char *name, int arrow,
+                                   const char *tag, const char *pill, int searching) {
+    const UiMetrics *m = &wl->m;
+    float dp = m->scale, gap = 8.0f * dp;
+    UiRect x = wl->close_btn;
+    memset(h, 0, sizeof(*h));
+
+    /* the button, in sizes of its text: pad, arrow, globe, name, pad */
+    float name_em = ui_text_width(name, 1.0f), arrow_em = arrow ? ui_text_width("\xe2\x86\x91", 1.0f) + 0.35f : 0.0f;
+    float em = 0.65f + 1.25f + 0.50f + name_em + 0.65f;
+    float room = x.x - gap - wl->header.x;
+    float sub_px = ui_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
+    float pill_w = ui_text_width(pill, sub_px) + 24.0f * dp;
+    if (searching) pill_w = ui_maxf(pill_w, 180.0f * dp);
+    float least = ui_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f)), px = least;
+    if (m->touch_px > 0.0f) {
+        px = ui_maxf(least, 0.30f * x.h);
+        least = ui_maxf(least, 0.24f * x.h);
+        float fit = (room - gap - pill_w) / (em + arrow_em) * 0.998f;   /* a smaller name where that lets the pill in */
+        if (fit < px && (searching || fit >= least)) px = ui_maxf(fit, least);
+    }
+    if (em * px > room) px = room / em;
+    if ((em + arrow_em) * px > room) arrow_em = 0.0f;
+    h->lang_px = px;
+    float w = (em + arrow_em) * px;
+    h->lang = (UiRect){ x.x - gap - w, x.y, w, x.h };
+    float cx = h->lang.x + 0.65f * px;
+    if (arrow_em > 0.0f) h->arrow = (UiRect){ cx, x.y, (arrow_em - 0.35f) * px, x.h };
+    cx += arrow_em * px;
+    h->globe = (UiRect){ cx, x.y + (x.h - 1.25f * px) * 0.5f, 1.25f * px, 1.25f * px };
+    cx += 1.75f * px;
+    h->name = (UiRect){ cx, x.y, name_em * px, x.h };
+    float below = wl->rail.w > 0.0f ? wl->rail.y : wl->tabs_bar.y;
+    h->lang_hit = (UiRect){ h->lang.x - gap * 0.5f, wl->outer.y, w + gap, below - wl->outer.y };
+
+    float left = h->lang.x - gap, free_w = left - wl->header.x;
+    if (searching && pill_w > free_w) pill_w = free_w >= 60.0f * dp ? free_w : 0.0f;
+    if (pill_w > 0.0f && pill_w <= free_w) {
+        h->pill = (UiRect){ left - pill_w, x.y, pill_w, x.h };
+        left = h->pill.x - 10.0f * dp;
+    } else return;   /* no room for the pill: none for what is left out before it */
+
+    h->title_px = ui_maxf(18.0f * dp, 18.0f);
+    float title_w = ui_text_width("ALBW Workspace", h->title_px) + 8.0f * dp + 1.0f;
+    if (wl->header.x + title_w > left) return;
+    h->title = (UiRect){ wl->header.x, wl->header.y, title_w, wl->header.h };
+    UiRect t = { wl->header.x + title_w + 10.0f * dp, wl->header.y + (wl->header.h - 24.0f * dp) * 0.5f,
+                 ui_maxf(120.0f * dp, ui_text_width(tag, sub_px) + 12.0f * dp + 1.0f), 24.0f * dp };
+    if (t.x + t.w <= left) h->tag = t;
+}
+
+const char *ui_lang_name(int lang) {
+    int atlas = lang == ML_ZH ? UI_ATLAS_ZH : lang == ML_AR ? UI_ATLAS_AR : UI_ATLAS_INTER;
+    if (atlas && !g_menu_lang_english && ui_atlas_ready && !ui_atlas_ready(atlas)) return menu_lang_english_name(lang);
+    return menu_lang_shown_name(lang);
+}
+
+#define UI_PICK_PAD_EM 0.50f    /* of an entry, on both sides */
+#define UI_PICK_TICK_EM 1.40f   /* the tick and the gap behind it */
+UI_NOINLINE void ui_lang_picker_compute(UiLangPicker *p, const UiMetrics *m, const char *const names[ML_COUNT],
+                                        const char *ok, const char *cancel) {
+    memset(p, 0, sizeof(*p));
+    float dp = m->scale, edge = (m->dp_h < 320.0f ? 4.0f : 8.0f) * dp, pad = 10.0f * dp, gap = 4.0f * dp, sep = 4.0f * dp;
+    UiRect area = { m->safe_l + edge, m->safe_t + edge, (float)m->fb_w - m->safe_l - m->safe_r - edge * 2.0f,
+                    (float)m->fb_h - m->safe_t - m->safe_b - edge * 2.0f };
+    float most_w = ui_minf(0.90f * (float)m->fb_w, area.w) - pad * 2.0f;
+
+    /* the title and nine entries below each other, else the title, Auto and four lines of two */
+    float rh = ui_maxf((m->has_touch ? 46.0f : 38.0f) * dp, m->touch_px);
+    int lines = 10;
+    if (pad * 2.0f + 10.0f * rh + 9.0f * gap + sep > area.h) lines = 6;
+    p->cols = lines == 10 ? 1 : 2;
+    float rest = pad * 2.0f + (float)(lines - 1) * gap + sep;
+    if (rest + (float)lines * rh > area.h) rh = ui_maxf((area.h - rest) / (float)lines, 8.0f);
+    float height = rest + (float)lines * rh;
+
+    /* one size for all: the largest at which the widest fits */
+    float auto_em = ui_text_width(names[ML_AUTO], 1.0f), name_em = 0.0f, side = UI_PICK_PAD_EM * 2.0f + UI_PICK_TICK_EM;
+    for (int i = ML_EN; i < ML_COUNT; i++) name_em = ui_maxf(name_em, ui_text_width(names[i], 1.0f));
+    float px = ui_minf(ui_maxf(ui_maxf(14.0f * dp, 14.0f), 0.36f * m->touch_px), 0.62f * rh);
+    float col_px = p->cols == 1 ? most_w / (name_em + side) : (most_w - gap) * 0.5f / (name_em + side);
+    px = ui_maxf(ui_minf(px, ui_minf(col_px, most_w / (auto_em + side)) * 0.995f), 11.0f);
+    float need = p->cols == 1 ? (name_em + side) * px : (name_em + side) * px * 2.0f + gap;
+    float inner = ui_minf(ui_maxf(ui_maxf(need, (auto_em + side) * px), 360.0f * dp - pad * 2.0f), most_w);
+    p->px = px;
+    p->text_x = (UI_PICK_PAD_EM + UI_PICK_TICK_EM) * px;
+
+    /* the bottom line, where no entry gets smaller for it */
+    float foot_h = 24.0f * dp, ok_w = 0.0f, cancel_w = 0.0f;
+    p->foot_px = ui_maxf(13.0f * dp, 13.0f);
+    if (ok && cancel) {
+        ok_w = ui_text_width(ok, p->foot_px) + 1.5f * p->foot_px, cancel_w = ui_text_width(cancel, p->foot_px) + 1.5f * p->foot_px;
+        if (height + gap + foot_h > area.h || ok_w + cancel_w + 2.5f * p->foot_px > inner) ok_w = 0.0f;
+        else height += gap + foot_h;
+    }
+
+    p->panel = (UiRect){ area.x + (area.w - inner) * 0.5f - pad, area.y + (area.h - height) * 0.5f, inner + pad * 2.0f, height };
+    float x = p->panel.x + pad, y = p->panel.y + pad;
+    p->globe = (UiRect){ x + UI_PICK_PAD_EM * px, y + rh * 0.15f, rh * 0.70f, rh * 0.70f };
+    p->close = (UiRect){ x + inner - rh, y, rh, rh };
+    y += rh + gap;
+    p->entry[ML_AUTO] = (UiRect){ x, y, inner, rh };
+    y += rh + gap + sep;
+    p->line = (UiRect){ x, y - (gap + sep) * 0.5f, inner, ui_maxf(dp, 1.0f) };
+    float col_w = p->cols == 1 ? inner : (inner - gap) * 0.5f;
+    for (int i = ML_EN; i < ML_COUNT; i++) {   /* filled downwards */
+        int k = i - ML_EN, col = p->cols == 1 ? 0 : k / 4, row = p->cols == 1 ? k : k % 4;
+        p->entry[i] = (UiRect){ x + (float)col * (col_w + gap), y + (float)row * (rh + gap), col_w, rh };
+    }
+    if (ok_w > 0.0f) {
+        y = p->panel.y + height - pad - foot_h;
+        p->ok = (UiRect){ x + UI_PICK_PAD_EM * px, y, ok_w, foot_h };
+        p->cancel = (UiRect){ p->ok.x + ok_w + 2.0f * p->foot_px, y, cancel_w, foot_h };
+    }
+}
+
+int ui_lang_picker_hit(const UiLangPicker *p, float x, float y) {
+    if (!ui_in_rect(p->panel, x, y)) return UI_PICK_OUTSIDE;
+    if (ui_in_rect(p->close, x, y)) return UI_PICK_CLOSE;
+    for (int i = 0; i < ML_COUNT; i++) if (ui_in_rect(p->entry[i], x, y)) return i;
+    return UI_PICK_NONE;
 }
 
 UI_NOINLINE void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *wl, int conflict, int modified,

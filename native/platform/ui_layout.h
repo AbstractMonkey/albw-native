@@ -33,7 +33,8 @@ typedef enum {
     UI_ROW_SLIDER,
     UI_ROW_CONFIRM,
     UI_ROW_INFO,
-    UI_ROW_RESTART_CYCLE
+    UI_ROW_RESTART_CYCLE,
+    UI_ROW_PICK      /* opens a list; its value has half the row (a language's own name) */
 } UiRowKind;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
     UiBreakpoint bp;
     int has_touch;
     float tab_label_em;   /* the widest section name at 1 px, set by the caller of ui_workspace_compute; 0: not known */
+    float touch_px;       /* finger size for the header and the language picker (48 dp of the device); 0 without touch */
 } UiMetrics;
 
 #define UI_WRAP_MAX_LINES 16
@@ -339,6 +341,40 @@ void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
 void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           const UiRowSpec *specs, int row_count,
                           float scroll_y, int preview_mask);
+
+/* The header, filled from the right: X (wl->close_btn), the language button, the search pill; then from the left the title
+ * and the section tag. What does not fit is left out (a box of zero size), in this order: tag, title, pill, the arrow. */
+typedef struct {
+    UiRect title, tag, pill;
+    UiRect lang;                 /* the button: globe and the language's own name, never cut */
+    UiRect lang_hit;             /* its touch area: up to the panel's edge, down to the tabs, half the gap at the sides */
+    UiRect arrow, globe, name;   /* in the button; arrow: "Up leads here" */
+    float  title_px, lang_px;
+} UiHeaderLayout;
+/* name: the language shown; arrow: wanted (the last input was not touch); tag, pill: their texts; searching: a query is
+ * typed into the pill, which then takes 180 dp or what is left */
+void ui_header_compute(UiHeaderLayout *h, const UiWorkspaceLayout *wl, const char *name, int arrow, const char *tag,
+                       const char *pill, int searching);
+
+/* The language picker: Auto and the eight languages, in the middle of the window over the menu; the same in every language,
+ * from the left. One column, or two with Auto above them. */
+typedef struct {
+    UiRect panel, globe, close;
+    UiRect entry[ML_COUNT];      /* by language, ML_AUTO first */
+    UiRect line;                 /* between Auto and the languages */
+    UiRect ok, cancel;           /* the bottom line: a button's name, then its sign; zero: left out */
+    int    cols;
+    float  px, foot_px;          /* the entries' text, the bottom line's */
+    float  text_x;               /* the name begins here in its entry; the tick before it */
+} UiLangPicker;
+/* names: what the entries say; ok, cancel: the names of the two buttons, NULL after touch */
+void ui_lang_picker_compute(UiLangPicker *p, const UiMetrics *m, const char *const names[ML_COUNT], const char *ok,
+                            const char *cancel);
+enum { UI_PICK_NONE = -1, UI_PICK_CLOSE = -2, UI_PICK_OUTSIDE = -3 };
+int ui_lang_picker_hit(const UiLangPicker *p, float x, float y);   /* an entry, or one of these */
+/* a language's name as the menu shows it: its own, but the English one where that cannot be drawn (no atlas) and while
+ * English is forced */
+const char *ui_lang_name(int lang);
 
 /* The size of the section names: one for all six, the largest at which the widest (m.tab_label_em) fits its tab */
 #define UI_TAB_MIN_PX 11.0f

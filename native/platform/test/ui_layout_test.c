@@ -1146,6 +1146,146 @@ static void test_build_date(void) {
     CHECK(strlen(b) == 10 && b[4] == '-' && b[7] == '-');
 }
 
+/* ---- the language button and the picker (SPEC-menu-language 4), in every menu language */
+static const struct { int w, h; float ds; int phone, handheld; } lang_views[] = {
+    { 320, 240, 1, 0, 0 }, { 400, 240, 1, 0, 0 }, { 640, 480, 1, 0, 0 }, { 800, 480, 1, 0, 1 }, { 1280, 720, 1, 0, 0 },
+    { 1280, 800, 1, 0, 1 }, { 1920, 1080, 1, 0, 0 }, { 1920, 1080, 1.5f, 0, 0 }, { 3840, 2160, 2, 0, 0 },
+    { 1080, 2400, 2.625f, 1, 0 }, { 2400, 1080, 2.625f, 1, 0 }, { 720, 1600, 2, 1, 0 }, { 1600, 720, 2, 1, 0 },
+    { 1440, 3200, 3.5f, 1, 0 }, { 3200, 1440, 3.5f, 1, 0 }, { 1600, 2560, 2, 1, 0 }, { 2208, 1840, 2.625f, 1, 0 },
+};
+#define LANG_VIEWS (sizeof lang_views / sizeof *lang_views)
+static float mid_x(UiRect r) { return r.x + r.w * 0.5f; }
+static float mid_y(UiRect r) { return r.y + r.h * 0.5f; }
+static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
+    ui_compute_metrics(m, lang_views[v].w, lang_views[v].h, lang_views[v].ds >= 2 && !lang_views[v].phone ? lang_views[v].ds : 1.0f,
+                       lang_views[v].ds, scale, touch, lang_views[v].handheld, 0, 0, 0, 0);
+}
+static void test_language_button(void) {
+    static const int scales[] = { 80, 100, 125, 150 };
+    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 } };
+    int pills = 0, tags = 0, no_arrow = 0;
+    for (size_t v = 0; v < LANG_VIEWS; v++)
+        for (size_t u = 0; u < 4; u++)
+            for (int k = 0; k < 8 * ML_COUNT; k++) {   /* touch, the compact style, a query, by language */
+                int touch = k & 1, compact = k >> 1 & 1, query = k >> 2 & 1, lang = k >> 3;
+                if (lang_views[v].phone && !touch) continue;
+                UiMetrics m;
+                menu_lang_set(lang);   /* (ML_AUTO: English) */
+                lang_metrics(&m, v, scales[u], touch);
+                if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;
+                UiWorkspaceLayout wl;
+                ui_workspace_compute(&wl, &m, sp, 1, 0.0f, 3);
+                CHECK(rect_inside(wl.header, wl.outer) && rect_inside(wl.close_btn, wl.header));
+                UiRect first = { 0 };
+                for (int s = 0; s < UI_SEC_COUNT; s++)
+                    for (int arrow = 0; arrow < 2; arrow++) {
+                        static const char *const sec[UI_SEC_COUNT] = { "File", "Display", "Screens", "Controls", "Support", "Advanced" };
+                        const char *name = menu_lang_own_name(lang), *pill = query ? "vsync_" : TR(BUTTON, "Search  /");
+                        UiHeaderLayout h;
+                        ui_header_compute(&h, &wl, name, arrow, TRV(sec[s]), pill, query);
+                        /* there, whole, beside X, in the same place in every section */
+                        CHECK(h.lang.w > 0.0f && rect_inside(h.lang, wl.header) && rect_inside(h.globe, h.lang));
+                        CHECK(h.lang.x + h.lang.w < wl.close_btn.x && h.lang.y == wl.close_btn.y && h.lang.h == wl.close_btn.h);
+                        CHECK(rect_inside(h.name, h.lang) && ui_text_width(name, h.lang_px) <= h.name.w + 0.5f);
+                        CHECK(h.lang_px >= 11.0f && h.lang_px <= h.lang.h * 0.9f);
+                        CHECK(rects_disjoint(h.globe, h.name) && (h.arrow.w <= 0.0f || (rects_disjoint(h.arrow, h.globe) && rect_inside(h.arrow, h.lang))));
+                        if (!s && !arrow) first = h.lang;
+                        if (!arrow) CHECK(h.lang.x == first.x && h.lang.w == first.w && h.arrow.w == 0.0f);
+                        no_arrow += arrow && h.arrow.w <= 0.0f;
+                        /* its touch area: around it, clear of X, the pill, the tabs */
+                        CHECK(rect_inside(h.lang, h.lang_hit) && h.lang_hit.y == wl.outer.y);
+                        CHECK(rects_disjoint(h.lang_hit, wl.close_btn));
+                        for (int t = 0; t < UI_SEC_COUNT; t++) CHECK(rects_disjoint(h.lang_hit, wl.section_tab[t]));
+                        UiHitKind under = ui_workspace_hit(&wl, mid_x(h.lang), mid_y(h.lang)).kind;
+                        CHECK(under == UI_HIT_NONE);
+                        /* the rest, from the right */
+                        if (h.pill.w > 0.0f) CHECK(rects_disjoint(h.pill, h.lang_hit) && rect_inside(h.pill, wl.header));
+                        if (h.title.w > 0.0f) CHECK(h.pill.w > 0.0f && h.title.x + h.title.w <= h.pill.x);
+                        if (h.tag.w > 0.0f) CHECK(h.title.w > 0.0f && h.tag.x >= h.title.x + h.title.w && h.tag.x + h.tag.w <= h.pill.x);
+                        if (h.pill.w > 0.0f && !query) CHECK(ui_text_width(pill, ui_text_dp(12.0f) * m.scale) <= h.pill.w);
+                        pills += h.pill.w <= 0.0f, tags += h.tag.w <= 0.0f && h.title.w > 0.0f;
+                        if (touch) {   /* a finger's: 48 dp of the device, at most 12 % of the short side */
+                            float want = 48.0f * lang_views[v].ds, most = 0.12f * (float)(lang_views[v].w < lang_views[v].h ? lang_views[v].w : lang_views[v].h);
+                            want = want < most ? want : most;
+                            CHECK(m.touch_px > want - 0.1f && m.touch_px < want + 0.1f);
+                            CHECK(h.lang.h >= want - 0.1f && wl.close_btn.w >= want - 0.1f);
+                        } else CHECK(m.touch_px == 0.0f);
+                        if (lang_views[v].phone && scales[u] == 100) CHECK(h.lang_px >= 11.0f * lang_views[v].ds && h.pill.w > 0.0f);
+                        if (lang_views[v].w == 1280 && scales[u] == 100 && !touch) CHECK(h.tag.w > 0.0f && (!arrow || h.arrow.w > 0.0f));
+                    }
+            }
+    CHECK(pills > 0 && tags > 0 && no_arrow > 0);   /* the narrow windows the rules are for */
+    menu_lang_set(ML_EN);
+}
+
+static void test_language_picker(void) {
+    static const int scales[] = { 80, 100, 125, 150 };
+    int two = 0, one = 0, no_foot = 0;
+    for (size_t v = 0; v < LANG_VIEWS; v++)
+        for (size_t u = 0; u < 4; u++)
+            for (int k = 0; k < 4 * (ML_COUNT - 1) * (ML_COUNT - 1); k++) {
+                int touch = k & 1, keys = k >> 1 & 1, lang = ML_EN + (k >> 2) % (ML_COUNT - 1), found = ML_EN + (k >> 2) / (ML_COUNT - 1);
+                if (lang_views[v].phone && !touch) continue;
+                UiMetrics m;
+                menu_lang_set(lang);
+                lang_metrics(&m, v, scales[u], touch);
+                char first[UI_VALUE_BYTES];
+                ui_fmt(first, sizeof first, TRF(ENTRY, "Auto: %s"), menu_lang_own_name(found));
+                const char *names[ML_COUNT] = { first };
+                for (int i = ML_EN; i < ML_COUNT; i++) names[i] = menu_lang_own_name(i);
+                UiLangPicker p;
+                ui_lang_picker_compute(&p, &m, names, keys ? "Triangle" : NULL, keys ? "Circle" : NULL);
+                UiRect window = { 0, 0, (float)m.fb_w, (float)m.fb_h };
+                CHECK(rect_inside(p.panel, window) && p.panel.w <= 0.9f * window.w + 0.5f);
+                CHECK(rect_inside(p.globe, p.panel) && rect_inside(p.close, p.panel) && rect_inside(p.line, p.panel) && rects_disjoint(p.globe, p.close));
+                CHECK(p.px >= 11.0f);
+                for (int i = 0; i < ML_COUNT; i++) {
+                    UiRect e = p.entry[i];
+                    CHECK(rect_inside(e, p.panel) && rects_disjoint(e, p.close) && rects_disjoint(e, p.globe) && rects_disjoint(e, p.line));
+                    CHECK(e.h == p.entry[0].h && p.close.h == e.h && p.px <= 0.75f * e.h);
+                    CHECK(p.text_x + ui_text_width(names[i], p.px) <= e.w);   /* whole */
+                    CHECK(ui_lang_picker_hit(&p, mid_x(e), mid_y(e)) == i);
+                    for (int j = 0; j < i; j++) CHECK(rects_disjoint(e, p.entry[j]));
+                    if (p.ok.w > 0.0f) CHECK(rects_disjoint(e, p.ok) && rects_disjoint(e, p.cancel));
+                }
+                CHECK(ui_lang_picker_hit(&p, mid_x(p.close), mid_y(p.close)) == UI_PICK_CLOSE);
+                CHECK(ui_lang_picker_hit(&p, mid_x(p.line), mid_y(p.line)) == UI_PICK_NONE);
+                CHECK(ui_lang_picker_hit(&p, p.panel.x - 1.0f, mid_y(p.panel)) == UI_PICK_OUTSIDE);
+                /* the order of the settings, downwards */
+                CHECK(p.entry[ML_AUTO].y < p.entry[ML_EN].y && p.entry[ML_EN].x == p.entry[ML_AUTO].x);
+                for (int i = ML_FR; i < ML_COUNT; i++)
+                    CHECK(p.cols == 2 && i == ML_ES ? p.entry[i].y == p.entry[ML_EN].y && p.entry[i].x > p.entry[ML_EN].x
+                                                   : p.entry[i].y > p.entry[i - 1].y && p.entry[i].x == p.entry[i - 1].x);
+                if (p.ok.w > 0.0f) CHECK(keys && rect_inside(p.ok, p.panel) && rect_inside(p.cancel, p.panel) && rects_disjoint(p.ok, p.cancel));
+                one += p.cols == 1, two += p.cols == 2, no_foot += keys && p.ok.w <= 0.0f;
+                if (touch && lang_views[v].phone && scales[u] == 100)
+                    CHECK(p.entry[0].h >= m.touch_px - 0.1f && p.px >= 11.0f * lang_views[v].ds);
+                if (lang_views[v].w == 1280 && scales[u] == 100) CHECK(p.cols == 1 && (!keys || p.ok.w > 0.0f));
+            }
+    CHECK(one > 0 && two > 0 && no_foot > 0);
+    menu_lang_set(ML_EN);
+}
+
+/* the row that opens the picker: the longest value whole, at 10 px or more */
+static void test_language_row(void) {
+    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0 } };
+    for (size_t v = 0; v < LANG_VIEWS; v++)
+        for (int lang = ML_EN; lang < ML_COUNT; lang++) {
+            UiMetrics m;
+            menu_lang_set(lang);
+            lang_metrics(&m, v, 100, lang_views[v].phone);
+            UiWorkspaceLayout wl;
+            ui_workspace_compute(&wl, &m, sp, 1, 0.0f, 3);
+            UiRowLayout *r = &wl.rows[0];
+            CHECK(r->value_pill.w > 0.0f && rect_inside(r->value_pill, r->row) && rects_disjoint(r->value_pill, r->label));
+            CHECK(r->reset_btn.w > 0.0f && rects_disjoint(r->reset_btn, r->value_pill) && rects_disjoint(r->reset_btn, r->label));
+            char val[UI_VALUE_BYTES];
+            ui_fmt(val, sizeof val, TRF(ENTRY, "Auto: %s"), menu_lang_own_name(ML_PT));
+            CHECK(ui_text_width(val, 10.0f * (m.scale > 1.0f ? m.scale : 1.0f)) <= r->value_pill.w - 16.0f * m.scale);
+        }
+    menu_lang_set(ML_EN);
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -1166,6 +1306,9 @@ int main(void) {
     test_loss_warning_fits();
     test_state_texts();
     test_build_date();
+    test_language_button();
+    test_language_picker();
+    test_language_row();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
