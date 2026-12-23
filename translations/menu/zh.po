@@ -4,14 +4,14 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Made-By: Claude Opus 5.6 (Anthropic)\n"
-"X-Checked-By: none yet\n"
+"X-Checked-By: GPT-6.3 Astra (OpenAI); corrected by Claude Opus 5.6 (Anthropic)\n"
 "X-Native-Reviewer: none yet\n"
 
 #. value
 #. how the game's two screens are arranged in the window: the top one above the bottom one
 #: native/platform/layout.c
 msgid "Default (top above bottom)"
-msgstr "默认（上下排列）"
+msgstr "上下排列"
 
 #. value
 #. how the game's two screens are arranged in the window
@@ -23,7 +23,7 @@ msgstr "并排"
 #. how the game's two screens are arranged in the window
 #: native/platform/layout.c
 msgid "Large top + small bottom"
-msgstr "大上屏幕 + 小下屏幕"
+msgstr "上屏幕放大"
 
 #. value
 #. how the game's two screens are arranged in the window: the bottom one lies over a corner of the top one
@@ -194,28 +194,28 @@ msgstr "%s（此手柄）"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (all controllers)"
-msgstr "%s（所有手柄）"
+msgstr "%s（手柄共用）"
 
 #. note
 #. %s is an action, e.g. "Walk". This controller had a button of its own for it; now the button that all controllers share does it again, which need not be the default one
 #: native/platform/menu.c
 #, c-format
 msgid "%s uses the shared binding again (saved)"
-msgstr ""
+msgstr "“%s”已改回共用绑定（已保存）"
 
 #. note
 #. %s is an action whose button is the default one again for all controllers without one of their own, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s reset (saved (all controllers))"
-msgstr "已重置“%s”（已保存，所有手柄）"
+msgstr "“%s”的绑定已重置（已保存，手柄共用）"
 
 #. note
 #. %s is an action whose key or button is the default one again, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s reset (saved)"
-msgstr "已重置“%s”（已保存）"
+msgstr "“%s”的绑定已重置（已保存）"
 
 #. note
 #. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
@@ -229,7 +229,7 @@ msgstr "%s = %s（已保存，仅此手柄）"
 #: native/platform/menu.c
 #, c-format
 msgid "%s = %s (saved (all controllers))"
-msgstr "%s = %s（已保存，所有手柄）"
+msgstr "%s = %s（已保存，手柄共用）"
 
 #. note
 #. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
@@ -243,21 +243,21 @@ msgstr "%s = %s（已保存）"
 #: native/platform/menu.c
 #, c-format
 msgid "%s cleared (saved (this controller))"
-msgstr "“%s”绑定已清除（已保存，仅此手柄）"
+msgstr "“%s”的绑定已清除（已保存，仅此手柄）"
 
 #. note
 #. %s is an action that no key or button does now, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s cleared (saved (all controllers))"
-msgstr "“%s”绑定已清除（已保存，所有手柄）"
+msgstr "“%s”的绑定已清除（已保存，手柄共用）"
 
 #. note
 #. %s is an action that no key or button does now, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s cleared (saved)"
-msgstr "“%s”绑定已清除（已保存）"
+msgstr "“%s”的绑定已清除（已保存）"
 
 #. toast
 #. beside an action's name: it has no key or button now
@@ -276,25 +276,25 @@ msgstr "无法保存：%s"
 #. this controller had bindings of its own; they are gone and it uses the ones that all controllers share
 #: native/platform/menu.c
 msgid "Own bindings removed; shared ones apply (saved)"
-msgstr ""
+msgstr "已清除单独绑定，改用共用绑定（已保存）"
 
 #. toast
 #. this controller's own ones; now it uses the ones that all controllers share
 #: native/platform/menu.c
 msgid "Own bindings removed"
-msgstr ""
+msgstr "已清除单独绑定"
 
 #. note
 #. the bindings that all controllers share are the defaults again; a controller that has its own keeps them
 #: native/platform/menu.c
 msgid "Shared bindings reset; controllers' own ones stay (saved)"
-msgstr ""
+msgstr "已重置共用绑定，各手柄的单独绑定不变（已保存）"
 
 #. toast
 #. the bindings that all controllers share are the defaults again
 #: native/platform/menu.c
 msgid "Shared bindings reset"
-msgstr ""
+msgstr "已重置共用绑定"
 
 #. note
 #: native/platform/menu.c
@@ -305,7 +305,7 @@ msgstr "已恢复键盘的默认按键绑定（已保存）"
 #. the keyboard's keys are the default ones again
 #: native/platform/menu.c
 msgid "Defaults restored"
-msgstr "已恢复默认绑定"
+msgstr "已恢复键盘的默认绑定"
 
 #. note
 #. %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg"
@@ -319,34 +319,34 @@ msgstr "已重新加载 %s"
 #: native/platform/menu.c
 #, c-format
 msgid "File not found, defaults used: %s"
-msgstr ""
+msgstr "未找到文件，已使用默认绑定：%s"
 
 #. note
 #. the file with the keys and buttons was read, but some of its lines are wrong and were left out; %s says which ones, in English, e.g. "line 3: bad setting"
 #: native/platform/menu.c
 #, c-format
 msgid "Reloaded; skipped: %s"
-msgstr ""
+msgstr "已重新加载，但跳过了有误的内容：%s"
 
 #. note
 #. the file cannot be read; the keys and buttons in use stay as they are; %s is the file, e.g. "~/.config/albw-port/input.cfg"
 #: native/platform/menu.c
 #, c-format
 msgid "Cannot read, nothing changed: %s"
-msgstr ""
+msgstr "无法读取，设置未更改：%s"
 
 #. label
 #. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both. %s is the new version, e.g. "v0.8.0"
 #: native/platform/menu.c
 #, c-format
 msgid "Quit & update to %s?"
-msgstr ""
+msgstr "退出并更新到 %s？"
 
 #. label
 #. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both
 #: native/platform/menu.c
 msgid "Quit & update now?"
-msgstr ""
+msgstr "立即退出并更新？"
 
 #. label
 #. %s is the new version, e.g. "v0.8.0"
@@ -363,17 +363,17 @@ msgstr "立即更新"
 #. note
 #: native/platform/menu.c
 msgid "Cannot start the update: its request file cannot be written"
-msgstr ""
+msgstr "无法开始更新：无法写入更新请求文件"
 
 #. note
 #: native/platform/menu.c
 msgid "In-app update is not available for this release"
-msgstr "此版本不支持在游戏内更新"
+msgstr "无法在游戏内安装此版本"
 
 #. note
 #: native/platform/menu.c
 msgid "No log file: started from a terminal (output is in console)"
-msgstr "没有日志文件：游戏从终端启动（输出在控制台中）"
+msgstr "没有日志文件：游戏从终端启动（日志显示在终端中）"
 
 #. toast
 #. the log could not be copied: the game was started from a terminal and has no log file
@@ -398,7 +398,7 @@ msgstr "无法读取 %s"
 #: native/platform/menu.c
 #, c-format
 msgid "Log copied (%zu KB): paste into your GitHub issue"
-msgstr "日志已复制（%zu KB）：请粘贴到 GitHub issue 中"
+msgstr "日志已复制（%zu KB）：请粘贴到 GitHub 的问题报告中"
 
 #. toast
 #: native/platform/menu.c
@@ -486,14 +486,14 @@ msgstr "存档集 %s 中没有 Save_*.bin 文件"
 #: native/platform/menu.c
 #, c-format
 msgid "Camera zoom %d%% saved. Press P or click Preview to test it in-game"
-msgstr ""
+msgstr "镜头距离 %d%% 已保存。按 P 或点击“实时预览”，可在游戏中查看效果"
 
 #. toast
 #. how far away the camera is, in percent
 #. how far away the camera is, as in "Camera zoom out"
 #: native/platform/menu.c native/platform/platform.c
 msgid "Camera zoom"
-msgstr ""
+msgstr "镜头距离"
 
 #. note
 #: native/platform/menu.c
@@ -632,7 +632,7 @@ msgstr "锐利"
 #. this menu with its sections at the side, as large as the window allows
 #: native/platform/menu.c
 msgid "Workspace"
-msgstr "工作区"
+msgstr "展开"
 
 #. value
 #. this menu with its sections in a bar on top
@@ -652,7 +652,7 @@ msgstr "双窗口"
 #. both screens in one window
 #: native/platform/menu.c native/platform/platform.c
 msgid "Joined"
-msgstr "合并窗口"
+msgstr "单窗口"
 
 #. value
 #. the Tab key, or a press of the right stick
@@ -755,13 +755,13 @@ msgstr "未交换"
 #. note
 #: native/platform/menu.c
 msgid "Language locked by ALBW_LANGUAGE"
-msgstr "语言已由 ALBW_LANGUAGE 锁定"
+msgstr "游戏语言已由 ALBW_LANGUAGE 锁定"
 
 #. toast
 #. a setting has its default value again
 #: native/platform/menu.c
 msgid "Reset Default"
-msgstr "重置为默认"
+msgstr "默认值"
 
 #. toast
 #. a setting has its default value again
@@ -779,21 +779,21 @@ msgstr "设置已恢复为默认值"
 #: native/platform/menu.c
 #, c-format
 msgid "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr ""
+msgstr "按住时慢速步行（见“步行速度”）。Enter / %s：绑定。T / 按下右摇杆：开启或关闭“点按切换”（按一次持续步行，再按一次停止）。"
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
 #: native/platform/menu.c
 #, c-format
 msgid "Enter / %s binds; Delete clears; Backspace / %s restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr ""
+msgstr "Enter / %s：绑定。Delete：清除。Backspace / %s：恢复默认。T / 按下右摇杆：开启或关闭“点按切换”（按一次持续生效，再按一次停止）。"
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X"
 #: native/platform/menu.c
 #, c-format
 msgid "Press Enter / %s or click to bind a new key or button. Delete clears; Backspace / %s restores default."
-msgstr ""
+msgstr "Enter / %s 或点击：绑定新的按键。Delete：清除。Backspace / %s：恢复默认。"
 
 #. help
 #: native/platform/menu.c
@@ -826,7 +826,7 @@ msgstr "从 save-sets/ 中选择速通或练习用的存档集文件夹。"
 #. a save set is a folder with save files of the game; a set need not have all of them. The backup is made only if the game's files are not the same as the set's
 #: native/platform/menu.c
 msgid "Replace the game's save files with the chosen folder's and restart. If they differ, the old ones are copied to save-backup/ first. Files the folder lacks stay."
-msgstr ""
+msgstr "用所选存档集中的文件替换游戏的存档，然后重新启动。如果内容不同，会先将原存档备份到 save-backup/。存档集中没有的文件保持不变。"
 
 #. help
 #: native/platform/menu.c
@@ -866,17 +866,17 @@ msgstr "关闭游戏程序并重新启动。未保存的进度将会丢失。"
 #. help
 #: native/platform/menu.c
 msgid "Close ALBW. Unsaved game progress is lost."
-msgstr ""
+msgstr "关闭 ALBW。未保存的进度将会丢失。"
 
 #. help
 #: native/platform/menu.c
 msgid "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place."
-msgstr "Nintendo：A 在右侧。Xbox：A 在下方。手柄标示：以手柄上印的字母为准。自定义绑定保持不变。"
+msgstr "Nintendo：A 在右侧。Xbox：A 在下方。以手柄为准：按照手柄按钮上印的字母。自定义绑定保持不变。"
 
 #. help
 #: native/platform/menu.c
 msgid "Switch between keyboard keys and controller buttons."
-msgstr "在键盘按键和手柄按钮之间切换。"
+msgstr "选择在下方查看和更改哪个设备的绑定：键盘或手柄。"
 
 #. help
 #: native/platform/menu.c
@@ -887,19 +887,19 @@ msgstr "手柄震动的强度（关、弱、中、强）。"
 #. how strong the long, steady vibrations are, and the quiet ones in the background such as the heartbeat
 #: native/platform/menu.c
 msgid "Continuous tremor and ambient rumble scaling (0% to 100%)."
-msgstr "地震等持续震动的强度（0% 至 100%）。"
+msgstr "地震等持续震动和心跳等轻微震动的强度（0% 至 100%）。"
 
 #. help
 #. two short pulses each time, as a heart beats
 #: native/platform/menu.c
 msgid "Gentle double-heartbeat pulse when Link has low hearts."
-msgstr "林克的心所剩不多时，手柄会像心跳一样轻轻震动。"
+msgstr "林克剩余的心不多时，手柄会像心跳一样，每次轻轻震动两下。"
 
 #. help
 #. a controller can have bindings of its own; without them it uses the ones that all controllers share, which the player can change too. Two different resets: the first removes the own ones, the second makes the shared ones the defaults again
 #: native/platform/menu.c
 msgid "Keyboard: restore the default bindings. Controller: remove its own bindings, so that it uses the shared ones; if it has none, reset the shared ones to default."
-msgstr ""
+msgstr "键盘：恢复默认绑定。手柄：清除此手柄的单独绑定，改用共用绑定；如果没有单独绑定，则将共用绑定恢复为默认。"
 
 #. help
 #: native/platform/menu.c
@@ -909,12 +909,12 @@ msgstr "显示在触摸屏上的按键。选择“自动”时，使用手柄会
 #. help
 #: native/platform/menu.c
 msgid "Display the 3DS bottom screen on a connected external display."
-msgstr "在已连接的外接显示器上显示 3DS 的下屏幕。"
+msgstr "在设备自带的副屏或外接显示器上显示 3DS 的下屏幕。"
 
 #. help
 #: native/platform/menu.c
 msgid "Use separate OS windows per 3DS screen or one joined window (shortcut F5)."
-msgstr "每个 3DS 屏幕各用一个窗口，或合并为一个窗口（快捷键 F5）。"
+msgstr "双窗口：每个 3DS 屏幕各用一个窗口。单窗口：两个屏幕显示在同一个窗口中（快捷键 F5）。"
 
 #. help
 #: native/platform/menu.c
@@ -924,7 +924,7 @@ msgstr "在主显示器上开启或关闭全屏（F11 或 Alt+Enter）。"
 #. help
 #: native/platform/menu.c
 msgid "Read replacement PNGs from your Azahar texture folder after restarting the game."
-msgstr "重新启动游戏后，从 Azahar 纹理文件夹读取替换用的 PNG。"
+msgstr "从 Azahar 纹理文件夹读取用于替换的 PNG 图片。重新启动游戏后生效。"
 
 #. help
 #: native/platform/menu.c
@@ -939,7 +939,7 @@ msgstr "只显示一个 3DS 屏幕（F9）。按 Tab 或按下右摇杆可打开
 #. help
 #: native/platform/menu.c
 msgid "Start: opens Items and pauses, Select opens the Pause menu. Tab: Tab or right-stick click opens the bottom menu."
-msgstr "Start：打开道具并暂停，按 Select 打开暂停菜单。Tab：按 Tab 或按下右摇杆打开下屏幕菜单。"
+msgstr "Start：按 Start 打开道具并暂停，按 Select 打开暂停菜单。Tab / 右摇杆：按 Tab 或按下右摇杆打开下屏幕菜单。"
 
 #. help
 #: native/platform/menu.c
@@ -959,7 +959,7 @@ msgstr "将镜头拉远（100% = 原始距离）。按 P 或点击“实时预�
 #. help
 #: native/platform/menu.c
 msgid "Close the menu for a while to see and adjust the camera zoom in-game."
-msgstr ""
+msgstr "暂时关闭菜单，在游戏中查看并调整镜头距离。"
 
 #. help
 #: native/platform/menu.c
@@ -969,13 +969,13 @@ msgstr "选择显示哪些 3DS 屏幕的窗口（F2）。"
 #. help
 #: native/platform/menu.c
 msgid "Joined-window arrangement preset (F2)."
-msgstr "合并窗口时两个屏幕的布局（F2）。"
+msgstr "单窗口时两个屏幕的排列方式（F2）。"
 
 #. help
 #. the row "Front screen": in the custom arrangement the two 3DS screens can overlap
 #: native/platform/menu.c
 msgid "Choose which 3DS screen is in front where the two overlap (F4)."
-msgstr ""
+msgstr "选择两个 3DS 屏幕重叠时哪个显示在前（F4）。"
 
 #. help
 #. the row "Swap screens"
@@ -1006,7 +1006,7 @@ msgstr "将屏幕大小限定为 3DS 原始分辨率的整数倍。"
 #. help
 #: native/platform/menu.c
 msgid "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays."
-msgstr "垂直同步：让画面与显示器的刷新保持同步。选择“自动”时，在 60/120/240 Hz 显示器上锁定同步。"
+msgstr "垂直同步：让画面与屏幕刷新保持同步。选择“自动”时，在 60/120/240 Hz 屏幕上锁定同步。"
 
 #. help
 #: native/platform/menu.c
@@ -1021,7 +1021,7 @@ msgstr "此菜单的大小（80% 至 150%）。"
 #. help
 #: native/platform/menu.c
 msgid "Workspace: the sections at the side. Compact: the sections in a bar on top."
-msgstr "工作区：分类显示在侧边。紧凑：分类显示在顶部栏中。"
+msgstr "展开：分类显示在侧边。紧凑：分类显示在顶部栏中。"
 
 #. help
 #: native/platform/menu.c
@@ -1046,12 +1046,12 @@ msgstr "保存一个错误报告文件夹：report.txt（版本、GPU、更改�
 #. help
 #: native/platform/menu.c
 msgid "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys."
-msgstr "色觉校正（daltonization，基于 Machado 等人 2009 年的研究）：将难以分辨的颜色变为可以分辨的颜色，亮度和灰色保持不变。"
+msgstr "色觉辅助（基于 Machado 等人 2009 年的研究）：调整难以分辨的颜色，使其更容易区分，亮度和灰色保持不变。"
 
 #. help
 #: native/platform/menu.c
 msgid "Master volume of the game's sound (0% to 100%)."
-msgstr "游戏声音的主音量（0% 至 100%）。"
+msgstr "游戏的主音量（0% 至 100%）。"
 
 #. help
 #: native/platform/menu.c
@@ -1062,12 +1062,12 @@ msgstr "播放声音的设备。选择“系统默认”时，跟随操作系统
 #. how fast Link walks, as if the Circle Pad were pushed only so far
 #: native/platform/menu.c
 msgid "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%)."
-msgstr "按住步行键（左 Shift）时，用滑控钮移动的速度（30% 至 90%）。"
+msgstr "按住步行键（左 Shift）时林克的移动速度（30% 至 90%）。"
 
 #. help
 #: native/platform/menu.c
 msgid "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others)."
-msgstr "手柄灯条：平时为暗蓝色，受伤时闪红光，血量低时琥珀色灯光明暗起伏（DualSense、DualShock 4 等）。"
+msgstr "手柄灯条：平时为暗蓝色，受伤时闪红光，血量低时琥珀色灯光缓慢明暗变化（DualSense、DualShock 4 等）。"
 
 #. help
 #: native/platform/menu.c
@@ -1087,17 +1087,17 @@ msgstr "切换到其他程序时，手柄仍可操作游戏。"
 #. help
 #: native/platform/menu.c
 msgid "File path where stderr diagnostics are written during this session."
-msgstr "本次运行的诊断信息（stderr）写入的文件。"
+msgstr "保存本次运行诊断信息（stderr）的文件路径。"
 
 #. help
 #: native/platform/menu.c
 msgid "Application build version."
-msgstr "程序的版本。"
+msgstr "此程序的版本。"
 
 #. help
 #: native/platform/menu.c
 msgid "Compilation timestamp."
-msgstr "程序的编译日期。"
+msgstr "此程序的编译日期。"
 
 #. help
 #: native/platform/menu.c
@@ -1113,17 +1113,17 @@ msgstr "退出游戏，下载更新，校验 SHA-256，安装并重新启动。�
 #. "source build": the player made this copy from the source code
 #: native/platform/menu.c
 msgid "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to)."
-msgstr "打开发布页面下载更新（此程序无法自行更新，例如它是从源码构建的，或所在文件夹无法写入）。"
+msgstr "打开发布页面下载更新（此程序无法自行更新，例如它是自行从源代码编译的，或所在文件夹无法写入）。"
 
 #. help
 #: native/platform/menu.c
 msgid "Hide the title-screen update notice for 24 hours. The update stays here in Support."
-msgstr "将标题画面的更新通知隐藏 24 小时。仍可在“支持”中找到此更新。"
+msgstr "将标题画面的更新通知隐藏 24 小时。仍可在“支持”分类中找到此更新。"
 
 #. help
 #: native/platform/menu.c
 msgid "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support."
-msgstr "不再在标题画面通知此版本；出现更高版本时会再次通知。仍可在“支持”中找到此更新。"
+msgstr "不再在标题画面显示此版本的更新通知；出现更高版本时会再次显示。仍可在“支持”分类中找到此更新。"
 
 #. help
 #: native/platform/menu.c
@@ -1178,7 +1178,7 @@ msgstr "开启或关闭 3DS 远景雾效的显示。"
 #. help
 #: native/platform/menu.c
 msgid "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off."
-msgstr "实时显示 FPS。画面上：半透明的小标签。标题栏：窗口的标题栏中。关：不显示。"
+msgstr "实时显示 FPS。画面上：显示为半透明的小标签。标题栏：显示在窗口的标题栏中。关：不显示。"
 
 #. help
 #: native/platform/menu.c
@@ -1202,7 +1202,7 @@ msgstr "Enter"
 #: native/platform/menu.c
 #, c-format
 msgid "%s: show in File"
-msgstr "%s：在“游戏”中显示"
+msgstr "%s：在“游戏”分类中显示"
 
 #. legend
 #. %s is what to press, e.g. "Left / Right"
@@ -1228,7 +1228,7 @@ msgstr "左 / 右"
 #: native/platform/menu.c
 #, c-format
 msgid "%s: replace this state"
-msgstr ""
+msgstr "%s：覆盖此即时存档"
 
 #. legend
 #. makes a save state in this slot; %s is what to press, e.g. "Enter"
@@ -1254,38 +1254,38 @@ msgstr "没有可读取的内容"
 #: native/platform/menu.c
 #, c-format
 msgid "%s Restart   |   %s Cancel"
-msgstr ""
+msgstr "%s 重新启动   |   %s 取消"
 
 #. legend
 #. the %s are the controller buttons for Confirm and Cancel, e.g. "A" and e.g. "B"
 #: native/platform/menu.c
 #, c-format
 msgid "%s Confirm   |   %s Cancel"
-msgstr ""
+msgstr "%s 确认   |   %s 取消"
 
 #. legend
 #. keys and what they do: restart the game, or not
 #: native/platform/menu.c
 msgid "Enter Restart   |   Esc Cancel"
-msgstr ""
+msgstr "Enter 重新启动   |   Esc 取消"
 
 #. legend
 #. keys and what they do: say yes to a question, or no
 #: native/platform/menu.c
 msgid "Enter Confirm   |   Esc Cancel"
-msgstr ""
+msgstr "Enter 确认   |   Esc 取消"
 
 #. value
 #. the row waits for a button of the controller
 #: native/platform/menu.c
 msgid "Press button..."
-msgstr "请按下按钮…"
+msgstr "请按手柄按钮…"
 
 #. value
 #. the row waits for a key of the keyboard
 #: native/platform/menu.c
 msgid "Press key..."
-msgstr "请按下键盘按键…"
+msgstr "请按键盘按键…"
 
 #. value
 #. no key or button does this action
@@ -1298,7 +1298,7 @@ msgstr "未绑定"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (toggle)"
-msgstr "%s（点按切换）"
+msgstr "%s（切换）"
 
 #. label
 #. the distance of the camera: 100% is the game's own, more is farther away
@@ -1362,26 +1362,26 @@ msgstr "即时存档位"
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: %s"
-msgstr "存档位 %d：%s"
+msgstr "%d：%s"
 
 #. value
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: empty"
-msgstr "存档位 %d：空"
+msgstr "%d：空"
 
 #. value
 #. a save-state slot cannot be used: the path of the folder with the save states is too long
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: path too long"
-msgstr ""
+msgstr "%d：路径过长"
 
 #. value
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: Unavailable"
-msgstr "存档位 %d：不可用"
+msgstr "%d：不可用"
 
 #. label
 #. an action: make a save state; F6 is its key
@@ -1424,7 +1424,7 @@ msgstr "无"
 #. a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another line warns of the loss of progress, so keep this one short, but say both
 #: native/platform/menu.c
 msgid "Replace saves & restart?"
-msgstr ""
+msgstr "替换存档并重新启动？"
 
 #. label
 #. an action: replace the game's saves by those of the chosen folder
@@ -1442,7 +1442,7 @@ msgstr "应用"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (USA ROM: English)"
-msgstr "%s（美版 ROM：英语）"
+msgstr "%s（美版：英语）"
 
 #. label
 #. the language of the game's own texts, not of this menu
@@ -1494,13 +1494,13 @@ msgstr "按键布局"
 #. as the letters printed on the controller's own buttons say
 #: native/platform/menu.c
 msgid "Labels"
-msgstr "手柄标示"
+msgstr "以手柄为准"
 
 #. label
 #. whose keys or buttons the rows below show and change: the keyboard's or the controller's
 #: native/platform/menu.c
 msgid "Target device"
-msgstr "绑定设备"
+msgstr "输入设备"
 
 #. value
 #: native/platform/menu.c
@@ -1561,24 +1561,24 @@ msgstr "手柄灯显示血量"
 #. the game stops while another program has the focus
 #: native/platform/menu.c
 msgid "Pause in background"
-msgstr "后台时暂停"
+msgstr "后台暂停"
 
 #. label
 #. the game's sound is off while another program has the focus
 #: native/platform/menu.c
 msgid "Mute in background"
-msgstr "后台时静音"
+msgstr "后台静音"
 
 #. label
 #. the controller still plays the game while another program has the focus
 #: native/platform/menu.c
 msgid "Controllers in background"
-msgstr "后台时使用手柄"
+msgstr "后台接收手柄输入"
 
 #. label
 #: native/platform/menu.c
 msgid "Reset controls to default"
-msgstr "恢复默认按键绑定"
+msgstr "重置按键绑定"
 
 #. label
 #. a question that waits for Confirm. A binding is the key or button of an action
@@ -1590,13 +1590,13 @@ msgstr "重置键盘的按键绑定？"
 #. a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Remove controller's own bindings?"
-msgstr ""
+msgstr "清除此手柄的单独绑定？"
 
 #. label
 #. a question that waits for Confirm: make the bindings that all controllers share the defaults again? A controller that has its own keeps them: do not write "of all controllers"
 #: native/platform/menu.c
 msgid "Reset shared controller bindings?"
-msgstr ""
+msgstr "重置手柄的共用绑定？"
 
 #. value
 #. an action: back to the defaults
@@ -1704,7 +1704,7 @@ msgstr "屏幕布局（F2）"
 #. which of the two 3DS screens lies in front where they overlap
 #: native/platform/menu.c
 msgid "Front screen (F4)"
-msgstr "前方屏幕（F4）"
+msgstr "显示在前的屏幕（F4）"
 
 #. label
 #. the two 3DS screens change places
@@ -1722,7 +1722,7 @@ msgstr "屏幕按键"
 #. the 3DS's bottom screen on another display beside the main one
 #: native/platform/menu.c
 msgid "Second display"
-msgstr "第二显示器"
+msgstr "副屏"
 
 #. label
 #. move and size the two 3DS screens freely in the window
@@ -1861,19 +1861,19 @@ msgstr "本次运行的日志文件"
 #. there is no log file: the log appears in the terminal
 #: native/platform/menu.c
 msgid "Console only"
-msgstr "仅控制台"
+msgstr "仅终端"
 
 #. label
 #. the version of this program
 #: native/platform/menu.c
 msgid "Port version"
-msgstr "移植版版本"
+msgstr "程序版本"
 
 #. label
 #. the day on which this version was compiled, not the day it was released; a date stands beside it
 #: native/platform/menu.c
 msgid "Built"
-msgstr "构建日期"
+msgstr "编译日期"
 
 #. label
 #: native/platform/menu.c
@@ -1982,7 +1982,7 @@ msgstr "生成"
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
-msgstr "无法保存语言设置。游戏保持不变。"
+msgstr "无法保存语言设置。游戏语言未更改。"
 
 #. note
 #. another controller is in use than the one the question was about; no binding was changed
@@ -2005,7 +2005,7 @@ msgstr "按键布局已保存（此手柄）。自定义绑定优先。"
 #. where A, B, X and Y are; a button that the player bound by hand stays as it is
 #: native/platform/menu.c
 msgid "Layout saved (all controllers). Custom button bindings take priority."
-msgstr "按键布局已保存（所有手柄）。自定义绑定优先。"
+msgstr "按键布局已保存（手柄共用）。自定义绑定优先。"
 
 #. note
 #. where A, B, X and Y are; a button that the player bound by hand stays as it is
@@ -2078,12 +2078,12 @@ msgstr "无法保存此选择"
 #. note
 #: native/platform/menu.c
 msgid "No notice for this version; a newer one shows it again"
-msgstr "不再通知此版本；出现更高版本时会再次通知"
+msgstr "不再显示此版本的更新通知；出现更高版本时会再次显示"
 
 #. note
 #: native/platform/menu.c
 msgid "Skip undone; Remind me later still hides the notice"
-msgstr "已撤销跳过；但“稍后提醒”仍在隐藏通知"
+msgstr "已撤销跳过；“稍后提醒”仍然有效，更新通知暂不显示"
 
 #. note
 #: native/platform/menu.c
@@ -2170,14 +2170,14 @@ msgstr "“%s”不能设为点按切换"
 #: native/platform/menu.c
 #, c-format
 msgid "%s: press to hold, press again to let go (saved)"
-msgstr "%s：按一次保持按住，再按一次松开（已保存）"
+msgstr "%s：按一次持续生效，再按一次停止（已保存）"
 
 #. note
 #. %s is an action, e.g. "Walk": it works as long as its key or button is down
 #: native/platform/menu.c
 #, c-format
 msgid "%s: held while pressed (saved)"
-msgstr "%s：按住时有效，松开即停止（已保存）"
+msgstr "%s：按住时生效，松开即停止（已保存）"
 
 #. toast
 #. beside an action's name: the first press starts the action and keeps it on, the second ends it
@@ -2206,21 +2206,21 @@ msgstr "请按下手柄按钮，或按 Esc 取消"
 #: native/platform/menu.c
 #, c-format
 msgid "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close"
-msgstr "十字键 移动   |   LB/RB 分类   |   %s 确定   |   %s/Start/L3 关闭"
+msgstr "十字键 选择   |   LB/RB 分类   |   %s 确定   |   %s/Start/L3 关闭"
 
 #. legend
 #. "Zoom" and "Reset": the distance of the camera; the %s are three controller buttons, e.g. "Y", e.g. "X" and e.g. "B"
 #: native/platform/menu.c
 #, c-format
 msgid "Left/Right Zoom   |   %s Preview In-Game   |   %s Reset 100%%   |   %s Close"
-msgstr "左/右 镜头距离   |   %s 在游戏中预览   |   %s 重置为 100%%   |   %s 关闭"
+msgstr "左/右 镜头距离   |   %s 在游戏中预览   |   %s 恢复 100%%   |   %s 关闭"
 
 #. legend
 #. buttons and what they do: move and change a value, other section, press the row, back to its default, close this menu; the %s are three controller buttons, e.g. "A", e.g. "X" and e.g. "B"
 #: native/platform/menu.c
 #, c-format
 msgid "D-Pad Nav / Adjust   |   LB/RB Sections   |   %s Activate   |   %s Reset Default   |   %s/Start/L3 Close"
-msgstr "十字键 移动 / 调整   |   LB/RB 分类   |   %s 确定   |   %s 重置为默认   |   %s/Start/L3 关闭"
+msgstr "十字键 选择 / 调整   |   LB/RB 分类   |   %s 确定   |   %s 恢复默认   |   %s/Start/L3 关闭"
 
 #. button
 #: native/platform/menu.c
@@ -2254,19 +2254,19 @@ msgstr "取消"
 #: native/platform/menu.c
 #, c-format
 msgid "Camera zoom %d%% · P / click: in-game"
-msgstr ""
+msgstr "镜头距离 %d%% · P / 点击：在游戏中查看"
 
 #. legend
 #. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
 #: native/platform/menu.c
 msgid "Single-screen: Bottom shown (click to flip)"
-msgstr "单屏：显示下屏幕（点击切换）"
+msgstr "单屏：正在显示下屏幕（点击切换）"
 
 #. legend
 #. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
 #: native/platform/menu.c
 msgid "Single-screen: Top shown (click to flip)"
-msgstr "单屏：显示上屏幕（点击切换）"
+msgstr "单屏：正在显示上屏幕（点击切换）"
 
 #. legend
 #. under the picture of the game, which stands still while this menu is open
@@ -2284,36 +2284,36 @@ msgstr "同一按键还用于：%s"
 #. legend
 #: native/platform/menu.c
 msgid "Unsaved progress will be lost!"
-msgstr ""
+msgstr "未保存的进度将会丢失！"
 
 #. legend
 #. "Remove controller's own bindings?", shorter, where there is no room for it
 #: native/platform/menu.c
 msgid "Remove own bindings?"
-msgstr ""
+msgstr "清除单独绑定？"
 
 #. legend
 #. "Reset shared controller bindings?", shorter, where there is no room for it
 #: native/platform/menu.c
 msgid "Reset shared bindings?"
-msgstr ""
+msgstr "重置共用绑定？"
 
 #. legend
 #: native/platform/menu.c
 msgid "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close"
-msgstr "点击 分类 / 项目   |   拖动 滑块   |   滑动 列表   |   返回键 关闭"
+msgstr "点击分类 / 项目   |   拖动滑块   |   滑动列表   |   返回键 关闭"
 
 #. legend
 #. keys and what they do; Tab is a key
 #: native/platform/menu.c
 msgid "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close"
-msgstr "上/下 选择   |   左/右 调整   |   Tab 分类   |   Enter 确定   |   Backspace 重置   |   Esc 关闭"
+msgstr "上/下 选择   |   左/右 调整   |   Tab 分类   |   Enter 确定   |   Backspace 恢复默认   |   Esc 关闭"
 
 #. legend
 #. X is the button at the top right
 #: native/platform/menu.c
 msgid "Tap Section / Item   |   Swipe List   |   X Close"
-msgstr "点击 分类 / 项目   |   滑动 列表   |   X 关闭"
+msgstr "点击分类 / 项目   |   滑动列表   |   X 关闭"
 
 #. legend
 #. keys and what they do; Tab is a key, Act: press the row
@@ -2325,7 +2325,7 @@ msgstr "上/下   |   Tab   |   Enter 确定   |   Esc 关闭"
 #. keys and what they do; "Zoom": the distance of the camera
 #: native/platform/menu.c
 msgid "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close"
-msgstr "左/右 镜头距离   |   P / 点击预览 在游戏中查看   |   Backspace 重置   |   Esc 关闭"
+msgstr "左/右 镜头距离   |   P / 点击预览 在游戏中查看   |   Backspace 恢复默认   |   Esc 关闭"
 
 #. card
 #. on the title screen. {A} is the picture of the A button
@@ -2355,7 +2355,7 @@ msgstr "此版本不支持插帧"
 #. why 120 pictures a second are not possible: ALBW_PACING_LEGACY is set, an old way to time the pictures
 #: native/platform/pacing.h
 msgid "legacy pacing"
-msgstr "使用旧版帧同步方式"
+msgstr "正在使用旧版帧率控制方式"
 
 #. note
 #. why 120 pictures a second are not possible: the setting VSync is off
@@ -2367,13 +2367,13 @@ msgstr "VSync 已关闭"
 #. why 120 pictures a second are not possible: the display is set to another refresh rate now; perhaps it can do 120 Hz
 #: native/platform/pacing.h
 msgid "the display does not run at 120 Hz"
-msgstr ""
+msgstr "显示器当前的刷新率不是 120 Hz"
 
 #. note
 #. why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display
 #: native/platform/pacing.h
 msgid "swap interval 1 refused"
-msgstr "显卡驱动不支持与每次刷新同步"
+msgstr "显卡驱动未与显示器刷新同步"
 
 #. note
 #. why 120 pictures a second are not possible
@@ -2390,13 +2390,13 @@ msgstr "Y / B：关闭"
 #. the game's buttons and what they do: A puts the chosen item on the Y button, X puts it on the X button, Y describes it, L and R go to the page before or after, B closes. Four spaces between the parts
 #: native/platform/pause_view.c
 msgid "A: Set to Y    X: Set to X    Y: Info    L / R: Page    B: Close"
-msgstr "A：设到 Y    X：设到 X    Y：说明    L / R：翻页    B：关闭"
+msgstr "A：装备到 Y    X：装备到 X    Y：说明    L / R：翻页    B：关闭"
 
 #. pause
 #. as the line with "X: Set to X", without it
 #: native/platform/pause_view.c
 msgid "A: Set to Y    Y: Info    L / R: Page    B: Close"
-msgstr "A：设到 Y    Y：说明    L / R：翻页    B：关闭"
+msgstr "A：装备到 Y    Y：说明    L / R：翻页    B：关闭"
 
 #. pause
 #: native/platform/pause_view.c
@@ -2472,12 +2472,12 @@ msgstr "宽屏"
 #. toast
 #: native/platform/platform.c
 msgid "16:9 On"
-msgstr "16:9 开"
+msgstr "开（16:9）"
 
 #. toast
 #: native/platform/platform.c
 msgid "4:3 Off"
-msgstr "4:3 关"
+msgstr "关（4:3）"
 
 #. toast
 #. single-screen mode: one of the game's two screens at a time
@@ -2578,7 +2578,7 @@ msgstr "无法将报告写入 %s"
 #: native/platform/qol_plat.c
 #, c-format
 msgid "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new"
-msgstr "已保存 %s：请在 github.com/spacestate1/albw-native/issues/new 附上"
+msgstr "报告已保存到 %s。请在 github.com/spacestate1/albw-native/issues/new 提交问题并附上报告"
 
 #. badge
 #. the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05"
@@ -2650,7 +2650,7 @@ msgstr "即时存档"
 #: native/platform/ui_draw.c
 #, c-format
 msgid "Camera zoom: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"
-msgstr ""
+msgstr "镜头距离：%d%%   |   左/右 调整   |   Esc / %s 返回菜单"
 
 #. card
 #. shaders (small programs for the graphics card) are prepared before the game starts
@@ -2662,7 +2662,7 @@ msgstr "正在预编译着色器"
 #. this is done once, at the first start, so that play does not stutter
 #: native/platform/ui_draw.c
 msgid "First run compiles shaders once for stutter-free play"
-msgstr "仅在首次启动时编译，避免游戏中卡顿"
+msgstr "仅在首次启动时编译一次，避免游戏中卡顿"
 
 #. value
 #. when a save state was made
@@ -2675,7 +2675,7 @@ msgstr "日期未知"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "%s (other build)"
-msgstr ""
+msgstr "%s（其他版本）"
 
 #. toast
 #. a save state was made; %d is its slot, %s its size, e.g. "95 MB"
@@ -2689,7 +2689,7 @@ msgstr "已保存到存档位 %d（%s）"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "This run only: state %d saved (%s)"
-msgstr ""
+msgstr "仅本次运行可用：已保存到存档位 %d（%s）"
 
 #. toast
 #: native/platform/ui_layout.c
@@ -2709,14 +2709,14 @@ msgstr "存档位 %d 保存失败：%s"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "Cannot save state %d: %s"
-msgstr ""
+msgstr "无法保存到存档位 %d：%s"
 
 #. toast
 #. %d is the save-state slot, which holds nothing
 #: native/platform/ui_layout.c
 #, c-format
 msgid "Cannot load state %d: empty"
-msgstr "无法读取存档位 %d：为空"
+msgstr "存档位 %d 为空，无法读取"
 
 #. toast
 #. %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)"
@@ -2756,13 +2756,13 @@ msgstr "输入名字"
 #. a name in Arabic letters is seen only while the game's language is Arabic
 #: native/platform/ui_layout.h
 msgid "Arabic names show only in Arabic"
-msgstr "阿拉伯文名字仅在阿拉伯语下显示"
+msgstr "阿拉伯文名字仅在游戏语言为阿拉伯语时显示"
 
 #. name
 #. the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic
 #: native/platform/ui_layout.h
 msgid "Shown only in Arabic"
-msgstr "仅在阿拉伯语下显示"
+msgstr "仅在游戏语言为阿拉伯语时显示"
 
 #. button
 #. button that types a space
@@ -2813,27 +2813,27 @@ msgstr "输入名字 / Enter 确定 / Esc 取消"
 #: native/platform/ui_layout.h
 #, c-format
 msgid "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-msgstr "Tab 切换字母   |   手柄：上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母，Start 确定"
+msgstr "Tab 切换字母表   |   手柄：上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母表，Start 确定"
 
 #. name
 #. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y"
 #: native/platform/ui_layout.h
 #, c-format
 msgid "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-msgstr "Tab 切换字母  |  上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母，Start 确定"
+msgstr "Tab 切换字母表  |  上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母表，Start 确定"
 
 #. name
 #. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y"
 #: native/platform/ui_layout.h
 #, c-format
 msgid "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
-msgstr "上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母，Start 确定"
+msgstr "上/下 选字母，右/%s 添加，左/%s 删除，%s 切换字母表，Start 确定"
 
 #. name
 #. the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters
 #: native/platform/ui_layout.h
 msgid "Enter OK / Esc Cancel / Tab Letters"
-msgstr "Enter 确定 / Esc 取消 / Tab 切换字母"
+msgstr "Enter 确定 / Esc 取消 / Tab 切换字母表"
 
 #. toast
 #. the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one, e.g. "backup-0.7.0/"
@@ -2867,34 +2867,34 @@ msgstr "更新到 %s 后无法启动，已恢复到 %s"
 #. beside "Update status": the game did not look for an update, because "Auto check for updates" is off
 #: native/platform/update_ui.c
 msgid "Not checked (off)"
-msgstr ""
+msgstr "未检查（已关闭）"
 
 #. value
 #. beside "Update status": a new version can be had; %s is the version, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "%s available"
-msgstr ""
+msgstr "新版本 %s"
 
 #. value
 #. beside "Update status": the game has not looked for an update yet
 #: native/platform/update_ui.c
 msgid "Not checked yet"
-msgstr ""
+msgstr "尚未检查"
 
 #. value
 #. beside "Update status": %s is the newest version there is, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Latest: %s"
-msgstr ""
+msgstr "最新版本 %s"
 
 #. value
 #. beside "Update status": no newer version than the one that runs; %s is the newest one, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Up to date (%s)"
-msgstr ""
+msgstr "已是最新（%s）"
 
 #. card
 #. a new version can be had: open the menu, section Support. L3 is a press of the left stick; %s is the version, e.g. "v0.8.0"

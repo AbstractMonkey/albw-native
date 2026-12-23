@@ -30,8 +30,9 @@ the game's own system messages, and four emulators' translations. "Choice" marks
     progress is lost stands in the footer while such a question waits, so the question need not repeat it, and must not hint at it
     instead of saying what happens ("Update without saving?").
 11. **What restricts comes first,** because the end of a line can be cut: "This run only: ...", "replace", "nothing changed".
+    A result that is only half of what was asked for says "only": of two pictures, "top screen only".
 12. A reset names its object: the bindings, never the keyboard or the controller itself. Say which bindings: shared, own, the
-    keyboard's (glossary, section 3).
+    keyboard's (glossary, section 3). Its result names the same object: "Keyboard bindings restored", not "Restored".
 13. A verb that needs an object gets one. "Une pression maintient" or "ein Druck hält" explains nothing: "keeps **the action** on".
 14. Numbers in the menu are whole, apart from the FPS pill, which keeps its decimal point in every language (it also goes into bug reports).
 
@@ -51,7 +52,7 @@ the game's own system messages, and four emulators' translations. "Choice" marks
 | Units | 120 Hz, 25 MB (choice: one unit sign everywhere, not Mo) | 120 Hz | 120 Hz | 120 Hz | 120 Hz, in Latin letters, left to right | 120 Hz | 120 Hz; a space between Chinese and Latin is optional: choose **one** space, as the emulators do |
 | Digits | 0-9 | 0-9 | 0-9 | 0-9 | 0-9, not ٠-٩ (Microsoft p. 21) | 0-9 | 0-9 |
 | Key names | see the glossary, section 3 | the same | the same | the same | the same | the same | the same |
-| Watch | elision before %s ("d'%s"); plural of Hz none | compounds: join or hyphenate, never a gap ("Menü Größe" is wrong) | accents è / é, È not E' | agreement with ranura, pantalla (feminine) | no vowel marks (Microsoft p. 19: not needed; the font has none). Prefer يتم الحفظ to جارٍ الحفظ; dual and plural after numbers: write "العدد: %d" instead | after the colon lower case (p. 33); Brazil's words: tela, arquivo, salvar, mouse, never ecrã, ficheiro, guardar | no space before a full-width mark; no lone mark at the start of a line |
+| Watch | elision before %s ("d'%s"); plural of Hz none | compounds: join or hyphenate, never a gap ("Menü Größe" is wrong) | accents è / é, È not E' | agreement with ranura, pantalla (feminine) | no vowel marks (Microsoft p. 19: not needed; the font has none). Prefer يتم الحفظ to جارٍ الحفظ; dual and plural after numbers: write "العدد: %d" instead. **Two parts of a line that would meet Latin to Latin with only spaces between ("على Y    X:") are drawn as one left-to-right run, and the player reads the wrong button:** put an Arabic word (زر) or a "\|" between them | after the colon lower case (p. 33); Brazil's words: tela, arquivo, salvar, mouse, never ecrã, ficheiro, guardar | no space before a full-width mark; no lone mark at the start of a line |
 
 The French, German and Spanish no-break spaces should not be typed by volunteers: the script turns the space in " :", " ;", " !", " ?", " »" and "« "
 into U+00A0 in French, and the one before a percent sign in French, German and Spanish. **Only a literal percent sign counts:** in a
@@ -68,7 +69,7 @@ All are our own words, unreviewed.
 | Cannot save: %s | Impossible de sauvegarder : %s | Speichern nicht möglich: %s | Impossibile salvare: %s | No se puede guardar: %s | تعذر الحفظ: %s | Não foi possível salvar: %s | 无法保存：%s |
 | Restart the game to apply. | Redémarrez le jeu pour appliquer la modification. | Starte das Spiel neu, um die Änderung zu übernehmen. | Riavvia il gioco per applicare la modifica. | Reinicia el juego para aplicar el cambio. | أعد تشغيل اللعبة لتطبيق التغيير. | Reinicie o jogo para aplicar a alteração. | 重新启动游戏后生效。 |
 | Save slot %d is empty | L'emplacement %d est vide | Slot %d ist leer | Lo slot %d è vuoto | La ranura %d está vacía | الخانة %d فارغة | O slot %d está vazio | 存档位 %d 为空 |
-| The first press starts the action and keeps it on, the second ends it. | Le premier appui lance l'action et la maintient, le second l'arrête. | Beim ersten Drücken startet die Aktion und bleibt an, beim zweiten endet sie. | La prima pressione avvia l'azione e la mantiene, la seconda la termina. | La primera pulsación inicia la acción y la mantiene; la segunda la termina. | الضغطة الأولى تبدأ الفعل وتبقيه مستمرا، والثانية تنهيه. | A primeira pressão inicia a ação e a mantém; a segunda a encerra. | 按第一次开始动作并保持，按第二次结束。 |
+| The first press starts the action and keeps it on, the second ends it. | Le premier appui lance l'action et la maintient, le second l'arrête. | Beim ersten Drücken startet die Aktion und bleibt an, beim zweiten endet sie. | La prima pressione avvia l'azione e la mantiene, la seconda la termina. | La primera pulsación inicia la acción y la mantiene; la segunda la termina. | الضغطة الأولى تبدأ الفعل وتبقيه مستمرا، والثانية تنهيه. | A primeira pressão inicia a ação e a mantém; a segunda a encerra. | 按一次持续生效，再按一次停止。 |
 | Close the menu and go back to the game. | Fermer le menu et reprendre la partie. | Schließt das Menü und setzt das Spiel fort. | Chiude il menu e riprende il gioco. | Cierra el menú y reanuda la partida. | إغلاق القائمة ومتابعة اللعب. | Fecha o menu e volta ao jogo. | 关闭菜单并返回游戏。 |
 
 ## 4. Length compared with English
@@ -87,7 +88,8 @@ letters Inter lacks count as "o"; Arabic is a character count, because its width
 Measure a label with the longest thing that can stand in it: "(this controller)", "(all controllers)", a version, a button named
 "Triangle". Working budget: a short label up to 1.6 times the English width (beyond that look for a shorter word), a help line up to 1.35 times. The
 real limit is the fit test, not this table. Keep a key hint such as "(F6)": a test looks for it. Shorten in this order: drop articles, use a noun in place of a
-sentence, then ask for a layout change. Do not invent abbreviations.
+sentence, then ask for a layout change. Do not invent abbreviations
+(the one there is: Portuguese "Tab/analógico dir.", a value whose help line writes it out).
 
 ## 5. Characters the menu can draw
 

@@ -4,14 +4,14 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "X-Made-By: Claude Opus 5.6 (Anthropic)\n"
-"X-Checked-By: none yet\n"
+"X-Checked-By: GPT-6.3 Astra (OpenAI); corrected by Claude Opus 5.6 (Anthropic)\n"
 "X-Native-Reviewer: none yet\n"
 
 #. value
 #. how the game's two screens are arranged in the window: the top one above the bottom one
 #: native/platform/layout.c
 msgid "Default (top above bottom)"
-msgstr "افتراضي (العلوية فوق السفلية)"
+msgstr "عمودي"
 
 #. value
 #. how the game's two screens are arranged in the window
@@ -23,7 +23,7 @@ msgstr "جنبا إلى جنب"
 #. how the game's two screens are arranged in the window
 #: native/platform/layout.c
 msgid "Large top + small bottom"
-msgstr "علوية كبيرة + سفلية صغيرة"
+msgstr "العلوية أكبر"
 
 #. value
 #. how the game's two screens are arranged in the window: the bottom one lies over a corner of the top one
@@ -34,12 +34,12 @@ msgstr "صورة داخل صورة"
 #. value
 #: native/platform/layout.c
 msgid "Top screen only"
-msgstr "الشاشة العلوية فقط"
+msgstr "العلوية فقط"
 
 #. value
 #: native/platform/layout.c
 msgid "Bottom screen only"
-msgstr "الشاشة السفلية فقط"
+msgstr "السفلية فقط"
 
 #. value
 #. how the game's two screens are arranged in the window: as the player dragged them
@@ -81,7 +81,7 @@ msgstr "الدعم"
 #. a section of this menu. Settings most players never need
 #: native/platform/menu.c
 msgid "Advanced"
-msgstr "خيارات متقدمة"
+msgstr "متقدم"
 
 #. label
 #: native/platform/menu.c
@@ -180,7 +180,7 @@ msgstr "المشي"
 #: native/platform/menu.c
 #, c-format
 msgid "Saved; 120 Hz is off here: %s"
-msgstr "تم الحفظ؛ لا يعمل 120 Hz هنا: %s"
+msgstr "تم الحفظ، لكن 120 Hz لا يعمل هنا: %s"
 
 #. label
 #. %s is an action or a setting, e.g. "D-Pad Up"; the change is for the controller in use only
@@ -201,21 +201,21 @@ msgstr "%s (كل وحدات التحكم)"
 #: native/platform/menu.c
 #, c-format
 msgid "%s uses the shared binding again (saved)"
-msgstr ""
+msgstr "%s: تمت العودة إلى الربط المشترك (تم الحفظ)"
 
 #. note
 #. %s is an action whose button is the default one again for all controllers without one of their own, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s reset (saved (all controllers))"
-msgstr "تمت إعادة تعيين ربط %s (تم الحفظ لكل وحدات التحكم)"
+msgstr "%s: تمت استعادة الربط الافتراضي (تم الحفظ لكل وحدات التحكم)"
 
 #. note
 #. %s is an action whose key or button is the default one again, e.g. "Walk"
 #: native/platform/menu.c
 #, c-format
 msgid "%s reset (saved)"
-msgstr "تمت إعادة تعيين ربط %s (تم الحفظ)"
+msgstr "%s: تمت استعادة الربط الافتراضي (تم الحفظ)"
 
 #. note
 #. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
@@ -263,7 +263,7 @@ msgstr "تم مسح ربط %s (تم الحفظ)"
 #. beside an action's name: it has no key or button now
 #: native/platform/menu.c
 msgid "Cleared"
-msgstr "تم المسح"
+msgstr "تم مسح الربط"
 
 #. note
 #. %s is the reason, in English, e.g. "cannot write input.cfg"
@@ -276,25 +276,25 @@ msgstr "تعذر الحفظ: %s"
 #. this controller had bindings of its own; they are gone and it uses the ones that all controllers share
 #: native/platform/menu.c
 msgid "Own bindings removed; shared ones apply (saved)"
-msgstr ""
+msgstr "تم مسح الربط الخاص، ويسري الآن الربط المشترك (تم الحفظ)"
 
 #. toast
 #. this controller's own ones; now it uses the ones that all controllers share
 #: native/platform/menu.c
 msgid "Own bindings removed"
-msgstr ""
+msgstr "تم مسح الربط الخاص"
 
 #. note
 #. the bindings that all controllers share are the defaults again; a controller that has its own keeps them
 #: native/platform/menu.c
 msgid "Shared bindings reset; controllers' own ones stay (saved)"
-msgstr ""
+msgstr "عاد الربط المشترك إلى الافتراضي، ولم يتغير الربط الخاص (تم الحفظ)"
 
 #. toast
 #. the bindings that all controllers share are the defaults again
 #: native/platform/menu.c
 msgid "Shared bindings reset"
-msgstr ""
+msgstr "عاد الربط المشترك إلى الافتراضي"
 
 #. note
 #: native/platform/menu.c
@@ -305,7 +305,7 @@ msgstr "تمت استعادة الربط الافتراضي للوحة المف�
 #. the keyboard's keys are the default ones again
 #: native/platform/menu.c
 msgid "Defaults restored"
-msgstr "تمت استعادة الافتراضي"
+msgstr "عاد ربط لوحة المفاتيح إلى الافتراضي"
 
 #. note
 #. %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg"
@@ -319,34 +319,34 @@ msgstr "تمت إعادة تحميل %s"
 #: native/platform/menu.c
 #, c-format
 msgid "File not found, defaults used: %s"
-msgstr ""
+msgstr "الملف غير موجود، وتم استخدام الربط الافتراضي: %s"
 
 #. note
 #. the file with the keys and buttons was read, but some of its lines are wrong and were left out; %s says which ones, in English, e.g. "line 3: bad setting"
 #: native/platform/menu.c
 #, c-format
 msgid "Reloaded; skipped: %s"
-msgstr ""
+msgstr "تمت إعادة التحميل مع تخطي سطور خاطئة: %s"
 
 #. note
 #. the file cannot be read; the keys and buttons in use stay as they are; %s is the file, e.g. "~/.config/albw-port/input.cfg"
 #: native/platform/menu.c
 #, c-format
 msgid "Cannot read, nothing changed: %s"
-msgstr ""
+msgstr "تعذرت القراءة، ولم يتغير شيء: %s"
 
 #. label
 #. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both. %s is the new version, e.g. "v0.8.0"
 #: native/platform/menu.c
 #, c-format
 msgid "Quit & update to %s?"
-msgstr ""
+msgstr "الخروج للتحديث إلى %s؟"
 
 #. label
 #. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both
 #: native/platform/menu.c
 msgid "Quit & update now?"
-msgstr ""
+msgstr "الخروج للتحديث الآن؟"
 
 #. label
 #. %s is the new version, e.g. "v0.8.0"
@@ -363,12 +363,12 @@ msgstr "التحديث الآن"
 #. note
 #: native/platform/menu.c
 msgid "Cannot start the update: its request file cannot be written"
-msgstr ""
+msgstr "تعذر بدء التحديث: تعذرت كتابة ملف طلب التحديث"
 
 #. note
 #: native/platform/menu.c
 msgid "In-app update is not available for this release"
-msgstr "التحديث من داخل اللعبة غير متاح لهذا الإصدار"
+msgstr "لا يمكن تثبيت هذا الإصدار من داخل اللعبة"
 
 #. note
 #: native/platform/menu.c
@@ -385,7 +385,7 @@ msgstr "نسخ السجل"
 #. the log could not be copied: the game was started from a terminal and has no log file
 #: native/platform/menu.c
 msgid "No file (terminal)"
-msgstr "لا يوجد ملف (الطرفية)"
+msgstr "لا يوجد ملف (السجل في الطرفية)"
 
 #. note
 #. %s is a file, e.g. "~/.local/state/albw-port/last-run.log"
@@ -486,14 +486,14 @@ msgstr "لا توجد ملفات Save_*.bin في المجموعة %s"
 #: native/platform/menu.c
 #, c-format
 msgid "Camera zoom %d%% saved. Press P or click Preview to test it in-game"
-msgstr ""
+msgstr "تم حفظ مسافة الكاميرا: %d%%. اضغط على P أو انقر على صورة المعاينة للتجربة داخل اللعبة"
 
 #. toast
 #. how far away the camera is, in percent
 #. how far away the camera is, as in "Camera zoom out"
 #: native/platform/menu.c native/platform/platform.c
 msgid "Camera zoom"
-msgstr ""
+msgstr "مسافة الكاميرا"
 
 #. note
 #: native/platform/menu.c
@@ -513,7 +513,7 @@ msgstr "تم حفظ إعداد المظللات؛ يسري عند التشغيل
 #. note
 #: native/platform/menu.c
 msgid "Cannot save low-HP rumble setting"
-msgstr "تعذر حفظ إعداد اهتزاز النبض"
+msgstr "تعذر حفظ إعداد اهتزاز نبض القلب"
 
 #. pill
 #. between the names of a list
@@ -737,14 +737,14 @@ msgstr "إيقاف (مخفي)"
 #: native/platform/menu.c
 #, c-format
 msgid "Default: %s, hold"
-msgstr "افتراضي: %s، الضغط باستمرار"
+msgstr "الافتراضي: %s، بالضغط باستمرار"
 
 #. pill
 #. %s is a value as the row shows it, or a key or controller button, e.g. "At startup"
 #: native/platform/menu.c
 #, c-format
 msgid "Default: %s"
-msgstr "افتراضي: %s"
+msgstr "الافتراضي: %s"
 
 #. pill
 #. after "Default:": the two 3DS screens are in their usual places
@@ -779,21 +779,21 @@ msgstr "تمت استعادة الإعداد الافتراضي"
 #: native/platform/menu.c
 #, c-format
 msgid "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr ""
+msgstr "الضغط باستمرار للمشي ببطء (انظر «سرعة المشي»). Enter / %s للربط. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي المشي مستمرا، والتالية تنهيه)."
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
 #: native/platform/menu.c
 #, c-format
 msgid "Enter / %s binds; Delete clears; Backspace / %s restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
-msgstr ""
+msgstr "Enter / %s للربط، Delete للمسح، Backspace / %s لاستعادة الافتراضي. T أو ضغط العصا اليمنى: تبديل بكل ضغطة (ضغطة تبقي الفعل مستمرا، والتالية تنهيه)."
 
 #. help
 #. the %s are controller buttons, e.g. "A" and e.g. "X"
 #: native/platform/menu.c
 #, c-format
 msgid "Press Enter / %s or click to bind a new key or button. Delete clears; Backspace / %s restores default."
-msgstr ""
+msgstr "اضغط على Enter / %s أو انقر لربط مفتاح أو زر جديد. Delete للمسح، Backspace / %s لاستعادة الافتراضي."
 
 #. help
 #: native/platform/menu.c
@@ -809,13 +809,13 @@ msgstr "اختيار الخانة التي يستخدمها حفظ الحالة 
 #. the whole state of the game, not a picture of it
 #: native/platform/menu.c
 msgid "Save an instant snapshot of game state to the active slot (shortcut F6)."
-msgstr "حفظ لقطة فورية من اللعبة في الخانة المختارة (الاختصار F6)."
+msgstr "حفظ حالة اللعبة كما هي الآن في الخانة المختارة (الاختصار F6)."
 
 #. help
 #. the whole state of the game, not a picture of it
 #: native/platform/menu.c
 msgid "Restore the saved snapshot from the active slot (shortcut F7)."
-msgstr "العودة إلى اللقطة المحفوظة في الخانة المختارة (الاختصار F7)."
+msgstr "استعادة حالة اللعبة المحفوظة في الخانة المختارة (الاختصار F7)."
 
 #. help
 #: native/platform/menu.c
@@ -826,7 +826,7 @@ msgstr "اختيار مجموعة ملفات حفظ للتدريب أو للإن
 #. a save set is a folder with save files of the game; a set need not have all of them. The backup is made only if the game's files are not the same as the set's
 #: native/platform/menu.c
 msgid "Replace the game's save files with the chosen folder's and restart. If they differ, the old ones are copied to save-backup/ first. Files the folder lacks stay."
-msgstr ""
+msgstr "وضع ملفات الحفظ من المجلد المختار مكان ملفات حفظ اللعبة، ثم إعادة التشغيل. إن اختلفت الملفات، تنسخ القديمة أولا إلى save-backup/. ملفات اللعبة التي لا يوجد مثلها في المجلد تبقى كما هي."
 
 #. help
 #: native/platform/menu.c
@@ -851,7 +851,7 @@ msgstr "تلزم ملفات الترجمة في مجلد chinese (انظر READM
 #. help
 #: native/platform/menu.c
 msgid "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost."
-msgstr "اختر اللغة بالسهمين < و >. أعد تشغيل اللعبة لتطبيق التغيير. سيضيع التقدم غير المحفوظ."
+msgstr "اختر اللغة بالسهمين < و >. أعد تشغيل اللعبة لتطبيق التغيير، وعندها سيضيع التقدم غير المحفوظ."
 
 #. help
 #: native/platform/menu.c
@@ -866,12 +866,12 @@ msgstr "إعادة تشغيل اللعبة بالكامل. سيضيع التقد
 #. help
 #: native/platform/menu.c
 msgid "Close ALBW. Unsaved game progress is lost."
-msgstr ""
+msgstr "إغلاق ALBW. سيضيع التقدم غير المحفوظ."
 
 #. help
 #: native/platform/menu.c
 msgid "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place."
-msgstr "يكون الزر A يمينا في Nintendo، وأسفل في Xbox. «كما هو مطبوع» يتبع الحروف المطبوعة على وحدة التحكم. يبقى الربط المخصص كما هو."
+msgstr "الزر A على اليمين في Nintendo، وفي الأسفل في Xbox. خيار «كما هو مطبوع» يتبع الحروف المطبوعة على وحدة التحكم. يبقى الربط المخصص كما هو."
 
 #. help
 #: native/platform/menu.c
@@ -887,19 +887,19 @@ msgstr "مستوى اهتزاز وحدة التحكم (إيقاف، منخفض،
 #. how strong the long, steady vibrations are, and the quiet ones in the background such as the heartbeat
 #: native/platform/menu.c
 msgid "Continuous tremor and ambient rumble scaling (0% to 100%)."
-msgstr "قوة الاهتزاز الطويل المتواصل، كالزلازل (0% إلى 100%)."
+msgstr "قوة الاهتزاز المتواصل كالزلازل، والاهتزاز الخفيف في الخلفية كنبض القلب (0% إلى 100%)."
 
 #. help
 #. two short pulses each time, as a heart beats
 #: native/platform/menu.c
 msgid "Gentle double-heartbeat pulse when Link has low hearts."
-msgstr "نبض خفيف مزدوج يشبه دقات القلب عندما تقل قلوب لينك."
+msgstr "اهتزاز خفيف بنبضتين متتاليتين، كدقات القلب، عندما تقل قلوب لينك."
 
 #. help
 #. a controller can have bindings of its own; without them it uses the ones that all controllers share, which the player can change too. Two different resets: the first removes the own ones, the second makes the shared ones the defaults again
 #: native/platform/menu.c
 msgid "Keyboard: restore the default bindings. Controller: remove its own bindings, so that it uses the shared ones; if it has none, reset the shared ones to default."
-msgstr ""
+msgstr "لوحة المفاتيح: استعادة الربط الافتراضي. وحدة التحكم: مسح ربطها الخاص، فتستخدم الربط المشترك؛ وإن لم يكن لها ربط خاص، يعود الربط المشترك إلى الافتراضي."
 
 #. help
 #: native/platform/menu.c
@@ -909,7 +909,7 @@ msgstr "أزرار لشاشات اللمس. «تلقائي» يخفيها عند
 #. help
 #: native/platform/menu.c
 msgid "Display the 3DS bottom screen on a connected external display."
-msgstr "عرض شاشة 3DS السفلية على شاشة خارجية متصلة."
+msgstr "عرض شاشة 3DS السفلية على شاشة إضافية، مدمجة في الجهاز أو متصلة به."
 
 #. help
 #: native/platform/menu.c
@@ -954,17 +954,17 @@ msgstr "عرض الشاشة العلوية بنسبة 16:9 ومجال رؤية �
 #. help
 #: native/platform/menu.c
 msgid "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game."
-msgstr "إبعاد الكاميرا أكثر (100% هي المسافة الأصلية). اضغط على P أو انقر «معاينة مباشرة» للتجربة داخل اللعبة."
+msgstr "إبعاد الكاميرا أكثر (100% هي المسافة الأصلية). اضغط على P أو انقر على «معاينة مباشرة» للتجربة داخل اللعبة."
 
 #. help
 #: native/platform/menu.c
 msgid "Close the menu for a while to see and adjust the camera zoom in-game."
-msgstr ""
+msgstr "إغلاق القائمة مؤقتا لرؤية مسافة الكاميرا وضبطها داخل اللعبة."
 
 #. help
 #: native/platform/menu.c
 msgid "Choose which 3DS screen windows remain visible (F2)."
-msgstr "اختيار نوافذ شاشات 3DS التي تبقى ظاهرة (F2)."
+msgstr "اختيار النوافذ التي تبقى ظاهرة من نافذتي شاشتي 3DS (F2)."
 
 #. help
 #: native/platform/menu.c
@@ -975,18 +975,18 @@ msgstr "ترتيب الشاشتين داخل النافذة الواحدة (F2).
 #. the row "Front screen": in the custom arrangement the two 3DS screens can overlap
 #: native/platform/menu.c
 msgid "Choose which 3DS screen is in front where the two overlap (F4)."
-msgstr ""
+msgstr "اختيار شاشة 3DS التي تظهر في المقدمة عند تداخل الشاشتين (F4)."
 
 #. help
 #. the row "Swap screens"
 #: native/platform/menu.c
 msgid "Swap positions of the Top and Bottom 3DS screens (F4)."
-msgstr "تبادل المكان بين شاشتي 3DS العلوية والسفلية (F4)."
+msgstr "تبديل موضعي شاشتي 3DS العلوية والسفلية (F4)."
 
 #. help
 #: native/platform/menu.c
 msgid "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges."
-msgstr "«ناعمة»: حواف متدرجة (bilinear). «حادة»: بكسلات واضحة الحواف (nearest-neighbor)."
+msgstr "«ناعمة»: تكبير الصورة بحواف متدرجة. «حادة»: تكبيرها مع إبقاء حواف البكسلات واضحة."
 
 #. help
 #: native/platform/menu.c
@@ -1006,12 +1006,12 @@ msgstr "تكبير الشاشتين بمضاعفات صحيحة فقط لدقة 
 #. help
 #: native/platform/menu.c
 msgid "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays."
-msgstr "المزامنة العمودية: عرض الصور مع تحديث الشاشة. «تلقائي» يضبط المزامنة على شاشات 60/120/240 Hz."
+msgstr "المزامنة العمودية: عرض الصور مع تحديث الشاشة. «تلقائي» يشغل المزامنة على شاشات 60/120/240 Hz."
 
 #. help
 #: native/platform/menu.c
 msgid "120 Hz: on a 120 Hz display with VSync, an in-between picture is shown between game frames, so the camera, characters and objects move smoother. Particles still update at 60 Hz; the game itself always runs at 60."
-msgstr "120 Hz: على شاشة 120 Hz مع تشغيل VSync، تظهر صورة بينية بين إطارات اللعبة، فتصبح حركة الكاميرا والشخصيات والأشياء أكثر سلاسة. تبقى الجسيمات على 60 Hz، واللعبة نفسها تعمل دائما بمعدل 60."
+msgstr "120 Hz: على شاشة 120 Hz مع تشغيل VSync، تضاف صورة بين كل إطارين من اللعبة، فتصبح حركة الكاميرا والشخصيات والأشياء أكثر سلاسة. تبقى الجسيمات على 60 Hz، واللعبة نفسها تعمل دائما على 60 Hz."
 
 #. help
 #: native/platform/menu.c
@@ -1041,12 +1041,12 @@ msgstr "فتح المجلد الذي يحوي ملفات السجل."
 #. help
 #: native/platform/menu.c
 msgid "Save a bug-report folder: report.txt (versions, GPU, changed settings; your user name and home folder removed), the logs and screenshots. Nothing is uploaded."
-msgstr "حفظ مجلد لتقرير الأخطاء: report.txt (الإصدارات ومعلومات GPU والإعدادات المغيرة، دون اسم المستخدم والمجلد الشخصي) والسجلات ولقطات الشاشة. لا يتم إرسال أي شيء."
+msgstr "حفظ مجلد لتقرير الأخطاء يضم report.txt (الإصدارات ومعلومات GPU والإعدادات التي تغيرت، مع حذف اسم المستخدم ومسار المجلد الشخصي) والسجلات ولقطات الشاشة. لا يتم رفع أي شيء إلى الإنترنت."
 
 #. help
 #: native/platform/menu.c
 msgid "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys."
-msgstr "تصحيح رؤية الألوان (daltonization وفق Machado et al., 2009): تحويل الألوان التي يصعب التمييز بينها إلى ألوان يمكن تمييزها، مع الحفاظ على السطوع والدرجات الرمادية."
+msgstr "تصحيح الألوان لمن يصعب عليه التمييز بينها (وفق طريقة Machado وزملائه، 2009): تغيير الألوان المتشابهة ليسهل التمييز بينها، مع الحفاظ على السطوع ودرجات الرمادي."
 
 #. help
 #: native/platform/menu.c
@@ -1062,12 +1062,12 @@ msgstr "الجهاز الذي يخرج منه الصوت. «افتراضي ال�
 #. how fast Link walks, as if the Circle Pad were pushed only so far
 #: native/platform/menu.c
 msgid "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%)."
-msgstr "سرعة القرص الدائري أثناء الضغط باستمرار على مفتاح المشي (Shift الأيسر)، من 30% إلى 90%."
+msgstr "سرعة حركة لينك أثناء الضغط باستمرار على مفتاح المشي (Shift الأيسر)، من 30% إلى 90%."
 
 #. help
 #: native/platform/menu.c
 msgid "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others)."
-msgstr "شريط ضوء وحدة التحكم: أزرق خافت في العادة، وميض أحمر عند الإصابة، نبض كهرماني عند قلة القلوب (مثل DualSense أو DualShock 4)."
+msgstr "شريط ضوء وحدة التحكم: أزرق خافت في العادة، ووميض أحمر عند الإصابة، ونبض كهرماني عند قلة القلوب (مثل DualSense أو DualShock 4)."
 
 #. help
 #: native/platform/menu.c
@@ -1097,7 +1097,7 @@ msgstr "رقم إصدار البرنامج."
 #. help
 #: native/platform/menu.c
 msgid "Compilation timestamp."
-msgstr "تاريخ إنشاء هذا الإصدار."
+msgstr "تاريخ بناء هذه النسخة من البرنامج."
 
 #. help
 #: native/platform/menu.c
@@ -1107,13 +1107,13 @@ msgstr "فتح صفحة مشروع ALBW على GitHub."
 #. help
 #: native/platform/menu.c
 msgid "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start."
-msgstr "الخروج وتنزيل التحديث والتحقق من SHA-256، ثم تثبيته وإعادة التشغيل. تبقى النسخة السابقة نسخة احتياطية، وتعود إذا لم يعمل التحديث."
+msgstr "الخروج وتنزيل التحديث والتحقق من SHA-256، ثم تثبيته وإعادة التشغيل. تحفظ النسخة السابقة احتياطيا، وتعود إذا تعذر تشغيل التحديث."
 
 #. help
 #. "source build": the player made this copy from the source code
 #: native/platform/menu.c
 msgid "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to)."
-msgstr "فتح صفحة الإصدار لتنزيل التحديث (لا يمكن لهذه النسخة تحديث نفسها، مثلا لأنها مبنية من المصدر أو لأن الكتابة في مجلدها غير ممكنة)."
+msgstr "فتح صفحة الإصدار لتنزيل التحديث (لا يمكن لهذه النسخة تحديث نفسها، مثلا لأنها مبنية من الكود المصدري أو لأن الكتابة في مجلدها غير ممكنة)."
 
 #. help
 #: native/platform/menu.c
@@ -1153,12 +1153,12 @@ msgstr "أداة للمطورين: الانتقال فورا إلى المنطق
 #. help
 #: native/platform/menu.c
 msgid "Developer tool: pick an actor loaded in the current room."
-msgstr "أداة للمطورين: اختيار عدو محمل في الغرفة الحالية."
+msgstr "أداة للمطورين: اختيار عدو من الأعداء المتاحين في الغرفة الحالية."
 
 #. help
 #: native/platform/menu.c
 msgid "Developer tool: spawn the selected actor next to Link."
-msgstr "أداة للمطورين: إظهار العدو المختار بجوار لينك."
+msgstr "أداة للمطورين: إضافة العدو المختار بجوار لينك."
 
 #. help
 #: native/platform/menu.c
@@ -1168,12 +1168,12 @@ msgstr "بدء كتابة رسائل التشخيص (stderr) في last-run.log �
 #. help
 #: native/platform/menu.c
 msgid "Toggle 3DS particle effects rendering on/off."
-msgstr "تشغيل رسم تأثيرات الجسيمات في 3DS أو إيقافه."
+msgstr "عرض جسيمات 3DS (مثل الشرر والدخان) أو إخفاؤها."
 
 #. help
 #: native/platform/menu.c
 msgid "Toggle 3DS distance fog rendering on/off."
-msgstr "تشغيل رسم الضباب البعيد في 3DS أو إيقافه."
+msgstr "عرض ضباب 3DS في المسافات البعيدة أو إخفاؤه."
 
 #. help
 #: native/platform/menu.c
@@ -1215,7 +1215,7 @@ msgstr "%s: تغيير الخانة"
 #. %s is what to press, e.g. "Left / Right"
 #: native/platform/menu.c
 msgid "D-pad Left / Right"
-msgstr "زر الاتجاه يسار / يمين"
+msgstr "زرا الاتجاه يسار / يمين"
 
 #. legend
 #. the arrow keys
@@ -1228,7 +1228,7 @@ msgstr "يسار / يمين"
 #: native/platform/menu.c
 #, c-format
 msgid "%s: replace this state"
-msgstr ""
+msgstr "%s: استبدال هذه الحالة"
 
 #. legend
 #. makes a save state in this slot; %s is what to press, e.g. "Enter"
@@ -1247,33 +1247,33 @@ msgstr "%s: تحميل هذه الحالة"
 #. legend
 #: native/platform/menu.c
 msgid "Nothing to load"
-msgstr "لا شيء لتحميله"
+msgstr "لا توجد حالة لتحميلها"
 
 #. legend
 #. the %s are the controller buttons for Restart and Cancel, e.g. "A" and e.g. "B"
 #: native/platform/menu.c
 #, c-format
 msgid "%s Restart   |   %s Cancel"
-msgstr ""
+msgstr "%s: إعادة التشغيل   |   %s: إلغاء"
 
 #. legend
 #. the %s are the controller buttons for Confirm and Cancel, e.g. "A" and e.g. "B"
 #: native/platform/menu.c
 #, c-format
 msgid "%s Confirm   |   %s Cancel"
-msgstr ""
+msgstr "%s: تأكيد   |   %s: إلغاء"
 
 #. legend
 #. keys and what they do: restart the game, or not
 #: native/platform/menu.c
 msgid "Enter Restart   |   Esc Cancel"
-msgstr ""
+msgstr "Enter: إعادة التشغيل   |   Esc: إلغاء"
 
 #. legend
 #. keys and what they do: say yes to a question, or no
 #: native/platform/menu.c
 msgid "Enter Confirm   |   Esc Cancel"
-msgstr ""
+msgstr "Enter: تأكيد   |   Esc: إلغاء"
 
 #. value
 #. the row waits for a button of the controller
@@ -1355,33 +1355,33 @@ msgstr "متابعة"
 #. which of the 10 places for save states is used; a save state is a snapshot, not the game's own save
 #: native/platform/menu.c
 msgid "Save state slot"
-msgstr "خانة الحالة"
+msgstr "خانة حفظ الحالة"
 
 #. value
 #. %s is the date of the save state, e.g. "2026-12-22 14:05"
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: %s"
-msgstr "الخانة %d: %s"
+msgstr "%d: %s"
 
 #. value
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: empty"
-msgstr "الخانة %d: فارغة"
+msgstr "%d: فارغة"
 
 #. value
 #. a save-state slot cannot be used: the path of the folder with the save states is too long
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: path too long"
-msgstr ""
+msgstr "%d: المسار طويل جدا"
 
 #. value
 #: native/platform/menu.c
 #, c-format
 msgid "Slot %d: Unavailable"
-msgstr "الخانة %d: غير متاحة"
+msgstr "%d: غير متاحة"
 
 #. label
 #. an action: make a save state; F6 is its key
@@ -1424,7 +1424,7 @@ msgstr "لا توجد"
 #. a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another line warns of the loss of progress, so keep this one short, but say both
 #: native/platform/menu.c
 msgid "Replace saves & restart?"
-msgstr ""
+msgstr "استبدال ملفات الحفظ وإعادة التشغيل؟"
 
 #. label
 #. an action: replace the game's saves by those of the chosen folder
@@ -1442,7 +1442,7 @@ msgstr "تطبيق"
 #: native/platform/menu.c
 #, c-format
 msgid "%s (USA ROM: English)"
-msgstr "%s (نسخة أمريكية: الإنجليزية)"
+msgstr "الإنجليزية بدل %s"
 
 #. label
 #. the language of the game's own texts, not of this menu
@@ -1538,13 +1538,13 @@ msgstr "مستوى الاهتزاز"
 #. the controller vibrates like a heartbeat when Link has few hearts left
 #: native/platform/menu.c
 msgid "Low-HP heartbeat rumble"
-msgstr "اهتزاز النبض عند قلة القلوب"
+msgstr "اهتزاز نبض القلب عند قلة القلوب"
 
 #. label, toast
 #. changes the picture's colours for players who confuse some of them
 #: native/platform/menu.c
 msgid "Color vision"
-msgstr "عمى الألوان"
+msgstr "وضع عمى الألوان"
 
 #. label
 #: native/platform/menu.c
@@ -1573,41 +1573,41 @@ msgstr "كتم الصوت في الخلفية"
 #. the controller still plays the game while another program has the focus
 #: native/platform/menu.c
 msgid "Controllers in background"
-msgstr "وحدات التحكم (في الخلفية)"
+msgstr "عمل وحدات التحكم في الخلفية"
 
 #. label
 #: native/platform/menu.c
 msgid "Reset controls to default"
-msgstr "استعادة التحكم الافتراضي"
+msgstr "استعادة الربط الافتراضي"
 
 #. label
 #. a question that waits for Confirm. A binding is the key or button of an action
 #: native/platform/menu.c
 msgid "Reset keyboard bindings?"
-msgstr "إعادة تعيين ربط لوحة المفاتيح؟"
+msgstr "استعادة ربط لوحة المفاتيح الافتراضي؟"
 
 #. label
 #. a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
 #: native/platform/menu.c
 msgid "Remove controller's own bindings?"
-msgstr ""
+msgstr "مسح الربط الخاص بوحدة التحكم هذه؟"
 
 #. label
 #. a question that waits for Confirm: make the bindings that all controllers share the defaults again? A controller that has its own keeps them: do not write "of all controllers"
 #: native/platform/menu.c
 msgid "Reset shared controller bindings?"
-msgstr ""
+msgstr "استعادة الربط المشترك الافتراضي؟"
 
 #. value
 #. an action: back to the defaults
 #: native/platform/menu.c
 msgid "Reset"
-msgstr "إعادة تعيين"
+msgstr "استعادة"
 
 #. label
 #: native/platform/menu.c
 msgid "Window mode (F5)"
-msgstr "وضع النوافذ (F5)"
+msgstr "النوافذ (F5)"
 
 #. label
 #: native/platform/menu.c
@@ -1704,7 +1704,7 @@ msgstr "ترتيب الشاشات (F2)"
 #. which of the two 3DS screens lies in front where they overlap
 #: native/platform/menu.c
 msgid "Front screen (F4)"
-msgstr "الشاشة الأمامية (F4)"
+msgstr "الشاشة في المقدمة (F4)"
 
 #. label
 #. the two 3DS screens change places
@@ -1722,7 +1722,7 @@ msgstr "أزرار على الشاشة"
 #. the 3DS's bottom screen on another display beside the main one
 #: native/platform/menu.c
 msgid "Second display"
-msgstr "شاشة خارجية"
+msgstr "شاشة إضافية"
 
 #. label
 #. move and size the two 3DS screens freely in the window
@@ -1820,7 +1820,7 @@ msgstr "البحث التلقائي عن تحديثات"
 #. switched off from outside, by the environment variable ALBW_NO_UPDATE_CHECK
 #: native/platform/menu.c
 msgid "Env Off"
-msgstr "إيقاف خارجي"
+msgstr "معطل بمتغير بيئة"
 
 #. label
 #. the log, a text file that helps to find errors, goes to the clipboard
@@ -1873,7 +1873,7 @@ msgstr "إصدار البرنامج"
 #. the day on which this version was compiled, not the day it was released; a date stands beside it
 #: native/platform/menu.c
 msgid "Built"
-msgstr "تاريخ الإصدار"
+msgstr "تاريخ البناء"
 
 #. label
 #: native/platform/menu.c
@@ -1954,7 +1954,7 @@ msgstr "انتقال"
 #. a tool for developers: which enemy the row below puts next to Link
 #: native/platform/menu.c
 msgid "Spawn enemy"
-msgstr "اختيار عدو"
+msgstr "العدو المختار"
 
 #. value
 #. there is no enemy in this room
@@ -1972,17 +1972,17 @@ msgstr "ابدأ اللعب"
 #. puts the enemy chosen above into the game
 #: native/platform/menu.c
 msgid "Spawn next to Link"
-msgstr "إظهار بجوار لينك"
+msgstr "إضافة العدو بجوار لينك"
 
 #. value
 #: native/platform/menu.c
 msgid "Spawn"
-msgstr "إظهار"
+msgstr "إضافة"
 
 #. note
 #: native/platform/menu.c
 msgid "Cannot save language. Game unchanged."
-msgstr "تعذر حفظ اللغة. لم يتغير شيء في اللعبة."
+msgstr "تعذر حفظ اللغة. لم تتغير لغة اللعبة."
 
 #. note
 #. another controller is in use than the one the question was about; no binding was changed
@@ -2021,12 +2021,12 @@ msgstr "تعذر حفظ إعداد الاهتزاز"
 #. note
 #: native/platform/menu.c
 msgid "Saved; ALBW_RUMBLE overrides it this run"
-msgstr "تم الحفظ؛ يتجاوزه ALBW_RUMBLE في هذه الجلسة"
+msgstr "تم الحفظ؛ الأولوية للمتغير ALBW_RUMBLE في هذه الجلسة"
 
 #. note
 #: native/platform/menu.c
 msgid "Cannot save color vision setting"
-msgstr "تعذر حفظ إعداد عمى الألوان"
+msgstr "تعذر حفظ إعداد وضع عمى الألوان"
 
 #. note
 #: native/platform/menu.c
@@ -2053,17 +2053,17 @@ msgstr "تم الحفظ؛ لكن VSync متوقف في هذه الجلسة (--no
 #: native/platform/menu.c
 #, c-format
 msgid "Put set folders in %s"
-msgstr "ضع مجلدات المجموعات في %s"
+msgstr "ضع مجموعات ملفات الحفظ في %s"
 
 #. note
 #: native/platform/menu.c
 msgid "Opened GitHub Releases"
-msgstr "تم فتح الإصدارات على GitHub"
+msgstr "تم فتح صفحة الإصدارات على GitHub"
 
 #. note
 #: native/platform/menu.c
 msgid "The update notice is hidden for 24 hours"
-msgstr "إشعار التحديث مخفي لمدة 24 ساعة"
+msgstr "تم إخفاء إشعار التحديث لمدة 24 ساعة"
 
 #. note
 #: native/platform/menu.c
@@ -2098,7 +2098,7 @@ msgstr "تعذر حفظ إعداد التحديث"
 #. note
 #: native/platform/menu.c
 msgid "Saved; ALBW_NO_UPDATE_CHECK overrides this run"
-msgstr "تم الحفظ؛ يتجاوزه ALBW_NO_UPDATE_CHECK في هذه الجلسة"
+msgstr "تم الحفظ؛ المتغير ALBW_NO_UPDATE_CHECK يمنع البحث في هذه الجلسة"
 
 #. note
 #: native/platform/menu.c
@@ -2129,41 +2129,41 @@ msgstr "ابدأ اللعب أولا"
 #. note
 #: native/platform/menu.c
 msgid "No enemy loaded in this room"
-msgstr "لا يوجد عدو محمل في هذه الغرفة"
+msgstr "لا يوجد عدو متاح في هذه الغرفة"
 
 #. note
 #. %s is an enemy's name in English, e.g. "EnemySoldier"
 #: native/platform/menu.c
 #, c-format
 msgid "%s is not loaded here"
-msgstr "%s غير محمل هنا"
+msgstr "%s غير متاح في هذه الغرفة"
 
 #. note
 #: native/platform/menu.c
 msgid "Particles disabled"
-msgstr "تم إيقاف الجسيمات"
+msgstr "تم إخفاء الجسيمات"
 
 #. note
 #: native/platform/menu.c
 msgid "Particles enabled"
-msgstr "تم تشغيل الجسيمات"
+msgstr "تم إظهار الجسيمات"
 
 #. note
 #: native/platform/menu.c
 msgid "Fog disabled"
-msgstr "تم إيقاف الضباب"
+msgstr "تم إخفاء الضباب"
 
 #. note
 #: native/platform/menu.c
 msgid "Fog enabled"
-msgstr "تم تشغيل الضباب"
+msgstr "تم إظهار الضباب"
 
 #. note
 #. %s is an action, e.g. "Esc Menu"; hold-to-toggle: the first press starts it, the second ends it
 #: native/platform/menu.c
 #, c-format
 msgid "%s cannot be hold-to-toggle"
-msgstr "«تبديل بكل ضغطة» غير ممكن مع %s"
+msgstr "لا يمكن استخدام «تبديل بكل ضغطة» مع %s"
 
 #. note
 #. %s is an action, e.g. "Walk": the first press starts it and keeps it on, the second ends it
@@ -2177,7 +2177,7 @@ msgstr "%s: ضغطة تبقي الفعل مستمرا، والتالية تنه�
 #: native/platform/menu.c
 #, c-format
 msgid "%s: held while pressed (saved)"
-msgstr "%s: الفعل مستمر طوال الضغط فقط (تم الحفظ)"
+msgstr "%s: الفعل مستمر أثناء الضغط فقط (تم الحفظ)"
 
 #. toast
 #. beside an action's name: the first press starts the action and keeps it on, the second ends it
@@ -2206,7 +2206,7 @@ msgstr "اضغط على زر في وحدة التحكم، أو على Esc للإ
 #: native/platform/menu.c
 #, c-format
 msgid "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close"
-msgstr "أزرار الاتجاهات: تنقل   |   LB/RB: القسم   |   %s: تنفيذ   |   %s/Start/L3: إغلاق"
+msgstr "أزرار الاتجاهات: تنقل   |   LB/RB: الأقسام   |   %s: تنفيذ   |   %s/Start/L3: إغلاق"
 
 #. legend
 #. "Zoom" and "Reset": the distance of the camera; the %s are three controller buttons, e.g. "Y", e.g. "X" and e.g. "B"
@@ -2254,7 +2254,7 @@ msgstr "إلغاء"
 #: native/platform/menu.c
 #, c-format
 msgid "Camera zoom %d%% · P / click: in-game"
-msgstr ""
+msgstr "مسافة الكاميرا %d%% · P / نقر: داخل اللعبة"
 
 #. legend
 #. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
@@ -2279,24 +2279,24 @@ msgstr "اللعبة متوقفة عند الإطار الحالي"
 #: native/platform/menu.c
 #, c-format
 msgid "Shared key with: %s"
-msgstr "الربط مشترك مع: %s"
+msgstr "مستخدم أيضا في: %s"
 
 #. legend
 #: native/platform/menu.c
 msgid "Unsaved progress will be lost!"
-msgstr ""
+msgstr "سيضيع التقدم غير المحفوظ!"
 
 #. legend
 #. "Remove controller's own bindings?", shorter, where there is no room for it
 #: native/platform/menu.c
 msgid "Remove own bindings?"
-msgstr ""
+msgstr "مسح الربط الخاص؟"
 
 #. legend
 #. "Reset shared controller bindings?", shorter, where there is no room for it
 #: native/platform/menu.c
 msgid "Reset shared bindings?"
-msgstr ""
+msgstr "استعادة الربط المشترك الافتراضي؟"
 
 #. legend
 #: native/platform/menu.c
@@ -2307,7 +2307,7 @@ msgstr "لمس: قسم أو عنصر   |   سحب: ضبط القيم   |   تم�
 #. keys and what they do; Tab is a key
 #: native/platform/menu.c
 msgid "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close"
-msgstr "أعلى/أسفل: اختيار   |   يسار/يمين: ضبط   |   Tab: الأقسام   |   Enter: تنفيذ   |   Backspace: إعادة تعيين   |   Esc: إغلاق"
+msgstr "أعلى/أسفل: اختيار   |   يسار/يمين: ضبط   |   Tab: الأقسام   |   Enter: تنفيذ   |   Backspace: استعادة الافتراضي   |   Esc: إغلاق"
 
 #. legend
 #. X is the button at the top right
@@ -2325,7 +2325,7 @@ msgstr "أعلى/أسفل   |   Tab   |   Enter: تنفيذ   |   Esc: إغلا�
 #. keys and what they do; "Zoom": the distance of the camera
 #: native/platform/menu.c
 msgid "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close"
-msgstr "يسار/يمين: المسافة   |   P / نقر المعاينة: تجربة داخل اللعبة   |   Backspace: إعادة تعيين   |   Esc: إغلاق"
+msgstr "يسار/يمين: المسافة   |   P / نقر الصورة: معاينة داخل اللعبة   |   Backspace: العودة إلى 100%   |   Esc: إغلاق"
 
 #. card
 #. on the title screen. {A} is the picture of the A button
@@ -2367,13 +2367,13 @@ msgstr "VSync متوقف"
 #. why 120 pictures a second are not possible: the display is set to another refresh rate now; perhaps it can do 120 Hz
 #: native/platform/pacing.h
 msgid "the display does not run at 120 Hz"
-msgstr ""
+msgstr "الشاشة لا تعمل حاليا على 120 Hz"
 
 #. note
 #. why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display
 #: native/platform/pacing.h
 msgid "swap interval 1 refused"
-msgstr "برنامج تشغيل الرسومات رفض المزامنة"
+msgstr "برنامج تشغيل الرسومات رفض المزامنة مع كل تحديث للشاشة"
 
 #. note
 #. why 120 pictures a second are not possible
@@ -2390,23 +2390,23 @@ msgstr "Y / B: إغلاق"
 #. the game's buttons and what they do: A puts the chosen item on the Y button, X puts it on the X button, Y describes it, L and R go to the page before or after, B closes. Four spaces between the parts
 #: native/platform/pause_view.c
 msgid "A: Set to Y    X: Set to X    Y: Info    L / R: Page    B: Close"
-msgstr "زر A: وضع على Y    زر X: وضع على X    زر Y: معلومات    L / R: الصفحة    زر B: إغلاق"
+msgstr "زر A: تجهيز على Y    زر X: تجهيز على X    زر Y: معلومات    L / R: تغيير الصفحة    زر B: إغلاق"
 
 #. pause
 #. as the line with "X: Set to X", without it
 #: native/platform/pause_view.c
 msgid "A: Set to Y    Y: Info    L / R: Page    B: Close"
-msgstr "زر A: وضع على Y    زر Y: معلومات    L / R: الصفحة    زر B: إغلاق"
+msgstr "زر A: تجهيز على Y    زر Y: معلومات    L / R: تغيير الصفحة    زر B: إغلاق"
 
 #. pause
 #: native/platform/pause_view.c
 msgid "Y: Info    L / R: Page    B: Close"
-msgstr "زر Y: معلومات    L / R: الصفحة    زر B: إغلاق"
+msgstr "زر Y: معلومات    L / R: تغيير الصفحة    زر B: إغلاق"
 
 #. pause
 #: native/platform/pause_view.c
 msgid "A: Select    L / R: Page    B: Close"
-msgstr "زر A: اختيار    L / R: الصفحة    زر B: إغلاق"
+msgstr "زر A: اختيار    L / R: تغيير الصفحة    زر B: إغلاق"
 
 #. pause
 #: native/platform/pause_view.c
@@ -2434,13 +2434,13 @@ msgstr "شاشة واحدة"
 #. the slot that Save state and Load state use
 #: native/platform/platform.c
 msgid "Save Slot"
-msgstr "خانة الحالة"
+msgstr "خانة حفظ الحالة"
 
 #. toast
 #. pictures of the top and the bottom screen
 #: native/platform/platform.c
 msgid "Saved top & bottom"
-msgstr "تم حفظ العلوية والسفلية"
+msgstr "تم حفظ الشاشتين"
 
 #. toast
 #. a picture of the top screen
@@ -2523,13 +2523,13 @@ msgstr "اجمع النافذتين أولا (F5)"
 #. the bottom screen lies in front of the top one
 #: native/platform/platform.c
 msgid "Bottom front"
-msgstr "السفلية في الأمام"
+msgstr "السفلية في المقدمة"
 
 #. toast
 #. the top screen lies in front of the bottom one
 #: native/platform/platform.c
 msgid "Top front"
-msgstr "العلوية في الأمام"
+msgstr "العلوية في المقدمة"
 
 #. value
 #. a kind of colour blindness (red)
@@ -2578,7 +2578,7 @@ msgstr "تعذرت كتابة التقرير في %s"
 #: native/platform/qol_plat.c
 #, c-format
 msgid "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new"
-msgstr "تم حفظ التقرير في %s: أرفقه في github.com/spacestate1/albw-native/issues/new"
+msgstr "تم حفظ التقرير في %s: أرفقه ببلاغ جديد في github.com/spacestate1/albw-native/issues/new"
 
 #. badge
 #. the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05"
@@ -2643,14 +2643,14 @@ msgstr "إيقاف مؤقت"
 #. the name of the message a save or load of a save state gives
 #: native/platform/ui_draw.c
 msgid "Save State"
-msgstr "الحالة"
+msgstr "حالة اللعبة"
 
 #. legend
 #. the player tries how far away the camera is, with the left and right keys; Esc or %s goes back to the menu, e.g. "B"
 #: native/platform/ui_draw.c
 #, c-format
 msgid "Camera zoom: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"
-msgstr ""
+msgstr "مسافة الكاميرا: %d%%   |   يسار/يمين: ضبط   |   Esc / %s: العودة إلى القائمة"
 
 #. card
 #. shaders (small programs for the graphics card) are prepared before the game starts
@@ -2662,7 +2662,7 @@ msgstr "تجهيز المظللات"
 #. this is done once, at the first start, so that play does not stutter
 #: native/platform/ui_draw.c
 msgid "First run compiles shaders once for stutter-free play"
-msgstr "يتم هذا مرة واحدة عند أول تشغيل، كي لا يتقطع اللعب"
+msgstr "يتم تجهيزها مرة واحدة عند أول تشغيل، كي لا يتقطع اللعب"
 
 #. value
 #. when a save state was made
@@ -2675,7 +2675,7 @@ msgstr "تاريخ غير معروف"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "%s (other build)"
-msgstr ""
+msgstr "%s (إصدار مختلف)"
 
 #. toast
 #. a save state was made; %d is its slot, %s its size, e.g. "95 MB"
@@ -2689,7 +2689,7 @@ msgstr "تم حفظ الحالة %d (الحجم %s)"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "This run only: state %d saved (%s)"
-msgstr ""
+msgstr "لهذه الجلسة فقط: تم حفظ الحالة %d (%s)"
 
 #. toast
 #: native/platform/ui_layout.c
@@ -2709,7 +2709,7 @@ msgstr "تعذر حفظ الحالة %d: %s"
 #: native/platform/ui_layout.c
 #, c-format
 msgid "Cannot save state %d: %s"
-msgstr ""
+msgstr "لا يمكن حفظ الحالة %d: %s"
 
 #. toast
 #. %d is the save-state slot, which holds nothing
@@ -2756,13 +2756,13 @@ msgstr "إدخال الاسم"
 #. a name in Arabic letters is seen only while the game's language is Arabic
 #: native/platform/ui_layout.h
 msgid "Arabic names show only in Arabic"
-msgstr "الاسم العربي يظهر مع لغة اللعبة العربية فقط"
+msgstr "الاسم العربي لا يظهر إلا واللعبة بالعربية"
 
 #. name
 #. the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic
 #: native/platform/ui_layout.h
 msgid "Shown only in Arabic"
-msgstr "يظهر مع اللغة العربية فقط"
+msgstr "فقط إذا كانت اللعبة بالعربية"
 
 #. button
 #. button that types a space
@@ -2861,40 +2861,40 @@ msgstr "تمت العودة إلى %s"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Update to %s failed to start - went back to %s"
-msgstr "تعذر تشغيل التحديث %s - تمت العودة إلى %s"
+msgstr "تعذر تشغيل التحديث %s، وتمت العودة إلى %s"
 
 #. value
 #. beside "Update status": the game did not look for an update, because "Auto check for updates" is off
 #: native/platform/update_ui.c
 msgid "Not checked (off)"
-msgstr ""
+msgstr "البحث متوقف"
 
 #. value
 #. beside "Update status": a new version can be had; %s is the version, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "%s available"
-msgstr ""
+msgstr "متاح: %s"
 
 #. value
 #. beside "Update status": the game has not looked for an update yet
 #: native/platform/update_ui.c
 msgid "Not checked yet"
-msgstr ""
+msgstr "لم يتم البحث بعد"
 
 #. value
 #. beside "Update status": %s is the newest version there is, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Latest: %s"
-msgstr ""
+msgstr "الأحدث: %s"
 
 #. value
 #. beside "Update status": no newer version than the one that runs; %s is the newest one, e.g. "v0.8.0"
 #: native/platform/update_ui.c
 #, c-format
 msgid "Up to date (%s)"
-msgstr ""
+msgstr "لا جديد (%s)"
 
 #. card
 #. a new version can be had: open the menu, section Support. L3 is a press of the left stick; %s is the version, e.g. "v0.8.0"
