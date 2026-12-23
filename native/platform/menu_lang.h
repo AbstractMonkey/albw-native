@@ -2,7 +2,7 @@
  * is the key of its translation. tools/gen_menu_lang.py reads the macros below out of native/platform/, keeps
  * translations/menu/<language>.po up to date with them and makes menu_lang_data.h of both. No SDL, no GL, no libm.
  *
- *   ui_osd_toast(TR(TOAST, "Screenshot"), TR(TOAST, "Save failed"), 2, 1800);
+ *   ui_osd_toast(N_(TOAST, "Screenshot"), TR(TOAST, "Save failed"), 2, 1800);   (it compares the name, in English)
  *   ui_fmt(val, vn, TRF(VALUE, "Slot %d"), slot + 1);
  *
  * Where a word's meaning is not plain, and for every %s, a comment on the line before (or right before the macro) says
@@ -12,7 +12,10 @@
  * slot: where the text shows, which is what limits its length (SPEC 6.3): TAB LABEL VALUE PILL HELP NOTE BUTTON LEGEND
  * PAUSE BADGE TOAST ENTRY CARD NAME. The compiler ignores it.
  * Only the thread that draws calls these. A translated text is never kept, compared or logged, and no sentence is put
- * together from pieces. */
+ * together from pieces.
+ * An N_, NC_ or NF_ text stands in a "static const char *const NAME[] = {...}" of its own kind (NF_, or N_ and NC_) or is
+ * a whole #define; that name is used for nothing else in native/platform. A printf format is a string literal, TRF("..."),
+ * or TRFV() of such an entry, never a variable: tools/gen_menu_lang.py check refuses everything else. */
 #pragma once
 #include <stddef.h>
 

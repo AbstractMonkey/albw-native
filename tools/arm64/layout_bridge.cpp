@@ -13,6 +13,30 @@
 #include "llvm/Support/SourceMgr.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 using namespace llvm;
+// C library functions that hand game-layout code a host pointer: the environment, the C heap, a FILE,
+// thread-local or library data, any of it above 4 GiB, while the game keeps a pointer in 32 bits. Not
+// here: functions that return (into) an argument (strchr, memchr, memcpy, fgets, bsearch).
+// tools/tests/arm64_tools_test.py HostPointers looks for the same names in the game sources.
+static const char *const HOST_POINTER_FUNCTIONS[] = {
+    "getenv", "secure_getenv",
+    "fopen", "fopen64", "fdopen", "freopen", "freopen64", "tmpfile", "tmpfile64", "popen", "fmemopen",
+    "open_memstream", "opendir", "fdopendir", "readdir", "readdir64",
+    "malloc", "calloc", "realloc", "reallocarray", "aligned_alloc", "memalign", "valloc", "posix_memalign",
+    "strdup", "strndup", "asprintf", "vasprintf", "getline", "getdelim", "mmap", "mmap64", "mremap", "sbrk",
+    "getcwd", "realpath", "tmpnam", "tempnam",
+    "dlopen", "dlsym", "dlvsym", "dlerror",
+    "strerror", "strerror_r", "strsignal", "gai_strerror", "strtok_r", "strsep",
+    "localtime", "gmtime", "ctime", "asctime", "setlocale", "localeconv", "nl_langinfo",
+    "getpwnam", "getpwuid", "getlogin", "ttyname",
+    "pthread_self", "pthread_getspecific", "__errno_location", "__errno",
+    "__ctype_b_loc", "__ctype_tolower_loc", "__ctype_toupper_loc"};
+static const char *const HOST_POINTER_GLOBALS[] = {"stdin", "stdout", "environ", "__environ"};   // (stderr: below)
+// strtol and its family store a host-size end pointer through the second argument, 8 bytes over a
+// four-byte variable; NULL there is fine
+static bool storesEndPointer(StringRef name) {
+  name.consume_front("__isoc23_");
+  return is_contained({"strtol", "strtoul", "strtoll", "strtoull", "strtof", "strtod", "strtold"}, name);
+}
 struct GameTypes : ValueMapTypeRemapper {
   DenseMap<Type *, Type *> cache;
   Type *remapType(Type *t) override {
@@ -88,6 +112,29 @@ int main(int argc, char **argv) {
           ++refused;
         }
       }
+    auto refuse = [&](StringRef name, const char *why) {
+      errs() << argv[1] << ": unsupported host pointer: " << name << " " << why
+             << " and game-layout code keeps 32 bits of it; do it in a native source, or through a "
+                "GAME_SHIMS function (tools/arm64/compile.py)\n";
+      ++refused;
+    };
+    for (auto &f : *in) {
+      if (!f.isDeclaration())
+        continue;
+      if (is_contained(HOST_POINTER_FUNCTIONS, f.getName()))
+        refuse(f.getName(), "gives a host pointer");
+      if (storesEndPointer(f.getName()))
+        for (auto *u : f.users()) {
+          auto *call = dyn_cast<CallBase>(u);
+          if (!call || call->arg_size() < 2 || !isa<ConstantPointerNull>(call->getArgOperand(1))) {
+            refuse(f.getName(), "stores a host-size end pointer");
+            break;
+          }
+        }
+    }
+    for (auto &g : in->globals())
+      if (g.isDeclaration() && is_contained(HOST_POINTER_GLOBALS, g.getName()))
+        refuse(g.getName(), "is a host pointer");
     if (refused)
       return 1;
   }

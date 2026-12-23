@@ -1050,6 +1050,8 @@ static void test_state_texts(void) {
         { SS_NOTE_SAVED_RUN, 9, "95 MB", "Saved state 10 (95 MB) - this run only", 1 },
         { SS_NOTE_LOADED, 1, "", "Loaded state 2", 1 },
         { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
+        { SS_NOTE_SAVE_REFUSED, 2, "range table overflow (1 dropped, limit 256)",
+          "Cannot save state 3: range table overflow (1 dropped, limit 256)", 2 },
         { SS_NOTE_LOAD_EMPTY, 2, "", "Cannot load state 3: empty", 2 },
         { SS_NOTE_LOAD_FAILED, 2, "damaged file", "Cannot load state 3: damaged file", 2 },
         { SS_NOTE_SAVE_NOT_NOW, 2, "busy", "Cannot save state 3 now: busy", 2 },

@@ -487,6 +487,9 @@ static void in_add_fallback_mapping(SDL_JoystickID id) {
             "%d hats; add a line to gamecontrollerdb.txt to fix)\n", name, nb, na, nh);
 }
 
+/* for the log and the settings window, in English */
+static const char *in_pad_name(const in_Pad *p) { return p->name[0] ? p->name : "Controller"; }
+
 static void in_pad_open(SDL_JoystickID id) {
     if (in_find_pad(id) || in_npads == MAX_PADS || !SDL_IsGamepad(id)) return;
     SDL_Gamepad *g = SDL_OpenGamepad(id);
@@ -498,8 +501,7 @@ static void in_pad_open(SDL_JoystickID id) {
     memset(p, 0, sizeof *p);
     p->gp = g;
     p->id = id;
-    /* TR: a controller whose name is not known */
-    snprintf(p->name, sizeof p->name, "%s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : N_(VALUE, "Controller"));
+    snprintf(p->name, sizeof p->name, "%s", SDL_GetGamepadName(g) ? SDL_GetGamepadName(g) : "");
     SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), p->guid, sizeof p->guid);
     for (int i = 0; i < in_nfallback; i++) p->fallback |= in_fallback_ids[i] == id;
     p->has_accel = SDL_GamepadHasSensor(g, SDL_SENSOR_ACCEL);
@@ -510,7 +512,7 @@ static void in_pad_open(SDL_JoystickID id) {
     in_rumble_stop();
     in_rumble_follow();
     const char *type = SDL_GetGamepadStringForType(SDL_GetGamepadType(g));
-    fprintf(stderr, "input: controller connected: %s (%s, %04x:%04x, GUID %s%s%s%s)%s\n", p->name,
+    fprintf(stderr, "input: controller connected: %s (%s, %04x:%04x, GUID %s%s%s%s)%s\n", in_pad_name(p),
             type ? type : "unknown", SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g), p->guid,
             p->has_accel ? ", accelerometer" : "", p->has_gyro ? ", gyro" : "",
             p->fallback ? ", generic mapping" : "", in_active_id == id ? " [active]" : "");
@@ -519,7 +521,7 @@ static void in_pad_open(SDL_JoystickID id) {
 static void in_pad_close(SDL_JoystickID id) {
     in_Pad *p = in_find_pad(id);
     if (!p) return;
-    fprintf(stderr, "input: controller disconnected: %s\n", p->name);
+    fprintf(stderr, "input: controller disconnected: %s\n", in_pad_name(p));
     /* let go of it before SDL frees it (rumble keeps the SDL_Gamepad pointer) */
     if (p->id == in_active_id && rumble_set_gamepad) rumble_set_gamepad(NULL);
     else in_rumble_stop();
@@ -529,7 +531,7 @@ static void in_pad_close(SDL_JoystickID id) {
         if (in_fallback_ids[i] == id) in_fallback_ids[i--] = in_fallback_ids[--in_nfallback];
     if (in_active_id == id) {
         in_active_id = in_npads ? in_pads[0].id : 0;
-        if (in_active_id) fprintf(stderr, "input: active controller: %s\n", in_pads[0].name);
+        if (in_active_id) fprintf(stderr, "input: active controller: %s\n", in_pad_name(&in_pads[0]));
     }
     in_rumble_follow();
 }
@@ -772,7 +774,7 @@ void input_handle_event(const union SDL_Event *ev) {
         in_capture(n, p->id);
         if (in_active_id != p->id) {
             in_active_id = p->id;
-            if (in_npads > 1 && !g_input_cfg.multi) fprintf(stderr, "input: active controller: %s\n", p->name);
+            if (in_npads > 1 && !g_input_cfg.multi) fprintf(stderr, "input: active controller: %s\n", in_pad_name(p));
             in_rumble_follow();
         }
         break;
@@ -1570,7 +1572,7 @@ int input_controllers(InputControllerInfo *out, int max) {
         InputControllerInfo *o = &out[n];
         memset(o, 0, sizeof *o);
         o->id = p->id;
-        snprintf(o->name, sizeof o->name, "%s", p->name);
+        snprintf(o->name, sizeof o->name, "%s", in_pad_name(p));
         snprintf(o->guid, sizeof o->guid, "%s", p->guid);
         const char *t = SDL_GetGamepadStringForType(SDL_GetGamepadType(p->gp));
         snprintf(o->type, sizeof o->type, "%s", t ? t : "unknown");

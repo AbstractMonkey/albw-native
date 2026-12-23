@@ -1259,6 +1259,15 @@ suite_layout() {
             native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
             -lm -lz -o "$TMP/menu_rows_test$m" || return 1
         "$TMP/menu_rows_test$m" || return 1
+        # ... and in a program without savestate.c: platform.c's own bodies of its functions (AGENTS.md section 1)
+        sed -n '/ALBW_SS_HOOKS_BLOCK_BEGIN/,/ALBW_SS_HOOKS_BLOCK_END/p' native/platform/platform.c > "$TMP/ss_hooks_block.inc" || return 1
+        grep -q 'albw_ss_slot_when(int slot' "$TMP/ss_hooks_block.inc" || { echo "platform.c: no ALBW_SS_HOOKS_BLOCK" >&2; return 1; }
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -fno-strict-aliasing \
+            -DNO_SAVE_STATES -Inative/platform -I"$TMP" \
+            -DMENU_LANG_DATA='"../../tools/tests/menu_lang_fixture/native/platform/menu_lang_data.h"' \
+            native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
+            -lm -lz -o "$TMP/menu_rows_nostate$m" || return 1
+        "$TMP/menu_rows_nostate$m" || return 1
         # ... and its opening: the mounted font reaches it, the page, the request from a game thread (ALBW_NE_OPEN_BLOCK)
         sed -n '/ALBW_NE_OPEN_BLOCK_BEGIN/,/ALBW_NE_OPEN_BLOCK_END/p' native/platform/menu.c > "$TMP/ne_open_block.inc" || return 1
         grep -q '^int plat_name_entry(' "$TMP/ne_open_block.inc" || return 1
@@ -1504,6 +1513,54 @@ suite_runtime_ss_compile() {
             return 1
         fi
     done
+    emutls_exit_checks || return 1
+}
+
+# runtime/emutls.c keeps a thread's emulated thread-locals for the thread-exit destructors (sdk/os.c
+# thread_finished releasing the scheduler) on glibc Linux ARM64 only (PR #188 review F3): which targets
+# compile that in (stand-in C library headers, no sysroot: nm finds keep_copies or not), and what it does
+# on the host's glibc (the copies kept: the destructor reads the thread's t_sched; not kept: a fresh zero)
+emutls_exit_checks() {
+    local inc=$TMP/emutls_inc
+    mkdir -p "$inc" || return 1
+    printf '%s\n' '#include <stddef.h>' 'typedef unsigned pthread_key_t;' 'typedef int pthread_once_t;' \
+        'typedef struct { int x[10]; } pthread_mutex_t;' '#define PTHREAD_ONCE_INIT 0' \
+        '#define PTHREAD_MUTEX_INITIALIZER {{0}}' 'int pthread_key_create(pthread_key_t *, void (*)(void *));' \
+        'int pthread_setspecific(pthread_key_t, const void *);' 'void *pthread_getspecific(pthread_key_t);' \
+        'int pthread_once(pthread_once_t *, void (*)(void));' 'int pthread_mutex_lock(pthread_mutex_t *);' \
+        'int pthread_mutex_unlock(pthread_mutex_t *);' > "$inc/pthread.h" || return 1
+    printf '%s\n' '#include <stddef.h>' 'void *malloc(size_t);' 'void *calloc(size_t, size_t);' 'void free(void *);' \
+        > "$inc/stdlib.h" || return 1
+    printf '%s\n' '#include <stddef.h>' 'void *memcpy(void *, const void *, size_t);' \
+        'void *memset(void *, int, size_t);' 'void *memmove(void *, const void *, size_t);' > "$inc/string.h" || return 1
+    local want what flags syms n=0
+    while IFS='|' read -r want what flags; do
+        n=$((n + 1))
+        # shellcheck disable=SC2086
+        clang $flags -std=gnu11 -O0 -ffreestanding -nostdlibinc -isystem "$inc" -c native/runtime/emutls.c \
+            -o "$TMP/emutls_sel.o" || { echo "emutls.c: does not compile for $what" >&2; return 1; }
+        syms=$(llvm-nm "$TMP/emutls_sel.o") || return 1
+        if grep -qw keep_copies <<<"$syms"; then
+            [[ $want == keep ]] || { echo "emutls.c: $what keeps thread-locals at thread exit (glibc Linux ARM64 only)" >&2; return 1; }
+        else
+            [[ $want == none ]] || { echo "emutls.c: $what does not keep thread-locals at thread exit (the scheduler freeze)" >&2; return 1; }
+        fi
+    done < <(printf '%s\n' \
+        'keep|Linux ARM64 (glibc)|--target=aarch64-linux-gnu -D__GLIBC__=2 -femulated-tls -DALBW_ARM64_LAYOUT' \
+        'none|the Windows payload|--target=i386-linux-gnu -D__GLIBC__=2 -femulated-tls -DALBW_WINDOWS' \
+        'none|a Windows payload for AArch64|--target=aarch64-linux-gnu -D__GLIBC__=2 -femulated-tls -DALBW_WINDOWS -DALBW_ARM64_LAYOUT' \
+        'none|Android ARM64|--target=aarch64-linux-android24 -femulated-tls -DALBW_ANDROID -DALBW_ARM64_LAYOUT' \
+        'none|Android ARM64 with a glibc macro|--target=aarch64-linux-android24 -D__GLIBC__=2 -femulated-tls -DALBW_ANDROID -DALBW_ARM64_LAYOUT' \
+        'none|Android ARM32|--target=armv7a-linux-androideabi24 -femulated-tls -DALBW_ANDROID' \
+        'none|x86-64 Linux (glibc)|--target=x86_64-linux-gnu -D__GLIBC__=2 -femulated-tls -DALBW_ARM64_LAYOUT')
+    [[ $n == 7 ]] || { echo "emutls_exit_checks: $n of 7 targets checked" >&2; return 1; }
+    local cf=(-m64 -std=gnu11 -O1 -Wall -Wextra -Werror -femulated-tls)
+    clang "${cf[@]}" -DALBW_EMUTLS_KEEP_AT_EXIT=1 native/runtime/test/emutls_exit_test.c -lpthread \
+        -o "$TMP/emutls_exit_keep" || return 1
+    "$TMP/emutls_exit_keep" || return 1
+    clang "${cf[@]}" -DALBW_EMUTLS_KEEP_AT_EXIT=0 -DEXPECT_LOST native/runtime/test/emutls_exit_test.c -lpthread \
+        -o "$TMP/emutls_exit_lost" || return 1
+    "$TMP/emutls_exit_lost" || return 1
 }
 
 # --- 5b. Decomp snapshot tools (no ROM, no build, no compiler) ---
@@ -1740,12 +1797,12 @@ run_suite "platform_standalone (render_early, right_eye, pacing, perfstats, upda
 run_suite "linux_launch (GL symbol export / LD_PRELOAD interposition #82, video driver retry #81, AppImage update)" suite_linux_launch
 run_suite "layout (layout.cfg, window geometry)" suite_layout
 run_suite "qt_c_compile (fe_gl, fe_plat, input_no_rumble)" suite_qt_c_compile
-run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79, state_dir_test, state_dir_win_test, ss_slot_path_test, Elf32_Sym cast check)" suite_runtime_ss_compile
+run_suite "runtime_ss_compile (savestate, ss_convert, ss_romfs_test, ss_convert_test #79, state_dir_test, state_dir_win_test, ss_slot_path_test, Elf32_Sym cast check, emutls thread exit)" suite_runtime_ss_compile
 run_suite "snapshot_hygiene (pmf_call_fix, raw PMF in matched C++, V4_NOT_FUNCTIONS, lv[0] stack args, sdk env statics)" suite_snapshot_hygiene
 run_suite "ghidra_alt (--ghidra-alt export, snapshot fallback #64)" suite_ghidra_alt
 run_suite "decomp_tools (operator new size, gen_data not-functions, matched_abi sret calls)" suite_decomp_tools
 run_suite "build_cache (incremental-build cache invalidation: content keys, headers, flags, tools)" suite_build_cache
-run_suite "arm64_tools (layout bridge rebuild rules, link.py retry records, golden IR, shared link checks)" suite_arm64_tools
+run_suite "arm64_tools (layout bridge rebuild rules, link.py retry records, Linux ARM64 SDL3 / sysroot / stubs, golden IR, shared link checks)" suite_arm64_tools
 run_suite "ctor_sweep (pc-relative literal-pool loads)" suite_ctor_sweep
 run_suite "indirect_args (indirect_args_scan.py CFG reaching writes, BOOT_LOG 228)" suite_indirect_args
 run_suite "contact_sheet (tools/contact_sheet.py on generated ALBW_SHOT PPMs)" suite_contact_sheet

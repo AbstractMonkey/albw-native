@@ -98,6 +98,16 @@ msgstr "Aucun jeu dans %s"
 msgid "Lost on \"Reset\": are you sure?"
 msgstr "Perdu avec « Reset » : êtes-vous sûr ?"
 
+#. toast
+#: native/platform/sample.c
+msgid "Screenshot"
+msgstr "Image"
+
+#. toast
+#: native/platform/sample.c
+msgid "Picture"
+msgstr "Image"
+
 #. value
 #: native/platform/sample.c
 msgid "Controller"

@@ -690,7 +690,7 @@ static __attribute__((noinline)) void plat_qol_report(void) {
         /* TR: %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports", the second %s the reason in English,
          * e.g. "Permission denied" */
         menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, SDL_GetError());
-        ui_osd_toast(TR(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
+        ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }
     QolRedactSet rs;
@@ -720,7 +720,7 @@ static __attribute__((noinline)) void plat_qol_report(void) {
     if (!ok) {
         /* TR: the bug report; %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports" */
         menu_set_note(TRF(NOTE, "Cannot write the report in %s"), dir);
-        ui_osd_toast(TR(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
+        ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }
     char shown[1200];
@@ -728,7 +728,7 @@ static __attribute__((noinline)) void plat_qol_report(void) {
     /* TR: the bug report is saved in the folder %s, e.g. "~/.local/state/albw-port/bug-reports/2026-12-22"; the player
      * adds it to a new issue on that web page */
     menu_set_note(TRF(NOTE, "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new"), shown);
-    ui_osd_toast(TR(TOAST, "Bug Report"), TR(TOAST, "Saved"), 1, 2200);
+    ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Saved"), 1, 2200);
 #ifndef ALBW_ANDROID
     char url[1300];
     snprintf(url, sizeof url, dir[1] == ':' ? "file:///%s" : "file://%s", dir);
@@ -1136,7 +1136,7 @@ static __attribute__((noinline)) void qol_ssp_refresh(int slot) {
     g_ssp.sid = sid;
     g_ssp.pid = pid;
     if (!sid.exists) { g_ssp.state = QSP_EMPTY; return; }
-    if (!albw_ss_slot_when || albw_ss_slot_when(slot, &g_ssp.when, &g_ssp.older) <= 0) {
+    if (albw_ss_slot_when(slot, &g_ssp.when, &g_ssp.older) <= 0) {
         g_ssp.state = QSP_BAD;
         return;
     }
