@@ -565,7 +565,14 @@ static void test_time(void) {
         if (acted(mi) != 1) FAIL("row %d: a press 360 ms after the question did nothing, found late", mi);
         saves();
         choose("a");
+        /* a press that came late, after a poll that did not have it yet: 20 ms after the question, then 360 ms */
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FRAME(10), KEY_AGO(RETURN, 400)));
+        if (acted(mi) || question != mi) FAIL("row %d: a press 20 ms after the question answered it, found one poll late", mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FRAME(10), KEY_AGO(RETURN, 60)));
+        if (acted(mi) != 1) FAIL("row %d: a press 360 ms after the question did nothing, found one poll late", mi);
         /* SDL says only when it found the press: it can be as old as the poll before */
+        saves();
+        choose("a");
         pump_stamps = 1;
         RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
         if (acted(mi) || question != mi) FAIL("row %d: a press of unknown age answered", mi);
@@ -585,6 +592,17 @@ static void test_time(void) {
         /* a timestamp that cannot be right (another clock): no answer is lost for it */
         RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(200), FRAME(200), FRAME(10), KEY_AGO(RETURN, 1000000)));
         if (acted(mi) != 1) FAIL("row %d: an answer with a wrong timestamp did nothing", mi);
+        /* ... nor for good, however slow that clock is: each question has a time when it can be answered */
+        for (int slow = 100; slow < 4000; slow += 100) {
+            int answered = 0;
+            for (int wait = 360; wait < 3000 && !answered; wait += 100) {
+                saves();
+                choose("a");
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(wait), FRAME(10), KEY_AGO(RETURN, (uint64_t)slow)));
+                answered = acted(mi);
+            }
+            if (!answered) FAIL("row %d: no answer possible with a clock %d ms slow", mi, slow);
+        }
         saves();
         choose("a");
     }
@@ -644,6 +662,13 @@ static void test_presented(void) {
         /* a swap that has never worked, it says: its word is not enough to keep the answer away, only longer */
         undrawn = 1;
         RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME_LOST(2400, 1), p));
+        CHECK(g_quit_req);
+        /* ... but the first one that works starts the usual time: an answer 20 ms later is none, one after 400 ms is */
+        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(2340, 1), FRAME(20), p));
+        CHECK(!g_quit_req && question == MI_QUIT);
+        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(4000, 1), FRAME(20), p));
+        CHECK(!g_quit_req && question == MI_QUIT);
+        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME(400), p));
         CHECK(g_quit_req);
         undrawn = 0;
     }

@@ -2383,14 +2383,15 @@ static MENU_NOINLINE void menu_confirm_poll(void) {
     g_poll_ns = plat_ticks_ns();
 }
 
-/* Each event first: when it was made. SDL's timestamp says so if it lies between the last poll and this one. Else (X11
- * stamps an event when it finds it, some programs that type have their own clock) only that much is known, and the
- * earlier end counts. Then what ends the time a question has been seen: without the focus, or minimized, nobody may look
- * at it. It starts again when that is over. A press says so too: some window managers never give the focus (back), and a
- * controller works without it */
+/* Each event first: when it was made. SDL's timestamp says so, also when that was before the last poll: it came late. But
+ * X11 stamps an event when it finds it, and some programs that type have their own clock: a time after this poll began, or
+ * more than 2 s before the last one, only says that it was made since that one. (Not more than 2 s: with a clock that slow
+ * the question that ends after 3 s could not be answered.) Then what ends the time a question has been seen: without the
+ * focus, or minimized, nobody may look at it. It starts again when that is over. A press says so too: some window managers
+ * never give the focus (back), and a controller works without it */
 static MENU_NOINLINE void menu_confirm_event(const SDL_Event *e) {
     uint64_t t = e->common.timestamp;
-    g_input_ns = t >= g_poll_prev_ns && t < g_poll_ns ? t : g_poll_prev_ns;
+    g_input_ns = t < g_poll_ns && t + 2000000000ull >= g_poll_prev_ns ? t : g_poll_prev_ns;
     g_input_other = 0;
     switch (e->type) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_HIDDEN:
@@ -2429,9 +2430,9 @@ static int menu_confirm_visible(int ww, int wh) {
 
 /* The menu's window has had its swap (swapped: SDL's answer). The question in the picture is seen from now on, if the
  * picture has got there; if not, its time starts again. A swap that has not worked once since the menu opened may only
- * say so (a driver's wrong answer): then the question is taken for seen 2 s later */
+ * say so (a driver's wrong answer): then the question is taken for seen 2 s later, or from the first swap that works */
 static MENU_NOINLINE void menu_confirm_shown(bool swapped) {
-    if (swapped) g_confirm_swaps = 1;
+    if (swapped && !g_confirm_swaps) g_confirm_swaps = 1, g_confirm_shown_ns = 0;
     if (g_confirm_mi < 0 || g_confirm_drawn < 2 || g_confirm_away || (!swapped && g_confirm_swaps) ||
         (SDL_GetWindowFlags(menu_window()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
         g_confirm_shown_ns = 0;
