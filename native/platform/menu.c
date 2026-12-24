@@ -539,10 +539,20 @@ static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, cons
     return 0;
 }
 
-/* file k's copy beside the game's own: NAME.new, or NAME.new2 .. if that name is taken (made[k]: which; 0: no copy) */
+/* the game's file k. One that is a link (into a synced folder) stays it: the file it leads to is the one to replace */
+static void set_live_name(char *out, size_t n, const char *dst, int k) {
+    snprintf(out, n, "%s/%s", dst, set_files[k]);
+#ifndef ALBW_WINDOWS   /* (its loader has no realpath: there the link itself is replaced) */
+    char *to = realpath(out, NULL);
+    if (to && strlen(to) < n) strcpy(out, to);
+    free(to);
+#endif
+}
+/* its copy beside it: NAME.new, or NAME.new2 .. if that name is taken (made[k]: which; 0: no copy) */
 static void set_copy_name(char *out, size_t n, const char *dst, int k, int made) {
-    int l = snprintf(out, n, "%s/%s.new", dst, set_files[k]);
-    if (made > 1 && l > 0 && (size_t)l < n) snprintf(out + l, n - (size_t)l, "%d", made);
+    set_live_name(out, n, dst, k);
+    size_t l = strlen(out);
+    snprintf(out + l, n - l, made > 1 ? ".new%d" : ".new", made);
 }
 static int set_copy(const char *from, const char *dst, int k, int *made) {
     char b[1500];
@@ -572,7 +582,8 @@ static int set_file(char *a, size_t n, const char *sets, int k) {
     int there = file_there(a);
     if (there) return there;
     snprintf(a, n, "%s/%s/savedata", sets, set_names[set_sel]);
-    if (stat(a, &st) != 0) return errno == ENOENT && lstat(a, &st) != 0 && errno == ENOENT ? 0 : -1;
+    /* EOVERFLOW: it is there, but the 32-bit build's stat cannot report a 64-bit inode number (as plat_mkdirs) */
+    if (stat(a, &st) != 0 && errno != EOVERFLOW) return errno == ENOENT && lstat(a, &st) != 0 && errno == ENOENT ? 0 : -1;
     snprintf(a, n, "%s/%s/savedata/%s", sets, set_names[set_sel], set_files[k]);
     return file_there(a);
 }
@@ -605,13 +616,13 @@ static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int *made
     for (int k = 0; k < SET_FILES; k++) {
         if (!made[k]) continue;
         set_copy_name(a, sizeof a, dst, k, made[k]);
-        snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
+        set_live_name(b, sizeof b, dst, k);
         if (rename(a, b) == 0) { made[k] = 0; done |= 1 << k; continue; }
         menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
         int mixed = 0;
         while (k--) {
             if (!(done >> k & 1)) continue;
-            snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
+            set_live_name(b, sizeof b, dst, k);
             if (!(had >> k & 1)) { mixed |= remove(b) != 0; continue; }
             if (!bdir) continue;
             char old[1500];

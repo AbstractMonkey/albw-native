@@ -14,6 +14,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdio_ext.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -283,13 +284,15 @@ static FILE *test_fdopen(int fd, const char *mode) { return hit(F_FDOPEN) ? NULL
 static size_t test_fread(void *b, size_t n, size_t k, FILE *f) { if (!hit(F_FREAD)) return fread(b, n, k, f); fault_file = f; return 0; }
 static int test_ferror(FILE *f) { return f == fault_file || ferror(f); }
 static size_t test_fwrite(const void *b, size_t n, size_t k, FILE *f) { return hit(F_FWRITE) ? 0 : fwrite(b, n, k, f); }
-static int test_fflush(FILE *f) { return hit(F_FFLUSH) ? EOF : fflush(f); }
+static int test_fflush(FILE *f) { if (!hit(F_FFLUSH)) return fflush(f); __fpurge(f); return EOF; }   /* what it held is lost */
 static int test_fsync(int fd) { return hit(F_FSYNC) ? -1 : fsync(fd); }
 static int test_fclose(FILE *f) { if (f == fault_file) fault_file = NULL; int rc = fclose(f); return hit(F_FCLOSE) ? EOF : rc; }
 static int test_rename(const char *a, const char *b) { return hit(F_RENAME) ? -1 : rename(a, b); }
 static int test_mkdir(const char *p, int mode) { return hit(F_MKDIR) ? -1 : mkdir(p, (mode_t)mode); }
-static int test_stat(const char *p, struct stat *st) { return hit(F_STAT) ? -1 : stat(p, st); }
-static int test_lstat(const char *p, struct stat *st) { return hit(F_LSTAT) ? -1 : lstat(p, st); }
+static int big_inodes;   /* what is there has an inode number that the 32-bit program's stat cannot report */
+static int too_big(int rc) { if (rc || !big_inodes) return rc; errno = EOVERFLOW; return -1; }
+static int test_stat(const char *p, struct stat *st) { return hit(F_STAT) ? -1 : too_big(stat(p, st)); }
+static int test_lstat(const char *p, struct stat *st) { return hit(F_LSTAT) ? -1 : too_big(lstat(p, st)); }
 static int test_remove(const char *p) { return hit(F_REMOVE) ? -1 : remove(p); }
 
 #define PLAT_UPDATE_UI_SEPARATE
@@ -401,6 +404,11 @@ static void run(int mi, const SDL_Event *e, int n) {
 #define WHEEL(d) {.type = SDL_EVENT_MOUSE_WHEEL, .wheel = {.windowID = 1, .y = d}}
 #define FINGER(what, r) {.type = SDL_EVENT_FINGER_##what, .tfinger = {.x = ((r).x + (r).w * 0.5f) / g_layout.ww, .y = ((r).y + (r).h * 0.5f) / g_layout.wh}}
 #define TAP(r) FINGER(DOWN, r), FINGER(UP, r)
+#ifdef ALBW_ANDROID
+#define PRESS TAP
+#else
+#define PRESS CLICK
+#endif
 
 /* a row's place, and its Confirm button's while its question is open, in the menu as it opens on it */
 static UiRect place(int mi) { run(mi, NULL, 0); return g_menu_wl.rows[g_menu_sel].row; }
@@ -640,6 +648,11 @@ static void test_presented(void) {
         undrawn = 0;
     }
     CHECK(!raised);
+    UiRect yes = confirm_place(MI_QUIT);   /* ... also a click or a finger */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), PRESS(yes)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), PRESS(yes), FRAME(10), FRAME(400), PRESS(yes)));
+    CHECK(g_quit_req);
     /* a window without a place for its button, or for its words */
     tiny = 1;
     static const int small[][2] = {{100, 60}, {100, 200}, {400, 80}};
@@ -901,6 +914,29 @@ static void test_save_sets(void) {
     choose("b");   /* its files are in savedata/ */
     RUN(MI_SET_LOAD, SWITCH);
     CHECK(restarts == 1 && LIVE("b0", "live1", "common"));
+    saves();
+    choose("b");   /* ... which the 32-bit stat cannot describe */
+    big_inodes = 1;
+    RUN(MI_SET_LOAD, SWITCH);
+    big_inodes = 0;
+    CHECK(restarts == 1 && LIVE("b0", "live1", "common"));
+
+    /* a save that is a link to a file elsewhere (a synced folder): that file changes and the link stays, also when the
+     * switch is undone (the second rename) */
+    for (int undone = 0; undone < 2; undone++) {
+        struct stat st;
+        saves();
+        CHECK(!mkdir(at("synced"), 0755) && !rename(at("save/savedata/Save_0.bin"), at("synced/s0")) &&
+              !symlink("../../synced/s0", at("save/savedata/Save_0.bin")));
+        choose("a");
+        if (undone) fault(F_RENAME, 2, 0);
+        RUN(MI_SET_LOAD, SWITCH);
+        fault(0, 0, 0);
+        CHECK(restarts == !undone && (undone ? LIVE("live0", "live1", "common") : LIVE("a0", "a1", "common")));
+        CHECK(!lstat(at("save/savedata/Save_0.bin"), &st) && S_ISLNK(st.st_mode));
+        CHECK(holds(at("synced/s0"), undone ? "live0" : "a0") && files_in(at("synced")) == 1);
+        CHECK(albw_list_subdirs(at("save-backup"), bk, 1) == 1 && holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0"));
+    }
 
     /* a file that is there and cannot be read (a folder of that name: also for root) */
     saves();
@@ -947,6 +983,13 @@ static void test_save_sets(void) {
     RUN(MI_SET_LOAD, SWITCH);
     CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 4);
     CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1"));
+
+    saves();   /* ... though the set has all the others, unchanged */
+    put(at("save-sets/a/Save_0.bin"), "live0"), put(at("save-sets/a/Save_1.bin"), "live1");
+    CHECK(!remove(at("save/savedata/SaveCommon.bin")) && !mkdir(at("save/savedata/SaveCommon.bin"), 0755));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 3);
 
     /* a save that cannot be read to its end is not the same as the set's shorter one: no switch without a backup */
     big[4096] = 0;
