@@ -8,6 +8,7 @@
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -245,26 +246,64 @@ int albw_list_subdirs(const char *d, char (*names)[64], int max) {
     if (h) closedir(h);
     return n;
 }
-static int rename_fails;   /* the rename that fails, counted down; 0: none */
-static int rename_stays;   /* ... and all after it */
-static int test_rename(const char *a, const char *b) {
-    if (rename_fails && !--rename_fails) { rename_fails = rename_stays; errno = EACCES; return -1; }
-    return rename(a, b);
+/* what menu.c asks of the disk; the fault_at-th call of the kind fault_op fails (fault_stays: and all after it) */
+enum { F_NONE, F_FOPEN, F_OPEN, F_FDOPEN, F_FREAD, F_FWRITE, F_FFLUSH, F_FSYNC, F_FCLOSE, F_RENAME, F_MKDIR, F_STAT, F_LSTAT, F_REMOVE, F_KINDS };
+static int fault_op, fault_at, fault_stays, faults;
+static FILE *fault_file;   /* the one whose read has failed */
+static void fault(int op, int at, int stays) { fault_op = op, fault_at = at, fault_stays = stays, faults = 0; }
+static int hit(int op) {
+    if (op != fault_op || !fault_at || --fault_at) return 0;
+    fault_at = fault_stays, faults++;
+    errno = op == F_FSYNC || op == F_FREAD ? EIO : EACCES;
+    return 1;
 }
-static int fsync_fails;    /* the same for fsync */
-static int test_fsync(int fd) {
-    if (fsync_fails && !--fsync_fails) { errno = EIO; return -1; }
-    return fsync(fd);
-}
+static FILE *test_fopen(const char *p, const char *mode) { return hit(F_FOPEN) ? NULL : fopen(p, mode); }
+static int test_open(const char *p, int flags, int mode) { return hit(F_OPEN) ? -1 : open(p, flags, mode); }
+static FILE *test_fdopen(int fd, const char *mode) { return hit(F_FDOPEN) ? NULL : fdopen(fd, mode); }
+static size_t test_fread(void *b, size_t n, size_t k, FILE *f) { if (!hit(F_FREAD)) return fread(b, n, k, f); fault_file = f; return 0; }
+static int test_ferror(FILE *f) { return f == fault_file || ferror(f); }
+static size_t test_fwrite(const void *b, size_t n, size_t k, FILE *f) { return hit(F_FWRITE) ? 0 : fwrite(b, n, k, f); }
+static int test_fflush(FILE *f) { return hit(F_FFLUSH) ? EOF : fflush(f); }
+static int test_fsync(int fd) { return hit(F_FSYNC) ? -1 : fsync(fd); }
+static int test_fclose(FILE *f) { if (f == fault_file) fault_file = NULL; int rc = fclose(f); return hit(F_FCLOSE) ? EOF : rc; }
+static int test_rename(const char *a, const char *b) { return hit(F_RENAME) ? -1 : rename(a, b); }
+static int test_mkdir(const char *p, int mode) { return hit(F_MKDIR) ? -1 : mkdir(p, (mode_t)mode); }
+static int test_stat(const char *p, struct stat *st) { return hit(F_STAT) ? -1 : stat(p, st); }
+static int test_lstat(const char *p, struct stat *st) { return hit(F_LSTAT) ? -1 : lstat(p, st); }
+static int test_remove(const char *p) { return hit(F_REMOVE) ? -1 : remove(p); }
 
 #define PLAT_UPDATE_UI_SEPARATE
 #define _exit test_exit
-#define rename test_rename
-#define fsync test_fsync
+#define fopen(...) test_fopen(__VA_ARGS__)
+#define open(...) test_open(__VA_ARGS__)
+#define fdopen(...) test_fdopen(__VA_ARGS__)
+#define fread(...) test_fread(__VA_ARGS__)
+#define ferror(...) test_ferror(__VA_ARGS__)
+#define fwrite(...) test_fwrite(__VA_ARGS__)
+#define fflush(...) test_fflush(__VA_ARGS__)
+#define fsync(...) test_fsync(__VA_ARGS__)
+#define fclose(...) test_fclose(__VA_ARGS__)
+#define rename(...) test_rename(__VA_ARGS__)
+#define mkdir(...) test_mkdir(__VA_ARGS__)
+#define stat(...) test_stat(__VA_ARGS__)
+#define lstat(...) test_lstat(__VA_ARGS__)
+#define remove(...) test_remove(__VA_ARGS__)
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #include "menu_open_block.inc"
-#undef rename
+#undef fopen
+#undef open
+#undef fdopen
+#undef fread
+#undef ferror
+#undef fwrite
+#undef fflush
 #undef fsync
+#undef fclose
+#undef rename
+#undef mkdir
+#undef stat
+#undef lstat
+#undef remove
 #undef _exit
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) { (void)initial, (void)max_len; snprintf(out, n, "%s", ""); return 0; }
 static char *ne_last(char *s) { return s + strlen(s) - 1; }
@@ -696,6 +735,39 @@ static void test_save_sets(void) {
     CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 3);
     CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/SaveCommon.bin"), "common"));
 
+    /* ... or to a file that is gone, also the folder savedata: not "the set has none" */
+    for (int k = 0; k < 2; k++) {
+        saves();
+        if (k) remove(at("save-sets/b/savedata/Save_0.bin")), remove(at("save-sets/b/savedata"));
+        remove(at("save-sets/a/Save_1.bin"));
+        CHECK(!symlink("../gone", at(k ? "save-sets/b/savedata" : "save-sets/a/Save_1.bin")));
+        choose(k ? "b" : "a");
+        RUN(MI_SET_LOAD, SWITCH);
+        CHECK(!restarts && LIVE("live0", "live1", "common") && files_in(at("save-backup")) == 0);
+        if (strcmp(g_menu_note, k ? "Cannot read b/savedata" : "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
+    }
+    saves();
+    CHECK(!symlink("../gone", at("save/savedata/Save_2.bin")));   /* the game's, one the set does not have */
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 4);
+    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1"));
+
+    /* a save that cannot be read to its end is not the same as the set's shorter one: no switch without a backup */
+    big[4096] = 0;
+    saves();
+    remove(at("save/savedata/Save_1.bin")), remove(at("save/savedata/SaveCommon.bin")), remove(at("save-sets/a/Save_1.bin"));
+    put(at("save-sets/a/Save_0.bin"), big);
+    big[4096] = 'x';
+    put(at("save/savedata/Save_0.bin"), big);
+    choose("a");
+    fault(F_FREAD, 5, 0);   /* the set's: 1 and 2 (its end); the comparison: 3 and 4 the same, 5 the live one's rest */
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(faults && !restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged"));
+    fault(0, 0, 0);
+    struct stat old;
+    CHECK(!stat(at("save/savedata/Save_0.bin"), &old) && old.st_size == (off_t)strlen(big) && files_in(at("save/savedata")) == 1);
+
     /* a game that has no saves yet, nor their folder */
     saves();
     CHECK(!remove(at("save/savedata/Save_0.bin")) && !remove(at("save/savedata/Save_1.bin")) &&
@@ -704,14 +776,34 @@ static void test_save_sets(void) {
     RUN(MI_SET_LOAD, SWITCH);
     CHECK(restarts == 1 && LIVE("a0", "a1", NULL));
 
-    /* a file that cannot be written: its temporary name is taken */
-    saves();
-    mkdir(at("save/savedata/Save_1.bin.new"), 0755);
-    put(at("save/savedata/Save_1.bin.new/x"), "");
-    choose("a");
-    RUN(MI_SET_LOAD, SWITCH);
-    CHECK(!restarts && !strcmp(g_menu_note, "Cannot write Save_1.bin") && files_in(at("save/savedata")) == 4);
-    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1"));
+    /* the name a copy would have is somebody else's: a folder, a hard link to the live save, a symbolic one, one that leads
+     * nowhere. It is neither written to nor removed, whether the switch works, fails before the saves are touched (the
+     * second fsync) or has to be undone (the second rename) */
+    for (int kind = 0; kind < 4; kind++)
+        for (int fails_at = 0; fails_at < 3; fails_at++) {
+            saves();
+            const char *const other = at("save/savedata/Save_%d.bin.new", kind ? 0 : 1);
+            if (kind == 0) { CHECK(!mkdir(other, 0755)); }
+            else if (kind == 1) { CHECK(!link(at("save/savedata/Save_0.bin"), other)); }
+            else CHECK(!symlink(kind == 2 ? "Save_0.bin" : "../elsewhere", other));
+            choose("a");
+            if (fails_at) fault(fails_at == 1 ? F_FSYNC : F_RENAME, 2, 0);
+            RUN(MI_SET_LOAD, SWITCH);
+            if (fails_at && !faults) FAIL("the fault was not reached");
+            fault(0, 0, 0);
+            struct stat st;
+            char bk[1][64] = {""}, to[32] = "";
+            const char *const now = at("save/savedata/Save_%d.bin.new", kind ? 0 : 1);
+            int there = !lstat(now, &st) && (kind == 0 ? S_ISDIR(st.st_mode) : kind == 1 ? holds(now, "live0") : S_ISLNK(st.st_mode));
+            if (kind >= 2) there = there && readlink(now, to, sizeof to - 1) > 0 && !strcmp(to, kind == 2 ? "Save_0.bin" : "../elsewhere");
+            if (!there) FAIL("a name taken by %d, fault %d: it has changed", kind, fails_at);
+            if (!lstat(at("save/elsewhere"), &st)) FAIL("a name taken by %d, fault %d: written through the link", kind, fails_at);
+            int ok = !lstat(at("save/savedata/Save_0.bin"), &st) && S_ISREG(st.st_mode) && files_in(at("save/savedata")) == 4 &&
+                     holds(at("save/savedata/Save_0.bin"), fails_at ? "live0" : "a0") && holds(at("save/savedata/Save_1.bin"), fails_at ? "live1" : "a1");
+            if (!ok || restarts != !fails_at) FAIL("a name taken by %d, fault %d: the saves are wrong (%d restarts)", kind, fails_at, restarts);
+            if (!fails_at && (albw_list_subdirs(at("save-backup"), bk, 1) != 1 || !holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0")))
+                FAIL("a name taken by %d: no backup of the old save", kind);
+        }
 
     /* a file that cannot be written whole: no space */
     saves();
@@ -730,10 +822,10 @@ static void test_save_sets(void) {
     for (int nth = 1; nth <= 5; nth++) {
         saves();
         choose("a");
-        fsync_fails = nth;
+        fault(F_FSYNC, nth, 0);
         RUN(MI_SET_LOAD, SWITCH);
-        if (fsync_fails) FAIL("fsync %d not reached", nth);
-        fsync_fails = 0;
+        if (!faults) FAIL("fsync %d not reached", nth);
+        fault(0, 0, 0);
         if (restarts || !LIVE("live0", "live1", "common")) FAIL("fsync %d failed: the saves have changed", nth);
         if (strcmp(g_menu_note, nth == 1 ? "Cannot write Save_0.bin" : nth == 2 ? "Cannot write Save_1.bin" : "Backup failed: save files left unchanged"))
             FAIL("fsync %d: note \"%s\"", nth, g_menu_note);
@@ -753,24 +845,46 @@ static void test_save_sets(void) {
             put(at("save-sets/a/SaveCommon.bin"), "ac");
             if (fresh) remove(at("save/savedata/Save_0.bin"));
             choose("a");
-            rename_fails = nth;
+            fault(F_RENAME, nth, 0);
             RUN(MI_SET_LOAD, SWITCH);
-            if (rename_fails) FAIL("rename %d not reached", nth);
-            rename_fails = 0;
+            if (!faults) FAIL("rename %d not reached", nth);
+            fault(0, 0, 0);
             if (restarts || !LIVE(fresh ? NULL : "live0", "live1", "common")) FAIL("rename %d failed: the saves have changed", nth);
         }
 
     /* ... and if their own content cannot be put back either, the note says where it is */
     saves();
     choose("a");
-    rename_fails = 2, rename_stays = 1;
+    fault(F_RENAME, 2, 1);
     RUN(MI_SET_LOAD, SWITCH);
-    rename_fails = rename_stays = 0;
+    fault(0, 0, 0);
     CHECK(!restarts && LIVE("a0", "live1", "common") && albw_list_subdirs(at("save-backup"), bk, 1) == 1 &&
           holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0"));
     char want[160];
     snprintf(want, sizeof want, "Some saves were switched; the old ones are in save-backup/%s", bk[0]);
     if (strcmp(g_menu_note, want)) FAIL("note \"%s\"", g_menu_note);
+
+    /* every call for the disk fails once, or from there on: the switch is whole, with a backup, or has not happened, or the
+     * note says that it is not whole; the old saves are always there */
+    for (int op = F_NONE + 1; op < F_KINDS; op++)
+        for (int stays = 0; stays < 2; stays++)
+            for (int nth = 1, reached = 1; reached; nth++) {
+                saves();
+                put(at("save-sets/a/SaveCommon.bin"), "ac");
+                choose("a");
+                fault(op, nth, stays);
+                RUN(MI_SET_LOAD, SWITCH);
+                reached = faults;
+                fault(0, 0, 0);
+                char b[2][64] = {"", ""};
+                int kept = albw_list_subdirs(at("save-backup"), b, 2) == 1 && holds(at("save-backup/%s/Save_0.bin", b[0]), "live0") &&
+                           holds(at("save-backup/%s/Save_1.bin", b[0]), "live1") && holds(at("save-backup/%s/SaveCommon.bin", b[0]), "common");
+                int same = holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1") && holds(at("save/savedata/SaveCommon.bin"), "common");
+                int all = holds(at("save/savedata/Save_0.bin"), "a0") && holds(at("save/savedata/Save_1.bin"), "a1") && holds(at("save/savedata/SaveCommon.bin"), "ac");
+                if (restarts ? !all || !kept : !same && (!kept || strncmp(g_menu_note, "Some saves were switched", 24)))
+                    FAIL("fault %d, call %d%s: %d restart(s), backup %d, note \"%s\"", op, nth, stays ? " on" : "", restarts, kept, g_menu_note);
+                if (op != F_REMOVE && files_in(at("save/savedata")) != 3) FAIL("fault %d, call %d%s: a copy is left", op, nth, stays ? " on" : "");
+            }
 
     /* a set's file that is the game's own (a hard link) */
     saves();

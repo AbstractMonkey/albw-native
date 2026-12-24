@@ -458,12 +458,24 @@ static MENU_NOINLINE void set_scan(void) {
 }
 static void set_scan_once(void) { if (!set_scanned) set_scan(); }
 
-/* 0; -1: from cannot be read; 1: to cannot be written (it is removed) */
+/* 0; -1: from cannot be read; 1: to cannot be written; 2: something has that name already. to is always a new file: what
+ * is there, also a link into the game's saves, is neither written to nor removed */
 static int copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     if (!in) return -1;
-    FILE *out = fopen(to, "wb");
-    if (!out) { fclose(in); return 1; }
+    int fd = open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        int taken = errno == EEXIST;
+        fclose(in);
+        return taken ? 2 : 1;
+    }
+    FILE *out = fdopen(fd, "wb");
+    if (!out) {
+        close(fd);
+        fclose(in);
+        remove(to);
+        return 1;
+    }
     char buf[8192];
     size_t k;
     int rc = 0;
@@ -478,13 +490,15 @@ static int copy_file(const char *from, const char *to) {
     return rc;
 }
 
+/* 1: the same; 0: not; -1: one of them cannot be read */
 static int same_file(const char *a, const char *b) {
     FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
-    int same = fa && fb;
-    while (same) {
+    int same = fa && fb ? 1 : -1;
+    while (same == 1) {
         char x[4096], y[4096];
         size_t nx = fread(x, 1, sizeof x, fa), ny = fread(y, 1, sizeof y, fb);
-        if (nx != ny || memcmp(x, y, nx)) same = 0;
+        if (ferror(fa) || ferror(fb)) same = -1;
+        else if (nx != ny || memcmp(x, y, nx)) same = 0;
         else if (nx == 0) break;
     }
     if (fa) fclose(fa);
@@ -492,87 +506,115 @@ static int same_file(const char *a, const char *b) {
     return same;
 }
 
-static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk,
-                                         const char *const *files, size_t nfiles) {
-    if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
-    if (mkdir(bdir, 0755) != 0) return -1;
-    for (size_t k = 0; k < nfiles; k++) {
-        char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, files[k]);
-        snprintf(b, sizeof b, "%s/%s", bdir, files[k]);
-        errno = 0;
-        FILE *t = fopen(a, "rb");
-        if (!t) {
-            if (errno == ENOENT) continue;
-            return -1;
-        }
-        fclose(t);
-        t = fopen(b, "rb");
-        if (t) { fclose(t); return -1; }
-        if (copy_file(a, b) != 0) return -1;
-    }
-    return 0;
+/* 1: a file that can be read; 0: nothing has that name; -1: something has it that cannot be read (a link to a file that
+ * is gone too) */
+static int file_there(const char *p) {
+    struct stat st;
+    FILE *f = fopen(p, "rb");
+    if (f) { fclose(f); return 1; }
+    return errno == ENOENT && lstat(p, &st) != 0 && errno == ENOENT ? 0 : -1;
 }
 
 #define SET_FILES 4
 static const char *const set_files[SET_FILES] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
 
-static void set_unstage(const char *dst) {
+static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk) {
+    if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
+    if (mkdir(bdir, 0755) != 0) return -1;
     for (int k = 0; k < SET_FILES; k++) {
-        char b[1500];
-        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
+        char a[1500], b[1500];
+        snprintf(a, sizeof a, "%s/%s", dst, set_files[k]);
+        snprintf(b, sizeof b, "%s/%s", bdir, set_files[k]);
+        int there = file_there(a);
+        if (there < 0 || (there && copy_file(a, b) != 0)) return -1;
+    }
+    return 0;
+}
+
+/* file k's copy beside the game's own: NAME.new, or NAME.new2 .. if that name is taken (made[k]: which; 0: no copy) */
+static void set_copy_name(char *out, size_t n, const char *dst, int k, int made) {
+    int l = snprintf(out, n, "%s/%s.new", dst, set_files[k]);
+    if (made > 1 && l > 0 && (size_t)l < n) snprintf(out + l, n - (size_t)l, "%d", made);
+}
+static int set_copy(const char *from, const char *dst, int k, int *made) {
+    char b[1500];
+    int rc = 2;
+    for (made[k] = 0; rc == 2 && made[k] < 100;) {
+        set_copy_name(b, sizeof b, dst, k, ++made[k]);
+        rc = copy_file(from, b);
+    }
+    if (rc) made[k] = 0;
+    return rc;
+}
+
+/* the copies made here that did not take a save's place */
+static void set_unstage(const char *dst, const int *made) {
+    char b[1500];
+    for (int k = 0; k < SET_FILES; k++) {
+        if (!made[k]) continue;
+        set_copy_name(b, sizeof b, dst, k, made[k]);
         remove(b);
     }
 }
 
-/* The set's files beside the game's, as NAME.new: the game's own are not touched. A bit for each file the set has;
- * -1: one of them cannot be copied (the note says which) */
-static MENU_NOINLINE int set_stage(const char *sets, const char *dst) {
+/* the set's file k: in its folder, or in savedata/ there. As file_there */
+static int set_file(char *a, size_t n, const char *sets, int k) {
+    struct stat st;
+    snprintf(a, n, "%s/%s/%s", sets, set_names[set_sel], set_files[k]);
+    int there = file_there(a);
+    if (there) return there;
+    snprintf(a, n, "%s/%s/savedata", sets, set_names[set_sel]);
+    if (stat(a, &st) != 0) return errno == ENOENT && lstat(a, &st) != 0 && errno == ENOENT ? 0 : -1;
+    snprintf(a, n, "%s/%s/savedata/%s", sets, set_names[set_sel], set_files[k]);
+    return file_there(a);
+}
+
+/* The set's files beside the game's: the game's own are not touched. How many; -1: one of them cannot be copied (the
+ * note says which) */
+static MENU_NOINLINE int set_stage(const char *sets, const char *dst, int *made) {
     int got = 0;
     for (int k = 0; k < SET_FILES; k++) {
-        char a[1500], b[1500];
-        FILE *t = NULL;
-        for (int sub = 0; sub < 2 && !t; sub++) {
-            snprintf(a, sizeof a, "%s/%s/%s%s", sets, set_names[set_sel], sub ? "savedata/" : "", set_files[k]);
-            errno = 0;
-            t = fopen(a, "rb");
-            if (!t && errno != ENOENT) break;
-        }
-        if (!t && errno == ENOENT) continue;
-        if (t) fclose(t);
-        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
-        int rc = t ? copy_file(a, b) : -1;
+        char a[1500];
+        int there = set_file(a, sizeof a, sets, k);
+        if (!there) continue;
+        int rc = there < 0 ? -1 : set_copy(a, dst, k, made);
         if (rc) {
             menu_set_note(rc < 0 ? TRF(NOTE, "Cannot read %s") : TRF(NOTE, "Cannot write %s"),
                           rc < 0 ? a + strlen(sets) + 1 : set_files[k]);
-            set_unstage(dst);
+            set_unstage(dst, made);
             return -1;
         }
-        got |= 1 << k;
+        got++;
     }
     return got;
 }
 
-/* Each staged file (got) takes its place. One that cannot: those before it get their old content back (from bdir; had:
- * the files the game had; !bdir: it had the same ones), and -1. If that fails too, the note says where the old ones are */
-static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int got, int had) {
+/* Each copy takes its save's place. One that cannot: those before it get their old content back (from bdir; had: the
+ * files the game had; !bdir: it had the same ones), and -1. If that fails too, the note says where the old ones are */
+static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int *made, int had) {
     char a[1500], b[1500];
+    int done = 0;
     for (int k = 0; k < SET_FILES; k++) {
-        if (!(got >> k & 1)) continue;
-        snprintf(a, sizeof a, "%s/%s.new", dst, set_files[k]);
+        if (!made[k]) continue;
+        set_copy_name(a, sizeof a, dst, k, made[k]);
         snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
-        if (rename(a, b) == 0) continue;
+        if (rename(a, b) == 0) { made[k] = 0; done |= 1 << k; continue; }
         menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
         int mixed = 0;
         while (k--) {
-            if (!(got >> k & 1)) continue;
+            if (!(done >> k & 1)) continue;
             snprintf(b, sizeof b, "%s/%s", dst, set_files[k]);
             if (!(had >> k & 1)) { mixed |= remove(b) != 0; continue; }
             if (!bdir) continue;
             char old[1500];
             snprintf(old, sizeof old, "%s/%s", bdir, set_files[k]);
-            snprintf(a, sizeof a, "%s/%s.new", dst, set_files[k]);
-            if (copy_file(old, a) != 0 || rename(a, b) != 0) {
+            int rc = set_copy(old, dst, k, made);
+            if (!rc) {
+                set_copy_name(a, sizeof a, dst, k, made[k]);
+                rc = rename(a, b);
+                if (!rc) made[k] = 0;
+            }
+            if (rc) {
                 fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
                 mixed = 1;
             }
@@ -581,7 +623,7 @@ static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int got, 
             /* TR: only some files of another save folder could be copied over the game's saves; save-backup is a folder,
              * %s the one in it with the saves from before, e.g. "1766500000" */
             menu_set_note(TRF(NOTE, "Some saves were switched; the old ones are in save-backup/%s"), UI_NAME(strrchr(bdir, '/') + 1));
-        set_unstage(dst);
+        set_unstage(dst, made);
         return -1;
     }
     return 0;
@@ -606,33 +648,27 @@ static MENU_NOINLINE void set_load(void) {
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
     mkdir(dst, 0755);
-    int got = set_stage(sets, dst), had = 0, differs = 0;
+    int made[SET_FILES] = {0}, got = set_stage(sets, dst, made), had = 0, differs = 0;
     if (got < 0) return;
     /* TR: %s is the name of a save set, e.g. "any-percent" */
     if (!got) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
-    for (int k = 0; k < SET_FILES; k++) {
+    for (int k = 0; k < SET_FILES && differs >= 0; k++) {
         char a[1500], b[1500];
         snprintf(a, sizeof a, "%s/%s", dst, set_files[k]);
-        snprintf(b, sizeof b, "%s/%s.new", dst, set_files[k]);
-        errno = 0;
-        FILE *t = fopen(a, "rb");
-        if (!t) {
-            if (errno == ENOENT) continue;
-            differs = -1;
-            break;
-        }
-        fclose(t);
-        had |= 1 << k;
-        if (!same_file(a, b)) differs = 1;   /* or the set has none: kept too */
+        set_copy_name(b, sizeof b, dst, k, made[k]);
+        int there = file_there(a), same = there > 0 && made[k] ? same_file(a, b) : 0;   /* one the set does not have: kept too */
+        if (there > 0) had |= 1 << k;
+        if (there < 0 || same < 0) differs = -1;
+        else if (there && !same) differs = 1;
     }
     snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk, set_files, SET_FILES) != 0)) {
-        set_unstage(dst);
+    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk) != 0)) {
+        set_unstage(dst, made);
         menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
         return;
     }
-    if (set_commit(dst, differs ? bdir : NULL, got, had) != 0) return;
-    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], __builtin_popcount((unsigned)got),
+    if (set_commit(dst, differs ? bdir : NULL, made, had) != 0) return;
+    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], got,
             differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
     plat_restart();
 }
