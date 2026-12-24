@@ -14,10 +14,19 @@
 
 static char g_base[1024];
 
+static int intrudes;   /* another program makes a file where a folder is about to go */
+static int test_rename(const char *a, const char *b) {
+    if (!intrudes || !strstr(b, "/save-sets")) return rename(a, b);
+    FILE *f = fopen(b, "w");
+    if (f) fclose(f), chmod(b, 0600);
+    return rename(a, b);
+}
+#define rename(a, b) test_rename(a, b)
 static void shared_dirs(void) {
     char d[1200];
 #include "android_dirs_block.inc"
 }
+#undef rename
 
 static int failures;
 #define CHECK(c, p) do { if (!(c)) { fprintf(stderr, "android_dirs_test: %s: %s\n", p, #c); failures++; } } while (0)
@@ -66,6 +75,40 @@ static void phone_case(const char *root, int old) {
     CHECK(stat(p, &st) != 0, p);
 }
 
+/* what is there already and is not this program's: something with the name of the folder it makes first (0: a file, 1: a
+ * folder with a file in it, 2: a link to a folder), a file that appears in a folder's place (3) */
+static void foreign_case(const char *root, int kind) {
+    static const char *const made[] = {"", "/.local", "/.local/share", "/.local/share/albw-port", "/other"};
+    char p[1200], q[1300];
+    struct stat st;
+    for (size_t i = 0; i < sizeof made / sizeof *made; i++) {
+        snprintf(p, sizeof p, "%s%s", root, made[i]);
+        if (mkdir(p, 0755)) { perror(p); failures++; return; }
+    }
+    chmod(p, 0700);
+    snprintf(p, sizeof p, "%s/.new-folder", root);
+    snprintf(q, sizeof q, "%s/mine", p);
+    FILE *f = NULL;
+    if (kind == 0) f = fopen(p, "w");
+    if (kind == 1 && !mkdir(p, 0700)) f = fopen(q, "w");
+    if (kind == 2 && symlink("other", p)) failures++;
+    if (kind < 2 && (!f || fclose(f) || chmod(kind ? q : p, 0600))) { perror(p); failures++; return; }
+    intrudes = kind == 3;
+    snprintf(g_base, sizeof g_base, "%s", root);
+    shared_dirs();
+    intrudes = 0;
+    if (kind == 0) CHECK(!lstat(p, &st) && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600, "a file .new-folder");
+    if (kind == 1) CHECK(!lstat(p, &st) && (st.st_mode & 07777) == 0700 && !lstat(q, &st), "a folder .new-folder with a file");
+    if (kind == 2) {
+        CHECK(!lstat(p, &st) && S_ISLNK(st.st_mode), "a link .new-folder");
+        snprintf(q, sizeof q, "%s/other", root);
+        CHECK(!lstat(q, &st) && (st.st_mode & 07777) == 0700, "the folder it leads to");
+    }
+    snprintf(q, sizeof q, "%s/.local/share/albw-port/save-sets", root);
+    if (kind == 3) CHECK(!lstat(q, &st) && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600, "a file that came meanwhile");
+    else CHECK(!lstat(q, &st) && S_ISDIR(st.st_mode) && (st.st_mode & 070) == 070, "save-sets");
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) { fprintf(stderr, "usage: android_dirs_test <scratch folder>\n"); return 2; }
     static const char *const want[] = {".local", ".local/share"};
@@ -112,6 +155,10 @@ int main(int argc, char **argv) {
     snprintf(p, sizeof p, "%s/.local/share/albw-port/chinese", root);   /* the others are still made */
     CHECK(stat(p, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 02775, ".local/share/albw-port/chinese beside it");
 
+    for (int kind = 0; kind < 4; kind++) {
+        snprintf(root, sizeof root, "%s/foreign-%d", argv[1], kind);
+        foreign_case(root, kind);
+    }
     if (geteuid() == 0) {
         snprintf(root, sizeof root, "%s/phone-new", argv[1]);
         phone_case(root, 0);

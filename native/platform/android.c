@@ -219,12 +219,13 @@ void albw_android_setup(void) {
                 continue;
             }
             if (!there || (have_base && st.st_gid != base.st_gid)) {
-                mkdir(fresh, 0775);
-                if (rename(fresh, d)) {   /* fails over a folder with something in it: that one stays */
-                    rmdir(fresh);
+                rmdir(fresh);   /* an empty one, from a start that was cut off; anything else of that name stays, unused */
+                int made = mkdir(fresh, 0775) == 0;
+                if (!made || rename(fresh, d)) {   /* fails over a folder with something in it: that one stays */
+                    if (made) rmdir(fresh);
                     if (!there && mkdir(d, 0775)) fprintf(stderr, "android: cannot make %s (%s)\n", d, strerror(errno));
                 }
-                if (stat(d, &st)) continue;
+                if (stat(d, &st) || !S_ISDIR(st.st_mode)) continue;
             }
             if ((st.st_mode & 02770) != 02770 && chmod(d, 02775))
                 fprintf(stderr, "android: cannot open %s to other programs (%s)\n", d, strerror(errno));
