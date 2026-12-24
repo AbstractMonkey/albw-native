@@ -721,11 +721,31 @@ happens. `ui_warn_lines` puts both on one line, or on two where that lets them b
 fits (a window of 400x240) the keys go and never the warning. `menu_rows_test` fails on a new question without a ruling,
 `ui_layout_test` measures the footer in every window and menu style.
 
-**When a question is answered, and when it is over** (branch `menu-questions`). An answer counts once the question has been on
-the screen for 350 ms, counted from the end of the buffer swap (`menu_confirm_ready`): the second press of a double press is
-none. The question is over when another row is selected or pressed, when the section, the search or the language picker is
-opened, when the list is scrolled, and after 3 s (save folder) or 8 s (update) (`menu_confirm_check`). The pointer selects no
-row while a question waits: on its way to Confirm it passes over others.
+**When a question is answered, and when it is over** (branch `menu-questions`). An answer counts if it was made when the
+question had been seen for 350 ms (`menu_confirm_ready`): the second press of a double press is none, nor is one that was only
+found late, after a slow picture or a slow disk.
+
+- **When it was made:** SDL's timestamp of the event; a tap's is the finger's down. A timestamp after the start of this poll,
+  or more than 2 s before the last one, only says that the event came since that one (`menu_confirm_event`).
+- **Since when the question is seen** (`menu_confirm_shown`): since the first buffer swap that worked with the question's first
+  words (in Arabic the right end of its box) and most of its Confirm button in the window and in the list
+  (`menu_confirm_visible`), the window not minimized, hidden or covered, and the focus not lost. After any break the time starts
+  again. Nothing keeps an answer away for ever: a press shows that somebody is there although the window manager gives no focus,
+  and if no swap has worked since the menu opened the question is taken for seen 2 s later.
+- **With separate windows** a key pressed in the one without the menu answers nothing: the menu's window comes to the front and
+  the question has to be seen again. If the focus stays where it was, the next key counts.
+
+The question is over when another row is selected or pressed, when the section, the search or the language picker is opened, when
+the list is scrolled, and 3 s (save folder) or 8 s (update) after it was first seen, by the time of the press too
+(`menu_confirm_check`). The pointer selects no row while a question waits: on its way to Confirm it passes over others.
+
+**What "Replace saves & restart?" does** (`set_load`, `set_switch`). The game's own saving is held first (`albw_save_hold`,
+`native/sdk/fs.c`); while it is under way nothing is switched ("Backup failed: save files left unchanged"). The folder's files
+are copied beside the game's as new files (`NAME.new`, or `NAME.new2` and so on if that name is taken), the game's are backed up
+where they differ, then the copies take their places by rename. If one cannot, those before it are put back; if that fails too,
+the note says "Only some saves were replaced; the old ones are in save-backup/%s". A read error is neither "the same" nor "not
+there": it stops the switch. A save file that is a symbolic link stops it before anything is written ("Cannot write %s"); the
+folder `savedata` may be one.
 
 | Text | Was | Now |
 |---|---|---|
@@ -920,7 +940,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `ui_menu_check.py` | `menu_game_language()`; `MI_MENU_LANG` in `REQUIRED`, both platforms; `--android-lang-help` reads through `TR` and prints the two path texts in every language for `menu_help_fit_test` |
 | `qol_test.c` | search: folded accents |
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
-| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question; the switch of the save folder with files that cannot be read, written or put in place |
+| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
@@ -1276,7 +1296,8 @@ display scale of 1.5, a menu of 150% and a controller, in all eight languages (L
 
 ### 14.10 Questions that wait: `menu-questions`, merged here
 
-The branch answers the findings on armed questions of 14.9. An independent check of it drove the real `menu.c` and `vpad.c` with
+The branch (#204) answers the findings on armed questions of 14.9 and was merged here twice. The first time, up to `bb7d60bb`,
+an independent check of it drove the real `menu.c` and `vpad.c` with
 random events and made every file operation of a save-folder switch fail in turn: no action without its own question, no save
 lost. Its findings, each shown by a failing test first:
 
@@ -1285,11 +1306,28 @@ lost. Its findings, each shown by a failing test first:
 | F1 the pointer, on its way to Confirm, ends the question when it passes over another row | accepted: it selects none meanwhile | 6.4 |
 | F2 the test does not pin the 350 ms, and one of its checks cannot fail | accepted: 340 and 360 ms, a menu that cannot be drawn | 8 |
 | F3 a failed `fsync` counts as a copy | accepted: it is a failed one, as in `save_guard.h` | |
-| F4 a press made while the question's first picture hangs in the buffer swap answers it | accepted: the time starts after the swap | 6.4 |
+| F4 a press made while the question's first picture hangs in the buffer swap answers it | accepted: the time starts after the swap (since then by the press's own time, below) | 6.4 |
 | F5 a file cannot take its place, and those before it cannot be put back: a mix of two save folders, and no word of it | accepted: the note names the folder in `save-backup/` with the old ones (one new text). A process that ends between two renames still leaves a mix; the old saves are whole in that folder | |
 | F6 Enter on a search result and a click in one poll: the click is looked up in the old picture | accepted, though older than this work | |
 
 The new text uses no new character.
+
+The second time, up to `693525a7`, with the answers to #204's two reviews:
+
+| Finding | Ruling | Where |
+|---|---|---|
+| a copy written into a `NAME.new` that was a link to the live save; a read error taken for the end of a file; a link that leads nowhere taken for no file | accepted: copies are always new files, an error stops the switch | 6.4 |
+| a press found late, after a slow picture or a slow list of folders, counts as an answer | accepted: the time it was made decides, the question's end too | 6.4 |
+| the question is taken for seen when the swap failed, or the window is minimized, covered, without focus or too small | accepted, with a way out where the system never says otherwise | 6.4 |
+| a key in the other of two separate windows answers | accepted: it brings the menu's window to the front | 6.4 |
+| the game writes a save while its folder is switched | accepted: its saving is held from before the copies to the restart | 6.4 |
+| a save that is a link is replaced, or its target is | accepted: no save folder is loaded over it | 6.4 |
+| a file that could not be removed again when the switch was undone is not mentioned | accepted: the log names it | 6.4 |
+
+No English text is new or changed, so the seven translations are the same. For a switch that cannot be undone #204 says "Some
+saves were switched"; here it stays "Only some saves were replaced", as translated. Found while merging: an Arabic question in a
+window of 100x200 (separate windows) could be answered though its beginning, at the right, was outside; and the same window has a
+place for the English question here, because its buttons stand below it (6.3).
 
 ### 14.11 The row's English name
 
