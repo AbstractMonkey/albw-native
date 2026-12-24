@@ -31,6 +31,8 @@ int menu_lang_force_english(int on) {
     return before;
 }
 
+int menu_lang_english(void) { return g_menu_lang == ML_EN || g_menu_lang_english; }
+
 const char *menu_lang_own_name(int lang) {
     static const char *const name[ML_COUNT] = { "", "English", "Français", "Deutsch", "Italiano", "Español", "العربية",
                                                 "Português (Brasil)", "简体中文" };

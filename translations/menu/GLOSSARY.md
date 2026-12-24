@@ -37,7 +37,7 @@ another context, ask for it instead of picking the form that is right most often
 | **Support (section)** | Assistance `e` | Support `o` | Supporto `ED` | Ayuda `ED` | الدعم `ED` | Suporte `ED` | 支持 `ED` | updates, logs, bug report, about |
 | **Advanced (section)** | Avancé `EDZ` | Erweitert `ED` | Avanzate `EDZ` | Avanzado `ED` | متقدم `o` | Avançado `EDZ` | 高级 `ED` | Arabic: one word, because خيارات متقدمة is too wide for the tab |
 | **Settings** | Paramètres `EP` | Einstellungen `EDPT` | Impostazioni `EDPT` | Ajustes `EDPT` | الإعدادات `EPT` | Configurações `EDPT` | 设置 `EDPT` |  |
-| **Menu language** | Langue du menu `o` | Menüsprache `o` | Lingua del menu `o` | Idioma del menú `o` | لغة القائمة `o` | Idioma do menu `o` | 菜单语言 `o` | new setting (D1) |
+| **Menu language** | Langue du menu `o` | Menüsprache `o` | Lingua del menu `o` | Idioma del menú `o` | لغة القائمة `o` | Idioma do menu `o` | 菜单语言 `o` | new setting (D1); the program adds "(Menu language)" behind it: do not type that |
 | **Game language** | Langue du jeu `e` | Spielsprache `e` | Lingua del gioco `e` | Idioma del juego `e` | لغة اللعبة `e` | Idioma do jogo `e` | 游戏语言 `e` | existing row |
 | **Language** | Langue `EDPTZ` | Sprache `EDPTZ` | Lingua `EDPTZ` | Idioma `EDPTZ` | اللغة `EDPT` | Idioma `EDPTZ` | 语言 `EDPTZ` |  |
 | **Section (of this menu)** | section `o` | Bereich `o` | sezione `o` | sección `o` | القسم `o` | seção `o` | 分类 `o` | the name of the parts above, in legends and help |

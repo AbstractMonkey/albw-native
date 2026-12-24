@@ -27,7 +27,7 @@ checked by hand, using the checklist in section 5.
 | Single-screen mode on/off | F9 | Esc menu > Screens | Esc menu > Screens |
 | Save / load state | Esc menu > File (and the F-keys) | Esc menu > File | Esc menu > File |
 | Game language | Esc menu > File > Game language > Restart | same | same |
-| Menu language | in the Esc menu: Up from the first row (from anywhere: Tab, then Up), Enter; or click the globe at the top right; or File > Menu language | Up from the first row (from anywhere: LB or RB, then Up), confirm; or File > Menu language | tap the globe; or File > Menu language |
+| Menu language | in the Esc menu: Up from the first row (from anywhere: Tab, then Up), Enter; or click the globe at the top right; or File > Menu language (the row has this English name in every language) | Up from the first row (from anywhere: LB or RB, then Up), confirm; or File > Menu language | tap the globe; or File > Menu language |
 | Name box (the game's name entry, a new file); with the game language Arabic, its Arabic letters show first | type the name, with the accented letters the game's font has (an Arabic keyboard layout types Arabic); Tab switches Arabic / Latin letters (Arabic only); Return OK, Esc cancel | Up/Down change the letter, Right/A add, Left/B delete, Y switches Arabic / Latin (Arabic only), Start OK, Back cancel | tap the letters; the عربي / ABC key switches (Arabic only) |
 | On-screen controls on/off/auto | – | – | Esc menu > Screens > On-screen controls |
 | Cancel a binding that waits for its key or button (Esc menu > Controls) | Esc, or a mouse click | B (east) while a key is wanted; while a button is wanted every button binds: Esc or a mouse click | Back |

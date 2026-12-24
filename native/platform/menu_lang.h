@@ -43,6 +43,7 @@ void menu_lang_set(int lang);            /* ML_EN .. ML_ZH; anything else: Engli
 int  menu_lang_get(void);
 const char *menu_lang_key(int lang);     /* "fr": the language as logs, reports and layout.cfg name it; "auto" */
 int  menu_lang_force_english(int on);    /* every lookup gives English (the bug report); returns the state before */
+int  menu_lang_english(void);            /* whether they do: the menu is English, or that is on */
 
 
 /* Which language the menu starts in (SPEC 3). setting: LayoutConfig.menu_language. For Auto: albw_language (the variable

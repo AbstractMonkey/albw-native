@@ -3,7 +3,8 @@
  * settings, and the other texts of the lists that tools/gen_menu_lang.py fit-list writes, with their examples filled in.
  * The boxes and sizes are the ones the menu is drawn with (ui_layout.c). Windows: desktop, handheld, small ones, phones both
  * ways round, both menu styles. With -DALBW_ANDROID the rows of a phone. At a menu size of 150% what must always be readable.
- * In the smallest windows (`small`) the questions with their buttons and the warning: there the English rows are cut too.
+ * In the smallest windows (`small`) the questions with their buttons, the warning and the two language rows: there the
+ * English rows are cut too.
  *   menu_fit_test fr FILE de FILE ...     (FIT_ALL=1: every fault, not the first 60) */
 #include <math.h>
 #include "menu_lang.h"
@@ -159,6 +160,16 @@ static int hidden(const char *s, UiRect box, float px) {
     return l->line_count - ui_wrap_shown(l, box, px, UI_DETAIL_GAP(&wl.m));
 }
 
+/* a line that ends inside a word: "Men\u00fcspra" / "che". Between Chinese characters a line may end */
+static int torn(const char *s, const UiTextLines *t) {
+    for (int i = 1; i < t->wrap.line_count; i++) {
+        const char *next = s + t->wrap.start[i], *last = next - 1;
+        while (((unsigned char)*last & 0xC0u) == 0x80u) last--;
+        if (*last != ' ' && ui_utf8_next(&last) < 0x2E80u && ui_utf8_next(&next) < 0x2E80u) return 1;
+    }
+    return 0;
+}
+
 static int within(UiRect a, UiRect b) {
     return a.x >= b.x - 0.02f && a.y >= b.y - 0.02f && a.x + a.w <= b.x + b.w + 0.02f && a.y + a.h <= b.y + b.h + 0.02f;
 }
@@ -220,12 +231,18 @@ static void test_rows(int l) {
             for (int i = 0; i < n; i++) {
                 const UiRowLayout *r = &wl.rows[i];
                 const char *label = rows_of[1][i].label;
-                if (WIN[at.win].small && !specs[i].armed && items[i] != MI_LANG) continue;
+                int own_line = items[i] == MI_LANG || items[i] == MI_MENU_LANG;   /* found by who cannot read the menu */
+                if (WIN[at.win].small && !specs[i].armed && !own_line) continue;
                 char *value = rows_of[1][i].value, def[UI_VALUE_BYTES] = "", help[UI_HELP_BYTES];
                 UiTextLines t;
                 ui_text_lines(&t, label, ui_row_label_box(r, &m), m.body_px, ui_label_min_px(&m));
                 if (t.cut && !specs[i].armed) fault("label", label, ui_text_width(label, t.px), ui_row_label_box(r, &m).w);
-                if (r->value_pill.w > 0.0f && value[0] && !WIN[at.win].small) {
+                if (!t.cut && torn(label, &t)) fault("label, a word in two", label, t.px, ui_row_label_box(r, &m).w);
+                if (t.px * ui_font_line_height_em() * (float)t.lines > r->label.h + 0.05f) fault("label, up and down", label, t.px * (float)t.lines, r->label.h);
+                if (items[i] == MI_MENU_LANG && (!within(r->value_pill, r->row) || !apart(r->value_pill, ui_row_label_box(r, &m)) ||
+                                                 !apart(r->reset_btn, ui_row_label_box(r, &m)) || !apart(r->reset_btn, r->value_pill)))
+                    fault("the language row's boxes", label, r->value_pill.x, r->value_pill.w);
+                if (r->value_pill.w > 0.0f && value[0] && (!WIN[at.win].small || items[i] == MI_MENU_LANG)) {
                     float pad, px = menu_fit_value(items[i], value, UI_VALUE_BYTES, &m, r->value_pill.w, &pad);
                     fits("value", value, px, r->value_pill.w - pad * 2.0f);
                 }
@@ -256,6 +273,7 @@ static void test_rows(int l) {
                 if (d.title.w > 0.0f) {
                     ui_text_lines(&t, label, d.title, ui_dp_px(&m, ui_text_dp(14.0f)), ui_dp_px(&m, ui_least_dp(11.0f)));
                     if (t.cut) fault("title", label, ui_text_width(label, t.px), d.title.w);
+                    if (!t.cut && torn(label, &t)) fault("title, a word in two", label, t.px, d.title.w);
                 }
                 if (d.pill.w > 0.0f) {
                     UiRect r2 = { 0.0f, 0.0f, d.pill.w - (d.tall ? 12.0f * m.scale : 0.0f), d.pill.h };
@@ -264,6 +282,55 @@ static void test_rows(int l) {
                 }
             }
         }
+}
+
+/* the row of the menu's language, for who cannot read the menu: its English words too, and the search finds it by them */
+static void test_language_row(int l) {
+    char label[UI_LABEL_BYTES], value[UI_VALUE_BYTES], want[UI_LABEL_BYTES];
+    UiRowSpec sp;
+    at.lang = l, at.win = 1, at.compact = 0, at.scale = 100;
+    state(0, l);
+    lang(l);
+    const char *own = albw_tr("Menu language");
+    snprintf(want, sizeof want, l == ML_EN ? "%s" : "%s (Menu\u00a0language)", own);
+    menu_describe_row(MI_MENU_LANG, label, sizeof label, value, sizeof value, &sp);
+    if (strcmp(label, want)) fault("the language row's label", label, 0.0f, 0.0f);
+    if (l == ML_AR) {   /* as it is drawn, from left to right: the English words in order, in their brackets */
+        static const char en[] = "(Menu\1language)";
+        uint16_t v[UI_LINE_UNITS];
+        int n = ui_text_visual(label, -1, v, UI_LINE_UNITS), ok = n > (int)strlen(en);
+        for (int i = 0; ok && en[i]; i++) ok = v[i] == (en[i] == 1 ? 0xA0 : en[i]);
+        if (!ok) fault("the language row's brackets", label, (float)n, 0.0f);
+    }
+    static const char *const query[] = { "menu language", "Menu language", "language menu" };
+    for (int q = 0; q < LEN(query) + 1; q++) {
+        g_search_on = 1;
+        if (!found(q < LEN(query) ? query[q] : own, MI_MENU_LANG)) fault("no search result", q < LEN(query) ? query[q] : own, 0.0f, 0.0f);
+        g_search_on = 0;
+    }
+    /* its label whole, no word in two, in every window from 400x240 on, on Auto and changed */
+    static const struct { int w, h; } size[] = { { 400, 240 }, { 480, 272 }, { 560, 315 }, { 640, 360 }, { 640, 480 }, { 720, 480 }, { 800, 480 },
+                                                 { 854, 480 }, { 960, 540 }, { 1024, 600 }, { 1280, 720 }, { 1920, 1080 } };
+    for (int i = 0; i < LEN(size) * 2 * 2; i++)
+        for (at.scale = 80; at.scale <= 150; at.scale += 10) {
+            UiMetrics m;
+            UiTextLines t;
+            state(i & 1 ? l : 0, l);
+            lang(l);
+            ui_compute_metrics(&m, size[i / 4].w, size[i / 4].h, 1.0f, i & 2 ? 1.5f : 1.0f, at.scale, 0, 0, 0, 0, 0, 0);
+            menu_describe_row(MI_MENU_LANG, label, sizeof label, value, sizeof value, &sp);
+            ui_row_measure(&sp, &m, label, value);
+            UiRowSpec all[9];
+            for (int k = 0; k < LEN(all); k++) all[k] = sp;   /* a list that scrolls: narrower */
+            ui_workspace_compute(&wl, &m, all, LEN(all), 0.0f, 3);
+            UiRect r = ui_row_label_box(&wl.rows[0], &m);
+            ui_text_lines(&t, label, r, m.body_px, ui_label_min_px(&m));
+            if (t.cut || torn(label, &t)) fault(t.cut ? "the language row, cut" : "the language row, a word in two", label, (float)size[i / 4].w, (float)size[i / 4].h);
+        }
+    int was = menu_lang_force_english(1);   /* the bug report */
+    menu_describe_row(MI_MENU_LANG, label, sizeof label, value, sizeof value, &sp);
+    if (strcmp(label, "Menu language")) fault("the language row's label in English", label, 0.0f, 0.0f);
+    menu_lang_force_english(was);
 }
 
 /* ---- the texts outside the rows */
@@ -503,7 +570,7 @@ int main(int argc, char **argv) {
     for (int l = ML_FR; l < ML_COUNT; l++)
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
-    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l);
+    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_language_row(l);
     static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
         for (int s = 0; s < LEN(scales); s++)

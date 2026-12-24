@@ -311,7 +311,7 @@ into `save/savedata/`.
 **Menu language.** The port's own menu (Esc) has the same eight languages. It follows the game language you chose, else your
 computer's or phone's language. To change it at any time, use the button with the globe at the top right of the
 menu; no restart is needed. With a keyboard or controller, change the section (Tab, LB or RB) and press Up: that
-selects the button. The setting is also in `Esc > File > Menu language` and is the line `menu_language` in `layout.cfg` (`auto`, `en`,
+selects the button. The setting is also in `Esc > File > Menu language` (the row says "Menu language" in every language) and is the line `menu_language` in `layout.cfg` (`auto`, `en`,
 `fr`, `de`, `it`, `es`, `ar`, `pt`, `zh`). The environment variable `ALBW_MENU_LANGUAGE` with one of these values
 overrides it at the start.
 

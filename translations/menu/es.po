@@ -54,6 +54,12 @@ msgstr "Personalizada"
 msgid "Auto: %s"
 msgstr "Auto: %s"
 
+#. label
+#. the language of this menu, not of the game's own texts; the program adds "(Menu language)" behind it
+#: native/platform/menu.c
+msgid "Menu language"
+msgstr "Idioma del menú"
+
 #. tab
 #. a section of this menu. The game itself: resume, save states, language, reset, quit; not a computer file
 #: native/platform/menu.c
@@ -1415,12 +1421,6 @@ msgstr "Reemplazar las partidas"
 #: native/platform/menu.c
 msgid "Apply"
 msgstr "Aplicar"
-
-#. label
-#. the language of this menu, not of the game's own texts
-#: native/platform/menu.c
-msgid "Menu language"
-msgstr "Idioma del menú"
 
 #. value
 #. %s is a language, by its own name, that this copy of the game does not have, so that it plays in English, e.g. "Deutsch"

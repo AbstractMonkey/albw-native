@@ -112,6 +112,14 @@ static MENU_NOINLINE void menu_lang_entry(char *buf, size_t n, int setting) {
 }
 /* ALBW_MENU_EVENT_BLOCK_END */
 
+/* the name of the picker's row, there and as the detail card's title: its English words too, for who cannot read this menu
+ * (cmcrann, #201). The space between them breaks no line. */
+static MENU_NOINLINE const char *menu_lang_label(char *buf, size_t n) {
+    /* TR: the language of this menu, not of the game's own texts; the program adds "(Menu language)" behind it */
+    ui_fmt(buf, n, menu_lang_english() ? "%s" : "%s (Menu\u00a0language)", TR(LABEL, "Menu language"));
+    return buf;
+}
+
 static MENU_NOINLINE void menu_disarm_confirm(void) {
     if (g_confirm_mi >= 0) g_menu_wl_valid = 0;
     g_confirm_mi = -1;
@@ -1510,8 +1518,7 @@ static MENU_NOINLINE void menu_describe_row(int i, char *lbl, size_t ln, char *v
         spec->armed = set_armed();
         break;
     case MI_MENU_LANG:
-        /* TR: the language of this menu, not of the game's own texts */
-        LBL(TR(LABEL, "Menu language"));
+        menu_lang_label(lbl, ln);
         menu_lang_entry(val, vn, menu_lang_setting());
         spec->kind = UI_ROW_PICK;
         break;
@@ -3655,7 +3662,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         /* Fable Lorule-violet modified dot */
         float lx = rl->label.x;
         int rtl = ui_text_rtl();   /* the dot before the label: at the right */
-        if (rl->spec.modified)
+        if (rl->spec.modified && !rl->no_dot)
             ui_circle(rtl ? lx + rl->label.w - 4.0f * dp : lx + 4.0f * dp, rl->label.y + rl->label.h * 0.5f, 3.5f * dp,
                       UI_COL_VIOLET);
         UiRect lrect = ui_row_label_box(rl, &m);
@@ -3770,7 +3777,8 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         char hbuf[UI_HELP_BYTES];
         const char *htxt = menu_help(sel_mi, hbuf, sizeof hbuf);
         UiDetailLayout d;
-        const char *title = g_menu_lang_focus ? TR(LABEL, "Menu language") : g_menu_sel >= 0 && g_menu_sel < n ? lbls[g_menu_sel] : "";
+        char lang_title[UI_LABEL_BYTES];
+        const char *title = g_menu_lang_focus ? menu_lang_label(lang_title, sizeof lang_title) : g_menu_sel >= 0 && g_menu_sel < n ? lbls[g_menu_sel] : "";
         ui_detail_compute(&d, &g_menu_wl, title, has_conf, mod && def_txt[0], g_menu_note_live, htxt);
         if (d.title.w > 0.0f)
             ui_text_fitted(d.title, ui_dp_px(&m, ui_text_dp(14.0f)), ui_dp_px(&m, ui_least_dp(11.0f)), UI_COL_INK, title);

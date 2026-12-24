@@ -42,8 +42,9 @@ ALLOWED = {
     'pace_sub_reason_name: only in the log': ['ok', 'frame rate 60'],
 }
 ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
-# ... in one function only: the picker is the same in every language, for who cannot read the menu (SPEC 4.2)
-ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc')}
+# ... in one function only: the picker is the same in every language, for who cannot read the menu (SPEC 4.2), and the row that
+# opens it has its English name too (4.3)
+ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc'), ('menu_lang_label', '%s (Menu\u00a0language)')}
 
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)
@@ -60,7 +61,7 @@ ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
 # functions that answer with a text of a table of N_(), in English, also for the log: TRV() where it is shown
 ENGLISH = {'bind_action_label', 'layout_preset_name', 'pace_sub_reason_name', 'qol_cvd_name'}
 # functions, tables and #defines (a name ending in * is a prefix) in which every string is shown
-SCOPES = ('menu_lang_draw', 'menu_lang_entry', 'menu_slot_hint', 'menu_loss_keys', 'ui_draw_lang_button', 'ui_draw_lang_picker', 'ui_lang_name',
+SCOPES = ('menu_lang_draw', 'menu_lang_entry', 'menu_lang_label', 'menu_slot_hint', 'menu_loss_keys', 'ui_draw_lang_button', 'ui_draw_lang_picker', 'ui_lang_name',
           'UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
           'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_slot_value', 'menu_pad_legend', 'menu_draw',
           'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7); its reviews are answered (14.8, 14.9)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7); its reviews are answered (14.8, 14.9); the row's English name (14.11)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -154,7 +154,7 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
   picker, whose bottom line goes. A controller's button that opens the menu counts as well, before any press in it.
 - **With focus:** the look of a selected row (thicker outline and the solid bar at the left, so not colour alone) and
   the name in the bright text colour. No row is drawn as selected then. The detail card shows the Menu language row's
-  title and help, the footer only the actions that work there. Under the mouse it lights up as a tab does.
+  title (with its English name, 4.3) and help, the footer only the actions that work there. Under the mouse it lights up as a tab does.
 - **Touch area:** larger than the drawing: up to the panel's top edge, down to the tabs, half the gap to each side.
 
 **Ways in:**
@@ -286,7 +286,16 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 ### 4.3 Rows, and the wait for a key
 
 - **`MI_MENU_LANG` "Menu language"** in File, directly above Game language. Value: `"Auto: %s"`, or the own name.
-  Its box has half the row (`UI_ROW_PICK`); with a long name the value gets smaller, like a button, instead of being cut.
+  **The label has its English name behind it in every other language,** for who cannot read the menu: "Menüsprache (Menu
+  language)", "菜单语言 (Menu language)"; in English only "Menu language" (`menu_lang_label`; asked for by the maintainer, #201).
+  The same as the detail card's title, for the row and for the globe button with focus, and in search results; the picker has
+  no title. The bracket is no text to translate, and the space in it is a no-break one: with two lines it has the second to
+  itself. In Arabic it stands at the left of the label and reads from left to right. The search finds the row by "menu
+  language" in every language.
+  The value's box has half the row (`UI_ROW_PICK`), or less where the label needs the room and the value leaves it; with a long
+  name the value gets smaller, like a button, instead of being cut. In a low and narrow window (400x240, or 640x480 with a
+  display scale of 1.5, at 150%) the label has a line of its own above the value, as the game language's; then a changed
+  setting shows only its reset button, not the dot too, whose room the label needs.
   Accept, Left or Right open the picker;
   reset goes to Auto. Help: "Language of this menu. Auto: the game language if
   you chose one, else the language of your computer or phone. Changes at once."
@@ -650,7 +659,7 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | Slot | Where | When too long |
 |---|---|---|
 | `TAB` | section names | common size down to 11 px |
-| `LABEL` | row label; the detail card's title | its box takes the room that a short value leaves; smaller, down to 12 dp (title: 11); two lines; cut |
+| `LABEL` | row label; the detail card's title | its box takes the room that a short value leaves; smaller, down to 12 dp (title: 11); two lines, at a size that breaks no word if there is one ("Menüspra / che"); cut |
 | `VALUE` | value pill | the pill takes the room that the label leaves; a smaller margin; smaller, down to 11 dp; cut. **A date is never cut:** `2026-12-22 14:05 (other build)`, `12-22 14:05 (other build)`, `12-22 14:05` |
 | `PILL` | "Default: %s", conflict line | smaller, down to 11 dp; cut |
 | `HELP` | detail card, wrapped | the card's title goes (the row says the same), then smaller, down to 11 dp, then the "Default" pill goes; cut at the card's end, with "…" |
@@ -860,7 +869,7 @@ handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.6
   100% and 150%; a label, value or pill that no setting shows is a fault; once for the desktop's rows, once for Android's;
 - the arrows of a row stand still whatever its value;
 - a question: whole, its buttons whole and at least 10 dp, all of the row to be seen as soon as it comes up at the lower end of
-  the list, no box over another, a click on each button reaches it. This, the arrows and the warning also at 400x240 and at
+  the list, no box over another, a click on each button reaches it. This, the arrows, the warning and the label and value of the menu language's row (14.11) also at 400x240 and at
   640x480 with a display scale of 1.5: other rows are cut there in English too (13);
 - the footer: no piece cut, the last there, never the last alone; the warning of lost progress whole, with its keys, not under
   10 dp (Chinese 13, Arabic 12); section names; at 100% and 150%;
@@ -1273,3 +1282,11 @@ lost. Its findings, each shown by a failing test first:
 | F6 Enter on a search result and a click in one poll: the click is looked up in the old picture | accepted, though older than this work | |
 
 The new text uses no new character.
+
+### 14.11 The row's English name
+
+Asked for by the maintainer (cmcrann), whose own draft of the menu's languages (#201) has it: the row in File always says "(Menu
+language)" too (4.3). `menu_fit_test` asks for the label, for the search in every language, for the order of the Arabic line,
+and for a label that is whole and has no word in two, in twelve windows at 80 to 150% and with a display scale of 1 and 1.5. It
+failed first: at 400x240 and 150% the row's label was cut in every language but Chinese, the English one too, once the setting was changed,
+and the German one was broken as "Menüspra / che" there and at 640x480 with a display scale of 1.5.

@@ -34,7 +34,7 @@ typedef enum {
     UI_ROW_CONFIRM,
     UI_ROW_INFO,
     UI_ROW_RESTART_CYCLE,
-    UI_ROW_PICK      /* opens a list; its value has half the row (a language's own name) */
+    UI_ROW_PICK      /* opens a list; its value has half the row (a language's own name), or less where the label needs it */
 } UiRowKind;
 
 typedef struct {
@@ -60,6 +60,7 @@ typedef struct {
     int len[UI_WRAP_MAX_LINES];
     float width[UI_WRAP_MAX_LINES];
     uint32_t in_name;   /* bit i: line i begins inside a name (UI_NAME) */
+    int torn;           /* a word wider than max_w goes on in the next line */
 } UiWrapLines;
 
 #ifndef UI_FONT_TYPES_DEFINED
@@ -115,6 +116,7 @@ typedef struct {
     UiRect confirm_btn;
     UiRect cancel_btn;
     int active;
+    int no_dot;           /* changed, but the label needs the room of the dot before it: the reset button says so alone */
     UiRowSpec spec;
 } UiRowLayout;
 
@@ -309,8 +311,8 @@ float ui_dp_px(const UiMetrics *m, float dp);   /* dp in pixels, at least dp */
 /* the size of a row's value s in a box w wide, 13 dp (Chinese 14); one that is too long gets a smaller margin (*pad), then
  * smaller letters, 11 dp at least */
 float ui_value_px(const UiMetrics *m, const char *s, float w, float *pad);
-/* a text in a box: on one line at px, else smaller, but not under min_px, else on two lines where the box is high enough,
- * else on one, cut */
+/* a text in a box: on one line at px, else smaller, but not under min_px, else on two lines where the box is high enough
+ * (at a size that breaks no word, if there is one), else on one, cut */
 typedef struct {
     float px;
     int   lines, cut;
