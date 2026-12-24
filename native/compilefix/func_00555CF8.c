@@ -7,7 +7,7 @@
 
 _Bool func_0054EA70(float a, float b, float c);
 
-_Bool func_00555CF8(float fparam_0, float fparam_1, float fparam_2)
+int func_00555CF8(float fparam_0, float fparam_1, float fparam_2)
 {
     return func_0054EA70(fparam_0, fparam_1, fparam_2);
 }

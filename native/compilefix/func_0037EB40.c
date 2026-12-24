@@ -24,7 +24,7 @@ extern int *DAT_0037ec44;
 // GLOBAL DAT_0037ec40 undefined4
 // GLOBAL DAT_0037ec44 int *
 
-bool func_0037EB40(int param_1)
+int func_0037EB40(int param_1)
 
 {
   int iVar1;

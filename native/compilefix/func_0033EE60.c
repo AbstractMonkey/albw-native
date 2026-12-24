@@ -61,7 +61,7 @@ extern undefined4 _DAT_0033f0d8;
 
 /* WARNING: Globals starting with '_' overlap smaller symbols at the same address */
 
-bool func_0033EE60(int *param_1,int param_2)
+int func_0033EE60(int *param_1,int param_2)
 
 {
   bool bVar1;

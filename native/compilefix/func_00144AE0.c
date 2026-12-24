@@ -14,7 +14,7 @@ extern float DAT_00144c0c;
 // USA 00144AE0 <- EU 00144AE0 (Ghidra, non-matching)
 // GLOBAL DAT_00144c0c float
 
-bool func_00144AE0(int param_1)
+int func_00144AE0(int param_1)
 
 {
   undefined1 uVar1;

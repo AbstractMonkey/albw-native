@@ -37,7 +37,7 @@ float *albw_s012_get(void);   /* s0..s2 of a returned vector (native/runtime/vec
 // GLOBAL DAT_00181ac8 int *
 // GLOBAL DAT_00181acc int *
 
-bool func_001818F8(int param_1,int param_2)
+int func_001818F8(int param_1,int param_2)
 
 {
   bool bVar1;

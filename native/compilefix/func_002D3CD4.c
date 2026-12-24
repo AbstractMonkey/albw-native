@@ -56,7 +56,7 @@ static float albw_approach(float v, float t, float s) {
     return v;
 }
 #endif
-undefined1 func_002D3CD4(int param_1,int param_2,int param_3,int param_4)
+int func_002D3CD4(int param_1,int param_2,int param_3,int param_4)
 
 {
   float fVar1;

@@ -20,7 +20,7 @@ extern int DAT_003b9108;
 // GLOBAL DAT_003b9104 int
 // GLOBAL DAT_003b9108 int
 
-undefined1 func_003B8EC0(int *param_1)
+int func_003B8EC0(int *param_1)
 
 {
   bool bVar1;

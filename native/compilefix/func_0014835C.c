@@ -24,7 +24,7 @@ extern undefined4 *DAT_00148610;
 // GLOBAL DAT_0014860c uint *
 // GLOBAL DAT_00148610 undefined4 *
 
-undefined1 func_0014835C(int param_1,uint param_2)
+int func_0014835C(int param_1,uint param_2)
 
 {
   int *piVar1;

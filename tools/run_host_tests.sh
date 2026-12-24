@@ -1603,6 +1603,9 @@ suite_ghidra_alt() {
 # (tools/gen_data.py), sret calls into Ghidra / native callees (tools/matched_abi.py) ---
 suite_decomp_tools() {
     python3 tools/tests/decomp_tools_test.py 2>&1 | tail -4
+    [[ ${PIPESTATUS[0]} -eq 0 ]] || return 1
+    # which functions return a bool with junk above %al, and the adapter for them (GitHub #151)
+    python3 tools/tests/bool_returns_test.py 2>&1 | tail -12
     [[ ${PIPESTATUS[0]} -eq 0 ]]
 }
 

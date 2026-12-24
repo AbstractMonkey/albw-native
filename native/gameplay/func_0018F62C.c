@@ -78,7 +78,7 @@ extern int *DAT_0018facc;
  * self: +0x2CC actor_id, +0x324 (+0xC9*4) EffectSlot, +0x49C (+0x127*4) StateMgr{frame,+0x4A0 cur,+0x4A1 prev}
  * hit_rec: +0x10 pos, +0x20 kind, +0x24 flags, +0x28 attacker_handle, +0x34 sub-record
  * Callees: 0052FBA0 ActorMgr::lookupByHandle, 00588BE4 getActorId, 004A8030 collision query, 00659688 changeState */
-undefined2 func_0018F62C(int *self,int hit_rec)
+int func_0018F62C(int *self,int hit_rec)
 
 {
   int *actor_mgr_ptr;
