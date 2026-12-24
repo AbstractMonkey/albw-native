@@ -1371,6 +1371,12 @@ UI_NOINLINE void ui_header_compute(UiHeaderLayout *h, const UiWorkspaceLayout *w
     if (m->touch_px > 0.0f) {
         px = ui_maxf(least, 0.30f * x.h);
         least = ui_maxf(least, 0.24f * x.h);
+    }
+    if (searching && (em + arrow_em) * least + gap + 24.0f * dp + 4.0f * sub_px > room) {   /* the globe alone: a few letters must show */
+        em -= 0.50f + name_em;
+        name_em = 0.0f;
+    }
+    if (m->touch_px > 0.0f) {
         float fit = (room - gap - pill_w) / (em + arrow_em) * 0.998f;   /* a smaller name where that lets the pill in */
         if (fit < px && (searching || fit >= least)) px = ui_maxf(fit, least);
     }
@@ -1384,7 +1390,7 @@ UI_NOINLINE void ui_header_compute(UiHeaderLayout *h, const UiWorkspaceLayout *w
     cx += arrow_em * px;
     h->globe = (UiRect){ cx, x.y + (x.h - 1.25f * px) * 0.5f, 1.25f * px, 1.25f * px };
     cx += 1.75f * px;
-    h->name = (UiRect){ cx, x.y, name_em * px, x.h };
+    if (name_em > 0.0f) h->name = (UiRect){ cx, x.y, name_em * px, x.h };
     float below = wl->rail.w > 0.0f ? wl->rail.y : wl->tabs_bar.y;
     h->lang_hit = (UiRect){ h->lang.x - gap * 0.5f, wl->outer.y, w + gap, below - wl->outer.y };
 

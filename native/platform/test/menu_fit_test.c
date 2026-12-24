@@ -139,7 +139,7 @@ static void state(int k, int l) {
     } else if (k == 24 || k == 25) {   /* an update whose version is not known */
         upd_version = NULL, upd_notice = k == 24 ? ALBW_UPD_NOTICE_SKIPPED : ALBW_UPD_NOTICE_SHOW;
         c->preset = LAYOUT_TOP_ONLY;
-    } else {   /* what the last search for an update found */
+    } else if (k >= 26) {   /* what the last search for an update found */
         static const char *const status[] = { "Not checked (off)", "%s available", "Not checked yet", "Latest: %s", "Up to date (%s)" };
         int i = k - 26;
         for (int t = 0; t < n_texts[l == ML_EN ? ML_FR : l]; t++) {
@@ -284,6 +284,10 @@ static void test_rows(int l) {
         }
 }
 
+/* a window's sizes from 400x240 on */
+static const struct { int w, h; } size[] = { { 400, 240 }, { 480, 272 }, { 560, 315 }, { 640, 360 }, { 640, 480 }, { 720, 480 }, { 800, 480 },
+                                             { 854, 480 }, { 960, 540 }, { 1024, 600 }, { 1280, 720 }, { 1920, 1080 } };
+
 /* the row of the menu's language, for who cannot read the menu: its English words too, and the search finds it by them */
 static void test_language_row(int l) {
     char label[UI_LABEL_BYTES], value[UI_VALUE_BYTES], want[UI_LABEL_BYTES];
@@ -309,8 +313,6 @@ static void test_language_row(int l) {
         g_search_on = 0;
     }
     /* its label whole, no word in two, in every window from 400x240 on, on Auto and changed */
-    static const struct { int w, h; } size[] = { { 400, 240 }, { 480, 272 }, { 560, 315 }, { 640, 360 }, { 640, 480 }, { 720, 480 }, { 800, 480 },
-                                                 { 854, 480 }, { 960, 540 }, { 1024, 600 }, { 1280, 720 }, { 1920, 1080 } };
     for (int i = 0; i < LEN(size) * 2 * 2; i++)
         for (at.scale = 80; at.scale <= 150; at.scale += 10) {
             UiMetrics m;
@@ -333,12 +335,75 @@ static void test_language_row(int l) {
     menu_lang_force_english(was);
 }
 
+/* the header while a search is on: a box for what is typed, with room for a few letters, and the globe button beside it */
+static void test_search_header(const UiMetrics *m, int l) {
+    static const char *const typed[] = { NULL, "v_", "menu language_" };
+    const char *name = ui_lang_name(l);
+    char what[96], hint[UI_LABEL_BYTES];
+    UiRowSpec sp = { .kind = UI_ROW_CYCLE, .enabled = 1, .has_stepper = 1 };
+    snprintf(what, sizeof what, "%s, %dx%d, scale %.2f", name, m->fb_w, m->fb_h, m->scale);
+    snprintf(hint, sizeof hint, "%s _", TR(BUTTON, "Type to search"));
+    ui_workspace_compute(&wl, m, &sp, 1, 0.0f, 3);
+    float px = fmaxf(ui_text_dp(12.0f) * m->scale, ui_text_dp(12.0f)), letters = ui_text_width("menu_", px);
+    for (int arrow = 0; arrow < 2; arrow++)
+        for (int q = -1; q < LEN(typed); q++) {   /* -1: no search */
+            UiHeaderLayout h;
+            const char *text = q < 0 ? TR(BUTTON, "Search  /") : typed[q] ? typed[q] : hint;
+            ui_header_compute(&h, &wl, name, arrow, TR(TAB, "Search"), text, q >= 0);
+            if (q >= 0 && h.pill.w - 24.0f * m->scale < letters) fault("no box for the search's letters", what, h.pill.w - 24.0f * m->scale, letters);
+            if (h.pill.w > 0.0f && (!within(h.pill, wl.header) || !apart(h.pill, h.lang_hit))) fault("the search box's place", what, h.pill.x, h.pill.w);
+            if (!within(h.lang, wl.header) || !apart(h.lang, wl.close_btn) || !within(h.lang, h.lang_hit) || !apart(h.lang_hit, wl.close_btn) ||
+                !within(h.globe, h.lang) || h.globe.w < 1.25f * 11.0f) fault("the globe button", what, h.lang.x, h.lang.w);
+            if (h.name.w > 0.0f ? !within(h.name, h.lang) || !apart(h.name, h.globe) || ui_text_width(name, h.lang_px) > h.name.w + 0.02f : q < 0)
+                fault("the globe button's name", what, h.name.x, h.name.w);
+        }
+}
+static void test_search_headers(int l) {
+    UiMetrics m;
+    at.lang = l;
+    lang(l);
+    for (at.win = 0; at.win < LEN(WIN); at.win++)
+        for (at.scale = 100; at.scale <= 150; at.scale += 50)
+            for (at.compact = 0; at.compact < 2; at.compact++) metrics(&m), test_search_header(&m, l);
+    at.win = at.compact = 0;
+    for (int i = 0; i < LEN(size) * 2; i++)
+        for (at.scale = 80; at.scale <= 150; at.scale += 10) {
+            ui_compute_metrics(&m, size[i / 2].w, size[i / 2].h, 1.0f, i & 1 ? 1.5f : 1.0f, at.scale, 0, 0, 0, 0, 0, 0);
+            test_search_header(&m, l);
+        }
+}
+
 /* ---- the texts outside the rows */
 static int has(const Text *t, const char *slot) {
     const char *p = strstr(t->slots, slot);
     return p && (p == t->slots || p[-1] == ',') && (!p[strlen(slot)] || p[strlen(slot)] == ',');
 }
 static int is(const Text *t, const char *key) { return !strcmp(t->key, key); }
+
+/* smaller letters rather than a word in two: each label in a box a little wider than its longest word in the smallest letters */
+static void test_whole_words(int l) {
+    int saved = 0;
+    at.lang = l, at.win = 1, at.compact = 0, at.scale = 100;
+    lang(l);
+    for (int i = 0; i < n_texts[l]; i++) {
+        const char *s = texts[l][i].tr;
+        if (!has(&texts[l][i], "label")) continue;
+        UiRect r = { 0.0f, 0.0f, 0.0f, 60.0f };
+        for (const char *p = s; *p; p += strcspn(p, " "), p += *p == ' ') {
+            char word[UI_LABEL_BYTES];
+            snprintf(word, sizeof word, "%.*s", (int)strcspn(p, " "), p);
+            r.w = fmaxf(r.w, ui_text_width(word, 11.0f) * 1.01f);
+        }
+        UiTextLines t, small, large;
+        ui_text_lines(&small, s, r, 11.0f, 11.0f);
+        ui_text_lines(&large, s, r, 14.0f, 14.0f);
+        ui_text_lines(&t, s, r, 14.0f, 11.0f);
+        if (small.cut || torn(s, &small)) continue;
+        if (t.cut || torn(s, &t)) fault("a word in two that smaller letters keep whole", s, t.px, r.w);
+        saved += !large.cut && torn(s, &large);
+    }
+    if (l == ML_DE && !saved) fault("no label for this check", "", 0.0f, 0.0f);
+}
 
 static void test_legend(const Text *t, const char *s) {
     char out[UI_LEGEND_BYTES];
@@ -570,7 +635,7 @@ int main(int argc, char **argv) {
     for (int l = ML_FR; l < ML_COUNT; l++)
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
-    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_language_row(l);
+    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_search_headers(l);
     static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
         for (int s = 0; s < LEN(scales); s++)

@@ -684,7 +684,7 @@ static UI_DRAW_NOINLINE void ui_draw_lang_button(const UiHeaderLayout *h, float 
     UiCol c = focus || hover ? UI_COL_INK : UI_COL_INK_MUTED;
     if (h->arrow.w > 0.0f) ui_text_from_left(h->lang, h->arrow.x, h->lang_px, UI_COL_INK_DIM, "\xe2\x86\x91");
     ui_draw_globe(h->globe, c);
-    ui_text_from_left(h->lang, h->name.x, h->lang_px, c, name);
+    if (h->name.w > 0.0f) ui_text_from_left(h->lang, h->name.x, h->lang_px, c, name);
 }
 
 /* the picker over the menu: tick: the saved setting; sel: the entry the keys are on */

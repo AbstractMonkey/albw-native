@@ -1327,7 +1327,7 @@ static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
 static void test_language_button(void) {
     static const int scales[] = { 80, 100, 125, 150 };
     static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
-    int pills = 0, tags = 0, no_arrow = 0;
+    int pills = 0, tags = 0, no_arrow = 0, no_name = 0;
     for (size_t v = 0; v < LANG_VIEWS; v++)
         for (size_t u = 0; u < 4; u++)
             for (int k = 0; k < 8 * ML_COUNT; k++) {   /* touch, the compact style, a query, by language */
@@ -1350,7 +1350,11 @@ static void test_language_button(void) {
                         /* there, whole, beside X, in the same place in every section */
                         CHECK(h.lang.w > 0.0f && rect_inside(h.lang, wl.header) && rect_inside(h.globe, h.lang));
                         CHECK(h.lang.x + h.lang.w < wl.close_btn.x && h.lang.y == wl.close_btn.y && h.lang.h == wl.close_btn.h);
-                        CHECK(rect_inside(h.name, h.lang) && ui_text_width(name, h.lang_px) <= h.name.w + 0.5f);
+                        if (h.name.w > 0.0f || !query) CHECK(rect_inside(h.name, h.lang) && ui_text_width(name, h.lang_px) <= h.name.w + 0.5f);
+                        /* a query shows, and only where it needs the name's room the globe stands alone */
+                        if (query) CHECK(h.pill.w > 24.0f * m.scale + ui_text_width("menu_", ui_text_dp(12.0f) * m.scale));
+                        if (h.name.w <= 0.0f) CHECK(h.lang.x - wl.header.x - (0.50f + ui_text_width(name, 1.0f)) * h.lang_px < 120.0f * m.scale);
+                        no_name += h.name.w <= 0.0f;
                         CHECK(h.lang_px >= 11.0f && h.lang_px <= h.lang.h * 0.9f);
                         CHECK(rects_disjoint(h.globe, h.name) && (h.arrow.w <= 0.0f || (rects_disjoint(h.arrow, h.globe) && rect_inside(h.arrow, h.lang))));
                         if (!s && !arrow) first = h.lang;
@@ -1378,7 +1382,7 @@ static void test_language_button(void) {
                         if (lang_views[v].w == 1280 && scales[u] == 100 && !touch) CHECK(h.tag.w > 0.0f && (!arrow || h.arrow.w > 0.0f));
                     }
             }
-    CHECK(pills > 0 && tags > 0 && no_arrow > 0);   /* the narrow windows the rules are for */
+    CHECK(pills > 0 && tags > 0 && no_arrow > 0 && no_name > 0);   /* the narrow windows the rules are for */
     menu_lang_set(ML_EN);
 }
 

@@ -370,10 +370,11 @@ void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           float scroll_y, int preview_mask);
 
 /* The header, filled from the right: X (wl->close_btn), the language button, the search pill; then from the left the title
- * and the section tag. What does not fit is left out (a box of zero size), in this order: tag, title, pill, the arrow. */
+ * and the section tag. What does not fit is left out (a box of zero size), in this order: tag, title, pill, the arrow; while
+ * a query is typed the name in the button before the pill. */
 typedef struct {
     UiRect title, tag, pill;
-    UiRect lang;                 /* the button: globe and the language's own name, never cut */
+    UiRect lang;                 /* the button: globe and the language's own name (never cut: whole or not there) */
     UiRect lang_hit;             /* its touch area: up to the panel's edge, down to the tabs, half the gap at the sides */
     UiRect arrow, globe, name;   /* in the button; arrow: "Up leads here" */
     float  title_px, lang_px;
