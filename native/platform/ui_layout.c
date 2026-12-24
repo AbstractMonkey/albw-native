@@ -797,6 +797,7 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
     if (s < 0.75f) s = 0.75f;
 
     m->scale = s;
+    m->scale_100 = s / scale_mul;
     m->dp_w = (float)m->fb_w / s;
     m->dp_h = (float)m->fb_h / s;
     m->body_px = ui_maxf(ui_text_dp(14.0f) * s, ui_text_dp(14.0f));
@@ -829,6 +830,8 @@ UiRect ui_row_label_box(const UiRowLayout *rl, const UiMetrics *m) {
     return (UiRect){ rl->label.x + (g_ui_rtl ? 0.0f : dot) + pad, rl->label.y, ui_maxf(rl->label.w - dot, 12.0f) - pad * 2.0f,
                      rl->label.h };
 }
+
+float ui_small_px(const UiMetrics *m) { return ui_least_dp(11.0f) * ui_maxf(ui_minf(m->scale, m->scale_100), 1.0f); }
 
 float ui_label_min_px(const UiMetrics *m) { return ui_dp_px(m, ui_least_dp(12.0f)); }
 
@@ -900,6 +903,81 @@ static float ui_value_w(const UiRowSpec *sp, float usual, float room, float dp) 
     if (sp->has_stepper) return sp->wide ? ui_clampf(free_w, usual, ui_maxf(usual, 240.0f * dp)) : usual;
     if (sp->value_w > usual) return ui_maxf(usual, ui_minf(sp->value_w, free_w));
     return ui_maxf(ui_minf(usual, free_w), ui_maxf(sp->value_w, 56.0f * dp));
+}
+
+/* a narrow and low window: the labels of the two language rows have a line of their own there too */
+static int ui_row_low(const UiMetrics *m, float w, float h) {
+    return m->dp_h < 320.0f && w - 20.0f * m->scale < 360.0f * m->scale && h >= 42.0f * m->scale;
+}
+
+/* The row that opens the list of languages (rl->row, rl->spec). below 0: the value beside the label (`compact`: in the line
+ * below it), as in the other rows; 1: the label on the whole width, in one line or two, and the value and the reset button
+ * below it, the row as high as that needs, at most max_h. least: the label's smallest size; value_px: a value beside it gets
+ * a box for letters of this size only (0: its usual one). Answers whether the whole label shows */
+static int ui_pick_form(UiRowLayout *rl, const UiMetrics *m, int compact, int below, float least, float value_px, float btn_h, float reset_w, float max_h) {
+    float dp = m->scale, gap = UI_STACK_GAP_DP * dp, line = ui_font_line_height_em();
+    UiRect r = rl->row;
+    const char *label = rl->spec.label ? rl->spec.label : "";
+    float left = r.x + (compact || below ? 10.0f : 12.0f) * dp, right = r.x + r.w - (compact ? 8.0f : 10.0f) * dp;
+    float reset = rl->spec.modified ? reset_w + 6.0f * dp : 0.0f;   /* with the gap beside it */
+    UiTextLines t;
+    rl->label_min_px = least;
+    rl->no_dot = below || value_px > 0.0f;
+    rl->reset_btn = (UiRect){ 0 };
+    if (below) {
+        rl->label = (UiRect){ left, r.y + gap, right - left, ui_maxf(r.h - btn_h - gap * 3.0f, least * line * 2.0f) };
+        ui_text_lines(&t, label, ui_row_label_box(rl, m), m->body_px, least);
+        float text_h = t.px * line * (float)t.lines;
+        rl->row.h = ui_clampf(text_h + btn_h + gap * 3.0f, r.h, ui_maxf(max_h, r.h));
+        btn_h = ui_minf(btn_h, rl->row.h - text_h - gap * 3.0f);
+        if (btn_h < 16.0f * dp) return 0;
+        float cy = r.y + rl->row.h - gap - btn_h;
+        rl->label.h = cy - gap - rl->label.y;
+        if (reset > 0.0f) rl->reset_btn = (UiRect){ right - reset_w, cy, reset_w, btn_h };
+        rl->value_pill = (UiRect){ left, cy, right - left - reset, btn_h };
+        return !t.cut && !t.wrap.torn;
+    }
+    if (compact) {
+        if (reset > 0.0f) rl->reset_btn = (UiRect){ right - reset_w, r.y + 4.0f * dp, reset_w, 24.0f * dp };
+        rl->label = (UiRect){ left, r.y + 2.0f * dp, ui_maxf(right - reset - left, 40.0f), 30.0f * dp };
+        rl->value_pill = (UiRect){ left, r.y + 32.0f * dp, right - left, btn_h };
+    } else {
+        float cy = r.y + (r.h - btn_h) * 0.5f;
+        float vw = ui_value_w(&rl->spec, ui_minf(r.w * 0.52f, 260.0f * dp), right - 6.0f * dp - reset - left, dp);
+        if (value_px > 0.0f && rl->spec.value_w > 0.0f)
+            vw = ui_minf(vw, (rl->spec.value_w - 16.0f * dp) * value_px / ui_dp_px(m, ui_text_dp(13.0f)) * 1.01f + 8.0f * dp);
+        rl->value_pill = (UiRect){ right - vw, cy, vw, btn_h };
+        right -= vw + 6.0f * dp;
+        if (reset > 0.0f) rl->reset_btn = (UiRect){ right - reset_w, cy, reset_w, btn_h };
+        float spare = value_px > 0.0f ? -dp : dp;   /* two lines may use the gap between the rows (Chinese at 80%), or get smaller */
+        rl->label = (UiRect){ left, r.y - spare, ui_maxf(right - reset - left, 20.0f), r.h + spare * 2.0f };
+    }
+    ui_text_lines(&t, label, ui_row_label_box(rl, m), m->body_px, least);
+    return !t.cut && !t.wrap.torn;
+}
+
+/* ... in the first form that shows its whole label, for who cannot read the menu: the usual one, then the one with a line
+ * for the label (that first in a low window). Then the same with smaller letters than a label's, down to ui_small_px, and a
+ * value that is as small; then with less room for the value than it needs. Without room for all that: the usual one */
+static void ui_pick_place(UiRowLayout *rl, const UiMetrics *m, int compact, float btn_h, float reset_w, float max_h) {
+    const UiRect r = rl->row;
+    int low = !compact && ui_row_low(m, r.w, r.h);
+    float px = ui_label_min_px(m), least = px, value_px = 0.0f, end = ui_minf(ui_small_px(m), px);
+    for (float f = 1.0f; f > 0.25f; f *= 0.95f) {
+        for (int below = low, k = 0; k < 2; k++, below = !below, rl->row = r)
+            if (ui_pick_form(rl, m, compact, below, least, value_px, btn_h, reset_w, max_h)) return;
+        least = ui_maxf(px * f, end);
+        value_px = ui_maxf(ui_dp_px(m, ui_least_dp(11.0f)) * f, end) * ui_minf(px * f / (end * 0.95f), 1.0f);
+    }
+    ui_pick_form(rl, m, compact, 0, px, 0.0f, btn_h, reset_w, max_h);
+}
+
+/* the rows that can be higher than the others, from rl->row and rl->spec; 0: another row */
+static int ui_high_row_place(UiRowLayout *rl, const UiMetrics *m, int compact, float btn_h, float reset_w, float max_h) {
+    if (rl->spec.armed && !compact && rl->spec.kind != UI_ROW_RESTART_CYCLE) ui_question_place(rl, m, btn_h, max_h);
+    else if (rl->spec.kind == UI_ROW_PICK) ui_pick_place(rl, m, compact, btn_h, reset_w, max_h);
+    else return 0;
+    return 1;
 }
 
 static UiRect ui_fit_aspect(UiRect box, float ar) {
@@ -1150,16 +1228,16 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         ? (float)wl->row_count * wl->row_h + (float)(wl->row_count - 1) * wl->row_gap + bpad * 2.0f
         : bpad * 2.0f;
 
-    /* the row of a question with its buttons below it is higher; with the scrollbar the list is narrower: asked again then */
-    int question = -1;
+    /* the row of a question with its buttons below it is higher, and that of the menu's language with its value there; with
+     * the scrollbar the list is narrower: asked again then */
     float grown = 0.0f, bar_w = 14.0f * dp, max_row_h = clip_h - bpad * 2.0f;
-    for (int i = 0; specs && !compact_rows && i < wl->row_count; i++)
-        if (specs[i].armed && specs[i].kind != UI_ROW_RESTART_CYCLE) question = i;
-    for (int pass = 0; question >= 0 && pass < 2; pass++) {
+    for (int pass = 0; specs && pass < 2; pass++) {
         float w = ui_maxf(wl->body.w - 4.0f * dp - (rows_h + grown - clip_h > 1.0f ? bar_w : 0.0f), 40.0f);
-        UiRowLayout q = { .spec = specs[question], .row = { 0.0f, 0.0f, ui_maxf(w - bpad * 2.0f, 80.0f), wl->row_h } };
-        ui_question_place(&q, m, btn_h, max_row_h);
-        grown = q.row.h - wl->row_h;
+        grown = 0.0f;
+        for (int i = 0; i < wl->row_count; i++) {
+            UiRowLayout q = { .spec = specs[i], .row = { 0.0f, 0.0f, ui_maxf(w - bpad * 2.0f, 80.0f), wl->row_h } };
+            if (ui_high_row_place(&q, m, compact_rows, btn_h, reset_w, max_row_h)) grown += q.row.h - wl->row_h;
+        }
     }
     wl->total_content_h = rows_h + grown;
 
@@ -1192,21 +1270,23 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         };
     }
 
-    /* in a narrow and low window the labels of the two language rows have a line of their own too, whether or not one is armed */
-    float inner_w = ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f) - 20.0f * dp;
     float line = ui_dp_px(m, ui_text_dp(14.0f)) * ui_font_line_height_em(), sgap = UI_STACK_GAP_DP * dp;
-    int low = !compact_rows && short_vp && inner_w < 360.0f * dp && wl->row_h >= 42.0f * dp;
+    int low = !compact_rows && ui_row_low(m, ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f), wl->row_h);
     float low_h = ui_minf(btn_h, wl->row_h - line - sgap * 3.0f);
 
+    float next_y = wl->body_clip.y + bpad - wl->scroll_y;
     for (int i = 0; i < wl->row_count; i++) {
         UiRowLayout *rl = &wl->rows[i];
         rl->spec = specs ? specs[i] : (UiRowSpec){ .kind = UI_ROW_ACTION, .enabled = 1 };
-        float ry = wl->body_clip.y + bpad + (float)i * (wl->row_h + wl->row_gap) + (question >= 0 && i > question ? grown : 0.0f) - wl->scroll_y;
+        float ry = next_y;
         float rx = wl->body_clip.x + bpad;
         float rw = ui_maxf(wl->body_clip.w - bpad * 2.0f, 80.0f);
         rl->row = (UiRect){ rx, ry, rw, wl->row_h };
-        if (i == question) ui_question_place(rl, m, btn_h, max_row_h);
+        rl->label_min_px = ui_label_min_px(m);
+        int placed = ui_high_row_place(rl, m, compact_rows, btn_h, reset_w, max_row_h);
+        next_y += rl->row.h + wl->row_gap;
         rl->active = (ry + rl->row.h >= wl->body_clip.y - 2.0f) && (ry <= wl->body_clip.y + wl->body_clip.h + 2.0f);
+        if (placed) continue;
 
         /* Keep arrows stationary while browsing. A second click on either
          * arrow must never land on Restart, even after the debounce time. */
@@ -1286,7 +1366,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                     right_cur = rl->inc_btn.x - 4.0f * dp;
                     rl->value_pill = (UiRect){ left_cur, cy, ui_maxf(right_cur - left_cur, 60.0f), btn_h };
                 } else {
-                    float vw = rl->spec.kind == UI_ROW_PICK ? right_cur - lx : ui_clampf(rw * 0.48f, 92.0f * dp, 172.0f * dp);
+                    float vw = ui_clampf(rw * 0.48f, 92.0f * dp, 172.0f * dp);
                     vw = ui_maxf(vw, ui_minf(rl->spec.value_w, right_cur - lx));   /* the label has a line of its own */
                     rl->value_pill = (UiRect){ right_cur - vw, cy, vw, btn_h };
                 }
@@ -1297,19 +1377,6 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         float cy = ry + (wl->row_h - btn_h) * 0.5f;
         float right_cursor = rx + rw - 10.0f * dp;
 
-        if (rl->spec.armed) continue;   /* ui_question_place */
-        if (rl->spec.kind == UI_ROW_PICK && low) {
-            float left = rx + 10.0f * dp, right = right_cursor, reset = ui_minf(reset_w, low_h);
-            cy = ry + wl->row_h - sgap - low_h;
-            rl->label = (UiRect){ left, ry + sgap, right - left, line };
-            rl->no_dot = 1;
-            if (rl->spec.modified) {
-                rl->reset_btn = (UiRect){ right - reset, cy, reset, low_h };
-                right = rl->reset_btn.x - 4.0f * dp;
-            }
-            rl->value_pill = (UiRect){ left, cy, right - left, low_h };
-            continue;
-        }
         if (rl->spec.has_slider) {
             float tw = ui_clampf(rw * 0.24f, 64.0f * dp, 128.0f * dp);
             float vw = ui_minf(56.0f * dp, rw * 0.16f);
@@ -1335,7 +1402,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
             rl->dec_btn = (UiRect){ right_cursor - step_sz, cy, step_sz, btn_h };
             right_cursor = rl->dec_btn.x - 6.0f * dp;
         } else if (rl->spec.kind != UI_ROW_ACTION) {
-            float vw = ui_value_w(&rl->spec, rl->spec.kind == UI_ROW_PICK ? ui_minf(rw * 0.52f, 260.0f * dp) : ui_clampf(rw * 0.30f, 72.0f * dp, 152.0f * dp),
+            float vw = ui_value_w(&rl->spec, ui_clampf(rw * 0.30f, 72.0f * dp, 152.0f * dp),
                                   right_cursor - 6.0f * dp - (rl->spec.modified ? reset_w + 6.0f * dp : 0.0f) - (rx + 12.0f * dp), dp);
             rl->value_pill = (UiRect){ right_cursor - vw, cy, vw, btn_h };
             right_cursor = rl->value_pill.x - 6.0f * dp;
@@ -1347,8 +1414,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         }
 
         float lx = rx + 12.0f * dp;
-        float spare = rl->spec.kind == UI_ROW_PICK ? 1.0f * dp : 0.0f;   /* two lines may use the gap between the rows (Chinese at 80%) */
-        rl->label = (UiRect){ lx, ry - spare, ui_maxf(right_cursor - lx, 20.0f), wl->row_h + spare * 2.0f };
+        rl->label = (UiRect){ lx, ry, ui_maxf(right_cursor - lx, 20.0f), wl->row_h };
     }
 }
 
@@ -1519,7 +1585,8 @@ UI_NOINLINE void ui_detail_compute(UiDetailLayout *d, const UiWorkspaceLayout *w
     float x = dc.x + ip, w = dc.w - ip * 2.0f, bottom = dc.y + dc.h - ip;
     float px = ui_dp_px(m, ui_text_dp(12.0f)), least = ui_minf(ui_dp_px(m, ui_least_dp(11.0f)), px);
     int tall = dc.h >= 86.0f * dp;
-    float title_h = ui_text_width(title, ui_minf(ui_dp_px(m, ui_least_dp(11.0f)), ui_dp_px(m, 14.0f))) <= w ? 20.0f * dp : 34.0f * dp;
+    float title_h = ui_text_width(title, ui_minf(ui_dp_px(m, ui_least_dp(11.0f)), ui_dp_px(m, 14.0f))) <= w ? 20.0f * dp :
+                    ui_maxf(34.0f * dp, ui_dp_px(m, ui_least_dp(11.0f)) * ui_font_line_height_em() * 2.0f);   /* (Chinese at 80%) */
     if (note && !note[0]) note = NULL;
     /* 0: as designed; then without the title; then smaller; then without the "Default" pill */
     for (int step = 0; step < 4; step++) {

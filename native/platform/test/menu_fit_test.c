@@ -53,9 +53,10 @@ static struct { int lang, win, compact, scale; } at;
 static void fault(const char *what, const char *s, float is, float room) {
     static int all = -1;
     if (all < 0) all = getenv("FIT_ALL") != NULL;
-    if (bad++ < 60 || all)
-        fprintf(stderr, "%s, %dx%d%s at %d%%: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), WIN[at.win].w, WIN[at.win].h,
-                at.compact ? " compact" : "", at.scale, what, is, room, s);
+    if (bad++ >= 60 && !all) return;
+    if (at.win < 0) fprintf(stderr, "%s: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), what, is, room, s);   /* s names the window */
+    else fprintf(stderr, "%s, %dx%d%s at %d%%: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), WIN[at.win].w, WIN[at.win].h,
+                 at.compact ? " compact" : "", at.scale, what, is, room, s);
 }
 static int fits(const char *what, const char *s, float px, float room) {
     float w = ui_text_width(s, px);
@@ -235,7 +236,7 @@ static void test_rows(int l) {
                 if (WIN[at.win].small && !specs[i].armed && !own_line) continue;
                 char *value = rows_of[1][i].value, def[UI_VALUE_BYTES] = "", help[UI_HELP_BYTES];
                 UiTextLines t;
-                ui_text_lines(&t, label, ui_row_label_box(r, &m), m.body_px, ui_label_min_px(&m));
+                ui_text_lines(&t, label, ui_row_label_box(r, &m), m.body_px, r->label_min_px);
                 if (t.cut && !specs[i].armed) fault("label", label, ui_text_width(label, t.px), ui_row_label_box(r, &m).w);
                 if (!t.cut && torn(label, &t)) fault("label, a word in two", label, t.px, ui_row_label_box(r, &m).w);
                 if (t.px * ui_font_line_height_em() * (float)t.lines > r->label.h + 0.05f) fault("label, up and down", label, t.px * (float)t.lines, r->label.h);
@@ -312,27 +313,71 @@ static void test_language_row(int l) {
         if (!found(q < LEN(query) ? query[q] : own, MI_MENU_LANG)) fault("no search result", q < LEN(query) ? query[q] : own, 0.0f, 0.0f);
         g_search_on = 0;
     }
-    /* its label whole, no word in two, in every window from 400x240 on, on Auto and changed */
-    for (int i = 0; i < LEN(size) * 2 * 2; i++)
-        for (at.scale = 80; at.scale <= 150; at.scale += 10) {
-            UiMetrics m;
-            UiTextLines t;
-            state(i & 1 ? l : 0, l);
-            lang(l);
-            ui_compute_metrics(&m, size[i / 4].w, size[i / 4].h, 1.0f, i & 2 ? 1.5f : 1.0f, at.scale, 0, 0, 0, 0, 0, 0);
-            menu_describe_row(MI_MENU_LANG, label, sizeof label, value, sizeof value, &sp);
-            ui_row_measure(&sp, &m, label, value);
-            UiRowSpec all[9];
-            for (int k = 0; k < LEN(all); k++) all[k] = sp;   /* a list that scrolls: narrower */
-            ui_workspace_compute(&wl, &m, all, LEN(all), 0.0f, 3);
-            UiRect r = ui_row_label_box(&wl.rows[0], &m);
-            ui_text_lines(&t, label, r, m.body_px, ui_label_min_px(&m));
-            if (t.cut || torn(label, &t)) fault(t.cut ? "the language row, cut" : "the language row, a word in two", label, (float)size[i / 4].w, (float)size[i / 4].h);
-        }
     int was = menu_lang_force_english(1);   /* the bug report */
     menu_describe_row(MI_MENU_LANG, label, sizeof label, value, sizeof value, &sp);
     if (strcmp(label, "Menu language")) fault("the language row's label in English", label, 0.0f, 0.0f);
     menu_lang_force_english(was);
+}
+
+/* That row in the list of File, selected: its label is whole, with no word in two, in every window from 320x200 on, on Auto
+ * and chosen. A part of the sweep (every 20 px up to 1300x800, menu sizes by 10) that the rule was made with: each kind of
+ * layout, with each form of the row. The limit: a window lower than 132 units, whose list shows less than one row */
+static void test_language_row_windows(int l) {
+    static const short width[] = { 320, 360, 400, 480, 560, 640, 720, 960, 1280 }, height[] = { 200, 220, 240, 320, 400, 480, 600, 720 };
+    static const struct { float density, display; int touch; } screen[] = { { 1.0f, 1.0f, 0 }, { 1.0f, 1.5f, 0 }, { 2.0f, 2.0f, 0 }, { 1.0f, 2.0f, 1 } };
+    static const int size_pct[] = { 80, 100, 120, 150 };
+    char what[96];
+    at.lang = l, at.win = -1;
+    for (int chosen = 0; chosen < 2; chosen++) {
+        int items[UI_MAX_VISIBLE_ROWS], n, at_ = 0;
+        state(0, l);
+        g_layout_cfg.menu_language = chosen ? l : 0, g_menu_lang_auto = l;
+        lang(l);
+        n = menu_collect_section(UI_SEC_FILE, items, UI_MAX_VISIBLE_ROWS);
+        for (int i = 0; i < n; i++) {
+            menu_describe_row(items[i], rows_of[1][i].label, UI_LABEL_BYTES, rows_of[1][i].value, UI_VALUE_BYTES, &specs[i]);
+            if (items[i] == MI_MENU_LANG) at_ = i;
+        }
+        const char *label = rows_of[1][at_].label;
+        char *value = rows_of[1][at_].value;
+        for (int k = 0; k < LEN(width) * LEN(height) * LEN(screen) * LEN(size_pct); k++) {
+            int w = width[k % LEN(width)], h = height[k / LEN(width) % LEN(height)], pct = size_pct[k / LEN(width) / LEN(height) % LEN(size_pct)];
+            int sc = k / LEN(width) / LEN(height) / LEN(size_pct);
+            float d = screen[sc].density;
+            UiMetrics m;
+            UiTextLines t;
+            ui_compute_metrics(&m, (int)((float)w * d), (int)((float)h * d), d, screen[sc].display, pct, screen[sc].touch, 0, 0, 0, 0, 0);
+            if (m.dp_h < 132.0f) continue;
+            for (int i = 0; i < n; i++) ui_row_measure(&specs[i], &m, rows_of[1][i].label, rows_of[1][i].value);
+            g_menu_scroll_y = 0.0f, g_menu_sel = at_, g_menu_ensured_sel = -1;
+            menu_place_rows(&m, specs, n, 3);
+            const UiRowLayout *r = &g_menu_wl.rows[at_];
+            UiRect box = ui_row_label_box(r, &m);
+            snprintf(what, sizeof what, "%s, %dx%d, screen %d, menu %d%%, %s", label, w, h, sc, pct, chosen ? "chosen" : "Auto");
+            ui_text_lines(&t, label, box, m.body_px, r->label_min_px);
+            if (t.cut) fault("the language row, cut", what, ui_text_width(label, t.px), box.w);
+            else if (torn(label, &t)) fault("the language row, a word in two", what, t.px, box.w);
+            if (t.px * ui_font_line_height_em() * (float)t.lines > box.h + 0.05f) fault("the language row, up and down", what, t.px * (float)t.lines, box.h);
+            if (t.px < (h > 240 ? ui_label_min_px(&m) : ui_small_px(&m)) - 0.01f) fault("the language row's letters", what, t.px, ui_label_min_px(&m));
+            if (!within(r->row, g_menu_wl.body_clip)) fault("the language row out of sight", what, r->row.h, g_menu_wl.body_clip.h);
+            if (r[1].row.y < r->row.y + r->row.h) fault("the next row over the language row", what, r[1].row.y, r->row.y + r->row.h);
+            float spare = r->label_min_px < ui_label_min_px(&m) - 0.01f ? 0.0f : 1.01f * m.scale;   /* small letters: clear of the row's outline */
+            float over = r->row.y - spare - box.y, under = box.y + box.h - r->row.y - r->row.h - spare;
+            if (over > 0.0f || under > 0.0f || !within(r->value_pill, r->row) || !within(r->reset_btn, r->reset_btn.w > 0.0f ? r->row : r->reset_btn) ||
+                !apart(r->value_pill, box) || !apart(r->reset_btn, box) || !apart(r->reset_btn, r->value_pill) || (chosen && r->reset_btn.w <= 0.0f))
+                fault("the language row's boxes", what, r->value_pill.x, r->value_pill.w);
+            if (h >= 240) {   /* lower ones: the label comes first */
+                float pad, px = menu_fit_value(MI_MENU_LANG, value, UI_VALUE_BYTES, &m, r->value_pill.w, &pad);
+                if (ui_text_width(value, px) > r->value_pill.w - pad * 2.0f + 0.02f) fault("the language row's value", what, ui_text_width(value, px), r->value_pill.w);
+            }
+            UiDetailLayout c;
+            ui_detail_compute(&c, &g_menu_wl, label, 0, 0, NULL, NULL);
+            if (c.title.w > 0.0f) {
+                ui_text_lines(&t, label, c.title, ui_dp_px(&m, ui_text_dp(14.0f)), ui_dp_px(&m, ui_least_dp(11.0f)));
+                if (t.cut || torn(label, &t)) fault("the language row's title", what, ui_text_width(label, t.px), c.title.w);
+            }
+        }
+    }
 }
 
 /* the header while a search is on: a box for what is typed, with room for a few letters, and the globe button beside it */
@@ -635,7 +680,7 @@ int main(int argc, char **argv) {
     for (int l = ML_FR; l < ML_COUNT; l++)
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
-    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_search_headers(l);
+    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_language_row_windows(l), test_search_headers(l);
     static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
         for (int s = 0; s < LEN(scales); s++)

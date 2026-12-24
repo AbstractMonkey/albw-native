@@ -44,6 +44,7 @@ typedef struct {
 typedef struct {
     int fb_w, fb_h;
     float scale;          /* effective pixels per dp */
+    float scale_100;      /* ... at a menu size of 100% */
     float dp_w, dp_h;     /* viewport in dp */
     float body_px;        /* base body text size in px (>= 14) */
     float safe_l, safe_t, safe_r, safe_b; /* safe area insets in px */
@@ -117,6 +118,7 @@ typedef struct {
     UiRect cancel_btn;
     int active;
     int no_dot;           /* changed, but the label needs the room of the dot before it: the reset button says so alone */
+    float label_min_px;   /* the label's smallest size (ui_text_lines) */
     UiRowSpec spec;
 } UiRowLayout;
 
@@ -420,6 +422,7 @@ float ui_ne_button_px(const UiNeLayout *l, float px);
 void ui_row_measure(UiRowSpec *sp, const UiMetrics *m, const char *label, const char *value);
 UiRect ui_row_label_box(const UiRowLayout *rl, const UiMetrics *m);   /* the label's, beside the "changed" dot */
 float ui_label_min_px(const UiMetrics *m);   /* a label's (ui_text_lines) */
+float ui_small_px(const UiMetrics *m);   /* the least of a menu size of 100%: the menu language row's, where larger letters would be cut */
 /* one size for the two buttons of an armed row: px, smaller where a text or the button's height needs it, down to 10 px */
 float ui_confirm_px(const UiRowLayout *rl, float px, const char *yes, const char *no);
 UiRect ui_footer_box(const UiWorkspaceLayout *wl);   /* the footer's text */

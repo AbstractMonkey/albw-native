@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7); its reviews are answered (14.8, 14.9); the row's English name (14.11)** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7); its reviews are answered (14.8, 14.9); the row's English name (14.11, 14.13)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -292,11 +292,14 @@ Where one column does not fit (landscape phone, short window), two columns, fill
   The same as the detail card's title, for the row and for the globe button with focus, and in search results; the picker has
   no title. The bracket is no text to translate, and the space in it is a no-break one: with two lines it has the second to
   itself. In Arabic it stands at the left of the label and reads from left to right. The search finds the row by "menu
-  language" in every language.
+  language" in every language, and both language rows by the shown own name and by the English one, in the English menu too.
   The value's box has half the row (`UI_ROW_PICK`), or less where the label needs the room and the value leaves it; with a long
-  name the value gets smaller, like a button, instead of being cut. In a low and narrow window (400x240, or 640x480 with a
-  display scale of 1.5, at 150%) the label has a line of its own above the value, as the game language's; then a changed
-  setting shows only its reset button, not the dot too, whose room the label needs.
+  name the value gets smaller, like a button, instead of being cut. **The label is never cut** (`ui_pick_place`): where it
+  would be, it has the whole width, one line or two, above the value, and the row gets as high as that needs; in a list too low
+  for that its letters get smaller, down to those of a menu of 100%, and last the value gives way. In a low and narrow window
+  (400x240 at 150%) it has the line of its own first, as the game language's. A changed setting then shows only its reset
+  button, not the dot too, whose room the label needs. This holds from 320x200 on; in a window lower than 132 units (238 px
+  at 150% with a display scale of 1.5) no list shows a whole row.
   Accept, Left or Right open the picker;
   reset goes to Auto. Help: "Language of this menu. Auto: the game language if
   you chose one, else the language of your computer or phone. Changes at once."
@@ -897,7 +900,7 @@ the shader's text as C++), with and without a halo; the textures go and come wit
 wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
-English); `menu_lang_force_english`; `plat_system_languages` from the environment and from SDL's list.
+English); `menu_lang_force_english`; `plat_system_languages` from the environment and from SDL's list, compiled as Linux, Windows and Android do.
 
 **Of the English source** (6.4): `menu_rows_test` (which questions warn, the keys, help and slot hint with a PlayStation
 controller's names, the notes and toasts of the resets and the reload, the F4 row's help, the update status row has a value
@@ -1302,3 +1305,12 @@ A check of the Windows build found no search box at 400x240 with a menu of 150% 
 arrow left about 63 px of the header, less than the 90 px a box needed, so what was typed did not show, though the search worked. The
 button is the globe alone there while the search is on (4.1). `menu_fit_test` failed first, at 140 and 150% in that window only.
 The same check found that no test noticed when a word was broken in two although smaller letters kept it whole (now `menu_fit_test`).
+
+### 14.13 The row's label in every window
+
+The review by another model family: the label was cut at 400x480 and 150% in Chinese, and at 640x240 with a display scale of 1.5 and
+150% in Portuguese; `menu_fit_test`'s twelve windows missed both. A sweep from 320x200 to 1300x800 (menu 80 to 150%, display
+scales, touch, Auto and chosen, eight languages) found 13,415 cut labels in 1.1 million rows (every 40 px) before the rule of 4.3, and
+none in 4.2 million (every 20 px) after it. `menu_fit_test` keeps a part of it that covers each layout. It also found the detail
+card's title cut in Arabic and Chinese at 80%: its two lines are higher than 34 dp there. Two smaller findings: the English menu's
+search did not find the shown "Français", and no test noticed when Android's languages were read as Linux's.

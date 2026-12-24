@@ -1345,6 +1345,8 @@ static MENU_NOINLINE float menu_fit_value(int i, char *val, size_t vn, const UiM
         menu_slot_value(val, vn, form);
         px = ui_value_px(m, val, w, pad);
     }
+    float fit = px * (w - *pad * 2.0f) / ui_text_width(val, px) * 0.995f, least = ui_small_px(m);
+    if (i == MI_MENU_LANG && fit < px * 0.994f && least < px) px = fit > least ? fit : least;   /* its label comes first (ui_pick_place) */
     return px;
 }
 
@@ -3667,7 +3669,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
                       UI_COL_VIOLET);
         UiRect lrect = ui_row_label_box(rl, &m);
         UiCol lcol = !rl->spec.enabled ? UI_COL_INK_DIM : (conflict ? UI_COL_CRIMSON : (sel ? UI_COL_INK : UI_COL_INK_MUTED));
-        ui_text_fitted(lrect, body_px, ui_label_min_px(&m), lcol, lbls[i]);
+        ui_text_fitted(lrect, body_px, rl->label_min_px, lcol, lbls[i]);
         if (mi == MI_BIND_RESET && rl->spec.armed) {
             UiTextLines fit;
             ui_text_lines(&fit, lbls[i], lrect, body_px, ui_label_min_px(&m));
