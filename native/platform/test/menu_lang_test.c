@@ -204,20 +204,29 @@ static void linux_list(void) {
     }
 }
 
-/* platform.c plat_system_languages (ALBW_SYSTEM_LANGUAGES_BLOCK) as on Linux, then as on Windows and Android */
+/* platform.c plat_system_languages (ALBW_SYSTEM_LANGUAGES_BLOCK) as on Linux, then as each of the builds that ask SDL
+ * compiles it: Windows with ALBW_WINDOWS alone (windows/build_windows.sh), Android with ALBW_ANDROID alone (tools/link.sh) */
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)
+#error "this test defines them itself"
+#endif
 #define plat_system_languages languages_linux
 #include "system_languages_block.inc"
 #undef plat_system_languages
-#undef ALBW_WINDOWS
-#define ALBW_WINDOWS
 typedef struct { const char *language, *country; } SDL_Locale;
 static SDL_Locale *locales[5];
 static int n_locales, freed;
 static SDL_Locale **SDL_GetPreferredLocales(int *n) { *n = n_locales; return n_locales ? locales : NULL; }
 static void SDL_free(void *p) { freed += p == (void *)locales; }
-#define plat_system_languages languages_sdl
+#define ALBW_WINDOWS
+#define plat_system_languages languages_windows
 #include "system_languages_block.inc"
 #undef plat_system_languages
+#undef ALBW_WINDOWS
+#define ALBW_ANDROID
+#define plat_system_languages languages_android
+#include "system_languages_block.inc"
+#undef plat_system_languages
+#undef ALBW_ANDROID
 
 static int first_of(char list[][24], int n) {   /* what Auto makes of the list */
     const char *tag[4], *why;
@@ -237,20 +246,27 @@ static void system_languages(void) {
     }
     num("Linux: none set", languages_linux(out, 4), 0);
 
-    static SDL_Locale has[] = { { "zh", "TW" }, { NULL, "CH" }, { "de", NULL }, { "fr", "FR" }, { "pt", "BR" } };
-    for (int i = 0; i < 5; i++) locales[i] = &has[i];
-    n_locales = 5;
-    num("SDL's list", languages_sdl(out, 4), 4);
-    is("language and country", out[0], "zh_TW");
-    is("a language alone", out[1], "de");
-    is("the last one", out[3], "pt_BR");
-    num("Traditional Chinese, then German", first_of(out, 4), ML_DE);
-    num("a list with less room", languages_sdl(out, 2), 2);
-    has[0].country = "CN";
-    num("the list", first_of(out, languages_sdl(out, 4)), ML_ZH);
-    num("SDL's list freed", freed, 3);
-    n_locales = 0;
-    num("SDL has none", languages_sdl(out, 4), 0);
+    num("LANG again", setenv("LANG", "es_ES", 1), 0);   /* what the two below do not look at */
+    for (int android = 0; android < 2; android++) {
+        int (*const list)(char out[][24], int max) = android ? languages_android : languages_windows;
+        const int before = failures;
+        SDL_Locale has[] = { { "zh", "TW" }, { NULL, "CH" }, { "de", NULL }, { "fr", "FR" }, { "pt", "BR" } };
+        for (int i = 0; i < 5; i++) locales[i] = &has[i];
+        n_locales = 5, freed = 0;
+        num("SDL's list", list(out, 4), 4);
+        is("language and country", out[0], "zh_TW");
+        is("a language alone", out[1], "de");
+        is("the last one", out[3], "pt_BR");
+        num("Traditional Chinese, then German", first_of(out, 4), ML_DE);
+        num("a list with less room", list(out, 2), 2);
+        has[0].country = "CN";
+        num("the list", first_of(out, list(out, 4)), ML_ZH);
+        num("SDL's list freed", freed, 3);
+        n_locales = 0;
+        num("SDL has none", list(out, 4), 0);
+        if (failures > before) fprintf(stderr, "menu_lang_test: ... as the %s build compiles it\n", android ? "Android" : "Windows");
+    }
+    unsetenv("LANG");
 }
 
 static void names(void) {
