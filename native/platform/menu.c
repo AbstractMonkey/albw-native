@@ -433,7 +433,8 @@ static MENU_NOINLINE void log_folder(void) {
 }
 
 const char *albw_save_root(void);
-int albw_save_busy(void);
+int albw_save_hold(void);
+void albw_save_release(void);
 int albw_list_subdirs(const char *dir, char (*names)[64], int max);
 static int set_armed(void) {
     return g_confirm_mi == MI_SET_LOAD;
@@ -526,39 +527,32 @@ static int file_there(const char *p) {
 #define SET_FILES 4
 static const char *const set_files[SET_FILES] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
 
+/* file k in dir; made: its copy there, NAME.new, or NAME.new2 .. if that name is taken */
+static void set_path(char out[1500], const char *dir, int k, int made) {
+    char no[12] = "";
+    if (made > 1) snprintf(no, sizeof no, "%d", made);
+    snprintf(out, 1500, "%s/%s%s%s", dir, set_files[k], made ? ".new" : "", no);
+}
+
 static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk) {
     if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
     if (mkdir(bdir, 0755) != 0) return -1;
     for (int k = 0; k < SET_FILES; k++) {
         char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, set_files[k]);
-        snprintf(b, sizeof b, "%s/%s", bdir, set_files[k]);
+        set_path(a, dst, k, 0);
+        set_path(b, bdir, k, 0);
         int there = file_there(a);
         if (there < 0 || (there && copy_file(a, b) != 0)) return -1;
     }
     return 0;
 }
 
-/* the game's file k. One that is a link (into a synced folder) stays it: the file it leads to is the one to replace */
-static void set_live_name(char *out, size_t n, const char *dst, int k) {
-    snprintf(out, n, "%s/%s", dst, set_files[k]);
-#ifndef ALBW_WINDOWS   /* (its loader has no realpath: there the link itself is replaced) */
-    char *to = realpath(out, NULL);
-    if (to && strlen(to) < n) strcpy(out, to);
-    free(to);
-#endif
-}
-/* its copy beside it: NAME.new, or NAME.new2 .. if that name is taken (made[k]: which; 0: no copy) */
-static void set_copy_name(char *out, size_t n, const char *dst, int k, int made) {
-    set_live_name(out, n, dst, k);
-    size_t l = strlen(out);
-    snprintf(out + l, n - l, made > 1 ? ".new%d" : ".new", made);
-}
+/* a copy beside the game's file k (made[k]: which; 0: none) */
 static int set_copy(const char *from, const char *dst, int k, int *made) {
     char b[1500];
     int rc = 2;
     for (made[k] = 0; rc == 2 && made[k] < 100;) {
-        set_copy_name(b, sizeof b, dst, k, ++made[k]);
+        set_path(b, dst, k, ++made[k]);
         rc = copy_file(from, b);
     }
     if (rc) made[k] = 0;
@@ -570,7 +564,7 @@ static void set_unstage(const char *dst, const int *made) {
     char b[1500];
     for (int k = 0; k < SET_FILES; k++) {
         if (!made[k]) continue;
-        set_copy_name(b, sizeof b, dst, k, made[k]);
+        set_path(b, dst, k, made[k]);
         remove(b);
     }
 }
@@ -608,44 +602,84 @@ static MENU_NOINLINE int set_stage(const char *sets, const char *dst, int *made)
     return got;
 }
 
-/* Each copy takes its save's place. One that cannot: those before it get their old content back (from bdir; had: the
- * files the game had; !bdir: it had the same ones), and -1. If that fails too, the note says where the old ones are */
+/* Each copy takes its save's place. One that cannot: those before it get their old content back (from bdir; !bdir: it was
+ * the same) or go (had: the files the game had), and -1. If that fails too, the note says where the old ones are */
 static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int *made, int had) {
-    char a[1500], b[1500];
-    int done = 0;
-    for (int k = 0; k < SET_FILES; k++) {
+    char a[1500], b[1500], old[1500];
+    int k, done = 0, mixed = 0;
+    for (k = 0; k < SET_FILES; k++) {
         if (!made[k]) continue;
-        set_copy_name(a, sizeof a, dst, k, made[k]);
-        set_live_name(b, sizeof b, dst, k);
-        if (rename(a, b) == 0) { made[k] = 0; done |= 1 << k; continue; }
-        menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
-        int mixed = 0;
-        while (k--) {
-            if (!(done >> k & 1)) continue;
-            set_live_name(b, sizeof b, dst, k);
-            if (!(had >> k & 1)) { mixed |= remove(b) != 0; continue; }
-            if (!bdir) continue;
-            char old[1500];
-            snprintf(old, sizeof old, "%s/%s", bdir, set_files[k]);
-            int rc = set_copy(old, dst, k, made);
-            if (!rc) {
-                set_copy_name(a, sizeof a, dst, k, made[k]);
-                rc = rename(a, b);
-                if (!rc) made[k] = 0;
-            }
-            if (rc) {
-                fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
-                mixed = 1;
-            }
-        }
-        if (mixed && bdir)
-            /* TR: only some files of another save folder could be copied over the game's saves; save-backup is a folder,
-             * %s the one in it with the saves from before, e.g. "1766500000" */
-            menu_set_note(TRF(NOTE, "Some saves were switched; the old ones are in save-backup/%s"), UI_NAME(strrchr(bdir, '/') + 1));
-        set_unstage(dst, made);
-        return -1;
+        set_path(a, dst, k, made[k]);
+        set_path(b, dst, k, 0);
+        if (rename(a, b) != 0) break;
+        made[k] = 0;
+        done |= 1 << k;
     }
-    return 0;
+    if (k == SET_FILES) return 0;
+    menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+    while (k--) {
+        if (!(done >> k & 1)) continue;
+        set_path(b, dst, k, 0);
+        if (!(had >> k & 1)) {
+            if (remove(b) == 0) continue;
+            fprintf(stderr, "menu: cannot remove %s: it is the other save folder's, there was none before\n", b);
+        } else {
+            if (!bdir) continue;
+            set_path(old, bdir, k, 0);
+            if (set_copy(old, dst, k, made) == 0) {
+                set_path(a, dst, k, made[k]);
+                if (rename(a, b) == 0) { made[k] = 0; continue; }
+            }
+            fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
+        }
+        mixed = 1;
+    }
+    if (mixed && bdir)
+        /* TR: only some files of another save folder could be copied over the game's saves; save-backup is a folder,
+         * %s the one in it with the saves from before, e.g. "1766500000" */
+        menu_set_note(TRF(NOTE, "Some saves were switched; the old ones are in save-backup/%s"), UI_NAME(strrchr(bdir, '/') + 1));
+    set_unstage(dst, made);
+    return -1;
+}
+
+/* The chosen set's files take the place of the game's, which are held (albw_save_hold). 1: they have; 0: they have not,
+ * the note says why */
+static MENU_NOINLINE int set_switch(void) {
+    char sets[1100], bk[1100], dst[1400], bdir[1300], a[1500], b[1500];
+    set_dirs(sets, sizeof sets, bk, sizeof bk);
+    snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
+    for (int k = 0; k < SET_FILES; k++) {
+        set_path(a, dst, k, 0);
+        if (readlink(a, b, 1) < 0) continue;   /* (not lstat: EOVERFLOW, see set_file) */
+        /* a save that is a link, to another slot or a synced folder: the player's own arrangement, not ours to undo or to
+         * follow. (savedata itself may be one) */
+        fprintf(stderr, "menu: %s is a link: no save folder is loaded over it\n", a);
+        menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+        return 0;
+    }
+    mkdir(dst, 0755);
+    int made[SET_FILES] = {0}, got = set_stage(sets, dst, made), had = 0, differs = 0;
+    if (got < 0) return 0;
+    /* TR: %s is the name of a save set, e.g. "any-percent" */
+    if (!got) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return 0; }
+    for (int k = 0; k < SET_FILES && differs >= 0; k++) {
+        set_path(a, dst, k, 0);
+        set_path(b, dst, k, made[k]);
+        int there = file_there(a), same = there > 0 && made[k] ? same_file(a, b) : 0;   /* one the set does not have: kept too */
+        if (there > 0) had |= 1 << k;
+        if (there < 0 || same < 0) differs = -1;
+        else if (there && !same) differs = 1;
+    }
+    snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
+    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk) != 0)) {
+        set_unstage(dst, made);
+        menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
+        return 0;
+    }
+    if (set_commit(dst, differs ? bdir : NULL, made, had) != 0) return 0;
+    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], got,
+            differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
+    return 1;
 }
 
 static MENU_NOINLINE void set_load(void) {
@@ -663,37 +697,12 @@ static MENU_NOINLINE void set_load(void) {
         return;
     }
     menu_disarm_confirm();
-    char sets[1100], bk[1100], dst[1400], bdir[1300];
-    set_dirs(sets, sizeof sets, bk, sizeof bk);
-    snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
-    if (albw_save_busy()) {   /* the game has a save open: what it still writes would go to a file that is no longer there */
+    if (!albw_save_hold()) {   /* the game is saving now */
         menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
         return;
     }
-    mkdir(dst, 0755);
-    int made[SET_FILES] = {0}, got = set_stage(sets, dst, made), had = 0, differs = 0;
-    if (got < 0) return;
-    /* TR: %s is the name of a save set, e.g. "any-percent" */
-    if (!got) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
-    for (int k = 0; k < SET_FILES && differs >= 0; k++) {
-        char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, set_files[k]);
-        set_copy_name(b, sizeof b, dst, k, made[k]);
-        int there = file_there(a), same = there > 0 && made[k] ? same_file(a, b) : 0;   /* one the set does not have: kept too */
-        if (there > 0) had |= 1 << k;
-        if (there < 0 || same < 0) differs = -1;
-        else if (there && !same) differs = 1;
-    }
-    snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk) != 0)) {
-        set_unstage(dst, made);
-        menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
-        return;
-    }
-    if (set_commit(dst, differs ? bdir : NULL, made, had) != 0) return;
-    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], got,
-            differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
-    plat_restart();
+    if (set_switch()) plat_restart();   /* held to this process's end: what the game would still save is the old folder's */
+    albw_save_release();
 }
 
 static void route_saveset(const char *name) {

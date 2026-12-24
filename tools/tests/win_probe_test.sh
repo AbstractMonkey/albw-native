@@ -2,6 +2,7 @@
 # windows/loader.c code only Windows can check, run on a real Windows from WSL (tools/tests/win_probe.c):
 #   - open_linux (ALBW_OPEN_BLOCK): open(O_CREAT | O_EXCL) never follows a link at the name (GitHub #122);
 #   - lx_stat, lx_lstat (ALBW_STAT_BLOCK): a link that leads nowhere is missing for stat and there for lstat;
+#     lx_readlink (ALBW_NFTW_BLOCK) tells any link from a file;
 #   - lx_nftw (ALBW_NFTW_BLOCK): a top folder that is a junction is reported as a link and not walked, so the
 #     format's walk deletes nothing in its target (Codex review F2), also in a folder that may not be listed; one
 #     that cannot be looked at is not walked (Codex review R1); without FileAttributeTagInfo (FAT, exFAT; simulated)

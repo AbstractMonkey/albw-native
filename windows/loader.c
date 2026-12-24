@@ -1546,13 +1546,6 @@ static int lx_rename(const char *a, const char *b) {
     errno = EACCES;
     return -1;
 }
-static int lx_readlink(const char *path, char *buf, size_t n) {
-    if (strcmp(path, "/proc/self/exe")) { errno = EINVAL; return -1; }
-    size_t l = strlen(g_elf_path);
-    if (l > n) l = n;
-    memcpy(buf, g_elf_path, l);
-    return (int)l;
-}
 /* ALBW_DIRLIST_BLOCK_BEGIN (a folder listing; Codex F2, PR #180) */
 /* Entries of a folder through FindFirstFileW / FindNextFileW, each name in the narrow code page the A-functions
    take (UTF-8 under windows/albw.manifest). WIN32_FIND_DATAA holds MAX_PATH bytes: under UTF-8 a name that needs
@@ -1708,6 +1701,18 @@ static int path_is_link(const char *path) {
     else if (GetFileInformationByHandle(h, &bi) && !(bi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) r = 0;
     CloseHandle(h);
     return r;
+}
+/* The program's own name; of another link only that it is one (0 bytes: menu.c loads no save folder over a save that is) */
+static int lx_readlink(const char *path, char *buf, size_t n) {
+    if (!strcmp(path, "/proc/self/exe")) {
+        size_t l = strlen(g_elf_path);
+        if (l > n) l = n;
+        memcpy(buf, g_elf_path, l);
+        return (int)l;
+    }
+    if (path_is_link(path) > 0) return 0;
+    errno = EINVAL;
+    return -1;
 }
 /* The top folder is a link (savedata made a junction by the user): reported once as FTW_SL at level 0 and not
    listed, as Linux nftw with FTW_PHYS reports a symbolic link it is given; listing it would list the target, and

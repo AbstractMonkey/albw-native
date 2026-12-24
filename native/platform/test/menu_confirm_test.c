@@ -137,7 +137,8 @@ static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule"
 enum { INTERP_CFG_PAUSE, RMB_PAUSE_MENU, GL_RENDERER_ = 0 };
 enum { SDL_WINDOW_FULLSCREEN = 1, SDL_WINDOW_OCCLUDED = 4, SDL_WINDOW_HIDDEN = 8, SDL_WINDOW_MINIMIZED = 0x40 };
 uint64_t plat_ticks_ns(void) { return ticks; }
-static void plat_restart(void) { restarts++, g_menu_open = 0; }   /* (does not return in the game) */
+static int held, held_then;   /* the game's saves are held (albw_save_hold); they were at the last restart */
+static void plat_restart(void) { restarts++, held_then = held, g_menu_open = 0; }   /* (does not return in the game) */
 void plat_shutdown(void) {}
 static void test_exit(int rc) { installs += rc == ALBW_UPD_EXIT_INSTALL, g_menu_open = 0; }
 static void albw_ss_request_(int op) { state_saves += op == 1; }
@@ -250,8 +251,9 @@ int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void
 
 /* ---- the save folders: DIR/save the game's, DIR/save-sets/NAME a set, DIR/save-backup */
 static char dir[64], save_root[80];
-static int save_busy;
-int albw_save_busy(void) { return save_busy; }
+static int saving;   /* the game is saving */
+int albw_save_hold(void) { if (!saving) held = 1; return !saving; }
+void albw_save_release(void) { held = 0; }
 static int scan_ms;   /* a slow disk: how long the list of the folders takes */
 const char *albw_save_root(void) { return save_root; }
 int albw_list_subdirs(const char *d, char (*names)[64], int max) {
@@ -278,22 +280,35 @@ static int hit(int op) {
     errno = op == F_FSYNC || op == F_FREAD ? EIO : EACCES;
     return 1;
 }
+static void changes(void) { if (!held) FAIL("a save folder's files change, and the game could save meanwhile"); }
 static FILE *test_fopen(const char *p, const char *mode) { return hit(F_FOPEN) ? NULL : fopen(p, mode); }
-static int test_open(const char *p, int flags, int mode) { return hit(F_OPEN) ? -1 : open(p, flags, mode); }
+static int test_open(const char *p, int flags, int mode) { changes(); return hit(F_OPEN) ? -1 : open(p, flags, mode); }
 static FILE *test_fdopen(int fd, const char *mode) { return hit(F_FDOPEN) ? NULL : fdopen(fd, mode); }
 static size_t test_fread(void *b, size_t n, size_t k, FILE *f) { if (!hit(F_FREAD)) return fread(b, n, k, f); fault_file = f; return 0; }
 static int test_ferror(FILE *f) { return f == fault_file || ferror(f); }
 static size_t test_fwrite(const void *b, size_t n, size_t k, FILE *f) { return hit(F_FWRITE) ? 0 : fwrite(b, n, k, f); }
 static int test_fflush(FILE *f) { if (!hit(F_FFLUSH)) return fflush(f); __fpurge(f); return EOF; }   /* what it held is lost */
-static int test_fsync(int fd) { return hit(F_FSYNC) ? -1 : fsync(fd); }
+static const char *vanishes;   /* a file that another program removes while the second copy is written */
+static int vanish_at;
+static int test_fsync(int fd) { if (vanishes && !--vanish_at) unlink(vanishes); return hit(F_FSYNC) ? -1 : fsync(fd); }
 static int test_fclose(FILE *f) { if (f == fault_file) fault_file = NULL; int rc = fclose(f); return hit(F_FCLOSE) ? EOF : rc; }
-static int test_rename(const char *a, const char *b) { return hit(F_RENAME) ? -1 : rename(a, b); }
+static int test_rename(const char *a, const char *b) { changes(); return hit(F_RENAME) ? -1 : rename(a, b); }
 static int test_mkdir(const char *p, int mode) { return hit(F_MKDIR) ? -1 : mkdir(p, (mode_t)mode); }
 static int big_inodes;   /* what is there has an inode number that the 32-bit program's stat cannot report */
 static int too_big(int rc) { if (rc || !big_inodes) return rc; errno = EOVERFLOW; return -1; }
 static int test_stat(const char *p, struct stat *st) { return hit(F_STAT) ? -1 : too_big(stat(p, st)); }
 static int test_lstat(const char *p, struct stat *st) { return hit(F_LSTAT) ? -1 : too_big(lstat(p, st)); }
-static int test_remove(const char *p) { return hit(F_REMOVE) ? -1 : remove(p); }
+static int no_remove;
+static int test_remove(const char *p) { changes(); return hit(F_REMOVE) || no_remove ? -1 : remove(p); }
+static char said[4096];   /* what menu.c wrote to stderr since it was emptied */
+static int test_fprintf(FILE *f, const char *fmt, ...) {
+    size_t n = strlen(said);
+    va_list v;
+    va_start(v, fmt);
+    vsnprintf(said + n, sizeof said - n, fmt, v);
+    va_end(v);
+    return fputs(said + n, f);
+}
 
 #define PLAT_UPDATE_UI_SEPARATE
 #define _exit test_exit
@@ -311,6 +326,7 @@ static int test_remove(const char *p) { return hit(F_REMOVE) ? -1 : remove(p); }
 #define stat(...) test_stat(__VA_ARGS__)
 #define lstat(...) test_lstat(__VA_ARGS__)
 #define remove(...) test_remove(__VA_ARGS__)
+#define fprintf(...) test_fprintf(__VA_ARGS__)
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #include "menu_open_block.inc"
 #undef fopen
@@ -327,6 +343,7 @@ int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #undef stat
 #undef lstat
 #undef remove
+#undef fprintf
 #undef _exit
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) { (void)initial, (void)max_len; snprintf(out, n, "%s", ""); return 0; }
 static char *ne_last(char *s) { return s + strlen(s) - 1; }
@@ -388,6 +405,8 @@ static void run(int mi, const SDL_Event *e, int n) {
     picture[0] = 0;
     menu_run();
     if (!ended && !g_quit_req && !restarts && !installs && !state_saves && queued) queued = 0;
+    if (held) FAIL("the menu is over and the game's saves are still held");
+    held = 0;
 }
 #define EVENTS(...) (const SDL_Event[]){__VA_ARGS__}, (int)(sizeof((const SDL_Event[]){__VA_ARGS__}) / sizeof(SDL_Event))
 #define RUN line = __LINE__, run
@@ -946,22 +965,52 @@ static void test_save_sets(void) {
     big_inodes = 0;
     CHECK(restarts == 1 && LIVE("b0", "live1", "common"));
 
-    /* a save that is a link to a file elsewhere (a synced folder): that file changes and the link stays, also when the
-     * switch is undone (the second rename) */
-    for (int undone = 0; undone < 2; undone++) {
-        struct stat st;
-        saves();
-        CHECK(!mkdir(at("synced"), 0755) && !rename(at("save/savedata/Save_0.bin"), at("synced/s0")) &&
-              !symlink("../../synced/s0", at("save/savedata/Save_0.bin")));
-        choose("a");
-        if (undone) fault(F_RENAME, 2, 0);
-        RUN(MI_SET_LOAD, SWITCH);
-        fault(0, 0, 0);
-        CHECK(restarts == !undone && (undone ? LIVE("live0", "live1", "common") : LIVE("a0", "a1", "common")));
-        CHECK(!lstat(at("save/savedata/Save_0.bin"), &st) && S_ISLNK(st.st_mode));
-        CHECK(holds(at("synced/s0"), undone ? "live0" : "a0") && files_in(at("synced")) == 1);
-        CHECK(albw_list_subdirs(at("save-backup"), bk, 1) == 1 && holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0"));
-    }
+    /* a save that is a link: to a file elsewhere (a synced folder), to another slot (both would be the one save), to a file
+     * that is gone, to itself, to one with a very long path. No save folder is loaded over it; nothing is written, also
+     * beside it, and a file with a copy's name stays, whatever happens to the link's target meanwhile */
+    char deep[2000];
+    for (int kind = 0; kind < 5; kind++)
+        for (int slot = 1; slot < 3; slot++)   /* (2: the set does not have it) */
+            for (int big = 0; big < 2; big++) {
+                saves();
+                size_t n = (size_t)snprintf(deep, sizeof deep, "%s", at("synced"));
+                CHECK(!mkdir(deep, 0755));
+                for (int k = 0; kind == 4 && k < 8; k++) {
+                    n += (size_t)snprintf(deep + n, sizeof deep - n, "/%0200d", k);
+                    CHECK(!mkdir(deep, 0755));
+                }
+                snprintf(deep + n, sizeof deep - n, "/s");
+                if (kind == 0 || kind == 4) put(deep, "synced");
+                const char *const live = at("save/savedata/Save_%d.bin", slot), *const to = kind == 1 ? "Save_0.bin" : kind == 3 ? strrchr(live, '/') + 1 : deep;
+                remove(live);
+                CHECK(!symlink(to, live));
+                put(at("save/savedata/Save_%d.bin.new", slot), "other");
+                choose("a");
+                vanishes = kind == 0 ? deep : NULL, vanish_at = 2;
+                big_inodes = big;
+                RUN(MI_SET_LOAD, SWITCH);
+                big_inodes = 0, vanishes = NULL;
+                char want[40], is[2000] = "";
+                snprintf(want, sizeof want, "Cannot write Save_%d.bin", slot);
+                if (restarts || strcmp(g_menu_note, want)) FAIL("link %d, slot %d: note \"%s\"", kind, slot, g_menu_note);
+                if (readlink(at("save/savedata/Save_%d.bin", slot), is, sizeof is - 1) < 0 || strcmp(is, to)) FAIL("link %d, slot %d: it has changed", kind, slot);
+                if (!holds(at("save/savedata/Save_%d.bin.new", slot), "other")) FAIL("link %d, slot %d: another file is gone", kind, slot);
+                if (!holds(at("save/savedata/Save_0.bin"), "live0") || files_in(at("save/savedata")) != 5 - (slot == 1) || files_in(at("save-backup")) ||
+                    ((kind == 0 || kind == 4) && !holds(deep, "synced")))
+                    FAIL("link %d, slot %d: something was written", kind, slot);
+            }
+    saves();   /* ... two slots that are one file: the switch must not fill both */
+    CHECK(!remove(at("save/savedata/Save_1.bin")) && !symlink("Save_0.bin", at("save/savedata/Save_1.bin")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(!restarts && holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live0"));
+    saves();   /* ... but the folder savedata may be one, and stays it */
+    struct stat dir_st;
+    CHECK(!rename(at("save/savedata"), at("synced")) && !symlink("../synced", at("save/savedata")));
+    choose("a");
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("a0", "a1", "common") && holds(at("synced/Save_0.bin"), "a0") && files_in(at("save-backup")) == 1);
+    CHECK(!lstat(at("save/savedata"), &dir_st) && S_ISLNK(dir_st.st_mode));
 
     /* a file that is there and cannot be read (a folder of that name: also for root) */
     saves();
@@ -976,20 +1025,13 @@ static void test_save_sets(void) {
     CHECK(!restarts && LIVE("live0", "live1", "common"));
     if (strcmp(g_menu_note, "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
 
-    /* ... or a link that leads nowhere (ELOOP): the set's, then the game's own */
+    /* ... or a link that leads nowhere (ELOOP) */
     saves();
     remove(at("save-sets/a/Save_1.bin"));
     CHECK(!symlink("Save_1.bin", at("save-sets/a/Save_1.bin")));
     choose("a");
     RUN(MI_SET_LOAD, SWITCH);
     CHECK(!restarts && LIVE("live0", "live1", "common") && !strcmp(g_menu_note, "Cannot read a/Save_1.bin"));
-    saves();
-    remove(at("save/savedata/Save_1.bin"));
-    CHECK(!symlink("Save_1.bin", at("save/savedata/Save_1.bin")));
-    choose("a");
-    RUN(MI_SET_LOAD, SWITCH);
-    CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 3);
-    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/SaveCommon.bin"), "common"));
 
     /* ... or to a file that is gone, also the folder savedata: not "the set has none" */
     for (int k = 0; k < 2; k++) {
@@ -1002,14 +1044,7 @@ static void test_save_sets(void) {
         CHECK(!restarts && LIVE("live0", "live1", "common") && files_in(at("save-backup")) == 0);
         if (strcmp(g_menu_note, k ? "Cannot read b/savedata" : "Cannot read a/Save_1.bin")) FAIL("note \"%s\"", g_menu_note);
     }
-    saves();
-    CHECK(!symlink("../gone", at("save/savedata/Save_2.bin")));   /* the game's, one the set does not have */
-    choose("a");
-    RUN(MI_SET_LOAD, SWITCH);
-    CHECK(!restarts && !strcmp(g_menu_note, "Backup failed: save files left unchanged") && files_in(at("save/savedata")) == 4);
-    CHECK(holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1"));
-
-    saves();   /* ... though the set has all the others, unchanged */
+    saves();   /* the game's own that cannot be read, though the set has all the others, unchanged */
     put(at("save-sets/a/Save_0.bin"), "live0"), put(at("save-sets/a/Save_1.bin"), "live1");
     CHECK(!remove(at("save/savedata/SaveCommon.bin")) && !mkdir(at("save/savedata/SaveCommon.bin"), 0755));
     choose("a");
@@ -1097,12 +1132,12 @@ static void test_save_sets(void) {
     /* the game's thread that saves is still at it: a file that is replaced under it would lose what it writes */
     saves();
     choose("a");
-    save_busy = 1;
+    saving = 1;
     RUN(MI_SET_LOAD, SWITCH);
-    save_busy = 0;
+    saving = 0;
     CHECK(!restarts && LIVE("live0", "live1", "common") && !strcmp(g_menu_note, "Backup failed: save files left unchanged"));
-    RUN(MI_SET_LOAD, SWITCH);
-    CHECK(restarts == 1 && LIVE("a0", "a1", "common"));
+    RUN(MI_SET_LOAD, SWITCH);   /* ... and it does not begin until the program is another one */
+    CHECK(restarts == 1 && held_then && LIVE("a0", "a1", "common"));
 
     /* no backup, no change */
     saves();
@@ -1136,6 +1171,22 @@ static void test_save_sets(void) {
     char want[160];
     snprintf(want, sizeof want, "Some saves were switched; the old ones are in save-backup/%s", bk[0]);
     if (strcmp(g_menu_note, want)) FAIL("note \"%s\"", g_menu_note);
+
+    /* ... or removed, where there was none: with a backup of the others the note says that; without one (there were no saves)
+     * the log says what is left */
+    for (int none = 0; none < 2; none++) {
+        saves();
+        remove(at("save/savedata/Save_0.bin"));
+        if (none) remove(at("save/savedata/Save_1.bin")), remove(at("save/savedata/SaveCommon.bin"));
+        choose("a");
+        fault(F_RENAME, 2, 0), no_remove = 1, said[0] = 0;
+        RUN(MI_SET_LOAD, SWITCH);
+        fault(0, 0, 0), no_remove = 0;
+        CHECK(!restarts && holds(at("save/savedata/Save_0.bin"), "a0") && holds(at("save/savedata/Save_1.bin"), none ? NULL : "live1"));
+        CHECK(none ? !strcmp(g_menu_note, "Cannot write Save_1.bin") : !strncmp(g_menu_note, "Some saves were switched", 24));
+        snprintf(want, sizeof want, "cannot remove %s", at("save/savedata/Save_0.bin"));
+        if (!strstr(said, want)) FAIL("no word of the file that is left: \"%s\"", said);
+    }
 
     /* every call for the disk fails once, or from there on: the switch is whole, with a backup, or has not happened, or the
      * note says that it is not whole; the old saves are always there */

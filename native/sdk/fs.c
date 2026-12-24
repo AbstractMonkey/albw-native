@@ -131,6 +131,14 @@ static void fs_warn(const char *fmt, ...) {
 }
 
 static pthread_mutex_t fs_lock = PTHREAD_MUTEX_INITIALIZER;
+static int save_held;   /* albw_save_hold (fs_lock) */
+static pthread_cond_t save_released = PTHREAD_COND_INITIALIZER;
+
+/* takes fs_lock; changes: what follows can change files of the game's, so not while they are held */
+static void fs_enter(int changes) {
+    pthread_mutex_lock(&fs_lock);
+    while (changes && save_held) pthread_cond_wait(&save_released, &fs_lock);
+}
 
 /* ---------------------------------------------------------------------------------------------
  * the ROM: RomFS level 3 and ExeFS
@@ -1894,7 +1902,7 @@ int32_t func_0010F7EC(const uint32_t *session, uint32_t *out_handle, uint32_t tr
                       uint32_t archive_id, uint32_t arch_path_type, const void *arch_path,
                       uint32_t arch_path_size, uint32_t file_path_type, const void *file_path,
                       uint32_t file_path_size, uint32_t open_flags, uint32_t attributes) {
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(archive_id != ARCHIVE_SELF_NCCH);
     int a;
     int32_t r = archive_open_locked(archive_id, arch_path_type, arch_path, arch_path_size, &a);
     uint32_t h = 0;
@@ -1924,7 +1932,7 @@ int32_t func_0010F7EC(const uint32_t *session, uint32_t *out_handle, uint32_t tr
  *          formats it (first boot).  Confidence: high. */
 int32_t func_003C9764(const uint32_t *session, uint32_t *out_archive, uint32_t archive_id,
                       uint32_t path_type, const void *path, uint32_t path_size) {
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(archive_id != ARCHIVE_SELF_NCCH);
     int a = -1;
     int32_t r = archive_open_locked(archive_id, path_type, path, path_size, &a);
     pthread_mutex_unlock(&fs_lock);
@@ -1953,15 +1961,25 @@ int32_t func_003C97C4(const uint32_t *session, uint32_t pad, uint32_t archive_lo
     return a >= 0 ? RES_OK : RES_INVALID_HANDLE;
 }
 
-/* The game is writing a save: a file is open for writing, or a commit runs. It does so on a worker thread of its own,
- * each file opened, written and closed in one go (0025C5FC, 0025CF08), so also behind the open Esc menu on a slow disk */
+/* Hold the game's save files: File > Load save folder (menu.c) puts others in their place. The game saves on a worker
+ * thread, each file opened, written and closed in one go (0025C5FC, 0025CF08), also behind the open Esc menu. 0: it is at
+ * that now (a file is open for writing, or a commit runs), nothing is held. 1: until albw_save_release every call that
+ * opens for writing, creates, deletes, formats, commits, mounts or repairs waits (fs_enter); reads go on. For the main
+ * thread: it makes and loads save states, so no thread waits here in one. */
 static int save_commits;   /* commits running now (fs_lock) */
-int albw_save_busy(void) {
+int albw_save_hold(void) {
     pthread_mutex_lock(&fs_lock);
     int busy = save_commits;
     for (int i = 0; i < MAX_HANDLES; i++) busy |= handles[i].kind == H_HOST && !handles[i].closed && handles[i].writable;
+    if (!busy) save_held = 1;
     pthread_mutex_unlock(&fs_lock);
-    return busy != 0;
+    return !busy;
+}
+void albw_save_release(void) {
+    pthread_mutex_lock(&fs_lock);
+    save_held = 0;
+    pthread_cond_broadcast(&save_released);
+    pthread_mutex_unlock(&fs_lock);
 }
 
 /* USA 003C98E4 (EU 003C98C0) fs:USER ControlArchive (cmd 0x080D0144).
@@ -1975,7 +1993,7 @@ int albw_save_busy(void) {
 int32_t func_003C98E4(const uint32_t *session, uint32_t pad, uint32_t archive_lo,
                       uint32_t archive_hi, uint32_t action, const void *in, uint32_t in_size,
                       void *out, uint32_t out_size) {
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(action == 0);
     int a = arch_lookup_locked(archive_lo, archive_hi);
     if (a >= 0 && action == 0) {
         for (int i = 0; i < MAX_HANDLES; i++)
@@ -2018,7 +2036,7 @@ int32_t func_003C9950(const uint32_t *session, uint32_t archive_id, uint32_t pat
         fs_warn("FormatSaveData on archive 0x%08x not supported", archive_id);
         return RES_PATH_NOT_FOUND;
     }
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(1);
     char dir[PATH_MAX], fmt[PATH_MAX];
     int32_t r = arch_host_dir_locked(archive_id, path_type, path, path_size, dir, sizeof dir, 0);
     if (r == RES_OK) {
@@ -2054,7 +2072,7 @@ int32_t func_003C97F4(const uint32_t *session, uint32_t *total_size, uint32_t *d
         return RES_PATH_NOT_FOUND;
     unsigned bs = 0, d = 0, f = 0, db = 0, fb = 0, dup = 0;
     int32_t r = RES_NOT_FORMATTED;
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(1);
     saves_ready_locked();
     char fmt[PATH_MAX];
     snprintf(fmt, sizeof fmt, "%s/savedata.format", save_root_locked());
@@ -2095,7 +2113,7 @@ int32_t func_003C99A8(const uint32_t *session, uint32_t *out_handle, uint32_t tr
                       uint32_t archive_lo, uint32_t archive_hi, uint32_t path_type,
                       const void *path, uint32_t path_size, uint32_t open_flags,
                       uint32_t attributes) {
-    pthread_mutex_lock(&fs_lock);
+    fs_enter((open_flags & (OPEN_WRITE | OPEN_CREATE)) != 0);
     int a = arch_lookup_locked(archive_lo, archive_hi);
     uint32_t h = 0;
     int32_t r = a < 0 ? RES_INVALID_HANDLE
@@ -2124,7 +2142,7 @@ int32_t func_003C96B8(const uint32_t *session, uint32_t transaction, uint32_t ar
                       uint32_t attributes, uint32_t size_lo, uint32_t size_hi) {
     uint64_t size = (uint64_t)size_hi << 32 | size_lo;
     char hp[PATH_MAX] = "";
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(1);
     int a = arch_lookup_locked(archive_lo, archive_hi);
     int32_t r = a < 0 ? RES_INVALID_HANDLE
                       : arch_host_path_locked(a, path_type, path, path_size, hp, sizeof hp);
@@ -2156,7 +2174,7 @@ int32_t func_003C9714(const uint32_t *session, uint32_t transaction, uint32_t ar
                       uint32_t archive_hi, uint32_t path_type, const void *path,
                       uint32_t path_size) {
     char hp[PATH_MAX] = "";
-    pthread_mutex_lock(&fs_lock);
+    fs_enter(1);
     int a = arch_lookup_locked(archive_lo, archive_hi);
     int32_t r = a < 0 ? RES_INVALID_HANDLE
                       : arch_host_path_locked(a, path_type, path, path_size, hp, sizeof hp);
