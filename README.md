@@ -452,7 +452,7 @@ to the game's `save` folder (`~/.local/share/albw-port/save-sets`) and put one f
 `SaveCommon.bin`. In the game press `Esc > File > Save folder` to pick one, then **Switch save
 folder** and confirm **Apply save set & restart?**. The current save files are backed up to `save-backup/<time>/` (only when
 they differ from the set), the set is copied in and the game restarts, so every attempt starts from
-the same files. No set is loaded over a save file that is a symbolic link (the `savedata` folder may be one).
+the same files. No set is loaded while one of the four save files is a symbolic link (the `savedata` folder may be one).
 
 ## Debug tools
 
