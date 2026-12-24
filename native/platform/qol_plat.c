@@ -1381,6 +1381,7 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         else if (!strcmp(step, "rescale")) g_want_render_scale = atoi(arg);   /* applied at the next frame end */
         else if (!strcmp(step, "activate")) {
             int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+            g_input_ns = SDL_GetTicksNS(), g_input_other = 0;   /* a press made now */
             if (g_menu_open && g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
             return;
         } else if (!strcmp(step, "close")) { g_menu_open = 0; return; }

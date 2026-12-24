@@ -51,6 +51,7 @@ static void plat_layout_update(void) {
 typedef struct { float r, g, b, a; } UiCol;
 #ifndef VPAD_SHIM_MENU
 static int g_ui_touch_seen;
+static uint64_t g_input_ns;
 static UiHitResult menu_touch_hit_norm(float nx, float ny, int *item) { (void)nx; (void)ny; *item = -1; return (UiHitResult){0}; }
 static void menu_touch_slider_norm(int row, float nx) { (void)row; (void)nx; }
 static void menu_touch_scroll_px(float dy) { (void)dy; }

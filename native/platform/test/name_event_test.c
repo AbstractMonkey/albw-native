@@ -27,13 +27,14 @@ enum {
     SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_DISPLAY_CHANGED, SDL_EVENT_WINDOW_FOCUS_LOST,
     SDL_EVENT_WINDOW_FOCUS_GAINED, SDL_EVENT_WINDOW_MINIMIZED, SDL_EVENT_WINDOW_RESTORED,
     SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_EVENT_WINDOW_MOUSE_ENTER, SDL_EVENT_WINDOW_MOUSE_LEAVE,
-    SDL_EVENT_WINDOW_EXPOSED, SDL_EVENT_WINDOW_CLOSE_REQUESTED,
+    SDL_EVENT_WINDOW_EXPOSED, SDL_EVENT_WINDOW_SHOWN, SDL_EVENT_WINDOW_HIDDEN, SDL_EVENT_WINDOW_CLOSE_REQUESTED,
     SDL_EVENT_DISPLAY_FIRST = SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED, SDL_EVENT_DISPLAY_LAST = SDL_EVENT_DISPLAY_FIRST,
     SDL_EVENT_WINDOW_FIRST = SDL_EVENT_WINDOW_MOVED, SDL_EVENT_WINDOW_LAST = SDL_EVENT_WINDOW_CLOSE_REQUESTED,
     /* the menu's and the background pause's */
     SDL_EVENT_AUDIO_DEVICE_ADDED, SDL_EVENT_AUDIO_DEVICE_REMOVED, SDL_EVENT_JOYSTICK_REMOVED, SDL_EVENT_JOYSTICK_ADDED, SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_REMOVED,
     SDL_EVENT_GAMEPAD_REMAPPED, SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_UP,
     SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_FINGER_MOTION, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_CANCELED,
+    SDL_EVENT_DID_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_FOREGROUND,
 };
 enum {
     SDLK_RETURN = 1, SDLK_KP_ENTER, SDLK_ESCAPE, SDLK_AC_BACK, SDLK_BACKSPACE, SDLK_UP, SDLK_DOWN, SDLK_TAB, SDLK_F11,
@@ -54,8 +55,9 @@ typedef uint64_t SDL_FingerID;
 typedef uint32_t Uint32;
 typedef struct {
     int type;
+    struct { uint64_t timestamp; } common;
     struct { const char *text; } text;
-    struct { int key, mod, scancode; bool repeat; } key;
+    struct { int key, mod, scancode, windowID; bool repeat; } key;
     struct { unsigned which; int button; } gbutton;
     struct { unsigned which; } gdevice;
     struct { int axis, value; } gaxis;
@@ -81,7 +83,8 @@ static int text_input;
 static void SDL_StartTextInput(SDL_Window *w) { (void)w; text_input = 1; }
 static void SDL_StopTextInput(SDL_Window *w) { (void)w; text_input = 0; }
 static void SDL_GL_MakeCurrent(SDL_Window *w, int *c) { (void)w, (void)c; }
-static void SDL_GL_SwapWindow(SDL_Window *w) { (void)w; }
+static void SDL_RaiseWindow(SDL_Window *w) { (void)w; }
+static bool SDL_GL_SwapWindow(SDL_Window *w) { (void)w; return true; }
 
 /* ---- the platform layer */
 #ifdef ALBW_ANDROID   /* the layout and what vpad.c needs */
@@ -180,15 +183,19 @@ static int g_slot_preview_shown, g_hover_row, g_search_on;
 int g_input_hint_kind, g_menu_ensured_sec, g_menu_ensured_sel, g_zoom_preview_active, g_hover_sec;   /* set here, read by the drawing */
 float g_menu_scroll_y;
 static uint32_t g_confirm_pad;
-static uint64_t g_menu_opened_ns;
+static uint64_t g_menu_opened_ns, g_input_ns;
+static int g_input_other;
 static char g_search_q[64];
 static UiWorkspaceLayout g_menu_wl;
 static UiRect g_search_pill;
 static int menu_row, saves, found, moves, slides, binds;
 static int line, fails;
 static void menu_disarm_confirm(void) { g_confirm_mi = -1; }
-static void menu_confirm_check(void) {}   /* (the questions: menu_confirm_test.c) */
-static void menu_confirm_shown(void) {}
+static void menu_confirm_poll(void) {}   /* (the questions: menu_confirm_test.c) */
+static void menu_confirm_event(const SDL_Event *e) { g_input_ns = e->common.timestamp; }
+static void menu_confirm_shown(bool swapped) { (void)swapped; }
+static void menu_confirm_reset(void) {}
+static void menu_confirm_check(uint64_t now) { (void)now; }
 static void menu_update_sync(void) {}
 /* 100 x 100 pixels: the menu with the row in its middle, a slider in the row's right half for MI_ZOOM */
 static void menu_draw(int ww, int wh) {

@@ -30,17 +30,32 @@
 #include "update_ui.h"
 #include "../../runtime/savestate.h"
 
-/* name_event_test.c's SDL: the events and their queue (FRAME_END ends a poll). A frame here lasts as long as it says */
+/* name_event_test.c's SDL: the events and their queue (FRAME_END ends a poll). A frame here lasts as long as it says, and
+ * says what its window is and whether its picture gets there. An event's timestamp in a test is its age in the poll that
+ * finds it (none: 1 ns); pump_stamps: as on X11, where SDL stamps an event when it finds it, not when it was made */
 #define SDL_PollEvent queue_poll
+#define SDL_GL_SwapWindow swap_queue
+#define SDL_RaiseWindow raise_queue
 #include "sdl_events_block.inc"
 #undef SDL_PollEvent
+#undef SDL_GL_SwapWindow
+#undef SDL_RaiseWindow
 static uint64_t ticks = 1000000000ull;
-static int frame_ms, swap_ms;
-#define SDL_GL_SwapWindow(w) ((void)(w), ticks += (uint64_t)swap_ms * 1000000u)
+static int frame_ms, swap_ms, window_flags, swap_fails, pump_stamps, raised;
+static bool SDL_GL_SwapWindow(SDL_Window *w) { ticks += (uint64_t)swap_ms * 1000000u; return !(swap_fails & *w); }
+static void SDL_RaiseWindow(SDL_Window *w) { raised = *w; }
 static bool SDL_PollEvent(SDL_Event *e) {
+    static uint64_t cycle;   /* when this poll began; 0: it has ended */
     int any = queued;
-    if (queue_poll(e)) return true;
+    if (!cycle) cycle = ticks;
+    if (queue_poll(e)) {
+        uint64_t age = e->common.timestamp ? e->common.timestamp : 1;
+        e->common.timestamp = pump_stamps ? ticks : age < cycle ? cycle - age : 1;
+        return true;
+    }
+    cycle = 0;
     frame_ms = any ? e->window.windowID : 10;
+    if (any) window_flags = e->motion.state, swap_fails = e->display.displayID;
     return false;
 }
 
@@ -106,7 +121,7 @@ int g_osd_count;
 
 /* ---- platform.c and the game: what a question can start is counted */
 static int restarts, installs, state_saves, resets;
-static int window = 1, context, *win = &window, *win_bottom, *ctx = &context;
+static int window = 1, window2 = 2, context, *win = &window, *win_bottom, *ctx = &context;
 static int g_separate, g_gamescope, g_menu_open, g_menu_cur, g_menu_sel, g_quit_req, g_ss_slot;
 int g_zoom_preview_active;
 int g_dbg_eft_off, g_dbg_fog_off, g_dbg_show_fps, g_dbg_speed = 100, g_fps_env, g_layout_editing;
@@ -118,7 +133,8 @@ static struct { int vsync; } cfg = {1};
 #define SS_SLOTS_UI 10
 static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule", 3}};
 #define DBG_COURSES 1
-enum { INTERP_CFG_PAUSE, RMB_PAUSE_MENU, SDL_WINDOW_FULLSCREEN = 1, GL_RENDERER_ = 0 };
+enum { INTERP_CFG_PAUSE, RMB_PAUSE_MENU, GL_RENDERER_ = 0 };
+enum { SDL_WINDOW_FULLSCREEN = 1, SDL_WINDOW_OCCLUDED = 4, SDL_WINDOW_HIDDEN = 8, SDL_WINDOW_MINIMIZED = 0x40 };
 uint64_t plat_ticks_ns(void) { return ticks; }
 static void plat_restart(void) { restarts++, g_menu_open = 0; }   /* (does not return in the game) */
 void plat_shutdown(void) {}
@@ -129,7 +145,7 @@ void albw_ss_request(int op, int slot) { (void)slot; albw_ss_request_(op); }
 int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
 uint32_t albw_ss_note_seq(void) { return 0; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = 0, *why = ""; return 0; }
-static SDL_Window *plat_window_of(int s) { (void)s; return win; }
+static SDL_Window *plat_window_of(int s) { return s == SCREEN_BOTTOM && win_bottom ? win_bottom : win; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
 static void plat_composite(const Layout *l) { (void)l; }
 static void plat_layout_changed(void) {}
@@ -176,7 +192,7 @@ static int dbg_area(int *c, int *r) { (void)c, (void)r; return 0; }
 static const char *dbg_enemy_here(int k, int *n) { (void)k; if (n) *n = 0; return NULL; }
 static void dbg_request_warp(int c, int r) { (void)c, (void)r; }
 static int dbg_request_spawn(const char *e) { (void)e; return 0; }
-static unsigned SDL_GetWindowFlags(SDL_Window *w) { (void)w; return 0; }
+static unsigned SDL_GetWindowFlags(SDL_Window *w) { return *w == 1 ? (unsigned)window_flags : 0; }
 static const char *SDL_GetPlatform(void) { return "test"; }
 static const char *SDL_GetError(void) { return ""; }
 static bool SDL_SetClipboardText(const char *s) { (void)s; return true; }
@@ -233,9 +249,11 @@ int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void
 
 /* ---- the save folders: DIR/save the game's, DIR/save-sets/NAME a set, DIR/save-backup */
 static char dir[64], save_root[80];
+static int scan_ms;   /* a slow disk: how long the list of the folders takes */
 const char *albw_save_root(void) { return save_root; }
 int albw_list_subdirs(const char *d, char (*names)[64], int max) {
     int n = 0;
+    ticks += (uint64_t)scan_ms * 1000000u;
     DIR *h = opendir(d);
     for (struct dirent *e; h && n < max && (e = readdir(h));) {
         struct stat st;
@@ -319,6 +337,7 @@ static int question;   /* ... with this row's question */
 static int binding;    /* ... and a binding that waits */
 static int shown;      /* ... the last picture has a Confirm button, inside the visible list */
 static int next_h;     /* the window's height from the second picture on */
+static int tiny;       /* a window that has no place for the question */
 static void size(int w, int h) {
     g_layout.ww = w, g_layout.wh = h;
 #ifdef ALBW_ANDROID
@@ -333,11 +352,11 @@ static void pace_to(uint64_t now, int hz) {
     ended = 1, question = g_confirm_mi, binding = g_bind_wait >= 0, shown = 0;
     for (int i = 0; i < g_menu_wl.row_count; i++) {
         UiRect b = g_menu_wl.rows[i].confirm_btn, c = g_menu_wl.body_clip;
-        if (b.w <= 0.0f) continue;
+        if (b.w <= 0.0f || tiny) continue;
         if (b.y < c.y || b.y + b.h > c.y + c.h) FAIL("a question outside the visible list");
         shown++;
     }
-    if (shown != (question >= 0)) FAIL("%d question(s) in the picture, row %d's asked", shown, question);
+    if (shown != (question >= 0) && !tiny) FAIL("%d question(s) in the picture, row %d's asked", shown, question);
     g_menu_open = 0;
 }
 static int row_of(int mi) {
@@ -347,16 +366,19 @@ static int row_of(int mi) {
     return r;
 }
 #define FRAME(ms) {.type = FRAME_END, .window = {ms}}
-/* the menu opened with the row mi selected and drawn, then the events */
+#define FRAME_IS(ms, flags) {.type = FRAME_END, .window = {ms}, .motion = {.state = SDL_WINDOW_##flags}}
+#define FRAME_LOST(ms, windows) {.type = FRAME_END, .window = {ms}, .display = {windows}}   /* their swaps fail */
+/* the menu opened with the row mi selected, and drawn unless the first events are there already, then the events */
+static int undrawn;
 static void run(int mi, const SDL_Event *e, int n) {
     g_menu_open = 1;
     g_menu_scroll_y = 0.0f;
     g_menu_sel = row_of(mi);
     set_scanned = 0;
     queue[0] = (SDL_Event)FRAME(10);
-    memcpy(queue + 1, e, (size_t)n * sizeof *e);
-    queued = n + 1;
-    ended = binding = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
+    memcpy(queue + !undrawn, e, (size_t)n * sizeof *e);
+    queued = n + !undrawn;
+    raised = window_flags = swap_fails = ended = binding = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
     question = -1;
     picture[0] = 0;
     menu_run();
@@ -365,6 +387,9 @@ static void run(int mi, const SDL_Event *e, int n) {
 #define EVENTS(...) (const SDL_Event[]){__VA_ARGS__}, (int)(sizeof((const SDL_Event[]){__VA_ARGS__}) / sizeof(SDL_Event))
 #define RUN line = __LINE__, run
 #define KEY(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
+#define KEY_AGO(k, ms) {.type = SDL_EVENT_KEY_DOWN, .common = {ms * 1000000ull}, .key = {.key = SDLK_##k, .scancode = SDLK_##k}}
+#define KEY_IN(k, w) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k, .windowID = w}}
+#define WINDOW(what) {.type = SDL_EVENT_WINDOW_##what, .window = {1}}
 #define KEY_REPEAT(k) {.type = SDL_EVENT_KEY_DOWN, .key = {.key = SDLK_##k, .scancode = SDLK_##k, .repeat = true}}
 #define PAD(b) {.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN, .gbutton = {1, SDL_GAMEPAD_BUTTON_##b}}
 #define AT(r) .x = (r).x + (r).w * 0.5f, .y = (r).y + (r).h * 0.5f
@@ -504,6 +529,171 @@ static void test_seen(void) {
     RUN(MI_QUIT, EVENTS(CLICK(row), FRAME(10), FRAME(400), CLICK(yes)));
     CHECK(g_quit_req);
 #endif
+}
+
+/* an answer's time is when it was made: before it was found, before a slow disk's list of the save folders */
+static void test_time(void) {
+    static const int rows[] = {MI_QUIT, MI_SET_LOAD, MI_UPD_INSTALL, MI_LANG};
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        int mi = rows[i];
+        saves();
+        choose("a");
+        scan_ms = 400;
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), KEY(RETURN)));
+        if (acted(mi) || question != mi) FAIL("row %d: answered 10 ms after the question, the list of the folders took 400 ms", mi);
+        RUN(mi, EVENTS(KEY(RETURN), KEY(RETURN), FRAME(10), KEY(RETURN)));
+        if (acted(mi) || question != mi) FAIL("row %d: answered 10 ms after the question, found during a list of the folders", mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+        if (acted(mi) != 1) FAIL("row %d: the answer after 400 ms did nothing on a slow disk", mi);
+        scan_ms = 0;
+        saves();
+        choose("a");
+        /* a slow picture: pressed 20 ms after the question, found after 410 ms; then 360 ms after it */
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY_AGO(RETURN, 390)));
+        if (acted(mi) || question != mi) FAIL("row %d: a press 20 ms after the question answered it, found late", mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY_AGO(RETURN, 50)));
+        if (acted(mi) != 1) FAIL("row %d: a press 360 ms after the question did nothing, found late", mi);
+        saves();
+        choose("a");
+        /* SDL says only when it found the press: it can be as old as the poll before */
+        pump_stamps = 1;
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+        if (acted(mi) || question != mi) FAIL("row %d: a press of unknown age answered", mi);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FRAME(10), KEY(RETURN)));
+        if (acted(mi) != 1) FAIL("row %d: a press at least 400 ms after the question did nothing", mi);
+        saves();
+        choose("a");
+        /* ... and the menu's usual pictures cost it nothing */
+        SDL_Event e[22] = {KEY(RETURN)};
+        for (int k = 1; k < 21; k++) e[k] = (SDL_Event)FRAME(20);
+        e[21] = (SDL_Event)KEY(RETURN);
+        RUN(mi, e, 22);
+        if (acted(mi) != 1) FAIL("row %d: the answer after 400 ms of pictures did nothing", mi);
+        pump_stamps = 0;
+        saves();
+        choose("a");
+        /* a timestamp that cannot be right (another clock): no answer is lost for it */
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(200), FRAME(200), FRAME(10), KEY_AGO(RETURN, 1000000)));
+        if (acted(mi) != 1) FAIL("row %d: an answer with a wrong timestamp did nothing", mi);
+        saves();
+        choose("a");
+    }
+    /* its end too: pressed 2.9 s after the question, found after 3.1 s */
+    RUN(MI_SET_LOAD, EVENTS(KEY(RETURN), FRAME(10), FRAME(3100), KEY_AGO(RETURN, 210)));
+    CHECK(restarts == 1);
+    saves();
+    choose("a");
+    RUN(MI_SET_LOAD, EVENTS(KEY(RETURN), FRAME(10), FRAME(3100), KEY_AGO(RETURN, 90)));
+    CHECK(!restarts && question < 0);
+}
+
+/* seen: its picture has reached a window that is on the screen, the button in it, and the player is at it; the time starts
+ * again after any break. But no window manager and no driver can keep an answer away for ever */
+static void test_presented(void) {
+    static const SDL_Event press[] = {KEY(RETURN), PAD(SOUTH)};
+    for (int i = 0; i < 2; i++) {
+        const SDL_Event p = press[i];
+        const struct { const char *what; SDL_Event e[8]; } none[] = {
+            {"every swap failed", {p, FRAME_LOST(10, 1), FRAME_LOST(400, 1), FRAME_LOST(1000, 1), p}},
+            {"every swap failed since the question", {p, FRAME_LOST(10, 1), FRAME_LOST(4000, 1), FRAME_LOST(4000, 1), p}},
+            {"a failed swap 10 ms ago", {p, FRAME(10), FRAME(400), FRAME_LOST(10, 1), FRAME(10), p}},
+            {"minimized before its first picture", {p, FRAME_IS(10, MINIMIZED), FRAME_IS(400, MINIMIZED), FRAME(10), p}},
+            {"minimized", {p, FRAME_IS(10, MINIMIZED), FRAME_IS(400, MINIMIZED), FRAME_IS(400, MINIMIZED), p, p}},
+            {"hidden", {p, FRAME_IS(10, HIDDEN), FRAME_IS(400, HIDDEN), FRAME(10), p}},
+            {"wholly covered", {p, FRAME_IS(10, OCCLUDED), FRAME_IS(400, OCCLUDED), FRAME(10), p}},
+            {"minimized and back between two pictures", {p, FRAME(10), FRAME(400), WINDOW(MINIMIZED), WINDOW(RESTORED), FRAME(10), p}},
+            {"no focus after 10 ms", {p, FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), FRAME(400), p}},
+            {"no focus after 10 ms, then back", {p, FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), FRAME(400), WINDOW(FOCUS_GAINED), p}},
+            {"the focus came back 10 ms ago", {p, FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), WINDOW(FOCUS_GAINED), FRAME(10), p}},
+            {"the focus went and came back between two pictures", {p, FRAME(10), FRAME(400), WINDOW(FOCUS_LOST), WINDOW(FOCUS_GAINED), p}},
+            {"the focus went, the press came all the same", {p, FRAME(10), FRAME(400), WINDOW(FOCUS_LOST), p}},
+            {"the focus came only now", {p, FRAME(10), FRAME(400), WINDOW(FOCUS_GAINED), p}},
+            {"in the background", {p, FRAME(10), {.type = SDL_EVENT_DID_ENTER_BACKGROUND}, FRAME(400), {.type = SDL_EVENT_DID_ENTER_FOREGROUND}, FRAME(10), p}},
+        };
+        for (size_t k = 0; k < sizeof none / sizeof *none; k++) {
+            int n = 8;
+            while (n > 1 && !none[k].e[n - 1].type && !none[k].e[n - 1].window.windowID) n--;
+            undrawn = !k;   /* (no swap has worked since the menu opened) */
+            RUN(MI_QUIT, none[k].e, n);
+            undrawn = 0;
+            if (g_quit_req || question != MI_QUIT) FAIL("press %d: answered: %s", i, none[k].what);
+        }
+        /* ... and 400 ms after the break it is answered */
+        RUN(MI_QUIT, EVENTS(p, FRAME_IS(400, MINIMIZED), FRAME(10), FRAME(400), p));
+        CHECK(g_quit_req);
+        RUN(MI_QUIT, EVENTS(p, FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), WINDOW(FOCUS_GAINED), FRAME(10), FRAME(400), p));
+        CHECK(g_quit_req);
+        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(400, 1), FRAME(10), FRAME(400), p));
+        CHECK(g_quit_req);
+        /* the focus never comes back, though the presses do (a controller in the background, a window manager without
+         * focus): the first press shows that someone is there, the next one answers */
+        RUN(MI_QUIT, EVENTS(p, FRAME(10), WINDOW(FOCUS_LOST), FRAME(400), p, FRAME(10), FRAME(400), p));
+        CHECK(g_quit_req);
+        RUN(MI_QUIT, EVENTS(WINDOW(FOCUS_LOST), FRAME(400), p, FRAME(10), FRAME(400), p));   /* asked without it */
+        CHECK(g_quit_req);
+        /* a swap that has never worked, it says: its word is not enough to keep the answer away, only longer */
+        undrawn = 1;
+        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME_LOST(2400, 1), p));
+        CHECK(g_quit_req);
+        undrawn = 0;
+    }
+    CHECK(!raised);
+    /* a window without a place for its button, or for its words */
+    tiny = 1;
+    static const int small[][2] = {{100, 60}, {100, 200}, {400, 80}};
+    for (int k = 0; k < 3; k++) {
+        size(small[k][0], small[k][1]);
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+        if (g_quit_req || question != MI_QUIT) FAIL("%d x %d: answered", small[k][0], small[k][1]);
+        /* ... it is asked all the same: an Enter for it does nothing else once it is over */
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(DOWN), KEY(RETURN)));
+        if (state_saves || g_quit_req || question >= 0) FAIL("%d x %d: Enter for the question before", small[k][0], small[k][1]);
+    }
+    size(1280, 720);
+    undrawn = 1, next_h = -1;   /* the window has no size after the question's first picture */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    undrawn = 0;
+    size(1280, 720);
+    tiny = 0;
+    /* a size that a window or a phone has: there is one */
+    static const int sizes[][2] = {{320, 240}, {400, 240}, {240, 320}, {480, 272}, {640, 360}, {360, 640}, {800, 480}, {1280, 720}, {1280, 800}, {1080, 2400}, {3840, 2160}};
+    for (size_t k = 0; k < sizeof sizes / sizeof *sizes; k++) {
+        size(sizes[k][0], sizes[k][1]);
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+        if (!g_quit_req) FAIL("%d x %d: no answer possible", sizes[k][0], sizes[k][1]);
+    }
+    size(1280, 720);
+#ifndef ALBW_ANDROID
+    /* separate windows: a key pressed in the one without the menu moves in it but answers nothing: the menu's comes to the
+     * front instead */
+    g_separate = 1, win_bottom = &window2;
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2)));
+    CHECK(!g_quit_req && question == MI_QUIT && raised == 1);
+    /* ... if the window manager does not move the focus: the next one, once the question has been seen again */
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2), FRAME(10), FRAME(300), KEY_IN(RETURN, 2)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2)));
+    CHECK(!g_quit_req && question == MI_QUIT);   /* (a press before the question was seen is none) */
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2)));
+    CHECK(g_quit_req);
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), WINDOW(FOCUS_LOST), WINDOW(FOCUS_GAINED), FRAME(10), FRAME(400), KEY_IN(RETURN, 1)));
+    CHECK(g_quit_req);
+    RUN(MI_QUIT, EVENTS(KEY_IN(ESCAPE, 2)));
+    CHECK(!ended && !raised);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME_LOST(10, 2), FRAME_LOST(400, 2), PAD(SOUTH)));   /* the other window's swap */
+    CHECK(g_quit_req);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME_LOST(10, 1), FRAME_LOST(400, 1), KEY(RETURN)));
+    CHECK(!g_quit_req);
+    g_separate = 0, win_bottom = NULL;
+#endif
+    /* a question answered with No, and the menu closed, in one poll: the next menu starts without it */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), KEY(ESCAPE), KEY(ESCAPE)));
+    CHECK(!ended);
+    undrawn = 1;
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10)));
+    CHECK(question == MI_QUIT);
+    undrawn = 0;
 }
 
 /* Q2: the question goes with its row's selection, however that moves; what was pressed for it does nothing else. The
@@ -660,6 +850,9 @@ static void test_touch(void) {
     CHECK(!g_quit_req && question == MI_QUIT);
     RUN(MI_QUIT, EVENTS(TAP(row), FRAME(10), FRAME(400), TAP(yes)));
     CHECK(g_quit_req);
+    /* a tap's time is the finger's down */
+    RUN(MI_QUIT, EVENTS(TAP(row), FRAME(10), FRAME(300), FINGER(DOWN, yes), FRAME(100), FINGER(UP, yes)));
+    CHECK(!g_quit_req && question == MI_QUIT);
     size(1280, 420);
     row = place(MI_QUIT);
     UiRect low = row;
@@ -923,6 +1116,8 @@ int main(void) {
     size(1280, 720);
     saves();
     test_seen();
+    test_time();
+    test_presented();
     test_selection();
     test_search();
     test_visible();

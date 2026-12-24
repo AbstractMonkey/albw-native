@@ -74,8 +74,14 @@ static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was 
  * (input_pad_reset_arm); confirm resets that, whichever controller is active by then */
 static int g_bind_reset_pad;
 static InputPadReset g_bind_reset;
-static uint64_t g_confirm_shown_ns;   /* when the first picture with the question asked now was on the screen; 0: not yet */
-static int g_confirm_drawn;           /* the last picture asks a question (it may be over since) */
+static uint64_t g_confirm_shown_ns;   /* since when the question asked now is seen (menu_confirm_shown); 0: it is not */
+static int g_confirm_drawn;           /* the last picture asks a question (it may be over since); 2: where it can be seen */
+static int g_confirm_away;            /* the window has lost the focus or its place on the screen, and no press came since */
+static int g_confirm_swaps;           /* a picture has reached the screen since the menu opened (as SDL says) */
+static uint64_t g_poll_ns, g_poll_prev_ns;   /* when this poll for events began, and the one before */
+static uint64_t g_input_ns;           /* when the event in hand was made (menu_confirm_event) */
+static int g_input_other;             /* ... it is a key pressed in the window without the menu (separate windows) */
+static int g_confirm_other;           /* such a key would have answered the question asked now (menu_exec_confirm) */
 static int g_hover_row = -1;
 static int g_hover_sec = -1;
 static float g_menu_scroll_y;
@@ -108,13 +114,14 @@ static void menu_arm_confirm(int i) {
         input_pad_reset_arm(&g_bind_reset);
     }
     g_confirm_shown_ns = 0;
+    g_confirm_other = 0;
     g_menu_wl_valid = 0;
 }
 
-/* An answer (a key, a button, a click, a tap) counts once its question has been on the screen for 350 ms: the second
- * press of a double press, also in one poll, is none */
+/* An answer (a key, a button, a click, a tap) counts if it was made when its question had been seen for 350 ms: the second
+ * press of a double press is none, nor is one that was only found late (a slow picture, a slow disk) */
 static int menu_confirm_ready(void) {
-    return g_confirm_shown_ns && plat_ticks_ns() - g_confirm_shown_ns >= 350000000ull;
+    return g_confirm_shown_ns && g_input_ns >= g_confirm_shown_ns + 350000000ull;
 }
 
 static MENU_NOINLINE void menu_enter_zoom_preview(void);
@@ -1943,6 +1950,12 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
 
 static MENU_NOINLINE void menu_exec_confirm(int i) {
     if (g_confirm_mi != i || !menu_confirm_ready()) return;
+    if (g_input_other && !g_confirm_other) {
+        /* from the other window: this one only brings the menu's to the front (menu_event) and the question has to be seen
+         * again; if the focus stays there all the same, the next one counts */
+        g_confirm_other = 1, g_confirm_shown_ns = 0;
+        return;
+    }
     if (i == MI_SET_LOAD) { set_load(); return; }   /* these two take the question themselves */
     if (i == MI_UPD_INSTALL) { menu_upd_install_press(); return; }
     menu_disarm_confirm();
@@ -2027,14 +2040,13 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         else menu_arm_confirm(i);
         break;
     case MI_SET_LOAD:
+        if (set_armed()) { menu_exec_confirm(i); break; }
         set_scan();
         if (!set_n) {
             char sets[1100], bk[1100];
             set_dirs(sets, sizeof sets, bk, sizeof bk);
             menu_disarm_confirm();
             menu_set_note(TRF(NOTE, "No save sets: add folders to %s"), sets);
-        } else if (set_armed()) {
-            menu_exec_confirm(i);
         } else {
             menu_arm_confirm(i);
         }
@@ -2327,15 +2339,15 @@ static MENU_NOINLINE void menu_switch(int d) {
     g_menu_scroll_y = 0.0f;
 }
 
-/* before each event and each picture: a question ends when its time is over (the save folder 3 s, the update 8 s), when
- * another row is selected, however that came (a click, a list that has changed; the pointer selects none meanwhile), and
- * when the list was scrolled under it. The rows stay where they are drawn: a click in the same poll still finds the row
- * under it */
-static MENU_NOINLINE void menu_confirm_check(void) {
+/* before each event (now: when it was made) and each picture: a question ends when its time is over (the save folder 3 s,
+ * the update 8 s), when another row is selected, however that came (a click, a list that has changed; the pointer selects
+ * none meanwhile), and when the list was scrolled under it. The rows stay where they are drawn: a click in the same poll
+ * still finds the row under it */
+static MENU_NOINLINE void menu_confirm_check(uint64_t now) {
     if (g_confirm_mi < 0) return;
     uint64_t limit = g_confirm_mi == MI_SET_LOAD ? 3000000000ull : g_confirm_mi == MI_UPD_INSTALL ? 8000000000ull : 0;
     int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS), valid = g_menu_wl_valid;
-    if ((limit && g_confirm_shown_ns && plat_ticks_ns() - g_confirm_shown_ns >= limit) ||
+    if ((limit && g_confirm_shown_ns && now >= g_confirm_shown_ns + limit) ||
         g_menu_sel < 0 || g_menu_sel >= n || items[g_menu_sel] != g_confirm_mi ||
         (valid && g_menu_scroll_y != g_menu_wl.scroll_y)) {
         menu_disarm_confirm();
@@ -2343,9 +2355,72 @@ static MENU_NOINLINE void menu_confirm_check(void) {
     }
 }
 
-/* a picture is on the screen (it can take a while to get there): its question can be answered from now on */
-static MENU_NOINLINE void menu_confirm_shown(void) {
-    if (g_confirm_mi >= 0 && g_confirm_drawn && !g_confirm_shown_ns) g_confirm_shown_ns = plat_ticks_ns();
+/* a menu opens: nothing of the last one's questions */
+static MENU_NOINLINE void menu_confirm_reset(void) {
+    menu_disarm_confirm();
+    g_confirm_drawn = g_confirm_away = g_confirm_swaps = 0;
+    g_poll_ns = g_poll_prev_ns = g_input_ns = plat_ticks_ns();
+}
+
+static MENU_NOINLINE void menu_confirm_poll(void) {
+    g_poll_prev_ns = g_poll_ns;
+    g_poll_ns = plat_ticks_ns();
+}
+
+/* Each event first: when it was made. SDL's timestamp says so if it lies between the last poll and this one. Else (X11
+ * stamps an event when it finds it, some programs that type have their own clock) only that much is known, and the
+ * earlier end counts. Then what ends the time a question has been seen: without the focus, or minimized, nobody may look
+ * at it. It starts again when that is over. A press says so too: some window managers never give the focus (back), and a
+ * controller works without it */
+static MENU_NOINLINE void menu_confirm_event(const SDL_Event *e) {
+    uint64_t t = e->common.timestamp;
+    g_input_ns = t >= g_poll_prev_ns && t < g_poll_ns ? t : g_poll_prev_ns;
+    g_input_other = 0;
+    switch (e->type) {
+    case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_HIDDEN:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        g_confirm_away = 1, g_confirm_shown_ns = 0;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        g_confirm_away = 0, g_confirm_shown_ns = 0;
+        break;
+    case SDL_EVENT_KEY_DOWN: {
+        SDL_Window *mw = menu_window();
+        g_input_other = mw && e->key.windowID && e->key.windowID != SDL_GetWindowID(mw);   /* (0: no window has the focus) */
+        if (!e->key.repeat) g_confirm_away = 0;
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_FINGER_DOWN: g_confirm_away = 0; break;
+    default: break;
+    }
+}
+
+/* w x h of r or more are in the window and in the list */
+static int menu_in_view(UiRect r, float w, float h, int ww, int wh) {
+    UiRect c = g_menu_wl.body_clip;
+    float x0 = uid_maxf(r.x, uid_maxf(c.x, 0.0f)), x1 = uid_minf(r.x + r.w, uid_minf(c.x + c.w, (float)ww));
+    float y0 = uid_maxf(r.y, uid_maxf(c.y, 0.0f)), y1 = uid_minf(r.y + r.h, uid_minf(c.y + c.h, (float)wh));
+    return x1 - x0 > w && y1 - y0 > h;
+}
+
+/* The question's words begin in the window, and most of its Confirm button is there */
+static int menu_confirm_visible(int ww, int wh) {
+    const UiRowLayout *rl = &g_menu_wl.rows[g_menu_sel];
+    return menu_in_view(rl->label, 3.0f * g_menu_wl.m.body_px, rl->label.h * 0.75f, ww, wh) &&
+           menu_in_view(rl->confirm_btn, rl->confirm_btn.w * 0.5f, rl->confirm_btn.h * 0.75f, ww, wh);
+}
+
+/* The menu's window has had its swap (swapped: SDL's answer). The question in the picture is seen from now on, if the
+ * picture has got there; if not, its time starts again. A swap that has not worked once since the menu opened may only
+ * say so (a driver's wrong answer): then the question is taken for seen 2 s later */
+static MENU_NOINLINE void menu_confirm_shown(bool swapped) {
+    if (swapped) g_confirm_swaps = 1;
+    if (g_confirm_mi < 0 || g_confirm_drawn < 2 || g_confirm_away || (!swapped && g_confirm_swaps) ||
+        (SDL_GetWindowFlags(menu_window()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
+        g_confirm_shown_ns = 0;
+    else if (!g_confirm_shown_ns)
+        g_confirm_shown_ns = plat_ticks_ns() + (swapped ? 0 : 2000000000ull);
 }
 
 /* Enter or the confirm button on the selected row */
@@ -2676,7 +2751,8 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     vpad_follow(e);   /* a finger the game still holds */
 #endif
     if (!g_menu_open && menu_closed_event(e)) return;
-    menu_confirm_check();
+    menu_confirm_event(e);
+    menu_confirm_check(g_input_ns);
 #ifdef ALBW_ANDROID
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && e->key.repeat) return;   /* a held Back is one Back */
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
@@ -2832,6 +2908,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n)
                 menu_accept(items[g_menu_sel], shift ? -1 : 1);
+            if (g_input_other && g_confirm_mi >= 0) SDL_RaiseWindow(mw);   /* the question wants its own window's keys */
         }
         else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && !e->key.repeat) {
             menu_adjust(1);
@@ -3096,6 +3173,7 @@ static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which)
 }
 
 static MENU_NOINLINE void menu_draw(int ww, int wh) {
+    g_confirm_drawn = 0;
     if (ww <= 0 || wh <= 0) return;
 
     static int items[UI_MAX_VISIBLE_ROWS];
@@ -3104,7 +3182,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
-    menu_confirm_check();
+    menu_confirm_check(plat_ticks_ns());
 
     for (int i = 0; i < n; i++)
         menu_describe_row(items[i], lbls[i], sizeof lbls[i], vals[i], sizeof vals[i], &specs[i]);
@@ -3143,7 +3221,6 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     float sub_px = uid_maxf(ui_text_dp(12.0f) * dp, ui_text_dp(12.0f));
     float val_px = uid_maxf(ui_text_dp(13.0f) * dp, ui_text_dp(13.0f));
 
-    g_confirm_drawn = 0;
     if (!ui_begin(ww, wh)) return;
 
     /* Dim backdrop */
@@ -3414,7 +3491,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
 
     ui_end();
-    g_confirm_drawn = g_confirm_mi >= 0;
+    g_confirm_drawn = g_confirm_mi < 0 ? 0 : 1 + menu_confirm_visible(ww, wh);
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
@@ -3447,7 +3524,7 @@ static void menu_run(void) {
 #endif
     plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
-    menu_disarm_confirm();
+    menu_confirm_reset();
 #ifdef ALBW_ANDROID
     vpad_menu_reset();
 #endif
@@ -3459,6 +3536,8 @@ static void menu_run(void) {
     menu_run_begin();
     while (g_menu_open) {
         SDL_Event e;
+        bool swapped = false;
+        menu_confirm_poll();
         while (SDL_PollEvent(&e)) menu_event(&e);
         if (!g_menu_open) break;
         menu_update_sync();
@@ -3467,21 +3546,21 @@ static void menu_run(void) {
             SDL_GL_MakeCurrent(win, ctx);
             plat_composite(&g_layout);
             menu_draw(g_layout.ww, g_layout.wh);
-            SDL_GL_SwapWindow(win);
+            swapped = SDL_GL_SwapWindow(win);
         } else {
             SDL_Window *mw = menu_window();
-            for (int s = SCREEN_BOTTOM; s >= SCREEN_TOP; s--) {
+            for (int s = SCREEN_BOTTOM; s >= SCREEN_TOP; s--) {   /* mw is the last one */
                 if (!layout_separate_visible(&g_layout_cfg, s)) continue;
                 Layout l;
                 SDL_GL_MakeCurrent(plat_window_of(s), ctx);
                 plat_window_layout(s, &l);
                 plat_composite(&l);
                 if (plat_window_of(s) == mw) menu_draw(l.ww, l.wh);
-                SDL_GL_SwapWindow(plat_window_of(s));
+                swapped = SDL_GL_SwapWindow(plat_window_of(s));
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
-        menu_confirm_shown();
+        menu_confirm_shown(swapped);
         pace_to(plat_ticks_ns(), 100);
     }
     menu_disarm_confirm();
