@@ -1290,6 +1290,31 @@ static void test_press_after_close(void) {
         }
         title_globe_mouse(0);
     }
+#ifdef ALBW_ANDROID
+    /* the phone is turned while the menu is open: what is near goes by the window as it is now, also for the finger that closed
+     * the menu (420: where that was in the window as the globe was drawn last) */
+    for (int k = 0; k < 4; k++) {
+        view(k % 2 ? 1920 : 1080, k % 2 ? 1080 : 1920, 2.0f);
+        title = 1;
+        later();
+        title_globe_frame();
+        g_title_globe = (UiTitleGlobe){ .fb_w = full_w, .fb_h = full_h };
+        globe_open(1);
+        view(full_h, full_w, 2.0f);
+        menu_draw(0, 0);
+        later();
+        UiRect r = { 4, (float)full_h * 0.5f, 2, 2 };
+        ev(F_DOWN(r));
+        ev(finger(SDL_EVENT_FINGER_UP, 1, r));
+        CHECK(!g_menu_open);
+        globe_closed();
+        g_title_globe.fb_w = full_w, g_title_globe.fb_h = full_h;   /* drawn again */
+        r.y += k < 2 ? 20.0f : k == 2 ? 420.0f : -420.0f;
+        CHECK(PRESSED(finger(SDL_EVENT_FINGER_DOWN, 2, r)) == (k >= 2));
+        title_globe_mouse(0);
+    }
+    view(1280, 720, 1);
+#endif
     #undef PRESSED
     #undef CLOSE_KEY
     /* a state that was loaded, or the title gone, by the frame after: nothing is taken any more */

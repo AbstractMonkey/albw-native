@@ -4128,6 +4128,7 @@ static MENU_NOINLINE void menu_run_begin(void) {
     g_menu_opened_ns = plat_ticks_ns();
     g_menu_lang_focus = g_lang_pick = g_hover_lang = g_close_press.how = 0;
     if (g_globe_pressed) menu_lang_open(1);
+    g_title_globe.fb_w = 0;   /* from here to its next picture the menu's size counts: the phone may be turned (menu_press) */
     interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }
 

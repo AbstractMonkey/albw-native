@@ -1465,7 +1465,8 @@ static void globe_check(const UiMetrics *m, const Layout *l, int single, int fps
     static const char *const keys[] = { NULL, "Esc", "L3", "Esc / L3" };
     UiTitleView v = { .area = { 0, 0, (float)m->fb_w, (float)m->fb_h }, .top = of_screen(l, SCREEN_TOP), .bottom = of_screen(l, SCREEN_BOTTOM) };
     if (single) v.hint = TR(CARD, "Press {A} or Enter");
-    if (fps) v.fps = ui_fps_box(m, ui_text_width("288.8 FPS", ui_slot_px(UI_BOX_TOAST, m, v.area)));
+    static const char *const rate[] = { NULL, "8888.8 FPS", "8888.8 FPS | 888 Hz" };   /* ui_osd_fps_box, frame_rate 60 and 120 */
+    if (fps) v.fps = ui_fps_box(m, ui_text_width(rate[fps], ui_slot_px(UI_BOX_TOAST, m, v.area)));
     for (int k = 0; k < 4; k++) {
         const char *name = menu_lang_own_name(menu_lang_get());
         UiTitleGlobe g;
@@ -1479,7 +1480,8 @@ static void globe_check(const UiMetrics *m, const Layout *l, int single, int fps
         CHECK(rect_inside(g.box, g.hit) && rect_inside(g.hit, window));
         CHECK(rect_inside(g.globe, g.box) && g.px >= 11.0f);
         if (g.name.w > 0.0f) CHECK(rect_inside(g.name, g.box) && rects_disjoint(g.globe, g.name) && ui_text_width(name, g.px) <= g.name.w + 0.5f);
-        else CHECK(v.bottom.w > 0.0f);   /* alone, where only that stays beside the bottom screen */
+        else CHECK(v.bottom.w > 0.0f || (fps == 2 && m->fb_w <= 320));   /* alone, where only that stays beside the bottom screen,
+                                                                          * or beside the long FPS figure in the smallest windows */
         CHECK(g.hit.w >= m->touch_px && g.hit.h >= m->touch_px);
         if (g.key.w > 0.0f) CHECK(keys[k] && rect_inside(g.key, g.box) && rects_disjoint(g.key, g.name));
         for (int i = 0; i < UI_TITLE_TEXTS; i++) CHECK(rects_disjoint(i < UI_TITLE_PROMPT ? g.box : g.hit, ui_title_text(&v, i)));
@@ -1516,9 +1518,9 @@ static void test_title_globe(void) {
     static const int scales[] = { 80, 100, 150 };
     int seen[4] = { 0 };
     for (size_t w = 0; w < sizeof W / sizeof *W; w++)
-        for (int k = 0; k < 3 * 2 * 2 * 2 * (ML_COUNT - 1); k++) {
-            int scale = scales[k % 3], touch = k / 3 % 2, wide = k / 6 % 2, fps = k / 12 % 2;
-            menu_lang_set(ML_EN + k / 24);
+        for (int k = 0; k < 3 * 2 * 2 * 3 * (ML_COUNT - 1); k++) {
+            int scale = scales[k % 3], touch = k / 3 % 2, wide = k / 6 % 2, fps = k / 12 % 3;
+            menu_lang_set(ML_EN + k / 36);
             UiMetrics m;
             ui_compute_metrics(&m, W[w].w, W[w].h, W[w].ds >= 2 ? W[w].ds : 1.0f, W[w].ds, scale, touch, 0, 0, 0, 0, 0);
             LayoutConfig c;
