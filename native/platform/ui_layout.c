@@ -1548,6 +1548,95 @@ int ui_lang_picker_hit(const UiLangPicker *p, float x, float y) {
     return UI_PICK_NONE;
 }
 
+/* ---- the title screen: the port's prompt, the globe (SPEC-menu-language 11, question 3) */
+UI_NOINLINE void ui_title_hint_compute(UiTitleHint *h, UiRect top, const char *text) {
+    const char *at = strstr(text, "{A}");
+    int pre_n = at ? (int)(at - text) : (int)strlen(text);
+    h->post = at ? at + 3 : "";
+    while (pre_n && text[pre_n - 1] == ' ') pre_n--;
+    while (*h->post == ' ') h->post++;
+    ui_fmt(h->pre, sizeof h->pre, "%.*s", pre_n, text);
+
+    float cap_em = ui_font_cap_height_em(), w = 0.0f;
+    UiSlotBox b;
+    ui_slot_box(&b, UI_BOX_HINT, &(UiMetrics){ .scale = 1.0f }, top, 0.0f);
+    h->px = b.px;
+    for (int pass = 0; pass < 2; pass++) {
+        h->pre_w = ui_text_width(h->pre, h->px);
+        h->post_w = ui_text_width(h->post, h->px);
+        h->gap = h->px * 0.34f;
+        h->rad = cap_em * h->px * 0.64f;
+        w = h->pre_w + h->gap + h->rad * 2.0f + h->gap + h->post_w;
+        if (pass || w <= b.text.w || w <= 1.0f) break;
+        h->px = ui_maxf(12.0f, h->px * (b.text.w / w));   /* too long: smaller */
+    }
+    h->line = (UiRect){ top.x + (top.w - w) * 0.5f, b.text.y + b.text.h * 0.5f - h->rad, w, h->rad * 2.0f };
+}
+
+UiRect ui_title_text(const UiTitleView *v, int i) {
+    /* in pixels of the 3DS's 400 x 240 and 320 x 240, measured in the picture: the logo, the lower half of its triforce,
+     * the copyright line; the bottom screen's "Press A" with room for the longer ones */
+    static const UiRect at[UI_TITLE_TEXTS - 1] = { { 62, 32, 292, 142 }, { 276, 172, 56, 36 }, { 134, 212, 130, 22 }, { 60, 104, 200, 32 } };
+    if (i == UI_TITLE_TEXTS - 1) {
+        UiTitleHint h = { .line = { 0 } };
+        if (v->hint && v->top.w > 0.0f) ui_title_hint_compute(&h, v->top, v->hint);
+        return h.line;
+    }
+    UiRect s = i < 3 ? v->top : v->bottom, r = at[i];
+    if (s.w <= 0.0f || s.h <= 0.0f) return (UiRect){ 0 };
+    float k = s.h / 240.0f, x0 = s.x + (s.w - (i < 3 ? 400.0f : 320.0f) * k) * 0.5f;   /* (a wide top screen: in its middle) */
+    return (UiRect){ x0 + r.x * k, s.y + r.y * k, r.w * k, r.h * k };
+}
+
+static int ui_overlap(UiRect a, UiRect b, float gap) {
+    return b.w > 0.0f && b.h > 0.0f && a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+}
+
+/* in this corner (1: right, 2: upper), pushed along the edge past the controls there: 1 where it is clear of all texts */
+static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key,
+                             float px, int corner) {
+    float edge = ui_minf(10.0f * m->scale, 0.015f * (float)(m->fb_w < m->fb_h ? m->fb_w : m->fb_h));
+    float name_w = ui_text_width(name, px), key_w = key ? ui_text_width(key, 0.82f * px) + 0.8f * px : 0.0f;
+    float w = 0.6f * px + 1.2f * px + 0.45f * px + name_w + (key ? 0.6f * px + key_w : 0.0f) + 0.7f * px, h = 1.8f * px;
+    UiRect a = v->area;
+    float r = ui_minf(a.x + a.w, (float)m->fb_w - m->safe_r), b = ui_minf(a.y + a.h, (float)m->fb_h - m->safe_b);
+    a.x = ui_maxf(a.x, m->safe_l), a.y = ui_maxf(a.y, m->safe_t);
+    a.w = r - a.x, a.h = b - a.y;
+
+    UiRect hit = { 0, 0, ui_maxf(w + 1.5f * edge, m->touch_px), ui_maxf(h + 1.5f * edge, m->touch_px) };
+    hit.x = corner & 1 ? a.x + a.w - hit.w : a.x;
+    hit.y = corner & 2 ? a.y : a.y + a.h - hit.h;
+    for (int i = 0; i < v->ctl_n; i++)
+        if (ui_overlap(hit, v->ctl[i], -0.1f)) {
+            hit.x = corner & 1 ? v->ctl[i].x - hit.w : v->ctl[i].x + v->ctl[i].w;
+            i = -1;
+            if (hit.x < a.x || hit.x + hit.w > a.x + a.w) return 0;   /* (also ends the search: it only moves one way) */
+        }
+    if (hit.x < a.x || hit.y < a.y) return 0;
+
+    UiRect box = { corner & 1 ? hit.x + hit.w - edge - w : hit.x + edge, corner & 2 ? hit.y + edge : hit.y + hit.h - edge - h, w, h };
+    for (int i = 0; i < UI_TITLE_TEXTS; i++) if (ui_overlap(box, ui_title_text(v, i), 0.12f * px)) return 0;
+
+    float x = box.x + 0.6f * px;
+    *g = (UiTitleGlobe){ .box = box, .hit = hit, .px = px, .fb_w = m->fb_w, .fb_h = m->fb_h };
+    g->globe = (UiRect){ x, box.y + (h - 1.2f * px) * 0.5f, 1.2f * px, 1.2f * px };
+    g->name = (UiRect){ x + 1.65f * px, box.y, name_w, h };
+    if (key) g->key = (UiRect){ g->name.x + name_w + 0.6f * px, box.y + 0.25f * px, key_w, h - 0.5f * px };
+    return 1;
+}
+
+UI_NOINLINE int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key) {
+    float px = ui_dp_px(m, ui_text_dp(13.0f)), least = ui_small_px(m);
+    if (m->touch_px > 0.0f) px = ui_maxf(px, 0.30f * m->touch_px), least = ui_maxf(least, 0.24f * m->touch_px);
+    /* below first: the notices and toasts come at the top. As it is, without the key, smaller */
+    for (int up = 0; up < 4; up += 2)
+        for (int size = key ? 0 : 1; size < 3; size++)
+            for (int right = 0; right < 2; right++)
+                if (ui_title_globe_at(g, m, v, name, size ? NULL : key, size < 2 ? px : least, up + right)) return 1;
+    memset(g, 0, sizeof *g);
+    return 0;
+}
+
 /* the lines of a wrapped text of `total` that a box h high shows at px */
 int ui_wrap_shown(const UiWrapLines *l, UiRect box, float px, float line_gap) {
     if (box.w <= 8.0f || box.h <= px) return 0;

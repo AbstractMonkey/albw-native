@@ -687,6 +687,19 @@ static UI_DRAW_NOINLINE void ui_draw_lang_button(const UiHeaderLayout *h, float 
     if (h->name.w > 0.0f) ui_text_from_left(h->lang, h->name.x, h->lang_px, c, name);
 }
 
+/* the globe on the title screen, over the game's picture: quiet until the mouse is on it */
+static UI_DRAW_NOINLINE void ui_draw_title_globe(const UiTitleGlobe *g, const char *name, const char *key, int hover) {
+    UiCol c = hover ? UI_COL_INK : UI_COL_INK_MUTED;
+    float line = uid_maxf(0.07f * g->px, 1.0f);
+    ui_round_rect(g->box, g->box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, hover ? 0.94f : 0.86f));
+    ui_round_rect_outline(g->box, g->box.h * 0.5f, line, hover ? UI_COL_BORDER_HI : UI_COL_BORDER);
+    ui_draw_globe(g->globe, c);
+    ui_text_from_left((UiRect){ g->name.x, g->name.y, g->name.w + 1.0f, g->name.h }, g->name.x, g->px, c, name);
+    if (g->key.w <= 0.0f) return;
+    ui_round_rect_outline(g->key, 0.3f * g->px, line, UI_COL_INK_DIM);
+    ui_text_sign(g->key, 0.4f * g->px, 0.82f * g->px, c, key);
+}
+
 /* the picker over the menu: tick: the saved setting; sel: the entry the keys are on */
 static UI_DRAW_NOINLINE void ui_draw_lang_picker(const UiLangPicker *p, const UiMetrics *m, const char *const names[ML_COUNT],
                                                  int tick, int sel, const char *ok, const char *cancel) {

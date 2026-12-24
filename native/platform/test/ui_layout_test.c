@@ -11,6 +11,7 @@
 #include "layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"
+#include "platform.h"
 #include "ui_layout.h"
 #include "../../runtime/savestate.h"   /* SS_NOTE_* */
 
@@ -1454,6 +1455,82 @@ static void test_language_row(void) {
     menu_lang_set(ML_EN);
 }
 
+/* the globe on the title screen (SPEC-menu-language 11, question 3): there in every window, screen mode and language, whole, clear
+ * of the title's texts, the prompt and the update notice. (With Android's on-screen controls: ui_reach_test) */
+static UiRect of_screen(const Layout *l, int s) {
+    return l->visible[s] ? (UiRect){ l->r[s].x, l->r[s].y, l->r[s].w, l->r[s].h } : (UiRect){ 0 };
+}
+static void globe_check(const UiMetrics *m, const Layout *l, int single, int *seen) {
+    static const char *const keys[] = { NULL, "Esc", "L3" };
+    UiTitleView v = { .area = { 0, 0, (float)m->fb_w, (float)m->fb_h }, .top = of_screen(l, SCREEN_TOP), .bottom = of_screen(l, SCREEN_BOTTOM) };
+    if (single) v.hint = TR(CARD, "Press {A} or Enter");
+    for (int k = 0; k < 3; k++) {
+        const char *name = menu_lang_own_name(menu_lang_get());
+        UiTitleGlobe g;
+        int ok = ui_title_globe_compute(&g, m, &v, name, keys[k]);
+        CHECK(ok);
+        if (!ok) {
+            fprintf(stderr, "  no globe: %dx%d lang %d single %d scale %.2f touch %.0f\n", m->fb_w, m->fb_h, menu_lang_get(), single, m->scale, m->touch_px);
+            continue;
+        }
+        UiRect window = { m->safe_l, m->safe_t, (float)m->fb_w - m->safe_l - m->safe_r, (float)m->fb_h - m->safe_t - m->safe_b };
+        CHECK(rect_inside(g.box, g.hit) && rect_inside(g.hit, window));
+        CHECK(rect_inside(g.globe, g.box) && rect_inside(g.name, g.box) && rects_disjoint(g.globe, g.name));
+        CHECK(ui_text_width(name, g.px) <= g.name.w + 0.5f && g.px >= 11.0f);
+        CHECK(g.hit.w >= m->touch_px && g.hit.h >= m->touch_px);
+        if (g.key.w > 0.0f) CHECK(keys[k] && rect_inside(g.key, g.box) && rects_disjoint(g.key, g.name));
+        for (int i = 0; i < UI_TITLE_TEXTS; i++) CHECK(rects_disjoint(g.box, ui_title_text(&v, i)));
+        /* the notice, as wide as it gets, in this language */
+        char txt[UI_NOTE_BYTES];
+        ui_fmt(txt, sizeof txt, TRF(CARD, "Update %s is out - open the menu (Esc / L3) > Support"), "v0.10.29");
+        UiSlotBox b;
+        ui_slot_box(&b, UI_BOX_NOTICE, m, v.top, ui_text_width(txt, ui_slot_px(UI_BOX_NOTICE, m, v.top)));
+        int up = g.box.y < 0.5f * (float)m->fb_h;
+        /* (the smallest window has no room for both in some languages: menu_title_globe waits there until it has gone) */
+        if (v.top.w > 0.0f && m->fb_h > 200) CHECK(rects_disjoint(g.box, b.box));
+        seen[0] += up, seen[1] += keys[k] && g.key.w <= 0.0f;
+        if (m->fb_w >= 1280 && m->fb_h >= 720 && m->scale <= 1.5f) CHECK(!up && (!keys[k] || g.key.w > 0.0f));
+    }
+}
+static void test_title_globe(void) {
+    static const struct { int w, h; float ds; } W[] = {
+        { 320, 200, 1 }, { 320, 240, 1 }, { 400, 240, 1 }, { 400, 480, 1 }, { 640, 400, 1 }, { 640, 480, 1 }, { 800, 480, 1 }, { 1024, 768, 1 },
+        { 1280, 720, 1 }, { 1280, 800, 1 }, { 1280, 1440, 1 }, { 1920, 1080, 1 }, { 1920, 1080, 1.5f }, { 3440, 1440, 1 }, { 3840, 2160, 2 },
+    };
+    static const int scales[] = { 80, 100, 150 };
+    int seen[2] = { 0 };
+    for (size_t w = 0; w < sizeof W / sizeof *W; w++)
+        for (int k = 0; k < 3 * 2 * 2 * (ML_COUNT - 1); k++) {
+            int scale = scales[k % 3], touch = k / 3 % 2, wide = k / 6 % 2;
+            menu_lang_set(ML_EN + k / 12);
+            UiMetrics m;
+            ui_compute_metrics(&m, W[w].w, W[w].h, W[w].ds >= 2 ? W[w].ds : 1.0f, W[w].ds, scale, touch, 0, 0, 0, 0, 0);
+            LayoutConfig c;
+            layout_defaults(&c);
+            c.widescreen = wide;
+            layout_set_top_w(wide ? LAYOUT_WIDE_TOP_W : 400);
+            Layout l;
+            for (int p = 0; p < LAYOUT_PRESET_COUNT; p++)   /* both screens */
+                for (int swap = 0; swap < 2; swap++) {
+                    c.preset = p, c.swap = swap;
+                    layout_compute(&c, W[w].w, W[w].h, &l);
+                    globe_check(&m, &l, 0, seen);
+                }
+            c.preset = LAYOUT_DEFAULT, c.swap = 0, c.single_screen = 1;   /* one screen, the bottom one after Tab */
+            for (c.show_bottom = 0; c.show_bottom < 2; c.show_bottom++) {
+                layout_compute(&c, W[w].w, W[w].h, &l);
+                globe_check(&m, &l, 1, seen);
+            }
+            for (int s = SCREEN_TOP; s <= SCREEN_BOTTOM; s++) {   /* a window each */
+                layout_compute_single(&c, s, W[w].w, W[w].h, &l);
+                globe_check(&m, &l, 0, seen);
+            }
+        }
+    layout_set_top_w(400);
+    menu_lang_set(ML_EN);
+    CHECK(seen[0] > 0 && seen[1] > 0);   /* the narrow windows the rules are for */
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -1481,6 +1558,7 @@ int main(void) {
     test_language_button();
     test_language_picker();
     test_language_row();
+    test_title_globe();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);

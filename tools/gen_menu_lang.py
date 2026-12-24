@@ -43,8 +43,9 @@ ALLOWED = {
 }
 ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 # ... in one function only: the picker is the same in every language, for who cannot read the menu (SPEC 4.2), and the row that
-# opens it has its English name too (4.3)
-ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc'), ('menu_lang_label', '%s (Menu\u00a0language)')}
+# opens it has its English name too (4.3); so is the title screen's globe (14.14)
+ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc'), ('menu_lang_label', '%s (Menu\u00a0language)'),
+              ('menu_open_key', 'Esc'), ('menu_open_key', 'L3')}
 
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)
@@ -55,7 +56,8 @@ SINKS = {'ui_text': 0, 'ui_text_n': 0, 'ui_text_halo': 0, 'ui_text_outlined': 0,
          'ui_text_from_left': 0, 'ui_text_at_right': 0, 'ui_text_drawn': 0, 'ui_text_line': 0, 'ui_text_mode_n': 0, 'ui_text_fit_visual': 0,
          'ui_wrap_visual': 0, 'ui_draw_lang_button': 0, 'ui_draw_lang_picker': 0, 'ui_draw_live_preview': 0, 'ui_header_compute': 0,
          'ui_lang_picker_compute': 0, 'ui_ne_layout_compute_page': 0, 'ui_ne_legend': 0, 'ui_state_note': 0, 'ui_fit_line': 0,
-         'ui_warn_lines': 0, 'ui_footer_note': 0, 'ui_value_px': 0, 'ui_row_measure': 0, 'ui_confirm_px': 0, 'ui_detail_compute': 0}
+         'ui_warn_lines': 0, 'ui_footer_note': 0, 'ui_value_px': 0, 'ui_row_measure': 0, 'ui_confirm_px': 0, 'ui_detail_compute': 0,
+         'ui_title_hint_compute': 0, 'ui_title_globe_compute': 0, 'ui_draw_title_globe': 0}
 # their arguments that take the English text, called name in them: the function compares it, and translates it when it shows it
 ENGLISH_ARG = {'ui_osd_toast': 0, 'ui_osd_on_off': 0}
 # functions that answer with a text of a table of N_(), in English, also for the log: TRV() where it is shown
@@ -64,7 +66,7 @@ ENGLISH = {'bind_action_label', 'layout_preset_name', 'pace_sub_reason_name', 'q
 SCOPES = ('menu_lang_draw', 'menu_lang_entry', 'menu_lang_label', 'menu_slot_hint', 'menu_loss_keys', 'ui_draw_lang_button', 'ui_draw_lang_picker', 'ui_lang_name',
           'UI_SEC_NAMES', 'language_names', 'bind_action_label', 'menu_scoped_label', 'menu_upd_install_label',
           'menu_bind_conflict', 'menu_value_name', 'menu_item_modified', 'menu_help', 'menu_describe_row', 'menu_slot_value', 'menu_pad_legend', 'menu_draw',
-          'menu_title_hint', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
+          'menu_title_hint', 'title_hint_text', 'menu_title_globe', 'ne_draw', 'ui_blit_preview_target', 'ui_draw_live_preview', 'ui_osd_draw',
           'ui_draw_prewarm_card', 'plat_qol_slot_preview', 'pause_help_text', 'qol_cvd_name', 'layout_preset_name', 'NAMES',
           'pace_sub_reason_name', 'update_ui_startup_text', 'update_ui_status_text', 'update_ui_banner_text',
           'update_ui_open_releases', 'ui_state_date', 'ui_percent', 'ui_state_note', 'ui_ne_legend', 'ui_ne_hint_lines', 'UI_NE_*')

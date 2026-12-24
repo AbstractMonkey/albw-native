@@ -21,6 +21,9 @@
  *       still takes a finger as the stylus at its centre
  *   R7  portrait (both screens above the controls): no button over either screen (the circle pad: R2 / R3)
  *   R8  controls hidden (Off, Auto with a controller, ALBW_VPAD=0): no controls, and Back still opens the menu
+ *   R10 the title screen's globe (SPEC-menu-language 11, question 3) is there with the longest language name: whole, clear of
+ *       the title's texts, its touch area inside the window, at least as big as R5 asks, and nowhere where a finger gets a
+ *       control; in portrait not over the bottom screen
  * Over all cases:
  *   R9  no control loses touch area: for each control, the points where a finger touching down gets it (vp_hit
  *       with the bottom screen first, inside the window, on a 4 px grid), added up over every case, and the number
@@ -225,6 +228,43 @@ static int overlaps(float x, float y, float w, float h, const LayoutRect *r) {
     return x < r->x + r->w && r->x < x + w && y < r->y + r->h && r->y < y + h;
 }
 
+/* R10, at three display scales. The settings are those of ui_get_window_metrics on Android */
+static void check_globe(void) {
+    static const float scales[] = {2.0f, 2.625f, 3.5f};
+    for (int k = 0; k < 6; k++) {
+        UiMetrics m;
+        ui_compute_metrics(&m, t_ww, t_wh, 1.0f, scales[k % 3], 100, 1, 0, 0, 0, 0, 0);
+        UiTitleView v = {.area = {0, 0, (float)t_ww, (float)t_wh}};
+        UiRect *at[2] = {&v.top, &v.bottom};
+        for (int s = 0; s < 2; s++)
+            if (g_layout.visible[s]) *at[s] = (UiRect){g_layout.r[s].x, g_layout.r[s].y, g_layout.r[s].w, g_layout.r[s].h};
+        if (g_layout_cfg.single_screen && !t_s2 && !(vp_enabled() && t_wh > t_ww)) v.hint = "Appuyez sur {A} ou Entr\xC3\xA9" "e";
+        vpad_title_view(&v);
+        const char *name = menu_lang_own_name(ML_PT), *key = k < 3 ? NULL : "L3";
+        UiTitleGlobe g;
+        if (!ui_title_globe_compute(&g, &m, &v, name, key)) {
+            FAIL("R10 no room for the globe at scale %.3f", scales[k % 3]);
+            continue;
+        }
+        float minpx = 0.045f * (float)(t_ww < t_wh ? t_ww : t_wh), x1 = g.hit.x + g.hit.w, y1 = g.hit.y + g.hit.h;
+        if (g.hit.x < -0.5f || g.hit.y < -0.5f || x1 > t_ww + 0.5f || y1 > t_wh + 0.5f) FAIL("R10 the globe's touch area leaves the window");
+        if (g.hit.w < minpx || g.hit.h < minpx) FAIL("R10 the globe's touch area is too small");
+        if (ui_text_width(name, g.px) > g.name.w + 0.5f) FAIL("R10 the globe's name is cut");
+        for (int i = 0; i < UI_TITLE_TEXTS; i++) {
+            UiRect t = ui_title_text(&v, i);
+            LayoutRect r = {t.x, t.y, t.w, t.h};
+            if (t.w > 0 && overlaps(g.box.x, g.box.y, g.box.w, g.box.h, &r)) FAIL("R10 the globe covers the title's text %d", i);
+        }
+        if (vp_shown && t_wh > t_ww && !t_s2 && overlaps(g.hit.x, g.hit.y, g.hit.w, g.hit.h, &g_layout.r[SCREEN_BOTTOM]))
+            FAIL("R10 the globe takes touches from the bottom screen in portrait");
+        for (float y = g.hit.y + 0.5f; y < y1; y += AREA_STEP)
+            for (float x = g.hit.x + 0.5f; x < x1; x += AREA_STEP) {
+                int h = vp_hit(x, y, 0);
+                if (h >= 0) { FAIL("R10 the globe takes touches from %s", hit_name(h)); y = y1; break; }
+            }
+    }
+}
+
 /* the checks R1-R7 on the current layout; want_screen: SCREEN must be there (1) or must not (0); want_bottom: the
  * bottom screen must be shown in the window (1) or must not (0) */
 static void check_reach(int want_screen, int want_bottom) {
@@ -289,6 +329,7 @@ static void check_reach(int want_screen, int want_bottom) {
         int h = vp_hit(r->x + r->w / 2, r->y + r->h / 2, 1);
         if (h != VP_STYLUS) FAIL("R6 the bottom screen's centre gets %s, not the stylus", hit_name(h));
     }
+    check_globe();
     if (getenv("UI_REACH_VERBOSE"))
         printf("ok  %-90s %d controls\n", t_case, vp_nbtn);
 }
@@ -370,6 +411,7 @@ int main(void) {
                 if (how == 1) g_layout_cfg.touch_controls = LAYOUT_TOUCH_AUTO, t_pads = 1;
                 if (how == 2) setenv("ALBW_VPAD", "0", 1);
                 relayout(0);
+                check_globe();
                 if (vp_nbtn != 0) FAIL("R8 %d controls shown while hidden", vp_nbtn);
                 vpad_menu_tap();
                 SDL_Event e;

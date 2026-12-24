@@ -1257,6 +1257,14 @@ suite_layout() {
             native/platform/layout.c native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test$m" || return 1
         "$TMP/name_event_test$m" 2> "$TMP/name_event.log" || { cat "$TMP/name_event.log" >&2; return 1; }
+        # ... the title screen's globe is asked before anything else of plat_poll takes a press, and before it reads the mouse
+        # for the game's touch screen; the pictures draw it
+        awk '/^int plat_poll\(void\)/ { p = 1 } p && /^}/ { p = 0 }
+             p && /if \(title_globe_event\(&e\)\) continue;/ { g = NR } p && /if \(vpad_event\(&e\)\)/ { v = NR }
+             p && /if \(plat_layout_event\(&e\)\)/ { l = NR } p && /mb = SDL_GetMouseState/ { m = NR }
+             p && /if \(!title_globe_mouse\(.*mb &= ~SDL_BUTTON_LMASK;/ { b = NR } /^    menu_title_globe\(fbo, l\);/ { d = NR }
+             END { exit !(g && g < v && g < l && m && b == m + 1 && d) }' native/platform/platform.c \
+            || { echo "plat_poll / plat_composite_to do not serve the title screen's globe (menu.c title_globe_event)" >&2; return 1; }
         # ... and as on Android: the touch bridge and the real vpad.c, the background pause too
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -DALBW_ANDROID \
             -Inative/platform -Inative/platform/test -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \

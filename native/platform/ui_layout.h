@@ -406,6 +406,37 @@ int ui_lang_picker_hit(const UiLangPicker *p, float x, float y);   /* an entry, 
  * English is forced */
 const char *ui_lang_name(int lang);
 
+/* The title screen's "Press {A} or Enter" (single-screen mode), in one line on the top screen */
+typedef struct {
+    char  pre[UI_LABEL_BYTES];   /* before the button's picture, after it: without the spaces beside it */
+    const char *post;
+    float px, gap, rad, pre_w, post_w;   /* rad: the button's */
+    UiRect line;                 /* from the first letter to the last, as high as the button */
+} UiTitleHint;
+void ui_title_hint_compute(UiTitleHint *h, UiRect top, const char *text);
+
+/* The globe on the title screen (SPEC-menu-language 11, question 3): globe, the language's own name, the key or button that
+ * opens the menu. In a corner of the window that is clear of the game's title and the port's prompt. */
+#define UI_TITLE_CTL 16
+typedef struct {
+    UiRect area;                 /* where it may stand: the window */
+    UiRect top, bottom;          /* the game's screens in the window; zero size: not shown */
+    const char *hint;            /* the prompt on the top screen; NULL: none */
+    UiRect ctl[UI_TITLE_CTL];    /* where a finger gets an on-screen control */
+    int    ctl_n;
+} UiTitleView;
+typedef struct {
+    UiRect box, globe, name, key;   /* key: zero size where there is no room for it */
+    UiRect hit;                  /* its touch area: up to the corner, finger size with touch; clear of the controls */
+    float  px;
+    int    fb_w, fb_h;
+} UiTitleGlobe;
+/* name: the language shown; key: NULL for none. 1: placed; 0: no room (hit is empty) */
+int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key);
+/* a text in the title's picture (0 .. UI_TITLE_TEXTS - 1) in the window; zero size where its screen is not shown */
+#define UI_TITLE_TEXTS 5
+UiRect ui_title_text(const UiTitleView *v, int i);
+
 /* The size of the section names: one for all six, the largest at which the widest (m.tab_label_em) fits its tab */
 #define UI_TAB_MIN_PX 11.0f
 float ui_tab_px(const UiWorkspaceLayout *wl);

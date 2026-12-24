@@ -1536,8 +1536,42 @@ static void map_layouts(void)
 }
 #endif
 
+/* the title screen: TaskFileSelect in its state 2 of 5, and no fade; whatever task runs otherwise */
+static void title_states(void)
+{
+    _Alignas(4) static uint8_t seq[64], task[256];
+    uint32_t was_seq = data_00712468[0], was_fader = data_00712450[0];
+    int was_blocked = blocked;
+    data_00712468[0] = PTR(seq);
+    data_00712450[0] = 1;
+    blocked = 0;
+    assert(!albw_title_shown());   /* between two tasks */
+    W(seq,0x28) = PTR(task);
+    W(task,0) = DAT_0029d7d0;
+    for (int state = -1; state < 5; ++state) {
+        task[0xC0] = (uint8_t)state;
+        assert(albw_title_shown() == (state == 2));
+        assert(albw_menu_context(1) == MENU_TITLE);
+    }
+    task[0xC0] = 2;
+    blocked = 1;                   /* it fades out to the story's pictures */
+    assert(!albw_title_shown());
+    blocked = 0;
+    data_00712450[0] = 0;
+    assert(!albw_title_shown());
+    data_00712450[0] = 1;
+    W(task,0) = DAT_001e3220;      /* the game: the same byte is something else */
+    assert(!albw_title_shown());
+    W(task,0) = 99;                /* TaskFileFormatCheck ... */
+    assert(!albw_title_shown() && albw_menu_context(1) == MENU_TITLE);
+    data_00712468[0] = 0;
+    assert(!albw_title_shown());
+    data_00712468[0] = was_seq, data_00712450[0] = was_fader, blocked = was_blocked;
+}
+
 int main(void)
 {
+    title_states();
     data_007142C8[0] = PTR(ui);
     data_00712468[0] = PTR(freeze);
     data_0070B850[0] = PTR(manager);

@@ -22,9 +22,8 @@ named symbol. *(verified)* means read in this checkout or run for this SPEC. *(m
 - A globe button with the current language's own name, at the top right of the menu on every section. It opens a list
   where each language is written in its own script. A choice applies at once, with no restart.
 - The way out of a wrong language is the way in: same button, same place, same list, same order, in every language.
-- With the menu open, a mouse alone is enough. **Opening it still takes a key, a controller button or, on a phone, a
-  finger:** no click opens the menu today. A small globe on the title screen that a click or a tap opens is decided and
-  comes as PR 4 (question 3).
+- A mouse or a finger alone is enough: a small globe on the title screen opens that list (question 3; PR 4). Past the title,
+  opening the menu still takes a key, a controller button or, on a phone, a finger.
 - Logs, the bug report and the config files stay in English.
 
 **Decided before this SPEC:** D1 own setting, Auto by default; D2 the globe and the picker; D3 a Chinese font with
@@ -813,7 +812,7 @@ PR 3 players see only clearer help texts and four more letters in names, so no r
 | 1. **Marking** | `menu_lang.*` with an empty table, the script, `TR` everywhere, section 6.4, `ui_fmt`, `ui_detail_compute` and `ui_slot_box` (6.3), `menu_game_language`. `check` accepts no `.po` files | English |
 | 2. **Fonts and text path** | 5.1 to 5.4. The Chinese atlas holds the glossary's characters and the picker's name for now. The wider player-name rule is a commit of its own | English |
 | 3. **Languages** | setting, Auto, button, picker, rows; seven `.po` files; the Chinese atlas baked again from `zh.po`; the documents (section 10). From here `check` demands all seven, complete | all eight |
-| 4. **Globe on the title screen** (small, after PR 3) | the way in for a mouse or a finger that question 3 decides | all eight |
+| 4. **Globe on the title screen** (small, after PR 3) | the way in for a mouse or a finger that question 3 decides (14.14) | all eight |
 
 - All seven languages come in one PR: the search opens the name box and the F-keys reuse the menu's words, so a part of
   them would mix languages in the first minute. The translations can be made and checked (6.6) as soon as PR 1 has
@@ -943,6 +942,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
 | `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
+| for the title's globe (14.14) | `menu_control_test.c`: the five states, a fade, other tasks. `ui_layout_test.c`: 15 windows from 320x200 to 3840x2160, every preset, one screen, a window each, widescreen, eight languages, no key, Esc, L3, three menu sizes, with touch: there, whole, clear of all texts and the notice. `ui_reach_test.c`: rule R10. `name_event_test.c`, also as Android: press, double click, a held button, the eight ways to leave it, a choice, the window closed |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
 **`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved; in PR 2 already) and `langmenu` (open the picker), for
@@ -1066,6 +1066,9 @@ Each has a default, so none stops the work.
      `ui_reach_test` get it;
    - it stands clear of the "Press A or Enter" hint, the update notice (top middle of the top screen) and Android's
      on-screen MENU button, in every window, layout and language; a host test computes all four boxes.
+
+   **Built** (PR 4), as 14.14 says. One thing goes further than the second point: the click opens the menu **with the picker
+   in front**, because who needs the globe cannot read the menu behind it.
 4. **The game's "System" language can differ from the menu's Auto:** on phones nothing sets `LANG`, so a German phone
    gets a German menu over an English game; on Windows the game follows the regional format
    (`windows/loader.c:2788`) and the menu the display language. Default: left as it is here, listed in section 13, and
@@ -1354,3 +1357,29 @@ none in 4.2 million (every 20 px) after it. `menu_fit_test` keeps a part of it t
 card's title cut in Arabic and Chinese at 80%: its two lines are higher than 34 dp there. Two smaller findings: the English menu's
 search did not find the shown "Français", and no test noticed when Android's languages were read as Linux's. The next
 review: a language chosen in a small window made the row higher than the list still showed; the list now scrolls to it.
+
+### 14.14 PR 4: the globe on the title screen
+
+**When.** The game itself says it (`albw_title_shown`, `native/sdk/menu_control.c`): the running task is TaskFileSelect, its state
+machine is in `cState_Wait` (2 of 0 black, 1 the triangles, 2 the logo and "Press A", 3 the logo fades, 4 the file list), and no
+fade runs. No timer and no look at the picture. `at_title()`, which the update notice uses, would not do: it is true in all five
+states and in every task that is not the game. Seen in the real game: the triangles, the file list and the story's pictures, which
+come after about 45 s without a press and are the game's own task as play is, have no globe; after a save state made at the title is
+loaded, and after the return from the story, it is there; with the European and the American ROM.
+
+**Where.** `ui_title_globe_compute`: the window's lower left corner, else the lower right, else an upper one; first with the key,
+then without it, then smaller (11 px, with touch 0.24 of a finger). It must miss the logo, the copyright line, the prompt in its
+language and the bottom screen's "Press A". Below is first because the notice, the toasts and the FPS figure are above: it never moves when
+one of them comes. Android's controls push it along the edge, by all a finger can hit of them; in portrait it stays beside or in the
+top screen's picture. In a window of 320x200 it stands above in three languages, where the notice comes: it waits there until the
+notice has gone (12 s). In smaller windows it is left out where it does not fit.
+
+**What it does.** A press opens the menu with the picker over File. Left without a choice (Esc, B, X, a click beside it), menu and
+picker close together: one step back to the title. After a choice the menu stays, in that language, with the focus on its globe
+button: who came this way sees that there is a menu. The press, and the click that closes the picker, never reach the game, however
+long they are held; nor does the second half of a double click, nor the controller's button that closed it (each of them would
+start the game). It names Esc, or L3 with a controller, only while that is really bound; on Android without a controller nothing,
+as MENU is on the screen. The picker opened by it names keys after a mouse, none after a finger. The update notice stays as it was.
+
+**Not part of it.** It takes no focus: a controller or a keyboard opens the menu with the button it names. It is no picture of the
+game: screenshots of the bug report, save-state previews and the route gate's hashes read the game's own two screens.
