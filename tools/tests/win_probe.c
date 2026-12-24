@@ -192,8 +192,11 @@ static void t_stat(void) {
     check(!mode_of(lx_stat, at("no\\no")) && !mode_of(lx_lstat, at("no\\no")), "stat and lstat: not even the folder");
     char b[16];
     check(lx_readlink(at("sjunc"), b, 1) >= 0, "readlink: a junction is a link");
-    check(lx_readlink(at("s.tmp"), b, 1) < 0 && lx_readlink(at("starget"), b, 1) < 0 && lx_readlink(at("no"), b, 1) < 0,
-          "readlink: a file, a folder, nothing there: no link");
+    check(lx_readlink(at("s.tmp"), b, 1) < 0 && errno == EINVAL && lx_readlink(at("starget"), b, 1) < 0 && errno == EINVAL,
+          "readlink: a file, a folder: no link (EINVAL)");
+    check(lx_readlink(at("no"), b, 1) < 0 && errno == ENOENT && lx_readlink(at("no\\no"), b, 1) < 0 && errno == ENOENT,
+          "readlink: nothing there (ENOENT)");
+    check(lx_readlink(at("s*tmp"), b, 1) < 0 && errno == EIO, "readlink: what cannot be told (EIO)");
     check(lx_readlink("/proc/self/exe", b, sizeof b) == (int)strlen(g_elf_path) && !memcmp(b, g_elf_path, strlen(g_elf_path)),
           "readlink: the program's own name");
     if (CreateSymbolicLinkA(at("slink"), at("s.tmp"), 2)) {
