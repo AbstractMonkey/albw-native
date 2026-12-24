@@ -863,6 +863,41 @@ static void test_selection(void) {
     CHECK(question == MI_LANG);
 }
 
+/* a double press on the language button: the second one does nothing in the picker that came under it, nor in the menu once
+ * that has closed, however late it is found (a slow picture) */
+static void press_ago(int mi, const SDL_Event *before, int n, UiRect r, int ms) {
+    SDL_Event e[12];
+    const SDL_Event press[] = {PRESS(r)};
+    int k = (int)(sizeof press / sizeof *press);
+    memcpy(e, before, (size_t)n * sizeof *e);
+    memcpy(e + n, press, sizeof press);
+    for (int i = 0; i < k; i++) e[n + i].common.timestamp = (uint64_t)ms * 1000000u;
+    ticks += 1000000000ull;   /* the last menu's picker is long gone */
+    run(mi, e, n + k);
+}
+#define PRESS_AGO line = __LINE__, press_ago
+static void test_picker_double(void) {
+    int was = g_layout_cfg.menu_language;
+    UiRect globe = (place(MI_QUIT), g_menu_hdr.lang_hit);
+    RUN(MI_QUIT, EVENTS(PRESS(globe), FRAME(10)));
+    CHECK(picking);
+    UiRect beside = {g_lang_box.panel.x - 8.0f, g_lang_box.panel.y, 4.0f, 4.0f}, on[] = {beside, g_lang_box.close, g_lang_box.entry[ML_FR]};
+    for (int k = 0; k < 3; k++) {   /* the picker came 410 ms ago: pressed 100 ms after that, then 370 ms */
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400)), on[k], 310);
+        if (!picking || menu_lang_get() != ML_EN) FAIL("press %d, 100 ms after the picker came, found late: it is over", k);
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400), FRAME(10)), on[k], 320);
+        if (!picking || menu_lang_get() != ML_EN) FAIL("press %d, 100 ms after the picker came, found one poll late: it is over", k);
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400)), on[k], 40);
+        if (picking || (k == 2) != (menu_lang_get() == ML_FR)) FAIL("press %d, 370 ms after the picker came, did nothing", k);
+        g_layout_cfg.menu_language = was;
+        ui_lang_use(ML_EN);
+    }
+    PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), KEY(ESCAPE), FRAME(10), FRAME(400)), globe, 310);
+    CHECK(ended && !picking);
+    PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), KEY(ESCAPE), FRAME(10), FRAME(400)), globe, 40);
+    CHECK(ended && picking);
+}
+
 /* the question and the language picker: never both */
 static void test_picker(void) {
     UiRect yes = confirm_place(MI_QUIT), globe = g_menu_hdr.lang_hit, row = row_place(MI_QUIT, MI_MENU_LANG);
@@ -1380,6 +1415,7 @@ int main(void) {
     test_presented();
     test_selection();
     test_picker();
+    test_picker_double();
     test_languages();
     test_search();
     test_visible();

@@ -269,7 +269,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - Opened during a search: closing returns to the query; choosing closes the search.
 - If saving fails, the language still applies for this run, and a note says: "The menu language could not be saved. It
   lasts until you close the game."
-- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. A finger is
+- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. It counts when
+  it was made (`menu_confirm_event`), not when a slow picture let it be found (`menu_confirm_test`). A finger is
   judged as it goes down (`vpad_menu_event`), whenever it is lifted, and for sliders, which act at once, too. The second one
   would land beside the picker and close it, or on a row that came under the pointer ("Save state").
 - No "keep this language?" countdown: the way back is short and needs no reading.

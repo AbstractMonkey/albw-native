@@ -217,7 +217,7 @@ static const int full_rows[UI_SEC_COUNT][20] = {   /* 0 ends */
 };
 static void menu_disarm_confirm(void) { g_confirm_mi = -1; }
 static void menu_confirm_poll(void) {}   /* (the questions: menu_confirm_test.c) */
-static void menu_confirm_event(const SDL_Event *e) { g_input_ns = e->common.timestamp; }
+static void menu_confirm_event(const SDL_Event *e) { g_input_ns = e->common.timestamp ? e->common.timestamp : now_ns; }
 static void menu_confirm_shown(bool swapped) { (void)swapped; }
 static void menu_confirm_reset(void) {}
 static void menu_confirm_check(uint64_t now) { (void)now; }

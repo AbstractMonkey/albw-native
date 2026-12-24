@@ -2741,10 +2741,10 @@ static UiLangPicker g_lang_box;   /* its boxes, set by menu_draw */
 static int g_lang_box_valid;      /* ... since it opened */
 static uint64_t g_lang_changed_ns;   /* when it opened or closed */
 
-/* the second click of a double click is not the menu's (or the picker's) that has come under the pointer. (A finger: asked as
- * it goes down, vpad_menu_event) */
+/* the second click of a double click is not the menu's (or the picker's) that has come under the pointer, also when it is
+ * found late: by when it was made (menu_confirm_event). (A finger: asked as it goes down, vpad_menu_event) */
 static int menu_lang_click_early(void) {
-    return g_lang_changed_ns && plat_ticks_ns() - g_lang_changed_ns < 350000000ull;
+    return g_lang_changed_ns && g_input_ns < g_lang_changed_ns + 350000000ull;
 }
 
 static void menu_lang_show(int on) {
