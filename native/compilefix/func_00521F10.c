@@ -22,7 +22,7 @@ float *albw_s012_get(void);   /* s0..s2 of a returned vector (native/runtime/vec
 // GLOBAL DAT_00522154 undefined4
 // GLOBAL DAT_00522158 float
 
-undefined1 func_00521F10(int param_1,float *param_2)
+int func_00521F10(int param_1,float *param_2)
 
 {
   bool bVar1;

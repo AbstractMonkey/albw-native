@@ -274,7 +274,7 @@ llvm-nm --defined-only -g --format=just-symbols "${NATIVE[@]}" | sort -u > $B/na
 if (( BC )); then
     llvm-nm --defined-only --format=just-symbols "${NATIVE[@]}" | sort -u > $B/native_defs.txt
     bc_key GAME_KEY --str "game 1" --str "$ARCH $LDEMU ${ASFLAGS[*]}" \
-        --file tools/link.sh --file tools/gen_data.py --file tools/not_functions.py --file tools/boolret.py \
+        --file tools/link.sh --file tools/gen_data.py --file tools/not_functions.py --file tools/boolret.py --file tools/bool_returns.py \
         --file $B/native_syms.txt --file $B/native_defs.txt --file $B/addr_taken_pool.txt --files-from $B/objs_pre.txt \
         --tree $DEC --tree ../albw-decomp-ai/src --file "$CODE_BIN" --file "$DECOMP_MAP" --file native/extra_functions.json \
         --file decomp/addr_taken.txt --file "${ALBW_BOOLRET_LIST:-decomp/boolret.txt}" \

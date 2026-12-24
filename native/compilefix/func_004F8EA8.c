@@ -35,7 +35,7 @@ extern int DAT_004f93ac;
 // GLOBAL DAT_004f93a8 int
 // GLOBAL DAT_004f93ac int
 
-bool func_004F8EA8(int *param_1,uint param_2,float *param_3)
+int func_004F8EA8(int *param_1,uint param_2,float *param_3)
 
 {
   uint uVar1;

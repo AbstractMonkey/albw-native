@@ -16,7 +16,7 @@ extern int DAT_0052ecfc;
 // GLOBAL DAT_0052ecf8 float
 // GLOBAL DAT_0052ecfc int
 
-bool func_0052EBA0(int param_1,float *param_2)
+int func_0052EBA0(int param_1,float *param_2)
 
 {
   uint uVar1;

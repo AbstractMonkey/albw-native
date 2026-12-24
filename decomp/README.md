@@ -142,8 +142,23 @@ the game's `data_` typeinfo objects. Of the other four, `001683EC` and `004788FC
 spelling, `00261694` moves the game's guard and buffer into a function-local static, and
 `002D455C` narrows a word argument to `s8`.
 
-`boolret.txt` also lists two matched C++ `bool` functions whose adapters the i386 link does not
-generate by itself: `0058A8F0` and its twin `0052F7F4` (the same code, reading `+0x48C` instead of
+`tools/bool_returns.py` (GitHub #151) finds the functions whose paths return a `bool` result in
+different forms, which the older check in `boolret.py` rejects. Those it finds are in `boolret.txt`
+too, so that every compiler's build has them. It sees only machine code: 19 of the 88 it added return
+nothing in the game and only leave such a value in `%eax`, which no caller uses. Thirteen more were
+added by hand after a look at their source, because the code alone does not tell: `001118B8`,
+`0013FE38`, `001AB9C8`, `001C0BD4`, `001DD48C`, `0027B58C`, `002A22CC`, `0037C06C`, `003891E0` (it
+returns the int 0x18, which its adapter keeps), `004F327C`, `005027FC`, `0057D224` and `0053FEF0` (an
+`s8`, sign-extended). Adapters are for decomp functions only: a native `func_<ADDR>`
+returns `int` (`tools/tests/bool_returns_test.py` checks it).
+
+Nine matched functions that return a `u8`, `s8`, `s16` or `u16` are listed by hand too, because
+`boolret.py` reads the declared type only for objects named `func_<ADDR>` and only at the start of a
+line: `0010C3C8`, `0011E6EC`, `00171744`, `002AB1CC`, `00523934`, `00523B24`, `00523C78`, `00524708`
+and `0053F7B0`.
+
+`boolret.txt` also lists two matched C++ `bool` functions whose adapters the i386 link did not
+generate by itself before that: `0058A8F0` and its twin `0052F7F4` (the same code, reading `+0x48C` instead of
 `+0x410`). On their `m10 < 0` path the i386 code returns `setae %al` with a game pointer in the
 upper bits of `%eax`, and their last path ends `andl $0x1, %eax`, which the machine-code check does
 not accept. The ARM returns 0 or 1. The Ghidra texts and `native/compilefix` rewrites that call
