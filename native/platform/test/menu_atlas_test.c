@@ -150,7 +150,7 @@ static int test_unpack(int atlas, uint8_t *plane, int bytes) { return !bad_data 
 #undef ui_atlas_unpack
 
 static char g_menu_note[8], g_menu_note_live[8];
-static int g_osd_count, g_menu_wl_valid;
+static int g_osd_count, g_menu_wl_valid, g_menu_ensured_sec;
 #include "menu_lang_block.inc"
 
 /* ---- */

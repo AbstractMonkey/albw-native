@@ -3445,14 +3445,15 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
 
 /* ALBW_MENU_LANG_BLOCK_BEGIN: to ALBW_MENU_LANG_BLOCK_END (platform/test/menu_atlas_test.c) */
 /* The menu in another language (ML_EN .. ML_ZH) from the next picture on: its atlas, the direction of its texts. Needs the
- * GL context. The selected row stays; texts of the old language (notes, toasts) go, and a queued click finds no row that
- * has moved. (menu_search_items keeps its results by language.) */
+ * GL context. The selected row stays, and in view (it can get higher); texts of the old language (notes, toasts) go, and a
+ * queued click finds no row that has moved. (menu_search_items keeps its results by language.) */
 static MENU_NOINLINE void menu_lang_apply(int lang) {
     int used = ui_lang_use(lang);
     if (used != lang) fprintf(stderr, "menu: %s cannot be drawn: English for this run\n", menu_lang_key(lang));
     g_menu_note[0] = g_menu_note_live[0] = 0;
     g_osd_count = 0;
     g_menu_wl_valid = 0;
+    g_menu_ensured_sec = -1;
 }
 /* ALBW_MENU_LANG_BLOCK_END */
 

@@ -1313,4 +1313,5 @@ The review by another model family: the label was cut at 400x480 and 150% in Chi
 scales, touch, Auto and chosen, eight languages) found 13,415 cut labels in 1.1 million rows (every 40 px) before the rule of 4.3, and
 none in 4.2 million (every 20 px) after it. `menu_fit_test` keeps a part of it that covers each layout. It also found the detail
 card's title cut in Arabic and Chinese at 80%: its two lines are higher than 34 dp there. Two smaller findings: the English menu's
-search did not find the shown "Français", and no test noticed when Android's languages were read as Linux's.
+search did not find the shown "Français", and no test noticed when Android's languages were read as Linux's. The next
+review: a language chosen in a small window made the row higher than the list still showed; the list now scrolls to it.

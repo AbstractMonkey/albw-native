@@ -380,6 +380,40 @@ static void test_language_row_windows(int l) {
     }
 }
 
+/* the menu's change of language (menu.c ALBW_MENU_LANG_BLOCK) */
+static int ui_lang_use(int l) { lang(l); return l; }
+#include "menu_lang_block.inc"
+
+/* A language chosen while the row stands at the lower end of the list: the row can get higher, and stays in view */
+static void test_language_row_change(int l) {
+    static const struct { int w, h, pct; } win[] = { { 320, 400, 150 }, { 320, 240, 150 }, { 400, 240, 150 }, { 400, 480, 150 }, { 640, 480, 120 } };
+    char what[96];
+    at.lang = l, at.win = -1;
+    for (int k = 0; k < LEN(win); k++) {
+        UiMetrics m;
+        state(0, l);
+        g_layout_cfg.menu_language = 0, g_menu_lang_auto = ML_EN;
+        menu_lang_apply(ML_EN);
+        ui_compute_metrics(&m, win[k].w, win[k].h, 1.0f, 1.0f, win[k].pct, 0, 0, 0, 0, 0, 0);
+        snprintf(what, sizeof what, "%dx%d, menu %d%%", win[k].w, win[k].h, win[k].pct);
+        for (int picked = 0; picked < 2; picked++) {
+            int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(UI_SEC_FILE, items, UI_MAX_VISIBLE_ROWS), sel = 0;
+            for (int i = 0; i < n; i++) {
+                menu_describe_row(items[i], rows_of[1][i].label, UI_LABEL_BYTES, rows_of[1][i].value, UI_VALUE_BYTES, &specs[i]);
+                ui_row_measure(&specs[i], &m, rows_of[1][i].label, rows_of[1][i].value);
+                if (items[i] == MI_MENU_LANG) sel = i;
+            }
+            if (!picked) g_menu_scroll_y = 0.0f, g_menu_sel = sel, g_menu_ensured_sel = -1;
+            menu_place_rows(&m, specs, n, 3);
+            const UiRowLayout *r = &g_menu_wl.rows[sel];
+            if (!within(r->row, g_menu_wl.body_clip)) fault(picked ? "the language row after its change" : "the language row before its change", what, r->row.h, g_menu_wl.body_clip.h);
+            if (picked) break;
+            g_layout_cfg.menu_language = l;
+            menu_lang_apply(l);
+        }
+    }
+}
+
 /* the header while a search is on: a box for what is typed, with room for a few letters, and the globe button beside it */
 static void test_search_header(const UiMetrics *m, int l) {
     static const char *const typed[] = { NULL, "v_", "menu language_" };
@@ -680,7 +714,7 @@ int main(int argc, char **argv) {
     for (int l = ML_FR; l < ML_COUNT; l++)
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
-    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_language_row_windows(l), test_search_headers(l);
+    for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_language_row_windows(l), test_language_row_change(l), test_search_headers(l);
     static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
         for (int s = 0; s < LEN(scales); s++)
