@@ -270,7 +270,7 @@ int albw_list_subdirs(const char *d, char (*names)[64], int max) {
     return n;
 }
 /* what menu.c asks of the disk; the fault_at-th call of the kind fault_op fails (fault_stays: and all after it) */
-enum { F_NONE, F_FOPEN, F_OPEN, F_FDOPEN, F_FREAD, F_FWRITE, F_FFLUSH, F_FSYNC, F_FCLOSE, F_RENAME, F_MKDIR, F_STAT, F_LSTAT, F_REMOVE, F_KINDS };
+enum { F_NONE, F_FOPEN, F_OPEN, F_FDOPEN, F_FREAD, F_FWRITE, F_FFLUSH, F_FSYNC, F_FCLOSE, F_RENAME, F_MKDIR, F_STAT, F_LSTAT, F_REMOVE, F_READLINK, F_KINDS };
 static int fault_op, fault_at, fault_stays, faults;
 static FILE *fault_file;   /* the one whose read has failed */
 static void fault(int op, int at, int stays) { fault_op = op, fault_at = at, fault_stays = stays, faults = 0; }
@@ -292,7 +292,18 @@ static const char *vanishes;   /* a file that another program removes while the 
 static int vanish_at;
 static int test_fsync(int fd) { if (vanishes && !--vanish_at) unlink(vanishes); return hit(F_FSYNC) ? -1 : fsync(fd); }
 static int test_fclose(FILE *f) { if (f == fault_file) fault_file = NULL; int rc = fclose(f); return hit(F_FCLOSE) ? EOF : rc; }
-static int test_rename(const char *a, const char *b) { changes(); return hit(F_RENAME) ? -1 : rename(a, b); }
+static const char *at(const char *fmt, ...);
+static int repoints;   /* another program makes the link savedata lead to synced2 once the first copy has a save's place */
+static int test_rename(const char *a, const char *b) {
+    changes();
+    if (hit(F_RENAME) || rename(a, b)) return -1;
+    if (repoints) {
+        repoints = 0;
+        CHECK(!remove(at("save/savedata")) && !symlink("../synced2", at("save/savedata")));
+    }
+    return 0;
+}
+static ssize_t test_readlink(const char *p, char *b, size_t n) { return hit(F_READLINK) ? -1 : readlink(p, b, n); }
 static int test_mkdir(const char *p, int mode) { return hit(F_MKDIR) ? -1 : mkdir(p, (mode_t)mode); }
 static int big_inodes;   /* what is there has an inode number that the 32-bit program's stat cannot report */
 static int too_big(int rc) { if (rc || !big_inodes) return rc; errno = EOVERFLOW; return -1; }
@@ -326,6 +337,7 @@ static int test_fprintf(FILE *f, const char *fmt, ...) {
 #define stat(...) test_stat(__VA_ARGS__)
 #define lstat(...) test_lstat(__VA_ARGS__)
 #define remove(...) test_remove(__VA_ARGS__)
+#define readlink(...) test_readlink(__VA_ARGS__)
 #define fprintf(...) test_fprintf(__VA_ARGS__)
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #include "menu_open_block.inc"
@@ -343,6 +355,7 @@ int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len);
 #undef stat
 #undef lstat
 #undef remove
+#undef readlink
 #undef fprintf
 #undef _exit
 int plat_text_entry(const char *initial, char *out, size_t n, unsigned max_len) { (void)initial, (void)max_len; snprintf(out, n, "%s", ""); return 0; }
@@ -738,6 +751,10 @@ static void test_presented(void) {
     CHECK(g_quit_req);
     RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), WINDOW(FOCUS_LOST), WINDOW(FOCUS_GAINED), FRAME(10), FRAME(400), KEY_IN(RETURN, 1)));
     CHECK(g_quit_req);
+    /* ... only if it does not: after the focus has moved, a key in the other window is a first one again */
+    RUN(MI_QUIT, EVENTS(KEY_IN(RETURN, 2), FRAME(10), FRAME(400), KEY_IN(RETURN, 2), WINDOW(FOCUS_LOST), WINDOW(FOCUS_GAINED), FRAME(10), FRAME(400),
+                        WINDOW(FOCUS_LOST), WINDOW(FOCUS_GAINED), FRAME(10), FRAME(400), KEY_IN(RETURN, 2)));
+    CHECK(!g_quit_req && question == MI_QUIT);
     RUN(MI_QUIT, EVENTS(KEY_IN(ESCAPE, 2)));
     CHECK(!ended && !raised);
     RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME_LOST(10, 2), FRAME_LOST(400, 2), PAD(SOUTH)));   /* the other window's swap */
@@ -1011,6 +1028,25 @@ static void test_save_sets(void) {
     RUN(MI_SET_LOAD, SWITCH);
     CHECK(restarts == 1 && LIVE("a0", "a1", "common") && holds(at("synced/Save_0.bin"), "a0") && files_in(at("save-backup")) == 1);
     CHECK(!lstat(at("save/savedata"), &dir_st) && S_ISLNK(dir_st.st_mode));
+    saves();   /* ... and leads to another folder in the middle of a switch that fails: the switch stays in the one it began in */
+    CHECK(!rename(at("save/savedata"), at("synced")) && !symlink("../synced", at("save/savedata")) && !mkdir(at("synced2"), 0755));
+    put(at("synced2/Save_0.bin"), "other0");
+    choose("a");
+    repoints = 1;
+    fault(F_RENAME, 2, 0);
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(faults && !repoints && !restarts && !strcmp(g_menu_note, "Cannot write Save_1.bin"));
+    fault(0, 0, 0);
+    CHECK(holds(at("synced2/Save_0.bin"), "other0") && files_in(at("synced2")) == 1);
+    CHECK(holds(at("synced/Save_0.bin"), "live0") && holds(at("synced/Save_1.bin"), "live1") && files_in(at("synced")) == 3);
+    saves();   /* a save of which nobody can say whether it is a link */
+    CHECK(!remove(at("save/savedata/Save_1.bin")) && !symlink("../../synced", at("save/savedata/Save_1.bin")));
+    put(at("synced"), "synced");
+    choose("a");
+    fault(F_READLINK, 2, 0);
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(faults && !restarts && !strcmp(g_menu_note, "Cannot write Save_1.bin") && holds(at("synced"), "synced") && files_in(at("save/savedata")) == 3);
+    fault(0, 0, 0);
 
     /* a file that is there and cannot be read (a folder of that name: also for root) */
     saves();

@@ -648,12 +648,18 @@ static MENU_NOINLINE int set_switch(void) {
     char sets[1100], bk[1100], dst[1400], bdir[1300], a[1500], b[1500];
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
+#ifndef ALBW_WINDOWS   /* savedata may be a link: all of this in the folder it leads to now (the Windows loader has no realpath) */
+    char *real = realpath(dst, NULL);
+    if (real && strlen(real) < sizeof dst) strcpy(dst, real);
+    free(real);
+#endif
     for (int k = 0; k < SET_FILES; k++) {
         set_path(a, dst, k, 0);
-        if (readlink(a, b, 1) < 0) continue;   /* (not lstat: EOVERFLOW, see set_file) */
+        /* (not lstat: EOVERFLOW, see set_file) EINVAL: no link. What cannot be told could be one */
+        if (readlink(a, b, 1) < 0 && (errno == EINVAL || errno == ENOENT)) continue;
         /* a save that is a link, to another slot or a synced folder: the player's own arrangement, not ours to undo or to
          * follow. (savedata itself may be one) */
-        fprintf(stderr, "menu: %s is a link: no save folder is loaded over it\n", a);
+        fprintf(stderr, "menu: %s is a link, or cannot be looked at: no save folder is loaded over it\n", a);
         menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
         return 0;
     }
@@ -2409,7 +2415,7 @@ static MENU_NOINLINE void menu_confirm_event(const SDL_Event *e) {
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_SHOWN:
     case SDL_EVENT_DID_ENTER_FOREGROUND:
-        g_confirm_away = 0, g_confirm_shown_ns = 0;
+        g_confirm_away = g_confirm_other = 0, g_confirm_shown_ns = 0;
         break;
     case SDL_EVENT_KEY_DOWN: {
         SDL_Window *mw = menu_window();

@@ -1702,7 +1702,8 @@ static int path_is_link(const char *path) {
     CloseHandle(h);
     return r;
 }
-/* The program's own name; of another link only that it is one (0 bytes: menu.c loads no save folder over a save that is) */
+/* The program's own name; of another link only that it is one (0 bytes: menu.c loads no save folder over a save that is).
+   EINVAL: there, and no link; ENOENT: nothing there; EIO: that cannot be told */
 static int lx_readlink(const char *path, char *buf, size_t n) {
     if (!strcmp(path, "/proc/self/exe")) {
         size_t l = strlen(g_elf_path);
@@ -1710,8 +1711,11 @@ static int lx_readlink(const char *path, char *buf, size_t n) {
         memcpy(buf, g_elf_path, l);
         return (int)l;
     }
-    if (path_is_link(path) > 0) return 0;
-    errno = EINVAL;
+    SetLastError(0);
+    int link = path_is_link(path);
+    if (link > 0) return 0;
+    DWORD e = GetLastError();
+    errno = !link ? EINVAL : e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT : EIO;
     return -1;
 }
 /* The top folder is a link (savedata made a junction by the user): reported once as FTW_SL at level 0 and not
