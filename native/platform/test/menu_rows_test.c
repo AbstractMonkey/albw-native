@@ -488,7 +488,7 @@ static int found(const char *query, int mi) {
     return 0;
 }
 static void search(const char *query, int mi, int want) {
-    if (found(query, mi) != want) FAIL("search \"%s\"%s: item %d is %sfound", query, menu_lang_get() == ML_FR ? " in French" : "", mi, want ? "not " : "");
+    if (found(query, mi) != want) FAIL("search \"%s\" in %s: item %d is %sfound", query, menu_lang_get() == ML_FR ? "French" : "English", mi, want ? "not " : "");
 }
 #define SEARCH line = __LINE__, search
 static void test_search(void) {
@@ -512,7 +512,15 @@ static void test_search(void) {
     SEARCH("save state", MI_SS_SAVE, 1);
     menu_lang_set(ML_FR);
     SEARCH("save state", MI_SS_SAVE, 1);
-    menu_lang_set(ML_EN);
+    /* a language, by the name that the row shows, its own, and by the English one; in the English menu too */
+    for (int menu = ML_EN; menu <= ML_FR; menu++)
+        for (int l = ML_EN; l < ML_COUNT; l++) {
+            menu_lang_set(menu);
+            g_layout_cfg.language = g_layout_cfg.menu_language = l;
+            for (int own = 0; own < 2; own++)
+                for (int k = 0; k < 2; k++) SEARCH(own ? menu_lang_own_name(l) : menu_lang_english_name(l), k ? MI_MENU_LANG : MI_LANG, 1);
+        }
+    reset();
 }
 
 /* ---- toasts */

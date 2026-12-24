@@ -2001,7 +2001,7 @@ static MENU_NOINLINE int menu_search_items(int *out, int max_n) {
                 const char *f[8];
                 UiRowSpec sp;
                 int nf = 0;
-                for (int en = lang == ML_EN; en < 2; en++) {   /* the menu's language, then English */
+                for (int en = 0; en < 2; en++) {   /* the menu's language, then English: a language's name too, which is its own else */
                     int was = menu_lang_force_english(en);
                     menu_describe_row(ids[j], lbl[en], sizeof lbl[en], val[en], sizeof val[en], &sp);
                     f[nf++] = lbl[en], f[nf++] = val[en], f[nf++] = menu_help(ids[j], help[en], sizeof help[en]);
