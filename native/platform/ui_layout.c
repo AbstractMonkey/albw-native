@@ -1592,9 +1592,16 @@ static int ui_overlap(UiRect a, UiRect b, float gap) {
     return b.w > 0.0f && b.h > 0.0f && a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
 }
 
-/* in this corner (1: right, 2: upper), pushed along the edge past the controls there: 1 where it is clear of all texts */
+UiRect ui_fps_box(const UiMetrics *m, float text_w) {
+    float dp = m->scale, w = text_w + 22.0f * dp;
+    return (UiRect){ (float)m->fb_w - m->safe_r - 14.0f * dp - w, m->safe_t + 12.0f * dp, w, 26.0f * dp };
+}
+
+/* at the left or right end of this row (0: the window's lower edge, 1: the top screen's, 2: the window's upper one), pushed
+ * along it past the controls there: 1 where it is clear of all texts, and its touch area of what a press is for: the prompt,
+ * and with `beside` the whole bottom screen, the game's touch screen */
 static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key,
-                             float px, int corner) {
+                             float px, int row, int right, int beside) {
     float edge = ui_minf(10.0f * m->scale, 0.015f * (float)(m->fb_w < m->fb_h ? m->fb_w : m->fb_h));
     float name_w = ui_text_width(name, px), key_w = key ? ui_text_width(key, 0.82f * px) + 0.8f * px : 0.0f;
     float w = 0.6f * px + 1.2f * px + (name_w > 0.0f ? 0.45f * px + name_w : 0.0f) + (key ? 0.6f * px + key_w : 0.0f) + (name_w > 0.0f ? 0.7f : 0.6f) * px;
@@ -1602,21 +1609,26 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
     UiRect a = v->area;
     float r = ui_minf(a.x + a.w, (float)m->fb_w - m->safe_r), b = ui_minf(a.y + a.h, (float)m->fb_h - m->safe_b);
     a.x = ui_maxf(a.x, m->safe_l), a.y = ui_maxf(a.y, m->safe_t);
+    if (row == 1) b = ui_minf(b, v->top.y + v->top.h);
     a.w = r - a.x, a.h = b - a.y;
 
     UiRect hit = { 0, 0, ui_maxf(w + 1.5f * edge, m->touch_px), ui_maxf(h + 1.5f * edge, m->touch_px) };
-    hit.x = corner & 1 ? a.x + a.w - hit.w : a.x;
-    hit.y = corner & 2 ? a.y : a.y + a.h - hit.h;
+    if (hit.w > a.w || hit.h > a.h) return 0;
+    hit.x = right ? a.x + a.w - hit.w : a.x;
+    hit.y = row == 2 ? a.y : a.y + a.h - hit.h;
     for (int i = 0; i < v->ctl_n; i++)
         if (ui_overlap(hit, v->ctl[i], -0.1f)) {
-            hit.x = corner & 1 ? v->ctl[i].x - hit.w : v->ctl[i].x + v->ctl[i].w;
+            hit.x = right ? v->ctl[i].x - hit.w : v->ctl[i].x + v->ctl[i].w;
             i = -1;
             if (hit.x < a.x || hit.x + hit.w > a.x + a.w) return 0;   /* (also ends the search: it only moves one way) */
         }
-    if (hit.x < a.x || hit.y < a.y) return 0;
 
-    UiRect box = { corner & 1 ? hit.x + hit.w - edge - w : hit.x + edge, corner & 2 ? hit.y + edge : hit.y + hit.h - edge - h, w, h };
-    for (int i = 0; i < UI_TITLE_TEXTS; i++) if (ui_overlap(box, ui_title_text(v, i), 0.12f * px)) return 0;
+    UiRect box = { right ? hit.x + hit.w - edge - w : hit.x + edge, row == 2 ? hit.y + edge : hit.y + hit.h - edge - h, w, h };
+    for (int i = 0; i < UI_TITLE_TEXTS; i++) {
+        UiRect t = ui_title_text(v, i);
+        if (ui_overlap(box, t, 0.12f * px) || (i >= UI_TITLE_PROMPT && ui_overlap(hit, t, 0.0f))) return 0;
+    }
+    if (ui_overlap(box, v->fps, 0.12f * px) || (beside && ui_overlap(hit, v->bottom, -0.5f))) return 0;
 
     float x = box.x + 0.6f * px;
     *g = (UiTitleGlobe){ .box = box, .hit = hit, .px = px, .fb_w = m->fb_w, .fb_h = m->fb_h };
@@ -1631,13 +1643,14 @@ UI_NOINLINE int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, cons
     if (m->touch_px > 0.0f) px = ui_maxf(px, 0.30f * m->touch_px), least = ui_maxf(least, 0.24f * m->touch_px);
     UiMetrics whole = *m;   /* the window's edges too */
     whole.safe_l = whole.safe_t = whole.safe_r = whole.safe_b = 0.0f;
-    /* below first: the notices and toasts come at the top. As it is, without the key, smaller; then the globe alone; and last,
-     * where a phone's cut-out and gestures leave no room for that either, up to the edge: a tap works there */
-    for (int pass = 0; pass < 4; pass++)
-        for (int up = 0; up < 4; up += 2)
+    /* below first: the notices and toasts come at the top. As it is, without the key, smaller; then (1) the globe alone; then
+     * (2) the same over the edge of a bottom screen that leaves no room; and last (4), where a phone's cut-out and gestures
+     * leave none for that either, up to the window's edge: a tap works there */
+    for (int pass = 0; pass < 8; pass++)
+        for (int row = 0; row < 3; row++)
             for (int size = key && !(pass & 1) ? 0 : 1; size < 3; size++)
                 for (int right = 0; right < 2; right++)
-                    if (ui_title_globe_at(g, pass < 2 ? m : &whole, v, pass & 1 ? "" : name, size ? NULL : key, size < 2 ? px : least, up + right))
+                    if (ui_title_globe_at(g, pass < 4 ? m : &whole, v, pass & 1 ? "" : name, size ? NULL : key, size < 2 ? px : least, row, right, !(pass & 2)))
                         return 1;
     memset(g, 0, sizeof *g);
     return 0;

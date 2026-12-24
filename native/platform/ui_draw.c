@@ -881,13 +881,25 @@ static UI_DRAW_NOINLINE void ui_osd_state_toast(void) {
 /* ALBW_TOAST_BLOCK_END */
 
 static PaceRate g_osd_rate;   /* the FPS pill: game frames and pictures presented a second (pacing.h) */
+static UiRect g_osd_toasts_box;   /* around the toasts drawn last; empty: none */
+static int ui_osd_window(const Layout *l) {   /* the window these are in */
+    return !g_separate || l->visible[SCREEN_TOP] || !layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
+}
+/* where the FPS pill is, at its widest; empty: not shown */
+static UI_DRAW_NOINLINE UiRect ui_osd_fps_box(const Layout *l) {
+    if (g_layout_cfg.fps_mode != LAYOUT_FPS_OVERLAY || !ui_osd_window(l)) return (UiRect){ 0 };
+    char widest[40];
+    pace_rate_label(widest, sizeof widest, &(PaceRate){ .tick_hz = 8888.8f, .pic_hz = 888.0f }, g_sub.active);
+    UiMetrics m;
+    ui_get_window_metrics(g_separate && !l->visible[SCREEN_TOP] ? win_bottom : win, l->ww, l->wh, &m);
+    return ui_fps_box(&m, ui_text_width(widest, ui_slot_px(UI_BOX_TOAST, &m, (UiRect){ 0 })));
+}
 static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
     if (!l || l->ww <= 0 || l->wh <= 0) return;
 
     /* Check rolling 500ms frame rate sample cleanly across every main-window present */
-    int is_primary = !g_separate || l->visible[SCREEN_TOP] ||
-                     !layout_separate_visible(&g_layout_cfg, SCREEN_TOP);
-    if (!is_primary) return;
+    if (!ui_osd_window(l)) return;
+    g_osd_toasts_box = (UiRect){ 0 };
 
     /* every picture presented counts once (frame_rate 120: the in-between one and the canonical one); game frames only
        in the first composite of a tick (g_comp_repeat: the second one), so the pill reads "60.0 FPS | 120 Hz" */
@@ -927,12 +939,9 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
         float fps = g_osd_rate.tick_hz;
         pace_rate_label(fbuf, sizeof fbuf, &g_osd_rate, g_sub.active);   /* frame_rate 120: "| 120 Hz" (60 while lost) */
         UiCol fcol = fps >= 57.0f ? UI_COL_EMERALD : (fps >= 45.0f ? UI_COL_GOLD : UI_COL_CRIMSON);
-        float tw = ui_text_width(fbuf, px);
-        float pw = tw + 22.0f * dp;
-        float ph = 26.0f * dp;
-        UiRect pr = { (float)l->ww - m.safe_r - 14.0f * dp - pw, m.safe_t + 12.0f * dp, pw, ph };
-        ui_round_rect(pr, ph * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.88f));
-        ui_round_rect_outline(pr, ph * 0.5f, 1.0f * dp, ui_col_alpha(fcol, 0.55f));
+        UiRect pr = ui_fps_box(&m, ui_text_width(fbuf, px));
+        ui_round_rect(pr, pr.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.88f));
+        ui_round_rect_outline(pr, pr.h * 0.5f, 1.0f * dp, ui_col_alpha(fcol, 0.55f));
         ui_text_sign(pr, 10.0f * dp, px, fcol, fbuf);
     }
 
@@ -980,6 +989,10 @@ static UI_DRAW_NOINLINE void ui_osd_draw(const Layout *l) {
             ui_text_clipped_left(vr, 2.0f * dp, tpx, acol, t->value);
         }
         down += ph + 6.0f * dp;
+        UiRect *a = &g_osd_toasts_box;   /* (all in the middle of the window: the widest one's sides) */
+        if (!i) *a = tr;
+        if (tr.w > a->w) a->x = tr.x, a->w = tr.w;
+        a->h = tr.y + ph - a->y;
     }
 
     ui_end();

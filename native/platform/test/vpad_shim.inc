@@ -18,11 +18,13 @@
 typedef uint64_t SDL_FingerID;
 typedef struct SDL_Window SDL_Window;
 enum { SDL_EVENT_KEY_DOWN = 0x300, SDL_EVENT_FINGER_DOWN = 0x700, SDL_EVENT_FINGER_UP, SDL_EVENT_FINGER_MOTION,
-       SDL_EVENT_FINGER_CANCELED };
+       SDL_EVENT_FINGER_CANCELED, SDL_EVENT_MOUSE_BUTTON_DOWN = 0x401 };
 #define SDLK_AC_BACK 0x4000011au
 typedef union {
     uint32_t type;
+    struct { uint32_t type; uint64_t timestamp; } common;
     struct { uint32_t type; uint32_t key; bool repeat; } key;
+    struct { uint32_t type, windowID, which; int button; float x, y; } button;
     struct { uint32_t type; SDL_FingerID fingerID; float x, y; } tfinger;   /* x, y: 0..1 of the window */
 } SDL_Event;
 static SDL_Window *win;   /* none: vpad_portrait_both() goes by the size vpad_layout was given */

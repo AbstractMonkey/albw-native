@@ -22,8 +22,9 @@
  *   R7  portrait (both screens above the controls): no button over either screen (the circle pad: R2 / R3)
  *   R8  controls hidden (Off, Auto with a controller, ALBW_VPAD=0): no controls, and Back still opens the menu
  *   R10 the title screen's globe (SPEC-menu-language 11, question 3) is there with every language's name: whole, clear of
- *       the title's texts, its touch area inside the window, at least as big as R5 asks, and nowhere where a finger gets a
- *       control; in portrait not over the bottom screen
+ *       the title's texts, its touch area inside the window and at least as big as R5 asks. The fingers go through
+ *       title_globe_event and then vpad_event, as in plat_poll: the globe takes all of its touch area, and none that is a
+ *       control's, the prompt's ("Press A", the port's too) or, where there is room beside that, the bottom screen's
  * Over all cases:
  *   R9  no control loses touch area: for each control, the points where a finger touching down gets it (vp_hit
  *       with the bottom screen first, inside the window, on a 4 px grid), added up over every case, and the number
@@ -43,6 +44,20 @@
  * (run it before and after a change and diff the two). Built like vpad_test.c (run_host_tests.sh). */
 #include "vpad_shim.inc"
 #include "vpad.c"
+/* menu.c's part of the globe as it is on Android: from g_title_globe to title_globe_mouse */
+#define ALBW_ANDROID
+#define MENU_NOINLINE __attribute__((noinline))
+enum { SDL_BUTTON_LEFT = 1 };
+#define SDL_TOUCH_MOUSEID 0xffffffffu
+static UiWorkspaceLayout g_menu_wl;
+static SDL_Window *menu_window(void) { return win; }
+static uint32_t SDL_GetWindowID(SDL_Window *w) { (void)w; return 1; }
+static float SDL_GetWindowPixelDensity(SDL_Window *w) { (void)w; return 1.0f; }
+static float uid_maxf(float a, float b) { return a > b ? a : b; }
+static int menu_in_rect(UiRect r, float x, float y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+uint64_t plat_ticks_ns(void) { return 1; }
+int albw_title_shown(void) { return 1; }
+#include "title_globe_block.inc"
 
 static int failures, cases;
 static char t_case[128];
@@ -138,6 +153,7 @@ static uint64_t finding_hash(int k, const char *msg) {
                        if (getenv("UI_REACH_VERBOSE")) printf("known K%d [%s] %s\n", k_ + 1, t_case, m_); } \
         else { fprintf(stderr, "ui_reach_test: [%s] %s\n", t_case, m_); failures++; } } while (0)
 
+enum { VP_GLOBE = 300 };
 static int find_btn(const char *label) {
     for (int i = 0; i < vp_nbtn; i++)
         if (!strcmp(vp_btn[i].label, label)) return i;
@@ -146,6 +162,7 @@ static int find_btn(const char *label) {
 
 static const char *hit_name(int h) {
     if (h == VP_PAD) return "circle pad";
+    if (h == VP_GLOBE) return "the title's globe";
     if (h == VP_STYLUS) return "the bottom screen (stylus)";
     if (h >= 0 && h < vp_nbtn) return vp_btn[h].label;
     return "nothing";
@@ -228,6 +245,20 @@ static int overlaps(float x, float y, float w, float h, const LayoutRect *r) {
     return x < r->x + r->w && r->x < x + w && y < r->y + r->h && r->y < y + h;
 }
 
+/* what a finger that goes down at (x, y) of the title screen gets, as plat_poll hands it on */
+static int title_finger(float x, float y) {
+    SDL_Event e;
+    memset(&e, 0, sizeof e);
+    e.tfinger.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.fingerID = 78;
+    e.tfinger.x = x / (float)t_ww, e.tfinger.y = y / (float)t_wh;
+    vp_nf = g_globe_pressed = 0;
+    int got = title_globe_event(&e) ? g_globe_pressed ? VP_GLOBE : -2 : (vpad_event(&e), vp_f[0].what);
+    vp_nf = g_globe_pressed = 0;
+    vpad_menu_tap(), vpad_screen_tap();
+    return got;
+}
+
 /* R10, at four display scales, in every language and with the edges a phone may report as not safe (SDL_GetWindowSafeArea:
  * the camera's cut-out, on the upright phone's upper edge; where the system's gestures begin; both). The settings are those
  * of ui_get_window_metrics on Android */
@@ -260,21 +291,44 @@ static void check_globe(void) {
         float minpx = 0.045f * (float)(t_ww < t_wh ? t_ww : t_wh), x1 = g.hit.x + g.hit.w, y1 = g.hit.y + g.hit.h;
         if (g.hit.x < -0.5f || g.hit.y < -0.5f || x1 > t_ww + 0.5f || y1 > t_wh + 0.5f) FAIL("R10 the globe's touch area leaves the window");
         if (g.hit.w < minpx || g.hit.h < minpx) FAIL("R10 the globe's touch area is too small");
-        /* (beside a cut-out or the system's gestures the globe may stand alone) */
-        if (g.name.w > 0 || !e ? ui_text_width(name, g.px) > g.name.w + 0.5f : g.key.w > 0) FAIL("R10 the globe's name is cut, language %d", lang);
+        /* (beside a cut-out, the system's gestures or, in landscape, the bottom screen the globe may stand alone) */
+        if (g.name.w > 0 || (!e && !(t_ww >= t_wh && v.bottom.w > 0)) ? ui_text_width(name, g.px) > g.name.w + 0.5f : g.key.w > 0) FAIL("R10 the globe's name is cut, language %d", lang);
         for (int i = 0; i < UI_TITLE_TEXTS; i++) {
             UiRect t = ui_title_text(&v, i);
             LayoutRect r = {t.x, t.y, t.w, t.h};
             if (t.w > 0 && overlaps(g.box.x, g.box.y, g.box.w, g.box.h, &r)) FAIL("R10 the globe covers the title's text %d", i);
         }
-        if (vp_shown && t_wh > t_ww && !t_s2 && overlaps(g.hit.x, g.hit.y, g.hit.w, g.hit.h, &g_layout.r[SCREEN_BOTTOM]))
-            FAIL("R10 the globe takes touches from the bottom screen in portrait");
-        /* (its edges, and every 12 px inside: no control is that small) */
+        g_title_globe = g;
+        /* what a press is for: the middle of each control, and all over the prompt */
+        for (int i = -1; i < vp_nbtn; i++) {
+            float x = i < 0 ? vp_px : vp_btn[i].x, y = i < 0 ? vp_py : vp_btn[i].y;
+            if ((i >= 0 || vp_pr > 0) && title_finger(x, y) != vp_hit(x, y, 1))
+                FAIL("R10 a finger on %s gets %s", hit_name(i < 0 ? VP_PAD : i), hit_name(title_finger(x, y)));
+        }
+        for (int i = UI_TITLE_PROMPT; i < UI_TITLE_TEXTS; i++) {
+            UiRect t = ui_title_text(&v, i);
+            for (int p = 0; t.w > 0 && p < 9 * 5; p++) {
+                float x = t.x + t.w * (float)(p % 9) / 8.0f, y = t.y + t.h * (float)(p / 9) / 4.0f;
+                if (title_finger(x, y) == VP_GLOBE) {
+                    FAIL("R10 a finger on the prompt at %.0f,%.0f gets the globe (scale %.3f, language %d, edges %d)", x, y, ds, lang, e);
+                    break;
+                }
+            }
+        }
+        /* its touch area: its edges, and every 12 px inside (no control is that small) */
+        int over = 0;
         for (float y = g.hit.y; y < y1 + 12.0f; y += 12.0f)
             for (float x = g.hit.x; x < x1 + 12.0f; x += 12.0f) {
-                int h = vp_hit(fminf(x, x1 - 0.5f) + 0.25f, fminf(y, y1 - 0.5f) + 0.25f, 0);
-                if (h >= 0) { FAIL("R10 the globe takes touches from %s", hit_name(h)); y = y1 + 12.0f; break; }
+                float px = fminf(x, x1 - 1.0f) + 0.5f, py = fminf(y, y1 - 1.0f) + 0.5f;
+                int h = vp_hit(px, py, 1), got = title_finger(px, py);
+                if (got == VP_GLOBE && h != VP_STYLUS && h < 0) continue;
+                if (got == VP_GLOBE && h == VP_STYLUS) { over = 1; continue; }
+                FAIL("R10 the globe takes touches from %s, or misses its own: %s", hit_name(h), hit_name(got));
+                y = y1 + 12.0f;
+                break;
             }
+        if (over && (t_wh > t_ww || (e < 3 && v.bottom.h < 0.6f * (float)t_wh)))   /* (else it leaves no room beside it) */
+            FAIL("R10 the globe takes touches from the bottom screen (scale %.3f, language %d, edges %d)", ds, lang, e);
     }
 }
 

@@ -142,7 +142,8 @@ static void input_handle_event(const SDL_Event *e) {
 static int opened_by_pad;
 static int input_menu_by_pad(void) { return opened_by_pad; }
 static int title, held_off;   /* the title screen waits for a press; times all that is held was kept from the game */
-int albw_title_shown(void) { return title; }
+static int no_core, reads_without_core;   /* the app core is given up: the menu's loop and what follows it (plat_end_frame) */
+int albw_title_shown(void) { reads_without_core += no_core; return title; }
 static void input_suppress_held(void) { held_off++; }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
@@ -297,6 +298,7 @@ static void menu_accept(int mi, int dir) { menu_activate(mi, dir); }
 static int zoom = 50;
 static int *slider_ptr(int i, int *lo, int *hi, int *step) { *lo = 0, *hi = 100, *step = 1; return i == MI_ZOOM ? &zoom : NULL; }
 static void menu_slider_set(int i, int v) { (void)i; zoom = v, slides++; }
+static float uid_maxf(float a, float b) { return a > b ? a : b; }
 static float uid_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int input_capture(char *out, size_t n, uint32_t *id) {
     int r = captured;
@@ -1204,6 +1206,8 @@ static void test_picker_fingers(void) {
 static int globe_ev(SDL_Event e) { return title_globe_event(&e); }
 static void globe_open(int by_menu_key) {
     CHECK(!g_menu_open && (by_menu_key || g_globe_pressed));
+    title_globe_frame();
+    no_core = 1;
     g_menu_cur = g_menu_sel = 0;
     g_menu_open = 1;
     menu_opened_by(0);
@@ -1211,14 +1215,94 @@ static void globe_open(int by_menu_key) {
     menu_draw(0, 0);
 }
 /* the menu closed itself: what menu_run does then. At the title, however it closed, nothing that is held is the game's (each of
- * them would start it): the keys, the controllers' buttons, the mouse's until it is let go; nor is a double click's second press */
+ * them would start it): the keys, the controllers' buttons, the mouse's until it is let go or pressed anew */
 static void globe_closed(void) {
     int before = held_off;
     CHECK(!g_menu_open);
     menu_run_end();
+    CHECK(!reads_without_core);
+    no_core = reads_without_core = 0;
     CHECK(!g_globe_pressed && !g_lang_pick && held_off == before + title);
     CHECK(title_globe_mouse(1) == !title && !title_globe_mouse(0) && title_globe_mouse(1) && !title_globe_mouse(0));
-    CHECK(title_globe_event(&(SDL_Event)CLICK(300, 300)) == title && title_globe_mouse(1) == !title && !title_globe_mouse(0));
+}
+/* the press after the one that closed the menu with `by`: taken from the game only as the second half of its double click */
+static SDL_Event moved_by(SDL_Event e, float px, uint64_t ms) {
+#ifdef ALBW_ANDROID
+    e.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.x += e.tfinger.x < 0.5f ? px / (float)full_w : -px / (float)full_w;
+#else
+    e.button.x += e.button.x < 640 ? px : -px;
+#endif
+    e.common.timestamp = now_ns + ms * 1000000ull;
+    return e;
+}
+static void test_press_after_close(void) {
+#ifdef ALBW_ANDROID
+    enum { NEAR = 40, FAR = 160 };
+    #define PRESSED(e) (!globe_ev(e))
+    #define CLOSE_KEY KEY(AC_BACK)
+#else
+    enum { NEAR = 5, FAR = 60 };
+    /* the game reads the button's state after the poll that has the event, also of the first poll after the menu */
+    #define PRESSED(e) (!globe_ev(e) && title_globe_mouse(1))
+    #define CLOSE_KEY KEY(ESCAPE)
+#endif
+    for (int k = 0; k < 9 * 2 * 2; k++) {
+        int by_x = k / 9 % 2;
+        title = k / 18 == 0;
+        later();
+        title_globe_frame();
+        globe_open(1);
+        later();
+        UiRect r = by_x ? g_menu_wl.close_btn : (UiRect){1, 1, 2, 2};
+        SDL_Event by = click(r);
+#ifdef ALBW_ANDROID
+        by = finger(SDL_EVENT_FINGER_UP, 1, r);
+        ev(F_DOWN(r));
+#endif
+        by.common.timestamp = now_ns;
+        SDL_Event next = moved_by(by, k % 9 == 2 || k % 9 == 3 ? FAR : NEAR, k % 9 == 4 ? 360 : 200);
+        if (k % 9 == 8) EV(CLOSE_KEY);   /* closed by a key, the finger or button only near by */
+        else ev(by);
+        CHECK(!g_menu_open);
+        if (k % 9 == 7) ev(next);                      /* the second half came in the poll that closed the menu */
+        globe_closed();
+        now_ns += 400000000ull;
+        switch (k % 9) {
+        case 0: CHECK(PRESSED(next) == !title); break;
+        case 1:                                        /* found late by a slow frame; and only one press is the second */
+            later();
+            CHECK(PRESSED(next) == !title && !title_globe_mouse(0) && PRESSED(next));
+            break;
+        case 5:
+            CHECK(PRESSED(moved_by(by, FAR, 0)) && !title_globe_mouse(0) && PRESSED(next));
+            break;
+        case 6: {                                      /* not the same button */
+            SDL_Event other = next;
+            other.button.which = by.button.which == SDL_TOUCH_MOUSEID ? 0 : SDL_TOUCH_MOUSEID;
+#ifdef ALBW_ANDROID
+            other = (SDL_Event)CLICK(r.x + r.w / 2, r.y + r.h / 2);
+#endif
+            CHECK(!globe_ev(other));
+            break;
+        }
+        default: CHECK(PRESSED(next)); break;          /* elsewhere, too late, after a key */
+        }
+        title_globe_mouse(0);
+    }
+    #undef PRESSED
+    #undef CLOSE_KEY
+    /* a state that was loaded, or the title gone, by the frame after: nothing is taken any more */
+    title = 1;
+    later();
+    globe_open(1);
+    ev((SDL_Event)CLICK(2, 2));
+    globe_closed();
+    g_title_globe.hit = (UiRect){ 10, 690, 120, 24 };
+    title = 0;
+    title_globe_frame();
+    CHECK(g_title_globe.hit.w <= 0 && !globe_ev((SDL_Event)CLICK(2, 2)) && !globe_ev((SDL_Event)CLICK(20, 700)));
+    title_globe_mouse(0);
 }
 static void test_title_globe(void) {
     static const UiRect at = { 10, 690, 120, 24 };
@@ -1270,20 +1354,10 @@ static void test_title_globe(void) {
         }
         globe_closed();
         CHECK(menu_lang_get() == ML_EN && g_layout_cfg.menu_language == ML_EN);
-        /* the second click of a double click, wherever it lands: not the game's, and it opens nothing again */
-        now_ns += 100000000ull;
-        CHECK(globe_ev(beside_it) && globe_ev(on) && !g_globe_pressed && !title_globe_mouse(1));
-        CHECK(!title_globe_mouse(0));
-        /* ... also when a slow frame finds it a second later; a press made then is a new one, whatever its time says */
-        SDL_Event late = on;
-        late.common.timestamp = now_ns;
-        later();
-        CHECK(globe_ev(late) && !g_globe_pressed && !title_globe_mouse(1) && !title_globe_mouse(0));
-        CHECK(!globe_ev(beside_it) && title_globe_mouse(1));
-        late = beside_it;
-        late.common.timestamp = 1;
-        now_ns += 5000000000ull;
-        CHECK(!globe_ev(late) && title_globe_mouse(1));
+        /* at once: a click elsewhere is the game's (test_press_after_close), one on the globe opens it again */
+        CHECK(!globe_ev(beside_it) && title_globe_mouse(1) && !title_globe_mouse(0));
+        CHECK(globe_ev(on) && g_globe_pressed && !title_globe_mouse(1) && !title_globe_mouse(0));
+        g_globe_pressed = 0;
     }
     /* a choice: the menu stays, in that language, the focus on its button; from there everything is as after Esc */
     CHECK(globe_ev(on));
@@ -1335,6 +1409,7 @@ static void test_title_globe(void) {
         globe_closed();
     }
     title = 1;
+    g_title_globe.hit = at;
     /* after a finger no keys are named. (Desktop: SDL's click for it) */
     later();
     SDL_Event tapped = on;
@@ -1354,7 +1429,8 @@ static void test_title_globe(void) {
     later();
     tap(beside());
     globe_closed();
-    CHECK(globe_ev(tapped) && vp_nf == 0);   /* a double tap's second */
+    tapped = finger(SDL_EVENT_FINGER_DOWN, 8, beside());
+    CHECK(globe_ev(tapped) && !g_globe_pressed && vp_nf == 0);   /* a double tap's second */
 #else
     later();
     EV(KEY(ESCAPE));
@@ -1404,6 +1480,7 @@ static void test_menu_language(void) {
     test_picker_fingers();
 #endif
     test_title_globe();
+    test_press_after_close();
     test_globe_key();
     full = 0;
     unlink(cfg_file);

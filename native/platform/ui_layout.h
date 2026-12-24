@@ -424,10 +424,11 @@ typedef struct {
     const char *hint;            /* the prompt on the top screen; NULL: none */
     UiRect ctl[UI_TITLE_CTL];    /* where a finger gets an on-screen control */
     int    ctl_n;
+    UiRect fps;                  /* the FPS figure (ui_fps_box), drawn over the globe; zero size: not shown */
 } UiTitleView;
 typedef struct {
     UiRect box, globe, name, key;   /* key, name: zero size where there is no room for it (the name: only beside a cut-out) */
-    UiRect hit;                  /* its touch area: up to the corner, finger size with touch; clear of the controls */
+    UiRect hit;                  /* its touch area: up to the corner, finger size with touch; clear of the controls and the prompt */
     float  px;
     int    fb_w, fb_h;
 } UiTitleGlobe;
@@ -435,7 +436,10 @@ typedef struct {
 int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key);
 /* a text in the title's picture (0 .. UI_TITLE_TEXTS - 1) in the window; zero size where its screen is not shown */
 #define UI_TITLE_TEXTS 5
+#define UI_TITLE_PROMPT 3   /* from here on "Press A": the bottom screen's, the port's */
 UiRect ui_title_text(const UiTitleView *v, int i);
+/* the FPS figure at the top right of the window, for a text of this width */
+UiRect ui_fps_box(const UiMetrics *m, float text_w);
 
 /* The size of the section names: one for all six, the largest at which the widest (m.tab_label_em) fits its tab */
 #define UI_TAB_MIN_PX 11.0f

@@ -439,7 +439,8 @@ static __attribute__((noinline)) void menu_lang_start(void);
 static __attribute__((noinline)) void menu_opened_by(int tap);
 static __attribute__((noinline)) int title_globe_event(const SDL_Event *e);
 static int title_globe_mouse(int down);
-static int g_globe_pressed;
+static __attribute__((noinline)) void title_globe_frame(void);
+static int g_globe_pressed, g_title_up;
 static void plat_qol_cursor_show(void);
 /* perf metrics (perf.c, #included after qol_plat.c) */
 static void perf_init(void);
@@ -1761,6 +1762,7 @@ static int g_not_playing;   /* an event or the game's pause menu; set by plat_po
 static int at_title(void) {
     return albw_menu_context(player_missing()) == MENU_TITLE;
 }
+static int g_at_title;   /* the same for the pictures, read once a frame (plat_end_frame): some are drawn without the app core */
 
 /* 1 when single-screen mode is actually in effect (one screen shown at a time). Android portrait
  * touch controls draw both screens stacked (vpad.c), and a second display (Android s2_active /
@@ -1817,7 +1819,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
     }
     g_title_hint_drawn = 0;
     Readback *rb = &g_rb[RB_TITLE];
-    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !g_at_title) {
         g_title_prompt = 0; g_title_pending = 0;
         rb_cancel(rb);
         return;
@@ -2106,7 +2108,7 @@ static void skip_composite(GLuint fbo, const Layout *l) {
         return;
     }
     Readback *rb = &g_rb[RB_SKIP];
-    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || g_at_title) {
         g_skip_shown = 0;
         g_skip_seen = 0;
         rb_cancel(rb);
@@ -3084,6 +3086,7 @@ static void plat_ss_reset_ui(void) {
     rb_invalidate_all();
     pause_view_reset();   /* a still picture of the old scene */
     albw_menu_ss_loaded();   /* the held contact against the loaded game's pressed buttons (sdk/menu_control.c) */
+    g_title_up = g_at_title = 0;   /* the old game's; plat_end_frame asks the loaded one before the next picture */
     g_title_prompt = 0;
     g_title_pending = 0;
     g_title_rb_frame = 0;
@@ -4149,6 +4152,8 @@ void plat_end_frame(void) {
             g_title_msg = until > 0 ? shown : NULL;
         }
     }
+    g_at_title = at_title();   /* game memory: here, with the app core, for all of this frame's pictures */
+    title_globe_frame();
     shot_maybe();
     prof_frame();
     SDL_Window *last;   /* presented after the block below starts: may wait for vsync */
