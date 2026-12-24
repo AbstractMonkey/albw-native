@@ -1292,7 +1292,7 @@ suite_layout() {
         # its questions: answered once they have been seen, gone with their row's selection and their time; the save folders'
         # files (menu.c up to its loop's end, on name_event_test.c's SDL). Then as on Android: a finger, Back, the real vpad.c
         sed '/-- Standalone Banner/,$d' native/platform/menu.c > "$TMP/menu_open_block.inc" || return 1
-        sed -n '/^\/\* ---- SDL, as far/,/^static void SDL_GL_SwapWindow/p' native/platform/test/name_event_test.c > "$TMP/sdl_events_block.inc" || return 1
+        sed -n '/^\/\* ---- SDL, as far/,/^static bool SDL_GL_SwapWindow/p' native/platform/test/name_event_test.c > "$TMP/sdl_events_block.inc" || return 1
         grep '^static const UiCol UI_COL_' native/platform/ui_draw.c > "$TMP/ui_colors.inc" || return 1
         grep -q '^static void menu_run(void)' "$TMP/menu_open_block.inc" && ! grep -q '^static .*ne_draw(' "$TMP/menu_open_block.inc" \
             && grep -q '^} SDL_Event;' "$TMP/sdl_events_block.inc" \

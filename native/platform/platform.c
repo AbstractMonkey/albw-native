@@ -42,6 +42,7 @@ __attribute__((weak)) int albw_name_font(void) { return NAME_FONT_STOCK; }
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <signal.h>
 #ifndef ALBW_WINDOWS

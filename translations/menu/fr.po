@@ -483,13 +483,6 @@ msgid "Only some saves were replaced; the old ones are in save-backup/%s"
 msgstr "Seules certaines sauvegardes ont été remplacées ; les anciennes sont dans save-backup/%s"
 
 #. note
-#. a save set is a folder of practice saves; %s is where they go, e.g. "~/.local/share/albw-port/save-sets"
-#: native/platform/menu.c
-#, c-format
-msgid "No save sets: add folders to %s"
-msgstr "Aucun lot de sauvegardes : ajoutez des dossiers dans %s"
-
-#. note
 #. %s is the name of a save set, e.g. "any-percent"
 #: native/platform/menu.c
 #, c-format
@@ -500,6 +493,13 @@ msgstr "Le lot %s ne contient aucun fichier Save_*.bin"
 #: native/platform/menu.c
 msgid "Backup failed: save files left unchanged"
 msgstr "Échec de la copie de secours : fichiers de sauvegarde inchangés"
+
+#. note
+#. a save set is a folder of practice saves; %s is where they go, e.g. "~/.local/share/albw-port/save-sets"
+#: native/platform/menu.c
+#, c-format
+msgid "No save sets: add folders to %s"
+msgstr "Aucun lot de sauvegardes : ajoutez des dossiers dans %s"
 
 #. note
 #. the distance of the camera (the row "Camera zoom out"); Preview is the small picture of the game at the right
