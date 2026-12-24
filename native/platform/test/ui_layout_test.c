@@ -1461,10 +1461,10 @@ static UiRect of_screen(const Layout *l, int s) {
     return l->visible[s] ? (UiRect){ l->r[s].x, l->r[s].y, l->r[s].w, l->r[s].h } : (UiRect){ 0 };
 }
 static void globe_check(const UiMetrics *m, const Layout *l, int single, int *seen) {
-    static const char *const keys[] = { NULL, "Esc", "L3" };
+    static const char *const keys[] = { NULL, "Esc", "L3", "Esc / L3" };
     UiTitleView v = { .area = { 0, 0, (float)m->fb_w, (float)m->fb_h }, .top = of_screen(l, SCREEN_TOP), .bottom = of_screen(l, SCREEN_BOTTOM) };
     if (single) v.hint = TR(CARD, "Press {A} or Enter");
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 4; k++) {
         const char *name = menu_lang_own_name(menu_lang_get());
         UiTitleGlobe g;
         int ok = ui_title_globe_compute(&g, m, &v, name, keys[k]);

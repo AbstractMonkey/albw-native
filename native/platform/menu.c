@@ -2739,7 +2739,7 @@ static int g_lang_pick;           /* the picker is open: it takes the input, ove
 static int g_lang_sel;            /* its selected entry: a value of LayoutConfig.menu_language */
 static UiLangPicker g_lang_box;   /* its boxes, set by menu_draw */
 static int g_lang_box_valid;      /* ... since it opened */
-static uint64_t g_lang_changed_ns;   /* when it opened or closed */
+static uint64_t g_lang_changed_ns;   /* when it opened or closed; also: when the menu closed at the title */
 
 /* the second click of a double click is not the menu's (or the picker's) that has come under the pointer, also when it is
  * found late: by when it was made (menu_confirm_event). (A finger: asked as it goes down, vpad_menu_event) */
@@ -2760,10 +2760,10 @@ static void menu_lang_show(int on) {
  * for who cannot read. A press on it opens the menu with the picker; that, left without a choice, closes the menu too. */
 static UiTitleGlobe g_title_globe;   /* as drawn last (menu_title_globe); empty: not shown */
 static int g_globe_pressed;       /* the menu opens or is open through it, and no language is chosen yet: 1 mouse, 2 finger */
-static int g_globe_mouse;         /* the left button is still down that pressed the globe, or closed what it opened */
+static int g_globe_mouse;         /* the left button is still down that pressed the globe, or closed the menu at the title */
 
 /* plat_poll: 1: the event was the globe's, and the game gets nothing of it. Acts as it goes down, as MENU does. The second
- * press of a double click, after the picker closed, is nobody's either */
+ * press of a double click, after the menu closed, is nobody's either */
 static MENU_NOINLINE int title_globe_event(const SDL_Event *e) {
     float x = 0.0f, y = 0.0f;
     int how = 0;
@@ -2796,7 +2796,8 @@ static int title_globe_mouse(int down) {
     return down && !g_globe_mouse;
 }
 
-/* the key, or the active controller's button, that opens the menu: only the default ones have a short name */
+/* the key and the active controller's button that open the menu: only the default ones have a short name. Both, as in the update
+ * notice: a controller that is plugged in need not be the one in the player's hands */
 static int binding_has(const char *b, const char *element) {
     size_t n = strlen(element);
     for (; *b; b += strcspn(b, ",")) {
@@ -2807,14 +2808,15 @@ static int binding_has(const char *b, const char *element) {
 }
 static MENU_NOINLINE const char *menu_open_key(void) {
     uint32_t pad = input_active_pad(NULL, 0);
+    int esc = 0, l3 = 0;
     char b[IN_BIND_LEN];
-#ifdef ALBW_ANDROID
-    if (!pad) return NULL;   /* the on-screen MENU, Back */
+    for (int a = IN_MENU; a <= IN_QUIT; a++) {
+#ifndef ALBW_ANDROID   /* (there the on-screen MENU, Back) */
+        if (!input_effective_binding(0, (InAction)a, b, sizeof b)) esc |= binding_has(b, "Escape");
 #endif
-    for (int a = IN_MENU; a <= IN_QUIT; a++)
-        if (!input_effective_binding(pad, (InAction)a, b, sizeof b) && binding_has(b, pad ? "leftstick" : "Escape"))
-            return pad ? "L3" : "Esc";
-    return NULL;
+        if (pad && !input_effective_binding(pad, (InAction)a, b, sizeof b)) l3 |= binding_has(b, "leftstick");
+    }
+    return esc && l3 ? "Esc / L3" : esc ? "Esc" : l3 ? "L3" : NULL;
 }
 
 /* from the button, else from the row in File: the focus is there again when the picker closes */
@@ -2849,10 +2851,7 @@ static MENU_NOINLINE void menu_lang_click(float mx, float my) {
     if (!g_lang_box_valid || menu_lang_click_early()) return;
     int at = ui_lang_picker_hit(&g_lang_box, mx, my);
     if (at >= 0) menu_lang_pick(at);
-    else if (at != UI_PICK_NONE) {   /* X, or beside it */
-        g_globe_mouse = g_globe_pressed;
-        menu_lang_cancel();
-    }
+    else if (at != UI_PICK_NONE) menu_lang_cancel();   /* X, or beside it */
 }
 
 static void menu_lang_move(int dx, int dy) {
@@ -2917,11 +2916,7 @@ static MENU_NOINLINE int menu_lang_event(const SDL_Event *e) {
         case SDL_GAMEPAD_BUTTON_EAST:
         case SDL_GAMEPAD_BUTTON_START:
         case SDL_GAMEPAD_BUTTON_BACK:
-        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
-            /* held on, it would start the game from the title screen */
-            if (g_globe_pressed) input_suppress_pad_button_until_release(e->gbutton.which, e->gbutton.button);
-            menu_lang_cancel();
-            break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK: menu_lang_cancel(); break;
         default: break;
         }
         break;
@@ -4117,6 +4112,11 @@ static MENU_NOINLINE void menu_run_end(void) {
     g_slider_drag_mi = -1;   /* a drag the close cut short (L3 / B mid-drag) must not keep the cursor shown */
     g_scroll_drag = 0;
     input_require_fresh_press();   /* MENU still held from closing / bind capture: no instant re-open */
+    if (albw_title_shown()) {   /* there any press starts the game: what closed the menu (B, A or Enter on Resume, a click) is not one */
+        input_suppress_held();
+        g_globe_mouse = 1;   /* (title_globe_mouse: until it is up) */
+        g_lang_changed_ns = plat_ticks_ns();
+    }
 }
 
 static void menu_run(void) {

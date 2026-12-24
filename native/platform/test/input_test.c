@@ -980,6 +980,40 @@ static void test_pad_suppression(void) {
     }
 }
 
+/* input_suppress_held: all that is down now, on the keyboard and every controller, is the game's again only after its own
+ * release; what is pressed later is the game's at once */
+static void test_suppress_held(void) {
+    enum { S = SDL_GAMEPAD_BUTTON_SOUTH, E = SDL_GAMEPAD_BUTTON_EAST };
+    PlatInput pi;
+    uint32_t kb, gp, cp;
+    memset(&pi, 0, sizeof pi);
+    memset(g_keys, 0, sizeof g_keys);
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    memset(g_pad2_btn, 0, sizeof g_pad2_btn);
+    memset(g_pad_axis, 0, sizeof g_pad_axis);
+    input_shutdown();
+    InputConfig def;
+    input_defaults(&def);
+    def.multi = IN_MULTI_ANY;
+    CHECK(input_set_config(&def) == 0);
+    pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD_ID);
+    pad_event(SDL_EVENT_GAMEPAD_ADDED, MOCK_PAD2_ID);
+    g_keys[SDL_SCANCODE_L] = g_keys[SDL_SCANCODE_RETURN] = g_pad_btn[S] = g_pad2_btn[E] = true;
+    CHECK(input_update(&pi, &kb, &gp, &cp) && kb && gp == (KEY_A | KEY_B));
+    input_suppress_held();
+    CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && !gp);
+    g_pad2_btn[S] = true;   /* pressed after it */
+    CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && gp == KEY_B);
+    g_pad2_btn[S] = g_pad2_btn[E] = g_keys[SDL_SCANCODE_RETURN] = false;
+    CHECK(input_update(&pi, &kb, &gp, &cp) && !kb && !gp);
+    g_pad2_btn[E] = g_keys[SDL_SCANCODE_RETURN] = true;
+    CHECK(input_update(&pi, &kb, &gp, &cp) && kb && gp == KEY_A);   /* L and controller 1's button: still held */
+    memset(g_keys, 0, sizeof g_keys);
+    memset(g_pad2_btn, 0, sizeof g_pad2_btn);
+    memset(g_pad_btn, 0, sizeof g_pad_btn);
+    input_shutdown();
+}
+
 /* a key hidden until its release is no part of a MENU combination either: the other key pressed then is the game's */
 static void test_hidden_key_in_chord(void) {
     InputConfig def;
@@ -1107,6 +1141,7 @@ int main(void) {
     test_axis_active_switch();
     test_armed_pad_hotplug();
     test_pad_suppression();
+    test_suppress_held();
     test_hidden_key_in_chord();
     test_menu_stick();
     test_keys_before_close();

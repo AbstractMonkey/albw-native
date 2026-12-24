@@ -141,6 +141,9 @@ static void input_handle_event(const SDL_Event *e) {
 }
 static int opened_by_pad;
 static int input_menu_by_pad(void) { return opened_by_pad; }
+static int title, held_off;   /* the title screen waits for a press; times all that is held was kept from the game */
+int albw_title_shown(void) { return title; }
+static void input_suppress_held(void) { held_off++; }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
 static void input_capture_reset(void) { captured = 0; }
@@ -259,10 +262,10 @@ static void menu_draw(int ww, int wh) {
 }
 static uint32_t active_pad;
 static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return active_pad; }
-static const char *menu_binding, *quit_binding;   /* what opens the menu; NULL: no such controller */
+static const char *menu_binding, *quit_binding;   /* what opens the menu on the keyboard */
+static const char *pad_menu_binding, *pad_quit_binding;   /* ... on the active controller; NULL: it is gone */
 static int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) {
-    (void)id;
-    const char *b = a == IN_MENU ? menu_binding : quit_binding;
+    const char *b = id ? (a == IN_MENU ? pad_menu_binding : pad_quit_binding) : a == IN_MENU ? menu_binding : quit_binding;
     return b ? (snprintf(out, n, "%s", b), 0) : -1;
 }
 static int menu_collect_items(int sec, int *out, int max_n) {
@@ -1207,11 +1210,15 @@ static void globe_open(int by_menu_key) {
     menu_run_begin();
     menu_draw(0, 0);
 }
-/* the menu closed itself: what menu_run does then */
+/* the menu closed itself: what menu_run does then. At the title, however it closed, nothing that is held is the game's (each of
+ * them would start it): the keys, the controllers' buttons, the mouse's until it is let go; nor is a double click's second press */
 static void globe_closed(void) {
+    int before = held_off;
     CHECK(!g_menu_open);
     menu_run_end();
-    CHECK(!g_globe_pressed && !g_lang_pick);
+    CHECK(!g_globe_pressed && !g_lang_pick && held_off == before + title);
+    CHECK(title_globe_mouse(1) == !title && !title_globe_mouse(0) && title_globe_mouse(1) && !title_globe_mouse(0));
+    CHECK(title_globe_event(&(SDL_Event)CLICK(300, 300)) == title && title_globe_mouse(1) == !title && !title_globe_mouse(0));
 }
 static void test_title_globe(void) {
     static const UiRect at = { 10, 690, 120, 24 };
@@ -1219,6 +1226,7 @@ static void test_title_globe(void) {
     g_layout_cfg.menu_language = ML_EN, g_menu_lang_env = -1;
     menu_lang_apply(ML_EN);
     g_menu_open = g_search_on = 0;
+    title = 1;
     later();
     /* not shown: nothing is its */
     g_title_globe = (UiTitleGlobe){ .fb_w = full_w, .fb_h = full_h };
@@ -1250,21 +1258,18 @@ static void test_title_globe(void) {
         }
         CHECK(!title_globe_mouse(0));
         later();
-        keys_off = pads_off = 0;
         switch (how) {
         case 0: EV(KEY(ESCAPE)); break;
-        case 1: EV(PAD(EAST)); CHECK(pads_off == ONE(SDL_GAMEPAD_BUTTON_EAST)); break;
-        case 2: EV(PAD(START)); CHECK(pads_off == ONE(SDL_GAMEPAD_BUTTON_START)); break;
+        case 1: EV(PAD(EAST)); break;
+        case 2: EV(PAD(START)); break;
         case 3: EV(PAD(BACK)); break;
         case 4: EV(PAD(LEFT_STICK)); break;
         case 5: ev(click(g_lang_box.close)); break;
         case 6: ev(click(beside())); break;
         case 7: EV(KEY(AC_BACK)); break;
         }
-        int clicked = how == 5 || how == 6;
         globe_closed();
         CHECK(menu_lang_get() == ML_EN && g_layout_cfg.menu_language == ML_EN);
-        CHECK(title_globe_mouse(1) == !clicked && !title_globe_mouse(0) && title_globe_mouse(1));
         /* the second click of a double click, wherever it lands: not the game's, and it opens nothing again */
         now_ns += 100000000ull;
         CHECK(globe_ev(beside_it) && globe_ev(on) && !g_globe_pressed && !title_globe_mouse(1));
@@ -1308,6 +1313,28 @@ static void test_title_globe(void) {
     CHECK(g_menu_open && !g_lang_pick && !g_menu_lang_focus);
     EV(KEY(ESCAPE));
     globe_closed();
+    /* each way out of the menu itself, opened by its key or left open by a choice; in the game all is as ever */
+    for (int k = 0; k < 6 * 3; k++) {
+        int chosen = k / 6 == 1;
+        title = k / 6 < 2;
+        later();
+        if (chosen) CHECK(globe_ev(on));
+        globe_open(!chosen);
+        later();
+        if (chosen) ev(click(g_lang_box.entry[ML_EN]));
+        CHECK(g_menu_open && !g_lang_pick);
+        later();
+        switch (k % 6) {
+        case 0: EV(KEY(ESCAPE)); break;
+        case 1: EV(PAD(EAST)); break;
+        case 2: EV(PAD(START)); break;
+        case 3: EV(PAD(LEFT_STICK)); break;
+        case 4: ev(click(g_menu_wl.close_btn)); break;
+        case 5: EV(CLICK(2, 2)); break;   /* beside the menu */
+        }
+        globe_closed();
+    }
+    title = 1;
     /* after a finger no keys are named. (Desktop: SDL's click for it) */
     later();
     SDL_Event tapped = on;
@@ -1334,22 +1361,26 @@ static void test_title_globe(void) {
     globe_closed();
 #endif
     g_title_globe.hit = (UiRect){ 0 };
+    title = 0;
     menu_lang_apply(ML_EN);
 }
 
-/* what it says beside the name: only what really opens the menu */
+/* what it says beside the name: all that really opens the menu, also the key while a controller is only plugged in */
 static void test_globe_key(void) {
-    static const struct { uint32_t pad; const char *menu, *quit, *want; } K[] = {
-        { 0, "F1", "Escape", "Esc" }, { 0, "Escape", "", "Esc" }, { 0, "F1", "Q, Escape", "Esc" }, { 0, "F1", "Escape&Q", "" },
-        { 0, "F1", "none", "" }, { 0, "", "", "" }, { 0, "Escape2", "F2,Escape,Q", "Esc" }, { 0, " , ", ",", "" },
-        { 7, "guide, leftstick", "", "L3" }, { 7, "leftstick", "", "L3" }, { 7, "guide", "", "" }, { 7, "leftstick&start", "back", "" },
-        { 7, "guide", "leftstick", "L3" }, { 7, NULL, NULL, "" },
+    static const struct { const char *menu, *quit, *pad_menu, *pad_quit; int pad; const char *want; } K[] = {
+        { "F1", "Escape", "", "", 0, "Esc" }, { "Escape", "", "", "", 0, "Esc" }, { "F1", "Q, Escape", "", "", 0, "Esc" },
+        { "F1", "Escape&Q", "", "", 0, "" }, { "F1", "none", "", "", 0, "" }, { "", "", "", "", 0, "" }, { " , ", ",", "", "", 0, "" },
+        { "Escape2", "F2,Escape,Q", "", "", 0, "Esc" }, { "F1", "Escape", "leftstick", "", 0, "Esc" },
+        { "F1", "Escape", "guide, leftstick", "", 1, "Esc / L3" }, { "F1", "Escape", "guide", "leftstick", 1, "Esc / L3" },
+        { "F1", "Q", "leftstick", "", 1, "L3" }, { "F1", "Escape", "guide", "", 1, "Esc" }, { "F1", "Escape", "leftstick&start", "back", 1, "Esc" },
+        { "F1", "Escape", NULL, NULL, 1, "Esc" }, { "F1", "Q", "guide", "", 1, "" },
     };
     for (size_t i = 0; i < sizeof K / sizeof *K; i++) {
-        active_pad = K[i].pad, menu_binding = K[i].menu, quit_binding = K[i].quit;
+        active_pad = K[i].pad ? 7 : 0, menu_binding = K[i].menu, quit_binding = K[i].quit;
+        pad_menu_binding = K[i].pad_menu, pad_quit_binding = K[i].pad_quit;
         const char *k = menu_open_key(), *want = K[i].want;
 #ifdef ALBW_ANDROID
-        if (!K[i].pad) want = "";   /* MENU is on the screen */
+        want = strstr(want, "L3") ? "L3" : "";   /* MENU is on the screen, or a controller is in use */
 #endif
         CHECK(!strcmp(k ? k : "", want));
         if (strcmp(k ? k : "", want)) fprintf(stderr, "  case %zu: %s\n", i, k ? k : "nothing");

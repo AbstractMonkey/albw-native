@@ -942,7 +942,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
 | `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
-| for the title's globe (14.14) | `menu_control_test.c`: the five states, a fade, other tasks. `ui_layout_test.c`: 15 windows from 320x200 to 3840x2160, every preset, one screen, a window each, widescreen, eight languages, no key, Esc, L3, three menu sizes, with touch: there, whole, clear of all texts and the notice. `ui_reach_test.c`: rule R10. `name_event_test.c`, also as Android: press, double click, a held button, the eight ways to leave it, a choice, the window closed |
+| for the title's globe (14.14) | `menu_control_test.c`: the five states, a fade, other tasks. `ui_layout_test.c`: 15 windows from 320x200 to 3840x2160, every preset, one screen, a window each, widescreen, eight languages, no key, Esc, L3, both, three menu sizes, with touch: there, whole, clear of all texts and the notice. `ui_reach_test.c`: rule R10, also with a cut-out and gesture edges. `name_event_test.c`, also as Android: press, double click, a held button, the eight ways to leave it, a choice, the ways out of the menu after it and after Esc, the window closed. `input_test.c`: what is held is hidden until its release |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
 **`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved; in PR 2 already) and `langmenu` (open the picker), for
@@ -1372,14 +1372,17 @@ then without it, then smaller (11 px, with touch 0.24 of a finger). It must miss
 language and the bottom screen's "Press A". Below is first because the notice, the toasts and the FPS figure are above: it never moves when
 one of them comes. Android's controls push it along the edge, by all a finger can hit of them; in portrait it stays beside or in the
 top screen's picture. In a window of 320x200 it stands above in three languages, where the notice comes: it waits there until the
-notice has gone (12 s). In smaller windows it is left out where it does not fit.
+notice has gone (12 s). It also keeps clear of the edges a phone reports as not safe (the camera's cut-out, where the system's
+gestures begin). Where that leaves no room for the name, the globe stands alone; where not even for that, it uses the gesture
+edges too, in which a tap works. In smaller windows it is left out where it does not fit.
 
 **What it does.** A press opens the menu with the picker over File. Left without a choice (Esc, B, X, a click beside it), menu and
 picker close together: one step back to the title. After a choice the menu stays, in that language, with the focus on its globe
-button: who came this way sees that there is a menu. The press, and the click that closes the picker, never reach the game, however
-long they are held; nor does the second half of a double click, nor the controller's button that closed it (each of them would
-start the game). It names Esc, or L3 with a controller, only while that is really bound; on Android without a controller nothing,
-as MENU is on the screen. The picker opened by it names keys after a mouse, none after a finger. The update notice stays as it was.
+button: who came this way sees that there is a menu. The press never reaches the game, however long it is held. The same holds for
+whatever closes the menu at the title, by the globe or by its key, with a choice or without: the click, the key, the controller's
+button and the second half of a double click are not the game's (each of them would start it; `menu_run_end`). It names what is
+really bound: Esc, "Esc / L3" with a controller connected, as the update notice does, because the one that is plugged in need not
+be the one in the player's hands; on Android only L3, and nothing without a controller, as MENU is on the screen. The picker opened by it names keys after a mouse, none after a finger. The update notice stays as it was.
 
 **Not part of it.** It takes no focus: a controller or a keyboard opens the menu with the button it names. It is no picture of the
 game: screenshots of the bug report, save-state previews and the route gate's hashes read the game's own two screens.

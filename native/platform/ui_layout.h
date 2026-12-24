@@ -426,7 +426,7 @@ typedef struct {
     int    ctl_n;
 } UiTitleView;
 typedef struct {
-    UiRect box, globe, name, key;   /* key: zero size where there is no room for it */
+    UiRect box, globe, name, key;   /* key, name: zero size where there is no room for it (the name: only beside a cut-out) */
     UiRect hit;                  /* its touch area: up to the corner, finger size with touch; clear of the controls */
     float  px;
     int    fb_w, fb_h;

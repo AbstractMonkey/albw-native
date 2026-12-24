@@ -1597,7 +1597,8 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
                              float px, int corner) {
     float edge = ui_minf(10.0f * m->scale, 0.015f * (float)(m->fb_w < m->fb_h ? m->fb_w : m->fb_h));
     float name_w = ui_text_width(name, px), key_w = key ? ui_text_width(key, 0.82f * px) + 0.8f * px : 0.0f;
-    float w = 0.6f * px + 1.2f * px + 0.45f * px + name_w + (key ? 0.6f * px + key_w : 0.0f) + 0.7f * px, h = 1.8f * px;
+    float w = 0.6f * px + 1.2f * px + (name_w > 0.0f ? 0.45f * px + name_w : 0.0f) + (key ? 0.6f * px + key_w : 0.0f) + (name_w > 0.0f ? 0.7f : 0.6f) * px;
+    float h = 1.8f * px;
     UiRect a = v->area;
     float r = ui_minf(a.x + a.w, (float)m->fb_w - m->safe_r), b = ui_minf(a.y + a.h, (float)m->fb_h - m->safe_b);
     a.x = ui_maxf(a.x, m->safe_l), a.y = ui_maxf(a.y, m->safe_t);
@@ -1620,7 +1621,7 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
     float x = box.x + 0.6f * px;
     *g = (UiTitleGlobe){ .box = box, .hit = hit, .px = px, .fb_w = m->fb_w, .fb_h = m->fb_h };
     g->globe = (UiRect){ x, box.y + (h - 1.2f * px) * 0.5f, 1.2f * px, 1.2f * px };
-    g->name = (UiRect){ x + 1.65f * px, box.y, name_w, h };
+    if (name_w > 0.0f) g->name = (UiRect){ x + 1.65f * px, box.y, name_w, h };
     if (key) g->key = (UiRect){ g->name.x + name_w + 0.6f * px, box.y + 0.25f * px, key_w, h - 0.5f * px };
     return 1;
 }
@@ -1628,11 +1629,16 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
 UI_NOINLINE int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key) {
     float px = ui_dp_px(m, ui_text_dp(13.0f)), least = ui_small_px(m);
     if (m->touch_px > 0.0f) px = ui_maxf(px, 0.30f * m->touch_px), least = ui_maxf(least, 0.24f * m->touch_px);
-    /* below first: the notices and toasts come at the top. As it is, without the key, smaller */
-    for (int up = 0; up < 4; up += 2)
-        for (int size = key ? 0 : 1; size < 3; size++)
-            for (int right = 0; right < 2; right++)
-                if (ui_title_globe_at(g, m, v, name, size ? NULL : key, size < 2 ? px : least, up + right)) return 1;
+    UiMetrics whole = *m;   /* the window's edges too */
+    whole.safe_l = whole.safe_t = whole.safe_r = whole.safe_b = 0.0f;
+    /* below first: the notices and toasts come at the top. As it is, without the key, smaller; then the globe alone; and last,
+     * where a phone's cut-out and gestures leave no room for that either, up to the edge: a tap works there */
+    for (int pass = 0; pass < 4; pass++)
+        for (int up = 0; up < 4; up += 2)
+            for (int size = key && !(pass & 1) ? 0 : 1; size < 3; size++)
+                for (int right = 0; right < 2; right++)
+                    if (ui_title_globe_at(g, pass < 2 ? m : &whole, v, pass & 1 ? "" : name, size ? NULL : key, size < 2 ? px : least, up + right))
+                        return 1;
     memset(g, 0, sizeof *g);
     return 0;
 }

@@ -45,7 +45,7 @@ ALLOWED_TEXTS = {t for texts in ALLOWED.values() for t in texts}
 # ... in one function only: the picker is the same in every language, for who cannot read the menu (SPEC 4.2), and the row that
 # opens it has its English name too (4.3); so is the title screen's globe (14.14)
 ALLOWED_IN = {('menu_lang_draw', 'Enter'), ('menu_lang_draw', 'Esc'), ('menu_lang_label', '%s (Menu\u00a0language)'),
-              ('menu_open_key', 'Esc'), ('menu_open_key', 'L3')}
+              ('menu_open_key', 'Esc'), ('menu_open_key', 'L3'), ('menu_open_key', 'Esc / L3')}
 
 # ---------------------------------------------------------------------- where the code shows text
 # calls whose string arguments are shown (from this argument on)

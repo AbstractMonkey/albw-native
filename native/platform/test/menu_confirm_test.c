@@ -255,6 +255,8 @@ int input_menu_stick(void) { return 0; }
 void input_suppress_scancode_until_release(int sc) { (void)sc; }
 void input_suppress_pad_button_until_release(uint32_t id, int b) { (void)id, (void)b; }
 void input_require_fresh_press(void) {}
+void input_suppress_held(void) {}
+int albw_title_shown(void) { return 0; }
 void input_capture_reset(void) {}
 int input_pad_count(void) { return 0; }
 int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void)id; return 0; }

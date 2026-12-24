@@ -21,7 +21,7 @@
  *       still takes a finger as the stylus at its centre
  *   R7  portrait (both screens above the controls): no button over either screen (the circle pad: R2 / R3)
  *   R8  controls hidden (Off, Auto with a controller, ALBW_VPAD=0): no controls, and Back still opens the menu
- *   R10 the title screen's globe (SPEC-menu-language 11, question 3) is there with the longest language name: whole, clear of
+ *   R10 the title screen's globe (SPEC-menu-language 11, question 3) is there with every language's name: whole, clear of
  *       the title's texts, its touch area inside the window, at least as big as R5 asks, and nowhere where a finger gets a
  *       control; in portrait not over the bottom screen
  * Over all cases:
@@ -228,28 +228,40 @@ static int overlaps(float x, float y, float w, float h, const LayoutRect *r) {
     return x < r->x + r->w && r->x < x + w && y < r->y + r->h && r->y < y + h;
 }
 
-/* R10, at three display scales. The settings are those of ui_get_window_metrics on Android */
+/* R10, at four display scales, in every language and with the edges a phone may report as not safe (SDL_GetWindowSafeArea:
+ * the camera's cut-out, on the upright phone's upper edge; where the system's gestures begin; both). The settings are those
+ * of ui_get_window_metrics on Android */
 static void check_globe(void) {
-    static const float scales[] = {2.0f, 2.625f, 3.5f};
-    for (int k = 0; k < 6; k++) {
+    static const float scales[] = {2.0f, 2.625f, 3.0f, 3.5f};
+    static const struct { int cut, l, t, r, b; } edges[] = {{0, 0, 0, 0, 0}, {52, 0, 0, 0, 0}, {-52, 0, 0, 0, 0}, {0, 30, 24, 30, 32}, {52, 30, 24, 30, 32}};
+    for (int k = 0; k < 4 * 2 * 5 * (ML_COUNT - 1); k++) {
+        float ds = scales[k % 4];
+        int e = k / 8 % 5, cut = (int)((float)edges[e].cut * ds), up = t_wh > t_ww;
+        int in[4] = {(int)(edges[e].l * ds), (int)(edges[e].t * ds), (int)(edges[e].r * ds), (int)(edges[e].b * ds)};
+        if (up ? cut > in[1] : cut > in[0]) in[up ? 1 : 0] = cut;
+        if (cut < 0) in[up ? 3 : 2] = -cut;   /* the phone the other way round */
         UiMetrics m;
-        ui_compute_metrics(&m, t_ww, t_wh, 1.0f, scales[k % 3], 100, 1, 0, 0, 0, 0, 0);
+        ui_compute_metrics(&m, t_ww, t_wh, 1.0f, ds, 100, 1, 0, in[0], in[1], in[2], in[3]);
         UiTitleView v = {.area = {0, 0, (float)t_ww, (float)t_wh}};
         UiRect *at[2] = {&v.top, &v.bottom};
         for (int s = 0; s < 2; s++)
             if (g_layout.visible[s]) *at[s] = (UiRect){g_layout.r[s].x, g_layout.r[s].y, g_layout.r[s].w, g_layout.r[s].h};
         if (g_layout_cfg.single_screen && !t_s2 && !(vp_enabled() && t_wh > t_ww)) v.hint = "Appuyez sur {A} ou Entr\xC3\xA9" "e";
         vpad_title_view(&v);
-        const char *name = menu_lang_own_name(ML_PT), *key = k < 3 ? NULL : "L3";
+        int lang = ML_EN + k / 40;
+        const char *name = menu_lang_own_name(lang), *key = k / 4 % 2 ? "L3" : NULL;
         UiTitleGlobe g;
         if (!ui_title_globe_compute(&g, &m, &v, name, key)) {
-            FAIL("R10 no room for the globe at scale %.3f", scales[k % 3]);
+            FAIL("R10 no room for the globe at scale %.3f, language %d, edges %d", ds, lang, e);
             continue;
         }
+        if (e < 3 && (g.box.x < in[0] - 0.5f || g.box.y < in[1] - 0.5f || g.box.x + g.box.w > t_ww - in[2] + 0.5f || g.box.y + g.box.h > t_wh - in[3] + 0.5f))
+            FAIL("R10 the globe is under the camera, language %d", lang);
         float minpx = 0.045f * (float)(t_ww < t_wh ? t_ww : t_wh), x1 = g.hit.x + g.hit.w, y1 = g.hit.y + g.hit.h;
         if (g.hit.x < -0.5f || g.hit.y < -0.5f || x1 > t_ww + 0.5f || y1 > t_wh + 0.5f) FAIL("R10 the globe's touch area leaves the window");
         if (g.hit.w < minpx || g.hit.h < minpx) FAIL("R10 the globe's touch area is too small");
-        if (ui_text_width(name, g.px) > g.name.w + 0.5f) FAIL("R10 the globe's name is cut");
+        /* (beside a cut-out or the system's gestures the globe may stand alone) */
+        if (g.name.w > 0 || !e ? ui_text_width(name, g.px) > g.name.w + 0.5f : g.key.w > 0) FAIL("R10 the globe's name is cut, language %d", lang);
         for (int i = 0; i < UI_TITLE_TEXTS; i++) {
             UiRect t = ui_title_text(&v, i);
             LayoutRect r = {t.x, t.y, t.w, t.h};
@@ -257,10 +269,11 @@ static void check_globe(void) {
         }
         if (vp_shown && t_wh > t_ww && !t_s2 && overlaps(g.hit.x, g.hit.y, g.hit.w, g.hit.h, &g_layout.r[SCREEN_BOTTOM]))
             FAIL("R10 the globe takes touches from the bottom screen in portrait");
-        for (float y = g.hit.y + 0.5f; y < y1; y += AREA_STEP)
-            for (float x = g.hit.x + 0.5f; x < x1; x += AREA_STEP) {
-                int h = vp_hit(x, y, 0);
-                if (h >= 0) { FAIL("R10 the globe takes touches from %s", hit_name(h)); y = y1; break; }
+        /* (its edges, and every 12 px inside: no control is that small) */
+        for (float y = g.hit.y; y < y1 + 12.0f; y += 12.0f)
+            for (float x = g.hit.x; x < x1 + 12.0f; x += 12.0f) {
+                int h = vp_hit(fminf(x, x1 - 0.5f) + 0.25f, fminf(y, y1 - 0.5f) + 0.25f, 0);
+                if (h >= 0) { FAIL("R10 the globe takes touches from %s", hit_name(h)); y = y1 + 12.0f; break; }
             }
     }
 }

@@ -694,7 +694,7 @@ static UI_DRAW_NOINLINE void ui_draw_title_globe(const UiTitleGlobe *g, const ch
     ui_round_rect(g->box, g->box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, hover ? 0.94f : 0.86f));
     ui_round_rect_outline(g->box, g->box.h * 0.5f, line, hover ? UI_COL_BORDER_HI : UI_COL_BORDER);
     ui_draw_globe(g->globe, c);
-    ui_text_from_left((UiRect){ g->name.x, g->name.y, g->name.w + 1.0f, g->name.h }, g->name.x, g->px, c, name);
+    if (g->name.w > 0.0f) ui_text_from_left((UiRect){ g->name.x, g->name.y, g->name.w + 1.0f, g->name.h }, g->name.x, g->px, c, name);
     if (g->key.w <= 0.0f) return;
     ui_round_rect_outline(g->key, 0.3f * g->px, line, UI_COL_INK_DIM);
     ui_text_sign(g->key, 0.4f * g->px, 0.82f * g->px, c, key);

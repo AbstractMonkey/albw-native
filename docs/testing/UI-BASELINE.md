@@ -27,7 +27,7 @@ checked by hand, using the checklist in section 5.
 | Single-screen mode on/off | F9 | Esc menu > Screens | Esc menu > Screens |
 | Save / load state | Esc menu > File (and the F-keys) | Esc menu > File | Esc menu > File |
 | Game language | Esc menu > File > Game language > Restart | same | same |
-| Menu language from the title screen, by mouse or finger alone (nothing to read) | mouse: click the globe with the language's name in the window's corner: the list of languages; with a keyboard Esc, the key it names, opens the menu (next row) | L3, the button it names, opens the menu (next row) | tap the globe |
+| Menu language from the title screen, by mouse or finger alone (nothing to read) | mouse: click the globe with the language's name in the window's corner: the list of languages; with a keyboard Esc, the key it names, opens the menu (next row) | L3, which it names too with a controller connected, opens the menu (next row) | tap the globe |
 | Menu language | in the Esc menu: Up from the first row (from anywhere: Tab, then Up), Enter; or click the globe at the top right; or File > Menu language (the row has this English name in every language) | Up from the first row (from anywhere: LB or RB, then Up), confirm; or File > Menu language | tap the globe; or File > Menu language |
 | Name box (the game's name entry, a new file); with the game language Arabic, its Arabic letters show first | type the name, with the accented letters the game's font has (an Arabic keyboard layout types Arabic); Tab switches Arabic / Latin letters (Arabic only); Return OK, Esc cancel | Up/Down change the letter, Right/A add, Left/B delete, Y switches Arabic / Latin (Arabic only), Start OK, Back cancel | tap the letters; the عربي / ABC key switches (Arabic only) |
 | On-screen controls on/off/auto | – | – | Esc menu > Screens > On-screen controls |
@@ -63,7 +63,7 @@ checked by hand, using the checklist in section 5.
 | R6 | The bottom screen is shown where the mode shows it (every two-screen preset but Top only, portrait, the bottom screen up, the bottom menu open; not with the top screen up or a second display), and there it takes a finger at its centre. |
 | R7 | Portrait: no button covers either screen (the circle pad is held to R2 and R3). |
 | R8 | Hidden controls: none are drawn, and Back still opens the Esc menu. |
-| R10 | The title screen's globe is there, with the longest name whole, clear of the title's texts and prompt. Its touch area is inside the window, meets R5's minimum and takes no touch from any control; in portrait none from the bottom screen either. In landscape it wins over the bottom screen, like a window's button. |
+| R10 | The title screen's globe is there, with the language's name whole, clear of the title's texts and prompt; beside a camera's cut-out or the system's gesture edges, where there is no room for the name, the globe alone. Its touch area is inside the window, meets R5's minimum and takes no touch from any control; in portrait none from the bottom screen either. In landscape it wins over the bottom screen, like a window's button. |
 
 **Over all cases:**
 
@@ -132,7 +132,8 @@ button name that does not exist.
 6. **Language:** set Game language to Arabic, then Restart. Check the text, then switch back.
    - With Menu language on Auto the menu is Arabic then too. Bring it back to English with the globe, without reading.
    - At the title, tap the globe: the list of languages opens. Tap beside it: the title is there again and the game has not
-     started. Tap the globe again, choose a language: the menu is in it. In landscape and portrait, clear of every button.
+     started. Tap the globe again, choose a language: the menu is in it. Close the menu: the title is there and the game has not
+     started. In landscape and portrait, clear of every button and of the camera; on a phone with a cut-out also upright in Portuguese (the longest name).
    - With Arabic, start a new file. In the name box, type an Arabic name with the keyboard, then with the controller's Arabic letters. It shows joined, right to left. Check it on the file's name bar and in dialogue.
 
 With a controller, on desktop and on Android:
