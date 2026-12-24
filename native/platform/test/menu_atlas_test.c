@@ -389,11 +389,12 @@ int main(void) {
     for (size_t i = 0; i < sizeof langs / sizeof *langs; i++) {
         begin("menu_lang_apply");
         strcpy(g_menu_note, "x"); strcpy(g_menu_note_live, "x");
-        g_osd_count = g_menu_wl_valid = 1;
+        g_osd_count = g_menu_wl_valid = g_menu_ensured_sec = 1;
         menu_lang_apply(langs[i].lang);
         CHECK(menu_lang_get() == langs[i].lang && ui_text_rtl() == (langs[i].lang == ML_AR), "language %d", langs[i].lang);
         CHECK(!!g_ui_script[UI_ATLAS_ZH].tex == langs[i].zh && !!g_ui_script[UI_ATLAS_AR].tex == langs[i].ar, "language %d: its own atlas and no other", langs[i].lang);
         CHECK(!g_menu_note[0] && !g_menu_note_live[0] && !g_osd_count && !g_menu_wl_valid, "texts of the old language");
+        CHECK(g_menu_ensured_sec == -1, "the selected row, higher now, is not brought into view");
         CHECK(same_state(), "the GL state");
         int atlas;
         CHECK(ui_glyph(0x53D6, &atlas)->cp == 0x53D6 && atlas == UI_ATLAS_ZH && g_ui_script[UI_ATLAS_ZH].tex, "the other atlas when a text needs it");
