@@ -1,0 +1,11 @@
+<resources>
+    <!-- ALBWActivity's android:configChanges: every configuration change Android 7 to 16 know (ActivityInfo.CONFIG_*).
+         One that is missing relaunches the activity, and the game ends without saving. A number, because the names
+         stop short: assetsPaths (0x80000000: a change of navigation mode, or of the colours that follow the
+         wallpaper) got its name in API 36, though Android compares the bit since version 8.
+         0x0000ffff mcc mnc locale touchscreen keyboard keyboardHidden navigation orientation screenLayout uiMode
+                    screenSize smallestScreenSize density layoutDirection colorMode grammaticalGender
+         0x10000000 fontWeightAdjustment, 0x40000000 fontScale, 0x80000000 assetsPaths
+         Not 0x08000000 (resourcesUnused, API 36). Checked by tools/run_host_tests.sh. -->
+    <integer name="config_changes">0xd000ffff</integer>
+</resources>
