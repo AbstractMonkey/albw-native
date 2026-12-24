@@ -6,6 +6,8 @@
  *                               must be a new one; nothing done), 77 = cannot run here (skipped)
  * open_linux (ALBW_OPEN_BLOCK): open(O_CREAT | O_EXCL) never follows a link at the name, a dangling symbolic link
  * included (GitHub #122: _open(_O_EXCL) followed it and created its target).
+ * lx_stat, lx_lstat (ALBW_STAT_BLOCK): a link that leads nowhere is missing for stat and there for lstat, as on Linux
+ * (the menu must not take a save that is one for a free name).
  * lx_nftw (ALBW_NFTW_BLOCK): a top folder that is a junction is reported as a link and not walked (Codex review F2), also
  * in a folder that may not be listed, and a top folder that cannot be looked at is not walked (Codex review R1); on a
  * file system without FileAttributeTagInfo (simulated: probe_info_ex) a plain folder is still walked, a junction not
@@ -32,6 +34,7 @@
 #include <winioctl.h>
 #include <aclapi.h>
 #include "open_block.inc"
+#include "stat_block.inc"
 #include "../../windows/update_check.h"   /* ALBW_PATH_MAX, albw_win_upd_mkdirs (as in the loader) */
 #include "datapaths_block.inc"
 /* rom_cfg_open's attribute changes, as on a volume that keeps an older rom_path read-only while it answers success,
@@ -166,6 +169,39 @@ static int wipe_cb(const char *p, const void *st, int type, const int32_t *ftw) 
     if (ftw[1] > 1 || type == 1 /* FTW_D */ || type == 2 /* FTW_DNR */ || type == 5 /* FTW_DP */) return 0;
     return lx_remove(p) ? -1 : 0;
 }
+/* the mode stat / lstat gives (struct stat of the game: 4 bytes at 16), 0: missing (ENOENT), -1: another error */
+static int mode_of(int (*f)(const char *, void *), const char *p) {
+    uint8_t st[88];
+    int32_t m;
+    errno = 0;
+    if (f(p, st)) return errno == ENOENT ? 0 : -1;
+    memcpy(&m, st + 16, 4);
+    return m >> 12;
+}
+static void t_stat(void) {
+    enum { DIR_ = 4, REG = 8, LNK = 10 };
+    int fd = excl(at("s.tmp"));
+    if (fd >= 0) _close(fd);
+    check(CreateDirectoryA(at("starget"), NULL) && make_junction(at("sjunc"), at("starget")), "make a junction");
+    check(mode_of(lx_stat, at("s.tmp")) == REG && mode_of(lx_lstat, at("s.tmp")) == REG, "stat and lstat: a file");
+    check(mode_of(lx_stat, at("starget")) == DIR_ && mode_of(lx_lstat, at("starget")) == DIR_, "stat and lstat: a folder");
+    check(mode_of(lx_stat, at("sjunc")) == DIR_ && mode_of(lx_lstat, at("sjunc")) == DIR_, "stat and lstat: a junction");
+    check(!mode_of(lx_stat, at("no")) && !mode_of(lx_lstat, at("no")), "stat and lstat: nothing there");
+    check(!mode_of(lx_stat, at("no\\no")) && !mode_of(lx_lstat, at("no\\no")), "stat and lstat: not even the folder");
+    RemoveDirectoryA(at("starget"));
+    check(!mode_of(lx_stat, at("sjunc")), "stat: a junction to a folder that is gone is missing");
+    check(mode_of(lx_lstat, at("sjunc")) == LNK, "lstat: a junction to a folder that is gone is there");
+    if (CreateSymbolicLinkA(at("slink"), at("gone.tmp"), 2)) {
+        check(!mode_of(lx_stat, at("slink")), "stat: a symbolic link to a file that is gone is missing");
+        check(mode_of(lx_lstat, at("slink")) == LNK, "lstat: a symbolic link to a file that is gone is there");
+        FILE *f = fopen(at("slink"), "rb");
+        check(!f && errno == ENOENT, "fopen on it: ENOENT");
+        DeleteFileA(at("slink"));
+    }
+    RemoveDirectoryA(at("sjunc"));
+    DeleteFileA(at("s.tmp"));
+}
+
 /* lx_nftw (ALBW_NFTW_BLOCK) as the game's format calls it: a savedata folder that is itself a junction is reported
    as a link (FTW_SL) and not walked, so nothing in its target is deleted (Codex review F2); a plain folder is */
 static void t_nftw_link(void) {
@@ -520,6 +556,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     t_open_excl();
+    t_stat();
     t_nftw_link();
     t_nftw_unlisted();
     t_nftw_no_tag_info();
