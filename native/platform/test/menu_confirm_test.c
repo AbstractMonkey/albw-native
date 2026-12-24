@@ -249,6 +249,8 @@ int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void
 
 /* ---- the save folders: DIR/save the game's, DIR/save-sets/NAME a set, DIR/save-backup */
 static char dir[64], save_root[80];
+static int save_busy;
+int albw_save_busy(void) { return save_busy; }
 static int scan_ms;   /* a slow disk: how long the list of the folders takes */
 const char *albw_save_root(void) { return save_root; }
 int albw_list_subdirs(const char *d, char (*names)[64], int max) {
@@ -1023,6 +1025,16 @@ static void test_save_sets(void) {
         if (strcmp(g_menu_note, nth == 1 ? "Cannot write Save_0.bin" : nth == 2 ? "Cannot write Save_1.bin" : "Backup failed: save files left unchanged"))
             FAIL("fsync %d: note \"%s\"", nth, g_menu_note);
     }
+
+    /* the game's thread that saves is still at it: a file that is replaced under it would lose what it writes */
+    saves();
+    choose("a");
+    save_busy = 1;
+    RUN(MI_SET_LOAD, SWITCH);
+    save_busy = 0;
+    CHECK(!restarts && LIVE("live0", "live1", "common") && !strcmp(g_menu_note, "Backup failed: save files left unchanged"));
+    RUN(MI_SET_LOAD, SWITCH);
+    CHECK(restarts == 1 && LIVE("a0", "a1", "common"));
 
     /* no backup, no change */
     saves();

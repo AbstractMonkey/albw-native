@@ -34,6 +34,9 @@ _Noreturn void runtime_fatal(const char *fmt, ...) {
 int32_t func_003C9764(const uint32_t *, uint32_t *, uint32_t, uint32_t, const void *, uint32_t);
 int32_t func_003C97F4(const uint32_t *, uint32_t *, uint32_t *, uint32_t *, uint8_t *, uint32_t, uint32_t, const void *, uint32_t);
 int32_t func_003C98E4(const uint32_t *, uint32_t, uint32_t, uint32_t, uint32_t, const void *, uint32_t, void *, uint32_t);
+int32_t func_003C99A8(const uint32_t *, uint32_t *, uint32_t, uint32_t, uint32_t, uint32_t, const void *, uint32_t, uint32_t, uint32_t);
+int32_t func_003C9ADC(const uint32_t *);
+int albw_save_busy(void);
 int32_t func_003C9950(const uint32_t *, uint32_t, uint32_t, const void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
 
 /* the Windows build's remove() and nftw (windows/loader.c lx_remove, lx_nftw), for fs.c's format: remove() refuses a
@@ -54,6 +57,9 @@ int nftw(const char *dir, int (*fn)(const char *, const struct stat *, int, stru
     int r = real(dir, fn, fds, flags);
     return r == 0 && win_walk_skips ? -1 : r;
 }
+
+static int watch, flushes, busy_flushes;   /* while watched: the fsync calls, those with a save under way */
+int fsync(int fd) { if (watch) flushes++, busy_flushes += albw_save_busy(); return fdatasync(fd); }
 
 static char root[PATH_MAX], data[PATH_MAX];
 static const char *at(const char *rel) { static char b[4][PATH_MAX]; static int i; char *p = b[i++ & 3]; snprintf(p, PATH_MAX, "%s/%s", root, rel); return p; }
@@ -188,6 +194,18 @@ static void t_commit_partial(void) {   /* a damaged set never replaces the good 
     cut(0, 5);
     assert(!commit() && all(at("backup/latest"), 1));
 }
+/* a save is under way: while a file is open for writing, and until the commit has copied it (the Esc menu then does not
+ * put another save folder in its place: the game's thread that saves goes on behind the menu) */
+static void t_save_busy(void) {
+    put_all(1); record();
+    assert(!mount() && !albw_save_busy());
+    uint32_t r = 0, w = 0;
+    assert(!func_003C99A8(0, &r, 0, h[0], h[1], 3, "/Save_0.bin", 12, 1, 0) && !albw_save_busy());   /* read only */
+    assert(!func_003C99A8(0, &w, 0, h[0], h[1], 3, "/Save_0.bin", 12, 3, 0) && albw_save_busy());
+    assert(!func_003C9ADC(&w) && !albw_save_busy() && !func_003C9ADC(&r));
+    watch = 1;
+    assert(!commit() && flushes >= 4 && busy_flushes == flushes && !albw_save_busy());
+}
 static void t_rotation(void) {
     char msg[256], d[PATH_MAX];
     for (int i = 0; i < 14; i++) { put_all((uint8_t)(10 * i + 1)); assert(sg_start(root, msg, sizeof msg) == 4 && sg_start(root, msg, sizeof msg) == 4); }
@@ -202,7 +220,7 @@ int main(int argc, char **argv) {
         {"no backup", t_no_backup}, {"empty slots", t_empty_slots}, {"format keeps a copy", t_format_keeps_copy}, {"format refused", t_format_refused},
         {"format keeps a folder", t_format_subfolder}, {"format keeps a folder (Windows)", t_format_subfolder_win},
         {"format removes files (Windows)", t_format_files_win},
-        {"unreadable file", t_unreadable}, {"partial commit", t_commit_partial}, {"rotation", t_rotation}};
+        {"unreadable file", t_unreadable}, {"partial commit", t_commit_partial}, {"a save under way", t_save_busy}, {"rotation", t_rotation}};
     int bad = 0, n = sizeof t / sizeof *t;
     for (int i = 0; i < n; i++) {
         fflush(stdout);

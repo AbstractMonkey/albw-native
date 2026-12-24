@@ -433,6 +433,7 @@ static MENU_NOINLINE void log_folder(void) {
 }
 
 const char *albw_save_root(void);
+int albw_save_busy(void);
 int albw_list_subdirs(const char *dir, char (*names)[64], int max);
 static int set_armed(void) {
     return g_confirm_mi == MI_SET_LOAD;
@@ -654,6 +655,10 @@ static MENU_NOINLINE void set_load(void) {
     char sets[1100], bk[1100], dst[1400], bdir[1300];
     set_dirs(sets, sizeof sets, bk, sizeof bk);
     snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
+    if (albw_save_busy()) {   /* the game has a save open: what it still writes would go to a file that is no longer there */
+        menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
+        return;
+    }
     mkdir(dst, 0755);
     int made[SET_FILES] = {0}, got = set_stage(sets, dst, made), had = 0, differs = 0;
     if (got < 0) return;

@@ -1953,6 +1953,17 @@ int32_t func_003C97C4(const uint32_t *session, uint32_t pad, uint32_t archive_lo
     return a >= 0 ? RES_OK : RES_INVALID_HANDLE;
 }
 
+/* The game is writing a save: a file is open for writing, or a commit runs. It does so on a worker thread of its own,
+ * each file opened, written and closed in one go (0025C5FC, 0025CF08), so also behind the open Esc menu on a slow disk */
+static int save_commits;   /* commits running now (fs_lock) */
+int albw_save_busy(void) {
+    pthread_mutex_lock(&fs_lock);
+    int busy = save_commits;
+    for (int i = 0; i < MAX_HANDLES; i++) busy |= handles[i].kind == H_HOST && !handles[i].closed && handles[i].writable;
+    pthread_mutex_unlock(&fs_lock);
+    return busy != 0;
+}
+
 /* USA 003C98E4 (EU 003C98C0) fs:USER ControlArchive (cmd 0x080D0144).
  * int32 (u32 *session, u32 pad, u32 archive_lo, u32 archive_hi, u32 action,
  *        const void *in, u32 in_size, void *out, u32 out_size)
@@ -1974,12 +1985,16 @@ int32_t func_003C98E4(const uint32_t *session, uint32_t pad, uint32_t archive_lo
     char root[PATH_MAX] = "";
     if (a >= 0 && action == 0 && archives[a].id == ARCHIVE_SAVE_DATA)
         snprintf(root, sizeof root, "%s", save_root_locked());
+    if (root[0]) save_commits++;
     pthread_mutex_unlock(&fs_lock);
     if (root[0]) {   /* outside fs_lock: a slow disk must not hold up the game's other reads */
         static pthread_mutex_t commit_lock = PTHREAD_MUTEX_INITIALIZER;
         pthread_mutex_lock(&commit_lock);
         sg_commit(root);
         pthread_mutex_unlock(&commit_lock);
+        pthread_mutex_lock(&fs_lock);
+        save_commits--;
+        pthread_mutex_unlock(&fs_lock);
     }
     fs_log("ControlArchive 0x%08x action=%u", archive_lo, action);
     if (a < 0)
