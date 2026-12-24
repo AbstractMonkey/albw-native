@@ -2624,10 +2624,13 @@ static int menu_in_view(UiRect r, float w, float h, int ww, int wh) {
     return x1 - x0 > w && y1 - y0 > h;
 }
 
-/* The question's words begin in the window, and most of its Confirm button is there */
+/* The question's words begin in the window (in an Arabic menu at the right), and most of its Confirm button is there */
 static int menu_confirm_visible(int ww, int wh) {
     const UiRowLayout *rl = &g_menu_wl.rows[g_menu_sel];
-    return menu_in_view(rl->label, 3.0f * g_menu_wl.m.body_px, rl->label.h * 0.75f, ww, wh) &&
+    UiRect q = rl->label;
+    float w = 3.0f * g_menu_wl.m.body_px;
+    if (ui_text_rtl() && q.w > w + 1.0f) q.x += q.w - w - 1.0f, q.w = w + 1.0f;
+    return menu_in_view(q, w, q.h * 0.75f, ww, wh) &&
            menu_in_view(rl->confirm_btn, rl->confirm_btn.w * 0.5f, rl->confirm_btn.h * 0.75f, ww, wh);
 }
 

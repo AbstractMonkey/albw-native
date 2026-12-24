@@ -712,8 +712,9 @@ static void test_presented(void) {
     CHECK(g_quit_req);
     /* a window without a place for its button, or for its words */
     tiny = 1;
-    static const struct { int w, h, lang; } small[] = {{100, 60, ML_EN}, {60, 200, ML_EN}, {400, 80, ML_EN}};
-    for (int k = 0; k < 3; k++) {
+    static const struct { int w, h, lang; } small[] = {{100, 60, ML_EN}, {60, 200, ML_EN}, {400, 80, ML_EN},
+                                                       {100, 200, ML_AR}};   /* (there they begin at the right: outside) */
+    for (int k = 0; k < 4; k++) {
         size(small[k].w, small[k].h);
         ui_lang_use(small[k].lang);
         RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
