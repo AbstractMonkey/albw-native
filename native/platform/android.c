@@ -199,19 +199,34 @@ void albw_android_setup(void) {
     }
     /* ALBW_ANDROID_SHARED_DIRS_BEGIN (native/platform/test/android_dirs_test.c) */
     {   /* folders a person adds files to over USB / adb (save sets, a texture pack, the Portuguese and Chinese
-         * translations): group-writable like the data folder Android makes (adb's shell is in its group, the app
-         * owns them). Made 0755, they took nothing from outside: no way to add a speed-run save set on a phone */
+         * translations): group-writable, in the group of the data folder Android makes (ext_data_rw: adb's shell is
+         * in it, the app is not). Made 0755, they took nothing from outside: no way to add a speed-run save set on a
+         * phone. A chmod by the app drops the setgid bit without a word, and a folder made below then gets the app's
+         * own group, so each is made in the data folder and moved to its place, which also replaces an empty one in
+         * the wrong group (made by v0.7.0 and earlier); chmod only where the mode is not right yet. */
         static const char *const shared[] = {".local/share/albw-port", ".local/share/albw-port/save-sets",
                                              ".local/share/albw-port/texture-pack", ".local/share/albw-port/portuguese",
                                              ".local/share/albw-port/chinese"};
+        char fresh[1200];
+        struct stat base, st;
+        snprintf(fresh, sizeof fresh, "%s/.new-folder", g_base);
+        int have_base = stat(g_base, &base) == 0;
         for (size_t i = 0; i < sizeof shared / sizeof *shared; i++) {
             snprintf(d, sizeof d, "%s/%s", g_base, shared[i]);
-            if (mkdir(d, 02775) && errno != EEXIST)
-                fprintf(stderr, "android: cannot make %s (%s)\n", d, strerror(errno));
-            struct stat st;   /* a file there (not a folder) keeps its mode: chmod would make it group-writable */
-            if (stat(d, &st) || !S_ISDIR(st.st_mode))
+            int there = stat(d, &st) == 0;
+            if (there && !S_ISDIR(st.st_mode)) {   /* a file there keeps its mode: chmod would make it group-writable */
                 fprintf(stderr, "android: %s is not a folder, left as it is\n", d);
-            else if (chmod(d, 02775))
+                continue;
+            }
+            if (!there || (have_base && st.st_gid != base.st_gid)) {
+                mkdir(fresh, 0775);
+                if (rename(fresh, d)) {   /* fails over a folder with something in it: that one stays */
+                    rmdir(fresh);
+                    if (!there && mkdir(d, 0775)) fprintf(stderr, "android: cannot make %s (%s)\n", d, strerror(errno));
+                }
+                if (stat(d, &st)) continue;
+            }
+            if ((st.st_mode & 02770) != 02770 && chmod(d, 02775))
                 fprintf(stderr, "android: cannot open %s to other programs (%s)\n", d, strerror(errno));
         }
     }
