@@ -2,7 +2,8 @@
  * rows as the menu makes them (menu.c ALBW_MENU_ROWS_BLOCK, through menu_rows_test.c) with their real translations in many
  * settings, and the other texts of the lists that tools/gen_menu_lang.py fit-list writes, with their examples filled in.
  * The boxes and sizes are the ones the menu is drawn with (ui_layout.c). Windows: desktop, handheld, small ones, phones both
- * ways round, both menu styles. With -DALBW_ANDROID the rows of a phone. At a menu size of 150% what must always be readable.
+ * ways round, both menu styles. With -DALBW_ANDROID the rows of a phone, and its text size (ui_metrics_phone) in more phone and
+ * tablet windows, at two system font sizes and four menu sizes. At a menu size of 150% what must always be readable.
  * In the smallest windows (`small`) the questions with their buttons, the warning and the two language rows: there the
  * English rows are cut too.
  *   menu_fit_test fr FILE de FILE ...     (FIT_ALL=1: every fault, not the first 60) */
@@ -44,19 +45,36 @@ static const char *seen_ctx(const char *key) { return note_key(key, albw_trc(key
 static const char *seen_format(const char *key) { return note_key(key, albw_trf(key)); }
 
 static int bad;
-static const struct { int w, h; float ds; int touch, handheld, small; } WIN[] = {
-    { 1920, 1080, 1.0f, 0, 0, 0 }, { 1280, 720, 1.0f, 0, 0, 0 }, { 1280, 800, 1.0f, 0, 1, 0 }, { 800, 480, 1.0f, 0, 0, 0 },
-    { 640, 480, 1.0f, 0, 0, 0 },   { 1080, 2400, 2.625f, 1, 0, 0 }, { 2400, 1080, 2.625f, 1, 0, 0 }, { 720, 1600, 2.0f, 1, 0, 0 },
-    { 1600, 720, 2.0f, 1, 0, 0 },  { 400, 240, 1.0f, 0, 0, 1 }, { 640, 480, 1.5f, 0, 0, 1 },
+#ifdef ALBW_ANDROID
+#define PHONE 1
+#else
+#define PHONE 0
+#endif
+static const struct { int w, h; float ds; int touch, handheld, small, cut, bar; } WIN[] = {   /* cut: a camera's, at the top or left; bar: below */
+    { 1920, 1080, 1.0f, 0, 0, 0, 0, 0 }, { 1280, 720, 1.0f, 0, 0, 0, 0, 0 }, { 1280, 800, 1.0f, 0, 1, 0, 0, 0 }, { 800, 480, 1.0f, 0, 0, 0, 0, 0 },
+    { 640, 480, 1.0f, 0, 0, 0, 0, 0 },   { 1080, 2400, 2.625f, 1, 0, 0, 0, 0 }, { 2400, 1080, 2.625f, 1, 0, 0, 0, 0 }, { 720, 1600, 2.0f, 1, 0, 0, 0, 0 },
+    { 1600, 720, 2.0f, 1, 0, 0, 0, 0 },  { 400, 240, 1.0f, 0, 0, 1, 0, 0 }, { 640, 480, 1.5f, 0, 0, 1, 0, 0 },
+#if PHONE
+    { 1008, 2077, 2.25f, 1, 0, 0, 0, 0 },          { 1008, 2077, 2.25f, 1, 0, 0, 108, 54 }, { 2244, 1008, 2.25f, 1, 0, 0, 108, 54 },
+    { 2244, 900, 2.25f, 1, 0, 0, 0, 0 },           { 2244, 900, 2.25f, 1, 0, 0, 108, 54 },  { 1344, 2992, 3.0f, 1, 0, 0, 144, 72 },
+    { 2992, 1344, 3.0f, 1, 0, 0, 144, 72 },  { 1080, 2088, 2.75f, 1, 0, 0, 0, 0 },          { 1080, 2220, 2.75f, 1, 0, 0, 132, 66 },
+    { 2220, 948, 2.75f, 1, 0, 0, 132, 66 },  { 1600, 624, 2.0f, 1, 0, 0, 0, 0 },            { 1600, 624, 2.0f, 1, 0, 0, 96, 48 },
+    { 1600, 720, 2.0f, 1, 0, 0, 96, 48 },    { 1600, 2560, 2.0f, 1, 0, 0, 0, 0 },           { 2560, 1600, 2.0f, 1, 0, 0, 0, 0 },
+    { 1920, 1080, 2.5f, 1, 0, 0, 0, 0 },           { 1840, 2208, 2.625f, 1, 0, 0, 0, 0 },         { 2208, 1840, 2.625f, 1, 0, 0, 0, 0 },
+    { 1008, 1000, 2.25f, 1, 0, 0, 108, 54 }, { 1000, 1008, 2.25f, 1, 0, 0, 108, 54 }, { 1008, 1000, 2.25f, 1, 0, 0, 0, 0 },
+    /* a part of the screen, wide and low: at the size it had before; two panes on 750 and 650 dp cut some texts */
+    { 900, 720, 2.25f, 1, 0, 0, 0, 0 },      { 780, 640, 2.0f, 1, 0, 0, 0, 0 },
+#endif
 };
-static struct { int lang, win, compact, scale; } at;
+static struct { int lang, win, compact, scale; float font; } at;
+static UiMetrics over_game;   /* what is drawn over the game's picture, not in the menu */
 static void fault(const char *what, const char *s, float is, float room) {
     static int all = -1;
     if (all < 0) all = getenv("FIT_ALL") != NULL;
     if (bad++ >= 60 && !all) return;
     if (at.win < 0) fprintf(stderr, "%s: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), what, is, room, s);   /* s names the window */
-    else fprintf(stderr, "%s, %dx%d%s at %d%%: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), WIN[at.win].w, WIN[at.win].h,
-                 at.compact ? " compact" : "", at.scale, what, is, room, s);
+    else fprintf(stderr, "%s, %dx%d%s%s%s at %d%%: %s: %.2f in %.2f: \"%s\"\n", menu_lang_key(at.lang), WIN[at.win].w, WIN[at.win].h,
+                 WIN[at.win].cut ? " with a cut-out" : "", at.font > 1.0f ? ", large font" : "", at.compact ? " compact" : "", at.scale, what, is, room, s);
 }
 static int fits(const char *what, const char *s, float px, float room) {
     float w = ui_text_width(s, px);
@@ -69,8 +87,15 @@ static void lang(int l) {
     menu_lang_set(l);
     ui_text_set_rtl(l == ML_AR);
 }
+static void phone_metrics(UiMetrics *m, float sp_px) {   /* ui_draw.c ui_get_menu_metrics */
+    if (PHONE && m->has_touch) ui_metrics_phone(m, sp_px);
+}
 static void metrics(UiMetrics *m) {
-    ui_compute_metrics(m, WIN[at.win].w, WIN[at.win].h, 1.0f, WIN[at.win].ds, at.scale, WIN[at.win].touch, WIN[at.win].handheld, 0, 0, 0, 0);
+    int side = WIN[at.win].w > WIN[at.win].h, cut = WIN[at.win].cut;
+    ui_compute_metrics(m, WIN[at.win].w, WIN[at.win].h, 1.0f, WIN[at.win].ds, at.scale, WIN[at.win].touch, WIN[at.win].handheld,
+                       side ? cut : 0, side ? 0 : cut, 0, WIN[at.win].bar);
+    over_game = *m;
+    phone_metrics(m, WIN[at.win].ds * (at.font > 1.0f ? at.font : 1.0f));
     if (at.compact && m->bp == UI_BP_DESKTOP) m->bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
     for (int s = 0; s < UI_SEC_COUNT; s++) m->tab_label_em = fmaxf(m->tab_label_em, ui_text_width(TRV(UI_SEC_NAMES[s]), 1.0f));
 }
@@ -347,6 +372,7 @@ static void test_language_row_windows(int l) {
             UiMetrics m;
             UiTextLines t;
             ui_compute_metrics(&m, (int)((float)w * d), (int)((float)h * d), d, screen[sc].display, pct, screen[sc].touch, 0, 0, 0, 0, 0);
+            phone_metrics(&m, screen[sc].display);
             if (m.dp_h < 132.0f) continue;
             for (int i = 0; i < n; i++) ui_row_measure(&specs[i], &m, rows_of[1][i].label, rows_of[1][i].value);
             g_menu_scroll_y = 0.0f, g_menu_sel = at_, g_menu_ensured_sel = -1;
@@ -492,6 +518,8 @@ static void test_legend(const Text *t, const char *s) {
     if (strstr(t->en, "   |   ") && !strstr(t->en, "Cancel")) {   /* the footer; the one of the camera's test, in a pill */
         if (strstr(t->en, "Return to Menu")) {
             UiSlotBox z;
+            m = &over_game;
+            small = ui_dp_px(m, ui_least_dp(11.0f));
             UiRect window = { 0.0f, 0.0f, (float)m->fb_w, (float)m->fb_h };
             ui_slot_box(&z, UI_BOX_ZOOM, m, window, 1e5f);
             px = z.px, room = z.text.w;
@@ -570,6 +598,7 @@ static void test_text(const Text *t, const char *s) {
             if (more > en) fault("note, lines that do not show", s, (float)more, (float)en);
         }
     }
+    m = &over_game, dp = m->scale;
     if (has(t, "toast")) {
         float px = ui_slot_px(UI_BOX_TOAST, m, window), label = ui_text_width(TR(TOAST, "Save State"), px);
         if (ui_text_width(s, px) < label) label = 0.0f;
@@ -594,6 +623,7 @@ static void test_text(const Text *t, const char *s) {
         }
         fits("card", s, ui_slot_fit_px(id, m, in, w, room), room);
     }
+    m = &wl.m;
     if (has(t, "badge") && wl.preview_card.w > 0.0f) {
         UiRect card = wl.preview_card, in = card;
         int id = strstr(t->en, "SLOT") ? UI_BOX_SLOT_BADGE : is(t, "LIVE PREVIEW") ? UI_BOX_BADGE :
@@ -706,6 +736,25 @@ static void load(int l, const char *path) {
     if (n_texts[l] < 400) { fprintf(stderr, "menu_fit_test: %s: %d texts\n", path, n_texts[l]); exit(2); }
 }
 
+/* menu sizes and system font sizes: the first two in every window, the others on phones, where the window's room does not make
+ * them the same as one before */
+static const struct { int scale; float font; } SIZES[] = { { 100, 1.0f }, { 150, 1.0f }, { 80, 1.0f }, { 125, 1.0f },
+                                                           { 100, 1.3f }, { 150, 1.3f }, { 80, 1.3f }, { 125, 1.3f } };
+static int another_size(int s) {
+    UiMetrics now, m;
+    if (!PHONE || !WIN[at.win].touch) return 0;
+    lang(at.lang);
+    metrics(&now);
+    int another = 1;
+    for (int i = 0; i < s && another; i++) {
+        at.scale = SIZES[i].scale, at.font = SIZES[i].font;
+        metrics(&m);
+        another = memcmp(&m, &now, sizeof m) != 0;
+    }
+    at.scale = SIZES[s].scale, at.font = SIZES[s].font;
+    return another;
+}
+
 int main(int argc, char **argv) {
     setenv("TZ", "UTC", 1);
     for (int a = 1; a + 1 < argc; a += 2)
@@ -715,12 +764,12 @@ int main(int argc, char **argv) {
         if (!n_texts[l]) { fprintf(stderr, "menu_fit_test: no texts in %s\n", menu_lang_key(l)); return 2; }
     int checked = 0;
     for (int l = ML_EN; l < ML_COUNT; l++) test_name_box(l), test_whole_words(l), test_language_row(l), test_language_row_windows(l), test_language_row_change(l), test_search_headers(l);
-    static const int scales[] = { 100, 150 };
     for (int l = ML_EN; l < ML_COUNT; l++)
-        for (int s = 0; s < LEN(scales); s++)
+        for (int s = 0; s < LEN(SIZES); s++)
             for (int w = 0; w < LEN(WIN); w++)
                 for (int compact = 0; compact < (w < 2 ? 2 : 1); compact++) {
-                    at.lang = l, at.win = w, at.compact = compact, at.scale = scales[s];
+                    at.lang = l, at.win = w, at.compact = compact, at.scale = SIZES[s].scale, at.font = SIZES[s].font;
+                    if (s > 1 && !another_size(s)) continue;
                     noting = l != ML_EN && !w && !s && !compact ? texts[l] : NULL, n_noting = n_texts[l];
                     test_rows(l);
                     noting = NULL;

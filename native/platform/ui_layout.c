@@ -762,12 +762,21 @@ UI_NOINLINE float ui_legend_fit(char *out, size_t n, const char *s, float px, fl
 
 static float ui_tab_pad(const UiMetrics *m) { return (m->bp == UI_BP_DESKTOP ? 14.0f : 4.0f) * m->scale; }
 
+static float ui_tab_min_px(const UiMetrics *m) { return UI_TAB_MIN_PX * (m->phone ? m->scale : 1.0f); }
+
 UI_NOINLINE float ui_tab_px(const UiWorkspaceLayout *wl) {
     const UiMetrics *m = &wl->m;
-    float px = m->bp == UI_BP_COMPACT ? ui_clampf(m->body_px * 0.90f, 12.5f, 14.5f) : m->body_px;
+    float px = m->bp == UI_BP_COMPACT ? ui_clampf(m->body_px * 0.90f, 12.5f, m->phone ? m->body_px : 14.5f) : m->body_px;
     float room = wl->section_tab[0].w - ui_tab_pad(m) * 2.0f;
-    if (m->tab_label_em > 0.0f && m->tab_label_em * px > room) px = ui_maxf(room / m->tab_label_em * 0.995f, ui_minf(UI_TAB_MIN_PX, px));
+    if (m->tab_label_em > 0.0f && m->tab_label_em * px > room) px = ui_maxf(room / m->tab_label_em * 0.995f, ui_minf(ui_tab_min_px(m), px));
     return px;
+}
+
+static void ui_metrics_scale(UiMetrics *m, float s) {
+    m->scale = s;
+    m->dp_w = (float)m->fb_w / s;
+    m->dp_h = (float)m->fb_h / s;
+    m->body_px = ui_maxf(ui_text_dp(14.0f) * s, ui_text_dp(14.0f));
 }
 
 UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
@@ -796,11 +805,8 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
     float s = ui_maxf(base_dpi, wh_curve) * scale_mul;
     if (s < 0.75f) s = 0.75f;
 
-    m->scale = s;
+    ui_metrics_scale(m, s);
     m->scale_100 = s / scale_mul;
-    m->dp_w = (float)m->fb_w / s;
-    m->dp_h = (float)m->fb_h / s;
-    m->body_px = ui_maxf(ui_text_dp(14.0f) * s, ui_text_dp(14.0f));
 
     m->safe_l = safe_l > 0 ? (float)safe_l : 0.0f;
     m->safe_t = safe_t > 0 ? (float)safe_t : 0.0f;
@@ -815,6 +821,32 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
         m->bp = UI_BP_HANDHELD;
     else
         m->bp = UI_BP_DESKTOP;
+}
+
+/* Android gives a pixel density of 1 and its real density as the display's scale, which is capped above: every phone and tablet
+ * got 1.2 pixels per dp, half the size of the system's texts. Here 1 dp of the menu is 1 sp of the system, times the menu size,
+ * but not more than the window has room for, and never less than it was. 100% is what the room allows of 1 sp, and the menu size is a
+ * part of that: 80% of 1 sp would be hardly smaller than 100% where the room decides (sideways). */
+#define UI_PHONE_DP_W 360.0f        /* upright: with this much every language fits, also at a font size of 1.3 */
+#define UI_PHONE_DP_H 760.0f
+#define UI_PHONE_SIDE_DP_W 800.0f   /* sideways: the same, with two panes and five rows */
+#define UI_PHONE_SIDE_DP_H 465.0f
+#define UI_PHONE_PANES_DP_W 780.0f  /* two panes; on 750 a value and the lines under the preview are cut */
+UI_NOINLINE void ui_metrics_phone(UiMetrics *m, float sp_px) {
+    float w = (float)m->fb_w - m->safe_l - m->safe_r, h = (float)m->fb_h - m->safe_t - m->safe_b, mul = m->scale / m->scale_100;
+    int side = w > h;
+    float room = side ? ui_minf(w / UI_PHONE_SIDE_DP_W, h / UI_PHONE_SIDE_DP_H) : ui_minf(w / UI_PHONE_DP_W, h / UI_PHONE_DP_H);
+    float base = ui_minf(sp_px, room);
+    if (base <= m->scale_100) {   /* a part of the screen, or a display as coarse as a computer's: as large as it was */
+        if (sp_px > 0.0f && w < UI_PHONE_PANES_DP_W * m->scale) m->bp = UI_BP_COMPACT;
+        return;
+    }
+    m->phone = 1;
+    m->scale_100 = base;
+    ui_metrics_scale(m, ui_maxf(ui_minf(base * mul, room), m->scale));
+    /* sideways two panes, with rows of one line: also on a phone, where only about three of the higher rows would show */
+    if (!side || w < UI_PHONE_PANES_DP_W * m->scale || h < 430.0f * m->scale) m->bp = UI_BP_COMPACT;
+    else m->bp = m->dp_w < 1024.0f || m->dp_h < 560.0f ? UI_BP_HANDHELD : UI_BP_DESKTOP;
 }
 
 UI_NOINLINE void ui_row_measure(UiRowSpec *sp, const UiMetrics *m, const char *label, const char *value) {
@@ -1003,7 +1035,8 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
 
     float dp = m->scale;
     int short_vp = (m->dp_h < 320.0f) ? 1 : 0;
-    float edge = (short_vp ? 4.0f : (m->bp == UI_BP_COMPACT ? 8.0f : 16.0f)) * dp;
+    int slim = m->bp == UI_BP_COMPACT || (m->phone && m->dp_h < 560.0f);   /* small margins */
+    float edge = (short_vp ? 4.0f : (slim ? 8.0f : 16.0f)) * dp;
     float ux0 = m->safe_l + edge;
     float uy0 = m->safe_t + edge;
     float ux1 = (float)m->fb_w - m->safe_r - edge;
@@ -1018,11 +1051,11 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     float oh = ui_minf(avail_h, max_h);
     wl->outer = (UiRect){ ux0 + (avail_w - ow) * 0.5f, uy0 + (avail_h - oh) * 0.5f, ow, oh };
 
-    float opad = (short_vp ? 6.0f : (m->bp == UI_BP_COMPACT ? 10.0f : 16.0f)) * dp;
+    float opad = (short_vp ? 6.0f : (slim ? 10.0f : 16.0f)) * dp;
     float header_h = (short_vp ? 26.0f : (m->bp == UI_BP_COMPACT ? 42.0f : 44.0f)) * dp;
     header_h = ui_maxf(header_h, m->touch_px);
     float footer_h = (short_vp ? 22.0f : (m->bp == UI_BP_COMPACT ? 34.0f : 36.0f)) * dp;
-    float gap = (short_vp ? 4.0f : (m->bp == UI_BP_COMPACT ? 8.0f : 12.0f)) * dp;
+    float gap = (short_vp ? 4.0f : (slim ? 8.0f : 12.0f)) * dp;
 
     wl->header = (UiRect){ wl->outer.x + opad, wl->outer.y + opad * 0.75f, ow - opad * 2.0f, header_h };
     float close_sz = (short_vp ? 22.0f : ((m->has_touch || m->bp == UI_BP_COMPACT) ? 36.0f : 30.0f)) * dp;
@@ -1093,7 +1126,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     } else {
         /* UI_BP_COMPACT */
         float one_row = (mid.w - 5.0f * dp * (float)(UI_SEC_COUNT - 1)) / (float)UI_SEC_COUNT - ui_tab_pad(m) * 2.0f;
-        int two_rows = !short_vp && (mid.w < 420.0f * dp || m->tab_label_em * UI_TAB_MIN_PX > one_row);
+        int two_rows = !short_vp && (mid.w < 420.0f * dp || m->tab_label_em * ui_tab_min_px(m) > one_row);
         float bar_h = (short_vp ? 24.0f : (two_rows ? 74.0f : 38.0f)) * dp;
         wl->tabs_bar = (UiRect){ mid.x, mid.y, mid.w, bar_h };
         float tgap = 5.0f * dp;
@@ -1121,7 +1154,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         float sub_y = wl->tabs_bar.y + bar_h + gap * 0.75f;
         float sub_h = ui_maxf(mid.y + mid.h - sub_y, 20.0f);
         if (sub_h >= 240.0f * dp) {
-            float d_h = ui_clampf(sub_h * 0.16f, 72.0f * dp, 112.0f * dp);   /* higher on an upright phone */
+            float d_h = ui_clampf(sub_h * (m->phone ? 0.20f : 0.16f), 72.0f * dp, (m->phone ? 150.0f : 112.0f) * dp);   /* higher on an upright phone */
             wl->detail_card = (UiRect){ mid.x, sub_y + sub_h - d_h, mid.w, d_h };
             wl->body = (UiRect){ mid.x, sub_y, mid.w, sub_h - d_h - gap * 0.6f };
         } else {
@@ -1229,10 +1262,11 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
         : bpad * 2.0f;
 
     /* the row of a question with its buttons below it is higher, and that of the menu's language with its value there; with
-     * the scrollbar the list is narrower: asked again then */
-    float grown = 0.0f, bar_w = 14.0f * dp, max_row_h = clip_h - bpad * 2.0f;
+     * the scrollbar the list is narrower: asked again then. On a phone its place stays free without it, so that the arrows do
+     * not move when rows come and go */
+    float grown = 0.0f, bar_w = 14.0f * dp, bar_kept = m->phone ? bar_w : 0.0f, max_row_h = clip_h - bpad * 2.0f;
     for (int pass = 0; specs && pass < 2; pass++) {
-        float w = ui_maxf(wl->body.w - 4.0f * dp - (rows_h + grown - clip_h > 1.0f ? bar_w : 0.0f), 40.0f);
+        float w = ui_maxf(wl->body.w - 4.0f * dp - (rows_h + grown - clip_h > 1.0f ? bar_w : bar_kept), 40.0f);
         grown = 0.0f;
         for (int i = 0; i < wl->row_count; i++) {
             UiRowLayout q = { .spec = specs[i], .row = { 0.0f, 0.0f, ui_maxf(w - bpad * 2.0f, 80.0f), wl->row_h } };
@@ -1249,7 +1283,7 @@ UI_NOINLINE void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
     wl->body_clip = (UiRect){
         wl->body.x + 2.0f * dp,
         wl->body.y + 2.0f * dp,
-        ui_maxf(wl->body.w - 4.0f * dp - (has_scroll ? bar_w : 0.0f), 40.0f),
+        ui_maxf(wl->body.w - 4.0f * dp - (has_scroll ? bar_w : bar_kept), 40.0f),
         clip_h
     };
     if (has_scroll) {
@@ -1765,10 +1799,11 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
     float bpad = (wl->m.dp_h < 320.0f ? 4.0f : 8.0f) * wl->m.scale;
     float row_top = wl->rows[row_idx].row.y - wl->body_clip.y + wl->scroll_y;
     float row_bot = row_top + wl->rows[row_idx].row.h + bpad;
-    if (row_top - bpad < scroll_y)
-        scroll_y = ui_maxf(0.0f, row_top - bpad);
-    else if (row_bot > scroll_y + wl->body_clip.h)
-        scroll_y = row_bot - wl->body_clip.h;
+    /* a row that is too high for the list with its margins: its middle. The answer is the same for the scroll it gives, but for
+     * the rounding: the list stands still, and a question in it can be read and answered */
+    float top = row_top - bpad, low = row_bot - wl->body_clip.h;
+    float want = low > top ? (top + low) * 0.5f : ui_clampf(scroll_y, low, top);
+    if (want < scroll_y - 0.05f || want > scroll_y + 0.05f) scroll_y = want;
     return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
 }
 

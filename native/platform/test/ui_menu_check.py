@@ -205,6 +205,22 @@ def check_lang_help(src):
     return bad
 
 
+def check_text_size(menu, draw, android, java):
+    """The menu and the name box are sized by ui_get_menu_metrics (ui_layout_test, menu_fit_test: the sizes), which asks
+    Android for the size of its texts: menu.c, ui_draw.c, android.c, ALBWActivity.java."""
+    bad = []
+    for fn in ("menu_draw", "ne_draw"):
+        f = re.search(r"static MENU_NOINLINE void " + fn + r"\(int ww, int wh\) \{.*?\n\}\n", menu, re.S)
+        if not f or "ui_get_menu_metrics(" not in f.group(0) or "ui_get_window_metrics(" in f.group(0):
+            bad.append(f"menu.c: {fn} does not take its sizes from ui_get_menu_metrics (small texts on phones)")
+    f = re.search(r"void ui_get_menu_metrics\(.*?\n\}\n", draw, re.S)
+    if not f or "albw_text_size()" not in f.group(0) or "ui_metrics_phone(" not in f.group(0):
+        bad.append("ui_draw.c: ui_get_menu_metrics does not use Android's text size")
+    if not re.search(r'int albw_text_size\(void\) \{[^}]*"albwTextSize", "\(\)I"', android) or "public int albwTextSize() {" not in java:
+        bad.append("android.c, ALBWActivity.java: albwTextSize is not there as the other side calls it")
+    return bad
+
+
 def self_test():
     """The parser against small menu_collect_section bodies: each hides an item behind a condition it must see."""
     def body(text):
@@ -328,6 +344,9 @@ def main():
             elif got[item]:
                 bad.append(f"{plat}: Esc menu {sec} adds {item} only under a condition (a player may not find it)")
     bad += check_lang_help(src)
+    bad += check_text_size(src, *(open(p, encoding="utf-8").read() for p in (
+        "native/platform/ui_draw.c", "native/platform/android.c",
+        "packaging/android/java/io/github/spacestate1/albwnative/ALBWActivity.java")))
     inp = open("native/platform/input.c", encoding="utf-8").read()
     for table, col in (("KEYS", 1), ("PAD", 2)):
         t = defaults_table(inp, table)

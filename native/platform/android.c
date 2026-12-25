@@ -23,7 +23,7 @@
 #include <unistd.h>
 #include <unwind.h>
 
-/* The Android folder picker grants read access to the selected Azahar tree.
+/* A method of ALBWActivity. The Android folder picker grants read access to the selected Azahar tree.
  * The decoder worker owns each detached descriptor returned by Java. */
 static int texture_call(const char *method, const char *signature, const char *name) {
     JNIEnv *env = SDL_GetAndroidJNIEnv();
@@ -41,7 +41,7 @@ static int texture_call(const char *method, const char *signature, const char *n
     } else if (mid) result = (*env)->CallIntMethod(env, activity, mid);
     if ((*env)->ExceptionCheck(env)) {
         (*env)->ExceptionClear(env);
-        fprintf(stderr, "texpack: Android call %s failed\n", method);
+        fprintf(stderr, "android: call %s failed\n", method);
         result = -1;
     }
     (*env)->PopLocalFrame(env, NULL);
@@ -50,6 +50,8 @@ static int texture_call(const char *method, const char *signature, const char *n
 int albw_choose_textures(void) { return texture_call("albwChooseTextures", "()V", NULL); }
 int albw_prepare_textures(void) { return texture_call("albwPrepareTextures", "()I", NULL); }
 int albw_open_texture(const char *name) { return texture_call("albwOpenTexture", "(Ljava/lang/String;)I", name); }
+/* the pixels of 1 sp times 100 as they are now; 0 or less: not known (ui_draw.c ui_get_menu_metrics) */
+int albw_text_size(void) { return texture_call("albwTextSize", "()I", NULL); }
 
 static char g_base[1024];
 

@@ -124,7 +124,11 @@ button name that does not exist.
    - Tap an item, then return to the game.
    - In the field, START opens the Items menu and pauses; START or B closes it. SELECT opens the game's Pause menu.
    - Set Esc menu > Screens > Open Items with to Tab / right stick: START opens the Pause menu again. Set it back to Start.
-3. **Portrait:** both screens show, and every button responds.
+3. **Portrait:** both screens show, and every button responds. The Esc menu's texts are about as large as those of Android's
+   settings, in landscape a little smaller. Make Android's font size larger and come back: with the menu open its texts
+   follow within a second, and the selected row is still in view. Hold a finger on a row, turn the phone, lift it: nothing happens.
+   Under Display, swipe up with the finger beginning on the Brightness slider: the list scrolls, Brightness stays. Move it
+   sideways there, or tap the track: Brightness follows.
 4. **MENU and Back:** each opens the Esc menu. Close it with a tap.
 5. **Controls hidden:** set On-screen controls to Off, then use Back to open the Esc menu and turn them On again.
 6. **Language:** set Game language to Arabic, then Restart. Check the text, then switch back.
@@ -133,7 +137,7 @@ button name that does not exist.
 
 With a controller, on desktop and on Android:
 
-7. **Esc menu:** Guide or L3 opens it.
+7. **Esc menu:** Guide or L3 opens it. On a phone: select Save state slot, hold a finger on Save state, change the slot with the D-pad, lift it: nothing is saved.
 8. **Bottom menu:** R3 opens it. Walk the bottom menu with the D-pad and A, and close it with B or R3.
 9. **Item strip:** ZL / ZR open the strip. Choose an item, then cancel.
 10. **Bindings:** rebind a button in Esc menu > Controls, then Reset bindings.
