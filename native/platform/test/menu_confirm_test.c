@@ -261,7 +261,12 @@ uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, 
 int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
 int input_active_pad_left(uint32_t armed, uint32_t before, uint32_t after) { return before == armed && after != armed; }
 int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
-InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field, int *own) { (void)guid, (void)field; *own = 0; return &c->pad; }
+static int own_bind;   /* the controller has a button of its own for the first action */
+InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field, int *own) {
+    (void)guid;
+    *own = own_bind && field == 0;
+    return *own ? &c->overrides[0] : &c->pad;
+}
 int input_check_binding(const char *b, int kb, InAction a, char *err, size_t n) { (void)b, (void)kb, (void)a, (void)err, (void)n; return 0; }
 void input_pad_reset_arm(InputPadReset *r) { memset(r, 0, sizeof *r); }
 int input_pad_reset_apply(const InputPadReset *r, InputConfig *c) { (void)r, (void)c; return 0; }
@@ -272,9 +277,17 @@ void input_suppress_scancode_until_release(int sc) { (void)sc; }
 void input_suppress_pad_button_until_release(uint32_t id, int b) { (void)id, (void)b; }
 void input_require_fresh_press(void) {}
 void input_capture_reset(void) {}
+#ifdef ALBW_ANDROID
+int input_pad_count(void) { return t_pads; }
+#else
 int input_pad_count(void) { return 0; }
+#endif
 int input_capture(char *out, size_t n, uint32_t *id) { (void)out, (void)n, (void)id; return 0; }
+#ifdef ALBW_ANDROID
+#define input_handle_event(e) ((void)((e)->type == SDL_EVENT_GAMEPAD_REMOVED && (t_pads = 0)))
+#else
 #define input_handle_event(e) ((void)(e))
+#endif
 
 /* ---- the save folders: DIR/save the game's, DIR/save-sets/NAME a set, DIR/save-backup */
 static char dir[64], save_root[80];
@@ -414,6 +427,7 @@ static void meanwhile(const char *what) {
     else if (!strcmp(what, "a newer update")) update = "v9.9.10";
     else if (!strcmp(what, "the check is over")) update_state = "Up to date";
     else if (!strcmp(what, "another controller")) active_pad = 2;
+    else if (!strcmp(what, "another shared button")) strcpy(input.pad.bind[0], "y");
     else if (!strcmp(what, "the other screen")) g_layout_cfg.show_bottom ^= 1;
     else abort();
 }
@@ -1689,6 +1703,37 @@ static void test_held_action(void) {
         CHECK(!memcmp(e.cfg.custom, cfg.custom, sizeof cfg.custom) && g_layout_editing == !change);
     }
     g_layout_editing = 0;
+    /* a controller that goes, in the same poll as the finger: it had hidden the on-screen controls, which upright have their
+     * own places for the screens */
+    set_view((View){1280, 1600, 1.0f});
+    cfg.preset = LAYOUT_SIDE_BY_SIDE, cfg.touch_controls = LAYOUT_TOUCH_AUTO;
+    t_pads = 1;
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    edit = part_place(MI_PRESET, MI_EDIT, ON_ROW);
+    for (int gone = 0; gone < 2; gone++) {
+        const SDL_Event left = {.type = SDL_EVENT_GAMEPAD_REMOVED, .gdevice = {.which = 1}};
+        t_pads = 1;
+        Did e = run_from(&cfg, MI_PRESET, EVENTS(FINGER(DOWN, edit), FRAME(10), gone ? left : (SDL_Event)HOVER(edit), FINGER(UP, edit)));
+        if (g_layout_editing != !gone || (gone && memcmp(e.cfg.custom, cfg.custom, sizeof cfg.custom))) FAIL("controller gone %d: editing %d", gone, g_layout_editing);
+        g_layout_editing = 0;
+    }
+    t_pads = 0;
+    cfg.preset = LAYOUT_CUSTOM, cfg.touch_controls = LAYOUT_TOUCH_OFF;
+    /* the reset of a controller's own button gives back the button that all share, which the row does not name */
+    InputConfig were = input;
+    own_bind = 1;
+    strcpy(input.overrides[0].bind[0], "x"), strcpy(input.pad.bind[0], "b");
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    run_from(&cfg, MI_BIND_DEV, EVENTS(PAD(DPAD_RIGHT), FRAME(10)));
+    UiRect back = g_menu_wl.rows[row_of(MI_BIND_BASE)].reset_btn;
+    CHECK(back.w > 0.0f);
+    for (int other = 0; other < 2; other++) {
+        input = were;
+        strcpy(input.overrides[0].bind[0], "x"), strcpy(input.pad.bind[0], "b");
+        run_from(&cfg, MI_BIND_DEV, EVENTS(PAD(DPAD_RIGHT), FRAME(10), FINGER(DOWN, back), FRAME(10), other ? (SDL_Event)FRAME_WHEN(10, "another shared button") : (SDL_Event)FRAME(10), FINGER(UP, back)));
+        if (!input.overrides[0].bind[0][0] != !other) FAIL("another shared button %d: the controller's own is \"%s\"", other, input.overrides[0].bind[0]);
+    }
+    input = were, own_bind = 0;
     /* the slot that a tap means */
     set_view((View){1280, 1600, 1.0f});
     memcpy(&g_layout_cfg, &cfg, sizeof cfg);

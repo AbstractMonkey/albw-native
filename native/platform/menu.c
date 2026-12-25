@@ -2758,7 +2758,13 @@ static MENU_NOINLINE uint32_t menu_touch_on(int mi) {
         with[0] = g_bind_pad, with[1] = g_bind_pad || mi == MI_PAD_LAYOUT ? input_active_pad(NULL, 0) : 0;
     else if (mi == MI_WARP_ROOM || mi == MI_WARP_GO) with[0] = warp_course(), with[1] = g_warp_room;
     else if (mi == MI_SPAWN_GO) name = spawn_choice(NULL, NULL);
-    else if (mi == MI_EDIT) with[0] = g_layout_cfg.preset == LAYOUT_CUSTOM;   /* else the screens as they are become the player's own layout */
+    else if (mi == MI_EDIT) {   /* the screens as they are become the player's own layout, if it is not that; a controller may just have gone */
+        plat_layout_update();
+        with[0] = g_layout_cfg.preset == LAYOUT_CUSTOM;
+    }
+    InputConfig c;
+    if (g_bind_pad && mi >= MI_BIND_BASE && mi < MI_BIND_BASE + IN_ACTION_COUNT)   /* what the reset of a controller's own button gives back */
+        input_get_config(&c), name = c.pad.bind[mi - MI_BIND_BASE];
     uint32_t h = menu_touch_add(2166136261u, lbl, strlen(lbl) + 1);
     h = menu_touch_add(h, val, strlen(val) + 1);
     if (name) h = menu_touch_add(h, name, strlen(name));
