@@ -1269,6 +1269,22 @@ suite_layout() {
             native/platform/layout.c native/platform/ui_layout.c native/platform/qol.c native/platform/test/menu_rows_test.c \
             -lm -lz -o "$TMP/menu_rows_test$m" || return 1
         "$TMP/menu_rows_test$m" || return 1
+        # its questions: answered once they have been seen, gone with their row's selection and their time; the save folders'
+        # files (menu.c up to its loop's end, on name_event_test.c's SDL). Then as on Android: a finger, Back, the real vpad.c
+        sed '/-- Standalone Banner/,$d' native/platform/menu.c > "$TMP/menu_open_block.inc" || return 1
+        sed -n '/^\/\* ---- SDL, as far/,/^static bool SDL_GL_SwapWindow/p' native/platform/test/name_event_test.c > "$TMP/sdl_events_block.inc" || return 1
+        grep '^static const UiCol UI_COL_' native/platform/ui_draw.c > "$TMP/ui_colors.inc" || return 1
+        grep -q '^static void menu_run(void)' "$TMP/menu_open_block.inc" && ! grep -q '^static .*ne_draw(' "$TMP/menu_open_block.inc" \
+            && grep -q '^} SDL_Event;' "$TMP/sdl_events_block.inc" \
+            || { echo "menu_confirm_test: menu.c up to menu_run or name_event_test.c's SDL not found" >&2; return 1; }
+        local flavour
+        for flavour in DESKTOP ALBW_ANDROID; do
+            clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter \
+                -Wno-pointer-bool-conversion -Wno-tautological-pointer-compare -fno-strict-aliasing -D$flavour \
+                -Inative/platform -Inative/platform/test -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \
+                native/platform/qol.c native/platform/test/menu_confirm_test.c -lm -lz -o "$TMP/menu_confirm_test$m" || return 1
+            "$TMP/menu_confirm_test$m" 2> "$TMP/menu_confirm.log" || { cat "$TMP/menu_confirm.log" >&2; return 1; }
+        done
         # ... and in a program without savestate.c: platform.c's own bodies of its functions (AGENTS.md section 1)
         sed -n '/ALBW_SS_HOOKS_BLOCK_BEGIN/,/ALBW_SS_HOOKS_BLOCK_END/p' native/platform/platform.c > "$TMP/ss_hooks_block.inc" || return 1
         grep -q 'albw_ss_slot_when(int slot' "$TMP/ss_hooks_block.inc" || { echo "platform.c: no ALBW_SS_HOOKS_BLOCK" >&2; return 1; }

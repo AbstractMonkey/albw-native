@@ -74,7 +74,14 @@ static uint32_t g_confirm_pad;   /* the active controller when g_confirm_mi was 
  * (input_pad_reset_arm); confirm resets that, whichever controller is active by then */
 static int g_bind_reset_pad;
 static InputPadReset g_bind_reset;
-static uint64_t g_confirm_armed_ns, g_upd_install_armed_ns, set_armed_ns;
+static uint64_t g_confirm_shown_ns;   /* since when the question asked now is seen (menu_confirm_shown); 0: it is not */
+static int g_confirm_drawn;           /* the last picture asks a question (it may be over since); 2: where it can be seen */
+static int g_confirm_away;            /* the window has lost the focus or its place on the screen, and no press came since */
+static int g_confirm_swaps;           /* a picture has reached the screen since the menu opened (as SDL says) */
+static uint64_t g_poll_ns, g_poll_prev_ns;   /* when this poll for events began, and the one before */
+static uint64_t g_input_ns;           /* when the event in hand was made (menu_confirm_event) */
+static int g_input_other;             /* ... it is a key pressed in the window without the menu (separate windows) */
+static int g_confirm_other;           /* such a key would have answered the question asked now (menu_exec_confirm) */
 static int g_hover_row = -1;
 static int g_hover_sec = -1;
 static float g_menu_scroll_y;
@@ -96,9 +103,7 @@ static char g_menu_note_live[UI_NOTE_BYTES];
 static MENU_NOINLINE void menu_disarm_confirm(void) {
     if (g_confirm_mi >= 0) g_menu_wl_valid = 0;
     g_confirm_mi = -1;
-    g_confirm_armed_ns = 0;
-    g_upd_install_armed_ns = 0;
-    set_armed_ns = 0;
+    g_confirm_shown_ns = 0;
 }
 
 static void menu_arm_confirm(int i) {
@@ -108,12 +113,15 @@ static void menu_arm_confirm(int i) {
         g_bind_reset_pad = g_bind_pad;
         input_pad_reset_arm(&g_bind_reset);
     }
-    g_confirm_armed_ns = plat_ticks_ns();
+    g_confirm_shown_ns = 0;
+    g_confirm_other = 0;
     g_menu_wl_valid = 0;
 }
 
-static int menu_confirm_click_ready(void) {
-    return !g_confirm_armed_ns || plat_ticks_ns() - g_confirm_armed_ns >= 350000000ull;
+/* An answer (a key, a button, a click, a tap) counts if it was made when its question had been seen for 350 ms: the second
+ * press of a double press is none, nor is one that was only found late (a slow picture, a slow disk) */
+static int menu_confirm_ready(void) {
+    return g_confirm_shown_ns && g_input_ns >= g_confirm_shown_ns + 350000000ull;
 }
 
 static MENU_NOINLINE void menu_enter_zoom_preview(void);
@@ -290,8 +298,7 @@ static const char *log_file(void) {
 /* ------------------------------------------------------------------ Updater sync (ss_convert ABI kept) */
 /* ALBW_MENU_ROWS_BLOCK_BEGIN */
 static MENU_NOINLINE int menu_upd_install_armed(void) {
-    return (g_confirm_mi == MI_UPD_INSTALL) &&
-           (g_upd_install_armed_ns && plat_ticks_ns() - g_upd_install_armed_ns < 8000000000ull);
+    return g_confirm_mi == MI_UPD_INSTALL;
 }
 
 static MENU_NOINLINE void menu_upd_install_label(char *buf, size_t n) {
@@ -346,7 +353,6 @@ static MENU_NOINLINE void menu_upd_install_press(void) {
     }
     if (!menu_upd_install_armed()) {
         menu_arm_confirm(MI_UPD_INSTALL);
-        g_upd_install_armed_ns = g_confirm_armed_ns;
         return;
     }
     menu_disarm_confirm();
@@ -427,10 +433,11 @@ static MENU_NOINLINE void log_folder(void) {
 }
 
 const char *albw_save_root(void);
+int albw_save_hold(void);
+void albw_save_release(void);
 int albw_list_subdirs(const char *dir, char (*names)[64], int max);
 static int set_armed(void) {
-    return (g_confirm_mi == MI_SET_LOAD) &&
-           (set_armed_ns && plat_ticks_ns() - set_armed_ns < 3000000000ull);
+    return g_confirm_mi == MI_SET_LOAD;
 }
 
 static void set_dirs(char *sets, size_t n, char *backup, size_t m) {
@@ -455,34 +462,52 @@ static MENU_NOINLINE void set_scan(void) {
     qsort(set_names, (size_t)set_n, sizeof set_names[0], set_cmp);
     set_sel = 0;
     for (int k = 0; k < set_n; k++) if (!strcmp(set_names[k], keep)) set_sel = k;
+    if (set_armed() && (!set_n || strcmp(set_names[set_sel], keep))) menu_disarm_confirm();   /* the set asked about is gone */
     set_scanned = 1;
 }
 static void set_scan_once(void) { if (!set_scanned) set_scan(); }
 
+/* 0; -1: from cannot be read; 1: to cannot be written; 2: something has that name already. to is always a new file: what
+ * is there, also a link into the game's saves, is neither written to nor removed */
 static int copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     if (!in) return -1;
-    FILE *out = fopen(to, "wb");
-    if (!out) { fclose(in); return -1; }
+    int fd = open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        int taken = errno == EEXIST;
+        fclose(in);
+        return taken ? 2 : 1;
+    }
+    FILE *out = fdopen(fd, "wb");
+    if (!out) {
+        close(fd);
+        fclose(in);
+        remove(to);
+        return 1;
+    }
     char buf[8192];
     size_t k;
     int rc = 0;
     while ((k = fread(buf, 1, sizeof buf, in)) > 0)
-        if (fwrite(buf, 1, k, out) != k) { rc = -1; break; }
+        if (fwrite(buf, 1, k, out) != k) { rc = 1; break; }
     if (ferror(in)) rc = -1;
     fclose(in);
-    if (fclose(out) != 0) rc = -1;
+    int bad = fflush(out) != 0;
+    if (!bad) bad = fsync(fileno(out)) != 0;   /* on disk before it takes a save's place */
+    if ((fclose(out) != 0 || bad) && !rc) rc = 1;
     if (rc != 0) remove(to);
     return rc;
 }
 
+/* 1: the same; 0: not; -1: one of them cannot be read */
 static int same_file(const char *a, const char *b) {
     FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
-    int same = fa && fb;
-    while (same) {
+    int same = fa && fb ? 1 : -1;
+    while (same == 1) {
         char x[4096], y[4096];
         size_t nx = fread(x, 1, sizeof x, fa), ny = fread(y, 1, sizeof y, fb);
-        if (nx != ny || memcmp(x, y, nx)) same = 0;
+        if (ferror(fa) || ferror(fb)) same = -1;
+        else if (nx != ny || memcmp(x, y, nx)) same = 0;
         else if (nx == 0) break;
     }
     if (fa) fclose(fa);
@@ -490,26 +515,177 @@ static int same_file(const char *a, const char *b) {
     return same;
 }
 
-static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk,
-                                         const char *const *files, size_t nfiles) {
+/* 1: a file that can be read; 0: nothing has that name; -1: something has it that cannot be read (a link to a file that
+ * is gone too) */
+static int file_there(const char *p) {
+    struct stat st;
+    FILE *f = fopen(p, "rb");
+    if (f) { fclose(f); return 1; }
+    return errno == ENOENT && lstat(p, &st) != 0 && errno == ENOENT ? 0 : -1;
+}
+
+#define SET_FILES 4
+static const char *const set_files[SET_FILES] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
+
+/* file k in dir; made: its copy there, NAME.new, or NAME.new2 .. if that name is taken */
+static void set_path(char out[1500], const char *dir, int k, int made) {
+    char no[12] = "";
+    if (made > 1) snprintf(no, sizeof no, "%d", made);
+    snprintf(out, 1500, "%s/%s%s%s", dir, set_files[k], made ? ".new" : "", no);
+}
+
+static MENU_NOINLINE int set_load_backup(const char *dst, const char *bdir, const char *bk) {
     if (mkdir(bk, 0755) != 0 && errno != EEXIST) return -1;
     if (mkdir(bdir, 0755) != 0) return -1;
-    for (size_t k = 0; k < nfiles; k++) {
+    for (int k = 0; k < SET_FILES; k++) {
         char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, files[k]);
-        snprintf(b, sizeof b, "%s/%s", bdir, files[k]);
-        errno = 0;
-        FILE *t = fopen(a, "rb");
-        if (!t) {
-            if (errno == ENOENT) continue;
-            return -1;
-        }
-        fclose(t);
-        t = fopen(b, "rb");
-        if (t) { fclose(t); return -1; }
-        if (copy_file(a, b) != 0) return -1;
+        set_path(a, dst, k, 0);
+        set_path(b, bdir, k, 0);
+        int there = file_there(a);
+        if (there < 0 || (there && copy_file(a, b) != 0)) return -1;
     }
     return 0;
+}
+
+/* a copy beside the game's file k (made[k]: which; 0: none) */
+static int set_copy(const char *from, const char *dst, int k, int *made) {
+    char b[1500];
+    int rc = 2;
+    for (made[k] = 0; rc == 2 && made[k] < 100;) {
+        set_path(b, dst, k, ++made[k]);
+        rc = copy_file(from, b);
+    }
+    if (rc) made[k] = 0;
+    return rc;
+}
+
+/* the copies made here that did not take a save's place */
+static void set_unstage(const char *dst, const int *made) {
+    char b[1500];
+    for (int k = 0; k < SET_FILES; k++) {
+        if (!made[k]) continue;
+        set_path(b, dst, k, made[k]);
+        remove(b);
+    }
+}
+
+/* the set's file k: in its folder, or in savedata/ there. As file_there */
+static int set_file(char *a, size_t n, const char *sets, int k) {
+    struct stat st;
+    snprintf(a, n, "%s/%s/%s", sets, set_names[set_sel], set_files[k]);
+    int there = file_there(a);
+    if (there) return there;
+    snprintf(a, n, "%s/%s/savedata", sets, set_names[set_sel]);
+    /* EOVERFLOW: it is there, but the 32-bit build's stat cannot report a 64-bit inode number (as plat_mkdirs) */
+    if (stat(a, &st) != 0 && errno != EOVERFLOW) return errno == ENOENT && lstat(a, &st) != 0 && errno == ENOENT ? 0 : -1;
+    snprintf(a, n, "%s/%s/savedata/%s", sets, set_names[set_sel], set_files[k]);
+    return file_there(a);
+}
+
+/* The set's files beside the game's: the game's own are not touched. How many; -1: one of them cannot be copied (the
+ * note says which) */
+static MENU_NOINLINE int set_stage(const char *sets, const char *dst, int *made) {
+    int got = 0;
+    for (int k = 0; k < SET_FILES; k++) {
+        char a[1500];
+        int there = set_file(a, sizeof a, sets, k);
+        if (!there) continue;
+        int rc = there < 0 ? -1 : set_copy(a, dst, k, made);
+        if (rc) {
+            menu_set_note(rc < 0 ? TRF(NOTE, "Cannot read %s") : TRF(NOTE, "Cannot write %s"),
+                          rc < 0 ? a + strlen(sets) + 1 : set_files[k]);
+            set_unstage(dst, made);
+            return -1;
+        }
+        got++;
+    }
+    return got;
+}
+
+/* Each copy takes its save's place. One that cannot: those before it get their old content back (from bdir; !bdir: it was
+ * the same) or go (had: the files the game had), and -1. If that fails too, the note says where the old ones are */
+static MENU_NOINLINE int set_commit(const char *dst, const char *bdir, int *made, int had) {
+    char a[1500], b[1500], old[1500];
+    int k, done = 0, mixed = 0;
+    for (k = 0; k < SET_FILES; k++) {
+        if (!made[k]) continue;
+        set_path(a, dst, k, made[k]);
+        set_path(b, dst, k, 0);
+        if (rename(a, b) != 0) break;
+        made[k] = 0;
+        done |= 1 << k;
+    }
+    if (k == SET_FILES) return 0;
+    menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+    while (k--) {
+        if (!(done >> k & 1)) continue;
+        set_path(b, dst, k, 0);
+        if (!(had >> k & 1)) {
+            if (remove(b) == 0) continue;
+            fprintf(stderr, "menu: cannot remove %s: it is the other save folder's, there was none before\n", b);
+        } else {
+            if (!bdir) continue;
+            set_path(old, bdir, k, 0);
+            if (set_copy(old, dst, k, made) == 0) {
+                set_path(a, dst, k, made[k]);
+                if (rename(a, b) == 0) { made[k] = 0; continue; }
+            }
+            fprintf(stderr, "menu: cannot put %s back: the old one is %s\n", b, old);
+        }
+        mixed = 1;
+    }
+    if (mixed && bdir)
+        /* TR: only some files of another save folder could be copied over the game's saves; save-backup is a folder,
+         * %s the one in it with the saves from before, e.g. "1766500000" */
+        menu_set_note(TRF(NOTE, "Some saves were switched; the old ones are in save-backup/%s"), UI_NAME(strrchr(bdir, '/') + 1));
+    set_unstage(dst, made);
+    return -1;
+}
+
+/* The chosen set's files take the place of the game's, which are held (albw_save_hold). 1: they have; 0: they have not,
+ * the note says why */
+static MENU_NOINLINE int set_switch(void) {
+    char sets[1100], bk[1100], dst[1400], bdir[1300], a[1500], b[1500];
+    set_dirs(sets, sizeof sets, bk, sizeof bk);
+    snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
+#ifndef ALBW_WINDOWS   /* savedata may be a link: all of this in the folder it leads to now (the Windows loader has no realpath) */
+    char *real = realpath(dst, NULL);
+    if (real && strlen(real) < sizeof dst) strcpy(dst, real);
+    free(real);
+#endif
+    for (int k = 0; k < SET_FILES; k++) {
+        set_path(a, dst, k, 0);
+        /* (not lstat: EOVERFLOW, see set_file) EINVAL: no link. What cannot be told could be one */
+        if (readlink(a, b, 1) < 0 && (errno == EINVAL || errno == ENOENT)) continue;
+        /* a save that is a link, to another slot or a synced folder: the player's own arrangement, not ours to undo or to
+         * follow. (savedata itself may be one) */
+        fprintf(stderr, "menu: %s is a link, or cannot be looked at: no save folder is loaded over it\n", a);
+        menu_set_note(TRF(NOTE, "Cannot write %s"), set_files[k]);
+        return 0;
+    }
+    mkdir(dst, 0755);
+    int made[SET_FILES] = {0}, got = set_stage(sets, dst, made), had = 0, differs = 0;
+    if (got < 0) return 0;
+    /* TR: %s is the name of a save set, e.g. "any-percent" */
+    if (!got) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return 0; }
+    for (int k = 0; k < SET_FILES && differs >= 0; k++) {
+        set_path(a, dst, k, 0);
+        set_path(b, dst, k, made[k]);
+        int there = file_there(a), same = there > 0 && made[k] ? same_file(a, b) : 0;   /* one the set does not have: kept too */
+        if (there > 0) had |= 1 << k;
+        if (there < 0 || same < 0) differs = -1;
+        else if (there && !same) differs = 1;
+    }
+    snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
+    if (differs < 0 || (differs && set_load_backup(dst, bdir, bk) != 0)) {
+        set_unstage(dst, made);
+        menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
+        return 0;
+    }
+    if (set_commit(dst, differs ? bdir : NULL, made, had) != 0) return 0;
+    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], got,
+            differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
+    return 1;
 }
 
 static MENU_NOINLINE void set_load(void) {
@@ -524,53 +700,15 @@ static MENU_NOINLINE void set_load(void) {
     }
     if (!set_armed()) {
         menu_arm_confirm(MI_SET_LOAD);
-        set_armed_ns = g_confirm_armed_ns;
         return;
     }
     menu_disarm_confirm();
-    static const char *const files[] = { "Save_0.bin", "Save_1.bin", "Save_2.bin", "SaveCommon.bin" };
-    char sets[1100], bk[1100], src[1400], dst[1400], bdir[1300];
-    set_dirs(sets, sizeof sets, bk, sizeof bk);
-    snprintf(dst, sizeof dst, "%s/savedata", albw_save_root());
-    int copied = 0, differs = 0;
-    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
-        char a[1500], b[1500];
-        snprintf(a, sizeof a, "%s/%s", dst, files[k]);
-        snprintf(b, sizeof b, "%s/%s/%s", sets, set_names[set_sel], files[k]);
-        errno = 0;
-        FILE *t = fopen(a, "rb");
-        if (!t) {
-            if (errno == ENOENT) continue;
-            menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
-            return;
-        }
-        fclose(t);
-        if (!same_file(a, b)) {
-            snprintf(b, sizeof b, "%s/%s/savedata/%s", sets, set_names[set_sel], files[k]);
-            if (!same_file(a, b)) differs = 1;
-        }
-    }
-    snprintf(bdir, sizeof bdir, "%s/%ld", bk, (long)time(NULL));
-    if (differs && set_load_backup(dst, bdir, bk, files, sizeof files / sizeof *files) != 0) {
+    if (!albw_save_hold()) {   /* the game is saving now */
         menu_set_note("%s", TR(NOTE, "Backup failed: save files left unchanged"));
         return;
     }
-    mkdir(dst, 0755);
-    for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
-        char b[1500];
-        snprintf(src, sizeof src, "%s/%s/%s", sets, set_names[set_sel], files[k]);
-        FILE *t = fopen(src, "rb");
-        if (!t) { snprintf(src, sizeof src, "%s/%s/savedata/%s", sets, set_names[set_sel], files[k]); t = fopen(src, "rb"); }
-        if (!t) continue;
-        fclose(t);
-        snprintf(b, sizeof b, "%s/%s", dst, files[k]);
-        if (copy_file(src, b) == 0) copied++;
-    }
-    /* TR: %s is the name of a save set, e.g. "any-percent" */
-    if (!copied) { menu_set_note(TRF(NOTE, "Set %s has no Save_*.bin files"), UI_NAME(set_names[set_sel])); return; }
-    fprintf(stderr, "menu: save set %s loaded (%d files%s%s)\n", set_names[set_sel], copied,
-            differs ? ", backup in " : ", no backup needed", differs ? bdir : "");
-    plat_restart();
+    if (set_switch()) plat_restart();   /* held to this process's end: what the game would still save is the old folder's */
+    albw_save_release();
 }
 
 static void route_saveset(const char *name) {
@@ -1842,7 +1980,15 @@ static MENU_NOINLINE int menu_collect_section(int sec, int *out, int max_n) {
 /* ALBW_MENU_ROWS_BLOCK_END */
 
 static MENU_NOINLINE void menu_exec_confirm(int i) {
-    if (g_confirm_mi != i) return;
+    if (g_confirm_mi != i || !menu_confirm_ready()) return;
+    if (g_input_other && !g_confirm_other) {
+        /* from the other window: this one only brings the menu's to the front (menu_event) and the question has to be seen
+         * again; if the focus stays there all the same, the next one counts */
+        g_confirm_other = 1, g_confirm_shown_ns = 0;
+        return;
+    }
+    if (i == MI_SET_LOAD) { set_load(); return; }   /* these two take the question themselves */
+    if (i == MI_UPD_INSTALL) { menu_upd_install_press(); return; }
     menu_disarm_confirm();
     switch (i) {
     case MI_QUIT: g_quit_req = 1; g_menu_open = 0; break;
@@ -1859,8 +2005,6 @@ static MENU_NOINLINE void menu_exec_confirm(int i) {
         break;
     }
     case MI_RESET: fprintf(stderr, "menu: reset game\n"); plat_restart(); break;
-    case MI_SET_LOAD: set_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_SET_LOAD; set_load(); break;
-    case MI_UPD_INSTALL: g_upd_install_armed_ns = plat_ticks_ns(); g_confirm_mi = MI_UPD_INSTALL; menu_upd_install_press(); break;
     case MI_BIND_RESET: {
         /* F8: one scope, as armed (D4): this controller's own bindings, or the shared ones, or the keyboard */
         InputConfig c, d;
@@ -1927,21 +2071,20 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
         else menu_arm_confirm(i);
         break;
     case MI_SET_LOAD:
+        if (set_armed()) { menu_exec_confirm(i); break; }
         set_scan();
         if (!set_n) {
             char sets[1100], bk[1100];
             set_dirs(sets, sizeof sets, bk, sizeof bk);
             menu_disarm_confirm();
             menu_set_note(TRF(NOTE, "No save sets: add folders to %s"), sets);
-        } else if (set_armed()) {
-            menu_exec_confirm(i);
         } else {
             menu_arm_confirm(i);
-            set_armed_ns = g_confirm_armed_ns;
         }
         break;
     case MI_UPD_INSTALL:
-        menu_upd_install_press();
+        if (menu_upd_install_armed()) menu_exec_confirm(i);
+        else menu_upd_install_press();
         break;
 #ifdef ALBW_ANDROID
     case MI_TEXTURE_FOLDER: {
@@ -2081,7 +2224,6 @@ static MENU_NOINLINE void menu_activate(int i, int dir) {
             menu_set_note(TRF(NOTE, "Put set folders in %s"), sets);
         } else {
             set_sel = (set_sel + (dir < 0 ? set_n - 1 : 1)) % set_n;
-            set_armed_ns = 0;
         }
         break;
     case MI_UPD_STATUS:
@@ -2228,12 +2370,96 @@ static MENU_NOINLINE void menu_switch(int d) {
     g_menu_scroll_y = 0.0f;
 }
 
-static void menu_accept(int mi, int dir) {
-    if (mi == MI_LANG && g_confirm_mi == mi && dir > 0) {
-        if (menu_confirm_click_ready()) menu_exec_confirm(mi);
-    } else {
-        menu_activate(mi, dir);
+/* before each event (now: when it was made) and each picture: a question ends when its time is over (the save folder 3 s,
+ * the update 8 s), when another row is selected, however that came (a click, a list that has changed; the pointer selects
+ * none meanwhile), and when the list was scrolled under it. The rows stay where they are drawn: a click in the same poll
+ * still finds the row under it */
+static MENU_NOINLINE void menu_confirm_check(uint64_t now) {
+    if (g_confirm_mi < 0) return;
+    uint64_t limit = g_confirm_mi == MI_SET_LOAD ? 3000000000ull : g_confirm_mi == MI_UPD_INSTALL ? 8000000000ull : 0;
+    int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS), valid = g_menu_wl_valid;
+    if ((limit && g_confirm_shown_ns && now >= g_confirm_shown_ns + limit) ||
+        g_menu_sel < 0 || g_menu_sel >= n || items[g_menu_sel] != g_confirm_mi ||
+        (valid && g_menu_scroll_y != g_menu_wl.scroll_y)) {
+        menu_disarm_confirm();
+        g_menu_wl_valid = valid;
     }
+}
+
+/* a menu opens: nothing of the last one's questions */
+static MENU_NOINLINE void menu_confirm_reset(void) {
+    menu_disarm_confirm();
+    g_confirm_drawn = g_confirm_away = g_confirm_swaps = 0;
+    g_poll_ns = g_poll_prev_ns = g_input_ns = plat_ticks_ns();
+}
+
+static MENU_NOINLINE void menu_confirm_poll(void) {
+    g_poll_prev_ns = g_poll_ns;
+    g_poll_ns = plat_ticks_ns();
+}
+
+/* Each event first: when it was made. SDL's timestamp says so, also when that was before the last poll: it came late. But
+ * X11 stamps an event when it finds it, and some programs that type have their own clock: a time after this poll began, or
+ * more than 2 s before the last one, only says that it was made since that one. (Not more than 2 s: with a clock that slow
+ * the question that ends after 3 s could not be answered.) Then what ends the time a question has been seen: without the
+ * focus, or minimized, nobody may look at it. It starts again when that is over. A press says so too: some window managers
+ * never give the focus (back), and a controller works without it */
+static MENU_NOINLINE void menu_confirm_event(const SDL_Event *e) {
+    uint64_t t = e->common.timestamp;
+    g_input_ns = t < g_poll_ns && t + 2000000000ull >= g_poll_prev_ns ? t : g_poll_prev_ns;
+    g_input_other = 0;
+    switch (e->type) {
+    case SDL_EVENT_WINDOW_FOCUS_LOST: case SDL_EVENT_WINDOW_MINIMIZED: case SDL_EVENT_WINDOW_HIDDEN:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        g_confirm_away = 1, g_confirm_shown_ns = 0;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED: case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        g_confirm_away = g_confirm_other = 0, g_confirm_shown_ns = 0;
+        break;
+    case SDL_EVENT_KEY_DOWN: {
+        SDL_Window *mw = menu_window();
+        g_input_other = mw && e->key.windowID && e->key.windowID != SDL_GetWindowID(mw);   /* (0: no window has the focus) */
+        if (!e->key.repeat) g_confirm_away = 0;
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_FINGER_DOWN: g_confirm_away = 0; break;
+    default: break;
+    }
+}
+
+/* w x h of r or more are in the window and in the list */
+static int menu_in_view(UiRect r, float w, float h, int ww, int wh) {
+    UiRect c = g_menu_wl.body_clip;
+    float x0 = uid_maxf(r.x, uid_maxf(c.x, 0.0f)), x1 = uid_minf(r.x + r.w, uid_minf(c.x + c.w, (float)ww));
+    float y0 = uid_maxf(r.y, uid_maxf(c.y, 0.0f)), y1 = uid_minf(r.y + r.h, uid_minf(c.y + c.h, (float)wh));
+    return x1 - x0 > w && y1 - y0 > h;
+}
+
+/* The question's words begin in the window, and most of its Confirm button is there */
+static int menu_confirm_visible(int ww, int wh) {
+    const UiRowLayout *rl = &g_menu_wl.rows[g_menu_sel];
+    return menu_in_view(rl->label, 3.0f * g_menu_wl.m.body_px, rl->label.h * 0.75f, ww, wh) &&
+           menu_in_view(rl->confirm_btn, rl->confirm_btn.w * 0.5f, rl->confirm_btn.h * 0.75f, ww, wh);
+}
+
+/* The menu's window has had its swap (swapped: SDL's answer). The question in the picture is seen from now on, if the
+ * picture has got there; if not, its time starts again. A swap that has not worked once since the menu opened may only
+ * say so (a driver's wrong answer): then the question is taken for seen 2 s later, or from the first swap that works */
+static MENU_NOINLINE void menu_confirm_shown(bool swapped) {
+    if (swapped && !g_confirm_swaps) g_confirm_swaps = 1, g_confirm_shown_ns = 0;
+    if (g_confirm_mi < 0 || g_confirm_drawn < 2 || g_confirm_away || (!swapped && g_confirm_swaps) ||
+        (SDL_GetWindowFlags(menu_window()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
+        g_confirm_shown_ns = 0;
+    else if (!g_confirm_shown_ns)
+        g_confirm_shown_ns = plat_ticks_ns() + (swapped ? 0 : 2000000000ull);
+}
+
+/* Enter or the confirm button on the selected row */
+static void menu_accept(int mi, int dir) {
+    if (g_confirm_mi < 0 && g_confirm_drawn) return;   /* meant for a question on the screen that is over */
+    if (mi == MI_LANG && g_confirm_mi == mi && dir > 0) menu_exec_confirm(mi);
+    else menu_activate(mi, dir);
 }
 
 static MENU_NOINLINE void menu_adjust(int dir) {
@@ -2346,11 +2572,11 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
         else if (g_layout_cfg.single_screen) plat_single_screen_flip();
         break;
     case UI_HIT_ROW_CONFIRM:
-        if (hr.index >= 0 && hr.index < n && menu_confirm_click_ready()) menu_exec_confirm(items[hr.index]);
+        if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
         break;
     case UI_HIT_ROW_CANCEL: menu_disarm_confirm(); break;
     case UI_HIT_ROW_RESET:
-        if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+        if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_reset_item(items[hr.index]); }
         break;
     case UI_HIT_ROW_DEC:
         if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
@@ -2383,7 +2609,8 @@ static MENU_NOINLINE void menu_search_open(int on) {
     g_menu_sel = 0;
     g_menu_scroll_y = 0.0f;
     g_menu_ensured_sec = -1;
-    g_confirm_mi = -1;
+    menu_disarm_confirm();
+    g_menu_wl_valid = 0;   /* another list: a click in the same poll finds no row of it under the picture's */
     if (on) SDL_StartTextInput(menu_window());
     else SDL_StopTextInput(menu_window());
 }
@@ -2556,7 +2783,10 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
     vpad_follow(e);   /* a finger the game still holds */
 #endif
     if (!g_menu_open && menu_closed_event(e)) return;
+    menu_confirm_event(e);
+    menu_confirm_check(g_input_ns);
 #ifdef ALBW_ANDROID
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && e->key.repeat) return;   /* a held Back is one Back */
     if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK && g_bind_wait >= 0) {
         g_bind_wait = -1;
         return;
@@ -2710,6 +2940,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
             if (!e->key.repeat && g_menu_sel >= 0 && g_menu_sel < n)
                 menu_accept(items[g_menu_sel], shift ? -1 : 1);
+            if (g_input_other && g_confirm_mi >= 0) SDL_RaiseWindow(mw);   /* the question wants its own window's keys */
         }
         else if ((k == SDLK_PLUS || k == SDLK_EQUALS || k == SDLK_KP_PLUS) && !e->key.repeat) {
             menu_adjust(1);
@@ -2830,7 +3061,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
             g_hover_sec = (hr.kind == UI_HIT_SECTION) ? hr.index : -1;
             g_hover_row = (hr.index >= 0 && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) ? hr.index : -1;
-            if (g_hover_row >= 0 && g_hover_row < n)
+            if (g_hover_row >= 0 && g_hover_row < n && g_confirm_mi < 0)   /* a question stays: the pointer is on its way to Confirm */
                 g_menu_sel = g_hover_row; /* highlight matches hover cleanly, NEVER switches tabs! */
         }
         return;
@@ -2869,13 +3100,13 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
                 break;
             case UI_HIT_ROW_CONFIRM:
                 if (back && g_confirm_mi == MI_LANG) break;
-                if (hr.index >= 0 && hr.index < n && menu_confirm_click_ready()) menu_exec_confirm(items[hr.index]);
+                if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);
                 break;
             case UI_HIT_ROW_CANCEL:
                 menu_disarm_confirm();
                 break;
             case UI_HIT_ROW_RESET:
-                if (hr.index >= 0 && hr.index < n) menu_reset_item(items[hr.index]);
+                if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_reset_item(items[hr.index]); }
                 break;
             case UI_HIT_ROW_DEC:
                 if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], -1); }
@@ -2974,6 +3205,7 @@ static MENU_NOINLINE const char *menu_pad_legend(char *buf, size_t n, int which)
 }
 
 static MENU_NOINLINE void menu_draw(int ww, int wh) {
+    g_confirm_drawn = 0;
     if (ww <= 0 || wh <= 0) return;
 
     static int items[UI_MAX_VISIBLE_ROWS];
@@ -2982,6 +3214,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_menu_sel >= n) g_menu_sel = n > 0 ? n - 1 : 0;
+    menu_confirm_check(plat_ticks_ns());
 
     for (int i = 0; i < n; i++)
         menu_describe_row(items[i], lbls[i], sizeof lbls[i], vals[i], sizeof vals[i], &specs[i]);
@@ -3005,7 +3238,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (plat_widescreen_effective()) prev_mask |= UI_PREVIEW_WIDESCREEN;
 
     ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
-    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel) {
+    if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel || g_confirm_mi >= 0) {   /* a question is in view */
         g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
         ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, prev_mask);
         g_menu_ensured_sec = g_menu_cur;
@@ -3290,6 +3523,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     }
 
     ui_end();
+    g_confirm_drawn = g_confirm_mi < 0 ? 0 : 1 + menu_confirm_visible(ww, wh);
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
@@ -3322,7 +3556,7 @@ static void menu_run(void) {
 #endif
     plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
-    menu_disarm_confirm();
+    menu_confirm_reset();
 #ifdef ALBW_ANDROID
     vpad_menu_reset();
 #endif
@@ -3334,6 +3568,8 @@ static void menu_run(void) {
     menu_run_begin();
     while (g_menu_open) {
         SDL_Event e;
+        bool swapped = false;
+        menu_confirm_poll();
         while (SDL_PollEvent(&e)) menu_event(&e);
         if (!g_menu_open) break;
         menu_update_sync();
@@ -3342,20 +3578,21 @@ static void menu_run(void) {
             SDL_GL_MakeCurrent(win, ctx);
             plat_composite(&g_layout);
             menu_draw(g_layout.ww, g_layout.wh);
-            SDL_GL_SwapWindow(win);
+            swapped = SDL_GL_SwapWindow(win);
         } else {
             SDL_Window *mw = menu_window();
-            for (int s = SCREEN_BOTTOM; s >= SCREEN_TOP; s--) {
+            for (int s = SCREEN_BOTTOM; s >= SCREEN_TOP; s--) {   /* mw is the last one */
                 if (!layout_separate_visible(&g_layout_cfg, s)) continue;
                 Layout l;
                 SDL_GL_MakeCurrent(plat_window_of(s), ctx);
                 plat_window_layout(s, &l);
                 plat_composite(&l);
                 if (plat_window_of(s) == mw) menu_draw(l.ww, l.wh);
-                SDL_GL_SwapWindow(plat_window_of(s));
+                swapped = SDL_GL_SwapWindow(plat_window_of(s));
             }
             SDL_GL_MakeCurrent(win, ctx);
         }
+        menu_confirm_shown(swapped);
         pace_to(plat_ticks_ns(), 100);
     }
     menu_disarm_confirm();

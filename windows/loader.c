@@ -1484,6 +1484,7 @@ static int lx_fdatasync(int fd) { return _commit(fd); }
 static int lx_fsync(int fd) { return _commit(fd); }
 static int lx_fileno(FILE *f) { return _fileno(f); }
 static int lx_ftruncate(int fd, long len) { return _chsize(fd, len); }
+/* ALBW_STAT_BLOCK_BEGIN (tools/tests/win_probe_test.sh) */
 static void fill_stat(uint8_t *st, const struct _stat64 *w) {
     memset(st, 0, 88);
     uint32_t mode = (w->st_mode & _S_IFDIR) ? 0040755 : 0100644;
@@ -1492,12 +1493,33 @@ static void fill_stat(uint8_t *st, const struct _stat64 *w) {
     int32_t size = (int32_t)w->st_size; memcpy(st + 44, &size, 4);
     int32_t t = (int32_t)w->st_mtime; memcpy(st + 64, &t, 4); memcpy(st + 56, &t, 4); memcpy(st + 72, &t, 4);
 }
+/* the entry at path is a link that leads nowhere. (Not left to the C library: msvcrt's _stat64 answers for the link) */
+static int link_dangles(const char *path) {
+    DWORD a = GetFileAttributesA(path);
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    HANDLE h = CreateFileA(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return 0; }
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+}
 static int lx_stat(const char *path, void *st) {
     struct _stat64 w;
+    if (link_dangles(path)) { errno = ENOENT; return -1; }
     if (_stat64(path, &w)) return -1;
     fill_stat(st, &w);
     return 0;
 }
+/* as stat, but a link that leads nowhere is there: its name is not free */
+static int lx_lstat(const char *path, void *st) {
+    if (!link_dangles(path)) return lx_stat(path, st);
+    uint32_t mode = 0120777, nl = 1;
+    memset(st, 0, 88);
+    memcpy((uint8_t *)st + 16, &mode, 4);
+    memcpy((uint8_t *)st + 20, &nl, 4);
+    return 0;
+}
+/* ALBW_STAT_BLOCK_END */
 static int lx_fstat(int fd, void *st) {
     struct _stat64 w;
     if (_fstat64(fd, &w)) return -1;
@@ -1523,13 +1545,6 @@ static int lx_rename(const char *a, const char *b) {
     if (MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) return 0;
     errno = EACCES;
     return -1;
-}
-static int lx_readlink(const char *path, char *buf, size_t n) {
-    if (strcmp(path, "/proc/self/exe")) { errno = EINVAL; return -1; }
-    size_t l = strlen(g_elf_path);
-    if (l > n) l = n;
-    memcpy(buf, g_elf_path, l);
-    return (int)l;
 }
 /* ALBW_DIRLIST_BLOCK_BEGIN (a folder listing; Codex F2, PR #180) */
 /* Entries of a folder through FindFirstFileW / FindNextFileW, each name in the narrow code page the A-functions
@@ -1686,6 +1701,22 @@ static int path_is_link(const char *path) {
     else if (GetFileInformationByHandle(h, &bi) && !(bi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) r = 0;
     CloseHandle(h);
     return r;
+}
+/* The program's own name; of another link only that it is one (0 bytes: menu.c loads no save folder over a save that is).
+   EINVAL: there, and no link; ENOENT: nothing there; EIO: that cannot be told */
+static int lx_readlink(const char *path, char *buf, size_t n) {
+    if (!strcmp(path, "/proc/self/exe")) {
+        size_t l = strlen(g_elf_path);
+        if (l > n) l = n;
+        memcpy(buf, g_elf_path, l);
+        return (int)l;
+    }
+    SetLastError(0);
+    int link = path_is_link(path);
+    if (link > 0) return 0;
+    DWORD e = GetLastError();
+    errno = !link ? EINVAL : e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT : EIO;
+    return -1;
 }
 /* The top folder is a link (savedata made a junction by the user): reported once as FTW_SL at level 0 and not
    listed, as Linux nftw with FTW_PHYS reports a symbolic link it is given; listing it would list the target, and
@@ -2260,7 +2291,7 @@ static const Imp g_imports[] = {
     I("open", lx_open), I("close", lx_close), I("read", lx_read), I("write", lx_write), I("pread", lx_pread), I("pwrite", lx_pwrite),
     I("fcntl", lx_fcntl), I("fdatasync", lx_fdatasync), I("ftruncate", lx_ftruncate), I("fstat", lx_fstat),
     I("fsync", lx_fsync), I("fileno", lx_fileno),
-    I("stat", lx_stat), I("lstat", lx_stat), I("access", lx_access), I("mkdir", lx_mkdir), I("rename", lx_rename),
+    I("stat", lx_stat), I("lstat", lx_lstat), I("access", lx_access), I("mkdir", lx_mkdir), I("rename", lx_rename),
     I("remove", lx_remove), I("unlink", _unlink), I("readlink", lx_readlink), I("nftw", lx_nftw),
     I("clock_gettime", lx_clock_gettime), I("nanosleep", lx_nanosleep), I("clock_nanosleep", lx_clock_nanosleep),
     I("time", lx_time), I("localtime_r", lx_localtime_r), I("strftime", lx_strftime),

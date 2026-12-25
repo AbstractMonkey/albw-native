@@ -1278,7 +1278,8 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
  *   row NAME      select slot / save / load / resume / upd_later / upd_skip (its section, or the search result)
  *   slot N        save-state slot 1..10            search TEXT   settings search for TEXT
  *   cvd off|protan|deutan|tritan   bright N   contrast N   (picture settings, not saved)
- *   input kb|pad|touch  hint style  activate      Enter on the row   close   close the menu
+ *   input kb|pad|touch  hint style  activate      Enter on the row (its question: again after "wait 40")
+ *   close         close the menu
  *   lang CODE     the menu in another language (en, fr ... zh), not saved
  *   key F6|F7|F8  press a key       shot NAME     the menu window as ALBW_SHOT_DIR/NAME.png (menu only)
  *   rescale N     Resolution N x at the next frame end (with "key F6" in the same step run: the save
@@ -1380,6 +1381,7 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         else if (!strcmp(step, "rescale")) g_want_render_scale = atoi(arg);   /* applied at the next frame end */
         else if (!strcmp(step, "activate")) {
             int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+            g_input_ns = SDL_GetTicksNS(), g_input_other = 0;   /* a press made now */
             if (g_menu_open && g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
             return;
         } else if (!strcmp(step, "close")) { g_menu_open = 0; return; }

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # windows/loader.c code only Windows can check, run on a real Windows from WSL (tools/tests/win_probe.c):
 #   - open_linux (ALBW_OPEN_BLOCK): open(O_CREAT | O_EXCL) never follows a link at the name (GitHub #122);
+#   - lx_stat, lx_lstat (ALBW_STAT_BLOCK): a link that leads nowhere is missing for stat and there for lstat;
+#     lx_readlink (ALBW_NFTW_BLOCK) tells any link from a file;
 #   - lx_nftw (ALBW_NFTW_BLOCK): a top folder that is a junction is reported as a link and not walked, so the
 #     format's walk deletes nothing in its target (Codex review F2), also in a folder that may not be listed; one
 #     that cannot be looked at is not walked (Codex review R1); without FileAttributeTagInfo (FAT, exFAT; simulated)
@@ -25,6 +27,9 @@ cd "$(dirname "$0")/../.."
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 sed -n '/ALBW_OPEN_BLOCK_BEGIN/,/ALBW_OPEN_BLOCK_END/p' windows/loader.c > "$TMP/open_block.inc"
+sed -n '/ALBW_STAT_BLOCK_BEGIN/,/ALBW_STAT_BLOCK_END/p' windows/loader.c > "$TMP/stat_block.inc"
+grep -q 'static int lx_lstat(const char \*path, void \*st)' "$TMP/stat_block.inc" && grep -q 'I("lstat", lx_lstat)' windows/loader.c \
+    || { echo "win_probe_test: windows/loader.c ALBW_STAT block with lx_lstat() not found, or not what the game gets" >&2; exit 1; }
 sed -n '/ALBW_DATAPATHS_BLOCK_BEGIN/,/ALBW_DATAPATHS_BLOCK_END/p' windows/loader.c > "$TMP/datapaths_block.inc"
 sed -n '/ALBW_LOADERFILES_BLOCK_BEGIN/,/ALBW_LOADERFILES_BLOCK_END/p' windows/loader.c > "$TMP/loaderfiles_block.inc"
 grep -q 'static void log_open(' "$TMP/loaderfiles_block.inc" && grep -q 'static int rom_cfg_write(' "$TMP/loaderfiles_block.inc" \
