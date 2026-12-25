@@ -252,8 +252,9 @@ int input_save(const char *path) { (void)path; resets++; return 0; }
 int input_reload(void) { return 0; }
 const char *input_config_path(void) { return "input.cfg"; }
 const char *input_last_error(void) { return ""; }
-int input_walk_speed(void) { return IN_WALK_DEFAULT; }
-void input_set_walk_speed(int v) { (void)v; }
+static int walk_speed = IN_WALK_DEFAULT;
+int input_walk_speed(void) { return walk_speed; }
+void input_set_walk_speed(int v) { walk_speed = v; }
 uint32_t input_toggle_actions(void) { return 0; }
 void input_set_toggle_actions(uint32_t a) { (void)a; }
 void input_toggle_reset(void) {}
@@ -1137,7 +1138,7 @@ static void set_view(View v) { view(v.w, v.h, v.ds); }
 /* what a press can change */
 typedef struct {
     int quit, restarts, installs, saves, loads, resets, question, picking, binding, ended, cur, sel, search, lang, preview;
-    int asked_slot, warped, spawned, flips, pages, notices, slot, set, room, enemy, bind_pad, asked_lang;
+    int asked_slot, warped, spawned, flips, pages, notices, slot, set, room, enemy, bind_pad, asked_lang, walk;
     LayoutConfig cfg;
 } Did;
 static Did did(void) {
@@ -1147,7 +1148,7 @@ static Did did(void) {
     d.picking = picking, d.binding = binding, d.ended = ended, d.cur = g_menu_cur, d.sel = g_menu_sel, d.search = g_search_on;
     d.lang = menu_lang_get(), d.preview = g_zoom_preview_active, d.loads = state_loads;
     d.asked_slot = asked_slot, d.warped = warped, d.spawned = spawned, d.flips = flips, d.pages = pages, d.notices = notices;
-    d.slot = g_ss_slot, d.set = set_sel, d.room = g_warp_room, d.enemy = g_spawn_sel, d.bind_pad = g_bind_pad;
+    d.slot = g_ss_slot, d.set = set_sel, d.room = g_warp_room, d.enemy = g_spawn_sel, d.bind_pad = g_bind_pad, d.walk = walk_speed;
     d.asked_lang = question == MI_LANG ? pending_language : 0;
     memcpy(&d.cfg, &g_layout_cfg, sizeof d.cfg);
     return d;
@@ -1159,7 +1160,7 @@ static Did run_from(const LayoutConfig *cfg, int mi, const SDL_Event *e, int n) 
     ui_lang_use(ML_EN);
     if (g_search_on) menu_search_open(0);
     g_zoom_preview_active = g_bind_pad = 0;
-    g_ss_slot = set_sel = g_spawn_sel = 0, g_warp_room = active_pad = 1, update = "v9.9.9", update_state = "Checking...";
+    g_ss_slot = set_sel = g_spawn_sel = 0, g_warp_room = active_pad = 1, update = "v9.9.9", update_state = "Checking...", walk_speed = IN_WALK_DEFAULT;
     for (int k = 0; k < SS_SLOTS_UI; k++) slots[k] = 1797948300 + k * 60;
     ticks += 1000000000ull;
     run(mi, e, n);
@@ -1539,7 +1540,6 @@ static void test_held_finger(void) {
                     const SDL_Event down = finger_at(SDL_EVENT_FINGER_DOWN, nx, ny), up = finger_at(SDL_EVENT_FINGER_UP, nx, ny), off = finger_at(SDL_EVENT_FINGER_CANCELED, nx, ny);
                     Did none = run_from(&cfg, other[k].mi, EVENTS(b[0], b[1], down, c[0], c[1], c[2], c[3], off));
                     Under now = under(nx, ny);
-                    if (was.kind == UI_HIT_ROW_SLIDER) continue;   /* (it acts as the finger goes down) */
                     Did got = run_from(&cfg, other[k].mi, EVENTS(b[0], b[1], down, c[0], c[1], c[2], c[3], up));
                     Did want = none;
                     if (!memcmp(&was, &now, sizeof was) && !(k == 5 && now.kind == UI_HIT_ROW_CONFIRM))
@@ -1591,11 +1591,14 @@ static void test_held_finger(void) {
         RUN(mi, NULL, 0);
         track = g_menu_wl.rows[g_menu_sel].slider_track, left = right = track;
         left.w = right.w = 2.0f, left.x += track.w * 0.4f, right.x += track.w * 0.9f;
+        UiRect mid = left;
+        mid.x = track.x + track.w * 0.7f;
         across += g_menu_sel < n && slider_ptr(ids[g_menu_sel], &lo, &hi, &step);
         RUN(mi, EVENTS(FINGER(DOWN, left), FRAME(10), FINGER(MOTION, right), FINGER(UP, right)));
         CHECK(*slider_ptr(mi, &lo, &hi, &step) > was);
-        Did down = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10)));
-        Did moved_on = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10), FINGER(MOTION, right), FINGER(UP, right)));
+        Did down = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), FINGER(MOTION, mid), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10)));
+        Did moved_on = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), FINGER(MOTION, mid), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10), FINGER(MOTION, right), FINGER(UP, right)));
+        CHECK(memcmp(&down.cfg, &cfg, sizeof cfg));
         CHECK(down.cur == UI_SEC_CONTROLS && !memcmp(&down, &moved_on, sizeof down));
     }
     CHECK(across > 0);
@@ -1603,9 +1606,10 @@ static void test_held_finger(void) {
     for (int turned = 0; turned < 2; turned++) {
         const SDL_Event resized = {.type = SDL_EVENT_WINDOW_RESIZED, .window = {1}}, drawn_new = VIEW(10, one[1]);
         set_view(one[0]);
-        held = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left)));
+        held = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left), FINGER(MOTION, right)));
+        CHECK(held.cfg.contrast > cfg.contrast);
         set_view(one[0]);   /* moved after the new picture, or before it, when SDL has said so already */
-        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left), turned ? resized : drawn_new, finger_at(SDL_EVENT_FINGER_MOTION, 0.05f, 0.5f), finger_at(SDL_EVENT_FINGER_UP, 0.05f, 0.5f)));
+        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left), FINGER(MOTION, right), turned ? resized : drawn_new, finger_at(SDL_EVENT_FINGER_MOTION, 0.05f, 0.5f), finger_at(SDL_EVENT_FINGER_UP, 0.05f, 0.5f)));
         CHECK(held.cfg.contrast == dragged.cfg.contrast);
         if (held.cfg.contrast != dragged.cfg.contrast) FAIL("turned %d: contrast %d, then %d", turned, held.cfg.contrast, dragged.cfg.contrast);
     }
@@ -1623,6 +1627,81 @@ static void test_held_finger(void) {
                           finger_at(SDL_EVENT_FINGER_UP, 0.5f, 0.9f), FRAME(10)));
     CHECK(g_menu_scroll_y == scroll && ended);
     memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    display = 1.0f, size(1280, 720);
+}
+
+/* a finger on a slider's track, as in Android's own lists: it changes nothing yet. Mostly up or down it scrolls the list and the
+ * slider keeps its value; mostly sideways, or lifted without that, the slider follows. Neither becomes the other one later */
+static int slider_at_x(int mi, UiRect track, float nx) {
+    int lo, hi, step;
+    slider_ptr(mi, &lo, &hi, &step);
+    return lo + (int)((float)(hi - lo) * uid_clampf((nx * (float)g_menu_wl.m.fb_w - track.x) / track.w, 0.0f, 1.0f) + 0.5f);
+}
+static void test_slider_or_swipe(void) {
+    static const View views[] = {{1008, 2244, 2.25f}, {2244, 900, 2.25f}, {720, 1504, 2.0f}, {2560, 1600, 2.0f}, {1600, 2560, 1.0f}};
+    static const int sliders[] = {MI_BRIGHT, MI_CONTRAST, MI_ZOOM, MI_UI_SCALE, MI_VOLUME, MI_RUMBLE_SUSTAIN, MI_WALK_SPEED};
+    LayoutConfig cfg;
+    layout_defaults(&cfg);
+    int scrolled = 0, whole = 0;   /* sliders in a list that a swipe scrolls; in one that shows every row */
+    for (size_t v = 0; v < sizeof views / sizeof *views; v++)
+        for (size_t k = 0; k < sizeof sliders / sizeof *sliders; k++) {
+            int mi = sliders[k], lo, hi, step;
+            float W = views[v].w, H = views[v].h, slop = 0.018f * H;
+            set_view(views[v]);
+            line = __LINE__;
+            const Did none = run_from(&cfg, mi, EVENTS(FRAME(10)));
+            const int was = *slider_ptr(mi, &lo, &hi, &step);
+            UiRect track = g_menu_wl.rows[g_menu_sel].slider_track;
+            const float scroll = g_menu_scroll_y, most = g_menu_wl.max_scroll_y, y = (track.y + track.h * 0.5f) / H, d = track.w * 0.3f / W;
+            float x = (track.x + track.w * 0.15f) / W;
+            if (abs(slider_at_x(mi, track, x) - was) < 3) x = (track.x + track.w * 0.65f) / W;   /* (its value there is another one) */
+            if (track.w * 0.3f < slop + 3.0f) FAIL("%.0fx%.0f, slider %d: only %.0f pixels wide", (double)W, (double)H, mi, (double)track.w);
+#define F(what, px, py) finger_at(SDL_EVENT_FINGER_##what, px, py)
+#define NOTHING(what, ...) do { Did a_ = run_from(&cfg, mi, EVENTS(__VA_ARGS__)); \
+            if (memcmp(&a_, &none, sizeof a_)) FAIL("%.0fx%.0f, slider %d, %s: %d%% became %d%%", (double)W, (double)H, mi, what, was, *slider_ptr(mi, &lo, &hi, &step)); } while (0)
+#define FOLLOWS(what, at, ...) do { run_from(&cfg, mi, EVENTS(__VA_ARGS__)); int is_ = *slider_ptr(mi, &lo, &hi, &step), want_ = slider_at_x(mi, track, at); \
+            if (is_ != want_ || (mi != MI_UI_SCALE && g_menu_scroll_y != scroll)) FAIL("%.0fx%.0f, slider %d, %s: %d%%, not %d%%; the list from %.0f to %.0f", (double)W, (double)H, mi, what, is_, want_, (double)scroll, (double)g_menu_scroll_y); } while (0)
+            NOTHING("a finger goes down", F(DOWN, x, y), FRAME(400), FRAME(1000));
+            NOTHING("... and is cancelled", F(DOWN, x, y), FRAME(10), F(CANCELED, x, y));
+            for (int up = 0; up < 2; up++) {
+                float to = y + (up ? -0.2f : 0.2f), want = uid_clampf(scroll + (y - to) * H, 0.0f, most);
+                NOTHING("a swipe", F(DOWN, x, y), FRAME(10), F(MOTION, x, (y + to) * 0.5f), FRAME(10), F(MOTION, x, to), FRAME(10), F(UP, x, to));
+                if (g_menu_scroll_y < want - 1.0f || g_menu_scroll_y > want + 1.0f) FAIL("%.0fx%.0f, slider %d: a swipe scrolls to %.0f, not %.0f", (double)W, (double)H, mi, (double)g_menu_scroll_y, (double)want);
+                scrolled += want != scroll, whole += most <= 0.0f;
+                NOTHING("a swipe that ends sideways", F(DOWN, x, y), F(MOTION, x, to), F(MOTION, x + d, to), FRAME(10), F(MOTION, x + d, y), F(UP, x + d, y));
+                NOTHING("a swipe back to its start", F(DOWN, x, y), F(MOTION, x, to), F(MOTION, x, y), F(UP, x, y));
+                NOTHING("a slanting swipe", F(DOWN, x, y), F(MOTION, x + (slop + 2.0f) / W, y + (up ? -1.0f : 1.0f) * (slop + 6.0f) / H), F(MOTION, x + d, y), F(UP, x + d, y));
+                FOLLOWS("a slanting drag", x + d, F(DOWN, x, y), F(MOTION, x + (slop + 6.0f) / W, y + (up ? -1.0f : 1.0f) * (slop + 2.0f) / H), F(MOTION, x + d, to), F(UP, x + d, to));
+                FOLLOWS("a drag that ends up or down", x + d, F(DOWN, x, y), F(MOTION, x + d * 0.8f, y), F(MOTION, x + d, to), F(UP, x + d, to));
+            }
+            FOLLOWS("a drag", x + d, F(DOWN, x, y), F(MOTION, x + d, y));
+            FOLLOWS("a drag back to its start", x, F(DOWN, x, y), F(MOTION, x + d, y), F(MOTION, x, y), F(UP, x, y));
+            FOLLOWS("a tap", x, F(DOWN, x, y), FRAME(10), F(UP, x, y));
+            FOLLOWS("a tap that moves a little", x + (slop - 2.0f) / W, F(DOWN, x, y), F(MOTION, x + (slop - 2.0f) / W, y + (slop - 2.0f) / H), F(UP, x + (slop - 2.0f) / W, y + (slop - 2.0f) / H));
+            NOTHING("a flick whose only other place is where it ends", F(DOWN, x, y), F(UP, x, y - 0.1f));
+            NOTHING("a small move", F(DOWN, x, y), F(MOTION, x + (slop - 2.0f) / W, y), F(MOTION, x, y - (slop - 2.0f) / H), FRAME(10));
+            FOLLOWS("just far enough", x + (slop + 2.0f) / W, F(DOWN, x, y), F(MOTION, x + (slop + 2.0f) / W, y));
+            /* undecided when the window or the text size changes: let go, whatever comes */
+            for (int up = 0; up < 2; up++) {
+                View other = {views[v].w, views[v].h * 0.8f, views[v].ds};
+                set_view(views[v]);
+                NOTHING("a new view", F(DOWN, x, y), FRAME(10), VIEW(10, other), F(MOTION, up ? x : x + d, y), F(UP, up ? x : x + d, y));
+                set_view(views[v]);
+            }
+            /* ... or when a controller changes the value meanwhile, or the section: a tap for the slider as it was */
+            const SDL_Event other = was < hi ? (SDL_Event)PAD(DPAD_RIGHT) : (SDL_Event)PAD(DPAD_LEFT);
+            Did pad = run_from(&cfg, mi, EVENTS(FRAME(10), other, FRAME(10))), both = run_from(&cfg, mi, EVENTS(F(DOWN, x, y), FRAME(10), other, FRAME(10), F(UP, x, y)));
+            CHECK(memcmp(&pad, &none, sizeof pad));
+            if (memcmp(&pad, &both, sizeof pad)) FAIL("%.0fx%.0f, slider %d: the tap took what the controller had just chosen", (double)W, (double)H, mi);
+            pad = run_from(&cfg, mi, EVENTS(FRAME(10), PAD(RIGHT_SHOULDER), FRAME(10))), both = run_from(&cfg, mi, EVENTS(F(DOWN, x, y), FRAME(10), PAD(RIGHT_SHOULDER), FRAME(10), F(MOTION, x + d, y), F(UP, x + d, y)));
+            CHECK(!memcmp(&pad, &both, sizeof pad));
+#undef F
+#undef NOTHING
+#undef FOLLOWS
+        }
+    if (scrolled < 10 || whole < 4) FAIL("%d swipes scrolled, %d had nothing to scroll", scrolled, whole);
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    walk_speed = IN_WALK_DEFAULT;
     display = 1.0f, size(1280, 720);
 }
 
@@ -2181,6 +2260,7 @@ int main(void) {
 #ifdef ALBW_ANDROID
     test_touch();
     test_held_finger();
+    test_slider_or_swipe();
     test_held_action();
 #else
     test_held_button();

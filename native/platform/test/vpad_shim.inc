@@ -55,6 +55,7 @@ static int menu_lang_click_early(void) { return 0; }
 static uint64_t g_input_ns;
 static UiHitResult menu_touch_hit_norm(float nx, float ny, int *item) { (void)nx; (void)ny; *item = -1; return (UiHitResult){0}; }
 static void menu_touch_slider_norm(int row, float nx) { (void)row; (void)nx; }
+static void menu_touch_slider_tap_norm(float nx, float ny, float to_nx) { (void)nx; (void)ny; (void)to_nx; }
 static void menu_touch_scroll_px(float dy) { (void)dy; }
 static void menu_touch_click_norm(float nx, float ny, int secondary) { (void)nx; (void)ny; (void)secondary; }
 #endif
