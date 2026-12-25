@@ -363,13 +363,13 @@ does.
 | Pressed | What it would act on | If that changes meanwhile |
 |---|---|---|
 | every row | its own words and value: the question, the version, the scope, the value that a step, a switch or a reset starts from | nothing |
-| Save state, Load state | the slot, and the state in it (none, when it was saved, by which build) | nothing: a state that was saved there meanwhile is neither replaced nor loaded unseen |
+| Save state, Load state | the slot, and the state in it (none; when it was saved, to the second; by this build or another) | nothing: a state that was saved there meanwhile is neither replaced nor loaded unseen |
 | Save state slot | its value | nothing |
 | Switch save folder | the chosen folder's name | nothing |
 | the update's rows | the version, for "Remind me later" too, which does not name it | nothing |
 | Update status | the row alone: its value only tells something, the same page opens | it opens |
 | Game language, Restart | the language that the row or the question shows | nothing |
-| a binding, Reset controls, Button layout | keyboard or controller, and which controller | nothing |
+| a binding, Reset controls, Button layout | keyboard or controller, and which controller; for a controller's binding also the button that all controllers share, which its reset gives back | nothing |
 | Edit custom screen layout | where the two screens are, and whether that is the player's own layout: any other one replaces it | nothing |
 | Warp now, Warp room; Spawn | the area and the room; the enemy | nothing |
 | Confirm, Cancel | the question's words, with all of the above | nothing |
