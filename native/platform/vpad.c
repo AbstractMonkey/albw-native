@@ -169,7 +169,10 @@ static int vp_hit(float x, float y, int allow_stylus) {
 
 /* SDL finger events: returns 1 if the event was a finger event */
 static int vpad_event(const SDL_Event *e) {
-    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) { vp_menu_tap = 1; return 1; }   /* Back: the menu */
+    if (e->type == SDL_EVENT_KEY_DOWN && e->key.key == SDLK_AC_BACK) {   /* Back: the menu; held, not again */
+        if (!e->key.repeat) vp_menu_tap = 1;
+        return 1;
+    }
     if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION && e->type != SDL_EVENT_FINGER_UP &&
         e->type != SDL_EVENT_FINGER_CANCELED)
         return 0;
@@ -224,6 +227,7 @@ static int vpad_screen_tap(void) {
 /* the open menu: tap-on-release, vertical swipe scrolling, and immediate horizontal slider drag */
 static SDL_FingerID vp_m_fid;
 static int vp_m_active, vp_m_slider_row = -1, vp_m_scrolling;
+static uint64_t vp_m_down_ns;   /* when it went down: a tap's time */
 static float vp_m_start_x, vp_m_start_y, vp_m_last_y;
 
 static void vpad_menu_reset(void) {
@@ -232,6 +236,8 @@ static void vpad_menu_reset(void) {
     vp_m_scrolling = 0;
 }
 
+static int vpad_menu_finger(void) { return vp_m_active; }   /* one is down that the menu follows */
+
 static int vpad_menu_event(const SDL_Event *e) {
     if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION &&
         e->type != SDL_EVENT_FINGER_UP && e->type != SDL_EVENT_FINGER_CANCELED)
@@ -239,9 +245,10 @@ static int vpad_menu_event(const SDL_Event *e) {
     float x = e->tfinger.x, y = e->tfinger.y;
     if (e->type == SDL_EVENT_FINGER_DOWN) {
         g_ui_touch_seen = 1;
-        if (!vp_m_active) {
+        if (!vp_m_active && !menu_lang_click_early()) {   /* the second tap of a double tap does nothing, also when lifted later */
             vp_m_active = 1;
             vp_m_fid = e->tfinger.fingerID;
+            vp_m_down_ns = g_input_ns;
             vp_m_start_x = x;
             vp_m_start_y = y;
             vp_m_last_y = y;
@@ -276,8 +283,10 @@ static int vpad_menu_event(const SDL_Event *e) {
         return 1;
     }
     /* SDL_EVENT_FINGER_UP */
-    if (vp_m_slider_row < 0 && !vp_m_scrolling)
+    if (vp_m_slider_row < 0 && !vp_m_scrolling) {
+        g_input_ns = vp_m_down_ns;
         menu_touch_click_norm(x, y, 0);
+    }
     vpad_menu_reset();
     return 1;
 }

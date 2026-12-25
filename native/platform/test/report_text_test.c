@@ -31,6 +31,7 @@ static struct { int controllers; } in = {1};
 static int menu_fullscreen(void) { return 0; }
 enum { MI_FILTER, MI_REPORT, MI_SAME, MI_COUNT, MI_BIND_BASE = 10, IN_ACTION_COUNT = 1 };
 static int g_bind_pad;
+static const char *g_menu_lang_why = "auto: game language";
 
 static int menu_item_modified(int i, char *def, size_t n) {
     def[0] = 0;
@@ -59,13 +60,14 @@ int main(void) {
     unsetenv("ALBW_GIT_REV");
     (void)win;
     qol_report_text(en, sizeof en);
-    has(en, "\nmenu language: en\n");
+    has(en, "\nmenu language: en (auto: game language)\n");
     has(en, "\n  Save state (F6): Slot 0 (Default: Off)\n  Display: Save\n  controller Display: Slot 10\n");
 
     menu_lang_set(ML_FR);
     if (!strcmp(TR(VALUE, "Off"), "Off")) { fprintf(stderr, "report_text_test: no French table\n"); return 1; }
+    g_menu_lang_why = "set";
     size_t n = qol_report_text(fr, sizeof fr);
-    has(fr, "\nmenu language: fr\n");
+    has(fr, "\nmenu language: fr (set)\n");
     const char *a = strstr(en, "\nchanged settings"), *b = strstr(fr, "\nchanged settings");
     if (!a || !b || strcmp(a, b)) { fprintf(stderr, "report_text_test: the rows are not English:\n%s\n", fr); failures++; }
     for (size_t i = 0; i < n; i++)

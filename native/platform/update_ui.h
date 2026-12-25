@@ -1008,8 +1008,8 @@ void update_ui_confirm_boot(void);
 int update_ui_write_install_request(void);
 /* optional status message passed by the launcher in ALBW_UPDATE_STATUS (e.g. after update or rollback) */
 const char *update_ui_startup_status(void);
-/* the value of Esc > Support > Update status: "v0.2.29 available (Enter: release notes)",
- * "Up to date (latest 0.2.28)", "Not checked yet (Enter: releases)", ... */
+/* the value of Esc > Support > Update status: "v0.2.29 available", "Up to date (0.2.28)",
+ * "Not checked yet", ...: short, for the row's value box */
 void update_ui_status_text(char *buf, size_t n);
 /* the title toast; call once per drawn frame, only while the title screen shows: 1 and "Update v0.2.29 is out
  * - open the menu (Esc / L3) > Support" for the first ALBW_UPD_TOAST_FRAMES calls per launch and version,

@@ -42,6 +42,7 @@ __attribute__((weak)) int albw_name_font(void) { return NAME_FONT_STOCK; }
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <signal.h>
 #ifndef ALBW_WINDOWS
@@ -434,6 +435,8 @@ static void plat_qol_ss_loaded(void);
 static void plat_qol_gl_reset(void);
 static __attribute__((noinline)) void ui_gl_reset(void);
 static __attribute__((noinline)) void menu_lang_apply(int lang);
+static __attribute__((noinline)) void menu_lang_start(void);
+static __attribute__((noinline)) void menu_opened_by(int tap);
 static void plat_qol_cursor_show(void);
 /* perf metrics (perf.c, #included after qol_plat.c) */
 static void perf_init(void);
@@ -1069,6 +1072,22 @@ static void plat_pick_hybrid_gpu(void) {
 }
 #endif
 
+/* ALBW_SYSTEM_LANGUAGES_BLOCK_BEGIN (platform/test/menu_lang_test.c) */
+/* the languages the user of this computer or phone prefers, best first, e.g. "de_DE" (menu_lang.h menu_lang_from_tag) */
+static __attribute__((noinline)) int plat_system_languages(char out[][24], int max) {
+#if defined(ALBW_WINDOWS) || defined(ALBW_ANDROID)   /* the display languages, in order */
+    int n = 0, k = 0;
+    SDL_Locale **l = SDL_GetPreferredLocales(&n);
+    for (int i = 0; l && i < n && k < max; i++)
+        if (l[i]->language) snprintf(out[k++], 24, "%s%s%s", l[i]->language, l[i]->country ? "_" : "", l[i]->country ? l[i]->country : "");
+    SDL_free(l);
+    return k;
+#else
+    return menu_lang_linux_list(getenv("LANGUAGE"), getenv("LC_ALL"), getenv("LC_MESSAGES"), getenv("LANG"), out, max);
+#endif
+}
+/* ALBW_SYSTEM_LANGUAGES_BLOCK_END */
+
 int plat_init(const char *title, const PlatConfig *c) {
     cfg = *c;
     if (cfg.scale < 1) cfg.scale = 2;
@@ -1232,7 +1251,7 @@ sdl_ok:
     blit_rect_loc = glGetUniformLocation(blit_prog, "rect");
     blit_pic_loc = glGetUniformLocation(blit_prog, "pic");
     glGenVertexArrays(1, &blit_vao);
-    menu_lang_apply(menu_lang_get());   /* the port's own texts: the language's letters */
+    menu_lang_start();   /* the port's own texts: their language (menu_language, Auto), its letters */
     /* separate: the bottom screen's window (shares ctx); sets the swap intervals in both modes */
     plat_set_windows(g_separate, 0);
 #ifdef ALBW_DRM_LEASE
@@ -1283,6 +1302,8 @@ uint64_t plat_ticks_ns(void) { return SDL_GetTicksNS(); }
  * bottom screen in the bottom window. Joined: one window, laid out by the presets / custom
  * layout below, exactly as before separate windows existed.
  *   F5              join / separate the windows (saved in layout.cfg "windows")
+ *   ALBW_MENU_LANGUAGE=auto|en|fr|de|it|es|ar|pt|zh   the Esc menu's language, in place of layout.cfg's menu_language, for
+ *                                  one run (until another is picked in the menu)
  *   ALBW_WINDOWS=separate|joined   overrides layout.cfg for one run (not saved unless F5 is used)
  * With separate windows the presets that place two screens in one window have no effect (they
  * stay the joined layout); top_only / bottom_only hide the other screen's window, and F2 cycles
@@ -2204,9 +2225,9 @@ static void plat_zoom_key(int step) {
     plat_zoom_set(g_layout_cfg.zoom + step);
     if (!g_zoom_preview_active) {
         char zbuf[16];
-        ui_fmt(zbuf, sizeof zbuf, "%d%%", g_layout_cfg.zoom);
+        ui_percent(zbuf, sizeof zbuf, g_layout_cfg.zoom);
         /* TR: how far away the camera is, as in "Camera zoom out" */
-        ui_osd_toast(N_(TOAST, "Zoom"), zbuf, 0, 1500);
+        ui_osd_toast(N_(TOAST, "Camera zoom"), zbuf, 0, 1500);
     }
 }
 /* render.c render_frame_end: after the present, before the next frame's game update builds its
@@ -3098,8 +3119,11 @@ int plat_poll(void) {
      * stick click; F1) opens it as well: without a keyboard (Steam Deck) it was out of reach */
 #ifdef ALBW_ANDROID
     vpad_poll();   /* touch_controls auto: a controller came or went */
-    if (vpad_menu_tap()) in.menu = 1;   /* the MENU button of the on-screen controls */
+    int menu_tap = vpad_menu_tap();   /* the MENU button of the on-screen controls */
+    if (menu_tap) in.menu = 1;
     if (vpad_screen_tap()) in.screen = 1;   /* their SCREEN button (single-screen landscape): the SCREEN binding */
+#else
+    int menu_tap = 0;
 #endif
     if (quit_ev || in.menu) {
         static int esc_quits = -1;
@@ -3114,6 +3138,7 @@ int plat_poll(void) {
         }
         g_menu_open = 1;
         g_menu_note[0] = 0;
+        menu_opened_by(menu_tap);
         plat_qol_menu_opened();
     }
     int ss_active = plat_single_screen_active();

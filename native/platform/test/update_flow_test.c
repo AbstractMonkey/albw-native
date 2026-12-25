@@ -207,7 +207,7 @@ static void test_toast_and_dismiss(void) {
     CHECK(update_ui_banner_text(s, sizeof s) == 0);
     /* the status row still names it (the menu ignores the dismissal) */
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "v0.6.0 available (Enter: release notes)");
+    CHECK_STR(s, "v0.6.0 available");
     /* the next launch shows it again */
     fresh("0.5.0");
     CHECK(update_ui_banner_text(s, sizeof s) == 1);

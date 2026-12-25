@@ -42,10 +42,12 @@ static int plat_widescreen_effective(void) { return g_layout_cfg.widescreen; }
 static int plat_frame_rate(void) { return g_layout_cfg.frame_rate; }
 static void plat_frame_rate_apply(int again) { (void)again; }
 static void plat_layout_changed(void) {}
-int albw_rom_usa(void) { return 0; }
+static int rom_usa;
+int albw_rom_usa(void) { return rom_usa; }
 static const char *log_file(void) { return NULL; }
 static const struct { const char *label; int rooms; } dbg_courses[] = {{"Lorule", 3}};
-static int dbg_in_game(void) { return 0; }
+static int in_game;
+static int dbg_in_game(void) { return in_game; }
 static void warp_init(void) {}
 static int warp_course(void) { return 0; }
 static const char *spawn_choice(int *k, int *n) { (void)k; if (n) *n = 0; return NULL; }
@@ -60,16 +62,20 @@ static uint32_t note_seq;
 static const char *note_why = "";
 __attribute__((weak)) void albw_ss_request(int op, int slot);   /* as platform.c declares it */
 void albw_ss_request(int op, int slot) { (void)op, (void)slot; }
-int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+static int slot_has, slot_older;   /* what albw_ss_slot_when answers, of a state of 2026-12-22 */
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 1797948300, *older = slot_older; return slot_has; }
 uint32_t albw_ss_note_seq(void) { return note_seq; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = note_slot, *why = note_why; return note_kind; }
 #endif
 
 /* ---- the update */
-int update_ui_available(char *v, size_t n) { (void)v, (void)n; return 0; }
-int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
-int update_ui_can_install(void) { return 0; }
-void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+static const char *upd_version;   /* NULL: none */
+int update_ui_available(char *v, size_t n) { if (upd_version && v) snprintf(v, n, "%s", upd_version); return upd_version != NULL; }
+static int upd_notice = ALBW_UPD_NOTICE_NONE, upd_install;
+static const char *upd_status = "-";
+int update_ui_notice_state(void) { return upd_notice; }
+int update_ui_can_install(void) { return upd_install; }
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "%s", upd_status); }
 
 /* ---- the controls: one binding per action, and one controller, "pad", with a name */
 static InputConfig input;
@@ -90,17 +96,23 @@ InputPadProfile *input_edit_profile(InputConfig *c, const char *guid, int field,
     *own = c->n_overrides && !strcmp(guid, "pad") && field >= 0 && c->overrides[0].bind[field][0];
     return *own ? &c->overrides[0] : &c->pad;
 }
+void input_pad_reset_arm(InputPadReset *r) { r->own = input.n_overrides; }
 int input_set_config(const InputConfig *c) { input = *c; return 0; }
 int input_save(const char *path) { (void)path; return 0; }
-const char *input_last_error(void) { return ""; }
-void input_pad_reset_arm(InputPadReset *r) { r->own = input.n_overrides; }
+const char *input_last_error(void) { return "line 3: unknown action \"JUMP\""; }
+const char *input_config_path(void) { return "/cfg/input.cfg"; }
+/* a controller whose buttons are not A, B, X, Y */
+void input_menu_labels(uint32_t id, InputMenuLabels *l) { (void)id; *l = (InputMenuLabels){"Cross", "Circle", "Square", "Triangle"}; }
 
 static int set_armed(void);
+static UiWorkspaceLayout g_menu_wl;
+static int g_menu_ensured_sec, g_menu_ensured_sel;
+static float g_menu_scroll_y;
 static char g_menu_note[UI_NOTE_BYTES], g_menu_note_live[UI_NOTE_BYTES];
 static void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
 #include "menu_rows_block.inc"
 static void set_scan_once(void) { set_scanned = 1; }
-static int set_armed(void) { return 0; }
+static int set_armed(void) { return g_confirm_mi == MI_SET_LOAD; }
 static void menu_sync_scroll(void) {}
 
 #include "toast_block.inc"
@@ -114,6 +126,7 @@ static void reset(void) {
     g_dbg_speed = 100;
     render_scale = g_layout_cfg.render_scale;
     menu_disarm_confirm();
+    (void)g_menu_wl_valid;   /* (menu_place_rows sets it for the menu's other parts) */
     menu_lang_set(ML_EN);
 }
 static UiRowSpec row(int mi, const char *want_label, const char *want_value) {
@@ -202,6 +215,186 @@ static void test_values(void) {
     PILL(MI_DBG_SPEED, "Default: 100%");
     PILL(MI_BRIGHT, "");
     ROW(MI_ABOUT_BUILD, "Built", NULL);
+    /* the result of the last update check is drawn: a row of the kind UI_ROW_ACTION has no box for its value */
+    line = __LINE__;
+    if (row(MI_UPD_STATUS, "Update status", "-").kind == UI_ROW_ACTION) FAIL("the update status is not shown");
+}
+
+/* ---- the questions that wait for Confirm */
+static void test_questions(void) {
+    char buf[UI_LEGEND_BYTES];
+    reset();
+    ROW(MI_SET_LOAD, "Switch save folder", "Apply");
+    int asked = 0;
+    for (int mi = 0; mi < MI_COUNT; mi++) {
+        menu_disarm_confirm();
+        line = __LINE__;
+        if (menu_loss_question() != -1) FAIL("a loss with no question");
+        menu_arm_confirm(mi);
+        UiRowSpec sp = row(mi, NULL, NULL);
+        int loses = sp.armed && mi != MI_BIND_RESET;   /* a new question that loses nothing belongs here */
+        if (menu_loss_question() != (loses ? mi : -1)) FAIL("item %d: %s about unsaved progress", mi, loses ? "no word" : "a word");
+        asked += loses;
+    }
+    line = __LINE__;
+    if (asked != 5) FAIL("%d questions about unsaved progress, not 5: language, restart, quit, saves, update", asked);
+    /* they say what happens and leave the loss to the footer */
+    menu_arm_confirm(MI_SET_LOAD);
+    ROW(MI_SET_LOAD, "Replace saves & restart?", "Apply");
+    menu_arm_confirm(MI_QUIT);
+    ROW(MI_QUIT, "Quit ALBW now?", "Quit");
+    menu_arm_confirm(MI_RESET);
+    ROW(MI_RESET, "Restart from boot now?", "Restart");
+    menu_arm_confirm(MI_UPD_INSTALL);
+    ROW(MI_UPD_INSTALL, "Quit & update now?", "Install");
+    upd_version = "v0.8.0";
+    ROW(MI_UPD_INSTALL, "Quit & update to v0.8.0?", "Install");
+    upd_version = NULL;
+    /* the footer's keys, as the row's buttons are called; a finger has those */
+    static const char *const keys[3][2] = { { "Enter Confirm   |   Esc Cancel", "Enter Restart   |   Esc Cancel" },
+                                            { "Cross Confirm   |   Circle Cancel", "Cross Restart   |   Circle Cancel" },
+                                            { "", "" } };
+    for (int kind = 0; kind < 3; kind++)
+        for (int lang = 0; lang < 2; lang++) {
+            g_input_hint_kind = kind;
+            menu_loss_keys(buf, sizeof buf, lang ? MI_LANG : MI_QUIT);
+            if (strcmp(buf, keys[kind][lang])) FAIL("keys \"%s\", not \"%s\"", buf, keys[kind][lang]);
+        }
+    g_input_hint_kind = 0;
+    menu_disarm_confirm();
+}
+
+/* ---- help and hints name the buttons of the player's controller */
+static void help(int mi, const char *want, const char *not_this) {
+    char buf[UI_HELP_BYTES];
+    const char *s = menu_help(mi, buf, sizeof buf);
+    if (!s || !strstr(s, want)) FAIL("help of %d: \"%s\" without \"%s\"", mi, s ? s : "-", want);
+    else if (not_this && strstr(s, not_this)) FAIL("help of %d: \"%s\" with \"%s\"", mi, s, not_this);
+}
+#define HELP_HAS line = __LINE__, help
+static void hint(int kind, int at, int has, const char *want) {
+    char buf[UI_LEGEND_BYTES];
+    g_input_hint_kind = kind;
+    menu_slot_hint(buf, sizeof buf, at, has);
+    if (strcmp(buf, want)) FAIL("hint \"%s\", not \"%s\"", buf, want);
+}
+#define HINT line = __LINE__, hint
+static void test_help(void) {
+    reset();
+    HELP_HAS(MI_BIND_BASE + IN_WALK, "Enter / Cross binds", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_L, "Backspace / Square restores", "/ X");
+    HELP_HAS(MI_BIND_BASE + IN_L, "Enter / Cross binds", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_MENU, "Enter / Cross or click", "/ A");
+    HELP_HAS(MI_BIND_BASE + IN_MENU, "Backspace / Square restores", "/ X");
+    /* F4 swaps the screens; in the custom layout it chooses the one in front */
+    HELP_HAS(MI_SWAP, "Swap positions", NULL);
+    g_layout_cfg.preset = LAYOUT_CUSTOM;
+    HELP_HAS(MI_SWAP, "in front", "Swap");
+    HELP_HAS(MI_QUIT, "Unsaved game progress is lost", "safely");
+    /* the line under the picture of a save state; what is lost comes first */
+    HINT(0, 0, 1, "Left / Right: change slot");
+    HINT(1, 0, 1, "D-pad Left / Right: change slot");
+    HINT(2, 0, 1, "Tap: change slot");
+    HINT(0, 1, 0, "Enter: save here");
+    HINT(1, 1, 0, "Cross: save here");
+    HINT(1, 1, 1, "Cross: replace this state");
+    HINT(2, 1, -1, "Tap: replace this state");
+    HINT(1, 2, 1, "Cross: load this state");
+    HINT(1, 2, 0, "Nothing to load");
+    HINT(1, 2, -1, "Nothing to load");
+    g_search_on = 1;
+    HINT(1, 1, 1, "Cross: show in File");
+    g_search_on = 0;
+    g_input_hint_kind = 0;
+}
+
+/* ---- the two language rows: each language by its own name; the English one while English is forced (the bug report) and
+ * where its letters cannot be drawn */
+static int no_chinese(int atlas) { return atlas != UI_ATLAS_ZH; }
+static void test_languages(void) {
+    reset();
+    ROW(MI_LANG, "Game language", "System");
+    PILL(MI_LANG, "");
+    g_layout_cfg.language = ML_FR;
+    ROW(MI_LANG, "Game language", "Français");
+    PILL(MI_LANG, "Default: System");
+    g_menu_lang_auto = ML_PT;
+    if (ROW(MI_MENU_LANG, "Menu language", "Auto: Português (Brasil)").kind != UI_ROW_PICK) FAIL("the menu's language opens no list");
+    PILL(MI_MENU_LANG, "");
+    g_layout_cfg.menu_language = ML_ZH;
+    ROW(MI_MENU_LANG, "Menu language", "简体中文");
+    PILL(MI_MENU_LANG, "Default: Auto");
+    g_layout_cfg.language = ML_AR;
+    int was = menu_lang_force_english(1);
+    ROW(MI_MENU_LANG, "Menu language", "Chinese");
+    ROW(MI_LANG, "Game language", "Arabic");
+    menu_lang_force_english(was);
+    ui_atlas_ready = no_chinese;
+    ROW(MI_MENU_LANG, "Menu language", "Chinese");
+    ROW(MI_LANG, "Game language", "العربية");
+    ui_atlas_ready = NULL;
+    g_menu_lang_env = ML_EN;   /* ALBW_MENU_LANGUAGE */
+    ROW(MI_MENU_LANG, "Menu language", "English");
+    g_menu_lang_env = -1;
+    /* in an Arabic menu a name with brackets keeps them: it stands between two marks (UI_NAME) */
+    menu_lang_set(ML_AR);
+    g_layout_cfg.menu_language = ML_PT;
+    ROW(MI_MENU_LANG, NULL, "\u2066Português (Brasil)\u2069");
+    menu_lang_set(ML_EN);
+}
+
+/* ---- what the reset of the controls and the reload say */
+static void said(const char *note, const char *name, const char *value) {
+    if (strcmp(g_menu_note, note)) FAIL("note \"%s\", not \"%s\"", g_menu_note, note);
+    if (name && (g_osd_count != 1 || strcmp(g_osd_toasts[0].label, name) || strcmp(g_osd_toasts[0].value, value)))
+        FAIL("%d toast(s), \"%s\" \"%s\", not \"%s\" \"%s\"", g_osd_count, g_osd_toasts[0].label, g_osd_toasts[0].value, name, value);
+    g_osd_count = 0;
+    g_menu_note[0] = 0;
+}
+#define SAID line = __LINE__, said
+static void test_notes(void) {
+    reset();
+    menu_say_bindings_reset(1);
+    SAID("Own bindings removed; shared ones apply (saved)", "Controls", "Own bindings removed");
+    menu_say_bindings_reset(0);
+    SAID("Shared bindings reset; controllers' own ones stay (saved)", "Controls", "Shared bindings reset");
+    menu_say_bindings_reset(-2);
+    SAID("Keyboard bindings restored to defaults (saved)", "Controls", "Defaults restored");
+    /* one binding of a controller's own: the shared one applies again, which the player may have changed too */
+    g_bind_pad = 1;
+    input.n_overrides = 1;
+    snprintf(input.overrides[0].guid, sizeof input.overrides[0].guid, "pad");
+    snprintf(input.overrides[0].bind[IN_WALK], IN_BIND_LEN, "own");
+    snprintf(input.pad.bind[IN_WALK], IN_BIND_LEN, "shared");
+    bind_set_ex(IN_WALK, "pad 25", 1);
+    SAID("Walk uses the shared binding again (saved)", "Walk", "shared");
+    bind_set_ex(IN_WALK, "pad 25", 1);
+    SAID("Walk reset (saved (all controllers))", "Walk", "pad 25");
+    /* input.cfg: read; not there; read but for some lines; not readable, so what was set stays */
+    menu_say_reloaded(0);
+    SAID("Reloaded /cfg/input.cfg", NULL, NULL);
+    menu_say_reloaded(1);
+    SAID("File not found, defaults used: /cfg/input.cfg", NULL, NULL);
+    menu_say_reloaded(2);
+    SAID("Reloaded; skipped: line 3: unknown action \"JUMP\"", NULL, NULL);
+    menu_say_reloaded(-1);
+    SAID("Cannot read, nothing changed: /cfg/input.cfg", NULL, NULL);
+    /* a note goes when another row is selected, also one that an action itself has moved the selection to */
+    line = __LINE__;
+    for (int moved = 0; moved < 3; moved++) {   /* 2: to the language button, which no row's number tells */
+        g_menu_cur = 0, g_menu_sel = 3;
+        menu_say_reloaded(0);
+        g_menu_sel += moved == 1;
+        for (int i = 0; i < 3; i++) menu_note_drawn();
+        if (!g_menu_note_live[0]) FAIL("the note went by itself");
+        if (moved == 2) g_menu_lang_focus = 1;
+        else if (moved) g_menu_cur = 1;
+        else g_menu_sel = 4;
+        menu_note_drawn();
+        if (g_menu_note_live[0]) FAIL("the note is still there beside another row");
+        g_menu_note[0] = 0;
+    }
+    g_menu_cur = g_menu_sel = g_menu_lang_focus = 0;
 }
 
 static void test_controls(void) {
@@ -224,10 +417,10 @@ static void test_controls(void) {
     /* what the reset asks */
     ROW(MI_BIND_RESET, "Reset controls to default", "Reset");
     menu_arm_confirm(MI_BIND_RESET);
-    ROW(MI_BIND_RESET, "Reset this controller's bindings?", "Reset");
+    ROW(MI_BIND_RESET, "Remove controller's own bindings?", "Reset");
     input.n_overrides = 0;
     menu_arm_confirm(MI_BIND_RESET);
-    ROW(MI_BIND_RESET, "Reset bindings for all controllers?", "Reset");
+    ROW(MI_BIND_RESET, "Reset shared controller bindings?", "Reset");
     g_bind_pad = 0;
     menu_arm_confirm(MI_BIND_RESET);
     ROW(MI_BIND_RESET, "Reset keyboard bindings?", "Reset");
@@ -265,6 +458,15 @@ static void test_controls(void) {
     if (strcmp(input.key[IN_A], "[") || strcmp(g_menu_note, "A = " NAMED("[") " (saved)") || strcmp(g_osd_toasts[0].value, NAMED("[")))
         FAIL("bound to \"%s\", note \"%s\", toast \"%s\"", input.key[IN_A], g_menu_note, g_osd_toasts[0].value);
     g_osd_count = 0;
+    /* a reason in English is one piece too, with its quotes and colons */
+    menu_say_reloaded(2);
+    SAID("Reloaded; skipped: " NAMED("line 3: unknown action \"JUMP\""), NULL, NULL);
+    {
+        char s[UI_TOAST_VALUE_BYTES];
+        line = __LINE__;
+        ui_state_note(s, sizeof s, SS_NOTE_SAVE_NOT_NOW, 0, "thread 3 is busy: file");
+        if (strcmp(s, "Cannot save state 1 now: " NAMED("thread 3 is busy: file"))) FAIL("\"%s\"", s);
+    }
     input.key[IN_B][0] = 0;
     ROW(MI_BIND_BASE + IN_B, "B", "Unbound");
     snprintf(g_layout_cfg.audio_device, sizeof g_layout_cfg.audio_device, "[USB] 1");
@@ -286,7 +488,7 @@ static int found(const char *query, int mi) {
     return 0;
 }
 static void search(const char *query, int mi, int want) {
-    if (found(query, mi) != want) FAIL("search \"%s\"%s: item %d is %sfound", query, menu_lang_get() == ML_FR ? " in French" : "", mi, want ? "not " : "");
+    if (found(query, mi) != want) FAIL("search \"%s\" in %s: item %d is %sfound", query, menu_lang_get() == ML_FR ? "French" : "English", mi, want ? "not " : "");
 }
 #define SEARCH line = __LINE__, search
 static void test_search(void) {
@@ -310,7 +512,15 @@ static void test_search(void) {
     SEARCH("save state", MI_SS_SAVE, 1);
     menu_lang_set(ML_FR);
     SEARCH("save state", MI_SS_SAVE, 1);
-    menu_lang_set(ML_EN);
+    /* a language, by the name that the row shows, its own, and by the English one; in the English menu too */
+    for (int menu = ML_EN; menu <= ML_FR; menu++)
+        for (int l = ML_EN; l < ML_COUNT; l++) {
+            menu_lang_set(menu);
+            g_layout_cfg.language = g_layout_cfg.menu_language = l;
+            for (int own = 0; own < 2; own++)
+                for (int k = 0; k < 2; k++) SEARCH(own ? menu_lang_own_name(l) : menu_lang_english_name(l), k ? MI_MENU_LANG : MI_LANG, 1);
+        }
+    reset();
 }
 
 /* ---- toasts */
@@ -349,7 +559,7 @@ static void test_toasts(void) {
     ROW(MI_SS_SLOT, "Save state slot", "Slot 1: Unavailable");
     ROW(MI_SS_LOAD, "Load state (F7)", "Empty");
     char when[8] = "x";
-    if (menu_slot_state(0, when, sizeof when) != -2 || when[0]) FAIL("a slot without save states");
+    if (menu_slot_state(0, when, sizeof when, 0) != -2 || when[0]) FAIL("a slot without save states");
     int64_t t = 1;
     int older = 1, slot = 9;
     const char *why = NULL;
@@ -381,6 +591,10 @@ int main(void) {
     unsetenv("ALBW_NO_UPDATE_CHECK");
     test_values();
     test_controls();
+    test_questions();
+    test_help();
+    test_languages();
+    test_notes();
     test_search();
     test_toasts();
     if (fails) { fprintf(stderr, "menu_rows_test: %d failed\n", fails); return 1; }

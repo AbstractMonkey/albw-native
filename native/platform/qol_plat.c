@@ -638,7 +638,7 @@ static __attribute__((noinline)) size_t qol_report_text(char *buf, size_t cap) {
     const float *p = route_player_pos();
     if (p) QOL_PUT("Link:      %.2f %.2f %.2f\n", p[0], p[1], p[2]);
     QOL_PUT("controllers: %d\n", in.controllers);
-    QOL_PUT("menu language: %s\n", menu_lang_key(menu_lang_get()));
+    QOL_PUT("menu language: %s (%s)\n", menu_lang_key(menu_lang_get()), g_menu_lang_why);
     QOL_PUT("\nchanged settings (value, then the default):\n");
     int any = 0, keep_pad = g_bind_pad;
     for (int i = 0; i < MI_BIND_BASE + 2 * IN_ACTION_COUNT; i++) {
@@ -689,7 +689,7 @@ static __attribute__((noinline)) void plat_qol_report(void) {
     if (!SDL_CreateDirectory(dir)) {
         /* TR: %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports", the second %s the reason in English,
          * e.g. "Permission denied" */
-        menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, SDL_GetError());
+        menu_set_note(TRF(NOTE, "Cannot create %s: %s"), dir, UI_NAME(SDL_GetError()));
         ui_osd_toast(N_(TOAST, "Bug Report"), TR(TOAST, "Failed"), 0, 1800);
         return;
     }
@@ -1189,20 +1189,25 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
     ui_round_rect(card, 10.0f * dp, UI_COL_SURFACE);
     ui_round_rect_outline(card, 10.0f * dp, 1.0f * dp, UI_COL_BORDER);
 
-    /* badge: SLOT n · date (older build), measured and clipped to the card */
+    /* badge: SLOT n · date (other build), measured and clipped to the card */
     char badge_txt[UI_LEGEND_BYTES];
     int has = g_ssp.state == QSP_OK || g_ssp.state == QSP_NOPNG || g_ssp.state == QSP_STALE || g_ssp.state == QSP_HASHING;
-    if (has) {
-        char date[UI_VALUE_BYTES];
-        ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older);
-        /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
-        ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
-    } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
     UiSlotBox badge;
-    ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card,
-                ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card)));
+    float badge_px = 0.0f;
+    for (int form = 0; form < UI_DATE_FORMS; form++) {   /* the date gets shorter rather than cut */
+        if (has) {
+            char date[UI_VALUE_BYTES];
+            ui_state_date(date, sizeof date, g_ssp.when, g_ssp.older, form);
+            /* TR: the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05" */
+            ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d \xc2\xb7 %s"), slot + 1, date);
+        } else ui_fmt(badge_txt, sizeof badge_txt, TRF(BADGE, "SLOT %d"), slot + 1);
+        float w = ui_text_width(badge_txt, ui_slot_px(UI_BOX_SLOT_BADGE, &wl->m, card));
+        ui_slot_box(&badge, UI_BOX_SLOT_BADGE, &wl->m, card, w);
+        badge_px = ui_slot_fit_px(UI_BOX_SLOT_BADGE, &wl->m, card, w, badge.text.w);
+        if (!has || w * badge_px / badge.px <= badge.text.w + 0.01f) break;
+    }
     ui_round_rect(badge.box, 5.0f * dp, UI_COL_GOLD_SOFT);
-    ui_text_clipped_left(badge.text, 0.0f, badge.px, UI_COL_GOLD, badge_txt);
+    ui_text_clipped_left(badge.text, 0.0f, badge_px, UI_COL_GOLD, badge_txt);
 
     UiRect note = wl->preview_note;
     UiRect area = {card.x + ip, card.y + ip + head_h, card.w - ip * 2.0f,
@@ -1240,46 +1245,26 @@ static __attribute__((noinline)) void plat_qol_slot_preview(const UiWorkspaceLay
         ui_slot_box(&b, UI_BOX_SLOT_STATE, &wl->m, card, 0.0f);
         ui_round_rect(b.box, 8.0f * dp, UI_COL_BEZEL);
         ui_round_rect_outline(b.box, 8.0f * dp, 1.0f * dp, UI_COL_BORDER);
-        ui_text_centered_y(b.text, 0, 0.0f, b.px, UI_COL_INK_MUTED, t1);
+        ui_text_centered_y(b.text, 0, 0.0f, ui_slot_fit_px(UI_BOX_SLOT_STATE, &wl->m, card, ui_text_width(t1, b.px), b.text.w), UI_COL_INK_MUTED, t1);
     }
 
     /* what the selected row does to this slot, for the input in use */
-    int pad = g_input_hint_kind == 1, touch = g_input_hint_kind == 2;
-    int full = g_ssp.state != QSP_EMPTY && g_ssp.state != QSP_BAD;
-    /* what to press, before the ":" of a hint */
-    const char *ok_key = pad ? "A" : touch ? /* TR: with a finger, on the screen */ TR(LEGEND, "Tap") :
-                         /* TR: the key */ TR(LEGEND, "Enter");
     char hint[UI_LEGEND_BYTES];
-    if (g_search_on)   /* a search result jumps to its row (menu_search_jump): it neither saves nor loads */
-        /* TR: goes to this row in the menu's section File; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: show in File"), ok_key);
-    else if (row == 0)
-        /* TR: %s is what to press, e.g. "Left / Right" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: change slot"), pad ? TR(LEGEND, "D-pad Left / Right") : touch ? ok_key :
-               /* TR: the arrow keys */ TR(LEGEND, "Left / Right"));
-    else if (row == 1 && (full || g_ssp.state == QSP_BAD))
-        /* TR: the save state that is in this slot now is lost; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here (replaces this slot)"), ok_key);
-    else if (row == 1)
-        /* TR: makes a save state in this slot; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: save here"), ok_key);
-    else if (full)
-        /* TR: loads the save state in this slot; %s is what to press, e.g. "Enter" */
-        ui_fmt(hint, sizeof hint, TRF(LEGEND, "%s: load this state"), ok_key);
-    else
-        ui_fmt(hint, sizeof hint, "%s", TR(LEGEND, "Nothing to load"));
-    if (note.w > 20.0f) ui_text_clipped_left(note, 0.0f, ui_slot_px(UI_BOX_PREVIEW_NOTE, &wl->m, note), UI_COL_INK_MUTED, hint);
+    menu_slot_hint(hint, sizeof hint, row, g_ssp.state == QSP_EMPTY ? 0 : g_ssp.state == QSP_BAD ? -1 : 1);
+    if (note.w > 20.0f) ui_slot_line(UI_BOX_PREVIEW_NOTE, &wl->m, note, note, UI_COL_INK_MUTED, hint);
 }
 
 /* ------------------------------------------------------------------ ALBW_QOL_SCRIPT (debug) */
 /* ALBW_QOL_SCRIPT="step;step;..." drives the Esc menu for tests (save-state previews), one step at a
  * time on game frames (plat_qol_frame) and menu frames (after menu_draw):
  *   wait N        N frames          menu          open the Esc menu (as Esc: Support while the update toast is up)
- *   row NAME      select slot / save / load / resume / upd_later / upd_skip (its section, or the search result)
+ *   row NAME      select slot / save / load / resume / lang / upd_later / upd_skip (its section, or the search result)
  *   slot N        save-state slot 1..10            search TEXT   settings search for TEXT
  *   cvd off|protan|deutan|tritan   bright N   contrast N   (picture settings, not saved)
- *   input kb|pad|touch  hint style  activate      Enter on the row   close   close the menu
- *   lang CODE     the menu in another language (en, fr ... zh), not saved
+ *   input kb|pad|touch  hint style  activate      Enter on the row (its question: again after "wait 40")
+ *   close         close the menu
+ *   lang CODE     the menu in another language (en, fr ... zh), not saved      langmenu   open the language picker
+ *   drawtime N    draw the open menu N times, each to the end of glFinish, and log the median
  *   key F6|F7|F8  press a key       shot NAME     the menu window as ALBW_SHOT_DIR/NAME.png (menu only)
  *   rescale N     Resolution N x at the next frame end (with "key F6" in the same step run: the save
  *                 and the change fall in one plat_end_frame, the save first)
@@ -1315,14 +1300,38 @@ static __attribute__((noinline)) int qol_script_row(int mi) {
     if (g_search_on) {
         n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
         for (int i = 0; i < n; i++)
-            if (items[i] == mi) { g_menu_sel = i; return 0; }
+            if (items[i] == mi) { g_menu_sel = i; g_menu_lang_focus = 0; return 0; }
         return -1;
     }
     if (!menu_find_item(mi, &s, &r)) return -1;
     g_menu_cur = s;
     g_menu_sel = r;
+    g_menu_lang_focus = 0;
     g_menu_ensured_sec = -1;
     return 0;
+}
+
+static int qol_ns_cmp(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+static __attribute__((noinline)) void qol_script_drawtime(int n, int fb_w, int fb_h) {
+    uint64_t *t = n > 0 && n <= 100000 ? (uint64_t *)malloc((size_t)n * sizeof *t) : NULL;
+    void (*finish)(void) = (void (*)(void))SDL_GL_GetProcAddress("glFinish");
+    if (!t || !finish) { free(t); return; }
+    g_qs.done = 1;   /* menu_draw calls the script */
+    finish();
+    for (int i = 0; i < n; i++) {
+        t[i] = SDL_GetTicksNS();
+        menu_draw(fb_w, fb_h);
+        finish();
+        t[i] = SDL_GetTicksNS() - t[i];
+    }
+    g_qs.done = 0;
+    qsort(t, (size_t)n, sizeof *t, qol_ns_cmp);
+    fprintf(stderr, "qol script: drawtime %s section %d: median %.3f ms of %d\n", menu_lang_key(menu_lang_get()), g_menu_cur,
+            (double)t[n / 2] / 1e6, n);
+    free(t);
 }
 
 /* runs steps until one waits; in_menu: called after menu_draw (fb_w x fb_h is the menu window) */
@@ -1359,7 +1368,7 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         } else if (!strcmp(step, "row")) {
             int mi = !strcmp(arg, "slot") ? MI_SS_SLOT : !strcmp(arg, "save") ? MI_SS_SAVE :
                      !strcmp(arg, "load") ? MI_SS_LOAD : !strcmp(arg, "upd_later") ? MI_UPD_LATER :
-                     !strcmp(arg, "upd_skip") ? MI_UPD_SKIP : MI_RESUME;
+                     !strcmp(arg, "upd_skip") ? MI_UPD_SKIP : !strcmp(arg, "lang") ? MI_MENU_LANG : MI_RESUME;
             if (qol_script_row(mi)) fprintf(stderr, "qol script: row %s not shown\n", arg);
         } else if (!strcmp(step, "slot")) {
             int s = atoi(arg) - 1;
@@ -1371,6 +1380,10 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         } else if (!strcmp(step, "lang")) {
             for (int l = ML_EN; l < ML_COUNT; l++)
                 if (!strcmp(arg, menu_lang_key(l))) menu_lang_apply(l);
+        } else if (!strcmp(step, "langmenu")) {
+            if (g_menu_open) menu_lang_open(1);
+        } else if (!strcmp(step, "drawtime")) {
+            if (in_menu) qol_script_drawtime(atoi(arg), fb_w, fb_h);
         } else if (!strcmp(step, "cvd")) {
             for (int c = 0; c < LAYOUT_CVD_COUNT; c++)
                 if (!strcmp(arg, layout_cvd_key(c))) g_layout_cfg.cvd = c;
@@ -1380,6 +1393,7 @@ static __attribute__((noinline)) void plat_qol_script(int in_menu, int fb_w, int
         else if (!strcmp(step, "rescale")) g_want_render_scale = atoi(arg);   /* applied at the next frame end */
         else if (!strcmp(step, "activate")) {
             int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+            g_input_ns = SDL_GetTicksNS(), g_input_other = 0;   /* a press made now */
             if (g_menu_open && g_menu_sel >= 0 && g_menu_sel < n) menu_activate(items[g_menu_sel], 1);
             return;
         } else if (!strcmp(step, "close")) { g_menu_open = 0; return; }

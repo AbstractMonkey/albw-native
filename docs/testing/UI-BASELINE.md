@@ -27,6 +27,7 @@ checked by hand, using the checklist in section 5.
 | Single-screen mode on/off | F9 | Esc menu > Screens | Esc menu > Screens |
 | Save / load state | Esc menu > File (and the F-keys) | Esc menu > File | Esc menu > File |
 | Game language | Esc menu > File > Game language > Restart | same | same |
+| Menu language | in the Esc menu: Up from the first row (from anywhere: Tab, then Up), Enter; or click the globe at the top right; or File > Menu language (the row has this English name in every language) | Up from the first row (from anywhere: LB or RB, then Up), confirm; or File > Menu language | tap the globe; or File > Menu language |
 | Name box (the game's name entry, a new file); with the game language Arabic, its Arabic letters show first | type the name, with the accented letters the game's font has (an Arabic keyboard layout types Arabic); Tab switches Arabic / Latin letters (Arabic only); Return OK, Esc cancel | Up/Down change the letter, Right/A add, Left/B delete, Y switches Arabic / Latin (Arabic only), Start OK, Back cancel | tap the letters; the عربي / ABC key switches (Arabic only) |
 | On-screen controls on/off/auto | – | – | Esc menu > Screens > On-screen controls |
 | Cancel a binding that waits for its key or button (Esc menu > Controls) | Esc, or a mouse click | B (east) while a key is wanted; while a button is wanted every button binds: Esc or a mouse click | Back |
@@ -103,7 +104,7 @@ these forms before it reads `menu.c`.
 
 | Section | Items |
 |---|---|
-| File | Resume, Save state, Load state, Game language, Reset game, Quit |
+| File | Resume, Save state, Load state, Menu language, Game language, Reset game, Quit |
 | Display | Resolution, Widescreen, Brightness, UI scale |
 | Screens | Single-screen, Layout preset; Android: On-screen controls, Second screen |
 | Controls | Volume, Target device (Keyboard / Controller: the device Reset bindings acts on), Reload input.cfg, Reset bindings |
@@ -132,6 +133,7 @@ button name that does not exist.
 4. **MENU and Back:** each opens the Esc menu. Close it with a tap.
 5. **Controls hidden:** set On-screen controls to Off, then use Back to open the Esc menu and turn them On again.
 6. **Language:** set Game language to Arabic, then Restart. Check the text, then switch back.
+   - With Menu language on Auto the menu is Arabic then too. Bring it back to English with the globe, without reading.
    - With Arabic, start a new file. In the name box, type an Arabic name with the keyboard, then with the controller's Arabic letters. It shows joined, right to left. Check it on the file's name bar and in dialogue.
 
 With a controller, on desktop and on Android:

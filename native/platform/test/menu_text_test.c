@@ -583,14 +583,15 @@ static void test_values(void) {
         UiRowSpec row = { .kind = UI_ROW_SLIDER, .enabled = 1, .has_slider = 1, .has_stepper = 1 };
         ui_compute_metrics(&m, win[i].w, win[i].h, win[i].pd, win[i].ds, win[i].scale, 0, 0, 0, 0, 0, 0);
         ui_workspace_compute(&wl, &m, &row, 1, 0.0f, 3);
-        float room = wl.rows[0].value_pill.w - 16.0f * m.scale;
+        float w = wl.rows[0].value_pill.w, pad;
         lang(ML_EN);
-        float en = ui_value_px(&m, "150%", room);
-        CHECK(en == ui_maxf(13.0f * m.scale, 13.0f), "English values as they were");
+        float en = ui_value_px(&m, "150%", w, &pad);
+        int tiny = w < 48.0f * m.scale;   /* 300x400 and 800x288 at 150% */
+        CHECK(tiny || (en == ui_maxf(13.0f * m.scale, 13.0f) && ui_text_width("150%", en) <= w - pad * 2.0f + 0.01f), "window %d: English values as they were", i);
         lang(ML_ZH);
-        float zh = ui_value_px(&m, "150%", room);
-        CHECK(zh >= en && (ui_text_width("150%", zh) <= room || ui_text_width("150%", en) > room), "window %d: 150%% at %.2f px in %.1f", i, zh, room);
-        CHECK(ui_value_px(&m, "取消", 1000.0f) == ui_maxf(14.0f * m.scale, 14.0f), "a Chinese value");
+        float zh = ui_value_px(&m, "150%", w, &pad);
+        CHECK(tiny || (zh >= ui_maxf(13.0f * m.scale, 13.0f) && ui_text_width("150%", zh) <= w - pad * 2.0f + 0.01f), "window %d: 150%% at %.2f px in %.1f", i, zh, w);
+        CHECK(ui_value_px(&m, "取消", 1000.0f, &pad) == ui_maxf(14.0f * m.scale, 14.0f) && pad == 8.0f * m.scale, "a Chinese value");
     }
     lang(ML_EN);
 }

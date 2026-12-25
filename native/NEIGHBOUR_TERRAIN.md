@@ -35,6 +35,7 @@ model; anything that moves or can be picked up is not.
 | resource | the `"bch"` resource factory's newResource (a 0x120-byte BCH resource), filled like sead's DirectResourceFactoryBase: +0x14 data, +0x18 size, +0x1C buffer size, +0x20 bit 0 "owns the buffer" = 0; doCreate_ (vtable +0x18); the set-up every BCH of an area gets (relocation, GPU registration through `sdk/h3d.c` `h3d_register_file`) | factory registered in 0050547C / 00505454; newResource 006893EC / 006893C4 (constructor 00234700); fill as 0049A690 / 0049A668; doCreate_ 00233F4C; set-up 0023387C |
 | model | the model resource by name; ModelFactory::create with the argument MapField builds (flags 1, kind 0, +0x38 = 1, +0x39 = 0xC4); then +0x164 \|= 0x90000 as MapField does. ModelFactory registers the model with the scene and the render list, which draws it from then on | 00533400 / 005333D8; 002C2D00 / 002C2CDC (registration 001329C4); MapField constructor 004D1E9C / 004D1E74 |
 | place | model +0x80 (3x4 local matrix) = translation to the area's terrain position, +0x164 \|= 0x40000000, world matrix | 004CEAF0 / 004CEAC8 |
+| meshes | a new model shows every mesh; as MapField's constructor does, the copy then shows the meshes named `slit_on*` (an open fissure) or `slit_off*` (the plain wall) by the byte `data_00709C38` (event flag 510, set when the scene starts; Hyrule only, the game never hides Lorule's), and `after*` or `before*` by the map object's own event flag (table column `event`: 233 for FieldLight27, 250 for FieldLight2, no other area) (BOOT_LOG 237) | 004D18B4 / 004D188C; 001340A4 (same address); 00584B94 |
 | remove | model destructor (vtable slot 0: unlinks it from the scene list, the render list and the list-draw registry), resource deleting destructor (vtable +0xC), both with the slot's heap current (sead's findContainHeap tries the current heap first, so their frees find it); the arena block is freed | 004D0A60 / 004D0A38; 002347C8; findContainHeap 0010E2A4 |
 
 The terrain model's matrix is a plain translation (measured on FieldLight24 / 25: identity rotation,
@@ -129,7 +130,8 @@ show stationary water when the main model drops out.
 
 Set `ALBW_FIELD_SCROLL=0` to disable the normal-zoom fallback for comparison.
 The selection test in `native/runtime/test/field_scroll_test.c` covers shared edges in
-both directions and rapid reversals. Visual verification requires an in-game crossing.
+both directions and rapid reversals; `neighbour_flags_test.c` next to it checks which meshes a
+copy shows. Visual verification requires an in-game crossing.
 
 ### Cost
 
@@ -172,8 +174,10 @@ Every load and unload prints one line (`neighbours: f=150 load FieldLight25 (fld
 - The game's own models have small gaps at their outer edges that the 3DS camera never shows
   (slot 2: a notch of about 150 pixels at the end of the graveyard's path, there with neighbours
   uncut too).
-- Neighbours stored in a save state keep the cut of the build that loaded them, until they are
-  loaded again (zoom to 100 % and back, or walk to another area).
+- Neighbours stored in a save state keep the cut and the shown meshes of the build that loaded them,
+  until they are loaded again (zoom to 100 % and back, or walk to another area).
+- A copy reads the event flags once, when it is loaded, as the game's own model does. A flag that
+  changes while the copy stays loaded shows at its next load.
 - Not in the table: FieldLight34 / 38 / 39 and FieldDark34 (no terrain model of their own), and
   FieldDark23 / 39, which share one model (`fld_u_28`) at two positions.
 - One frame drop per area loaded (above).

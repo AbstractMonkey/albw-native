@@ -14,6 +14,7 @@ REQUIRED = [
     ("UI_SEC_FILE", "MI_SS_SAVE", "desktop android"),
     ("UI_SEC_FILE", "MI_SS_LOAD", "desktop android"),
     ("UI_SEC_FILE", "MI_LANG", "desktop android"),
+    ("UI_SEC_FILE", "MI_MENU_LANG", "desktop android"),   # the way out of a menu in the wrong language, beside the header's button
     ("UI_SEC_FILE", "MI_RESET", "desktop android"),
     ("UI_SEC_FILE", "MI_QUIT", "desktop android"),
     ("UI_SEC_DISPLAY", "MI_RES", "desktop android"),
@@ -151,7 +152,7 @@ def lang_help(src, android):
     of each return TR(HELP, "...") in case MI_LANG (#ifdef / #ifndef ALBW_ANDROID followed, adjacent literals joined), as
     (condition, text) pairs: the condition of the if in front of the return, spaces removed, else None. A line without
     TR (menu_lang.h) would stay English in every language: it is not a help line here."""
-    f = re.search(r"const char \*menu_help\(int i\) \{(.*?)\n\}\n", src, re.S)
+    f = re.search(r"const char \*menu_help\(int i, char \*buf, size_t n\) \{(.*?)\n\}\n", src, re.S)
     c = f and re.search(r"case MI_LANG:(.*?)\n\s*case MI_", f.group(1), re.S)
     if not c:
         return None
@@ -272,7 +273,7 @@ def self_test():
         print("ui_menu_check self-test: a defaults table with a preprocessor line was accepted", file=sys.stderr)
         bad += 1
     # lang_help: the Android branch for Android, the other for the desktop; literals over two lines are one string
-    fn = ('static const char *menu_help(int i) {\n    switch (i) {\n    case MI_LANG:\n#ifdef ALBW_ANDROID\n'
+    fn = ('static const char *menu_help(int i, char *buf, size_t n) {\n    switch (i) {\n    case MI_LANG:\n#ifdef ALBW_ANDROID\n'
           '        if (x) return TR(HELP, "a" /* c */\n            "b");\n        if (y) return "not marked";\n'
           '#else\n        if (x) return TR(HELP, "d");\n#endif\n'
           '        return TR(HELP, "e");\n    case MI_QUIT: return TR(HELP, "q");\n    }\n}\n')
@@ -284,7 +285,7 @@ def self_test():
     # check_lang_help: each line is tied to its language's condition (7 Portuguese, 8 Chinese): lines swapped
     # between the two conditions name the wrong folder for the language chosen
     def help_fn(android_7, android_8, desk_7, desk_8):
-        return ('static const char *menu_help(int i) {\n    switch (i) {\n    case MI_LANG:\n#ifdef ALBW_ANDROID\n'
+        return ('static const char *menu_help(int i, char *buf, size_t n) {\n    switch (i) {\n    case MI_LANG:\n#ifdef ALBW_ANDROID\n'
                 f'        if (menu_game_language() == 7)\n            return TR(HELP, "{android_7}");\n'
                 f'        if (menu_game_language() == 8)\n            return TR(HELP, "{android_8}");\n#else\n'
                 f'        if (menu_game_language() == 7) return TR(HELP, "{desk_7}");\n'
