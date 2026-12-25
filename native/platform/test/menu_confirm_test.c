@@ -1642,7 +1642,7 @@ static void test_slider_or_swipe(void) {
     static const int sliders[] = {MI_BRIGHT, MI_CONTRAST, MI_ZOOM, MI_UI_SCALE, MI_VOLUME, MI_RUMBLE_SUSTAIN, MI_WALK_SPEED};
     LayoutConfig cfg;
     layout_defaults(&cfg);
-    int scrolled = 0, whole = 0;   /* sliders in a list that a swipe scrolls; in one that shows every row */
+    int scrolled = 0, whole = 0, next_row = 0;   /* sliders in a list that a swipe scrolls; in one that shows every row; taps lifted on the row beside */
     for (size_t v = 0; v < sizeof views / sizeof *views; v++)
         for (size_t k = 0; k < sizeof sliders / sizeof *sliders; k++) {
             int mi = sliders[k], lo, hi, step;
@@ -1677,7 +1677,15 @@ static void test_slider_or_swipe(void) {
             FOLLOWS("a drag", x + d, F(DOWN, x, y), F(MOTION, x + d, y));
             FOLLOWS("a drag back to its start", x, F(DOWN, x, y), F(MOTION, x + d, y), F(MOTION, x, y), F(UP, x, y));
             FOLLOWS("a tap", x, F(DOWN, x, y), FRAME(10), F(UP, x, y));
-            FOLLOWS("a tap that moves a little", x + (slop - 2.0f) / W, F(DOWN, x, y), F(MOTION, x + (slop - 2.0f) / W, y + (slop - 2.0f) / H), F(UP, x + (slop - 2.0f) / W, y + (slop - 2.0f) / H));
+            const float little = uid_minf(slop, track.h * 0.5f) - 2.0f;   /* still on the track */
+            FOLLOWS("a tap that moves a little", x + (slop - 2.0f) / W, F(DOWN, x, y), F(MOTION, x + (slop - 2.0f) / W, y + little / H), F(UP, x + (slop - 2.0f) / W, y + little / H));
+            for (int up = 0; up < 2; up++) {   /* the same from the track's edge: lifted beside it, or on the next row */
+                float from = up ? track.y + 2.0f : track.y + track.h - 2.0f, to = from + (up ? 2.0f - slop : slop - 2.0f);
+                NOTHING("a tap that leaves the track", F(DOWN, x, from / H), FRAME(10), F(UP, x, to / H));
+                NOTHING("a tap that moves off the track", F(DOWN, x, from / H), F(MOTION, x, to / H), FRAME(10), F(UP, x, to / H));
+                UiHitResult at = ui_workspace_hit(&g_menu_wl, x * W, to);
+                next_row += at.kind >= UI_HIT_ROW && at.kind <= UI_HIT_ROW_CANCEL && at.index != g_menu_sel;
+            }
             NOTHING("a flick whose only other place is where it ends", F(DOWN, x, y), F(UP, x, y - 0.1f));
             NOTHING("a small move", F(DOWN, x, y), F(MOTION, x + (slop - 2.0f) / W, y), F(MOTION, x, y - (slop - 2.0f) / H), FRAME(10));
             FOLLOWS("just far enough", x + (slop + 2.0f) / W, F(DOWN, x, y), F(MOTION, x + (slop + 2.0f) / W, y));
@@ -1700,6 +1708,7 @@ static void test_slider_or_swipe(void) {
 #undef FOLLOWS
         }
     if (scrolled < 10 || whole < 4) FAIL("%d swipes scrolled, %d had nothing to scroll", scrolled, whole);
+    if (!next_row) FAIL("no tap was lifted on the next row (%d)", next_row);
     memcpy(&g_layout_cfg, &cfg, sizeof cfg);
     walk_speed = IN_WALK_DEFAULT;
     display = 1.0f, size(1280, 720);

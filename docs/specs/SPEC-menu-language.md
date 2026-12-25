@@ -384,8 +384,8 @@ lists scroll and nearly every swipe begins on a slider: one from Brightness set 
 Pro). So a finger that goes down there changes nothing yet. The first move of more than 1.8% of the window's height
 (`VP_M_SLOP`, the distance that every swipe needs, the same pixels sideways) decides for the rest of the touch: more up or down than
 sideways scrolls the list, if it has more rows than fit, and the slider keeps its value; else the slider goes to the finger and
-follows it, wherever it moves. Lifted before that it is a tap: the slider goes to the finger's place. Resting on the track does
-nothing by itself. The mouse on desktop moves a slider as its button goes down.
+follows it, wherever it moves. Lifted before that it is a tap: the slider goes to the finger's place, if that is still on its
+track; beside it or on the next row nothing happens. Resting on the track does nothing by itself. The mouse on desktop moves a slider as its button goes down.
 
 A new row is covered by its words and value. One that acts on something it does not show belongs in `menu_touch_on`, and in
 `test_held_action`.

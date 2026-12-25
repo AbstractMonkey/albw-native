@@ -3085,13 +3085,13 @@ static MENU_NOINLINE void menu_touch_slider_norm(int mi, float nx) {
     if (g_menu_wl_valid) menu_slider_drag(mi, nx * (float)g_menu_wl.m.fb_w);
 }
 
-/* Lifted without a swipe or a drag: the slider goes to the finger's place, if a tap where it went down is still for the same */
-static MENU_NOINLINE void menu_touch_slider_tap_norm(float nx, float ny, float to_nx) {
+/* Lifted without a swipe or a drag: the slider goes to the finger's place, if that is on its track and it is as it was */
+static MENU_NOINLINE void menu_touch_slider_tap_norm(float nx, float ny) {
     float mx = nx * (float)g_menu_wl.m.fb_w;
     float my = ny * (float)g_menu_wl.m.fb_h;
     UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
     MenuTouch t = menu_touch_at(mx, my, &hr);
-    if (t.kind == UI_HIT_ROW_SLIDER && t.id == g_touch_down.id && t.now == g_touch_down.now) menu_touch_slider_norm(t.id, to_nx);
+    if (t.kind == UI_HIT_ROW_SLIDER && t.id == g_touch_down.id && t.now == g_touch_down.now) menu_touch_slider_norm(t.id, nx);
 }
 
 static MENU_NOINLINE void menu_touch_scroll_px(float dy_norm) {
