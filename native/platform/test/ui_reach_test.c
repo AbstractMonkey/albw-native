@@ -297,13 +297,17 @@ static void check_globe(void) {
         if (g.hit.w < minpx || g.hit.h < minpx) FAIL("R10 the globe's touch area is too small");
         /* (beside a cut-out, the system's gestures or, in landscape, the bottom screen the globe may stand alone) */
         if (g.name.w > 0 || (!e && !(t_ww >= t_wh && v.bottom.w > 0)) ? ui_text_width(name, g.px) > g.name.w + 0.5f : g.key.w > 0) FAIL("R10 the globe's name is cut, language %d", lang);
-        /* (the longest name, Português (Brasil), has not always the room for that) */
+        /* (the longest name, Português (Brasil), has not always the room for that; beside a cut-out or gesture edges others too) */
         if (!e && (t_wh > t_ww || (v.bottom.w <= 0 && lang != ML_PT)) && g.px < v.label_px - 0.01f)
             FAIL("R10 the globe's name is smaller than the menu's rows: %.1f px, not %.1f, at scale %.3f, language %d", g.px, v.label_px, ds, lang);
         UiTitleHint prompt = {.px = 0};
         if (v.hint && v.top.w > 0) ui_title_hint_compute(&prompt, v.top, v.hint);
         if (!e && prompt.px > 0 && v.bottom.w <= 0 && (!v.ctl_n || t_ww >= 2 * t_wh) && lang != ML_PT && g.px < fminf(1.33f * 0.30f * m.touch_px, prompt.px - 0.01f))
             FAIL("R10 the globe's name is small: %.1f px, %.2f of a finger, language %d", g.px, g.px / m.touch_px, lang);
+        if (prompt.px <= 0) prompt.px = 0.068f * (v.bottom.h > 0 ? v.bottom.h : v.top.h);   /* the picture's own "Press A" */
+        /* no larger than that, but for the 13 dp and the menu's rows: those may be up to about a tenth larger on a phone */
+        float most = fmaxf(fmaxf(prompt.px, v.label_px), fmaxf(ui_dp_px(&m, ui_text_dp(13.0f)), 0.30f * m.touch_px));
+        if (g.px > most + 0.01f) FAIL("R10 the globe's name is larger than the title's prompt: %.1f px, not %.1f, language %d", g.px, most, lang);
         for (int i = 0; i < UI_TITLE_TEXTS; i++) {
             UiRect t = ui_title_text(&v, i);
             LayoutRect r = {t.x, t.y, t.w, t.h};

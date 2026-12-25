@@ -980,7 +980,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
 | `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
-| for the title's globe (14.14) | `menu_control_test.c`: the five states, a fade, other tasks. `ui_layout_test.c`: 17 windows from 320x200 to 3840x2160, every preset, one screen, a window each, widescreen, eight languages, no key, Esc, L3, both, three menu sizes, with touch, with the FPS figure: there, whole, clear of all texts, the notice and that; its touch area clear of the prompt and, where there is room, the bottom screen; its letters and globe at 1280x720, 1920x1080 and 1024x768, no larger than the prompt's anywhere. `ui_reach_test.c`: rule R10, through `title_globe_event`, also with a cut-out and gesture edges. `name_event_test.c`, also as Android: press, double click, a held button, the eight ways to leave it, a choice, the ways out of the menu after it and after Esc, the press after each, the window closed, no question to the game without the app core. `input_test.c`: what is held is hidden until its release |
+| for the title's globe (14.14) | `menu_control_test.c`: the five states, a fade, other tasks. `ui_layout_test.c`: 17 windows from 320x200 to 3840x2160, every preset, one screen, a window each, widescreen, eight languages, no key, Esc, L3, both, three menu sizes, with touch, with the FPS figure: there, whole, clear of all texts, the notice and that; its touch area clear of the prompt and, where there is room, the bottom screen; its letters and globe at 1280x720, 1920x1080 and 1024x768, no larger anywhere than the prompt's or 13 dp (0.30 of a finger). `ui_reach_test.c`: rule R10, with the size of the menu's rows on Android, through `title_globe_event`, also with a cut-out and gesture edges. `name_event_test.c`, also as Android: press, double click, a held button, the eight ways to leave it, a choice, the ways out of the menu after it and after Esc, the press after each, the window closed, no question to the game without the app core. `input_test.c`: what is held is hidden until its release |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
 **`ALBW_QOL_SCRIPT`** gets `lang CODE` (this run only, not saved; in PR 2 already) and `langmenu` (open the picker), for
@@ -1408,9 +1408,11 @@ while its app core is held (`title_globe_frame`, after a state was loaded); ever
 
 **Size.** The name has 18 dp (17.9 px at 1280x720, 25.2 at 1920x1080), with touch 0.41 of a finger (20 sp), the globe 1.35 times what it
 would be beside letters of 13 dp, the box 1.8 times the letters' height. Both were smaller at first (13 dp, 0.30 of a finger); the owner found
-the text too small and the globe a little. The letters are never larger than the prompt's own (0.068 of its screen's height): so
-17 to 18 sp on an upright phone, 14 where a phone lying down shows both screens. On Android they are as large as the menu's rows
-(4.4) wherever there is room, also at a larger font size of the system.
+the text too small and the globe a little. They grow no larger than the prompt's own (0.068 of its screen's height): so
+17 to 18 sp on an upright phone, 14 where a phone lying down shows both screens. Two sizes go before that limit: the 13 dp (0.30 of a
+finger) of before, and on Android the menu's rows (4.4), which the name is not below wherever there is room, also at a larger font size
+of the system. Where one of them is larger than the prompt, so is the name: by up to a tenth on phones (简体中文 upright in
+widescreen: 45 px beside 41), by more on nearly square windows and foldables, where it was so before.
 
 **Where.** `ui_title_globe_compute`: the window's lower left corner, else the lower right, else the same at the top screen's lower
 edge, else above the copyright line in that; in each place first with the key, then without it, in four sizes down to 13 dp (on

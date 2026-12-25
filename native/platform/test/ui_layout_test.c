@@ -1566,7 +1566,7 @@ static void globe_check(const UiMetrics *m, const Layout *l, int single, int fps
         UiRect window = { m->safe_l, m->safe_t, (float)m->fb_w - m->safe_l - m->safe_r, (float)m->fb_h - m->safe_t - m->safe_b };
         CHECK(rect_inside(g.box, g.hit) && rect_inside(g.hit, window));
         CHECK(rect_inside(g.globe, g.box) && g.px >= 11.0f);
-        /* no larger than the prompt's letters, or than 13 dp */
+        /* no larger than the prompt's letters, or than 13 dp (on Android also the menu's rows: ui_reach_test R10) */
         CHECK(g.px <= fmaxf(prompt, was) + 0.01f && g.globe.w <= fmaxf(1.15f * 1.2f * was, g.px) + 0.01f);
         if (g.name.w > 0.0f) CHECK(rect_inside(g.name, g.box) && rects_disjoint(g.globe, g.name) && ui_text_width(name, g.px) <= g.name.w + 0.5f);
         else CHECK(v.bottom.w > 0.0f || (fps == 2 && m->fb_w <= 320));   /* alone, where only that stays beside the bottom screen,
