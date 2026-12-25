@@ -989,6 +989,8 @@ static void test_phone_text_size(void) {
     for (size_t i = 0; i < sizeof P / sizeof *P; i++)
         for (int font = 0; font < 2; font++) {
             float sp = P[i].ds * (font ? 1.3f : 1.0f), want = font ? P[i].large : P[i].label, last = 0.0f, last_small = 0.0f;
+            float w = (float)(P[i].w - P[i].l), h = (float)(P[i].h - P[i].t - P[i].b);
+            float room = w > h ? fminf(w / 800.0f, h / 465.0f) : fminf(w / 360.0f, h / 760.0f), full = fminf(sp, room);
             for (int pct = 80; pct <= LAYOUT_UI_SCALE_MAX; pct += 5) {
                 UiMetrics was, m;
                 UiRowSpec s[10] = { 0 };
@@ -1000,6 +1002,9 @@ static void test_phone_text_size(void) {
                 CHECK(m.fb_w == was.fb_w && m.fb_h == was.fb_h && m.touch_px == was.touch_px);
                 CHECK(fabsf(m.dp_w * m.scale - (float)m.fb_w) < 0.1f && fabsf(m.dp_h * m.scale - (float)m.fb_h) < 0.1f);
                 last = m.scale, last_small = ui_small_px(&m);
+                /* the menu size is a part of what 100% is here, also where the window's room decides that: 80% is a fifth
+                 * smaller on every phone, and more than 100% goes as far as there is room (or as it did before) */
+                CHECK(fabsf(m.scale - fmaxf(fminf(full * (float)pct / 100.0f, room), was.scale)) < 0.001f && (pct > 100 || m.scale > was.scale));
                 if (pct != 100) continue;
                 m.tab_label_em = 4.0f;
                 for (int k = 0; k < 10; k++) s[k].enabled = 1;
@@ -1012,11 +1017,20 @@ static void test_phone_text_size(void) {
                 CHECK(ok);
             }
         }
+    static const struct { int pct; float scale; } sideways[] = { { 80, 1.5484f }, { 100, 1.9355f }, { 125, 1.9355f } };   /* (2.25 x 80% would be 1.80, hardly smaller) */
+    for (int i = 0; i < 3; i++) {
+        UiMetrics m;
+        ui_compute_metrics(&m, 2244, 900, 1.0f, 2.25f, sideways[i].pct, 1, 0, 0, 0, 0, 0);
+        ui_metrics_phone(&m, 2.25f);
+        CHECK(fabsf(m.scale - sideways[i].scale) < 0.001f);
+    }
     /* two panes only where there is the width for them, by what a cut-out leaves; a small or unknown window stays as it was */
     static const struct { int w, h; float ds; int l, t, b, bp; } S[] = {
         { 1008, 1000, 2.25f, 108, 0, 54, UI_BP_COMPACT },  { 1000, 1008, 2.25f, 0, 108, 54, UI_BP_HANDHELD },
         { 2244, 1008, 2.25f, 108, 0, 54, UI_BP_HANDHELD }, { 1008, 2077, 2.25f, 0, 108, 54, UI_BP_COMPACT },
         { 2560, 1600, 2.0f, 0, 0, 0, UI_BP_DESKTOP },      { 1600, 2560, 2.0f, 0, 0, 0, UI_BP_COMPACT },
+        { 900, 720, 2.25f, 0, 0, 0, UI_BP_COMPACT },       { 960, 720, 2.25f, 0, 0, 0, UI_BP_HANDHELD },     /* a part of the screen: 750 and 800 dp wide */
+        { 960, 720, 2.25f, 0, 0, 54, UI_BP_HANDHELD },     { 960, 720, 2.25f, 30, 0, 0, UI_BP_COMPACT },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         UiMetrics m;
@@ -1024,8 +1038,14 @@ static void test_phone_text_size(void) {
         ui_metrics_phone(&m, S[i].ds);
         if ((int)m.bp != S[i].bp) fprintf(stderr, "phone %dx%d: layout %d, want %d\n", S[i].w, S[i].h, (int)m.bp, S[i].bp);
         CHECK((int)m.bp == S[i].bp);
+        UiRowSpec s[10] = { 0 };
+        m.tab_label_em = 4.0f;
+        ui_workspace_compute(&g_wl, &m, s, 10, 0.0f, 3);
+        float rows = g_wl.body_clip.h / (g_wl.row_h + g_wl.row_gap);
+        if (rows < 4.5f) fprintf(stderr, "phone %dx%d: %.1f rows\n", S[i].w, S[i].h, rows);
+        CHECK(rows >= 4.5f);
     }
-    static const struct { int w, h; float sp; } same[] = { { 1008, 2077, 0.0f }, { 1008, 2077, -1.0f }, { 640, 360, 2.0f }, { 400, 800, 1.0f }, { 1008, 500, 2.25f } };
+    static const struct { int w, h; float sp; } same[] = { { 1008, 2077, 0.0f }, { 1008, 2077, -1.0f }, { 640, 360, 2.0f }, { 400, 800, 1.0f }, { 1008, 500, 2.25f }, { 960, 720, 2.25f } };
     for (size_t i = 0; i < sizeof same / sizeof *same; i++) {
         UiMetrics was, m;
         ui_compute_metrics(&was, same[i].w, same[i].h, 1.0f, 2.25f, 100, 1, 0, 0, 0, 0, 0);

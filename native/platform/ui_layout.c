@@ -825,22 +825,27 @@ UI_NOINLINE void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
 
 /* Android gives a pixel density of 1 and its real density as the display's scale, which is capped above: every phone and tablet
  * got 1.2 pixels per dp, half the size of the system's texts. Here 1 dp of the menu is 1 sp of the system, times the menu size,
- * but not more than the window has room for, and never less than it was. */
+ * but not more than the window has room for, and never less than it was. 100% is what the room allows of 1 sp, and the menu size is a
+ * part of that: 80% of 1 sp would be hardly smaller than 100% where the room decides (sideways). */
 #define UI_PHONE_DP_W 360.0f        /* upright: with this much every language fits, also at a font size of 1.3 */
 #define UI_PHONE_DP_H 760.0f
 #define UI_PHONE_SIDE_DP_W 800.0f   /* sideways: the same, with two panes and five rows */
 #define UI_PHONE_SIDE_DP_H 465.0f
+#define UI_PHONE_PANES_DP_W 780.0f  /* two panes; on 750 a value and the lines under the preview are cut */
 UI_NOINLINE void ui_metrics_phone(UiMetrics *m, float sp_px) {
     float w = (float)m->fb_w - m->safe_l - m->safe_r, h = (float)m->fb_h - m->safe_t - m->safe_b, mul = m->scale / m->scale_100;
     int side = w > h;
     float room = side ? ui_minf(w / UI_PHONE_SIDE_DP_W, h / UI_PHONE_SIDE_DP_H) : ui_minf(w / UI_PHONE_DP_W, h / UI_PHONE_DP_H);
     float base = ui_minf(sp_px, room);
-    if (base <= m->scale_100) return;
+    if (base <= m->scale_100) {   /* a part of the screen, or a display as coarse as a computer's: as large as it was */
+        if (sp_px > 0.0f && w < UI_PHONE_PANES_DP_W * m->scale) m->bp = UI_BP_COMPACT;
+        return;
+    }
     m->phone = 1;
     m->scale_100 = base;
     ui_metrics_scale(m, ui_maxf(ui_minf(base * mul, room), m->scale));
     /* sideways two panes, with rows of one line: also on a phone, where only about three of the higher rows would show */
-    if (!side || w < 780.0f * m->scale || h < 430.0f * m->scale) m->bp = UI_BP_COMPACT;
+    if (!side || w < UI_PHONE_PANES_DP_W * m->scale || h < 430.0f * m->scale) m->bp = UI_BP_COMPACT;
     else m->bp = m->dp_w < 1024.0f || m->dp_h < 560.0f ? UI_BP_HANDHELD : UI_BP_DESKTOP;
 }
 
