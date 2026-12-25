@@ -349,7 +349,7 @@ which `ui_compute_metrics` caps at 1.2 (a rule for desktop windows). So every ph
   a finger or the wheel is not scrolled back. Whatever is held then, a finger or the mouse button on a slider or the scroll bar,
   does nothing more until it is let go (`menu_let_go`), except for a change of the menu size, whose own slider is dragged. A
   question whose buttons have moved has to be seen for 350 ms again before an answer counts (`menu_confirm_moved`): Confirm can
-  be where Cancel was.
+  be where Cancel was. It gets no more time by that (6.4).
 
 **What a tap does is settled as the finger goes down** (`menu_touch_at`, `menu_touch_on`). Meanwhile a controller, a clock, another
 program or the phone can change the menu. Lifted, the finger does what it would have done then, or nothing: the kind of thing
@@ -806,15 +806,17 @@ found late, after a slow picture or a slow disk.
 - **Since when the question is seen** (`menu_confirm_shown`): since the first buffer swap that worked with the question's first
   words (in Arabic the right end of its box) and most of its Confirm button in the window and in the list
   (`menu_confirm_visible`), the window not minimized, hidden or covered, and the focus not lost. After any break the time starts
-  again, and so it does when the question's buttons have moved in the picture (4.4). Nothing keeps an answer away for ever: a
-  press shows that somebody is there although the window manager gives no focus, and if no swap has worked since the menu opened
-  the question is taken for seen 2 s later.
+  again: the 350 ms, and the 3 or 8 s below, because nobody may have seen it. Buttons that have moved in the picture (4.4) are no
+  break: only the 350 ms start again (`menu_confirm_moved`), and the question ends when it would have. Nothing keeps an answer
+  away for ever: a press shows that somebody is there although the window manager gives no focus, and if no swap has worked since
+  the menu opened the question is taken for seen 2 s later.
 - **With separate windows** a key pressed in the one without the menu answers nothing: the menu's window comes to the front and
   the question has to be seen again. If the focus stays where it was, the next key counts.
 
 The question is over when another row is selected or pressed, when the section, the search or the language picker is opened, when
-the list is scrolled, and 3 s (save folder) or 8 s (update) after it was first seen, by the time of the press too
-(`menu_confirm_check`). The pointer selects no row while a question waits: on its way to Confirm it passes over others.
+the list is scrolled, and 3 s (save folder) or 8 s (update) after it was first seen (since a break, if there was one), by the
+time of the press too (`menu_confirm_check`). The pointer selects no row while a question waits: on its way to Confirm it passes
+over others.
 
 **What "Replace saves & restart?" does** (`set_load`, `set_switch`). The game's own saving is held first (`albw_save_hold`,
 `native/sdk/fs.c`); while it is under way nothing is switched ("Backup failed: save files left unchanged"). The folder's files

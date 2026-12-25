@@ -86,6 +86,7 @@ static int g_hover_row = -1;
 static int g_hover_sec = -1;
 static float g_menu_scroll_y;
 static UiRect g_confirm_at;           /* the Confirm button of the question in the last picture that asked one */
+static uint64_t g_confirm_placed_ns;  /* since when it is seen there (menu_confirm_moved); 0: it is not yet */
 static int g_slider_drag_mi = -1;
 static int g_scroll_drag;
 static uint64_t g_menu_opened_ns;               /* menu_run_begin(): when the menu opened */
@@ -146,10 +147,12 @@ static void menu_arm_confirm(int i) {
     g_menu_wl_valid = 0;
 }
 
-/* An answer (a key, a button, a click, a tap) counts if it was made when its question had been seen for 350 ms: the second
- * press of a double press is none, nor is one that was only found late (a slow picture, a slow disk) */
+/* An answer (a key, a button, a click, a tap) counts if it was made when its question had been seen for 350 ms, and its buttons
+ * where they are now: the second press of a double press is none, nor is one that was only found late (a slow picture, a slow
+ * disk) */
 static int menu_confirm_ready(void) {
-    return g_confirm_shown_ns && g_input_ns >= g_confirm_shown_ns + 350000000ull;
+    uint64_t since = g_confirm_shown_ns > g_confirm_placed_ns ? g_confirm_shown_ns : g_confirm_placed_ns;
+    return g_confirm_shown_ns && g_confirm_placed_ns && g_input_ns >= since + 350000000ull;
 }
 
 static MENU_NOINLINE void menu_enter_zoom_preview(void);
@@ -2662,10 +2665,10 @@ static int menu_confirm_visible(int ww, int wh) {
 }
 
 /* the picture asks the question with its buttons in another place than the last one did (the text size, a turned phone): a
- * press on its way there was aimed at the old picture, so its time starts again */
+ * press on its way there was aimed at the old picture and answers nothing. The question's own time goes on (menu_confirm_check) */
 static void menu_confirm_moved(void) {
     UiRect b = g_menu_wl.rows[g_menu_sel].confirm_btn, a = g_confirm_at;
-    if (b.x != a.x || b.y != a.y || b.w != a.w || b.h != a.h) g_confirm_shown_ns = 0;
+    if (b.x != a.x || b.y != a.y || b.w != a.w || b.h != a.h) g_confirm_placed_ns = 0;
     g_confirm_at = b;
 }
 
@@ -2673,12 +2676,15 @@ static void menu_confirm_moved(void) {
  * picture has got there; if not, its time starts again. A swap that has not worked once since the menu opened may only
  * say so (a driver's wrong answer): then the question is taken for seen 2 s later, or from the first swap that works */
 static MENU_NOINLINE void menu_confirm_shown(bool swapped) {
-    if (swapped && !g_confirm_swaps) g_confirm_swaps = 1, g_confirm_shown_ns = 0;
+    if (swapped && !g_confirm_swaps) g_confirm_swaps = 1, g_confirm_shown_ns = g_confirm_placed_ns = 0;
     if (g_confirm_mi < 0 || g_confirm_drawn < 2 || g_confirm_away || (!swapped && g_confirm_swaps) ||
         (SDL_GetWindowFlags(menu_window()) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN | SDL_WINDOW_OCCLUDED)))
         g_confirm_shown_ns = 0;
-    else if (!g_confirm_shown_ns)
-        g_confirm_shown_ns = plat_ticks_ns() + (swapped ? 0 : 2000000000ull);
+    else {
+        uint64_t seen = plat_ticks_ns() + (swapped ? 0 : 2000000000ull);
+        if (!g_confirm_shown_ns) g_confirm_shown_ns = seen;
+        if (!g_confirm_placed_ns) g_confirm_placed_ns = seen;
+    }
 }
 
 /* Enter or the confirm button on the selected row */

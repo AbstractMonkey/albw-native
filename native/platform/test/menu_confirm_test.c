@@ -741,8 +741,11 @@ static void test_presented(void) {
         CHECK(!g_quit_req && question == MI_QUIT);
         RUN(MI_QUIT, EVENTS(p, FRAME_LOST(4000, 1), FRAME(20), p));
         CHECK(!g_quit_req && question == MI_QUIT);
-        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME(400), p));
-        CHECK(g_quit_req);
+        for (int elsewhere = 0; elsewhere < 2; elsewhere++) {   /* also where the last question had its buttons in another place */
+            if (elsewhere) undrawn = 0, confirm_place(MI_RESET), undrawn = 1;
+            RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME(400), p));
+            CHECK(g_quit_req);
+        }
         undrawn = 0;
     }
     CHECK(!raised);
@@ -1181,7 +1184,34 @@ static void test_moved_question(void) {
         set_view(v[0]);   /* ... nor does a key held ready for the old one */
         RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FRAME(400), KEY(RETURN)));   /* nothing moved: at once */
         CHECK(g_quit_req);
+        /* it gets no more time by it: its end is counted from the first picture of it, however often it moves */
+        static const struct { int mi, ms; } T[] = {{MI_SET_LOAD, 3000}, {MI_UPD_INSTALL, 8000}};
+        for (int i = 0; i < 2; i++) {
+            int mi = T[i].mi, ms = T[i].ms;
+            for (int after = 0; after < 2; after++) {   /* moved 500 ms before its end; answered 500 ms after that, or 60 ms before */
+                saves();
+                choose("a");
+                set_view(v[0]);
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(ms - 500), VIEW(440, v[1]), FRAME(after ? 560 : 1), KEY(RETURN)));
+                if (acted(mi) != !after || (after && question >= 0)) FAIL("pair %d, row %d: a question that moved, answered %s its time was over: %s", k, mi, after ? "after" : "before", acted(mi) ? "it did it" : "nothing");
+            }
+            saves();
+            choose("a");
+            SDL_Event e[31] = {KEY(RETURN), FRAME(10)};
+            int n_ = 2;
+            for (int spent = 0; spent < ms + 400; spent += 400) e[n_] = (SDL_Event)VIEW(400, v[n_ % 2 ? 0 : 1]), n_++;
+            set_view(v[0]);
+            RUN(mi, e, n_);
+            if (question >= 0) FAIL("pair %d, row %d: a question that moves again and again is not over", k, mi);
+            /* after a break it is asked anew, as before: nobody may have seen it (SPEC 6.4) */
+            saves();
+            choose("a");
+            set_view(v[0]);
+            RUN(mi, EVENTS(KEY(RETURN), FRAME(ms - 500), WINDOW(FOCUS_LOST), FRAME(1000), WINDOW(FOCUS_GAINED), FRAME(ms - 500), KEY(RETURN)));
+            CHECK(acted(mi) == 1);
+        }
     }
+    saves();
     display = 1.0f, size(1280, 720);
 }
 
