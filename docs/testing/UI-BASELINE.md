@@ -37,6 +37,11 @@ checked by hand, using the checklist in section 5.
 - There is no SCREEN button, because both screens are already up.
 - With the controls hidden (Off, or Auto with a controller), single-screen mode stays in effect.
 
+**While a finger holds A, B, X or Y (Android; `vpad_test.c`):** the four buttons keep their place when the screen
+mode changes in the same window size, for example when another finger opens SCREEN, so the finger does not press
+a neighbour. They take the new mode's place when the last such finger is up. A rotation or resize lays them out
+anew.
+
 ## 2. Android on-screen controls (automated: `ui_reach_test.c`)
 
 ### 2.1 What is covered
