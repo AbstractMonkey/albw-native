@@ -344,9 +344,10 @@ which `ui_compute_metrics` caps at 1.2 (a rule for desktop windows). So every ph
   until the room is used up: on the Pixel 8 Pro above about 120% upright, and above 100% sideways, a higher value changes
   nothing. Less than 100% is always smaller by that much, also where the room decides: at 2244x900 (2.25) 100% is 1.94 pixels
   per dp and 80% is 1.55. (80% of 1 sp would be 1.80 there, hardly smaller.)
-- **While the menu is open its sizes can change** (the font size, the menu size, a turned phone, split screen). The row at the
-  top of the list stays there, and the selected row stays in view if it was (`menu_place_rows`); a list scrolled away from it by
-  a finger or the wheel is not scrolled back. Whatever is held then, a finger or the mouse button on a slider or the scroll bar,
+- **While the menu is open its sizes can change** (the font size, the menu size, a turned phone, split screen, a window's width
+  alone, which can give the menu language's row a second line). The row at the top of the list stays there, and the selected row
+  stays in view if it was (`menu_place_rows`): the list moves only if more of that row is cut than before. A list scrolled away
+  from it by a finger or the wheel is not scrolled back. Whatever is held then, a finger or the mouse button on a slider or the scroll bar,
   does nothing more until it is let go (`menu_let_go`), except for a change of the menu size, whose own slider is dragged. A
   question whose buttons have moved has to be seen for 350 ms again before an answer counts (`menu_confirm_moved`): Confirm can
   be where Cancel was. It gets no more time by that (6.4).

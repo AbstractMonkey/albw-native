@@ -1278,6 +1278,94 @@ static void test_new_sizes(void) {
     display = 1.0f, size(1280, 720);
 }
 
+/* the width alone: the row of the menu's language gets a second line, others stay as high as they were. From each row, in its
+ * section's list wherever that stands, in every language: in view before, in view after, and back again; not a pixel of a jump
+ * where nothing changes */
+static void test_new_widths(void) {
+    static const struct { int w0, w1, h; float ds; } at_[] = {
+#ifdef ALBW_ANDROID
+        {1008, 700, 1200, 2.25f}, {1200, 900, 720, 2.25f}, {2244, 1100, 900, 2.25f}, {600, 480, 800, 1.5f}, {1280, 1100, 480, 1.0f},
+#else
+        {560, 240, 240, 1.0f}, {640, 480, 300, 1.0f}, {1280, 700, 360, 1.0f}, {800, 560, 420, 1.0f}, {480, 320, 400, 1.0f},
+#endif
+    };
+    int higher = 0, scrolled = 0;
+    LayoutConfig keep = g_layout_cfg;
+    for (size_t k = 0; k < sizeof at_ / sizeof *at_; k++)
+        for (int lang = ML_EN; lang < ML_COUNT; lang++) {
+            ui_lang_use(lang);
+            static const int secs[] = {MI_RESUME, MI_VOLUME, MI_BG_PAUSE};
+            for (int s = 0; s < 3; s++) {
+                view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                RUN(secs[s], NULL, 0);
+                int rows[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(g_menu_cur, rows, UI_MAX_VISIBLE_ROWS);
+                for (int i = 0; i < n; i++) {
+                    const SDL_Event wide = FRAME_VIEW(10, (float)at_[k].w0, (float)at_[k].h, at_[k].ds), slim = FRAME_VIEW(10, (float)at_[k].w1, (float)at_[k].h, at_[k].ds);
+                    view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                    RUN(rows[i], EVENTS(FRAME(10)));
+                    if (!sel_in_view()) continue;   /* (higher than the list) */
+                    float high = g_menu_wl.total_content_h, was = g_menu_scroll_y;
+                    RUN(rows[i], EVENTS(FRAME(10), FRAME(10), FRAME(10)));
+                    CHECK(g_menu_scroll_y == was);
+                    for (int back = 0; back < 2; back++) {
+                        view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                        if (back) RUN(rows[i], EVENTS(slim, FRAME(10), wide, FRAME(10)));
+                        else RUN(rows[i], EVENTS(slim, FRAME(10)));
+                        const UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+                        if (!back) higher += g_menu_wl.total_content_h != high, scrolled += g_menu_scroll_y != was;
+                        if (!sel_in_view() && r.h < c.h)
+                            FAIL("%s, %d%s x %d, row %d: selected at %.1f..%.1f, the list from %.1f to %.1f", menu_lang_key(lang), at_[k].w1, back ? " and back" : "", at_[k].h, rows[i],
+                                 (double)r.y, (double)(r.y + r.h), (double)c.y, (double)(c.y + c.h));
+                    }
+                }
+            }
+        }
+    CHECK(higher > 0 && scrolled > 0);
+    /* a selected row that the scroll bar has partly moved out stays like that in a window that is only a little wider */
+    ui_lang_use(ML_EN);
+    view(1280, 420, 1.0f);
+    RUN(MI_SS_SLOT, NULL, 0);
+    UiRect bar = g_menu_wl.scrollbar_track, on = {bar.x + 2.0f, bar.y, 0, 0};
+    int cut = 0;
+    float was;
+    for (; on.y < bar.y + bar.h; on.y += 2.0f) {
+        RUN(MI_SS_SLOT, EVENTS(CLICK(on), FRAME(10)));
+        UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+        if (r.y > c.y - 4.0f || r.y + r.h * 0.5f < c.y + 4.0f) continue;
+        was = g_menu_scroll_y;
+        RUN(MI_SS_SLOT, EVENTS(CLICK(on), FRAME(10), FRAME_VIEW(10, 1284, 420, 1.0f), FRAME(10), FRAME(10)));
+        CHECK(g_menu_scroll_y == was);
+        cut++;
+        view(1280, 420, 1.0f);
+    }
+    CHECK(cut > 0);
+    /* the wheel ends a question and moves the list as far as ever, though its row gets lower by that */
+    static const int asks[] = {MI_SET_LOAD, MI_LANG, MI_RESET, MI_QUIT};
+    int moved = 0;
+    saves();
+    choose("a");
+    for (int lang = ML_EN; lang < ML_COUNT; lang++)
+        for (int k = 0; k < 4 * 5; k++)
+            for (int by = -3; by <= 3; by++) {   /* so many steps between two pictures */
+                const SDL_Event step = WHEEL(by < 0 ? 1.0f : -1.0f), no = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION};
+                int mi = asks[k % 4], far = by < 0 ? -by : by;
+                ui_lang_use(lang);
+                view(640 - (float)(k / 4) * 60, 480, 1.5f);
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400)));
+                was = g_menu_scroll_y;
+                float room = g_menu_wl.max_scroll_y;
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), far > 0 ? step : no, far > 1 ? step : no, far > 2 ? step : no, FRAME(10), FRAME(10)));
+                float want = uid_clampf(uid_clampf(was + 42.0f * (float)by, 0.0f, room), 0.0f, g_menu_wl.max_scroll_y);
+                if (g_menu_scroll_y < want - 0.5f || g_menu_scroll_y > want + 0.5f)
+                    FAIL("%s, %d wide, row %d: the wheel moved the list from %.1f to %.1f, not to %.1f", menu_lang_key(lang), g_layout.ww, mi, (double)was, (double)g_menu_scroll_y, (double)want);
+                moved += question < 0;
+            }
+    CHECK(moved > 20);
+    ui_lang_use(ML_EN);
+    g_layout_cfg = keep;
+    display = 1.0f, size(1280, 720);
+}
+
 #ifdef ALBW_ANDROID
 static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
 /* the words and the value a row shows, and the slot that the rows below it save to and load from */
@@ -1970,6 +2058,7 @@ int main(void) {
     test_moved_question();
     test_low_window();
     test_new_sizes();
+    test_new_widths();
     test_save_sets();
     char cmd[100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
