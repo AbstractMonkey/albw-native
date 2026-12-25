@@ -1366,6 +1366,58 @@ static void test_new_widths(void) {
     display = 1.0f, size(1280, 720);
 }
 
+/* a list that is lower than the selected row (a window made very low in one go, and again), then a window with room for it:
+ * the row is all there again. Not one that the player has scrolled away meanwhile */
+static void test_low_and_back(void) {
+    static const View large[] = {
+#ifdef ALBW_ANDROID
+        {1008, 2077, 2.25f}, {2244, 900, 2.25f}, {2560, 1600, 2.0f},
+#else
+        {1280, 800, 1.5f}, {1280, 720, 1.0f}, {640, 480, 1.0f},
+#endif
+    };
+    static const int secs[] = {MI_SS_SLOT, MI_CONTRAST, MI_PRESET, MI_VOLUME, MI_BG_PAUSE}, sizes_[] = {100, 150};
+    LayoutConfig keep = g_layout_cfg;
+    int none = 0, bad = 0;   /* no room for the row */
+    for (size_t k = 0; k < sizeof large / sizeof *large; k++)
+        for (int s = 0; s < 2 * 5; s++) {
+            const View v = large[k];
+            g_layout_cfg = keep, g_layout_cfg.ui_scale = sizes_[s & 1];
+            set_view(v);
+            RUN(secs[s >> 1], NULL, 0);
+            int rows[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(g_menu_cur, rows, UI_MAX_VISIBLE_ROWS);
+            for (int i = 0; i < n; i++)
+                for (int low = 10; low <= 240; low += 10) {
+                    const SDL_Event to_low = FRAME_VIEW(10, v.w, (float)low, v.ds), lower = FRAME_VIEW(10, v.w, (float)low * 0.8f, v.ds), back = VIEW(10, v);
+                    set_view(v);
+                    RUN(rows[i], EVENTS(to_low, FRAME(10)));
+                    none += g_menu_wl.rows[g_menu_sel].row.h > g_menu_wl.body_clip.h;
+                    for (int twice = 0; twice < 2; twice++) {
+                        set_view(v);
+                        RUN(rows[i], EVENTS(to_low, twice ? lower : (SDL_Event)FRAME(10), FRAME(10), back, FRAME(10)));
+                        if (!sel_in_view() && bad++ < 8)
+                            FAIL("%d x %d, menu %d%%, row %d: after a height of %d it is at %.1f..%.1f, the list from %.1f to %.1f", (int)v.w, (int)v.h, sizes_[s & 1], rows[i], low,
+                                 (double)g_menu_wl.rows[g_menu_sel].row.y, (double)(g_menu_wl.rows[g_menu_sel].row.y + g_menu_wl.rows[g_menu_sel].row.h),
+                                 (double)g_menu_wl.body_clip.y, (double)(g_menu_wl.body_clip.y + g_menu_wl.body_clip.h));
+                    }
+                }
+        }
+    if (bad > 8) FAIL("... and %d more", bad - 8);
+    CHECK(none > 100);
+    /* in the low list the wheel moves it away from the row: there it stays, picture after picture, and in the large window */
+    g_layout_cfg = keep;
+    view(1280, 100, 1.0f);
+    const SDL_Event down = WHEEL(-1.0f);
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10)));
+    float was = g_menu_scroll_y;
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10), FRAME(10), FRAME(10)));
+    CHECK(g_menu_scroll_y == was && !sel_in_view());
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10), FRAME_VIEW(10, 1280, 420, 1.0f), FRAME(10)));
+    CHECK(!sel_in_view());
+    g_layout_cfg = keep;
+    display = 1.0f, size(1280, 720);
+}
+
 #ifdef ALBW_ANDROID
 static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
 /* the words and the value a row shows, and the slot that the rows below it save to and load from */
@@ -2073,6 +2125,7 @@ int main(void) {
     test_low_window();
     test_new_sizes();
     test_new_widths();
+    test_low_and_back();
     test_save_sets();
     char cmd[100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

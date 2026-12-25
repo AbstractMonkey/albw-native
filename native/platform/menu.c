@@ -2052,10 +2052,12 @@ static float menu_row_cut(int i, float scroll_y) {
 /* every box of the menu. It scrolls to the selected row when that is another one, and while it asks a question: that and
  * its buttons, which can stand below it (ui_question_place), are in view. In new sizes (the window, the text or the menu
  * size) the row at the top of the list stays there. The selected row, if it was in view, is not cut more than before, whatever
- * has made the rows higher or the list lower (a new width alone can). It can have been scrolled away: then it stays away */
+ * has made the rows higher or the list lower (a new width alone can); a list that was too low for all of it cut it, not the
+ * player: a new size shows as much of it as fits. It can have been scrolled away: then it stays away */
 static MENU_NOINLINE void menu_place_rows(const UiMetrics *m, const UiRowSpec *specs, int n, int preview_mask) {
     int ask = g_menu_sel >= 0 && g_menu_sel < n && specs[g_menu_sel].armed;
     int drawn = g_menu_cur == g_menu_ensured_sec, top = 0;
+    int low = 0;   /* the list was lower than the selected row */
     float row_h = g_menu_wl.row_h, part = 0.0f, cut = -1.0f;   /* cut: of the selected row; -1: it is not in view */
     UiRect clip = g_menu_wl.body_clip;
     if (drawn && g_menu_wl.row_count > 0) {
@@ -2063,7 +2065,7 @@ static MENU_NOINLINE void menu_place_rows(const UiMetrics *m, const UiRowSpec *s
         part = (g_menu_scroll_y - menu_row_top(top)) / g_menu_wl.rows[top].row.h;
         if (g_menu_sel >= 0 && g_menu_sel < g_menu_wl.row_count) {
             float mid = menu_row_top(g_menu_sel) + g_menu_wl.rows[g_menu_sel].row.h * 0.5f - g_menu_scroll_y;
-            if (mid > 0.0f && mid < clip.h) cut = menu_row_cut(g_menu_sel, g_menu_scroll_y);
+            if (mid > 0.0f && mid < clip.h) cut = menu_row_cut(g_menu_sel, g_menu_scroll_y), low = g_menu_wl.rows[g_menu_sel].row.h > clip.h;
         }
     }
     ui_workspace_compute(&g_menu_wl, m, specs, n, g_menu_scroll_y, preview_mask);
@@ -2075,6 +2077,7 @@ static MENU_NOINLINE void menu_place_rows(const UiMetrics *m, const UiRowSpec *s
             ui_workspace_compute(&g_menu_wl, m, specs, n, g_menu_scroll_y, preview_mask);
         }
     }
+    if (sized && low) cut = 0.0f;
     int hidden = cut >= 0.0f && g_menu_sel < g_menu_wl.row_count && menu_row_cut(g_menu_sel, g_menu_wl.scroll_y) > cut + 0.05f;
     if (g_menu_cur != g_menu_ensured_sec || g_menu_sel != g_menu_ensured_sel || ask || hidden) {
         g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
