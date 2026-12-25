@@ -280,6 +280,10 @@ static void check_globe(void) {
         if (g_layout_cfg.single_screen && !t_s2 && !(vp_enabled() && t_wh > t_ww)) v.hint = "Appuyez sur {A} ou Entr\xC3\xA9" "e";
         vpad_title_view(&v);
         int lang = ML_EN + k / 40;
+        menu_lang_set(lang);
+        UiMetrics rows = m;   /* the Esc menu's: its rows' labels have 14 sp, or what the window has room for */
+        ui_metrics_phone(&rows, ds);
+        if (rows.phone) v.label_px = rows.body_px;
         const char *name = menu_lang_own_name(lang), *key = k / 4 % 2 ? "L3" : NULL;
         UiTitleGlobe g;
         if (!ui_title_globe_compute(&g, &m, &v, name, key)) {
@@ -293,6 +297,13 @@ static void check_globe(void) {
         if (g.hit.w < minpx || g.hit.h < minpx) FAIL("R10 the globe's touch area is too small");
         /* (beside a cut-out, the system's gestures or, in landscape, the bottom screen the globe may stand alone) */
         if (g.name.w > 0 || (!e && !(t_ww >= t_wh && v.bottom.w > 0)) ? ui_text_width(name, g.px) > g.name.w + 0.5f : g.key.w > 0) FAIL("R10 the globe's name is cut, language %d", lang);
+        /* (the longest name, Português (Brasil), has not always the room for that) */
+        if (!e && (t_wh > t_ww || (v.bottom.w <= 0 && lang != ML_PT)) && g.px < v.label_px - 0.01f)
+            FAIL("R10 the globe's name is smaller than the menu's rows: %.1f px, not %.1f, at scale %.3f, language %d", g.px, v.label_px, ds, lang);
+        UiTitleHint prompt = {.px = 0};
+        if (v.hint && v.top.w > 0) ui_title_hint_compute(&prompt, v.top, v.hint);
+        if (!e && prompt.px > 0 && v.bottom.w <= 0 && (!v.ctl_n || t_ww >= 2 * t_wh) && lang != ML_PT && g.px < fminf(1.33f * 0.30f * m.touch_px, prompt.px - 0.01f))
+            FAIL("R10 the globe's name is small: %.1f px, %.2f of a finger, language %d", g.px, g.px / m.touch_px, lang);
         for (int i = 0; i < UI_TITLE_TEXTS; i++) {
             UiRect t = ui_title_text(&v, i);
             LayoutRect r = {t.x, t.y, t.w, t.h};
@@ -330,6 +341,7 @@ static void check_globe(void) {
         if (over && (t_wh > t_ww || (e < 3 && v.bottom.h < 0.6f * (float)t_wh)))   /* (else it leaves no room beside it) */
             FAIL("R10 the globe takes touches from the bottom screen (scale %.3f, language %d, edges %d)", ds, lang, e);
     }
+    menu_lang_set(ML_EN);
 }
 
 /* the checks R1-R7 on the current layout; want_screen: SCREEN must be there (1) or must not (0); want_bottom: the

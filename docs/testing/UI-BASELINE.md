@@ -63,7 +63,7 @@ checked by hand, using the checklist in section 5.
 | R6 | The bottom screen is shown where the mode shows it (every two-screen preset but Top only, portrait, the bottom screen up, the bottom menu open; not with the top screen up or a second display), and there it takes a finger at its centre. |
 | R7 | Portrait: no button covers either screen (the circle pad is held to R2 and R3). |
 | R8 | Hidden controls: none are drawn, and Back still opens the Esc menu. |
-| R10 | The title screen's globe is there, with the language's name whole, clear of the title's texts; where a camera's cut-out, the system's gesture edges or, in landscape, the bottom screen leave no room for the name, the globe alone. Its touch area is inside the window, meets R5's minimum and takes no touch from any control, from the prompt ("Press A") or from the bottom screen; only a bottom screen as high as the window, or a small window with a cut-out or gesture edges, loses a corner to it. |
+| R10 | The title screen's globe is there, with the language's name whole, clear of the title's texts; where a camera's cut-out, the system's gesture edges or, in landscape, the bottom screen leave no room for the name, the globe alone. Upright, and with one screen, the name is at least as large as the menu's rows (sideways the longest, Português (Brasil), may be smaller). Its touch area is inside the window, meets R5's minimum and takes no touch from any control, from the prompt ("Press A") or from the bottom screen; only a bottom screen as high as the window, or a small window with a cut-out or gesture edges, loses a corner to it. |
 
 **Over all cases:**
 

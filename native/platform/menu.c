@@ -4406,9 +4406,11 @@ static MENU_NOINLINE void menu_title_globe(GLuint fbo, const Layout *l) {
     vpad_title_view(&v);
 #endif
     menu_gl_init();
-    UiMetrics m;
+    UiMetrics m, rows;
     SDL_Window *mw = menu_window();
     ui_get_window_metrics(mw, l->ww, l->wh, &m);
+    ui_get_menu_metrics(mw, l->ww, l->wh, &rows);
+    if (rows.phone) v.label_px = rows.body_px;
     const char *name = ui_lang_name(menu_lang_get()), *key = menu_open_key();
     if (!ui_title_globe_compute(&g_title_globe, &m, &v, name, key)) return;
     /* the smallest windows have no room for both: the notice first, for its 12 s, and a toast (as the last picture had it) */

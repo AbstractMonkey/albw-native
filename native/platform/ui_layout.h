@@ -430,6 +430,7 @@ typedef struct {
     UiRect ctl[UI_TITLE_CTL];    /* where a finger gets an on-screen control */
     int    ctl_n;
     UiRect fps;                  /* the FPS figure (ui_fps_box), drawn over the globe; zero size: not shown */
+    float label_px;              /* on Android the letters of the menu's rows: the name's are not smaller where there is room; else 0 */
 } UiTitleView;
 typedef struct {
     UiRect box, globe, name, key;   /* key, name: zero size where there is no room for it (the name: only beside a cut-out) */
