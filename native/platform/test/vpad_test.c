@@ -304,6 +304,25 @@ int main(void) {
         CHECK(vp_nbtn == 0);
         unsetenv("ALBW_VPAD");
     }
+    /* every button whole in the window of a 20:9 phone (2244x1008) with its bars and camera cut-out taken off,
+     * where a side bar is too narrow for the A B X Y diamond. Not at every size: ui_reach_test's known gap K3 */
+    static const char *const whole[] = {"top screen up", "bottom screen up", "bottom menu open", "second display", "Top only"};
+    for (int st = 0; st < 5; st++) {
+        snprintf(t_case, sizeof t_case, "2131x891 %s%s", st < 4 ? "single-screen, " : "", whole[st]);
+        setup(2131, 891, st < 4, st == 1);
+        t_overlay = st == 2;
+        t_s2 = st == 3;
+        if (st == 4) g_layout_cfg.preset = LAYOUT_TOP_ONLY;
+        plat_layout_update();
+        CHECK(vp_nbtn >= 9);
+        for (int i = 0; i < vp_nbtn; i++) {
+            UiRect r = btn_rect(&vp_btn[i]);
+            if (r.x >= 0 && r.y >= 0 && r.x + r.w <= t_ww && r.y + r.h <= t_wh) continue;
+            fprintf(stderr, "vpad_test: [%s]: %s is cut off by the window's edge (%.1f,%.1f %.1fx%.1f)\n", t_case,
+                    vp_btn[i].label, r.x, r.y, r.w, r.h);
+            failures++;
+        }
+    }
     /* portrait: both screens stacked under the controls' area overrides single-screen mode */
     static const int portrait[][2] = {{1080, 1920}, {1080, 2400}, {1536, 2048}};
     for (size_t n = 0; n < sizeof portrait / sizeof portrait[0]; n++) {

@@ -113,7 +113,16 @@ static void vpad_layout(int ww, int wh, Layout *l) {
     vp_add_act(side * 0.5f, 0.22f * h, side * 0.45f, 0.08f * h, 0, "MENU", 0, VP_MENU);
     vp_add(w - side * 0.5f, 0.10f * h, side * 0.75f, 0.10f * h, KEY_R, "R", 0);
     vp_px = side * 0.5f, vp_py = 0.55f * h, vp_pr = 0.30f * s;
-    vp_face(w - side * 0.5f, 0.55f * h, 0.13f * s, 0.23f * s);
+    float r = 0.13f * s, d = 0.23f * s, fx = w - side * 0.5f, fy = 0.55f * h;
+    vp_face(fx, fy, r, d);
+    /* the diamond can be wider than its side bar: moved in then, so that A is whole, unless a button's touch area
+     * (1.7 r: vp_hit's forgiving edge) would come onto the bottom screen, where a finger is the stylus. By whole steps
+     * of 4 pixels, ui_reach_test's grid: the touch areas it counts for the other buttons do not shrink */
+    float in = ceilf((fx + d + r - w) / 4) * 4, reach = d + 1.7f * r;
+    const LayoutRect *b = &l->r[SCREEN_BOTTOM];
+    if (in > 0 && (!l->visible[SCREEN_BOTTOM] || fx - in - reach >= b->x + b->w || fy - reach >= b->y + b->h ||
+                   fy + reach <= b->y))
+        for (int i = vp_nbtn - 4; i < vp_nbtn; i++) vp_btn[i].x -= in;
     vp_add(side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_SELECT, "SELECT", 0);
     vp_add(w - side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_START, "START", 0);
     /* single-screen mode: SCREEN under R (as MENU is under L), sized like Select / Start. Start no longer
