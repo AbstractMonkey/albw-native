@@ -3169,7 +3169,7 @@ static MENU_NOINLINE MenuTouch menu_touch_at(float mx, float my, const UiHitResu
     return t;
 }
 
-/* a finger goes down. A slider's row: it follows the finger from now on (out_item), and there is no tap */
+/* a finger goes down. On a slider's track: whose (out_item), else -1. Nothing happens yet: it can be a swipe (vpad_menu_event) */
 static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *out_item) {
     float mx = nx * (float)g_menu_wl.m.fb_w;
     float my = ny * (float)g_menu_wl.m.fb_h;
@@ -3182,6 +3182,15 @@ static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *ou
 
 static MENU_NOINLINE void menu_touch_slider_norm(int mi, float nx) {
     if (g_menu_wl_valid) menu_slider_drag(mi, nx * (float)g_menu_wl.m.fb_w);
+}
+
+/* Lifted without a swipe or a drag: the slider goes to the finger's place, if a tap where it went down is still for the same */
+static MENU_NOINLINE void menu_touch_slider_tap_norm(float nx, float ny, float to_nx) {
+    float mx = nx * (float)g_menu_wl.m.fb_w;
+    float my = ny * (float)g_menu_wl.m.fb_h;
+    UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
+    MenuTouch t = menu_touch_at(mx, my, &hr);
+    if (t.kind == UI_HIT_ROW_SLIDER && t.id == g_touch_down.id && t.now == g_touch_down.now) menu_touch_slider_norm(t.id, to_nx);
 }
 
 static MENU_NOINLINE void menu_touch_scroll_px(float dy_norm) {

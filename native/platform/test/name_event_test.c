@@ -562,7 +562,7 @@ static void test_held_fingers(void) {
     MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), PAD(BACK), NEXT_FRAME, FINGER_EV(UP, 1, 0.5f, 0.5f), KEY(ESCAPE),
                 NEXT_FRAME, FINGER_EV(DOWN, 2, 0.5f, 0.5f), FINGER_EV(UP, 2, 0.5f, 0.5f)), 1, 1, "");
     menu_row = MI_ZOOM;
-    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.65f, 0.5f), PAD(BACK), NEXT_FRAME, FINGER_EV(UP, 1, 0.65f, 0.5f), KEY(ESCAPE),
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.55f, 0.5f), FINGER_EV(MOTION, 1, 0.65f, 0.5f), PAD(BACK), NEXT_FRAME, FINGER_EV(UP, 1, 0.65f, 0.5f), KEY(ESCAPE),
                 NEXT_FRAME, FINGER_EV(DOWN, 1, 0.3f, 0.5f), FINGER_EV(MOTION, 1, 0.31f, 0.5f), KEY(ESCAPE)), 0, 1, "");
     CHECK(slides == 1);
     menu_row = MI_SS_SAVE;
@@ -1709,9 +1709,10 @@ int main(void) {
     MENU(EVENTS(KEY(RETURN), NEXT_FRAME, FINGER_EV(DOWN, 1, 0.05f, 0.05f), FINGER_EV(UP, 1, 0.05f, 0.05f), PAD(SOUTH), PAD_UP(SOUTH)), 0, 0, "");
     CHECK(!binds);
     menu_row = MI_ZOOM, g_menu_cur = UI_SEC_DISPLAY;
-    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.65f, 0.5f), NEXT_FRAME, KEY(AC_BACK), FINGER_EV(MOTION, 1, 0.5f, 0.5f)), 0, 0, "");
+    t_ww = t_wh = 100, plat_layout_update();   /* (the menu loop does it before each picture) */
+    MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.55f, 0.5f), FINGER_EV(MOTION, 1, 0.65f, 0.5f), NEXT_FRAME, KEY(AC_BACK), FINGER_EV(MOTION, 1, 0.5f, 0.5f)), 0, 0, "");
     CHECK(slides == 1 && zoom == 50);
-    MENU(EVENTS(NEXT_FRAME, KEY(AC_BACK), FINGER_EV(DOWN, 1, 0.65f, 0.5f)), 0, 0, "");
+    MENU(EVENTS(NEXT_FRAME, KEY(AC_BACK), FINGER_EV(DOWN, 1, 0.65f, 0.5f), FINGER_EV(UP, 1, 0.65f, 0.5f)), 0, 0, "");
     CHECK(!slides);
     menu_row = MI_SS_SAVE, g_menu_cur = 0;
     MENU(EVENTS(NEXT_FRAME, FINGER_EV(DOWN, 1, 0.5f, 0.5f), NEXT_FRAME, FINGER_EV(UP, 1, 0.5f, 0.5f)), 1, 0, "");

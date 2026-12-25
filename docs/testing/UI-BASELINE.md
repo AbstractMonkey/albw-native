@@ -129,6 +129,8 @@ button name that does not exist.
 3. **Portrait:** both screens show, and every button responds. The Esc menu's texts are about as large as those of Android's
    settings, in landscape a little smaller. Make Android's font size larger and come back: with the menu open its texts
    follow within a second, and the selected row is still in view. Hold a finger on a row, turn the phone, lift it: nothing happens.
+   Under Display, swipe up with the finger beginning on the Brightness slider: the list scrolls, Brightness stays. Move it
+   sideways there, or tap the track: Brightness follows.
 4. **MENU and Back:** each opens the Esc menu. Close it with a tap.
 5. **Controls hidden:** set On-screen controls to Off, then use Back to open the Esc menu and turn them On again.
 6. **Language:** set Game language to Arabic, then Restart. Check the text, then switch back.
