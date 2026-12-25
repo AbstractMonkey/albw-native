@@ -262,7 +262,7 @@ static int vpad_menu_event(const SDL_Event *e) {
     if (!vp_m_dragging && !vp_m_scrolling) {
         g_input_ns = vp_m_down_ns;
         if (vp_m_slider < 0) menu_touch_click_norm(x, y, 0);
-        else if (dy <= VP_M_SLOP || dx >= dy) menu_touch_slider_tap_norm(vp_m_start_x, vp_m_start_y, x);   /* (else a flick: no motion came) */
+        else if (dy <= VP_M_SLOP || dx >= dy) menu_touch_slider_tap_norm(x, y);   /* (else a flick: no motion came) */
     }
     vpad_menu_reset();
     return 1;
