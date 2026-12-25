@@ -135,7 +135,7 @@ button name that does not exist.
 
 With a controller, on desktop and on Android:
 
-7. **Esc menu:** Guide or L3 opens it.
+7. **Esc menu:** Guide or L3 opens it. On a phone: select Save state slot, hold a finger on Save state, change the slot with the D-pad, lift it: nothing is saved.
 8. **Bottom menu:** R3 opens it. Walk the bottom menu with the D-pad and A, and close it with B or R3.
 9. **Item strip:** ZL / ZR open the strip. Choose an item, then cancel.
 10. **Bindings:** rebind a button in Esc menu > Controls, then Reset bindings.

@@ -351,6 +351,33 @@ which `ui_compute_metrics` caps at 1.2 (a rule for desktop windows). So every ph
   question whose buttons have moved has to be seen for 350 ms again before an answer counts (`menu_confirm_moved`): Confirm can
   be where Cancel was.
 
+**What a tap does is settled as the finger goes down** (`menu_touch_at`, `menu_touch_on`). Meanwhile a controller, a clock, another
+program or the phone can change the menu. Lifted, the finger does what it would have done then, or nothing: the kind of thing
+under it, whose it is and what it would act on are compared as one number each. It counts again if all is back as it was (the
+slot changed there and back), except that an answer also needs its question seen for 350 ms (6.4). The mouse acts as its button
+goes down and needs none of this. A finger that goes down before the picture of a change is drawn means the new state, as a key
+does.
+
+| Pressed | What it would act on | If that changes meanwhile |
+|---|---|---|
+| every row | its own words and value: the question, the version, the scope, the value that a step, a switch or a reset starts from | nothing |
+| Save state, Load state | the slot, and the state in it (none, when it was saved, by which build) | nothing: a state that was saved there meanwhile is neither replaced nor loaded unseen |
+| Save state slot | its value | nothing |
+| Switch save folder | the chosen folder's name | nothing |
+| the update's rows | the version, for "Remind me later" too, which does not name it | nothing |
+| Update status | the row alone: its value only tells something, the same page opens | it opens |
+| Game language, Restart | the language that the row or the question shows | nothing |
+| a binding, Reset controls, Button layout | keyboard or controller, and which controller | nothing |
+| Warp now, Warp room; Spawn | the area and the room; the enemy | nothing |
+| Confirm, Cancel | the question's words, with all of the above | nothing |
+| the preview | what the press does: nothing, the zoom, this or the other screen | nothing |
+| a search result | the row it leads to, not its value | it leads there |
+| an entry of the picker, the globe, Search, a section, X | the entry, the button, whether a search is on, the section | nothing |
+| a slider, the list | the row it holds: it follows the finger | ends with a new size (above) |
+
+A new row is covered by its words and value. One that acts on something it does not show belongs in `menu_touch_on`, and in
+`test_held_action`.
+
 | Window (density) | labels before | now | rows before | now |
 |---|---|---|---|---|
 | Pixel 8 Pro, 1008x2077 (2.25) | 7.5 sp | 14.0 | 20 | 8 |

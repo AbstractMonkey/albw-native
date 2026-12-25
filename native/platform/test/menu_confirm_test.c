@@ -46,6 +46,7 @@ static int frame_ms, swap_ms, window_flags, swap_fails, pump_stamps, raised;
 static bool SDL_GL_SwapWindow(SDL_Window *w) { ticks += (uint64_t)swap_ms * 1000000u; return !(swap_fails & *w); }
 static void SDL_RaiseWindow(SDL_Window *w) { raised = *w; }
 static void view(float w, float h, float ds);   /* the window's size and the display's scale (on a phone: its text size) */
+static void meanwhile(const char *what);   /* what changes without the player's doing */
 static bool SDL_PollEvent(SDL_Event *e) {
     static uint64_t cycle;   /* when this poll began; 0: it has ended */
     int any = queued;
@@ -59,6 +60,7 @@ static bool SDL_PollEvent(SDL_Event *e) {
     frame_ms = any ? e->window.windowID : 10;
     if (any) window_flags = e->motion.state, swap_fails = e->display.displayID;
     if (any && e->tfinger.x > 0.0f) view(e->tfinger.x, e->tfinger.y, e->motion.x);
+    if (any && e->text.text) meanwhile(e->text.text);
     return false;
 }
 
@@ -137,7 +139,9 @@ static void ui_osd_toast(const char *name, const char *value, int kind, int ms) 
 int g_osd_count;
 
 /* ---- platform.c and the game: what a question can start is counted */
-static int restarts, installs, state_saves, resets;
+static int restarts, installs, state_saves, state_loads, resets;
+static int asked_slot, warped, spawned, flips;   /* the slot of the last save or load; course * 100 + room; 1 + the enemy's number */
+static int pages;   /* of the releases, opened */
 static int window = 1, window2 = 2, context, *win = &window, *win_bottom, *ctx = &context;
 static int g_separate, g_gamescope, g_menu_open, g_menu_cur, g_menu_sel, g_quit_req, g_ss_slot;
 int g_zoom_preview_active;
@@ -157,10 +161,11 @@ static int held, held_then;   /* the game's saves are held (albw_save_hold); the
 static void plat_restart(void) { restarts++, held_then = held, g_menu_open = 0; }   /* (does not return in the game) */
 void plat_shutdown(void) {}
 static void test_exit(int rc) { installs += rc == ALBW_UPD_EXIT_INSTALL, g_menu_open = 0; }
-static void albw_ss_request_(int op) { state_saves += op == 1; }
+static int64_t slots[SS_SLOTS_UI];   /* when the state in each was saved; 0: there is none */
+static void albw_ss_request_(int op, int slot) { state_saves += op == 1, state_loads += op == 2, asked_slot = slot; }
 __attribute__((weak)) void albw_ss_request(int op, int slot);
-void albw_ss_request(int op, int slot) { (void)slot; albw_ss_request_(op); }
-int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+void albw_ss_request(int op, int slot) { albw_ss_request_(op, slot); }
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { *when = slots[slot], *older = 0; return slots[slot] != 0; }
 uint32_t albw_ss_note_seq(void) { return 0; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = 0, *why = ""; return 0; }
 static SDL_Window *plat_window_of(int s) { return s == SCREEN_BOTTOM && win_bottom ? win_bottom : win; }
@@ -180,7 +185,7 @@ static void plat_fullscreen_set(int on) { (void)on; }
 static void plat_fullscreen_toggle(int sc) { (void)sc; }
 static void plat_set_windows(int sep, int save) { (void)sep, (void)save; }
 static void plat_separate_cycle(int back) { (void)back; }
-static void plat_single_screen_flip(void) {}
+static void plat_single_screen_flip(void) { flips++, g_layout_cfg.show_bottom ^= 1; }
 static void plat_single_screen_set(int on) { g_layout_cfg.single_screen = on; }
 static int plat_widescreen_effective(void) { return 0; }
 static void plat_widescreen_set(int on) { (void)on; }
@@ -205,11 +210,13 @@ static void rumble_set_level(int v) { (void)v; }
 static void rumble_set_sustain(float v) { (void)v; }
 static int rumble_master_locked(void) { return 0; }
 static void rumble_hooks_set_low_hp(int on) { (void)on; }
-static int dbg_in_game(void) { return 0; }
+static int in_game;   /* the tools of the section Advanced have something to do: a room with two enemies */
+static int dbg_in_game(void) { return in_game; }
 static int dbg_area(int *c, int *r) { (void)c, (void)r; return 0; }
-static const char *dbg_enemy_here(int k, int *n) { (void)k; if (n) *n = 0; return NULL; }
-static void dbg_request_warp(int c, int r) { (void)c, (void)r; }
-static int dbg_request_spawn(const char *e) { (void)e; return 0; }
+static const char *const enemies[] = {"EnemyRat", "EnemyBat"};
+static const char *dbg_enemy_here(int k, int *n) { if (n) *n = in_game * 2; return in_game && k >= 0 && k < 2 ? enemies[k] : NULL; }
+static void dbg_request_warp(int c, int r) { warped = c * 100 + r; }
+static int dbg_request_spawn(const char *e) { spawned = e == enemies[1] ? 2 : 1; return 1; }
 static unsigned SDL_GetWindowFlags(SDL_Window *w) { return *w == 1 ? (unsigned)window_flags : 0; }
 static const char *SDL_GetPlatform(void) { return "test"; }
 static const char *SDL_GetError(void) { return ""; }
@@ -219,21 +226,25 @@ static bool SDL_CreateDirectory(const char *s) { (void)s; return true; }
 #define glGetString(e) ((const uint8_t *)"test")
 
 /* ---- the update */
-int update_ui_available(char *v, size_t n) { snprintf(v, n, "v9.9.9"); return 1; }
-int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
+static const char *update = "v9.9.9";
+int update_ui_available(char *v, size_t n) { snprintf(v, n, "%s", update); return 1; }
+static int notice = ALBW_UPD_NOTICE_NONE, notices;   /* ... put off or skipped */
+int update_ui_notice_state(void) { return notice; }
 int update_ui_can_install(void) { return 1; }
-void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+static const char *update_state = "Checking...";
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "%s", update_state); }
 int update_ui_write_install_request(void) { return 0; }
 const char *update_ui_startup_status(void) { return ""; }
 void update_ui_set_enabled(int on) { (void)on; }
 int update_ui_poll(void) { return 0; }
-int update_ui_open_releases(void) { return 0; }
+int update_ui_open_releases(void) { pages++; return 0; }
 const char *update_ui_last_error(void) { return ""; }
-int update_ui_later(void) { return 0; }
-int update_ui_skip(int on) { (void)on; return 0; }
+int update_ui_later(void) { notices++; return 0; }
+int update_ui_skip(int on) { (void)on; notices++; return 0; }
 
-/* ---- input.c: one controller */
+/* ---- input.c: one controller at a time */
 static InputConfig input;
+static uint32_t active_pad = 1;
 void input_get_config(InputConfig *c) { *c = input; }
 void input_defaults(InputConfig *c) { memset(c, 0, sizeof *c); }
 int input_set_config(const InputConfig *c) { input = *c; return 0; }
@@ -246,7 +257,7 @@ void input_set_walk_speed(int v) { (void)v; }
 uint32_t input_toggle_actions(void) { return 0; }
 void input_set_toggle_actions(uint32_t a) { (void)a; }
 void input_toggle_reset(void) {}
-uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "pad"); return 1; }
+uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "pad"); return active_pad; }
 int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
 int input_active_pad_left(uint32_t armed, uint32_t before, uint32_t after) { return before == armed && after != armed; }
 int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
@@ -398,6 +409,14 @@ static void size(int w, int h) {
 #endif
 }
 static void view(float w, float h, float ds) { size((int)w, (int)h), display = ds; }
+static void meanwhile(const char *what) {
+    if (!strcmp(what, "a state is saved")) slots[g_ss_slot]++;
+    else if (!strcmp(what, "a newer update")) update = "v9.9.10";
+    else if (!strcmp(what, "the check is over")) update_state = "Up to date";
+    else if (!strcmp(what, "another controller")) active_pad = 2;
+    else if (!strcmp(what, "the other screen")) g_layout_cfg.show_bottom ^= 1;
+    else abort();
+}
 static void pace_to(uint64_t now, int hz) {
     (void)now, (void)hz;
     ticks += (uint64_t)frame_ms * 1000000u;
@@ -422,6 +441,7 @@ static int row_of(int mi) {
 #define FRAME(ms) {.type = FRAME_END, .window = {ms}}
 #define FRAME_IS(ms, flags) {.type = FRAME_END, .window = {ms}, .motion = {.state = SDL_WINDOW_##flags}}
 #define FRAME_LOST(ms, windows) {.type = FRAME_END, .window = {ms}, .display = {windows}}   /* their swaps fail */
+#define FRAME_WHEN(ms, what) {.type = FRAME_END, .window = {ms}, .text = {what}}   /* meanwhile() before its picture */
 #define FRAME_VIEW(ms, w, h, ds) {.type = FRAME_END, .window = {ms}, .tfinger = {.x = w, .y = h}, .motion = {.x = ds}}   /* drawn like this from now on */
 /* the menu opened with the row mi selected, and drawn unless the first events are there already, then the events */
 static int undrawn;
@@ -433,7 +453,8 @@ static void run(int mi, const SDL_Event *e, int n) {
     queue[0] = (SDL_Event)FRAME(10);
     memcpy(queue + !undrawn, e, (size_t)n * sizeof *e);
     queued = n + !undrawn;
-    raised = window_flags = swap_fails = ended = binding = picking = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
+    raised = window_flags = swap_fails = ended = binding = picking = shown = restarts = installs = state_saves = state_loads = resets = g_quit_req = 0;
+    asked_slot = -1, warped = spawned = flips = pages = notices = 0;
     question = -1;
     picture[0] = 0;
     menu_run();
@@ -531,7 +552,7 @@ static void choose(const char *set) {
 /* a question answered once: what it starts, and nothing else */
 static int acted(int mi) {
     int n = mi == MI_QUIT ? g_quit_req : mi == MI_UPD_INSTALL ? installs : mi == MI_BIND_RESET ? resets : restarts;
-    int all = g_quit_req + installs + resets + restarts + state_saves;
+    int all = g_quit_req + installs + resets + restarts + state_saves + state_loads;
     if (all != n) FAIL("row %d started something else", mi);
     return n;
 }
@@ -1098,7 +1119,8 @@ static void set_view(View v) { view(v.w, v.h, v.ds); }
 
 /* what a press can change */
 typedef struct {
-    int quit, restarts, installs, saves, resets, question, picking, binding, ended, cur, sel, search, lang, preview;
+    int quit, restarts, installs, saves, loads, resets, question, picking, binding, ended, cur, sel, search, lang, preview;
+    int asked_slot, warped, spawned, flips, pages, notices, slot, set, room, enemy, bind_pad, asked_lang;
     LayoutConfig cfg;
 } Did;
 static Did did(void) {
@@ -1106,7 +1128,10 @@ static Did did(void) {
     memset(&d, 0, sizeof d);
     d.quit = g_quit_req, d.restarts = restarts, d.installs = installs, d.saves = state_saves, d.resets = resets, d.question = question;
     d.picking = picking, d.binding = binding, d.ended = ended, d.cur = g_menu_cur, d.sel = g_menu_sel, d.search = g_search_on;
-    d.lang = menu_lang_get(), d.preview = g_zoom_preview_active;
+    d.lang = menu_lang_get(), d.preview = g_zoom_preview_active, d.loads = state_loads;
+    d.asked_slot = asked_slot, d.warped = warped, d.spawned = spawned, d.flips = flips, d.pages = pages, d.notices = notices;
+    d.slot = g_ss_slot, d.set = set_sel, d.room = g_warp_room, d.enemy = g_spawn_sel, d.bind_pad = g_bind_pad;
+    d.asked_lang = question == MI_LANG ? pending_language : 0;
     memcpy(&d.cfg, &g_layout_cfg, sizeof d.cfg);
     return d;
 }
@@ -1116,6 +1141,8 @@ static Did run_from(const LayoutConfig *cfg, int mi, const SDL_Event *e, int n) 
     ui_lang_use(ML_EN);
     if (g_search_on) menu_search_open(0);
     g_zoom_preview_active = g_bind_pad = 0;
+    g_ss_slot = set_sel = g_spawn_sel = 0, g_warp_room = active_pad = 1, update = "v9.9.9", update_state = "Checking...";
+    for (int k = 0; k < SS_SLOTS_UI; k++) slots[k] = 1797948300 + k * 60;
     ticks += 1000000000ull;
     run(mi, e, n);
     return did();
@@ -1223,17 +1250,33 @@ static void test_new_sizes(void) {
 
 #ifdef ALBW_ANDROID
 static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
+/* the words and the value a row shows, and the slot that the rows below it save to and load from */
+static uint32_t words(int mi) {
+    char s[UI_LABEL_BYTES + UI_VALUE_BYTES + 20], val[UI_VALUE_BYTES];
+    UiRowSpec spec;
+    menu_describe_row(mi, s, UI_LABEL_BYTES, val, sizeof val, &spec);
+    size_t n = strlen(s);
+    snprintf(s + n, sizeof s - n, "|%s|%d", val, mi == MI_SS_SAVE || mi == MI_SS_LOAD ? g_ss_slot : 0);
+    uint32_t h = 2166136261u;
+    for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    return h;
+}
 /* what is under a point of the picture as it is: the item, and what a tap does there */
-typedef struct { int kind, id, asks; } Under;
+typedef struct { int kind, id, asks; uint32_t words; } Under;
 static Under under(float nx, float ny) {
     float mx = nx * (float)g_menu_wl.m.fb_w, my = ny * (float)g_menu_wl.m.fb_h;
-    if (menu_hit_lang(mx, my)) return (Under){100, 0, 0};
-    if (menu_hit_search_pill(mx, my)) return (Under){101, 0, g_search_on};
+    if (menu_hit_lang(mx, my)) return (Under){100, 0, 0, 0};
+    if (menu_hit_search_pill(mx, my)) return (Under){101, 0, g_search_on, 0};
     UiHitResult r = ui_workspace_hit(&g_menu_wl, mx, my);
     int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
-    if (r.kind == UI_HIT_SECTION) return (Under){r.kind, r.index, 0};
-    if (r.index < 0 || r.index >= n) return (Under){r.kind, -1, 0};
-    return (Under){r.kind == UI_HIT_ROW_VALUE ? UI_HIT_ROW : r.kind, items[r.index], g_search_on ? 2 : question == items[r.index]};
+    if (r.kind == UI_HIT_SECTION) return (Under){r.kind, r.index, 0, 0};
+    if (r.kind == UI_HIT_PREVIEW) {   /* the zoom's row is selected; else one of two screens is shown */
+        int zoom = !g_search_on && (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW);
+        return (Under){r.kind, -1, g_slot_preview_shown ? 0 : zoom ? 1 : g_layout_cfg.single_screen ? 2 + g_layout_cfg.show_bottom : 0, 0};
+    }
+    if (r.index < 0 || r.index >= n) return (Under){r.kind, -1, 0, 0};
+    return (Under){r.kind == UI_HIT_ROW_VALUE ? UI_HIT_ROW : r.kind, items[r.index], g_search_on ? 2 : question == items[r.index],
+                   g_search_on ? 0 : words(items[r.index])};
 }
 /* A finger goes down, something changes, it is lifted at the same place of the window: over a grid of places. In another view it
  * does what a cancelled touch does: nothing. In the same one it does what a tap does now where the same thing is under it as
@@ -1290,6 +1333,7 @@ static void test_held_finger(void) {
         {"a value changes the row's shape", MI_PRESET, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), FRAME(10), FRAME(400), FRAME(10)}},
         {"rows appear", MI_SINGLE, {FRAME(10), FRAME(400)}, {PAD(SOUTH), FRAME(10), FRAME(400), FRAME(10)}},
         {"search results", MI_QUIT, {FRAME(10), FRAME(400)}, {KEY(SLASH), {.type = SDL_EVENT_TEXT_INPUT, .text = {"a"}}, FRAME(400), FRAME(10)}},
+        {"the slot of the save states", MI_SS_SLOT, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), FRAME(10), FRAME(400), FRAME(10)}},
         {"the menu size", MI_UI_SCALE, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), PAD(DPAD_RIGHT), FRAME(400), FRAME(10)}},
     };
     static const View one[] = {{1008, 2077, 2.25f}, {2244, 900, 2.25f}};
@@ -1391,6 +1435,94 @@ static void test_held_finger(void) {
                           finger_at(SDL_EVENT_FINGER_UP, 0.5f, 0.9f), FRAME(10)));
     CHECK(g_menu_scroll_y == scroll && ended);
     memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    display = 1.0f, size(1280, 720);
+}
+
+/* A row whose action is about something that is shown elsewhere, or that starts from a value: lifted, the finger does what it
+ * would have done as it went down, or nothing. It is the row's again when that is as before */
+enum { ON_ROW, ON_INC, ON_RESET, ON_PREVIEW };
+static UiRect part_place(int open_on, int mi, int part) {
+    LayoutConfig cfg = g_layout_cfg;
+    run_from(&cfg, open_on, NULL, 0);
+    const UiRowLayout *l = &g_menu_wl.rows[row_of(mi)];
+    UiRect r = part == ON_PREVIEW ? g_menu_wl.preview_card : part == ON_INC ? l->inc_btn : part == ON_RESET ? l->reset_btn : l->row, c = g_menu_wl.body_clip;
+    if (part == ON_ROW) r.w *= 0.2f;
+    if (r.w <= 0.0f || (part != ON_PREVIEW && (r.y < c.y || r.y + r.h > c.y + c.h))) FAIL("row %d, part %d: not in the picture", mi, part);
+    return r;
+}
+static void test_held_action(void) {
+    static const struct { const char *what; int open_on, mi, part; SDL_Event change, back; } at_[] = {
+        {"save, another slot", MI_SS_SLOT, MI_SS_SAVE, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"load, another slot", MI_SS_SLOT, MI_SS_LOAD, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"save, another state in the slot", MI_QUIT, MI_SS_SAVE, ON_ROW, FRAME_WHEN(10, "a state is saved"), {0}},
+        {"load, another state in the slot", MI_QUIT, MI_SS_LOAD, ON_ROW, FRAME_WHEN(10, "a state is saved"), {0}},
+        {"the slot itself", MI_SS_SLOT, MI_SS_SLOT, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"switch, another save folder", MI_SET_SEL, MI_SET_LOAD, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the save folder itself", MI_SET_SEL, MI_SET_SEL, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"install, another update", MI_UPD_STATUS, MI_UPD_INSTALL, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"remind me later, another update", MI_UPD_STATUS, MI_UPD_LATER, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"skip, another update", MI_UPD_STATUS, MI_UPD_SKIP, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"the game's language", MI_LANG, MI_LANG, ON_INC, PAD(DPAD_RIGHT), PAD(EAST)},
+        {"a binding, the keyboard's or the controller's", MI_BIND_DEV, MI_BIND_BASE, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"reset the bindings, the keyboard's or the controller's", MI_BIND_DEV, MI_BIND_RESET, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the button layout, another controller's", MI_BIND_DEV, MI_PAD_LAYOUT, ON_ROW, FRAME_WHEN(10, "another controller"), {0}},
+        {"a setting's default, another value", MI_CONTRAST, MI_CONTRAST, ON_RESET, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"a switch that is on already", MI_LED, MI_LED, ON_ROW, PAD(SOUTH), PAD(SOUTH)},
+        {"one of several values", MI_CVD, MI_CVD, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"warp, another room", MI_WARP_ROOM, MI_WARP_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"spawn, another enemy", MI_SPAWN_SEL, MI_SPAWN_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the preview, the other screen", MI_VOLUME, MI_VOLUME, ON_PREVIEW, FRAME_WHEN(10, "the other screen"), FRAME_WHEN(10, "the other screen")},
+    };
+    LayoutConfig keep = g_layout_cfg, cfg;
+    layout_defaults(&cfg);
+    cfg.contrast = 120, cfg.single_screen = 1;
+    in_game = 1, notice = ALBW_UPD_NOTICE_SHOW;
+    saves();
+    for (size_t k = 0; k < sizeof at_ / sizeof *at_; k++) {
+        const SDL_Event c = at_[k].change, b = at_[k].back;
+        int on = at_[k].open_on;
+        set_view(at_[k].part == ON_PREVIEW ? (View){1280, 720, 1.0f} : (View){1280, 1600, 1.0f});   /* (all the rows, or two panes) */
+        memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+        line = __LINE__;
+        UiRect r = part_place(on, at_[k].mi, at_[k].part);
+        Did still = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), FRAME(10), FRAME(10), FINGER(UP, r)));
+        Did off = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), FRAME(10), FRAME(10), FINGER(CANCELED, r)));
+        if (!memcmp(&still, &off, sizeof off)) FAIL("%s: a tap does nothing", at_[k].what);
+        Did none = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), FINGER(CANCELED, r)));
+        Did got = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), FINGER(UP, r)));
+        if (memcmp(&got, &none, sizeof got))
+            FAIL("%s: the finger did something else than it went down for (saved %d, loaded %d, slot %d; question %d, binding %d, warped %d, spawned %d, flips %d)", at_[k].what,
+                 got.saves, got.loads, got.asked_slot, got.question, got.binding, got.warped, got.spawned, got.flips);
+        Did then = run_from(&cfg, on, EVENTS(c, FRAME(10), TAP(r)));
+        if (!memcmp(&then, &none, sizeof then)) FAIL("%s: a tap after that does nothing", at_[k].what);
+        if (!b.type && !b.text.text) continue;
+        Did again = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), b, FRAME(10), FINGER(UP, r)));
+        Did want = run_from(&cfg, on, EVENTS(c, FRAME(10), b, FRAME(10), TAP(r)));
+        if (memcmp(&again, &want, sizeof want)) FAIL("%s: there and back: the finger does nothing", at_[k].what);
+    }
+    /* the slot that a tap means */
+    set_view((View){1280, 1600, 1.0f});
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect save = part_place(MI_SS_SLOT, MI_SS_SAVE, ON_ROW), load = part_place(MI_SS_SLOT, MI_SS_LOAD, ON_ROW);
+    Did d = run_from(&cfg, MI_SS_SLOT, EVENTS(PAD(DPAD_RIGHT), FRAME(10), TAP(save)));
+    CHECK(d.saves == 1 && d.asked_slot == 1);
+    d = run_from(&cfg, MI_SS_SLOT, EVENTS(PAD(DPAD_LEFT), FRAME(10), TAP(load)));
+    CHECK(d.loads == 1 && d.asked_slot == SS_SLOTS_UI - 1);
+    d = run_from(&cfg, MI_SS_SLOT, EVENTS(FINGER(DOWN, save), PAD(DPAD_RIGHT), FINGER(UP, save)));   /* also in one poll */
+    CHECK(!d.saves && d.ended && d.slot == 1);
+    /* Confirm, and the update that the question names is another one */
+    UiRect yes = confirm_place(MI_UPD_INSTALL);
+    d = run_from(&cfg, MI_UPD_INSTALL, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, yes), FRAME_WHEN(10, "a newer update"), FRAME(10), FINGER(UP, yes)));
+    CHECK(!d.installs && d.question == MI_UPD_INSTALL);
+    d = run_from(&cfg, MI_UPD_INSTALL, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, yes), FRAME(10), FRAME(10), FINGER(UP, yes)));
+    CHECK(d.installs == 1);
+    /* what a row only tells is not what it is for: the state of the update, whose page opens all the same */
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect state = part_place(MI_UPD_STATUS, MI_UPD_STATUS, ON_ROW);
+    d = run_from(&cfg, MI_UPD_STATUS, EVENTS(FINGER(DOWN, state), FRAME_WHEN(10, "the check is over"), FRAME(10), FINGER(UP, state)));
+    CHECK(d.pages == 1);
+    memcpy(&g_layout_cfg, &keep, sizeof keep);
+    in_game = 0, notice = ALBW_UPD_NOTICE_NONE;
     display = 1.0f, size(1280, 720);
 }
 #else
@@ -1801,6 +1933,7 @@ int main(void) {
 #ifdef ALBW_ANDROID
     test_touch();
     test_held_finger();
+    test_held_action();
 #else
     test_held_button();
 #endif

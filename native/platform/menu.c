@@ -2714,6 +2714,37 @@ static MENU_NOINLINE void menu_wheel_scroll(int by) {
     }
 }
 
+#ifdef ALBW_ANDROID
+static uint32_t menu_touch_add(uint32_t h, const void *p, size_t n) {   /* FNV-1a */
+    for (const unsigned char *c = p; n--; c++) h = (h ^ *c) * 16777619u;
+    return h;
+}
+
+/* What a press on row mi would act on, as one number (MenuTouch, below). For every row its own words and value: the question
+ * it asks, the version it names, the value it starts from. Then what it takes from elsewhere without saying so */
+static MENU_NOINLINE uint32_t menu_touch_on(int mi) {
+    char lbl[UI_LABEL_BYTES], val[UI_VALUE_BYTES], ver[ALBW_UPD_VER_MAX + 2] = "";
+    UiRowSpec sp;
+    menu_describe_row(mi, lbl, sizeof lbl, val, sizeof val, &sp);
+    if (sp.kind == UI_ROW_INFO) val[0] = 0;   /* only tells: the state of the update */
+    const char *name = NULL;
+    int64_t with[4] = {0, 0, 0, 0};
+    int older = 0;
+    if (mi == MI_SS_SAVE || mi == MI_SS_LOAD) {   /* the slot, and the state in it, to the second */
+        with[0] = g_ss_slot, with[1] = albw_ss_slot_when(g_ss_slot, &with[2], &older), with[3] = older;
+    } else if (mi == MI_SET_LOAD) name = set_n ? set_names[set_sel] : NULL;
+    else if (mi == MI_UPD_LATER) update_ui_available(ver, sizeof ver), name = ver;
+    else if (mi == MI_PAD_LAYOUT || mi == MI_BIND_RESET || (mi >= MI_BIND_BASE && mi < MI_BIND_BASE + IN_ACTION_COUNT))
+        with[0] = g_bind_pad, with[1] = g_bind_pad || mi == MI_PAD_LAYOUT ? input_active_pad(NULL, 0) : 0;
+    else if (mi == MI_WARP_ROOM || mi == MI_WARP_GO) with[0] = warp_course(), with[1] = g_warp_room;
+    else if (mi == MI_SPAWN_GO) name = spawn_choice(NULL, NULL);
+    uint32_t h = menu_touch_add(2166136261u, lbl, strlen(lbl) + 1);
+    h = menu_touch_add(h, val, strlen(val) + 1);
+    if (name) h = menu_touch_add(h, name, strlen(name));
+    return menu_touch_add(h, with, sizeof with);
+}
+#endif
+
 static MENU_NOINLINE void menu_search_open(int on);
 static MENU_NOINLINE void menu_search_jump(int mi);
 static MENU_NOINLINE void menu_search_pad(void);
@@ -2974,11 +3005,22 @@ static MENU_NOINLINE int menu_lang_button_event(const SDL_Event *e) {
 
 /* ------------------------------------------------------------------ Touch Bridge (used by vpad.c) */
 #ifdef ALBW_ANDROID
-/* What a tap at a place would do: the kind of thing under it, whose it is, and what it does now. A tap is one only where the
- * finger is lifted over the same as it went down on, however the menu has changed meanwhile (menu_touch_click_norm) */
-typedef struct { int kind, id, now; } MenuTouch;
+/* What a tap at a place would do: the kind of thing under it, whose it is, and what it would act on now (0: that says it all).
+ * A tap is one only where the finger is lifted over the same as it went down on, however the menu has changed meanwhile
+ * (menu_touch_click_norm; SPEC-menu-language 4.4) */
+typedef struct { int kind, id; uint32_t now; } MenuTouch;
 enum { MENU_TOUCH_LANG = UI_HIT_BODY + 1, MENU_TOUCH_SEARCH, MENU_TOUCH_RESULT, MENU_TOUCH_PICKER };
 static MenuTouch g_touch_down;   /* what the finger went down on */
+
+/* what a press on the preview does: 0 nothing, 1 the zoom in the game, 2 and 3 the other screen in place of this one */
+static MENU_NOINLINE int menu_touch_preview(void) {
+    int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (g_slot_preview_shown) return 0;   /* the slot card: no flip, no zoom preview */
+    if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n &&
+        (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW)) return 1;
+    return g_layout_cfg.single_screen ? 2 + g_layout_cfg.show_bottom : 0;
+}
+
 static MENU_NOINLINE MenuTouch menu_touch_at(float mx, float my, const UiHitResult *hr) {
     MenuTouch t = { UI_HIT_NONE, -1, 0 };
     if (g_lang_pick) {   /* nothing of the menu is under it */
@@ -2994,10 +3036,9 @@ static MENU_NOINLINE MenuTouch menu_touch_at(float mx, float my, const UiHitResu
         t.id = menu_row_item(hr->index, items, n);
         if (t.id < 0) return t;
         t.kind = g_search_on ? MENU_TOUCH_RESULT : hr->kind == UI_HIT_ROW_VALUE ? UI_HIT_ROW : (int)hr->kind;
-        t.now = g_confirm_mi == t.id;   /* a row asks its question, or its words do nothing */
-    } else if (hr->kind == UI_HIT_PREVIEW) {   /* the zoom's, else the screen's; the card's does nothing */
-        t.kind = hr->kind, t.now = g_slot_preview_shown ? 1 : g_menu_cur == UI_SEC_DISPLAY ? 2 + g_menu_sel : 0;
-    } else t.kind = hr->kind, t.id = hr->index;
+        if (!g_search_on) t.now = menu_touch_on(t.id);   /* (a result only shows its row) */
+    } else if (hr->kind == UI_HIT_PREVIEW) t.kind = hr->kind, t.now = (uint32_t)menu_touch_preview();
+    else t.kind = hr->kind, t.id = hr->index;
     return t;
 }
 
@@ -3054,11 +3095,8 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
     case UI_HIT_CLOSE: menu_disarm_confirm(); g_zoom_preview_active = 0; g_menu_open = 0; break;
     case UI_HIT_SECTION: menu_switch(hr.index - g_menu_cur); break;
     case UI_HIT_PREVIEW:
-        if (g_slot_preview_shown) break;   /* the slot card: no flip, no zoom preview */
-        if (g_menu_cur == UI_SEC_DISPLAY && g_menu_sel >= 0 && g_menu_sel < n &&
-            (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW))
-            menu_enter_zoom_preview();
-        else if (g_layout_cfg.single_screen) plat_single_screen_flip();
+        if (t.now == 1) menu_enter_zoom_preview();
+        else if (t.now) plat_single_screen_flip();
         break;
     case UI_HIT_ROW_CONFIRM:
         if (hr.index >= 0 && hr.index < n) menu_exec_confirm(items[hr.index]);

@@ -281,6 +281,9 @@ static int menu_find_item(int mi, int *sec, int *row) {
 static void menu_lang_open(int from_button);
 static void bind_wait_begin(int a);
 static void menu_enter_zoom_preview(void) { g_zoom_preview_active = 1, g_menu_open = 0; }
+#ifdef ALBW_ANDROID
+static uint32_t menu_touch_on(int mi) { (void)mi; return 0; }   /* (menu_confirm_test) */
+#endif
 static void menu_activate(int mi, int dir) {
     (void)dir;
     if (mi == MI_SS_SAVE) saves++, g_menu_open = 0;
