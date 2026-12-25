@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposed 1.0 disposition: Phases 0-1 are 1.0 work (low-end performance, allowed by the freeze; Phase 1 also feeds item 6, the published floor). Phase 2 only if Phase 0 or 1 points to it. Phase 3 parked.** DRAFT rev 3 (2026-12-21, after the cross-family review, section 11). **4.1 is built and tested on Linux (2026-12-22, section 12); it ran on Windows with a real GPU too, but not on Android yet. 4.2 and Phases 0, 2 and 3 are not built.** |
+| Status | **Proposed 1.0 disposition: Phases 0-1 are 1.0 work (low-end performance, allowed by the freeze; Phase 1 also feeds item 6, the published floor). Phase 2 only if Phase 0 or 1 points to it. Phase 3 parked.** DRAFT rev 3 (2026-12-21, after the cross-family review, section 11). **4.1 is built and tested on Linux (2026-12-22, section 12); it ran on Windows with a real GPU too, and is in v0.8.0 (PR #196); the Android run of section 6 is still to do. 4.2 and Phases 0, 2 and 3 are not built.** |
 | Base | `origin/master` @ `9b8030b8` |
 | Related | Issue #184 (Galaxy A03 Core, PowerVR GE8322), #163 (Celeron N5100), [SPEC-perf-metrics.md](SPEC-perf-metrics.md) Phase 3 (GPU timers), [STATUS.md](../../STATUS.md#road-to-10) item 6 |
 | Decision owner | The project owner |
@@ -385,7 +385,7 @@ Over and Continue). Draws per tick fall by 38-46%. No crash, stub call or GL err
 Medians of 3 (8x) or 4 (1x) runs each. At 8x the GPU is the limit, and the gain is what the fragments of row 10 predict. At 1x
 the CPU is mostly the limit, the machine was busy, and the field's ranges overlap.
 
-**Still to do before a release:** the same run on Android with a real GPU. Row 12, the real gain on low-end devices, is open too:
+**Still to do for Android, before its APKs:** the same run there with a real GPU (v0.8.0 starts with Linux and Windows). Row 12, the real gain on low-end devices, is open too:
 this GPU is not one. Not tested at all: bosses, the ending, most cutscenes, StreetPass.
 
 The debug step `scene` with transition 9, 10 or 14 crashes the game, with this change and without it.

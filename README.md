@@ -122,13 +122,14 @@ profile.
 
 ### Android
 
-Each release since v0.6.1 has a 32-bit (`armeabi-v7a`) APK on its
-[release page](https://github.com/spacestate1/albw-native/releases/latest) (v0.3.0–v0.5.0 had none). To build
-one from source, run `packaging/android/build_apk.sh` after
+The releases v0.6.1 to v0.7.0 have a 32-bit (`armeabi-v7a`) APK on their
+[release page](https://github.com/spacestate1/albw-native/releases) (v0.3.0–v0.5.0 had none). The Android APKs of
+v0.8.0 follow its Linux and Windows files, signed with the same key as v0.7.0. To build one from source, run
+`packaging/android/build_apk.sh` after
 `python3 tools/build_decomp.py --snapshot decomp --arch android` (needs the Android SDK and NDK).
 
 That APK needs the phone to run 32-bit apps. For ARM64-only devices such as the Odin 3 Portal there is an
-**experimental ARM64 build**: it is on `master` (PR #152, after v0.7.0) and not in a release yet, so build
+**experimental ARM64 build** (PR #152), new in v0.8.0; its APK follows like the 32-bit one. You can also build
 it yourself with the [ARM64 build instructions](tools/arm64/README.md). It uses a separate compiler
 target and produces `build/ALBW-native-arm64-v8a.apk`. Both APKs are the same app
 (`io.github.spacestate1.albwnative`) with the same data folder. Android installs an APK over the app only
@@ -152,8 +153,8 @@ is selected automatically. **Button layout** switches between Nintendo (A right)
 Xbox (A below), and Labels (as reported by the controller). The menu follows that
 layout. Select an action and press a physical button to rebind it. Manual bindings
 take priority over layout presets. Android Back cancels a pending rebind; on desktop, Esc or a mouse
-click does, and with the keyboard as target the controller's B (east) too. (Button layout is in
-APKs built from current source, not in v0.7.0.)
+click does, and with the keyboard as target the controller's B (east) too. (Button layout is new in
+v0.8.0.)
 
 Keyboard (rebind anything in `Esc > Controls`); controllers work too, with the buttons where they
 are on a 3DS, plus dual-motor rumble (20 cues, strength / sustain / opt-in low-HP heartbeat in
@@ -354,8 +355,8 @@ in the menu. Both work with the European and the American ROM.
 | Chinese | 3DS汉化吧 & ACG汉化组 ([#165](https://github.com/spacestate1/albw-native/issues/165)) | `chinese` | the `romfs` folder from the zip |
 
 On Android the folders are in the app's data folder:
-`Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese` (or `chinese`). An APK
-built from current source makes both when it starts; with the v0.7.0 APK, make the folder yourself. The v0.2.32
+`Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese` (or `chinese`). From
+v0.8.0 on the app makes both when it starts; with the v0.7.0 APK, make the folder yourself. The v0.2.32
 APK has neither language. Copy the files there from a PC over USB, or with adb, for example:
 
 ```sh
@@ -433,7 +434,7 @@ pass always runs as the 3DS has it).
 
 ## Texture packs
 
-On Android (an APK built from current source; not in v0.7.0), open **Menu → Display → Azahar textures → Choose folder**. Select the shared
+On Android (from v0.8.0 on), open **Menu → Display → Azahar textures → Choose folder**. Select the shared
 Azahar `load/textures` folder, its ALBW title-ID subfolder, or the directory with the
 `tex1_..._mip0.png` files. Grant read access and restart the game. The app reads the
 original files in place and remembers the folder. Select **Use default** to switch back
@@ -575,18 +576,18 @@ error before a window opens, the AppImage shows the end of the log in a dialog (
 
 ## Status
 
-Working (as of **v0.7.0**): boot, title, file select, saving and loading (with automatic backups),
+Working (as of **v0.8.0**): boot, title, file select, saving and loading (with automatic backups),
 save states with dual-screen thumbnails (same build; states from another version may not load); the
 overworld (Hyrule and Lorule), houses, items, combat, wall merging, dungeons, the final boss, the
 post-boss cutscenes and the credits on Linux and Windows; the European and the American ROM; English,
 French, German, Italian, Spanish and Arabic, plus Brazilian Portuguese and Simplified Chinese from
 fan-translation files you add; HD texture packs, RomFS overrides, dual-motor controller rumble,
 single-clock 60 Hz pacing and optional 120 Hz frame interpolation, single-screen mode with page turning,
-the pause menu and QoL features, Wayland + X11 automatic fallback, and Steam Deck / Steam Desktop Mode
-overlay support. Android: the 32-bit APK in each release since v0.6.1; the ARM64 build is experimental and only on
-`master` (see [Android](#android)).
+the pause menu in eight languages and QoL features, Wayland + X11 automatic fallback, and Steam Deck /
+Steam Desktop Mode overlay support. Android: a 32-bit APK since v0.6.1 and, new in v0.8.0, an experimental ARM64 build
+(see [Android](#android) for the APKs of v0.8.0).
 
-Known problems: a crash on Continue after a Game Over in v0.5.0 to v0.7.0 (#175, fixed in the next release); blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
+Known problems: blank dungeon-map floor number labels (#75); fairy-revive blackout circle (#68);
 short splash sound effects (#63); miscellaneous minor visual bugs (#70); and PICA fog follow-ups
 (#74). Full details: [STATUS.md](STATUS.md) and [MISSING.md](MISSING.md).
 Please report what you find.

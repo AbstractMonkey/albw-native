@@ -1,6 +1,6 @@
 # Where the port stands
 
-Last updated 2026-12-20 (latest release **v0.7.0**; Road to 1.0 added). Details of every fix:
+Last updated 2026-12-25 (latest release **v0.8.0**). Details of every fix:
 [native/BOOT_LOG.md](native/BOOT_LOG.md).
 
 ## Road to 1.0
@@ -33,17 +33,17 @@ after 1.0 the port moves to maintenance.
 8. **Process:** the feature freeze and release cadence below are written here, and every SPEC under
    [docs/specs/](docs/specs/) is marked implemented, parked or retired (table below).
 
-### Where it stands (2026-12-20)
+### Where it stands (2026-12-25)
 
 | # | State | What is missing |
 |---|---|---|
-| 1 | Partly met | #175 (crash on Continue after a Game Over, every platform, v0.5.0 to v0.7.0) is fixed after v0.7.0 (PR #190, BOOT_LOG 235), and the route gate's `death` route replays that path. Open: the gate runs a few fixed routes, not the whole main path |
-| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over was #175, fixed after v0.7.0. PR #189 (after v0.7.0): a format keeps folders inside `savedata/` and never deletes through a link |
-| 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created; the reporter could not reproduce it on v0.6.2 (2026-12-21), and the route gate's 31-save stress route passes on 32-bit Linux. Not run on 32-bit Windows |
+| 1 | Partly met | #175 (crash on Continue after a Game Over, every platform, v0.5.0 to v0.7.0) is fixed in v0.8.0 (PR #190, BOOT_LOG 235), and the route gate's `death` route replays that path. Open: the gate runs a few fixed routes, not the whole main path |
+| 2 | Partly met | `save_guard` and its test shipped in v0.6.2 (PR #160): lost format record, damaged and missing slots, format, full disk. #139 (all saves lost after a crash) was closed on 2026-12-20 pointing at the backups; the crash after a Game Over was #175, fixed in v0.8.0. PR #189 (v0.8.0): a format keeps folders inside `savedata/` and never deletes through a link |
+| 3 | Partly met | Wrong-size VRAM states (PR #146) and states with a different stack frame (PR #160) are refused with a message. Open: #170 (a state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets). Unconfirmed report in #163: on v0.6.1, overwriting the same slot about ten times eventually stopped new states being created; the reporter could not reproduce it on v0.6.2 (2026-12-21), and the route gate's 31-save stress route passes on 32-bit Linux. Not run on 32-bit Windows. Since v0.8.0 the memory of a loaded state is given back before play resumes (PR #195) |
 | 4 | Partly met | `tools/release.sh` builds the AppImage and the Windows zip only; the APK is built by hand (`packaging/android/build_apk.sh`). A non-ASCII folder probe passed on Windows 11 (PR #180, [windows/README.md](windows/README.md)); Windows 10 1903-22H2 is untested and there is no non-ASCII account smoke run in the release steps |
-| 5 | Partly met | The route gate is built (`tools/route_gate.sh`, SPEC-route-gate); no release has gone through it yet |
+| 5 | Met for v0.8.0 | v0.8.0 is the first release that went through the route gate (`tools/route_gate.sh`, SPEC-route-gate): `vane`, `ss`, `ssfresh`, `death`, `death_quit` and `r7000` passed on its code. Every later release has to pass it again |
 | 6 | Not met | No floor measured or published. Reports: #184 (Samsung Galaxy A03 Core, PowerVR GE8322: low FPS), #163 (Celeron N5100: FPS drops) |
-| 7 | Partly met | PR #189 (after v0.7.0) moved the last game files into `albw-data`: the remembered ROM path, the AppImage's logs and `albw.log` on Windows. Host tests and a Windows probe check those paths; no test yet runs the whole game and lists everything it wrote. What still goes outside (temporary files, updates) is in README "Portable mode" |
+| 7 | Partly met | PR #189 (v0.8.0) moved the last game files into `albw-data`: the remembered ROM path, the AppImage's logs and `albw.log` on Windows. Host tests and a Windows probe check those paths; no test yet runs the whole game and lists everything it wrote. What still goes outside (temporary files, updates) is in README "Portable mode" |
 | 8 | Partly met | Freeze and cadence below. Every SPEC has a 1.0 disposition in the table below, but perf-metrics, matched-coverage-scaling and release-flow have 1.0 work left |
 
 ### Feature freeze (until 1.0)
@@ -72,11 +72,11 @@ crashes and for lost saves.
 | [SPEC-release-flow](docs/specs/SPEC-release-flow.md) | Implemented (PR #111, #128) for the AppImage and the Windows zip. Planned for 1.0: the armv7 APK built by `tools/release.sh` with its checksum in `SHA256SUMS`, and an armv7 device row in the release checklist |
 | [SPEC-update-flow](docs/specs/SPEC-update-flow.md) | Implemented (PR #115, v0.6.1): Windows zip and Linux AppImage |
 | [SPEC-perf-metrics](docs/specs/SPEC-perf-metrics.md) | Phase 1a implemented (PR #114). Phase 2 (latency) dropped. Phase 3 (GPU timers) and Phase 4 (benchmark) kept, to measure the area-transition stutter (#117); not started |
-| [SPEC-low-end-rendering](docs/specs/SPEC-low-end-rendering.md) | Phase 1 is 1.0 work (item 6). 4.1 (the right eye is not drawn) is built and passed its picture tests on Linux, which is the gate for `master` (section 6; merging the PR is the project owner's agreement to that). The Windows run with a real GPU passed (45% less frame time where the GPU is the limit). Before a release: the same on Android. armhf Linux and `link64.sh` are not released and in neither gate. 4.2 (diagnostics) not started. Phase 2 only if the measurements point to it; Phase 3 parked |
+| [SPEC-low-end-rendering](docs/specs/SPEC-low-end-rendering.md) | Phase 1 is 1.0 work (item 6). 4.1 (the right eye is not drawn) is in v0.8.0 (PR #196); it passed its picture tests on Linux, which is the gate for `master` (section 6). The Windows run with a real GPU passed (45% less frame time where the GPU is the limit). Still open: the same on Android, before its APKs. armhf Linux and `link64.sh` are not released and in neither gate. 4.2 (diagnostics) not started. Phase 2 only if the measurements point to it; Phase 3 parked |
 | [SPEC-frame-interpolation](docs/specs/SPEC-frame-interpolation.md) | Complete for 1.0 (Phases 0-2, frame rate 120, v0.7.0). Phase 3 and 2F.3 parked until after 1.0 |
 | [SPEC-route-gate](docs/specs/SPEC-route-gate.md) | Implemented; must pass before every release (a 1.0 requirement) |
-| [SPEC-player-names-i18n](docs/specs/SPEC-player-names-i18n.md) | Arabic names merged (PRs #182, #183). Phase 1, accented names typed on a keyboard: implemented after v0.7.0, in no release yet. Phase T (Arabic names readable in other languages) follows it and does not block 1.0; Phase 2 (accents by controller and touch) parked until after 1.0 |
-| [SPEC-menu-language](docs/specs/SPEC-menu-language.md) | Admitted during the freeze by the owner (#193). Implemented after v0.7.0, in no release yet: the Esc menu in the eight supported languages (the marking of the texts, PR #198; fonts and text path, PR #200; the languages, the setting and the globe button). The globe on the title screen, PR 4, is built on them. Does not block 1.0. No native speaker has read the translations yet. Text outside the game window: parked until after 1.0 |
+| [SPEC-player-names-i18n](docs/specs/SPEC-player-names-i18n.md) | Arabic names in v0.8.0 (PR #182). Phase 1, accented names typed on a keyboard: in v0.8.0 (PR #194). Phase T (Arabic names readable in other languages) follows it and does not block 1.0; Phase 2 (accents by controller and touch) parked until after 1.0 |
+| [SPEC-menu-language](docs/specs/SPEC-menu-language.md) | Admitted during the freeze by the owner (#193). In v0.8.0: the Esc menu in the eight supported languages (the marking of the texts, PR #198; fonts and text path, PR #200; the languages, the setting and the globe button, PR #203) and the globe on the title screen (PR #211). Does not block 1.0. No native speaker has read the translations yet. Text outside the game window: parked until after 1.0 |
 | [SPEC-matched-coverage-scaling](docs/specs/SPEC-matched-coverage-scaling.md) | Waves 1-2 and W0.1 dropped (coverage % has no player value). Kept: the L1, L5 and L7 fixes only, not done yet |
 | [SPEC-high-refresh](docs/specs/SPEC-high-refresh.md) | Parked until after 1.0 |
 | [SPEC-fsr1-present-upscale](docs/specs/SPEC-fsr1-present-upscale.md) | Parked ("do not build now") |
@@ -89,6 +89,7 @@ crashes and for lost saves.
 
 | Version | Date | Downloads | Notes |
 |---|---|---|---|
+| [v0.8.0](https://github.com/spacestate1/albw-native/releases/tag/v0.8.0) | 2026-12-25 | Linux AppImage, Windows zip; Android APKs (32-bit, and ARM64 as experimental) follow, signed with the same key as v0.7.0 | **Save states from v0.7.0 may not load**: make an in-game save in v0.7.0 first (PRs #195, #202, #203); **Continue after a Game Over no longer crashes** (issue #175, PR #190), and no call reaches an old copy of a repaired function any more (PR #192); **the Esc menu in eight languages**, with a globe button in the menu and a globe on the title screen; no native speaker has read the translations yet (issue #193, PRs #198, #200, #203, #211); **player names** with accented letters from a keyboard (PR #194) and with Arabic letters when the game language is Arabic (PR #182); Arabic: a new translation, now with the American ROM too (PR #183); the 3DS right eye, which is never shown, is no longer drawn: 45% less frame time in the field at 8x resolution on an RTX 3090, not measured on a low-end device (PR #196); saves: questions about lost progress are answered only once seen, and a save folder is copied completely before it replaces the live saves (PR #204); the memory of a loaded save state is given back, about 100 MB on 32-bit Linux (PR #195); menu: key presses after it closes no longer run a row (PR #197); Windows: UTF-8 paths (PR #180); portable mode keeps the ROM path and the launcher's log in `albw-data` (PR #189); Android: menu text in the phone's own text size (PR #209), a change of display size, navigation mode or system colours no longer closes the game (PR #205), on wide phones held sideways the A button is whole when only the top screen shows (PR #210), controller button layouts and a shared Azahar texture folder (PR #152); **ARM64, experimental**: Android (PRs #152, #207), and Linux from source only (PR #188); `bool` results read as true by mistake (issue #151, PR #202); route gate (PR #191) (235-238) |
 | [v0.7.0](https://github.com/spacestate1/albw-native/releases/tag/v0.7.0) | 2026-12-18 | Linux AppImage, Windows zip, Android APK (32-bit) | **Save states from v0.6.2 may not load** (PRs #155, #157, #164); a state needs the ROM and language it was made with; **American (USA) ROM** plays (PR #168); **Brazilian Portuguese and Simplified Chinese** with the player's own fan-translation files (PRs #169, #176); **120 fps** on ~120 Hz displays, `Esc > Display > Frame rate`, off by default: camera, models, skinned characters and projection interpolated (PRs #157, #164, #166, #172); single-screen: L / R turn pages, item description popup, button help, Y no longer assigns (PRs #173, #177); Windows VSync Auto no longer runs at 48 fps on 120-240 Hz displays (PR #159); F12 screenshots without a shell, wrong-size VRAM states refused (PR #146); 55 matched decomp sources (PR #155), incremental build caches (PR #156), UI baseline tests (PR #145) (234) |
 | [v0.6.2](https://github.com/spacestate1/albw-native/releases/tag/v0.6.2) | 2026-12-15 | Linux AppImage, Windows zip, Android APK (32-bit) | **Save states from v0.6.1 may not load.** **Saves are protected** (issue #139, PR #160): automatic backups in `save/backup/`, and one damaged file no longer resets all saves; **Arabic** as a game language, **controller menus with the game's own cursor** and the **quick item strip** on ZL / ZR (PR #133, follow-ups PR #144); single-screen: **Start opens Items**, Select the Pause menu, `Esc > Screens > Open Items with` (PR #160); a save state with a different stack frame is refused instead of crashing (PR #160); renderer and save-state bounds fixes (PR #140); decomp return-value fixes (PR #149); frame interpolation groundwork, off by default (PRs #103, #104, #136, #147, #148, #153, #154); license GPL-2.0-or-later (PR #143), license texts in every package (233) |
 | [v0.6.1](https://github.com/spacestate1/albw-native/releases/tag/v0.6.1) | 2026-12-12 | Linux AppImage, Windows zip (experimental), Android APK (experimental, 32-bit) | **Friendlier update flow**: a dismissible 12 s notice, Remind me later / Skip this version, a background check on every launch, and one-click updates on Windows and the Linux AppImage (PR #115); **Android speed-up**: busy scenes hold 59–60 fps on a Pixel 6 instead of 30–48 (persistent-mapped vertex streaming, late frames shown at once; PR #126, with its review fixes in PR #130); **Yuga Ganon visible as a wall painting** in the final battle (PR #116); **banding on rupees, weather vanes and water fixed** (fragment-lighting LUT sign, PR #112); single-screen controller: dungeon map floor arrows (issue #67), Hyrule/Lorule map switch (issue #72) and two-floor dungeon maps (issue #92) (PR #127); texture-pack start-up log (issue #121); `perf:` frame-time summary in albw.log (PR #114); pinned LLVM 23 and release tooling (PRs #109, #111, #128) (232) |
@@ -153,10 +154,13 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
   3.3. Save states do not transfer between Linux and Windows builds; in-game saves do.
 - **ARM Linux (32-bit `armhf`, AYN Thor):** Source build and bundle (`tools/make_armhf_bundle.sh`),
   including gamescope DRM-lease bottom-panel support on the Thor.
+- **ARM Linux (64-bit, experimental):** source build only (`--arch linux-arm64`, PR #188, since v0.8.0), for systems
+  without 32-bit support ([tools/arm64/README.md](tools/arm64/README.md), "Linux"). Maintained by its contributor.
 - **Android (32-bit `armeabi-v7a`):** Source build (`packaging/android/build_apk.sh`);
-  prebuilt APK again since v0.6.1 (none in v0.3.0–v0.5.0).
-- **Android ARM64 (`arm64-v8a`, experimental):** on `master` since PR #152 (after v0.7.0), in no release
-  yet; build it with `ALBW_ANDROID_ABI=arm64-v8a` ([tools/arm64/README.md](tools/arm64/README.md)). Two
+  prebuilt APK again since v0.6.1 (none in v0.3.0–v0.5.0). The APKs of v0.8.0 follow its Linux and Windows
+  files, signed with the same key as v0.7.0.
+- **Android ARM64 (`arm64-v8a`, experimental):** new in v0.8.0 (PR #152), its APK follows like the
+  32-bit one; build it with `ALBW_ANDROID_ABI=arm64-v8a` ([tools/arm64/README.md](tools/arm64/README.md)). Two
   fixed address layouts (default and `ALBW_ODIN_LAYOUT=1`, `native/runtime/arm64_layout.h`). Maintained
   by its contributor; stays experimental through 1.0.
 
@@ -171,7 +175,8 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
 - **Rebuilt MTSDF pause menu (v0.4.0):** 6 sections (`File`, `Display`, `Screens`, `Controls`,
   `Support`, `Advanced`), responsive Desktop / Handheld / Compact layouts, live preview & zoom
   guide, settings search (`/` / `Ctrl+F`), modified/reset indicators, binding conflict highlights,
-  unified OSD toasts, `Show FPS` pill, and Startup Shader Prewarm card.
+  unified OSD toasts, `Show FPS` pill, and Startup Shader Prewarm card. Since v0.8.0 in eight languages
+  (`Esc > File > Menu language`, the globe button at the top right, or the globe on the title screen).
 - **Controls, audio & QoL:** Dual-motor controller rumble (20 cues, strength / sustain / low-HP
   heartbeat), RGB controller LED cues, Left Shift walk & per-action hold-to-toggle, master volume &
   live audio device switcher, background pause/mute/input, colour-vision filters (protanopia /
@@ -181,7 +186,8 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
   single-clock 60 Hz frame pacing with high-refresh/VRR support, optional 120 fps frame interpolation (`Esc > Display > Frame rate`, since v0.7.0), widescreen 16:9 (`F10`), zoom-out
   (100–200 %) with neighbouring overworld terrain ([native/NEIGHBOUR_TERRAIN.md](native/NEIGHBOUR_TERRAIN.md)),
   Brightness & Contrast sliders, per-element PICA fog (Swamp Palace, Lorule caves, Lorule Castle 5F),
-  and RomFS loose-file overrides.
+  and RomFS loose-file overrides. The 3DS right eye's scene, which is never shown, is not drawn (since v0.8.0;
+  `ALBW_RIGHT_EYE=1` draws it).
 - **Single-screen mode (`F9`):** Equipped item icons on top screen
   (`Esc > Screens > Corner X/Y/B HUD items`), file select / cutscene handling, `Tab` / right-stick
   click bottom menu with the game's own cursor, quick item strip on ZL / ZR, Start opens Items
@@ -189,7 +195,8 @@ release (`CTR-P-BZLE`) also works to play: its assets match, so the EU-built gam
 - **Saves:** automatic backups in `save/backup/` and repair of a damaged file (since v0.6.2).
 - **Language:** `Esc > File > Game language` (or `language` in `layout.cfg`, or `ALBW_LANGUAGE`),
   defaulting to the system locale (EN / FR / DE / IT / ES), plus Arabic, and Brazilian Portuguese /
-  Simplified Chinese from fan-translation files the player adds (since v0.7.0).
+  Simplified Chinese from fan-translation files the player adds (since v0.7.0). Since v0.8.0 Arabic works with the
+  American ROM too, and player names take accented letters from a keyboard and, with Arabic, Arabic letters.
 
 ## Windows loader notes
 
@@ -226,18 +233,18 @@ memory budget for the full 4K pack.
 
 ## Open issues
 
-[ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) is an older snapshot (v0.4.1, 2026-12-08); GitHub is the current list. Open bugs on 2026-12-20
-(GitHub, after v0.7.0), the 1.0 blockers first:
+[ISSUES_TRIAGE.md](ISSUES_TRIAGE.md) is an older snapshot (v0.4.1, 2026-12-08); GitHub is the current list. Bugs from the list of
+2026-12-20 that v0.8.0 does not fix, the 1.0 blockers first:
 
 | Ref | Issue | Notes |
 |---|---|---|
 | #163 | Opened as "Bow of Light unusable in the final battle" (v0.6.1, Celeron N5100); the reporter found that was not a bug (Link must merge into the wall first) | Still open for two follow-ups from the same reporter: FPS drops on the N5100 (input for item 6) and save states that stop being created after overwriting one slot about ten times (unconfirmed, item 3) |
 | #170 | A save state made with a `.3ds` loaded with the `.cxi` of the same release reads the ROM at the wrong offsets | 1.0 item 3 (fail with a clear message) |
-| #184 | Android 32-bit: low FPS on a Samsung Galaxy A03 Core (PowerVR GE8322, 2 GB) | Input for the low-end floor (item 6) |
+| #184 | Android 32-bit: low FPS on a Samsung Galaxy A03 Core (PowerVR GE8322, 2 GB) | Input for the low-end floor (item 6). v0.8.0 no longer draws the right eye (PR #196); the gain on such a phone is not measured |
 | #150 | Controller menu: a forced close with A held on a tab activates the tab | Low impact |
 | #110 | Ravio's item symbol shows the wrong icon with the 4K texture pack | Texture-pack only |
 | #100 | Walked into a wall | Reported 2026-12-10 with screenshots; not yet reproduced; retest on v0.7.0 requested 2026-12-20 |
-| #102, #151 | Renderer GL-failure-path follow-ups (frame-interpolation Phase 0 review); Ghidra callers of `func_0052F7F4` / `0051D960` can read stale upper `%eax` bits | Review / decomp follow-ups |
+| #102 | Renderer GL-failure-path follow-ups (frame-interpolation Phase 0 review) | Review follow-ups |
 | #75 | Dungeon map floor selector labels (`5F`, `4F`, `3F`, …) blank on bottom screen | Button frames and Link's head icon draw, text labels missing (verified vs Azahar) |
 | #68 | Fairy revive / death blackout circle blanks out the whole screen | Circle closes too far instead of leaving Link visible |
 | #63 | Water entry / exit splash sound effects cut off short | Audio / SFX |
@@ -306,8 +313,10 @@ an in-game save fixes it.
 
 The order follows [Road to 1.0](#road-to-10); feature requests wait until after 1.0.
 
-1. Main-path crashes: none open since the fix for #175 (Continue after a Game Over); the route gate below keeps it so.
-2. Run the route gate ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) before the next release; then #170 and the repeated-overwrite report in #163.
+1. The Android APKs of v0.8.0 (32-bit, and ARM64 as experimental), signed with the same key as v0.7.0.
+2. #170 and the repeated-overwrite report in #163. The route gate
+   ([SPEC-route-gate.md](docs/specs/SPEC-route-gate.md)) runs before every release; its `death` route checks the
+   fix for #175 (Continue after a Game Over).
 3. The armv7 APK, its checksum and an armv7 device row in `tools/release.sh` and the release checklist;
    a non-ASCII Windows account smoke run.
 4. The low-end floor: measure an N5100-class PC and one budget phone, publish the numbers (#184, #117).

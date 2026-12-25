@@ -1,7 +1,8 @@
 # Experimental Android ARM64 port
 
-Merged in PR #152 after v0.7.0: it is on `master` and in no release yet, so build it from source as
-below. Releases ship the 32-bit `armeabi-v7a` APK, which stays the default build.
+Merged in PR #152 and new in v0.8.0, as experimental. The Android APKs of v0.8.0 follow its Linux and Windows
+files, signed with the same key as v0.7.0; to build this one from source, see below. The 32-bit `armeabi-v7a`
+APK stays the default build.
 
 This is a native AArch64 build that preserves the original game's ARM32 data
 layouts. It does not execute ARM32 instructions and does not require Android's
@@ -108,7 +109,7 @@ timestamp. `--native-only` compiles just the native layer.
 
 ## Linux
 
-**Experimental and non-blocking** (PR #188): like the Android ARM64 build, it is in no release, no CI
+**Experimental and non-blocking** (PR #188): it is built from source only (`tools/release.sh` does not build it), no CI
 job builds it, and a change that breaks it does not block `master`. Its contributor (cerroverb)
 maintains it.
 
