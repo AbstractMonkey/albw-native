@@ -442,6 +442,7 @@ typedef struct {
 int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key);
 /* a text in the title's picture (0 .. UI_TITLE_TEXTS - 1) in the window; zero size where its screen is not shown */
 #define UI_TITLE_TEXTS 5
+#define UI_TITLE_LINE 2     /* the copyright line */
 #define UI_TITLE_PROMPT 3   /* from here on "Press A": the bottom screen's, the port's */
 UiRect ui_title_text(const UiTitleView *v, int i);
 /* the FPS figure at the top right of the window, for a text of this width */

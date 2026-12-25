@@ -1583,6 +1583,18 @@ static void globe_check(const UiMetrics *m, const Layout *l, int single, int fps
             for (int i = 0; i < UI_TITLE_TEXTS; i++) is_free &= rects_disjoint(wide, ui_title_text(&v, i));
             CHECK(!is_free);
         }
+        /* above the copyright line only where no row beside it, the window's or the top screen's, is free for one of this size */
+        UiRect line = ui_title_text(&v, UI_TITLE_LINE);
+        int above = line.h > 0.0f && g.box.y > v.top.y + 0.5f * v.top.h && g.box.y + g.box.h <= line.y;
+        for (int c = 0; above && c < 4; c++) {
+            float low = c & 2 ? v.top.y + v.top.h : (float)m->fb_h, gap = 0.13f * g.px;
+            UiRect r = { c & 1 ? (float)m->fb_w - g.hit.w : 0.0f, low - g.hit.h, g.hit.w, g.hit.h };
+            UiRect wide = { r.x - gap, r.y - gap, r.w + 2.0f * gap, r.h + gap };
+            int is_free = r.y >= 0.0f && rects_disjoint(r, v.bottom) && rects_disjoint(wide, v.fps);
+            for (int i = 0; i < UI_TITLE_TEXTS; i++) is_free &= rects_disjoint(wide, ui_title_text(&v, i));
+            CHECK(!is_free);
+        }
+        seen[4] += above;
         seen[2] += over, seen[3] += g.name.w <= 0.0f;
         /* the notice, as wide as it gets, in this language */
         char txt[UI_NOTE_BYTES];
@@ -1628,6 +1640,18 @@ static void test_title_globe_size(void) {
                              W[w].w, W[w].h, W[w].single, name, g.px, g.px / was, W[w].least, icon);
             CHECK(ok);
         }
+    /* a small PC window with both screens, little room beside the copyright line: with the key above it rather than smaller; but
+     * the full size stays beside it, also without the key */
+    for (int c = 0; c < 2; c++) {
+        menu_lang_set(c ? ML_IT : ML_ES);
+        UiMetrics m;
+        ui_compute_metrics(&m, 400, 480, 1.0f, 1.0f, 100, 0, 0, 0, 0, 0, 0);
+        UiTitleView v = { .area = { 0, 0, 400, 480 }, .top = { 0, 0, 400, 240 }, .bottom = { 40, 240, 320, 240 } };
+        UiTitleGlobe g;
+        UiRect line = ui_title_text(&v, UI_TITLE_LINE);
+        CHECK(ui_title_globe_compute(&g, &m, &v, menu_lang_own_name(menu_lang_get()), c ? "Esc / L3" : "Esc") && g.px > 1.25f * 13.0f);
+        CHECK(c ? g.key.w <= 0.0f && g.box.y + g.box.h > line.y : g.key.w > 0.0f && g.box.y + g.box.h <= line.y);
+    }
     menu_lang_set(ML_EN);
 }
 static void test_title_globe(void) {
@@ -1636,7 +1660,7 @@ static void test_title_globe(void) {
         { 1280, 720, 1 }, { 1280, 800, 1 }, { 1280, 1440, 1 }, { 1920, 1080, 1 }, { 1920, 1080, 1.5f }, { 3440, 1440, 1 }, { 3840, 2160, 2 },
     };
     static const int scales[] = { 80, 100, 150 };
-    int seen[4] = { 0 };
+    int seen[5] = { 0 };
     for (size_t w = 0; w < sizeof W / sizeof *W; w++)
         for (int k = 0; k < 3 * 2 * 2 * 3 * (ML_COUNT - 1); k++) {
             int scale = scales[k % 3], touch = k / 3 % 2, wide = k / 6 % 2, fps = k / 12 % 3;
@@ -1666,7 +1690,7 @@ static void test_title_globe(void) {
         }
     layout_set_top_w(400);
     menu_lang_set(ML_EN);
-    CHECK(seen[0] > 0 && seen[1] > 0 && seen[2] > 0 && seen[3] > 0);   /* the narrow windows the rules are for */
+    CHECK(seen[0] > 0 && seen[1] > 0 && seen[2] > 0 && seen[3] > 0 && seen[4] > 0);   /* the narrow windows the rules are for */
 }
 
 int main(void) {

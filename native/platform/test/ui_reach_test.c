@@ -259,15 +259,15 @@ static int title_finger(float x, float y) {
     return got;
 }
 
-/* R10, at four display scales, in every language and with the edges a phone may report as not safe (SDL_GetWindowSafeArea:
+/* R10, at five display scales, in every language and with the edges a phone may report as not safe (SDL_GetWindowSafeArea:
  * the camera's cut-out, on the upright phone's upper edge; where the system's gestures begin; both). The settings are those
  * of ui_get_window_metrics on Android */
 static void check_globe(void) {
-    static const float scales[] = {2.0f, 2.625f, 3.0f, 3.5f};
+    static const float scales[] = {2.0f, 2.25f, 2.625f, 3.0f, 3.5f};
     static const struct { int cut, l, t, r, b; } edges[] = {{0, 0, 0, 0, 0}, {52, 0, 0, 0, 0}, {-52, 0, 0, 0, 0}, {0, 30, 24, 30, 32}, {52, 30, 24, 30, 32}};
-    for (int k = 0; k < 4 * 2 * 5 * (ML_COUNT - 1); k++) {
-        float ds = scales[k % 4];
-        int e = k / 8 % 5, cut = (int)((float)edges[e].cut * ds), up = t_wh > t_ww;
+    for (int k = 0; k < 5 * 2 * 5 * (ML_COUNT - 1); k++) {
+        float ds = scales[k % 5];
+        int e = k / 10 % 5, cut = (int)((float)edges[e].cut * ds), up = t_wh > t_ww;
         int in[4] = {(int)(edges[e].l * ds), (int)(edges[e].t * ds), (int)(edges[e].r * ds), (int)(edges[e].b * ds)};
         if (up ? cut > in[1] : cut > in[0]) in[up ? 1 : 0] = cut;
         if (cut < 0) in[up ? 3 : 2] = -cut;   /* the phone the other way round */
@@ -279,12 +279,12 @@ static void check_globe(void) {
             if (g_layout.visible[s]) *at[s] = (UiRect){g_layout.r[s].x, g_layout.r[s].y, g_layout.r[s].w, g_layout.r[s].h};
         if (g_layout_cfg.single_screen && !t_s2 && !(vp_enabled() && t_wh > t_ww)) v.hint = "Appuyez sur {A} ou Entr\xC3\xA9" "e";
         vpad_title_view(&v);
-        int lang = ML_EN + k / 40;
+        int lang = ML_EN + k / 50;
         menu_lang_set(lang);
         UiMetrics rows = m;   /* the Esc menu's: its rows' labels have 14 sp, or what the window has room for */
         ui_metrics_phone(&rows, ds);
         if (rows.phone) v.label_px = rows.body_px;
-        const char *name = menu_lang_own_name(lang), *key = k / 4 % 2 ? "L3" : NULL;
+        const char *name = menu_lang_own_name(lang), *key = k / 5 % 2 ? "L3" : NULL;
         UiTitleGlobe g;
         if (!ui_title_globe_compute(&g, &m, &v, name, key)) {
             FAIL("R10 no room for the globe at scale %.3f, language %d, edges %d", ds, lang, e);
@@ -308,6 +308,12 @@ static void check_globe(void) {
         /* no larger than that, but for the 13 dp and the menu's rows: those may be up to about a tenth larger on a phone */
         float most = fmaxf(fmaxf(prompt.px, v.label_px), fmaxf(ui_dp_px(&m, ui_text_dp(13.0f)), 0.30f * m.touch_px));
         if (g.px > most + 0.01f) FAIL("R10 the globe's name is larger than the title's prompt: %.1f px, not %.1f, language %d", g.px, most, lang);
+        /* upright phones, 360 dp wide and more, with the controls on: in every language at its full size, with the key */
+        float full = fmaxf(fmaxf(ui_dp_px(&m, ui_text_dp(13.0f)), 0.30f * m.touch_px), v.label_px);
+        full = fmaxf(full, fminf(1.38f * fmaxf(ui_dp_px(&m, ui_text_dp(13.0f)), 0.30f * m.touch_px), prompt.px));
+        if (!e && v.ctl_n && 5 * t_wh >= 8 * t_ww && (float)t_ww >= 359.0f * ds && (g.px < full - 0.01f || (key && g.key.w <= 0)))
+            FAIL("R10 the globe's name is not full size with the key upright: %.1f px, not %.1f, key %d of %d, scale %.3f, language %d",
+                 g.px, full, g.key.w > 0, key != NULL, ds, lang);
         for (int i = 0; i < UI_TITLE_TEXTS; i++) {
             UiRect t = ui_title_text(&v, i);
             LayoutRect r = {t.x, t.y, t.w, t.h};
@@ -506,6 +512,17 @@ int main(void) {
                 unsetenv("ALBW_VPAD");
             }
         }
+    }
+    /* the globe alone on two more phones, upright (1008x2244: at 2.25 a Pixel 8 Pro as it comes) */
+    static const struct { int w, h; } up[] = {{1008, 2244}, {1344, 2992}};
+    for (int n = 0; n < 2 * 2 * 2; n++) {
+        snprintf(t_case, sizeof t_case, "globe %dx%d portrait%s%s", up[n / 4].w, up[n / 4].h, n & 1 ? ", widescreen" : "", n & 2 ? ", single-screen" : "");
+        cases++;
+        setup(up[n / 4].w, up[n / 4].h);
+        t_size = "globe", t_land = 0, t_mode = n & 2 ? "single" : layout_preset_key(LAYOUT_DEFAULT);
+        g_layout_cfg.single_screen = n >> 1 & 1;
+        relayout(n & 1);
+        check_globe();
     }
     for (size_t c = 0; c < NCTL; c++) {
         const char *what = area_pin[c].label;

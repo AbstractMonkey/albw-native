@@ -1409,21 +1409,23 @@ while its app core is held (`title_globe_frame`, after a state was loaded); ever
 **Size.** The name has 18 dp (17.9 px at 1280x720, 25.2 at 1920x1080), with touch 0.41 of a finger (20 sp), the globe 1.35 times what it
 would be beside letters of 13 dp, the box 1.8 times the letters' height. Both were smaller at first (13 dp, 0.30 of a finger); the owner found
 the text too small and the globe a little. They grow no larger than the prompt's own (0.068 of its screen's height): so
-15 to 18 sp on an upright phone, 14 to 15 where a phone lying down shows both screens. With a controller the button's "L3" goes before
-larger letters: there an upright phone keeps the name at 14 to 16 sp in most languages, or shows it large without "L3".
+15 to 18 sp on an upright phone, 14 to 15 where a phone lying down shows both screens. With a controller an upright phone shows the button's "L3" too, in
+every language at that same size (PR 4 first made the name smaller for it, 14 to 16 sp in most languages, or left "L3" out).
 Two sizes go before the prompt's limit: the 13 dp (0.30 of a finger) of before, and on Android the menu's rows (4.4), which the name is not below wherever there is room, also at a larger font size
 of the system. Where one of them is larger than the prompt, so is the name: by up to a tenth on phones (简体中文 upright in
 widescreen: 45 px beside 41), by more on nearly square windows and foldables, where it was so before.
 
 **Where.** `ui_title_globe_compute`: the window's lower left corner, else the lower right, else the same at the top screen's lower
 edge, else above the copyright line in that; in each place first with the key, then without it, in four sizes down to 13 dp (on
-Android to the menu's rows). Then in the same places and an upper corner as small as 11 px, with touch 0.24 of a finger: a smaller name
+Android to the menu's rows). One exception: where at the full size, with the key, only the copyright line is in the way, it stands just
+above that line before it gets smaller and, on Android, before the key is left out. That is where it is on an upright phone with a
+controller and on some lying down; on a PC only where the name would be smaller otherwise, as in small windows. Then in the same places and an upper corner as small as 11 px, with touch 0.24 of a finger: a smaller name
 rather than none. It must miss the
 logo, the copyright line, the FPS figure, the prompt in its language and the bottom screen's "Press A". Its whole touch area misses
 the prompt and the bottom screen, where any press starts the game: rather than take some of that it stands without the name; only a
 bottom screen that leaves no room at all loses a corner to it. Below is first because the notice, the toasts and the FPS figure
 are above: it never moves when one of them comes. Android's controls push it along the edge, by all a finger can hit of them; in portrait it stays beside or in the
-top screen's picture, the longest name (Português (Brasil)) above the copyright line. In windows up to 400 px wide it can stand above, where the notice (12 s) and the toasts come: it
+top screen's picture: beside the copyright line, above it with a controller's key and for the longest name (Português (Brasil)). In windows up to 400 px wide it can stand above, where the notice (12 s) and the toasts come: it
 waits there until they have gone. It also keeps clear of the edges a phone reports as not safe (the camera's cut-out, where the system's
 gestures begin). Where that leaves no room for the name, the globe stands alone; where not even for that, it uses the gesture
 edges too, in which a tap works. In smaller windows it is left out where it does not fit.

@@ -1627,8 +1627,9 @@ UiRect ui_fps_box(const UiMetrics *m, float text_w) {
 }
 
 /* at the left or right end of this row (0: the window's lower edge, 1: the top screen's, 2: above the copyright line in that,
- * 3: the window's upper edge), pushed along it past the controls there: 1 where it is clear of all texts, and its touch area of what a press is for: the prompt,
- * and with `beside` the whole bottom screen, the game's touch screen. icon: the globe's width */
+ * 3: the window's upper edge), pushed along it past the controls there: 1 where it is clear of all texts, and its touch area
+ * of what a press is for: the prompt, and with `beside` the whole bottom screen, the game's touch screen; -1 where only the
+ * copyright line is in the way. icon: the globe's width */
 static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleView *v, const char *name, const char *key,
                              float px, float icon, int row, int right, int beside) {
     float edge = ui_minf(10.0f * m->scale, 0.015f * (float)(m->fb_w < m->fb_h ? m->fb_w : m->fb_h));
@@ -1639,7 +1640,7 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
     float r = ui_minf(a.x + a.w, (float)m->fb_w - m->safe_r), b = ui_minf(a.y + a.h, (float)m->fb_h - m->safe_b);
     a.x = ui_maxf(a.x, m->safe_l), a.y = ui_maxf(a.y, m->safe_t);
     if (row == 1) b = ui_minf(b, v->top.y + v->top.h);
-    if (row == 2) b = ui_minf(b, ui_title_text(v, 2).y - 0.13f * px + edge);
+    if (row == 2) b = ui_minf(b, ui_title_text(v, UI_TITLE_LINE).y - 0.13f * px + edge);
     a.w = r - a.x, a.h = b - a.y;
 
     UiRect hit = { 0, 0, ui_maxf(w + 1.5f * edge, m->touch_px), ui_maxf(h + 1.5f * edge, m->touch_px) };
@@ -1654,11 +1655,16 @@ static int ui_title_globe_at(UiTitleGlobe *g, const UiMetrics *m, const UiTitleV
         }
 
     UiRect box = { right ? hit.x + hit.w - edge - w : hit.x + edge, row == 3 ? hit.y + edge : hit.y + hit.h - edge - h, w, h };
+    int line = 0;
     for (int i = 0; i < UI_TITLE_TEXTS; i++) {
         UiRect t = ui_title_text(v, i);
-        if (ui_overlap(box, t, 0.12f * px) || (i >= UI_TITLE_PROMPT && ui_overlap(hit, t, 0.0f))) return 0;
+        if (ui_overlap(box, t, 0.12f * px) || (i >= UI_TITLE_PROMPT && ui_overlap(hit, t, 0.0f))) {
+            if (i != UI_TITLE_LINE) return 0;
+            line = 1;
+        }
     }
     if (ui_overlap(box, v->fps, 0.12f * px) || (beside && ui_overlap(hit, v->bottom, -0.5f))) return 0;
+    if (line) return -1;
 
     float x = box.x + 0.6f * px;
     *g = (UiTitleGlobe){ .box = box, .hit = hit, .px = px, .fb_w = m->fb_w, .fb_h = m->fb_h };
@@ -1687,16 +1693,28 @@ UI_NOINLINE int ui_title_globe_compute(UiTitleGlobe *g, const UiMetrics *m, cons
     /* below first: the notices and toasts come at the top. In each row with the key, then without it; the smaller letters only
      * where none has room for the others; then (1) the globe alone; then (2) the same over the edge of a bottom screen that
      * leaves no room; and last (4), where a phone's cut-out and gestures leave none for that either, up to the window's edge:
-     * a tap works there */
+     * a tap works there.
+     * up: the full size with the key above the copyright line, where only that line keeps it from a row. It goes before anything
+     * smaller and, on Android, before the full size without the key (an upright phone with a controller) */
     static const signed char rows_at[2][4] = { { 0, 1, 2, -1 }, { 0, 1, 3, 2 } };
-    for (int pass = 0; pass < 8; pass++)
+    for (int pass = 0; pass < 8; pass++) {
+        const UiMetrics *edges = pass < 4 ? m : &whole;
+        UiTitleGlobe up = { .fb_w = 0 };
         for (int i = 0; i < 2 * 4 * 2 * 4 * 2; i++) {
             int tight = i / 64, row = rows_at[tight][i / 16 % 4], no_key = i / 8 % 2, alone = pass & 1;
             float px = sizes[tight][i / 2 % 4], icon = ui_maxf(ui_minf(1.2f * px, 1.35f * small), px);   /* grows by 1.15 at most */
             if (row < 0 || px <= 0.0f || (alone && row == 2) || (!no_key && (!key || alone || (tight && px != small)))) continue;
-            if (ui_title_globe_at(g, pass < 4 ? m : &whole, v, alone ? "" : name, no_key ? NULL : key, px, icon, row, i & 1, !(pass & 2)))
+            int full = !tight && i / 2 % 4 == 0, beside = !(pass & 2);
+            int at = ui_title_globe_at(g, edges, v, alone ? "" : name, no_key ? NULL : key, px, icon, row, i & 1, beside);
+            if (at > 0) {
+                if (up.fb_w && (!full || (key && no_key && v->label_px > 0.0f))) *g = up;
                 return 1;
+            }
+            if (at < 0 && full && !alone && !(key && no_key))
+                for (int right = 0; right < 2 && !up.fb_w; right++)
+                    ui_title_globe_at(&up, edges, v, name, no_key ? NULL : key, px, icon, 2, right, beside);
         }
+    }
     memset(g, 0, sizeof *g);
     return 0;
 }
