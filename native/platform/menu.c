@@ -2758,9 +2758,11 @@ static MENU_NOINLINE uint32_t menu_touch_on(int mi) {
         with[0] = g_bind_pad, with[1] = g_bind_pad || mi == MI_PAD_LAYOUT ? input_active_pad(NULL, 0) : 0;
     else if (mi == MI_WARP_ROOM || mi == MI_WARP_GO) with[0] = warp_course(), with[1] = g_warp_room;
     else if (mi == MI_SPAWN_GO) name = spawn_choice(NULL, NULL);
+    else if (mi == MI_EDIT) with[0] = g_layout_cfg.preset == LAYOUT_CUSTOM;   /* else the screens as they are become the player's own layout */
     uint32_t h = menu_touch_add(2166136261u, lbl, strlen(lbl) + 1);
     h = menu_touch_add(h, val, strlen(val) + 1);
     if (name) h = menu_touch_add(h, name, strlen(name));
+    if (mi == MI_EDIT) h = menu_touch_add(h, &g_layout, sizeof g_layout);
     return menu_touch_add(h, with, sizeof with);
 }
 #endif

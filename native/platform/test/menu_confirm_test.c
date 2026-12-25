@@ -171,7 +171,7 @@ int albw_ss_note_kind(int *slot, const char **why) { *slot = 0, *why = ""; retur
 static SDL_Window *plat_window_of(int s) { return s == SCREEN_BOTTOM && win_bottom ? win_bottom : win; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
 static void plat_composite(const Layout *l) { (void)l; }
-static void plat_layout_changed(void) {}
+static void plat_layout_changed(void) { plat_layout_update(); }
 static void plat_layout_cursor(int w) { (void)w; }
 static void plat_layout_event(const SDL_Event *e) { (void)e; }
 static void plat_layout_title(void) {}
@@ -1141,6 +1141,7 @@ static Did did(void) {
 /* one run from the same settings, and all it did */
 static Did run_from(const LayoutConfig *cfg, int mi, const SDL_Event *e, int n) {
     memcpy(&g_layout_cfg, cfg, sizeof *cfg);
+    plat_layout_update();
     ui_lang_use(ML_EN);
     if (g_search_on) menu_search_open(0);
     g_zoom_preview_active = g_bind_pad = 0;
@@ -1420,13 +1421,16 @@ static void test_low_and_back(void) {
 
 #ifdef ALBW_ANDROID
 static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
-/* the words and the value a row shows, and the slot that the rows below it save to and load from */
+/* the words and the value a row shows, the slot that the rows below it save to and load from, the screens that the editor takes */
 static uint32_t words(int mi) {
-    char s[UI_LABEL_BYTES + UI_VALUE_BYTES + 20], val[UI_VALUE_BYTES];
+    char s[UI_LABEL_BYTES + UI_VALUE_BYTES + 200], val[UI_VALUE_BYTES];
     UiRowSpec spec;
     menu_describe_row(mi, s, UI_LABEL_BYTES, val, sizeof val, &spec);
     size_t n = strlen(s);
     snprintf(s + n, sizeof s - n, "|%s|%d", val, mi == MI_SS_SAVE || mi == MI_SS_LOAD ? g_ss_slot : 0);
+    n = strlen(s);
+    const LayoutRect *a = &g_layout.r[0], *b = &g_layout.r[1];
+    if (mi == MI_EDIT) snprintf(s + n, sizeof s - n, "|%.0f %.0f %.0f %.0f, %.0f %.0f %.0f %.0f|%d", (double)a->x, (double)a->y, (double)a->w, (double)a->h, (double)b->x, (double)b->y, (double)b->w, (double)b->h, g_layout.order[1]);
     uint32_t h = 2166136261u;
     for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
     return h;
@@ -1641,17 +1645,21 @@ static void test_held_action(void) {
         {"one of several values", MI_CVD, MI_CVD, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
         {"warp, another room", MI_WARP_ROOM, MI_WARP_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
         {"spawn, another enemy", MI_SPAWN_SEL, MI_SPAWN_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"edit the screen layout, another one than the player's own", MI_PRESET, MI_EDIT, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"edit the screen layout, the screens swapped", MI_SWAP, MI_EDIT, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
         {"the preview, the other screen", MI_VOLUME, MI_VOLUME, ON_PREVIEW, FRAME_WHEN(10, "the other screen"), FRAME_WHEN(10, "the other screen")},
     };
     LayoutConfig keep = g_layout_cfg, cfg;
     layout_defaults(&cfg);
-    cfg.contrast = 120, cfg.single_screen = 1;
+    cfg.contrast = 120, cfg.touch_controls = LAYOUT_TOUCH_OFF;   /* (upright, those keep the screens where they are) */
+    for (int s = 0; s < 2; s++) cfg.custom_visible[s] = 1, cfg.custom[s] = (LayoutRect){0.11f, 0.22f + 0.3f * (float)s, 0.33f, 0.25f};
     in_game = 1, notice = ALBW_UPD_NOTICE_SHOW;
     saves();
     for (size_t k = 0; k < sizeof at_ / sizeof *at_; k++) {
         const SDL_Event c = at_[k].change, b = at_[k].back;
         int on = at_[k].open_on;
         set_view(at_[k].part == ON_PREVIEW ? (View){1280, 720, 1.0f} : (View){1280, 1600, 1.0f});   /* (all the rows, or two panes) */
+        cfg.single_screen = at_[k].part == ON_PREVIEW, cfg.preset = on == MI_PRESET ? LAYOUT_CUSTOM : LAYOUT_DEFAULT;
         memcpy(&g_layout_cfg, &cfg, sizeof cfg);
         line = __LINE__;
         UiRect r = part_place(on, at_[k].mi, at_[k].part);
@@ -1670,6 +1678,17 @@ static void test_held_action(void) {
         Did want = run_from(&cfg, on, EVENTS(c, FRAME(10), b, FRAME(10), TAP(r)));
         if (memcmp(&again, &want, sizeof want)) FAIL("%s: there and back: the finger does nothing", at_[k].what);
     }
+    /* the player's own screen layout is what it was, and the editor is not open; a tap that nothing disturbs opens it */
+    set_view((View){1280, 1600, 1.0f});
+    cfg.single_screen = 0, cfg.preset = LAYOUT_CUSTOM;
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect edit = part_place(MI_PRESET, MI_EDIT, ON_ROW);
+    for (int change = 0; change < 2; change++) {
+        g_layout_editing = 0;
+        Did e = run_from(&cfg, MI_PRESET, EVENTS(FINGER(DOWN, edit), FRAME(10), change ? (SDL_Event)PAD(DPAD_RIGHT) : (SDL_Event)FRAME(10), FRAME(10), FINGER(UP, edit)));
+        CHECK(!memcmp(e.cfg.custom, cfg.custom, sizeof cfg.custom) && g_layout_editing == !change);
+    }
+    g_layout_editing = 0;
     /* the slot that a tap means */
     set_view((View){1280, 1600, 1.0f});
     memcpy(&g_layout_cfg, &cfg, sizeof cfg);

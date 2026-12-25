@@ -370,6 +370,7 @@ does.
 | Update status | the row alone: its value only tells something, the same page opens | it opens |
 | Game language, Restart | the language that the row or the question shows | nothing |
 | a binding, Reset controls, Button layout | keyboard or controller, and which controller | nothing |
+| Edit custom screen layout | where the two screens are, and whether that is the player's own layout: any other one replaces it | nothing |
 | Warp now, Warp room; Spawn | the area and the room; the enemy | nothing |
 | Confirm, Cancel | the question's words, with all of the above | nothing |
 | the preview | what the press does: nothing, the zoom, this or the other screen | nothing |
