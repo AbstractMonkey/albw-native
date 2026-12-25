@@ -157,11 +157,11 @@ The file is written to a temporary file of the process's own (`update.prefs.tmp.
 
 | Row | Value | Action |
 |---|---|---|
-| `Update to v0.6.0 now` | `Install` | **Install possible** (5.3, 5.4). First press arms it: `Quit & install v0.6.0? (unsaved progress is lost)`. Second press within 8 s confirms (D4). |
+| `Update to v0.6.0 now` | `Install` | **Install possible** (5.3, 5.4). First press arms it: `Quit & update to v0.6.0?`, and the footer warns that unsaved progress will be lost. Second press within 8 s confirms (D4). |
 | `Get v0.6.0 from GitHub` | `Open` | **Install not possible** (source build, read-only folder, no `curl`/`wget`, asset metadata missing). Opens the release page. |
 | `Remind me later` | `24 h` | Stores `later_ver` / `later_until`, hides the toast. Shown only in state SHOW. |
 | `Skip v0.6.0` | `Skip` | Stores `skip_ver`, hides the toast. Shown in states SHOW and LATER. In state SKIPPED the row reads `Skipped v0.6.0 (no notice)` with value `Undo`, which clears it. After Later or Skip the cursor stays on the Skip row (else the first update row). |
-| `Update status` | e.g. `v0.6.0 available` / `Up to date (latest v0.5.0)` / `Not checked yet` | Opens the release page (the release notes). |
+| `Update status` | e.g. `v0.6.0 available` / `Up to date (v0.5.0)` / `Not checked yet` | Opens the release page (the release notes). |
 | `Auto check for updates` | `Every launch` / `Off` / `Env Off` | The opt-out (unchanged key, new label). |
 
 The update rows stay available in the menu whatever the dismissal state: Skip and Later only hide the toast. This matches "a manual check ignores the skip" in section 3.

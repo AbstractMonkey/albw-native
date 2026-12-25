@@ -383,7 +383,7 @@ static void test_ui(void) {
     CHECK(update_ui_poll() == 0);
     CHECK(!update_ui_available(v, sizeof v) && !v[0]);
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Not checked yet (Enter: releases)");
+    CHECK_STR(s, "Not checked yet");
     CHECK(update_ui_open_releases() == 0);
     CHECK_STR(g_opened, ALBW_UPD_RELEASES_LATEST);
 
@@ -398,7 +398,7 @@ static void test_ui(void) {
     CHECK(update_ui_banner_text(s, sizeof s) == 1);
     CHECK_STR(s, "Update v0.2.29 is out - open the menu (Esc / L3) > Support");
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "v0.2.29 available (Enter: release notes)");
+    CHECK_STR(s, "v0.2.29 available");
     CHECK(update_ui_open_releases() == 0);
     CHECK_STR(g_opened, "https://github.com/spacestate1/albw-native/releases/tag/v0.2.29");
     force_poll();
@@ -408,7 +408,7 @@ static void test_ui(void) {
     update_ui_set_enabled(0);
     CHECK(!update_ui_available(v, sizeof v) && !update_ui_banner_text(s, sizeof s));
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Updates: not checked (off)");
+    CHECK_STR(s, "Not checked (off)");
     update_ui_set_enabled(1);
     CHECK(update_ui_available(v, sizeof v));
     /* ALBW_NO_UPDATE_CHECK wins over the setting */
@@ -424,7 +424,7 @@ static void test_ui(void) {
     CHECK(update_ui_poll() == 1);
     CHECK(!update_ui_available(v, sizeof v));
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Up to date (latest 0.2.28)");
+    CHECK_STR(s, "Up to date (0.2.28)");
     /* a pre-release of the next version is newer; one of this version is not */
     write_file("update.cache", "latest_ver=v0.2.29-rc1\n");
     force_poll();
@@ -480,7 +480,7 @@ static void test_ui(void) {
     update_ui_poll();
     CHECK(!update_ui_available(v, sizeof v));
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "Latest release: v0.2.29 (Enter: open)");
+    CHECK_STR(s, "Latest: v0.2.29");
     /* a newer running version than the cache (the user updated): no notice */
     update_ui_init(g_dir, "0.2.30");
     update_ui_set_enabled(1);
@@ -698,12 +698,12 @@ static void test_phase2_validators_and_json(void) {
     CHECK(update_ui_available(NULL, 0) == 1);
     CHECK(update_ui_can_install() == 0);   /* off without ALBW_CAN_SELF_UPDATE=1 */
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "v0.2.32 available (Enter: release notes)");
+    CHECK_STR(s, "v0.2.32 available");
 
     setenv(ALBW_UPD_CAN_INSTALL_ENV, "1", 1);
     CHECK(update_ui_can_install() == 1);
     update_ui_status_text(s, sizeof s);
-    CHECK_STR(s, "v0.2.32 available (Enter: release notes)");
+    CHECK_STR(s, "v0.2.32 available");
 
     update_ui_set_enabled(0);
     CHECK(update_ui_can_install() == 0);

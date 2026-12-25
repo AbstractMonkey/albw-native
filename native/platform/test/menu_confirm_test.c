@@ -2,9 +2,9 @@
  * language): menu.c itself, up to the menu's own loop (tools/run_host_tests.sh cuts off the title hint and Name Entry
  * behind it), with ui_layout.c, layout.c and the text tables. SDL, the GL drawing (it keeps a picture's texts), input.c
  * and platform.c are stand-ins; the save folders are files in a temporary folder. An answer counts only when its question
- * has been on the screen; no question outlives its row's selection, its time or its place in the visible list; a save
- * folder that cannot be copied changes no save. Built a second time with ALBW_ANDROID: the touch bridge, the Back key and
- * the real vpad.c. */
+ * has been on the screen; no question outlives its row's selection, its time, its place in the visible list or the
+ * language picker; it is answered in every language, also where its buttons stand below it; a save folder that cannot be
+ * copied changes no save. Built a second time with ALBW_ANDROID: the touch bridge, the Back key and the real vpad.c. */
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -102,7 +102,18 @@ static void ui_rect(UiRect r, UiCol c) { (void)r, (void)c; }
 static void ui_push_scissor(UiRect r) { (void)r; }
 static void ui_pop_scissor(void) {}
 static int ui_gl_init(void) { return 1; }
-static int ui_lang_use(int lang) { return lang; }
+static int ui_lang_use(int lang) {
+    menu_lang_set(lang);
+    ui_text_set_rtl(lang == ML_AR);
+    return lang;
+}
+static int plat_system_languages(char out[][24], int max) { (void)out, (void)max; return 0; }
+static void ui_text_drawn(UiRect r, const UiTextLines *t, UiCol c, const char *s) { (void)r, (void)t, (void)c; drawn(s); }
+static void ui_text_fitted(UiRect r, float px, float min_px, UiCol c, const char *s) { (void)r, (void)px, (void)min_px, (void)c; drawn(s); }
+static void ui_draw_lang_button(const UiHeaderLayout *h, float dp, const char *name, int focus, int hover) { (void)h, (void)dp, (void)name, (void)focus, (void)hover; }
+static void ui_draw_lang_picker(const UiLangPicker *p, const UiMetrics *m, const char *const names[ML_COUNT], int tick, int sel,
+                                const char *ok, const char *cancel) { (void)p, (void)m, (void)names, (void)tick, (void)sel, (void)ok, (void)cancel; }
+static float display = 1.0f;   /* its scale */
 static void ui_text_centered_y(UiRect r, int align, float pad, float px, UiCol c, const char *s) { (void)r, (void)align, (void)pad, (void)px, (void)c; drawn(s); }
 static void ui_text_sign(UiRect r, float pad, float px, UiCol c, const char *s) { (void)r, (void)pad, (void)px, (void)c; drawn(s); }
 static void ui_text_clipped_left(UiRect r, float pad, float px, UiCol c, const char *s) { (void)r, (void)pad, (void)px, (void)c; drawn(s); }
@@ -115,7 +126,7 @@ static void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *
 #else
     int touch = 0;
 #endif
-    ui_compute_metrics(out, fb_w, fb_h, 1.0f, 1.0f, 100, touch, 0, 0, 0, 0, 0);
+    ui_compute_metrics(out, fb_w, fb_h, 1.0f, display, 100, touch, 0, 0, 0, 0, 0);
 }
 static void ui_osd_toast(const char *name, const char *value, int kind, int ms) { (void)name, (void)value, (void)kind, (void)ms; }
 int g_osd_count;
@@ -370,9 +381,11 @@ static void plat_qol_menu_drawn(int fb_w, int fb_h) { (void)fb_w, (void)fb_h; }
 static int ended;      /* the events are over and the menu is still open */
 static int question;   /* ... with this row's question */
 static int binding;    /* ... and a binding that waits */
+static int picking;    /* ... and the open language picker */
 static int shown;      /* ... the last picture has a Confirm button, inside the visible list */
 static int next_h;     /* the window's height from the second picture on */
 static int tiny;       /* a window that has no place for the question */
+static const int usual[][2] = {{320, 240}, {400, 240}, {240, 320}, {480, 272}, {640, 360}, {360, 640}, {800, 480}, {1280, 720}, {1280, 800}, {1080, 2400}, {3840, 2160}};
 static void size(int w, int h) {
     g_layout.ww = w, g_layout.wh = h;
 #ifdef ALBW_ANDROID
@@ -384,7 +397,7 @@ static void pace_to(uint64_t now, int hz) {
     ticks += (uint64_t)frame_ms * 1000000u;
     if (next_h) size(g_layout.ww, next_h), next_h = 0;
     if (queued) return;
-    ended = 1, question = g_confirm_mi, binding = g_bind_wait >= 0, shown = 0;
+    ended = 1, question = g_confirm_mi, binding = g_bind_wait >= 0, picking = g_lang_pick, shown = 0;
     for (int i = 0; i < g_menu_wl.row_count; i++) {
         UiRect b = g_menu_wl.rows[i].confirm_btn, c = g_menu_wl.body_clip;
         if (b.w <= 0.0f || tiny) continue;
@@ -413,7 +426,7 @@ static void run(int mi, const SDL_Event *e, int n) {
     queue[0] = (SDL_Event)FRAME(10);
     memcpy(queue + !undrawn, e, (size_t)n * sizeof *e);
     queued = n + !undrawn;
-    raised = window_flags = swap_fails = ended = binding = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
+    raised = window_flags = swap_fails = ended = binding = picking = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
     question = -1;
     picture[0] = 0;
     menu_run();
@@ -712,15 +725,21 @@ static void test_presented(void) {
     CHECK(g_quit_req);
     /* a window without a place for its button, or for its words */
     tiny = 1;
-    static const int small[][2] = {{100, 60}, {100, 200}, {400, 80}};
-    for (int k = 0; k < 3; k++) {
-        size(small[k][0], small[k][1]);
+    static const struct { int w, h, lang; } small[] = {{100, 60, ML_EN}, {60, 200, ML_EN}, {400, 80, ML_EN},
+                                                       {100, 200, ML_AR}};   /* (there they begin at the right: outside) */
+    for (int k = 0; k < 4; k++) {
+        size(small[k].w, small[k].h);
+        ui_lang_use(small[k].lang);
         RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
-        if (g_quit_req || question != MI_QUIT) FAIL("%d x %d: answered", small[k][0], small[k][1]);
+        if (g_quit_req || question != MI_QUIT) FAIL("%d x %d: answered", small[k].w, small[k].h);
         /* ... it is asked all the same: an Enter for it does nothing else once it is over */
         RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(DOWN), KEY(RETURN)));
-        if (state_saves || g_quit_req || question >= 0) FAIL("%d x %d: Enter for the question before", small[k][0], small[k][1]);
+        if (state_saves || g_quit_req || question >= 0) FAIL("%d x %d: Enter for the question before", small[k].w, small[k].h);
     }
+    size(100, 200);   /* in English they are in this one, and the buttons below them */
+    ui_lang_use(ML_EN);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+    CHECK(g_quit_req);
     size(1280, 720);
     undrawn = 1, next_h = -1;   /* the window has no size after the question's first picture */
     RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
@@ -729,11 +748,10 @@ static void test_presented(void) {
     size(1280, 720);
     tiny = 0;
     /* a size that a window or a phone has: there is one */
-    static const int sizes[][2] = {{320, 240}, {400, 240}, {240, 320}, {480, 272}, {640, 360}, {360, 640}, {800, 480}, {1280, 720}, {1280, 800}, {1080, 2400}, {3840, 2160}};
-    for (size_t k = 0; k < sizeof sizes / sizeof *sizes; k++) {
-        size(sizes[k][0], sizes[k][1]);
+    for (size_t k = 0; k < sizeof usual / sizeof *usual; k++) {
+        size(usual[k][0], usual[k][1]);
         RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
-        if (!g_quit_req) FAIL("%d x %d: no answer possible", sizes[k][0], sizes[k][1]);
+        if (!g_quit_req) FAIL("%d x %d: no answer possible", usual[k][0], usual[k][1]);
     }
     size(1280, 720);
 #ifndef ALBW_ANDROID
@@ -843,6 +861,116 @@ static void test_selection(void) {
     CHECK(question == MI_LANG);
     RUN(MI_LANG, EVENTS(KEY(BACKSPACE), FRAME(10), FRAME(10)));
     CHECK(question == MI_LANG);
+}
+
+/* a double press on the language button: the second one does nothing in the picker that came under it, nor in the menu once
+ * that has closed, however late it is found (a slow picture) */
+static void press_ago(int mi, const SDL_Event *before, int n, UiRect r, int ms) {
+    SDL_Event e[12];
+    const SDL_Event press[] = {PRESS(r)};
+    int k = (int)(sizeof press / sizeof *press);
+    memcpy(e, before, (size_t)n * sizeof *e);
+    memcpy(e + n, press, sizeof press);
+    for (int i = 0; i < k; i++) e[n + i].common.timestamp = (uint64_t)ms * 1000000u;
+    ticks += 1000000000ull;   /* the last menu's picker is long gone */
+    run(mi, e, n + k);
+}
+#define PRESS_AGO line = __LINE__, press_ago
+static void test_picker_double(void) {
+    int was = g_layout_cfg.menu_language;
+    UiRect globe = (place(MI_QUIT), g_menu_hdr.lang_hit);
+    RUN(MI_QUIT, EVENTS(PRESS(globe), FRAME(10)));
+    CHECK(picking);
+    UiRect beside = {g_lang_box.panel.x - 8.0f, g_lang_box.panel.y, 4.0f, 4.0f}, on[] = {beside, g_lang_box.close, g_lang_box.entry[ML_FR]};
+    for (int k = 0; k < 3; k++) {   /* the picker came 410 ms ago: pressed 100 ms after that, then 370 ms */
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400)), on[k], 310);
+        if (!picking || menu_lang_get() != ML_EN) FAIL("press %d, 100 ms after the picker came, found late: it is over", k);
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400), FRAME(10)), on[k], 320);
+        if (!picking || menu_lang_get() != ML_EN) FAIL("press %d, 100 ms after the picker came, found one poll late: it is over", k);
+        PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), FRAME(400)), on[k], 40);
+        if (picking || (k == 2) != (menu_lang_get() == ML_FR)) FAIL("press %d, 370 ms after the picker came, did nothing", k);
+        g_layout_cfg.menu_language = was;
+        ui_lang_use(ML_EN);
+    }
+    PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), KEY(ESCAPE), FRAME(10), FRAME(400)), globe, 310);
+    CHECK(ended && !picking);
+    PRESS_AGO(MI_QUIT, EVENTS(PRESS(globe), FRAME(10), KEY(ESCAPE), FRAME(10), FRAME(400)), globe, 40);
+    CHECK(ended && picking);
+}
+
+/* the question and the language picker: never both */
+static void test_picker(void) {
+    UiRect yes = confirm_place(MI_QUIT), globe = g_menu_hdr.lang_hit, row = row_place(MI_QUIT, MI_MENU_LANG);
+    CHECK(globe.w > 0.0f);
+    row.w *= 0.2f;
+    /* the button, or the row in File, opens the picker and ends the question; what was pressed for it does nothing */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(globe), PRESS(yes)));
+    CHECK(ended && picking && question < 0 && !strstr(picture, "Quit ALBW now?"));
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(row), PRESS(yes)));
+    CHECK(ended && picking && question < 0);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(globe), FRAME(10), KEY(ESCAPE), FRAME(10), PRESS(yes)));
+    CHECK(ended && !picking && question < 0);
+    /* the pointer over the button is on its way */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), HOVER(globe), FRAME(10), KEY(RETURN)));
+    CHECK(g_quit_req);
+    /* from the first row the keys lead to the button: the update's question ends */
+    RUN(MI_UPD_INSTALL, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(UP), FRAME(10), KEY(RETURN), FRAME(400), KEY(RETURN)));
+    CHECK(ended && !installs && question < 0);
+    /* a language picked with a question asked before: the next question is asked in it, and answered */
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(globe), FRAME(400), KEY(DOWN), KEY(DOWN), KEY(RETURN), FRAME(10)));
+    CHECK(ended && !picking && question < 0 && menu_lang_get() == ML_FR);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10)));
+    CHECK(question == MI_QUIT && !strstr(picture, "Quit ALBW now?") && strstr(picture, TR(LABEL, "Quit ALBW now?")));
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+    CHECK(g_quit_req);
+    g_layout_cfg.menu_language = 0;
+    ui_lang_use(ML_EN);
+}
+
+/* every question in every language, in a large window and in small ones, where it takes the row's width and its buttons
+ * stand below it: in view, its Confirm answers it, a press on its words does neither that nor end it */
+static void test_languages(void) {
+    static const int rows[] = {MI_QUIT, MI_RESET, MI_BIND_RESET, MI_SET_LOAD, MI_UPD_INSTALL, MI_LANG};
+    static const struct { int w, h; float display; } win[] = {{1280, 720, 1.0f}, {640, 480, 1.0f}, {640, 480, 1.5f}, {400, 240, 1.0f}};
+    for (int w = 0; w < 4; w++) {
+        int below = 0;
+        size(win[w].w, win[w].h);
+        display = win[w].display;
+        for (int lang = ML_EN; lang < ML_COUNT; lang++)
+            for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+                int mi = rows[i];
+                ui_lang_use(lang);
+                saves();
+                choose("a");
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(10), FRAME(400)));
+                if (question != mi || shown != 1) FAIL("%s, window %d, row %d: its question does not stay", menu_lang_key(lang), w, mi);
+                const UiRowLayout *r = &g_menu_wl.rows[g_menu_sel];
+                UiRect yes = r->confirm_btn, text = r->label;
+                if (yes.y >= text.y + text.h) below++;
+                text.w *= 0.2f, text.h *= 0.5f;
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(text), FRAME(10)));
+                if (question != mi || acted(mi)) FAIL("%s, window %d, row %d: a press on the question's words", menu_lang_key(lang), w, mi);
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), PRESS(yes)));
+                if (acted(mi) != 1) FAIL("%s, window %d, row %d: its Confirm did nothing", menu_lang_key(lang), w, mi);
+            }
+        if (w == 0 ? below > 0 : w >= 2 && !below) FAIL("window %d: %d questions with their buttons below", w, below);
+    }
+    display = 1.0f;
+    /* ... and in every size that a window or a phone has it can be seen (menu_confirm_visible), so that an answer counts */
+    for (size_t k = 0; k < sizeof usual / sizeof *usual; k++) {
+        size(usual[k][0], usual[k][1]);
+        for (int lang = ML_EN; lang < ML_COUNT; lang++)
+            for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+                ui_lang_use(lang);
+                saves();
+                choose("a");
+                RUN(rows[i], EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN)));
+                if (acted(rows[i]) != 1) FAIL("%s, %d x %d, row %d: no answer possible", menu_lang_key(lang), usual[k][0], usual[k][1], rows[i]);
+            }
+    }
+    size(1280, 720);
+    ui_lang_use(ML_EN);
+    saves();
 }
 
 /* Enter on a search result shows its section: a click in the same poll was aimed at the results */
@@ -1205,7 +1333,7 @@ static void test_save_sets(void) {
     CHECK(!restarts && LIVE("a0", "live1", "common") && albw_list_subdirs(at("save-backup"), bk, 1) == 1 &&
           holds(at("save-backup/%s/Save_0.bin", bk[0]), "live0"));
     char want[160];
-    snprintf(want, sizeof want, "Some saves were switched; the old ones are in save-backup/%s", bk[0]);
+    snprintf(want, sizeof want, "Only some saves were replaced; the old ones are in save-backup/%s", bk[0]);
     if (strcmp(g_menu_note, want)) FAIL("note \"%s\"", g_menu_note);
 
     /* ... or removed, where there was none: with a backup of the others the note says that; without one (there were no saves)
@@ -1219,7 +1347,7 @@ static void test_save_sets(void) {
         RUN(MI_SET_LOAD, SWITCH);
         fault(0, 0, 0), no_remove = 0;
         CHECK(!restarts && holds(at("save/savedata/Save_0.bin"), "a0") && holds(at("save/savedata/Save_1.bin"), none ? NULL : "live1"));
-        CHECK(none ? !strcmp(g_menu_note, "Cannot write Save_1.bin") : !strncmp(g_menu_note, "Some saves were switched", 24));
+        CHECK(none ? !strcmp(g_menu_note, "Cannot write Save_1.bin") : !strncmp(g_menu_note, "Only some saves were replaced", 29));
         snprintf(want, sizeof want, "cannot remove %s", at("save/savedata/Save_0.bin"));
         if (!strstr(said, want)) FAIL("no word of the file that is left: \"%s\"", said);
     }
@@ -1241,7 +1369,7 @@ static void test_save_sets(void) {
                            holds(at("save-backup/%s/Save_1.bin", b[0]), "live1") && holds(at("save-backup/%s/SaveCommon.bin", b[0]), "common");
                 int same = holds(at("save/savedata/Save_0.bin"), "live0") && holds(at("save/savedata/Save_1.bin"), "live1") && holds(at("save/savedata/SaveCommon.bin"), "common");
                 int all = holds(at("save/savedata/Save_0.bin"), "a0") && holds(at("save/savedata/Save_1.bin"), "a1") && holds(at("save/savedata/SaveCommon.bin"), "ac");
-                if (restarts ? !all || !kept : !same && (!kept || strncmp(g_menu_note, "Some saves were switched", 24)))
+                if (restarts ? !all || !kept : !same && (!kept || strncmp(g_menu_note, "Only some saves were replaced", 29)))
                     FAIL("fault %d, call %d%s: %d restart(s), backup %d, note \"%s\"", op, nth, stays ? " on" : "", restarts, kept, g_menu_note);
                 if (op != F_REMOVE && files_in(at("save/savedata")) != 3) FAIL("fault %d, call %d%s: a copy is left", op, nth, stays ? " on" : "");
             }
@@ -1286,6 +1414,9 @@ int main(void) {
     test_time();
     test_presented();
     test_selection();
+    test_picker();
+    test_picker_double();
+    test_languages();
     test_search();
     test_visible();
     test_expiry();

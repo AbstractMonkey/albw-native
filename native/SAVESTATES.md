@@ -11,7 +11,7 @@ save; ALBW_STATE_DIR overrides both), zlib
 compressed (~17 MB), loadable by any later run of the same binary. A state of another build is
 converted on load on a best-effort basis (section "Other builds" below): it may be refused, and
 across updates the game's own save file is the reliable way to keep progress. The slot list shows
-"(older build)" for those.
+"(other build)" for those.
 
 Each save also writes slot<N>.state.png beside the state (platform/qol_plat.c, `albw_ss_committed`,
 called by do_save after its rename). It holds both screens at 120 rows each, area-averaged in

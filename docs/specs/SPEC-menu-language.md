@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 is in review, its two reviews answered (14.2, 14.3); PR 2 is built on it** |
+| Status | **Rev 3 (2026-12-22): the review by another model family is answered (section 14). Admitted by the owner during the feature freeze on 2026-12-22. PR 1 (#198) and PR 2 (#200) are merged, their reviews answered (14.2 to 14.6); PR 3 is built on them, with the corrected English texts (14.7); its reviews are answered (14.8, 14.9); the row's English name (14.11, 14.13)** |
 | Base | branch `menu-event-order`, on `origin/master` @ `6408ed38` |
 | Asked for by | GitHub issue #193 (a Chinese-speaking player) and the project owner: the Esc menu in all in-game languages, easy to change for someone who cannot read an English menu |
 | Related | [SPEC-player-names-i18n.md](SPEC-player-names-i18n.md), [UI-BASELINE.md](../testing/UI-BASELINE.md), [AGENTS.md](../../AGENTS.md) sections 1, 2, 6, 10; for translators: [GLOSSARY.md](../../translations/menu/GLOSSARY.md), [STYLE-GUIDE.md](../../translations/menu/STYLE-GUIDE.md) |
@@ -145,13 +145,17 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
   modelled phones at the normal menu size *(computed)*.
 - **Room:** the header is filled from the right: X, button, search pill, then from the left the title, then the
   section tag. What does not fit is left out, in the order tag, title, search pill, arrow (next point). While a query is
-  typed, the pill takes 180 dp or what is left. This moves out of `menu_draw` into `ui_header_compute` in
+  typed, the pill takes 180 dp or what is left, and where a few letters would not show the button is the globe alone until
+  the search ends (400x240 at 150% in Portuguese). This moves out of `menu_draw` into `ui_header_compute` in
   `ui_layout.c`, so that a host test covers it.
 - **Cue without words:** unless the last input was touch (`g_input_hint_kind`), the button starts with a small `↑`
-  (in Inter already): Up leads here.
+  (in Inter already): Up leads here. A touch counts once the finger is lifted: without the arrow the button is narrower
+  and the search pill moves, and the tap that comes after a controller must meet what it went down on. (On Android the end
+  of a second finger, which does nothing, does not count while the first is down: `vpad_menu_finger`.) The same in the
+  picker, whose bottom line goes. A controller's button that opens the menu counts as well, before any press in it.
 - **With focus:** the look of a selected row (thicker outline and the solid bar at the left, so not colour alone) and
   the name in the bright text colour. No row is drawn as selected then. The detail card shows the Menu language row's
-  title and help, the footer only the actions that work there. Under the mouse it lights up as a tab does.
+  title (with its English name, 4.3) and help, the footer only the actions that work there. Under the mouse it lights up as a tab does.
 - **Touch area:** larger than the drawing: up to the panel's top edge, down to the tabs, half the gap to each side.
 
 **Ways in:**
@@ -242,7 +246,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - One column when title and nine entries fit the panel's height, else two columns with Auto across the top. If five
   lines still do not fit, all entries shrink equally. No scrolling.
 - **A bottom line shows the two buttons without words,** unless the last input was touch: the confirm button's name
-  with a tick, the cancel button's name with X, from `input_menu_labels` (keyboard: Enter, Esc). On Android the two
+  with a tick, the cancel button's name with X, from `input_menu_labels` (keyboard: Enter, Esc). The X has the
+  frame of the X above, so that it is not read as a button called X. On Android the two
   follow the game's layout, so a player cannot know them. It is left out where the entries would shrink for it.
 
 **Behaviour:**
@@ -264,6 +269,10 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - Opened during a search: closing returns to the query; choosing closes the search.
 - If saving fails, the language still applies for this run, and a note says: "The menu language could not be saved. It
   lasts until you close the game."
+- **A double click counts once:** for 350 ms after the picker opened or closed, a click or a tap does nothing. It counts when
+  it was made (`menu_confirm_event`), not when a slow picture let it be found (`menu_confirm_test`). A finger is
+  judged as it goes down (`vpad_menu_event`), whenever it is lifted, and for sliders, which act at once, too. The second one
+  would land beside the picker and close it, or on a row that came under the pointer ("Save state").
 - No "keep this language?" countdown: the way back is short and needs no reading.
 - The two script atlases (5.2) are loaded when the picker opens, for its two names. If one cannot be loaded, its entry
   reads "Chinese" or "Arabic" in Latin letters, and choosing it saves the setting but shows English for this run. The
@@ -279,15 +288,29 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 ### 4.3 Rows, and the wait for a key
 
 - **`MI_MENU_LANG` "Menu language"** in File, directly above Game language. Value: `"Auto: %s"`, or the own name.
-  With a long name the value gets smaller, like a button, instead of being cut. Accept, Left or Right open the picker;
+  **The label has its English name behind it in every other language,** for who cannot read the menu: "Menüsprache (Menu
+  language)", "菜单语言 (Menu language)"; in English only "Menu language" (`menu_lang_label`; asked for by the maintainer, #201).
+  The same as the detail card's title, for the row and for the globe button with focus, and in search results; the picker has
+  no title. The bracket is no text to translate, and the space in it is a no-break one: with two lines it has the second to
+  itself. In Arabic it stands at the left of the label and reads from left to right. The search finds the row by "menu
+  language" in every language, and both language rows by the shown own name and by the English one, in the English menu too.
+  The value's box has half the row (`UI_ROW_PICK`), or less where the label needs the room and the value leaves it; with a long
+  name the value gets smaller, like a button, instead of being cut. **The label is never cut** (`ui_pick_place`): where it
+  would be, it has the whole width, one line or two, above the value, and the row gets as high as that needs; in a list too low
+  for that its letters get smaller, down to those of a menu of 100%, and last the value gives way. In a low and narrow window
+  (400x240 at 150%) it has the line of its own first, as the game language's. A changed setting then shows only its reset
+  button, not the dot too, whose room the label needs. This holds from 320x200 on; in a window lower than 132 units (238 px
+  at 150% with a display scale of 1.5) no list shows a whole row.
+  Accept, Left or Right open the picker;
   reset goes to Auto. Help: "Language of this menu. Auto: the game language if
   you chose one, else the language of your computer or phone. Changes at once."
 - **Game language** shows own names (the picker's table) instead of "French", "German" ...; "System" stays,
   translated. It is not called Auto, because it does something else: it never looks at the menu's language.
   `"%s (USA ROM: English)"` becomes one format. The restart confirmation is unchanged. The log line at `menu.c:1540`
   prints the `layout.cfg` key instead of the name.
-- **One helper for both rows,** `menu_lang_shown_name(lang)`: the own name, but the English name ("Chinese") while
-  English is forced for the bug report (D5). The own names do not pass `albw_tr`, so forcing English alone would put
+- **One helper for both rows, the button and the picker,** `ui_lang_name(lang)`: the own name, but the English name
+  ("Chinese") where its letters did not load, and (`menu_lang_shown_name`) while English is forced for the bug report (D5).
+  The own names do not pass `albw_tr`, so forcing English alone would put
   "简体中文" in the report.
 - **A row that waits for a key** ("Press key...") must let go of someone who cannot read it. The menu bug PR (section 7)
   does that: with a keyboard target the controller's cancel button ends the wait; **a mouse click ends it for either
@@ -318,8 +341,8 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 | Font | Noto Sans SC Medium 2.004, SIL OFL 1.1 | Noto Kufi Arabic Regular, as today |
 | Characters | those in `zh.po`, the four of 简体中文, the Chinese column of `GLOSSARY.md` and the nine full-width marks of `STYLE-GUIDE.md`, less what Inter has | today's 127 forms and `، ؛ ؟` |
 | Atlas | one-channel SDF, 32 px em, range 4, padding 2, 1024 wide, height in steps of 16 | one-channel SDF, 27 px em, 512x512 (rows to 310 are used) |
-| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the drafts of the seven translations (branch `menu-translations`, 2026-12-23): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
-| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; 211 characters (PR 2) are 1024x320, 150 KB packed and 0.96 MB of text *(measured)* | `menu_font_ar.h`, as today |
+| Size | 502 characters: 1024x752, 752 KB, 359 KB packed; 700: 1024x1024, 1 MB, 528 KB packed *(measured)*. With the seven translations (PR 3): 509 characters, 1024x736, 736 KB, 364 KB packed *(measured)* | 256 KB (1 MB today, as RGBA) |
+| File | `menu_font_zh.h`: glyph boxes and the packed atlas as a C array, like the other two; the 509 characters are 2.4 MB of text *(measured)* | `menu_font_ar.h`, as today |
 
 - **One channel, not Inter's four:** in a copy of the shader's formula it was as good at 12 to 31 px, at a quarter of
   the memory.
@@ -367,7 +390,7 @@ python3 tools/gen_menu_font.py --chinese NotoSansSC-Medium.otf
 
 It reads `zh.po` and the glossary itself; without the font's path it says where the file comes from. The other two atlases
 do not depend on the translations. `menu_font_test.c` checks all three headers: every character once, boxes inside the
-atlas and apart, unpacks to the stated size.
+atlas and apart, unpacks to the stated size; and that every character of every translated text is in one of them.
 
 Builds, CI and translators never run it. The host test checks that every character has a glyph, not that a rebuilt atlas
 is the same bytes.
@@ -449,7 +472,8 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
 
 - **Names from outside the translations** can be a sign alone or end with one: the keys `[`, `]`, `Keypad +`, `Keypad (`,
   a device `[USB] Pad`. By the rules above 26 of SDL's 247 key names would be drawn wrong, `[` as `]`. So the names of
-  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`): in an Arabic menu it puts them
+  keys, devices and save folders go into a text through `UI_NAME()` (`ui_layout.h`), and so do the reasons in English behind a
+  message (`thread 3 is busy: file` has a colon, `unknown action "JUMP"` ends with a quote): in an Arabic menu it puts them
   between U+2066 and U+2069, and `rtl_ui_line` treats what stands there as letters of one run and leaves the two marks
   out. A line in the middle of a name has neither mark; `UiWrapLines.in_name` tells it apart. In other languages, in the
   bug report, and for a name with Arabic or Hebrew letters nothing is added.
@@ -461,7 +485,7 @@ int  ui_text_visual(const char *s, int max_bytes, uint16_t *v, int cap);  /* 5.4
   `ui_draw_wrapped_text`); the cut is at the left end, and the signs directly before it go too: a path cut at `~/save-`
   would be drawn as `…-~/save`. In a toast and in the title hint the first part goes on the right. A row's violet
   "changed" dot (`menu.c:2702`) goes to the right end of the label, with the text to its left. The picker does not swap
-  (4.2).
+  (4.2), nor does "Paused" at the right of the preview card, whose badge stays at the left (`ui_text_at_right`).
 - **Signs keep their direction:** the arrows `<` and `>` of a row, X and the FPS pill are drawn left to right in every
   language (`ui_text_sign`); in a right-to-left line `<` would be drawn as `>`. What is typed into the search has its own
   direction, as a name has: the caret after `volume` would stand before it otherwise.
@@ -501,6 +525,7 @@ int  menu_lang_linux_list(const char *language, const char *lc_all, const char *
 int  menu_lang_resolve(int setting, const char *albw_language, int game_language,
                        const char *const *system_tags, int n, const char **why);
 const char *menu_lang_own_name(int lang);
+const char *menu_lang_english_name(int lang);
 const char *menu_lang_shown_name(int lang);   /* 4.3: the own name, or the English one while English is forced */
 const char *menu_lang_key(int lang);     /* "fr": the layout.cfg value */
 ```
@@ -619,7 +644,8 @@ msgstr "Titre"
   "Medium", "High". Another is added when a language needs one: change `TR` to `TRC` and run `update`.
 - The script puts in the no-break spaces of French, German and Spanish; volunteers type normal ones. In a `c-format` text
   it parses the conversions first: **only a literal percent sign (`%%`) gets a no-break space before it,** never `%s` or
-  `%d`. In a plain text every `%` is literal.
+  `%d`. In a plain text every `%` is literal. A percentage that the code writes goes through `ui_percent`, whose format is a text
+  like any other (`%d %%` in French).
 
 | Command | Does |
 |---|---|
@@ -638,26 +664,36 @@ so no relocations at load). One text per line, so that a diff can be read. About
 | Slot | Where | When too long |
 |---|---|---|
 | `TAB` | section names | common size down to 11 px |
-| `LABEL` | row label; the detail card's title | cut |
-| `VALUE` | value pill | cut |
-| `PILL` | "Default: %s", conflict line | cut |
-| `HELP` | detail card, wrapped | cut at the card's end |
-| `NOTE` | result of an action | two lines in the inspector card, where the "Default" pill gives way while a note shows; one line in the compact card and the footer, as today |
-| `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px |
-| `LEGEND` | footer, zoom pill | whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays |
+| `LABEL` | row label; the detail card's title | its box takes the room that a short value leaves; smaller, down to 12 dp (title: 11); two lines, at a size that breaks no word if there is one ("Menüspra / che"); cut |
+| `VALUE` | value pill | the pill takes the room that the label leaves; a smaller margin; smaller, down to 11 dp; cut. **A date is never cut:** `2026-12-22 14:05 (other build)`, `12-22 14:05 (other build)`, `12-22 14:05` |
+| `PILL` | "Default: %s", conflict line | smaller, down to 11 dp; cut |
+| `HELP` | detail card, wrapped | the card's title goes (the row says the same), then smaller, down to 11 dp, then the "Default" pill goes; cut at the card's end, with "…" |
+| `NOTE` | result of an action | as many lines as the card has, in the place of the "Default" pill, then as the help; in the footer smaller, then two lines, and then smaller still, down to 9 dp, before the end is cut (`ui_footer_note`: a Chinese note at 150% in a window of 640x480). It goes when another row is selected |
+| `BUTTON` | Confirm, Cancel, Restart, name-box buttons | smaller, down to 10 px; an armed row's: see below |
+| `LEGEND` | footer, zoom pill | smaller, down to 11 dp; then whole pieces between `   \|   ` drop out, the one before the last first; the last piece (Close) stays. The warning of lost progress (6.4): two lines, then smaller down to 9 px; never cut |
 | `PAUSE` | the pause pages' help line (`pause_help`, `pause_view.c:131`; parts joined by four spaces) | smaller, as today |
-| `BADGE` | preview and slot badges | the badge is as wide as its text, cut at the card |
-| `TOAST` | toast name and value | cut |
+| `BADGE` | preview and slot badges | the badge is as wide as its text; a little smaller (10 dp); a date as in `VALUE`; cut at the card |
+| `TOAST` | toast name and value | smaller, down to 11 dp; cut |
 | `ENTRY` | the picker's Auto entry | all entries smaller, down to 11 px |
 | `CARD` | shader card, title hint, update notice | smaller, then cut |
 | `NAME` | name-box title, notes, hint | `ui_ne_legend`, which also splits after `، ` and `，` |
+
+"Smaller" never means under 13 dp in Chinese or 12 dp in Arabic (`ui_least_dp`). A row with arrows whose values can be long
+(`UiRowSpec.wide`) has one width for all of them, worked out from its label, so that the arrows stay under the pointer. The
+detail card of an upright phone is up to 112 dp high instead of 72.
+
+**A question and its buttons** stand side by side where the question is whole there and the buttons' texts are at least 10 dp
+high. Else (`ui_question_place`) the question gets the row's whole width, in one line or two, and the buttons stand below it:
+the row grows as far as the list's height allows, the rows after it move down, and the menu keeps it in view as long as the
+question waits (`menu_place_rows`). Without room for buttons of 14 dp below it (560x120) they stay beside it. In a low and narrow window the game language's row has a line for its label too, armed or
+not, so that its arrows stay under the pointer. Upright phones and small windows of the compact style had that already.
 
 **One source for the boxes.** Today `menu_draw` works out the detail card's boxes itself, `ui_osd_draw`,
 `ui_draw_prewarm_card`, `menu_update_banner`, `plat_qol_slot_preview` and `ui_draw_live_preview` theirs, and
 `menu_help_fit_test.c` copies the card's arithmetic by hand. A host test can reach none of them. So `ui_layout.c` gets
 `ui_detail_compute` (title, pill, note and help boxes) and `ui_slot_box(slot, metrics, layout)` (toast, zoom pill, card,
-notice, badges). The drawing code, `menu_text_test` and `menu_help_fit_test` all call them. In PR 1 they give today's
-boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
+notice, badges). The drawing code, `menu_text_test` and `menu_help_fit_test` all call them. In PR 1 they gave the
+boxes there were, which the unchanged screenshots proved; PR 3 fits the texts (the table above).
 
 ### 6.4 Changes to the code around the texts
 
@@ -669,8 +705,8 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | `"Press"` (A) `"or Enter"` on the title | one text, `"Press {A} or Enter"`, split at `{A}` |
 | Conflict list joined by `", "` | the separator is a text of its own (`، ` in Arabic, `、` in Chinese) |
 | Toggle colour by `strcmp` | `UiRowSpec.on` |
-| Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 folder name too long. The menu writes the date (`2026-12-22 14:05`) and "older build". `albw_ss_slot_info` stays for its tests |
-| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), cannot save now and cannot load now (trying again can help), cannot save in this run, unavailable. In English the toast is the log's sentence, word for word (`ss_load_mem_test`). The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are. Both functions have weak default bodies in `platform.c` (-2, nothing to say) for programs without save states |
+| Slot text `"empty"` | `int albw_ss_slot_when(int slot, int64_t *when, int *older)`: 0 empty, 1 filled, -1 the folder's path is too long. The menu writes the date (`2026-12-22 14:05`) and "other build" (it knows only that the build is another one). `albw_ss_slot_info` stays for its tests |
+| Red toast by word search | `int albw_ss_note_kind(int *slot, const char **reason)`: none, saved, saved for this run only, loaded, cannot save, cannot load, cannot load because the slot is empty (the usual one, so all of it is translated), cannot save now and cannot load now (trying again can help), cannot save in this run, unavailable. In English the toast is the log's sentence, word for word (`ss_load_mem_test`), except for a state of this run only: the toast says that first, because its end can be cut. The toast says the outcome in the menu's language and adds the English reason (after a save: the state's size). `g_note`, the log and the window title stay as they are. Both functions have weak default bodies in `platform.c` (-2, nothing to say) for programs without save states |
 | "Updated to ..." | the texts the launchers send (`Updated to X`, on Windows with ` (backup in FOLDER/)`, `Rolled back to X`, `Update to X failed to start - went back to Y`) are recognised and shown translated; others as they come. Launchers keep sending ASCII English |
 | Buffers | one constant per kind in `ui_layout.h`: `UI_LABEL_BYTES` and `UI_VALUE_BYTES` 192, `UI_NOTE_BYTES` 384, `UI_TOAST_BYTES` 96 / 192, `UI_LEGEND_BYTES` 400. Every buffer that holds shown text uses one, also `def_txt`, `conf_txt`, `msg`, `pnote` (`menu_draw`), `shown` (the language row), `txt` (`menu_update_banner`), `zbuf` (`ui_osd_draw`), `v` (`ui_ne_legend`), `hint`, `badge_txt` and those of `qol_report_text` (`qol_plat.c`), `lbl` and `val` (`menu_search_items`) |
 | `snprintf` into them | `ui_fmt()` (`menu_lang.h`, so that `update_ui.c` has it too): the same, checked by the compiler, and a character cut at the end is removed. At every level: a list cut inside a letter and then put into "Shared key with: %s" cannot be repaired from outside |
@@ -679,7 +715,55 @@ boxes, which the unchanged screenshots prove; the two-line note comes with PR 3.
 | "Controller", for one without a name | `input_active_pad` gives "" and the row shows `TR`; a name from SDL is never translated; the log keeps English |
 | Bug report | `qol_report_text` runs under `menu_lang_force_english(1)`, which also makes the two language rows give English names (4.3), and adds `menu language: zh (set)` |
 
-**No English label or value is renamed** (Game language showing own names, 4.3, is part of the picker). What is unclear
+**What a question may cost.** Five questions can lose unsaved progress: game language, reset, quit, save folder, update.
+While one waits, the footer says "Unsaved progress will be lost!" and nothing else but Confirm and Cancel with their keys
+(`menu_loss_question`, `menu_loss_keys`; a finger has the row's buttons), so the question itself stays short and says what
+happens. `ui_warn_lines` puts both on one line, or on two where that lets them be larger, down to 9 px; if not even that
+fits (a window of 400x240) the keys go and never the warning. `menu_rows_test` fails on a new question without a ruling,
+`ui_layout_test` measures the footer in every window and menu style.
+
+**When a question is answered, and when it is over** (branch `menu-questions`). An answer counts if it was made when the
+question had been seen for 350 ms (`menu_confirm_ready`): the second press of a double press is none, nor is one that was only
+found late, after a slow picture or a slow disk.
+
+- **When it was made:** SDL's timestamp of the event; a tap's is the finger's down. A timestamp after the start of this poll,
+  or more than 2 s before the last one, only says that the event came since that one (`menu_confirm_event`).
+- **Since when the question is seen** (`menu_confirm_shown`): since the first buffer swap that worked with the question's first
+  words (in Arabic the right end of its box) and most of its Confirm button in the window and in the list
+  (`menu_confirm_visible`), the window not minimized, hidden or covered, and the focus not lost. After any break the time starts
+  again. Nothing keeps an answer away for ever: a press shows that somebody is there although the window manager gives no focus,
+  and if no swap has worked since the menu opened the question is taken for seen 2 s later.
+- **With separate windows** a key pressed in the one without the menu answers nothing: the menu's window comes to the front and
+  the question has to be seen again. If the focus stays where it was, the next key counts.
+
+The question is over when another row is selected or pressed, when the section, the search or the language picker is opened, when
+the list is scrolled, and 3 s (save folder) or 8 s (update) after it was first seen, by the time of the press too
+(`menu_confirm_check`). The pointer selects no row while a question waits: on its way to Confirm it passes over others.
+
+**What "Replace saves & restart?" does** (`set_load`, `set_switch`). The game's own saving is held first (`albw_save_hold`,
+`native/sdk/fs.c`); while it is under way nothing is switched ("Backup failed: save files left unchanged"). The folder's files
+are copied beside the game's as new files (`NAME.new`, or `NAME.new2` and so on if that name is taken), the game's are backed up
+where they differ, then the copies take their places by rename. If one cannot, those before it are put back; if that fails too,
+the note says "Only some saves were replaced; the old ones are in save-backup/%s". A read error is neither "the same" nor "not
+there": it stops the switch. A save file that is a symbolic link stops it before anything is written ("Cannot write %s"); the
+folder `savedata` may be one.
+
+| Text | Was | Now |
+|---|---|---|
+| update | Quit & install %s? (unsaved progress is lost) | Quit & update to %s? / Quit & update now? |
+| save folder | Apply save set & restart? | Replace saves & restart? |
+| reset, a controller with bindings of its own | Reset this controller's bindings? | Remove controller's own bindings? (footer: Remove own bindings?) |
+| reset, the shared bindings | Reset bindings for all controllers? | Reset shared controller bindings? (footer: Reset shared bindings?) |
+| their notes and toasts | one toast, "Defaults restored", for all | one each: own bindings removed, shared bindings reset, defaults restored (keyboard only) |
+| one binding of a controller's own reset | %s reset (saved (this controller)) | %s uses the shared binding again (saved); the toast shows that binding |
+| save state of this run only | Saved state %d (%s) - this run only | This run only: state %d saved (%s) |
+| save into a slot that holds a state | %s: save here (replaces this slot) | %s: replace this state |
+| reload `input.cfg` | Cannot read %s (defaults kept), for everything but a perfect file | what happened: no file (defaults), some lines skipped (which), unreadable (nothing changed). A read error counted as the end of the file; now nothing changes |
+| help with controller buttons, slot hint | "A" and "X" | the names on the player's controller (`input_menu_labels`), as in the footer |
+| update status | not drawn: an action row has no value box; values with "(Enter: ...)" | drawn, and short enough for the box |
+
+**No English label or value of a setting is renamed** (Game language showing own names, 4.3, is part of the picker). Questions,
+notes, help, toasts and results are corrected where they were not true (the table above; section 14.7). What is unclear
 in English gets a clearer help text, in PR 1, before seven languages copy it, and a `TR:` comment that tells translators
 what the label means. A help line quotes a value in the row's own word.
 
@@ -691,7 +775,7 @@ what the label means. A help line quotes a value in the row's own word.
 | Menu UI scale | Size of this menu (80% to 150%). |
 | Pause menu layout | Workspace: the sections at the side. Compact: the sections in a bar on top. |
 | On-screen controls | On-screen buttons for touchscreens. Auto hides them when a controller is used. |
-| A binding row that can be hold-to-toggle | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). (Kept short: on an upright phone the card shows three lines. Without the word "start", which would bring every binding up in a search for it.) |
+| A binding row that can be hold-to-toggle (`A`, `X`: the controller's own names) | Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). (Kept short: on an upright phone the card shows three lines. Without the word "start", which would bring every binding up in a search for it.) |
 | Walk | Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go). |
 
 `TR:` comments at least for: those labels, the value "In game", "Camera zoom out" (the distance of the camera), "Warming
@@ -700,7 +784,7 @@ Graphics Shaders", "Shared key with: %s" (a key **or** a controller button), "(t
 ### 6.5 What stays in English
 
 On an allow-list in `gen_menu_lang.py`, each with its reason: "ALBW Workspace", the FPS pill, GitHub, VSync, 1x
-(400x240) and the like; key and button names as `input.cfg` and SDL write them; the touch buttons (A, B, START, MENU
+(400x240) and the like; the picker's "Enter" and "Esc", there only (4.2); key and button names as `input.cfg` and SDL write them; the touch buttons (A, B, START, MENU
 ...); device names, paths, versions; error reasons from SDL, the system, `input.cfg` and save states; the warp area
 and enemy names in Advanced (developer tools; the official area names would need someone with each version).
 
@@ -762,7 +846,8 @@ fails on:
   `?` without `¿` in Spanish, a half-width comma next to a Chinese character;
 - a string literal passed to `ui_text*`, `ui_osd_toast`, `menu_set_note`, or written into a label, value or legend,
   without one of the macros of 6.1 and not on the allow-list; also one that a function that draws keeps in a variable, or
-  gets from a helper;
+  gets from a helper. Every function of `ui_draw.c` and `ui_layout.h` that takes a text is on its list (the script's test
+  compares them);
 - the text of an `N_`, `NC_` or `NF_` shown without `TRV` or `TRFV`: a table's, a header's, or one that a function returns;
 - shown text compared in code;
 - a `TR:` comment that reaches no text, or also a text that is used elsewhere;
@@ -770,12 +855,8 @@ fails on:
 - `menu_lang_data.h` that differs from a fresh one.
 
 **`native/platform/test/menu_text_test.c`** (new, with `ui_line.h`), for every language and text:
-- every character has a glyph after shaping: none falls back to `?`; the nine picker names too;
-- it fits its slot's box, computed by the functions that draw it (`ui_workspace_compute`, `ui_header_compute`,
-  `ui_lang_picker_compute`, `ui_detail_compute`, `ui_slot_box`, `ui_ne_layout_compute_page`), at UI scale 100% in
-  1920x1080, 1280x720, 1280x800 handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2)
-  both ways round. Where the English does not fit either, the translation may be no wider (`HELP`,
-  `NOTE`: no more lines) than the English;
+- (that every character has a glyph after shaping, the picker's names included, is checked by `menu_font_test.c`;)
+- (that it fits its slot's box is checked by `menu_fit_test.c`, below;)
 - the name box's buttons and legend fit in every menu language on both pages, **the Latin-only page with the Arabic and the
   Chinese menu included,** also at 300x400 and at 800x288 with density 2, each at 150%; a legend split in Chinese and in
   Arabic gives two valid lines with nothing lost but the space after the mark;
@@ -805,6 +886,32 @@ fails on:
 | `Emulation speed 100%` | `Emulation speed 100%` |
 | `aa = [ (aa aa)`, the key `[` with `UI_NAME()` | `(aa aa) [ = aa` |
 
+**`native/platform/test/menu_fit_test.c`** (new): every text fits its slot's box in every language, computed by the functions that
+draw it (`ui_workspace_compute`, `ui_detail_compute`, `ui_slot_box` and the fitting ones of 6.3), in 1920x1080, 1280x720, 1280x800
+handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.625, 2) both ways round, in both menu styles:
+- the rows as the menu makes them (its own code, through `menu_rows_test.c`) with the real translations, in 31 settings that show
+  each value, question and scope: label, value, buttons, the detail card's title, pill and whole help text, at a menu size of
+  100% and 150%; a label, value or pill that no setting shows is a fault; once for the desktop's rows, once for Android's;
+- the arrows of a row stand still whatever its value;
+- a question: whole, its buttons whole and at least 10 dp, all of the row to be seen as soon as it comes up at the lower end of
+  the list, no box over another, a click on each button reaches it. This, the arrows, the warning and the label and value of the menu language's row (14.11) also at 400x240 and at
+  640x480 with a display scale of 1.5: other rows are cut there in English too (13);
+- the footer: no piece cut, the last there, never the last alone; the warning of lost progress whole, with its keys, not under
+  10 dp (Chinese 13, Arabic 12); section names; at 100% and 150%;
+- a note in the footer, at 100% and 150%: whole where the English one is;
+- notes in the detail card, toasts, badges and cards at 100%, with the examples of their comments and the longest button names (`fit-list`). Where the
+  English does not fit either, the translation may take no more room than the English;
+- each is shorter than its `UI_*_BYTES`.
+
+- the name box: its title, note, buttons and legends, on the three pages, with no controller and with the longest button names, also at
+  300x400 and at 800x288 with density 2, each at 150%.
+
+- the header while a search is on, in every language, in the windows above and in the twelve sizes of 14.11 at 80 to 150%: a
+  box with room for a few letters, and the globe button; the name in it only left out then.
+- no word in two in a label that smaller letters keep whole (6.3), in boxes just wide enough for its longest word.
+
+The header and the picker are in `ui_layout_test`; `menu_text_test` has the name box in more windows, with sample texts.
+
 **`native/platform/test/menu_atlas_test.c`** (new): the part of `ui_draw.c` that draws text, with a mock GL. The loader,
 one case each: unpacking fails (no GL call); `glGenTextures` gives 0; the new texture cannot be bound (no write at all); the
 upload reports an error; an error was pending before (not the loader's); all well. After each: binding, active unit and
@@ -814,22 +921,27 @@ the shader's text as C++), with and without a halo; the textures go and come wit
 wrapped anew when text, size, width or language change.
 
 **`native/platform/test/menu_lang_test.c`** (new): the tables of 3.2; tags; the lookup (found, missing, context,
-English); `menu_lang_force_english`.
+English); `menu_lang_force_english`; `plat_system_languages` from the environment and from SDL's list, compiled as Linux, Windows and Android do.
+
+**Of the English source** (6.4): `menu_rows_test` (which questions warn, the keys, help and slot hint with a PlayStation
+controller's names, the notes and toasts of the resets and the reload, the F4 row's help, the update status row has a value
+box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a partly wrong and an unreadable `input.cfg`).
 
 **Existing tests:**
 
 | Test | Add |
 |---|---|
 | `layout_test.c` | `menu_language` read, written, missing, bad |
-| `ui_layout_test.c` | glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight, inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
+| `ui_layout_test.c` | what goes first where a text is too long (6.3): labels, footer pieces, the detail card, value boxes; percent signs; glyph count and atlas size; header: in every style, section, window of the test's list, UI scale 80 to 150%, touch on and off: button present, whole own name for all eight (the globe alone only in a search that needs its room), inside the header, clear of X and pill, hit at its centre and in its touch area. On the phones at 100%: button and X at least `touch_px` high, the name at least 11 Android dp, the search pill there. Picker: nine entries and the bottom line inside the panel, none overlapping, hit at their centres; on the phones at least `touch_px` high with text of at least 11 Android dp |
 | `name_event_test.c` | **The real code in place of its stand-ins:** `menu_move`, `menu_switch` (into the event block it takes from `menu.c`), a menu with all sections, `menu_touch_*`, and in the Android variant the real `vpad_menu_event`. Picker opened, chosen from and closed by keys, controller, mouse and finger; from the rows, a search with results, a search without, an armed prompt. Closing it leaves the menu open and the setting alone; focus back where it was opened from. Up from the first row, Down from the last; Tab, Shift+Tab, LB and RB, then Up, from the middle of Controls and from both searches. Nothing but accept acts on the button; Left / Right at the picker's edges. During a wait for a key, for either target, a click on the globe ends the wait and opens nothing. An atlas that fails: English for this run, the setting kept |
-| the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works |
+| the same, Android variant | finger down and up on an entry; down, slide to another entry, up; down, cancel; a second finger; a finger already down when the picker opens, then moved and lifted over an entry: nothing is chosen, and the next tap works; the second tap of a double tap on each entry, over rows and over sliders, lifted early and late; a tap anywhere on the button or an entry right after a controller's press, also with a second finger put down and lifted in between |
 | `update_ui_test.c`, `update_flow_test.c`, `pause_view_test.c` | they include one source file without `ui_layout.c`: `menu_lang.c` joins their compile line, so their exact English also tests the lookup |
 | `menu_help_fit_test.c` | `ui_detail_compute` in place of its copy |
 | `name_chars_test.c`, `native/arabic/test.cpp` | `Ã Æ Õ Ÿ` and their composed forms on the stock font (5.1); `rtl_visual_line` unchanged |
 | `ui_menu_check.py` | `menu_game_language()`; `MI_MENU_LANG` in `REQUIRED`, both platforms; `--android-lang-help` reads through `TR` and prints the two path texts in every language for `menu_help_fit_test` |
 | `qol_test.c` | search: folded accents |
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
+| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
@@ -1000,6 +1112,10 @@ Each has a default, so none stops the work.
 - SDL keeps only the language and the last part of a tag (`zh_Hans_HK` arrives as `zh` + `HK`), so Simplified Chinese
   with region Hong Kong counts as Traditional on Windows and Android.
 - With touch the header row grows, on a Windows laptop at the first touch.
+- In a window of 400x240 with a menu of 150% most labels and values are cut, in English too: a slider or two arrows leave the
+  label a few pixels. Less so at 640x480 with a display scale of 1.5. Only the questions and their warning are made to fit.
+- The English label "Reset controls to default" still says "default", though a controller's own bindings give way to the shared
+  ones; the translations do not (14.9), and the help and the question say it in English as well.
 - Binding rows show key names as `input.cfg` has them ("Return"), also where the help says "Entrée".
 - The Portuguese and Chinese words for Items, Gear and Pouch may differ from the fan translations the player adds.
 
@@ -1014,6 +1130,9 @@ build machine; medians of five runs of 300 draws, over the six sections):
 | font textures | 512 KB (and 1 MB once Arabic letters were shown) | 544 KB | 544 + 736 KB | 544 + 256 KB |
 
 Arabic costs up to 0.16 ms more processor time here. A phone is several times slower, so gate 4 has to be measured on one.
+
+**Measured with PR 3** (2026-12-23, the same machine and size, Controls, `drawtime 300`, five runs per language in turn):
+English 3.58 to 3.61 ms, Chinese 3.52 to 3.54 ms, Arabic 3.81 to 3.89 ms.
 
 **Not verified:** not checked on a device: the Android sizes, the cost of drawing,
 `SDL_GetPreferredLocales` from the 32-bit Windows loader and on Android. How an AppImage started from Steam sees `LC_ALL`
@@ -1120,3 +1239,118 @@ accepted, each shown by a failing test first.
 | F4 an Arabic text is cut too early, because a longer start can be narrower | the next four letters are tried too | 5.3, 8 |
 | F5 a name wrapped over three lines or more has its signs the wrong way round on the lines between | the lines know that they begin inside a name | 5.4, 8 |
 | F6 `menu_text_test` fails where `char` is unsigned, and its Chinese samples have characters without a glyph | ASCII words are asked for as such, the suite runs it with `-funsigned-char` too; every Chinese sample is checked for its glyphs first | 8 |
+
+### 14.7 The English source, before PR 3
+
+Reviewer family: OpenAI (Codex, GPT-6.3 Astra), two reviews of the first translations. What both found wrong in the English
+itself was checked against the code and corrected there first; the translations follow.
+
+| Finding | Ruling |
+|---|---|
+| questions that cost progress: the warning is cut, or missing | accepted: the footer (6.4) |
+| the reset of a controller removes its own bindings, or resets the shared ones | accepted: question, footer, help, notes, toasts |
+| "(older build)" | accepted: only the build's hash is compared |
+| "this run only", "replaces this slot" at the cut end | accepted: they come first |
+| "folder name too long" | accepted: it is the path; in the log it stays |
+| "(defaults kept)" | accepted, and a fault behind it: a read error counted as the end of the file |
+| A and X in help and slot hint | accepted |
+| "not a 120 Hz display"; the F4 help in the custom arrangement; the save set's help; "Zoom" | accepted |
+| the update status has no value box | accepted. The same holds for the values of all action rows ("Resume", "Open", "24 h", the date beside "Load state"): they are only searched, never drawn. Left as it is |
+| "Arabic names show only in Arabic" needs "the game" | the comment says so; each language writes it out |
+| "Cannot load state %d: empty" | stays: the comment says that the slot is empty |
+
+### 14.8 PR 3, two checks before its review
+
+At `71f77714`: the menu used as its players would, with injected events and pictures, and the code read, run and changed line by
+line to see what the tests notice. All seven findings hold, each shown by a failing test first (the French word aside).
+
+| Finding | Ruling | Where |
+|---|---|---|
+| "Search  /", but "/" needs Shift on a German, French, Italian or Spanish keyboard, and the event names the key without it | accepted: what key and Shift give together counts (`SDL_GetKeyFromScancode`), and the number pad's "/". In part for Arabic: SDL names the keys of a keyboard without Latin letters as an American one does, so the key at the place of the American "/" worked; now the one that types it works too | `menu_key_search` |
+| at 150% in a small window a Chinese note in the footer is cut, and with it the folder | accepted, and wider: the longest note (bug report saved) was cut in French, Italian, Spanish and Arabic too, where the English one is whole | 6.3 |
+| "Retour arrière : défaut" reads as "fault" | accepted: "par défaut" | `fr.po` |
+| opened with a controller, the menu names keys until the first press | accepted; older than this work | 4.1 |
+| the second tap of a double tap moves a slider, or presses a row when it is lifted after the 350 ms | accepted | 4.2 |
+| the first tap after a controller's press can miss the button or an entry | accepted | 4.1 |
+| eleven changed lines that no test notices | accepted: each is noticed now | 8 |
+
+### 14.9 PR 3, the second model's two reviews
+
+Author family: Claude (Anthropic). Reviewer: the second model family of 14.6 and 14.7. One review of the code, one of the texts;
+all findings are accepted, each fault of the code shown by a failing test first. The findings on armed questions (confirmed
+before they are drawn, hover, expiry, Back held down) and on the message of a failed copy of the saves are faults of the menu
+from before this work: they have a PR of their own, from `master` (branch `menu-questions`).
+
+| Finding | Ruling | Where |
+|---|---|---|
+| F3 questions and their buttons are cut at 400x240, and at 640x480 with a display scale of 1.5, both with a menu of 150% | accepted: a line of its own for the question. At 400x240 five of them were cut at 100% too (Italian, German, Spanish) | 6.3, 8 |
+| F6 Android: the end of an ignored second finger switches the hints to touch and moves the picker under the first | accepted: also the button, and a touch that is taken away | 4.1, 8 |
+| F7 `ui_text_from_left` and other new helpers are not on the script's lists | accepted: 22 helpers were missing, and the picker's functions; the test finds the next one | 8 |
+| ar, it, pt: "Reset controls to default" promises defaults that a controller with its own bindings does not get | accepted; French, German, Spanish and Chinese do not promise them. The English label had no comment and has one now; the label itself stays (13) | the `.po` files, glossary |
+| ar, zh: the help of Walk reads as if Link walked by himself | accepted: the press switches slow walking on and off. The other languages speak of the action | |
+| ar "Press button...": which button | accepted: the controller's; it fits | |
+| zh "swap interval 1 refused", "Both"; de "no frame interpolation here"; pt "Reset shared bindings?" | accepted | |
+| fr "Undo", "Remove controller's own bindings?", "Replace saves & restart?" | accepted: the questions are whole sentences now that they may take a line of their own | |
+
+No character is new: the Chinese atlas is the same. The questions were looked at in the game too, at 400x240 and at 640x480 with a
+display scale of 1.5, a menu of 150% and a controller, in all eight languages (Linux, llvmpipe); not on a device.
+
+### 14.10 Questions that wait: `menu-questions`, merged here
+
+The branch (#204) answers the findings on armed questions of 14.9 and was merged here twice. The first time, up to `bb7d60bb`,
+an independent check of it drove the real `menu.c` and `vpad.c` with
+random events and made every file operation of a save-folder switch fail in turn: no action without its own question, no save
+lost. Its findings, each shown by a failing test first:
+
+| Finding | Ruling | Where |
+|---|---|---|
+| F1 the pointer, on its way to Confirm, ends the question when it passes over another row | accepted: it selects none meanwhile | 6.4 |
+| F2 the test does not pin the 350 ms, and one of its checks cannot fail | accepted: 340 and 360 ms, a menu that cannot be drawn | 8 |
+| F3 a failed `fsync` counts as a copy | accepted: it is a failed one, as in `save_guard.h` | |
+| F4 a press made while the question's first picture hangs in the buffer swap answers it | accepted: the time starts after the swap (since then by the press's own time, below) | 6.4 |
+| F5 a file cannot take its place, and those before it cannot be put back: a mix of two save folders, and no word of it | accepted: the note names the folder in `save-backup/` with the old ones (one new text). A process that ends between two renames still leaves a mix; the old saves are whole in that folder | |
+| F6 Enter on a search result and a click in one poll: the click is looked up in the old picture | accepted, though older than this work | |
+
+The new text uses no new character.
+
+The second time, up to `693525a7`, with the answers to #204's two reviews:
+
+| Finding | Ruling | Where |
+|---|---|---|
+| a copy written into a `NAME.new` that was a link to the live save; a read error taken for the end of a file; a link that leads nowhere taken for no file | accepted: copies are always new files, an error stops the switch | 6.4 |
+| a press found late, after a slow picture or a slow list of folders, counts as an answer | accepted: the time it was made decides, the question's end too | 6.4 |
+| the question is taken for seen when the swap failed, or the window is minimized, covered, without focus or too small | accepted, with a way out where the system never says otherwise | 6.4 |
+| a key in the other of two separate windows answers | accepted: it brings the menu's window to the front | 6.4 |
+| the game writes a save while its folder is switched | accepted: its saving is held from before the copies to the restart | 6.4 |
+| a save that is a link is replaced, or its target is | accepted: no save folder is loaded over it | 6.4 |
+| a file that could not be removed again when the switch was undone is not mentioned | accepted: the log names it | 6.4 |
+
+No English text is new or changed, so the seven translations are the same. For a switch that cannot be undone #204 says "Some
+saves were switched"; here it stays "Only some saves were replaced", as translated. Found while merging: an Arabic question in a
+window of 100x200 (separate windows) could be answered though its beginning, at the right, was outside; and the same window has a
+place for the English question here, because its buttons stand below it (6.3).
+
+### 14.11 The row's English name
+
+Asked for by the maintainer (cmcrann), whose own draft of the menu's languages (#201) has it: the row in File always says "(Menu
+language)" too (4.3). `menu_fit_test` asks for the label, for the search in every language, for the order of the Arabic line,
+and for a label that is whole and has no word in two, in twelve windows at 80 to 150% and with a display scale of 1 and 1.5. It
+failed first: at 400x240 and 150% the row's label was cut in every language but Chinese, the English one too, once the setting was changed,
+and the German one was broken as "Menüspra / che" there and at 640x480 with a display scale of 1.5.
+
+### 14.12 The search box in a small window
+
+A check of the Windows build found no search box at 400x240 with a menu of 150% in Portuguese: "Português (Brasil)" and the
+arrow left about 63 px of the header, less than the 90 px a box needed, so what was typed did not show, though the search worked. The
+button is the globe alone there while the search is on (4.1). `menu_fit_test` failed first, at 140 and 150% in that window only.
+The same check found that no test noticed when a word was broken in two although smaller letters kept it whole (now `menu_fit_test`).
+
+### 14.13 The row's label in every window
+
+The review by another model family: the label was cut at 400x480 and 150% in Chinese, and at 640x240 with a display scale of 1.5 and
+150% in Portuguese; `menu_fit_test`'s twelve windows missed both. A sweep from 320x200 to 1300x800 (menu 80 to 150%, display
+scales, touch, Auto and chosen, eight languages) found 13,415 cut labels in 1.1 million rows (every 40 px) before the rule of 4.3, and
+none in 4.2 million (every 20 px) after it. `menu_fit_test` keeps a part of it that covers each layout. It also found the detail
+card's title cut in Arabic and Chinese at 80%: its two lines are higher than 34 dp there. Two smaller findings: the English menu's
+search did not find the shown "Français", and no test noticed when Android's languages were read as Linux's. The next
+review: a language chosen in a small window made the row higher than the list still showed; the list now scrolls to it.

@@ -212,6 +212,8 @@ static void vpad_menu_reset(void) {
     vp_m_scrolling = 0;
 }
 
+static int vpad_menu_finger(void) { return vp_m_active; }   /* one is down that the menu follows */
+
 static int vpad_menu_event(const SDL_Event *e) {
     if (e->type != SDL_EVENT_FINGER_DOWN && e->type != SDL_EVENT_FINGER_MOTION &&
         e->type != SDL_EVENT_FINGER_UP && e->type != SDL_EVENT_FINGER_CANCELED)
@@ -219,7 +221,7 @@ static int vpad_menu_event(const SDL_Event *e) {
     float x = e->tfinger.x, y = e->tfinger.y;
     if (e->type == SDL_EVENT_FINGER_DOWN) {
         g_ui_touch_seen = 1;
-        if (!vp_m_active) {
+        if (!vp_m_active && !menu_lang_click_early()) {   /* the second tap of a double tap does nothing, also when lifted later */
             vp_m_active = 1;
             vp_m_fid = e->tfinger.fingerID;
             vp_m_down_ns = g_input_ns;

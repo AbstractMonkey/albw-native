@@ -41,8 +41,23 @@ const char *albw_trf(const char *en) __attribute__((format_arg(1)));    /* the s
 
 void menu_lang_set(int lang);            /* ML_EN .. ML_ZH; anything else: English */
 int  menu_lang_get(void);
-const char *menu_lang_key(int lang);     /* "fr": the language as logs, reports and layout.cfg name it */
+const char *menu_lang_key(int lang);     /* "fr": the language as logs, reports and layout.cfg name it; "auto" */
 int  menu_lang_force_english(int on);    /* every lookup gives English (the bug report); returns the state before */
+int  menu_lang_english(void);            /* whether they do: the menu is English, or that is on */
+
+
+/* Which language the menu starts in (SPEC 3). setting: LayoutConfig.menu_language. For Auto: albw_language (the variable
+ * ALBW_LANGUAGE), when it names one of the eight; the game language chosen in layout.cfg (0: the system's); the first of the
+ * system's preferred languages that is one of the eight; English. *why: which of them it was, for the log. */
+int  menu_lang_resolve(int setting, const char *albw_language, int game_language, const char *const *system_tags, int n,
+                       const char **why);
+int  menu_lang_from_tag(const char *tag);   /* "pt-BR", "zh_Hans_CN", "fr_FR.UTF-8"; 0: none of the eight. Traditional Chinese is none */
+/* The system's preferred languages on Linux, from the environment (NULL or "": not set), in order. Returns their number. */
+int  menu_lang_linux_list(const char *language, const char *lc_all, const char *lc_messages, const char *lang,
+                          char out[][24], int max);
+const char *menu_lang_own_name(int lang);       /* as its speakers write it: never translated */
+const char *menu_lang_english_name(int lang);   /* where the own name cannot be drawn */
+const char *menu_lang_shown_name(int lang);     /* the own name; the English one while English is forced (the bug report) */
 
 /* snprintf for a text that is shown: a character that the end of the buffer cuts through is left out whole */
 int  ui_fmt(char *buf, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
