@@ -277,11 +277,14 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - The two script atlases (5.2) are loaded when the picker opens, for its two names. If one cannot be loaded, its entry
   reads "Chinese" or "Arabic" in Latin letters, and choosing it saves the setting but shows English for this run. The
   same holds at start-up. A menu of question marks never appears.
-- **Fingers:** on Android they stay with `vpad_menu_event` (`vpad.c:203`), whose rules remain: act on release, not
-  after a slide. While the picker is open `menu_touch_click_norm` hands the point to `menu_lang_click`, the entry must
-  be the one the finger went down on, and `menu_touch_hit_norm` and `menu_touch_scroll_px` do nothing. Opening and
-  closing the picker call `vpad_menu_reset`, so a finger that was already down does nothing until it is lifted. On
-  desktop a finger only sets `g_ui_touch_seen`, as today; the tap arrives as SDL's mouse click, so nothing acts twice.
+- **Fingers:** on Android they stay with `vpad_menu_event` (`vpad.c:203`), whose rules remain: act on release, not after a
+  slide. **A tap is for what the finger went down on:** it acts only if the same thing is under it when it is lifted, the same
+  item, the same button of it, and that would do the same (`menu_touch_at`), whatever a controller, a clock, another finger or a
+  new list has changed meanwhile; an entry of the picker, too. A slider that is dragged stays the one it was wherever its row
+  goes. The mouse acts as its button goes down, on the row that is drawn there; if another one has replaced it since, on none
+  (`menu_row_item`). While the picker is open `menu_touch_scroll_px` does nothing. Opening and closing the picker call
+  `vpad_menu_reset`, so a finger that was already down does nothing until it is lifted. On desktop a finger only sets
+  `g_ui_touch_seen`, as today; the tap arrives as SDL's mouse click, so nothing acts twice.
 - Code: `g_lang_pick`, `menu_lang_open`, `menu_lang_event`, `menu_lang_click`, all inside `ALBW_MENU_EVENT_BLOCK`, so
   that `name_event_test.c` runs them. `menu_event` asks `menu_lang_event` before `AC_BACK`, the search and the rows.
 
@@ -322,21 +325,31 @@ Built after PR 3, for question 2 of section 11. Android gives SDL a pixel densit
 which `ui_compute_metrics` caps at 1.2 (a rule for desktop windows). So every phone had 1.2 pixels per dp upright: row labels of
 7.5 sp and help of 6.4 sp on a Pixel 8 Pro at 1008x2244, where Android's own texts have 14 and at least 12.
 
-- **The rule** (`ui_metrics_phone`, after `ui_compute_metrics`): 1 dp of the menu is 1 sp of Android, so labels have 14 sp, values 13,
-  help and footer 12, times the menu size; but at most what the window has room for inside its safe area, 360x760 dp upright and
-  800x465 dp sideways, and never less than before. With that much every text of the eight languages is whole,
-  also beside a cut-out and at a font size of 1.3 (`menu_fit_test`; with 450 or 720 dp of height some were not), and five rows show or more.
+- **The rule** (`ui_metrics_phone`, after `ui_compute_metrics`): 1 dp of the menu is 1 sp of Android, so labels have 14 sp,
+  values 13, help and footer 12; but at most what the window has room for inside its safe area, 360x760 dp upright and 800x465
+  dp sideways. That is 100%; the menu size multiplies it, up to the same room again, and nothing gets smaller than before. With
+  that much every text of the eight languages is whole, also beside a cut-out and at a font size of 1.3 (`menu_fit_test`; with
+  450 or 720 dp of height some were not), and five rows show or more.
 - **Android's font size is in it.** `ALBWActivity.albwTextSize` answers the pixels of 1 sp as they are now, density and font size
   together; `ui_get_menu_metrics` asks once a second while the menu or the name box is drawn, so a change shows at once.
   Without an answer the display's scale serves.
 - **Where:** the Esc menu, its picker and the name box, on Android only. What is drawn over the game's picture (toasts, the FPS
   pill, the zoom line, the update notice, the shader card) keeps its size: long toasts would not fit. Desktop, with a touch
   screen too, is as it was.
-- **Sideways** a phone gets two panes with rows of one line (46 dp) where 780 dp of width are free; of the higher rows of the narrow
-  style only about three would show. The place of the scrollbar stays free without one, so that the arrows do not
-  move when rows come and go.
-- **The menu size** (`ui_scale`, 80 to 150%) is unchanged and a chosen one stays. It multiplies as before until the room is used up:
-  on the Pixel 8 Pro above about 120% upright, and above 100% sideways, a higher value changes nothing.
+- **Sideways** a phone gets two panes with rows of one line (46 dp) where 780 dp of width and 430 of height are free; of the
+  higher rows of the narrow style only about three would show. Less than 780 dp gives the narrow style, also in a window that
+  keeps its size of before (a part of the screen, 900x720 at density 2.25: 750 dp): with two panes a value and the lines under
+  the preview were cut. The place of the scrollbar stays free without one, so that the arrows do not move when rows come and go.
+- **The menu size** (`ui_scale`, 80 to 150%) is unchanged and a chosen one stays. It multiplies what 100% is in this window
+  until the room is used up: on the Pixel 8 Pro above about 120% upright, and above 100% sideways, a higher value changes
+  nothing. Less than 100% is always smaller by that much, also where the room decides: at 2244x900 (2.25) 100% is 1.94 pixels
+  per dp and 80% is 1.55. (80% of 1 sp would be 1.80 there, hardly smaller.)
+- **While the menu is open its sizes can change** (the font size, the menu size, a turned phone, split screen). The row at the
+  top of the list stays there, and the selected row stays in view if it was (`menu_place_rows`); a list scrolled away from it by
+  a finger or the wheel is not scrolled back. Whatever is held then, a finger or the mouse button on a slider or the scroll bar,
+  does nothing more until it is let go (`menu_let_go`), except for a change of the menu size, whose own slider is dragged. A
+  question whose buttons have moved has to be seen for 350 ms again before an answer counts (`menu_confirm_moved`): Confirm can
+  be where Cancel was.
 
 | Window (density) | labels before | now | rows before | now |
 |---|---|---|---|---|
@@ -766,8 +779,9 @@ found late, after a slow picture or a slow disk.
 - **Since when the question is seen** (`menu_confirm_shown`): since the first buffer swap that worked with the question's first
   words (in Arabic the right end of its box) and most of its Confirm button in the window and in the list
   (`menu_confirm_visible`), the window not minimized, hidden or covered, and the focus not lost. After any break the time starts
-  again. Nothing keeps an answer away for ever: a press shows that somebody is there although the window manager gives no focus,
-  and if no swap has worked since the menu opened the question is taken for seen 2 s later.
+  again, and so it does when the question's buttons have moved in the picture (4.4). Nothing keeps an answer away for ever: a
+  press shows that somebody is there although the window manager gives no focus, and if no swap has worked since the menu opened
+  the question is taken for seen 2 s later.
 - **With separate windows** a key pressed in the one without the menu answers nothing: the menu's window comes to the front and
   the question has to be seen again. If the focus stays where it was, the next key counts.
 
@@ -978,7 +992,7 @@ box), `ui_layout_test` (`test_loss_warning_fits`), `input_test` (a missing, a pa
 | `ui_menu_check.py` | `menu_game_language()`; `MI_MENU_LANG` in `REQUIRED`, both platforms; `--android-lang-help` reads through `TR` and prints the two path texts in every language for `menu_help_fit_test` |
 | `qol_test.c` | search: folded accents |
 | `menu_rows_test.c` (new) | the menu's own row code on made-up settings: value, green and "Default" pill of each switch, the labels' scopes, the search in two languages, the toast of a save state, two toasts whose names are one word in French; the same in a program without save states |
-| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on |
+| `menu_confirm_test.c` (new, from `menu-questions`) | `menu.c` up to its loop, on the desktop and as on Android: when a question is answered and when it is over (6.4), beside the picker, in every language in four windows, two of them with the buttons below the question, and in eleven usual sizes; late events, swaps that fail, windows without focus, minimized or too small, Arabic too; the switch of the save folder with every call for the disk failing once and from there on. A menu that changes (4.4): a finger put down, then another text size, a turned phone, split screen, a scrolled list, another section, a question that comes, goes or ends, a row of another shape, new rows, a search or another menu size, then the finger lifted at each of 480 places: it does what a tap does there now if the same thing is under it, else nothing; sliders, swipes and the scroll bar; a press just after a question's buttons moved; the selected row and the list's place in new sizes |
 | `run_host_tests.sh` | its greps for texts in `menu.c` follow the new form and stay as strict |
 | new, in `platform_standalone` | `qol_report_text` with the game language `zh` and the menu language `ar` is ASCII, device and folder names aside |
 
