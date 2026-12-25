@@ -45,6 +45,8 @@ static uint64_t ticks = 1000000000ull;
 static int frame_ms, swap_ms, window_flags, swap_fails, pump_stamps, raised;
 static bool SDL_GL_SwapWindow(SDL_Window *w) { ticks += (uint64_t)swap_ms * 1000000u; return !(swap_fails & *w); }
 static void SDL_RaiseWindow(SDL_Window *w) { raised = *w; }
+static void view(float w, float h, float ds);   /* the window's size and the display's scale (on a phone: its text size) */
+static void meanwhile(const char *what);   /* what changes without the player's doing */
 static bool SDL_PollEvent(SDL_Event *e) {
     static uint64_t cycle;   /* when this poll began; 0: it has ended */
     int any = queued;
@@ -57,6 +59,8 @@ static bool SDL_PollEvent(SDL_Event *e) {
     cycle = 0;
     frame_ms = any ? e->window.windowID : 10;
     if (any) window_flags = e->motion.state, swap_fails = e->display.displayID;
+    if (any && e->tfinger.x > 0.0f) view(e->tfinger.x, e->tfinger.y, e->motion.x);
+    if (any && e->text.text) meanwhile(e->text.text);
     return false;
 }
 
@@ -126,7 +130,7 @@ static void ui_get_menu_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *ou
 #else
     int touch = 0;
 #endif
-    ui_compute_metrics(out, fb_w, fb_h, 1.0f, display, 100, touch, 0, 0, 0, 0, 0);
+    ui_compute_metrics(out, fb_w, fb_h, 1.0f, display, g_layout_cfg.ui_scale, touch, 0, 0, 0, 0, 0);
 #ifdef ALBW_ANDROID
     ui_metrics_phone(out, display);
 #endif
@@ -135,7 +139,9 @@ static void ui_osd_toast(const char *name, const char *value, int kind, int ms) 
 int g_osd_count;
 
 /* ---- platform.c and the game: what a question can start is counted */
-static int restarts, installs, state_saves, resets;
+static int restarts, installs, state_saves, state_loads, resets;
+static int asked_slot, warped, spawned, flips;   /* the slot of the last save or load; course * 100 + room; 1 + the enemy's number */
+static int pages;   /* of the releases, opened */
 static int window = 1, window2 = 2, context, *win = &window, *win_bottom, *ctx = &context;
 static int g_separate, g_gamescope, g_menu_open, g_menu_cur, g_menu_sel, g_quit_req, g_ss_slot;
 int g_zoom_preview_active;
@@ -155,16 +161,17 @@ static int held, held_then;   /* the game's saves are held (albw_save_hold); the
 static void plat_restart(void) { restarts++, held_then = held, g_menu_open = 0; }   /* (does not return in the game) */
 void plat_shutdown(void) {}
 static void test_exit(int rc) { installs += rc == ALBW_UPD_EXIT_INSTALL, g_menu_open = 0; }
-static void albw_ss_request_(int op) { state_saves += op == 1; }
+static int64_t slots[SS_SLOTS_UI];   /* when the state in each was saved; 0: there is none */
+static void albw_ss_request_(int op, int slot) { state_saves += op == 1, state_loads += op == 2, asked_slot = slot; }
 __attribute__((weak)) void albw_ss_request(int op, int slot);
-void albw_ss_request(int op, int slot) { (void)slot; albw_ss_request_(op); }
-int albw_ss_slot_when(int slot, int64_t *when, int *older) { (void)slot; *when = 0, *older = 0; return 0; }
+void albw_ss_request(int op, int slot) { albw_ss_request_(op, slot); }
+int albw_ss_slot_when(int slot, int64_t *when, int *older) { *when = slots[slot], *older = 0; return slots[slot] != 0; }
 uint32_t albw_ss_note_seq(void) { return 0; }
 int albw_ss_note_kind(int *slot, const char **why) { *slot = 0, *why = ""; return 0; }
 static SDL_Window *plat_window_of(int s) { return s == SCREEN_BOTTOM && win_bottom ? win_bottom : win; }
 static void plat_window_layout(int s, Layout *l) { (void)s; *l = g_layout; }
 static void plat_composite(const Layout *l) { (void)l; }
-static void plat_layout_changed(void) {}
+static void plat_layout_changed(void) { plat_layout_update(); }
 static void plat_layout_cursor(int w) { (void)w; }
 static void plat_layout_event(const SDL_Event *e) { (void)e; }
 static void plat_layout_title(void) {}
@@ -178,13 +185,13 @@ static void plat_fullscreen_set(int on) { (void)on; }
 static void plat_fullscreen_toggle(int sc) { (void)sc; }
 static void plat_set_windows(int sep, int save) { (void)sep, (void)save; }
 static void plat_separate_cycle(int back) { (void)back; }
-static void plat_single_screen_flip(void) {}
-static void plat_single_screen_set(int on) { (void)on; }
+static void plat_single_screen_flip(void) { flips++, g_layout_cfg.show_bottom ^= 1; }
+static void plat_single_screen_set(int on) { g_layout_cfg.single_screen = on; }
 static int plat_widescreen_effective(void) { return 0; }
 static void plat_widescreen_set(int on) { (void)on; }
 static void plat_window_geom_event(int id) { (void)id; }
 static void plat_windows_visibility(void) {}
-static int plat_zoom_set(int v) { (void)v; return 0; }
+static int plat_zoom_set(int v) { g_layout_cfg.zoom = v; return 0; }
 static void plat_qol_bg_sync(void) {}
 static void plat_qol_cursor_show(void) {}
 static void plat_qol_event(const SDL_Event *e) { (void)e; }
@@ -203,11 +210,13 @@ static void rumble_set_level(int v) { (void)v; }
 static void rumble_set_sustain(float v) { (void)v; }
 static int rumble_master_locked(void) { return 0; }
 static void rumble_hooks_set_low_hp(int on) { (void)on; }
-static int dbg_in_game(void) { return 0; }
+static int in_game;   /* the tools of the section Advanced have something to do: a room with two enemies */
+static int dbg_in_game(void) { return in_game; }
 static int dbg_area(int *c, int *r) { (void)c, (void)r; return 0; }
-static const char *dbg_enemy_here(int k, int *n) { (void)k; if (n) *n = 0; return NULL; }
-static void dbg_request_warp(int c, int r) { (void)c, (void)r; }
-static int dbg_request_spawn(const char *e) { (void)e; return 0; }
+static const char *const enemies[] = {"EnemyRat", "EnemyBat"};
+static const char *dbg_enemy_here(int k, int *n) { if (n) *n = in_game * 2; return in_game && k >= 0 && k < 2 ? enemies[k] : NULL; }
+static void dbg_request_warp(int c, int r) { warped = c * 100 + r; }
+static int dbg_request_spawn(const char *e) { spawned = e == enemies[1] ? 2 : 1; return 1; }
 static unsigned SDL_GetWindowFlags(SDL_Window *w) { return *w == 1 ? (unsigned)window_flags : 0; }
 static const char *SDL_GetPlatform(void) { return "test"; }
 static const char *SDL_GetError(void) { return ""; }
@@ -217,21 +226,25 @@ static bool SDL_CreateDirectory(const char *s) { (void)s; return true; }
 #define glGetString(e) ((const uint8_t *)"test")
 
 /* ---- the update */
-int update_ui_available(char *v, size_t n) { snprintf(v, n, "v9.9.9"); return 1; }
-int update_ui_notice_state(void) { return ALBW_UPD_NOTICE_NONE; }
+static const char *update = "v9.9.9";
+int update_ui_available(char *v, size_t n) { snprintf(v, n, "%s", update); return 1; }
+static int notice = ALBW_UPD_NOTICE_NONE, notices;   /* ... put off or skipped */
+int update_ui_notice_state(void) { return notice; }
 int update_ui_can_install(void) { return 1; }
-void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "-"); }
+static const char *update_state = "Checking...";
+void update_ui_status_text(char *buf, size_t n) { ui_fmt(buf, n, "%s", update_state); }
 int update_ui_write_install_request(void) { return 0; }
 const char *update_ui_startup_status(void) { return ""; }
 void update_ui_set_enabled(int on) { (void)on; }
 int update_ui_poll(void) { return 0; }
-int update_ui_open_releases(void) { return 0; }
+int update_ui_open_releases(void) { pages++; return 0; }
 const char *update_ui_last_error(void) { return ""; }
-int update_ui_later(void) { return 0; }
-int update_ui_skip(int on) { (void)on; return 0; }
+int update_ui_later(void) { notices++; return 0; }
+int update_ui_skip(int on) { (void)on; notices++; return 0; }
 
-/* ---- input.c: one controller */
+/* ---- input.c: one controller at a time */
 static InputConfig input;
+static uint32_t active_pad = 1;
 void input_get_config(InputConfig *c) { *c = input; }
 void input_defaults(InputConfig *c) { memset(c, 0, sizeof *c); }
 int input_set_config(const InputConfig *c) { input = *c; return 0; }
@@ -244,7 +257,7 @@ void input_set_walk_speed(int v) { (void)v; }
 uint32_t input_toggle_actions(void) { return 0; }
 void input_set_toggle_actions(uint32_t a) { (void)a; }
 void input_toggle_reset(void) {}
-uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "pad"); return 1; }
+uint32_t input_active_pad(char *name, size_t n) { if (name && n) snprintf(name, n, "pad"); return active_pad; }
 int input_active_pad_guid(char *guid, size_t n) { snprintf(guid, n, "pad"); return 0; }
 int input_active_pad_left(uint32_t armed, uint32_t before, uint32_t after) { return before == armed && after != armed; }
 int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) { (void)id, (void)a, (void)out, (void)n; return -1; }
@@ -397,6 +410,15 @@ static void size(int w, int h) {
     t_ww = w, t_wh = h;
 #endif
 }
+static void view(float w, float h, float ds) { size((int)w, (int)h), display = ds; }
+static void meanwhile(const char *what) {
+    if (!strcmp(what, "a state is saved")) slots[g_ss_slot]++;
+    else if (!strcmp(what, "a newer update")) update = "v9.9.10";
+    else if (!strcmp(what, "the check is over")) update_state = "Up to date";
+    else if (!strcmp(what, "another controller")) active_pad = 2;
+    else if (!strcmp(what, "the other screen")) g_layout_cfg.show_bottom ^= 1;
+    else abort();
+}
 static void pace_to(uint64_t now, int hz) {
     (void)now, (void)hz;
     ticks += (uint64_t)frame_ms * 1000000u;
@@ -421,6 +443,8 @@ static int row_of(int mi) {
 #define FRAME(ms) {.type = FRAME_END, .window = {ms}}
 #define FRAME_IS(ms, flags) {.type = FRAME_END, .window = {ms}, .motion = {.state = SDL_WINDOW_##flags}}
 #define FRAME_LOST(ms, windows) {.type = FRAME_END, .window = {ms}, .display = {windows}}   /* their swaps fail */
+#define FRAME_WHEN(ms, what) {.type = FRAME_END, .window = {ms}, .text = {what}}   /* meanwhile() before its picture */
+#define FRAME_VIEW(ms, w, h, ds) {.type = FRAME_END, .window = {ms}, .tfinger = {.x = w, .y = h}, .motion = {.x = ds}}   /* drawn like this from now on */
 /* the menu opened with the row mi selected, and drawn unless the first events are there already, then the events */
 static int undrawn;
 static void run(int mi, const SDL_Event *e, int n) {
@@ -431,7 +455,8 @@ static void run(int mi, const SDL_Event *e, int n) {
     queue[0] = (SDL_Event)FRAME(10);
     memcpy(queue + !undrawn, e, (size_t)n * sizeof *e);
     queued = n + !undrawn;
-    raised = window_flags = swap_fails = ended = binding = picking = shown = restarts = installs = state_saves = resets = g_quit_req = 0;
+    raised = window_flags = swap_fails = ended = binding = picking = shown = restarts = installs = state_saves = state_loads = resets = g_quit_req = 0;
+    asked_slot = -1, warped = spawned = flips = pages = notices = 0;
     question = -1;
     picture[0] = 0;
     menu_run();
@@ -529,7 +554,7 @@ static void choose(const char *set) {
 /* a question answered once: what it starts, and nothing else */
 static int acted(int mi) {
     int n = mi == MI_QUIT ? g_quit_req : mi == MI_UPD_INSTALL ? installs : mi == MI_BIND_RESET ? resets : restarts;
-    int all = g_quit_req + installs + resets + restarts + state_saves;
+    int all = g_quit_req + installs + resets + restarts + state_saves + state_loads;
     if (all != n) FAIL("row %d started something else", mi);
     return n;
 }
@@ -718,8 +743,11 @@ static void test_presented(void) {
         CHECK(!g_quit_req && question == MI_QUIT);
         RUN(MI_QUIT, EVENTS(p, FRAME_LOST(4000, 1), FRAME(20), p));
         CHECK(!g_quit_req && question == MI_QUIT);
-        RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME(400), p));
-        CHECK(g_quit_req);
+        for (int elsewhere = 0; elsewhere < 2; elsewhere++) {   /* also where the last question had its buttons in another place */
+            if (elsewhere) undrawn = 0, confirm_place(MI_RESET), undrawn = 1;
+            RUN(MI_QUIT, EVENTS(p, FRAME_LOST(10, 1), FRAME(400), p));
+            CHECK(g_quit_req);
+        }
         undrawn = 0;
     }
     CHECK(!raised);
@@ -1087,6 +1115,667 @@ static void test_touch(void) {
 }
 #endif
 
+/* ---- the menu changes under a finger or a held mouse button, or just before a press */
+typedef struct { float w, h, ds; } View;
+static const View PHONE_TEXT[2] = {{1008, 2077, 2.93f}, {1008, 2077, 2.25f}};   /* a phone whose font size goes from 1.3 to 1 */
+static void set_view(View v) { view(v.w, v.h, v.ds); }
+#define VIEW(ms, v) FRAME_VIEW(ms, (v).w, (v).h, (v).ds)
+#define HOLDS(r, px, py) ((px) >= (r).x && (px) < (r).x + (r).w && (py) >= (r).y && (py) < (r).y + (r).h)
+
+/* what a press can change */
+typedef struct {
+    int quit, restarts, installs, saves, loads, resets, question, picking, binding, ended, cur, sel, search, lang, preview;
+    int asked_slot, warped, spawned, flips, pages, notices, slot, set, room, enemy, bind_pad, asked_lang;
+    LayoutConfig cfg;
+} Did;
+static Did did(void) {
+    Did d;
+    memset(&d, 0, sizeof d);
+    d.quit = g_quit_req, d.restarts = restarts, d.installs = installs, d.saves = state_saves, d.resets = resets, d.question = question;
+    d.picking = picking, d.binding = binding, d.ended = ended, d.cur = g_menu_cur, d.sel = g_menu_sel, d.search = g_search_on;
+    d.lang = menu_lang_get(), d.preview = g_zoom_preview_active, d.loads = state_loads;
+    d.asked_slot = asked_slot, d.warped = warped, d.spawned = spawned, d.flips = flips, d.pages = pages, d.notices = notices;
+    d.slot = g_ss_slot, d.set = set_sel, d.room = g_warp_room, d.enemy = g_spawn_sel, d.bind_pad = g_bind_pad;
+    d.asked_lang = question == MI_LANG ? pending_language : 0;
+    memcpy(&d.cfg, &g_layout_cfg, sizeof d.cfg);
+    return d;
+}
+/* one run from the same settings, and all it did */
+static Did run_from(const LayoutConfig *cfg, int mi, const SDL_Event *e, int n) {
+    memcpy(&g_layout_cfg, cfg, sizeof *cfg);
+    plat_layout_update();
+    ui_lang_use(ML_EN);
+    if (g_search_on) menu_search_open(0);
+    g_zoom_preview_active = g_bind_pad = 0;
+    g_ss_slot = set_sel = g_spawn_sel = 0, g_warp_room = active_pad = 1, update = "v9.9.9", update_state = "Checking...";
+    for (int k = 0; k < SS_SLOTS_UI; k++) slots[k] = 1797948300 + k * 60;
+    ticks += 1000000000ull;
+    run(mi, e, n);
+    return did();
+}
+
+/* a question whose buttons have just moved (the text size, a turned phone, a smaller window): Confirm is where Cancel was.
+ * A press aimed at the old picture answers nothing; one that has seen the new one does */
+static void test_moved_question(void) {
+#ifdef ALBW_ANDROID
+    const View pairs[][2] = {{PHONE_TEXT[0], PHONE_TEXT[1]}, {{2400, 1080, 2.625f}, {1200, 1080, 2.625f}}};
+#else
+    const View pairs[][2] = {{{1280, 720, 1.0f}, {1370, 720, 1.0f}}, {{1280, 720, 1.0f}, {1280, 640, 1.0f}}};
+#endif
+    for (int k = 0; k < 2; k++) {
+        const View *v = pairs[k];
+        set_view(v[1]);
+        UiRect yes = confirm_place(MI_QUIT);
+        set_view(v[0]);
+        confirm_place(MI_QUIT);
+        UiRect no = g_menu_wl.rows[g_menu_sel].cancel_btn;
+        float x0 = uid_maxf(yes.x, no.x), x1 = uid_minf(yes.x + yes.w, no.x + no.w), y = yes.y + yes.h * 0.5f;
+        UiRect at = {x0, y, x1 - x0, 0.0f};
+        if (k == 0 && (x1 <= x0 || !HOLDS(no, x0, y))) FAIL("pair %d: Confirm is not where Cancel was", k);
+        if (x1 <= x0) at = yes;
+        set_view(v[1]);
+        const SDL_Event press[] = {PRESS(at)};
+        const int n = (int)(sizeof press / sizeof *press);
+        for (int late = 0; late < 2; late++) {
+            SDL_Event e[8] = {KEY(RETURN), FRAME(10), FRAME(400), VIEW(20, v[1]), FRAME(late ? 400 : 10)};
+            memcpy(e + 5, press, sizeof press);
+            set_view(v[0]);
+            RUN(MI_QUIT, e, 5 + n);
+            if (g_quit_req != late) FAIL("pair %d: a press %s after the question's buttons moved: %s", k, late ? "400 ms" : "20 ms", g_quit_req ? "answered" : "did nothing");
+            if (!late && question != MI_QUIT) FAIL("pair %d: the question is gone", k);
+        }
+        set_view(v[0]);   /* ... nor does a key held ready for the old one */
+        RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FRAME(400), KEY(RETURN)));   /* nothing moved: at once */
+        CHECK(g_quit_req);
+        /* it gets no more time by it: its end is counted from the first picture of it, however often it moves */
+        static const struct { int mi, ms; } T[] = {{MI_SET_LOAD, 3000}, {MI_UPD_INSTALL, 8000}};
+        for (int i = 0; i < 2; i++) {
+            int mi = T[i].mi, ms = T[i].ms;
+            for (int after = 0; after < 2; after++) {   /* moved 500 ms before its end; answered 500 ms after that, or 60 ms before */
+                saves();
+                choose("a");
+                set_view(v[0]);
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(ms - 500), VIEW(440, v[1]), FRAME(after ? 560 : 1), KEY(RETURN)));
+                if (acted(mi) != !after || (after && question >= 0)) FAIL("pair %d, row %d: a question that moved, answered %s its time was over: %s", k, mi, after ? "after" : "before", acted(mi) ? "it did it" : "nothing");
+            }
+            saves();
+            choose("a");
+            SDL_Event e[31] = {KEY(RETURN), FRAME(10)};
+            int n_ = 2;
+            for (int spent = 0; spent < ms + 400; spent += 400) e[n_] = (SDL_Event)VIEW(400, v[n_ % 2 ? 0 : 1]), n_++;
+            set_view(v[0]);
+            RUN(mi, e, n_);
+            if (question >= 0) FAIL("pair %d, row %d: a question that moves again and again is not over", k, mi);
+            /* after a break it is asked anew, as before: nobody may have seen it (SPEC 6.4) */
+            saves();
+            choose("a");
+            set_view(v[0]);
+            RUN(mi, EVENTS(KEY(RETURN), FRAME(ms - 500), WINDOW(FOCUS_LOST), FRAME(1000), WINDOW(FOCUS_GAINED), FRAME(ms - 500), KEY(RETURN)));
+            CHECK(acted(mi) == 1);
+        }
+    }
+    saves();
+    display = 1.0f, size(1280, 720);
+}
+
+/* new sizes (the text size, the menu size, a turned phone): the selected row stays in view if it was, and the list about where
+ * it was; nothing brings the selection back that a finger or the wheel has scrolled away */
+static int first_row(void) {
+    UiRect c = g_menu_wl.body_clip;
+    for (int i = 0; i < g_menu_wl.row_count; i++) if (g_menu_wl.rows[i].row.y + g_menu_wl.rows[i].row.h > c.y + 1.0f) return i;
+    return -1;
+}
+static int sel_in_view(void) {
+    UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+    return r.y >= c.y - 0.5f && r.y + r.h <= c.y + c.h + 0.5f;
+}
+static void test_new_sizes(void) {
+#ifdef ALBW_ANDROID
+    static const View v[][2] = {{{1008, 2077, 1.91f}, {1008, 2077, 2.25f}}, {{1008, 2077, 2.25f}, {1008, 2077, 1.91f}}, {{1008, 2077, 2.25f}, {2244, 900, 2.25f}},
+                                {{2244, 900, 2.25f}, {1008, 2077, 2.25f}}, {{2400, 954, 2.625f}, {2400, 700, 2.625f}}};
+#else
+    static const View v[][2] = {{{1280, 720, 1.0f}, {1280, 420, 1.0f}}, {{1280, 420, 1.0f}, {1280, 720, 1.0f}}, {{640, 480, 1.0f}, {640, 480, 1.5f}},
+                                {{1920, 1080, 1.0f}, {800, 480, 1.0f}}, {{800, 480, 1.0f}, {640, 700, 1.0f}}};
+#endif
+    static const int rows[] = {MI_UI_SCALE, MI_STYLE, MI_CONTRAST, MI_RES, MI_BIND_RESET, MI_QUIT, MI_BIND_BASE + 20};
+    for (int k = 0; k < 5; k++)
+        for (int i = 0; i < 7; i++) {
+            set_view(v[k][0]);
+            RUN(rows[i], NULL, 0);
+            CHECK(sel_in_view());
+            RUN(rows[i], EVENTS(FRAME(10), VIEW(10, v[k][1]), FRAME(10)));
+            if (!sel_in_view()) FAIL("sizes %d, row %d: the selected row is at %.0f..%.0f, the list from %.0f to %.0f", k, rows[i],
+                                     (double)g_menu_wl.rows[g_menu_sel].row.y, (double)(g_menu_wl.rows[g_menu_sel].row.y + g_menu_wl.rows[g_menu_sel].row.h),
+                                     (double)g_menu_wl.body_clip.y, (double)(g_menu_wl.body_clip.y + g_menu_wl.body_clip.h));
+        }
+    /* the menu size changed by its own row */
+    for (int i = 0; i < 2; i++) {
+        set_view(v[0][0]);
+        g_layout_cfg.ui_scale = i ? 150 : 80;
+        SDL_Event e[30];
+        for (int s = 0; s < 14; s++) e[2 * s] = i ? (SDL_Event)KEY(LEFT) : (SDL_Event)KEY(RIGHT), e[2 * s + 1] = (SDL_Event)FRAME(10);
+        RUN(MI_UI_SCALE, e, 28);
+        CHECK(g_layout_cfg.ui_scale == (i ? 80 : 150) && sel_in_view());
+    }
+    g_layout_cfg.ui_scale = 100;
+    /* scrolled away from the selected first row by a finger or the wheel: there it stays, also when the sizes change */
+    for (int k = 0; k < 5; k++) {
+        set_view(v[k][0]);
+        RUN(MI_VOLUME, NULL, 0);
+        UiRect c = g_menu_wl.body_clip, a = {c.x + 20.0f, c.y + c.h * 0.95f, 0, 0}, b = {c.x + 20.0f, c.y + c.h * 0.05f, 0, 0};
+#ifdef ALBW_ANDROID
+#define SWIPE FINGER(DOWN, a), FINGER(MOTION, b), FINGER(UP, b)
+#else
+        (void)a, (void)b;
+#define SWIPE WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f)
+#endif
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10)));
+        float scroll = g_menu_scroll_y;
+        int top = first_row();
+        CHECK(top >= 2 && !sel_in_view());
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10), FRAME(400), FRAME(1000), FRAME(1000)));
+        CHECK(g_menu_scroll_y == scroll);
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10), VIEW(10, v[k][1]), FRAME(10)));
+        if (first_row() < top - 1 || (first_row() > top + 1)) FAIL("sizes %d: the list began with row %d, now with row %d", k, top, first_row());
+    }
+    display = 1.0f, size(1280, 720);
+}
+
+/* the width alone: the row of the menu's language gets a second line, others stay as high as they were. From each row, in its
+ * section's list wherever that stands, in every language: in view before, in view after, and back again; not a pixel of a jump
+ * where nothing changes */
+static void test_new_widths(void) {
+    static const struct { int w0, w1, h; float ds; } at_[] = {
+#ifdef ALBW_ANDROID
+        {1008, 700, 1200, 2.25f}, {1200, 900, 720, 2.25f}, {2244, 1100, 900, 2.25f}, {600, 480, 800, 1.5f}, {1280, 1100, 480, 1.0f},
+#else
+        {560, 240, 240, 1.0f}, {640, 480, 300, 1.0f}, {1280, 700, 360, 1.0f}, {800, 560, 420, 1.0f}, {480, 320, 400, 1.0f},
+#endif
+    };
+    int higher = 0, scrolled = 0;
+    LayoutConfig keep = g_layout_cfg;
+    for (size_t k = 0; k < sizeof at_ / sizeof *at_; k++)
+        for (int lang = ML_EN; lang < ML_COUNT; lang++) {
+            ui_lang_use(lang);
+            static const int secs[] = {MI_RESUME, MI_VOLUME, MI_BG_PAUSE};
+            for (int s = 0; s < 3; s++) {
+                view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                RUN(secs[s], NULL, 0);
+                int rows[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(g_menu_cur, rows, UI_MAX_VISIBLE_ROWS);
+                for (int i = 0; i < n; i++) {
+                    const SDL_Event wide = FRAME_VIEW(10, (float)at_[k].w0, (float)at_[k].h, at_[k].ds), slim = FRAME_VIEW(10, (float)at_[k].w1, (float)at_[k].h, at_[k].ds);
+                    view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                    RUN(rows[i], EVENTS(FRAME(10)));
+                    if (!sel_in_view()) continue;   /* (higher than the list) */
+                    float high = g_menu_wl.total_content_h, was = g_menu_scroll_y;
+                    RUN(rows[i], EVENTS(FRAME(10), FRAME(10), FRAME(10)));
+                    CHECK(g_menu_scroll_y == was);
+                    for (int back = 0; back < 2; back++) {
+                        view((float)at_[k].w0, (float)at_[k].h, at_[k].ds);
+                        if (back) RUN(rows[i], EVENTS(slim, FRAME(10), wide, FRAME(10)));
+                        else RUN(rows[i], EVENTS(slim, FRAME(10)));
+                        const UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+                        if (!back) higher += g_menu_wl.total_content_h != high, scrolled += g_menu_scroll_y != was;
+                        if (!sel_in_view() && r.h < c.h)
+                            FAIL("%s, %d%s x %d, row %d: selected at %.1f..%.1f, the list from %.1f to %.1f", menu_lang_key(lang), at_[k].w1, back ? " and back" : "", at_[k].h, rows[i],
+                                 (double)r.y, (double)(r.y + r.h), (double)c.y, (double)(c.y + c.h));
+                    }
+                }
+            }
+        }
+    CHECK(higher > 0 && scrolled > 0);
+    /* a selected row that the scroll bar has partly moved out stays like that in a window that is only a little wider */
+    ui_lang_use(ML_EN);
+    view(1280, 420, 1.0f);
+    RUN(MI_SS_SLOT, NULL, 0);
+    UiRect bar = g_menu_wl.scrollbar_track, on = {bar.x + 2.0f, bar.y, 0, 0};
+    int cut = 0;
+    float was;
+    for (; on.y < bar.y + bar.h; on.y += 2.0f) {
+        RUN(MI_SS_SLOT, EVENTS(CLICK(on), FRAME(10)));
+        UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+        if (r.y > c.y - 4.0f || r.y + r.h * 0.5f < c.y + 4.0f) continue;
+        was = g_menu_scroll_y;
+        RUN(MI_SS_SLOT, EVENTS(CLICK(on), FRAME(10), FRAME_VIEW(10, 1284, 420, 1.0f), FRAME(10), FRAME(10)));
+        CHECK(g_menu_scroll_y == was);
+        cut++;
+        view(1280, 420, 1.0f);
+    }
+    CHECK(cut > 0);
+    /* the wheel ends a question and moves the list as far as ever, though its row gets lower by that */
+    static const int asks[] = {MI_SET_LOAD, MI_LANG, MI_RESET, MI_QUIT};
+    int moved = 0;
+    saves();
+    choose("a");
+    for (int lang = ML_EN; lang < ML_COUNT; lang++)
+        for (int k = 0; k < 4 * 5; k++)
+            for (int by = -3; by <= 3; by++) {   /* so many steps between two pictures */
+                const SDL_Event step = WHEEL(by < 0 ? 1.0f : -1.0f), no = {.type = SDL_EVENT_GAMEPAD_AXIS_MOTION};
+                int mi = asks[k % 4], far = by < 0 ? -by : by;
+                ui_lang_use(lang);
+                view(640 - (float)(k / 4) * 60, 480, 1.5f);
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400)));
+                was = g_menu_scroll_y;
+                float room = g_menu_wl.max_scroll_y;
+                RUN(mi, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), far > 0 ? step : no, far > 1 ? step : no, far > 2 ? step : no, FRAME(10), FRAME(10)));
+                float want = uid_clampf(uid_clampf(was + 42.0f * (float)by, 0.0f, room), 0.0f, g_menu_wl.max_scroll_y);
+                if (g_menu_scroll_y < want - 0.5f || g_menu_scroll_y > want + 0.5f)
+                    FAIL("%s, %d wide, row %d: the wheel moved the list from %.1f to %.1f, not to %.1f", menu_lang_key(lang), g_layout.ww, mi, (double)was, (double)g_menu_scroll_y, (double)want);
+                moved += question < 0;
+            }
+    CHECK(moved > 20);
+    ui_lang_use(ML_EN);
+    g_layout_cfg = keep;
+    display = 1.0f, size(1280, 720);
+}
+
+/* a list that is lower than the selected row (a window made very low in one go, and again), then a window with room for it:
+ * the row is all there again. Not one that the player has scrolled away meanwhile */
+static void test_low_and_back(void) {
+    static const View large[] = {
+#ifdef ALBW_ANDROID
+        {1008, 2077, 2.25f}, {2244, 900, 2.25f}, {2560, 1600, 2.0f},
+#else
+        {1280, 800, 1.5f}, {1280, 720, 1.0f}, {640, 480, 1.0f},
+#endif
+    };
+    static const int secs[] = {MI_SS_SLOT, MI_CONTRAST, MI_PRESET, MI_VOLUME, MI_BG_PAUSE}, sizes_[] = {100, 150};
+    LayoutConfig keep = g_layout_cfg;
+    int none = 0, bad = 0;   /* no room for the row */
+    for (size_t k = 0; k < sizeof large / sizeof *large; k++)
+        for (int s = 0; s < 2 * 5; s++) {
+            const View v = large[k];
+            g_layout_cfg = keep, g_layout_cfg.ui_scale = sizes_[s & 1];
+            set_view(v);
+            RUN(secs[s >> 1], NULL, 0);
+            int rows[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(g_menu_cur, rows, UI_MAX_VISIBLE_ROWS);
+            for (int i = 0; i < n; i++)
+                for (int low = 10; low <= 240; low += 10) {
+                    const SDL_Event to_low = FRAME_VIEW(10, v.w, (float)low, v.ds), lower = FRAME_VIEW(10, v.w, (float)low * 0.8f, v.ds), back = VIEW(10, v);
+                    set_view(v);
+                    RUN(rows[i], EVENTS(to_low, FRAME(10)));
+                    none += g_menu_wl.rows[g_menu_sel].row.h > g_menu_wl.body_clip.h;
+                    for (int twice = 0; twice < 2; twice++) {
+                        set_view(v);
+                        RUN(rows[i], EVENTS(to_low, twice ? lower : (SDL_Event)FRAME(10), FRAME(10), back, FRAME(10)));
+                        if (!sel_in_view() && bad++ < 8)
+                            FAIL("%d x %d, menu %d%%, row %d: after a height of %d it is at %.1f..%.1f, the list from %.1f to %.1f", (int)v.w, (int)v.h, sizes_[s & 1], rows[i], low,
+                                 (double)g_menu_wl.rows[g_menu_sel].row.y, (double)(g_menu_wl.rows[g_menu_sel].row.y + g_menu_wl.rows[g_menu_sel].row.h),
+                                 (double)g_menu_wl.body_clip.y, (double)(g_menu_wl.body_clip.y + g_menu_wl.body_clip.h));
+                    }
+                }
+        }
+    if (bad > 8) FAIL("... and %d more", bad - 8);
+    CHECK(none > 100);
+    /* in the low list the wheel moves it away from the row: there it stays, picture after picture, and in the large window */
+    g_layout_cfg = keep;
+    view(1280, 100, 1.0f);
+    const SDL_Event down = WHEEL(-1.0f);
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10)));
+    float was = g_menu_scroll_y;
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10), FRAME(10), FRAME(10)));
+    CHECK(g_menu_scroll_y == was && !sel_in_view());
+    RUN(MI_SS_SLOT, EVENTS(down, down, down, FRAME(10), FRAME_VIEW(10, 1280, 420, 1.0f), FRAME(10)));
+    CHECK(!sel_in_view());
+    g_layout_cfg = keep;
+    display = 1.0f, size(1280, 720);
+}
+
+#ifdef ALBW_ANDROID
+static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
+/* the words and the value a row shows, the slot that the rows below it save to and load from, the screens that the editor takes */
+static uint32_t words(int mi) {
+    char s[UI_LABEL_BYTES + UI_VALUE_BYTES + 200], val[UI_VALUE_BYTES];
+    UiRowSpec spec;
+    menu_describe_row(mi, s, UI_LABEL_BYTES, val, sizeof val, &spec);
+    size_t n = strlen(s);
+    snprintf(s + n, sizeof s - n, "|%s|%d", val, mi == MI_SS_SAVE || mi == MI_SS_LOAD ? g_ss_slot : 0);
+    n = strlen(s);
+    const LayoutRect *a = &g_layout.r[0], *b = &g_layout.r[1];
+    if (mi == MI_EDIT) snprintf(s + n, sizeof s - n, "|%.0f %.0f %.0f %.0f, %.0f %.0f %.0f %.0f|%d", (double)a->x, (double)a->y, (double)a->w, (double)a->h, (double)b->x, (double)b->y, (double)b->w, (double)b->h, g_layout.order[1]);
+    uint32_t h = 2166136261u;
+    for (const char *c = s; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    return h;
+}
+/* what is under a point of the picture as it is: the item, and what a tap does there */
+typedef struct { int kind, id, asks; uint32_t words; } Under;
+static Under under(float nx, float ny) {
+    float mx = nx * (float)g_menu_wl.m.fb_w, my = ny * (float)g_menu_wl.m.fb_h;
+    if (menu_hit_lang(mx, my)) return (Under){100, 0, 0, 0};
+    if (menu_hit_search_pill(mx, my)) return (Under){101, 0, g_search_on, 0};
+    UiHitResult r = ui_workspace_hit(&g_menu_wl, mx, my);
+    int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
+    if (r.kind == UI_HIT_SECTION) return (Under){r.kind, r.index, 0, 0};
+    if (r.kind == UI_HIT_PREVIEW) {   /* the zoom's row is selected; else one of two screens is shown */
+        int zoom = !g_search_on && (items[g_menu_sel] == MI_ZOOM || items[g_menu_sel] == MI_ZOOM_PREVIEW);
+        return (Under){r.kind, -1, g_slot_preview_shown ? 0 : zoom ? 1 : g_layout_cfg.single_screen ? 2 + g_layout_cfg.show_bottom : 0, 0};
+    }
+    if (r.index < 0 || r.index >= n) return (Under){r.kind, -1, 0, 0};
+    return (Under){r.kind == UI_HIT_ROW_VALUE ? UI_HIT_ROW : r.kind, items[r.index], g_search_on ? 2 : question == items[r.index],
+                   g_search_on ? 0 : words(items[r.index])};
+}
+/* A finger goes down, something changes, it is lifted at the same place of the window: over a grid of places. In another view it
+ * does what a cancelled touch does: nothing. In the same one it does what a tap does now where the same thing is under it as
+ * before, and nothing elsewhere */
+static void test_held_finger(void) {
+    static const View views[][2] = {
+        {{1008, 2077, 2.93f}, {1008, 2077, 2.25f}},   /* the text size */
+        {{1008, 2077, 2.25f}, {2244, 900, 2.25f}},    /* turned */
+        {{2400, 954, 2.625f}, {1080, 2274, 2.625f}},
+        {{1080, 2400, 2.625f}, {1080, 1200, 2.625f}}, /* split screen */
+        {{1280, 720, 1.0f}, {1600, 720, 1.0f}},
+    };
+    LayoutConfig cfg;
+    layout_defaults(&cfg);
+    int moved = 0, quits = 0;
+    for (int k = 0; k < 5; k++)
+        for (int asked = 0; asked < 2; asked++)
+            for (int y = 0; y < 40; y++)
+                for (int x = 0; x < 12; x++) {
+                    float nx = ((float)x + 0.5f) / 12.0f, ny = ((float)y + 0.5f) / 40.0f;
+                    SDL_Event e[] = {asked ? (SDL_Event)KEY(RETURN) : (SDL_Event)FRAME(10), FRAME(10), FRAME(400), finger_at(SDL_EVENT_FINGER_DOWN, nx, ny), FRAME(10),
+                                     VIEW(10, views[k][1]), FRAME(400), finger_at(SDL_EVENT_FINGER_UP, nx, ny)};
+                    line = __LINE__;
+                    set_view(views[k][0]);
+                    Did up = run_from(&cfg, MI_QUIT, e, 8);
+                    e[7].type = SDL_EVENT_FINGER_CANCELED;
+                    set_view(views[k][0]);
+                    Did none = run_from(&cfg, MI_QUIT, e, 8);
+                    quits += up.quit;
+                    if (memcmp(&up, &none, sizeof up)) {
+                        if (moved++ < 8) FAIL("view %d%s, a finger at %.2f %.2f: lifted after the change it did something (quit %d, question %d, section %d, row %d)", k,
+                                              asked ? " with a question" : "", (double)nx, (double)ny, up.quit, up.question, up.cur, up.sel);
+                    }
+                }
+    if (moved > 8) FAIL("... and %d more; %d of them quit the game", moved - 8, quits);
+    /* the reviewed case itself: Cancel, then Confirm under a finger that has not moved */
+    set_view(PHONE_TEXT[1]);
+    UiRect yes = confirm_place(MI_QUIT);
+    set_view(PHONE_TEXT[0]);
+    confirm_place(MI_QUIT);
+    CHECK(HOLDS(g_menu_wl.rows[g_menu_sel].cancel_btn, 647, 1541) && HOLDS(yes, 647, 1541));
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), finger_at(SDL_EVENT_FINGER_DOWN, 647.0f / 1008.0f, 1541.0f / 2077.0f), FRAME(10), VIEW(400, PHONE_TEXT[1]),
+                        FRAME(10), finger_at(SDL_EVENT_FINGER_UP, 647.0f / 1008.0f, 1541.0f / 2077.0f)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+
+    /* the same view; what a controller or a clock changes meanwhile */
+    const struct { const char *what; int mi; SDL_Event before[2], change[4]; } other[] = {
+        {"the list scrolls", MI_STYLE, {FRAME(10), FRAME(400)}, {PAD(DPAD_DOWN), PAD(DPAD_DOWN), FRAME(10), FRAME(10)}},   /* over the end: the first row */
+        {"another section", MI_VOLUME, {FRAME(10), FRAME(400)}, {PAD(RIGHT_SHOULDER), FRAME(10), FRAME(10), FRAME(10)}},
+        {"a question appears", MI_QUIT, {FRAME(10), FRAME(400)}, {PAD(SOUTH), FRAME(10), FRAME(400), FRAME(10)}},
+        {"a question goes", MI_QUIT, {PAD(SOUTH), FRAME(400)}, {PAD(EAST), FRAME(10), FRAME(400), FRAME(10)}},
+        {"a question's time is over", MI_UPD_INSTALL, {PAD(SOUTH), FRAME(400)}, {FRAME(8100), FRAME(10), FRAME(10), FRAME(10)}},
+        {"a question goes and comes again", MI_QUIT, {PAD(SOUTH), FRAME(400)}, {PAD(EAST), FRAME(10), PAD(SOUTH), FRAME(400)}},
+        {"a value changes the row's shape", MI_PRESET, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), FRAME(10), FRAME(400), FRAME(10)}},
+        {"rows appear", MI_SINGLE, {FRAME(10), FRAME(400)}, {PAD(SOUTH), FRAME(10), FRAME(400), FRAME(10)}},
+        {"search results", MI_QUIT, {FRAME(10), FRAME(400)}, {KEY(SLASH), {.type = SDL_EVENT_TEXT_INPUT, .text = {"a"}}, FRAME(400), FRAME(10)}},
+        {"the slot of the save states", MI_SS_SLOT, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), FRAME(10), FRAME(400), FRAME(10)}},
+        {"the menu size", MI_UI_SCALE, {FRAME(10), FRAME(400)}, {PAD(DPAD_RIGHT), PAD(DPAD_RIGHT), FRAME(400), FRAME(10)}},
+    };
+    static const View one[] = {{1008, 2077, 2.25f}, {2244, 900, 2.25f}};
+    for (size_t k = 0; k < sizeof other / sizeof *other; k++) {
+        int same = 0, other_one = 0, bad = 0;
+        for (int v = 0; v < 2; v++)
+            for (int y = 0; y < 40; y++)
+                for (int x = 0; x < 12; x++) {
+                    float nx = ((float)x + 0.5f) / 12.0f, ny = ((float)y + 0.5f) / 40.0f;
+                    const SDL_Event *b = other[k].before, *c = other[k].change;
+                    set_view(one[v]);
+                    line = __LINE__;
+                    run_from(&cfg, other[k].mi, EVENTS(b[0], b[1]));
+                    Under was = under(nx, ny);
+                    const SDL_Event down = finger_at(SDL_EVENT_FINGER_DOWN, nx, ny), up = finger_at(SDL_EVENT_FINGER_UP, nx, ny), off = finger_at(SDL_EVENT_FINGER_CANCELED, nx, ny);
+                    Did none = run_from(&cfg, other[k].mi, EVENTS(b[0], b[1], down, c[0], c[1], c[2], c[3], off));
+                    Under now = under(nx, ny);
+                    if (was.kind == UI_HIT_ROW_SLIDER) continue;   /* (it acts as the finger goes down) */
+                    Did got = run_from(&cfg, other[k].mi, EVENTS(b[0], b[1], down, c[0], c[1], c[2], c[3], up));
+                    Did want = none;
+                    if (!memcmp(&was, &now, sizeof was) && !(k == 5 && now.kind == UI_HIT_ROW_CONFIRM))
+                        want = run_from(&cfg, other[k].mi, EVENTS(b[0], b[1], c[0], c[1], c[2], c[3], down, up)), same++;
+                    else other_one++;
+                    if (memcmp(&got, &want, sizeof got) && bad++ < 4)
+                        FAIL("%s, view %d, a finger at %.2f %.2f, on %d/%d then on %d/%d: quit %d, question %d, section %d, row %d, picking %d, ended %d", other[k].what, v, (double)nx, (double)ny,
+                             was.kind, was.id, now.kind, now.id, got.quit, got.question, got.cur, got.sel, got.picking, got.ended);
+                }
+        if (bad > 4) FAIL("%s: ... and %d more", other[k].what, bad - 4);
+        if (!same || !other_one) FAIL("%s: %d places with the same thing under them, %d with another", other[k].what, same, other_one);
+    }
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    if (g_search_on) menu_search_open(0);
+
+    /* a finger that slides from one button to another, or off it, presses neither */
+    set_view(one[0]);
+    yes = confirm_place(MI_QUIT);
+    UiRect no = g_menu_wl.rows[g_menu_sel].cancel_btn, close = g_menu_wl.close_btn;
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, no), FINGER(MOTION, yes), FINGER(UP, yes)));
+    CHECK(!g_quit_req && question == MI_QUIT);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, yes), FINGER(UP, close)));
+    CHECK(!g_quit_req && ended);
+    RUN(MI_QUIT, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), TAP(no)));
+    CHECK(!g_quit_req && ended && question < 0);
+    RUN(MI_QUIT, EVENTS(TAP(close)));   /* (the menu closes) */
+    CHECK(!ended);
+
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    /* two taps in one poll, the first of which brings new rows: the second one was aimed at the old ones */
+    RUN(MI_PRESET, NULL, 0);
+    UiRect single = g_menu_wl.rows[row_of(MI_SINGLE)].label, preset = g_menu_wl.rows[row_of(MI_PRESET)].label;
+    Did both = run_from(&cfg, MI_PRESET, EVENTS(TAP(single), TAP(preset))), alone = run_from(&cfg, MI_PRESET, EVENTS(TAP(single)));
+    CHECK(alone.cfg.single_screen && !memcmp(&both, &alone, sizeof both));
+
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    /* a slider follows its finger while the rows move, also the menu's own size; not another row that takes its place, and not
+     * into a view in which the finger's place means another value */
+    RUN(MI_UI_SCALE, NULL, 0);
+    UiRect track = g_menu_wl.rows[g_menu_sel].slider_track, left = track, right = track;
+    left.w = right.w = 2.0f, left.x += 1.0f, right.x += track.w - 3.0f;
+    RUN(MI_UI_SCALE, EVENTS(FINGER(DOWN, left), FRAME(10), FINGER(MOTION, right), FRAME(10), FINGER(MOTION, right), FRAME(10), FINGER(UP, right)));
+    CHECK(g_layout_cfg.ui_scale >= 145);
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    int across = 0;   /* sliders of the picture that have one of the controls at their place in the list */
+    static const int sliders[] = {MI_ZOOM, MI_BRIGHT, MI_CONTRAST};
+    for (int k = 0; k < 3; k++) {
+        int mi = sliders[k], lo, hi, step, ids[UI_MAX_VISIBLE_ROWS], n = menu_collect_section(UI_SEC_CONTROLS, ids, UI_MAX_VISIBLE_ROWS), was = *slider_ptr(mi, &lo, &hi, &step);
+        RUN(mi, NULL, 0);
+        track = g_menu_wl.rows[g_menu_sel].slider_track, left = right = track;
+        left.w = right.w = 2.0f, left.x += track.w * 0.4f, right.x += track.w * 0.9f;
+        across += g_menu_sel < n && slider_ptr(ids[g_menu_sel], &lo, &hi, &step);
+        RUN(mi, EVENTS(FINGER(DOWN, left), FRAME(10), FINGER(MOTION, right), FINGER(UP, right)));
+        CHECK(*slider_ptr(mi, &lo, &hi, &step) > was);
+        Did down = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10)));
+        Did moved_on = run_from(&cfg, mi, EVENTS(FINGER(DOWN, left), PAD(RIGHT_SHOULDER), PAD(RIGHT_SHOULDER), FRAME(10), FINGER(MOTION, right), FINGER(UP, right)));
+        CHECK(down.cur == UI_SEC_CONTROLS && !memcmp(&down, &moved_on, sizeof down));
+    }
+    CHECK(across > 0);
+    Did held, dragged;
+    for (int turned = 0; turned < 2; turned++) {
+        const SDL_Event resized = {.type = SDL_EVENT_WINDOW_RESIZED, .window = {1}}, drawn_new = VIEW(10, one[1]);
+        set_view(one[0]);
+        held = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left)));
+        set_view(one[0]);   /* moved after the new picture, or before it, when SDL has said so already */
+        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(FINGER(DOWN, left), turned ? resized : drawn_new, finger_at(SDL_EVENT_FINGER_MOTION, 0.05f, 0.5f), finger_at(SDL_EVENT_FINGER_UP, 0.05f, 0.5f)));
+        CHECK(held.cfg.contrast == dragged.cfg.contrast);
+        if (held.cfg.contrast != dragged.cfg.contrast) FAIL("turned %d: contrast %d, then %d", turned, held.cfg.contrast, dragged.cfg.contrast);
+    }
+    /* a swipe scrolls the list, and presses nothing where it ends; not further once the phone is turned */
+    set_view(one[0]);
+    RUN(MI_VOLUME, NULL, 0);
+    UiRect c = g_menu_wl.body_clip, a = {c.x + 20.0f, c.y + c.h * 0.9f, 0, 0}, b = {c.x + 20.0f, c.y + c.h * 0.3f, 0, 0};
+    RUN(MI_VOLUME, EVENTS(FINGER(DOWN, a), FRAME(10), FINGER(MOTION, b), FRAME(10), FINGER(UP, b), FRAME(10)));
+    CHECK(ended && g_menu_scroll_y > c.h * 0.5f && g_menu_sel == 0 && !binding);
+    set_view(one[0]);
+    RUN(MI_VOLUME, EVENTS(FINGER(DOWN, a), FRAME(10), FINGER(MOTION, b), FRAME(10), VIEW(10, one[1]), FRAME(10)));
+    float scroll = g_menu_scroll_y;
+    set_view(one[0]);
+    RUN(MI_VOLUME, EVENTS(FINGER(DOWN, a), FRAME(10), FINGER(MOTION, b), FRAME(10), VIEW(10, one[1]), finger_at(SDL_EVENT_FINGER_MOTION, 0.5f, 0.9f), FRAME(10),
+                          finger_at(SDL_EVENT_FINGER_UP, 0.5f, 0.9f), FRAME(10)));
+    CHECK(g_menu_scroll_y == scroll && ended);
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    display = 1.0f, size(1280, 720);
+}
+
+/* A row whose action is about something that is shown elsewhere, or that starts from a value: lifted, the finger does what it
+ * would have done as it went down, or nothing. It is the row's again when that is as before */
+enum { ON_ROW, ON_INC, ON_RESET, ON_PREVIEW };
+static UiRect part_place(int open_on, int mi, int part) {
+    LayoutConfig cfg = g_layout_cfg;
+    run_from(&cfg, open_on, NULL, 0);
+    const UiRowLayout *l = &g_menu_wl.rows[row_of(mi)];
+    UiRect r = part == ON_PREVIEW ? g_menu_wl.preview_card : part == ON_INC ? l->inc_btn : part == ON_RESET ? l->reset_btn : l->row, c = g_menu_wl.body_clip;
+    if (part == ON_ROW) r.w *= 0.2f;
+    if (r.w <= 0.0f || (part != ON_PREVIEW && (r.y < c.y || r.y + r.h > c.y + c.h))) FAIL("row %d, part %d: not in the picture", mi, part);
+    return r;
+}
+static void test_held_action(void) {
+    static const struct { const char *what; int open_on, mi, part; SDL_Event change, back; } at_[] = {
+        {"save, another slot", MI_SS_SLOT, MI_SS_SAVE, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"load, another slot", MI_SS_SLOT, MI_SS_LOAD, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"save, another state in the slot", MI_QUIT, MI_SS_SAVE, ON_ROW, FRAME_WHEN(10, "a state is saved"), {0}},
+        {"load, another state in the slot", MI_QUIT, MI_SS_LOAD, ON_ROW, FRAME_WHEN(10, "a state is saved"), {0}},
+        {"the slot itself", MI_SS_SLOT, MI_SS_SLOT, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"switch, another save folder", MI_SET_SEL, MI_SET_LOAD, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the save folder itself", MI_SET_SEL, MI_SET_SEL, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"install, another update", MI_UPD_STATUS, MI_UPD_INSTALL, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"remind me later, another update", MI_UPD_STATUS, MI_UPD_LATER, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"skip, another update", MI_UPD_STATUS, MI_UPD_SKIP, ON_ROW, FRAME_WHEN(10, "a newer update"), {0}},
+        {"the game's language", MI_LANG, MI_LANG, ON_INC, PAD(DPAD_RIGHT), PAD(EAST)},
+        {"a binding, the keyboard's or the controller's", MI_BIND_DEV, MI_BIND_BASE, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"reset the bindings, the keyboard's or the controller's", MI_BIND_DEV, MI_BIND_RESET, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the button layout, another controller's", MI_BIND_DEV, MI_PAD_LAYOUT, ON_ROW, FRAME_WHEN(10, "another controller"), {0}},
+        {"a setting's default, another value", MI_CONTRAST, MI_CONTRAST, ON_RESET, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"a switch that is on already", MI_LED, MI_LED, ON_ROW, PAD(SOUTH), PAD(SOUTH)},
+        {"one of several values", MI_CVD, MI_CVD, ON_INC, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"warp, another room", MI_WARP_ROOM, MI_WARP_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"spawn, another enemy", MI_SPAWN_SEL, MI_SPAWN_GO, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"edit the screen layout, another one than the player's own", MI_PRESET, MI_EDIT, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"edit the screen layout, the screens swapped", MI_SWAP, MI_EDIT, ON_ROW, PAD(DPAD_RIGHT), PAD(DPAD_LEFT)},
+        {"the preview, the other screen", MI_VOLUME, MI_VOLUME, ON_PREVIEW, FRAME_WHEN(10, "the other screen"), FRAME_WHEN(10, "the other screen")},
+    };
+    LayoutConfig keep = g_layout_cfg, cfg;
+    layout_defaults(&cfg);
+    cfg.contrast = 120, cfg.touch_controls = LAYOUT_TOUCH_OFF;   /* (upright, those keep the screens where they are) */
+    for (int s = 0; s < 2; s++) cfg.custom_visible[s] = 1, cfg.custom[s] = (LayoutRect){0.11f, 0.22f + 0.3f * (float)s, 0.33f, 0.25f};
+    in_game = 1, notice = ALBW_UPD_NOTICE_SHOW;
+    saves();
+    for (size_t k = 0; k < sizeof at_ / sizeof *at_; k++) {
+        const SDL_Event c = at_[k].change, b = at_[k].back;
+        int on = at_[k].open_on;
+        set_view(at_[k].part == ON_PREVIEW ? (View){1280, 720, 1.0f} : (View){1280, 1600, 1.0f});   /* (all the rows, or two panes) */
+        cfg.single_screen = at_[k].part == ON_PREVIEW, cfg.preset = on == MI_PRESET ? LAYOUT_CUSTOM : LAYOUT_DEFAULT;
+        memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+        line = __LINE__;
+        UiRect r = part_place(on, at_[k].mi, at_[k].part);
+        Did still = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), FRAME(10), FRAME(10), FINGER(UP, r)));
+        Did off = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), FRAME(10), FRAME(10), FINGER(CANCELED, r)));
+        if (!memcmp(&still, &off, sizeof off)) FAIL("%s: a tap does nothing", at_[k].what);
+        Did none = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), FINGER(CANCELED, r)));
+        Did got = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), FINGER(UP, r)));
+        if (memcmp(&got, &none, sizeof got))
+            FAIL("%s: the finger did something else than it went down for (saved %d, loaded %d, slot %d; question %d, binding %d, warped %d, spawned %d, flips %d)", at_[k].what,
+                 got.saves, got.loads, got.asked_slot, got.question, got.binding, got.warped, got.spawned, got.flips);
+        Did then = run_from(&cfg, on, EVENTS(c, FRAME(10), TAP(r)));
+        if (!memcmp(&then, &none, sizeof then)) FAIL("%s: a tap after that does nothing", at_[k].what);
+        if (!b.type && !b.text.text) continue;
+        Did again = run_from(&cfg, on, EVENTS(FINGER(DOWN, r), c, FRAME(10), b, FRAME(10), FINGER(UP, r)));
+        Did want = run_from(&cfg, on, EVENTS(c, FRAME(10), b, FRAME(10), TAP(r)));
+        if (memcmp(&again, &want, sizeof want)) FAIL("%s: there and back: the finger does nothing", at_[k].what);
+    }
+    /* the player's own screen layout is what it was, and the editor is not open; a tap that nothing disturbs opens it */
+    set_view((View){1280, 1600, 1.0f});
+    cfg.single_screen = 0, cfg.preset = LAYOUT_CUSTOM;
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect edit = part_place(MI_PRESET, MI_EDIT, ON_ROW);
+    for (int change = 0; change < 2; change++) {
+        g_layout_editing = 0;
+        Did e = run_from(&cfg, MI_PRESET, EVENTS(FINGER(DOWN, edit), FRAME(10), change ? (SDL_Event)PAD(DPAD_RIGHT) : (SDL_Event)FRAME(10), FRAME(10), FINGER(UP, edit)));
+        CHECK(!memcmp(e.cfg.custom, cfg.custom, sizeof cfg.custom) && g_layout_editing == !change);
+    }
+    g_layout_editing = 0;
+    /* the slot that a tap means */
+    set_view((View){1280, 1600, 1.0f});
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect save = part_place(MI_SS_SLOT, MI_SS_SAVE, ON_ROW), load = part_place(MI_SS_SLOT, MI_SS_LOAD, ON_ROW);
+    Did d = run_from(&cfg, MI_SS_SLOT, EVENTS(PAD(DPAD_RIGHT), FRAME(10), TAP(save)));
+    CHECK(d.saves == 1 && d.asked_slot == 1);
+    d = run_from(&cfg, MI_SS_SLOT, EVENTS(PAD(DPAD_LEFT), FRAME(10), TAP(load)));
+    CHECK(d.loads == 1 && d.asked_slot == SS_SLOTS_UI - 1);
+    d = run_from(&cfg, MI_SS_SLOT, EVENTS(FINGER(DOWN, save), PAD(DPAD_RIGHT), FINGER(UP, save)));   /* also in one poll */
+    CHECK(!d.saves && d.ended && d.slot == 1);
+    /* Confirm, and the update that the question names is another one */
+    UiRect yes = confirm_place(MI_UPD_INSTALL);
+    d = run_from(&cfg, MI_UPD_INSTALL, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, yes), FRAME_WHEN(10, "a newer update"), FRAME(10), FINGER(UP, yes)));
+    CHECK(!d.installs && d.question == MI_UPD_INSTALL);
+    d = run_from(&cfg, MI_UPD_INSTALL, EVENTS(KEY(RETURN), FRAME(10), FRAME(400), FINGER(DOWN, yes), FRAME(10), FRAME(10), FINGER(UP, yes)));
+    CHECK(d.installs == 1);
+    /* what a row only tells is not what it is for: the state of the update, whose page opens all the same */
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    UiRect state = part_place(MI_UPD_STATUS, MI_UPD_STATUS, ON_ROW);
+    d = run_from(&cfg, MI_UPD_STATUS, EVENTS(FINGER(DOWN, state), FRAME_WHEN(10, "the check is over"), FRAME(10), FINGER(UP, state)));
+    CHECK(d.pages == 1);
+    memcpy(&g_layout_cfg, &keep, sizeof keep);
+    in_game = 0, notice = ALBW_UPD_NOTICE_NONE;
+    display = 1.0f, size(1280, 720);
+}
+#else
+/* the mouse acts as its button goes down, on what is drawn there; what goes on while it is held is a slider's or the scroll
+ * bar's: for their own row, and until the window has another size */
+static void test_held_button(void) {
+    LayoutConfig cfg;
+    layout_defaults(&cfg);
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    RUN(MI_PRESET, NULL, 0);
+    UiRect single = g_menu_wl.rows[row_of(MI_SINGLE)].label, preset = g_menu_wl.rows[row_of(MI_PRESET)].label;
+    Did both = run_from(&cfg, MI_PRESET, EVENTS(CLICK(single), CLICK(preset))), alone = run_from(&cfg, MI_PRESET, EVENTS(CLICK(single)));
+    CHECK(alone.cfg.single_screen && !memcmp(&both, &alone, sizeof both));
+
+    RUN(MI_CONTRAST, NULL, 0);
+    UiRect track = g_menu_wl.rows[g_menu_sel].slider_track;
+    UiRect left = {track.x + track.w * 0.4f, track.y + track.h * 0.5f, 0, 0};
+    float rx = track.x + track.w * 0.9f, y = left.y;
+    Did held = run_from(&cfg, MI_CONTRAST, EVENTS(CLICK(left)));
+    Did dragged = run_from(&cfg, MI_CONTRAST, EVENTS(CLICK(left), FRAME(10), DRAG(rx, y)));
+    CHECK(dragged.cfg.contrast > held.cfg.contrast);
+    const SDL_Event resized = {.type = SDL_EVENT_WINDOW_RESIZED, .window = {1}}, drawn_new = FRAME_VIEW(10, 1920, 1080, 1.0f);
+    for (int k = 0; k < 2; k++) {
+        size(1280, 720);
+        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(CLICK(left), k ? resized : drawn_new, DRAG(rx, y)));
+        CHECK(dragged.cfg.contrast == held.cfg.contrast);
+    }
+    size(1280, 420);
+    RUN(MI_VOLUME, NULL, 0);
+    UiRect bar = g_menu_wl.scrollbar_track, top = {bar.x + 2.0f, bar.y + 1.0f, 0, 0};
+    CHECK(bar.h > 0.0f);
+    RUN(MI_VOLUME, EVENTS(CLICK(top), FRAME(10), DRAG(top.x, bar.y + bar.h * 0.6f), FRAME(10)));
+    CHECK(g_menu_scroll_y > 0.0f);
+    size(1280, 420);
+    RUN(MI_VOLUME, EVENTS(CLICK(top), FRAME_VIEW(10, 1280, 440, 1.0f), DRAG(top.x, bar.y + bar.h * 0.6f), FRAME(10)));
+    CHECK(g_menu_scroll_y < bar.h * 0.1f);
+    /* separate windows: the other one gets another size, whose place and pixels are not the menu's; the scroll bar too */
+    g_separate = 1, win_bottom = &window2;
+    size(1280, 720);
+    static const int types[] = {SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED};
+    for (int k = 0; k < 4; k++) {
+        const SDL_Event sized = {.type = types[k & 1], .window = {k < 2 ? 2 : 1}};
+        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(CLICK(left), sized, DRAG(rx, y)));
+        if ((dragged.cfg.contrast > held.cfg.contrast) != (k < 2)) FAIL("window %d has another size: the menu's slider goes from %d to %d", k < 2 ? 2 : 1, held.cfg.contrast, dragged.cfg.contrast);
+        size(1280, 420);
+        RUN(MI_VOLUME, EVENTS(CLICK(top), sized, DRAG(top.x, bar.y + bar.h * 0.6f), FRAME(10)));
+        CHECK((g_menu_scroll_y > bar.h * 0.1f) == (k < 2));
+        size(1280, 720);
+    }
+    g_separate = 0, win_bottom = NULL;
+    /* the menu's own size by its slider: the button holds it while everything moves */
+    size(1280, 720);
+    RUN(MI_UI_SCALE, NULL, 0);
+    track = g_menu_wl.rows[g_menu_sel].slider_track;
+    UiRect low = {track.x + 1.0f, track.y + track.h * 0.5f, 0, 0};
+    dragged = run_from(&cfg, MI_UI_SCALE, EVENTS(CLICK(low), FRAME(10), DRAG(track.x + track.w + 60.0f, low.y), FRAME(10), DRAG(track.x + track.w + 200.0f, low.y), FRAME(10)));
+    CHECK(dragged.cfg.ui_scale == LAYOUT_UI_SCALE_MAX);
+    memcpy(&g_layout_cfg, &cfg, sizeof cfg);
+    display = 1.0f, size(1280, 720);
+}
+#endif
+
 /* Q5: a save folder that cannot be copied is not an empty one, and changes no save */
 #define SWITCH EVENTS(KEY(RETURN), FRAME(10), FRAME(400), KEY(RETURN))
 static void test_save_sets(void) {
@@ -1405,6 +2094,27 @@ static void test_save_sets(void) {
     CHECK(restarts == 1 && LIVE("a0", "a1", "common"));
 }
 
+/* A low window and a large menu: the question's row is as high as the list. The list stands still then, or the question's time
+ * would begin again with each picture */
+static void test_low_window(void) {
+    static const struct { int w, h; float ds; int scale, lang, mi; } at_low[] = {
+        {640, 278, 1.25f, 150, ML_EN, MI_QUIT}, {640, 270, 1.25f, 145, ML_EN, MI_RESET}, {640, 228, 1.25f, 150, ML_EN, MI_RESET},
+        {1280, 256, 1.25f, 150, ML_FR, MI_QUIT}, {1920, 276, 1.5f, 150, ML_DE, MI_QUIT}, {1280, 240, 1.0f, 150, ML_EN, MI_QUIT}};
+    LayoutConfig keep = g_layout_cfg;
+    for (size_t i = 0; i < sizeof at_low / sizeof *at_low; i++) {
+        int mi = at_low[i].mi;
+        g_layout_cfg.ui_scale = at_low[i].scale;
+        menu_lang_set(at_low[i].lang);
+        view((float)at_low[i].w, (float)at_low[i].h, at_low[i].ds);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(100), FRAME(100), FRAME(100), FRAME(100), FRAME(100), KEY(RETURN)));
+        if (acted(mi) != 1) FAIL("%dx%d at %.2f, menu size %d%%: the answer to row %d did nothing", at_low[i].w, at_low[i].h,
+                                 (double)at_low[i].ds, at_low[i].scale, mi);
+    }
+    g_layout_cfg = keep;
+    menu_lang_set(ML_EN);
+    view(1280, 720, 1.0f);
+}
+
 int main(void) {
     signal(SIGXFSZ, SIG_IGN);
     snprintf(dir, sizeof dir, "/tmp/menu_confirm_test.XXXXXX");
@@ -1427,7 +2137,16 @@ int main(void) {
     test_expiry();
 #ifdef ALBW_ANDROID
     test_touch();
+    test_held_finger();
+    test_held_action();
+#else
+    test_held_button();
 #endif
+    test_moved_question();
+    test_low_window();
+    test_new_sizes();
+    test_new_widths();
+    test_low_and_back();
     test_save_sets();
     char cmd[100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

@@ -62,6 +62,8 @@ static const struct { int w, h; float ds; int touch, handheld, small, cut, bar; 
     { 1600, 720, 2.0f, 1, 0, 0, 96, 48 },    { 1600, 2560, 2.0f, 1, 0, 0, 0, 0 },           { 2560, 1600, 2.0f, 1, 0, 0, 0, 0 },
     { 1920, 1080, 2.5f, 1, 0, 0, 0, 0 },           { 1840, 2208, 2.625f, 1, 0, 0, 0, 0 },         { 2208, 1840, 2.625f, 1, 0, 0, 0, 0 },
     { 1008, 1000, 2.25f, 1, 0, 0, 108, 54 }, { 1000, 1008, 2.25f, 1, 0, 0, 108, 54 }, { 1008, 1000, 2.25f, 1, 0, 0, 0, 0 },
+    /* a part of the screen, wide and low: at the size it had before; two panes on 750 and 650 dp cut some texts */
+    { 900, 720, 2.25f, 1, 0, 0, 0, 0 },      { 780, 640, 2.0f, 1, 0, 0, 0, 0 },
 #endif
 };
 static struct { int lang, win, compact, scale; float font; } at;
