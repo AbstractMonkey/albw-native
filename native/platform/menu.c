@@ -4074,6 +4074,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
 static MENU_NOINLINE void menu_run_begin(void) {
 #ifdef ALBW_ANDROID
     g_bind_pad = input_pad_count() > 0;
+    vpad_menu_reset();   /* a finger that was down as the last menu closed */
 #endif
     g_menu_stick_lock &= input_menu_stick();   /* a stick let go in the game; one held through the zoom preview made its move */
     g_menu_opened_ns = plat_ticks_ns();
@@ -4112,9 +4113,6 @@ static void menu_run(void) {
     plat_rumble_pause_set(RMB_PAUSE_MENU, 1);
     menu_gl_init();
     menu_confirm_reset();
-#ifdef ALBW_ANDROID
-    vpad_menu_reset();
-#endif
     g_menu_ensured_sec = -1;
     g_menu_ensured_sel = -1;
     g_slider_drag_mi = -1;
