@@ -18,6 +18,8 @@ static int g_flag;                             /* the value of every event flag 
 static uint32_t g_flag_id;                     /* the last event flag asked for */
 static int g_slit_calls, g_event_calls, g_event_model;
 static uint32_t g_slit_model, g_event_value;
+static char g_order[8];                        /* the calls in order: S fissures, F the flag, E events */
+static void called(char c) { size_t n = strlen(g_order); if (n + 1 < sizeof g_order) g_order[n] = c; }
 
 static char g_heap[0x100], g_model[0x200], g_res[0x120], g_flags_obj[4];
 static uint8_t g_data[0x100], g_block[0x100];
@@ -51,15 +53,17 @@ uint32_t func_00533400(void *res, route_safestr *name) { (void)name; return GPTR
 uint32_t func_002C2D00(void *arg) { (void)arg; return GPTR_OF(g_model); }
 void func_004CEAF0(int model) { (void)model; }
 
-void func_004D18B4(int model) { g_slit_calls++; g_slit_model = (uint32_t)model; }
+void func_004D18B4(int model) { called('S'); g_slit_calls++; g_slit_model = (uint32_t)model; }
 void func_001340A4(uint32_t unused, int model, uint32_t after) {
     (void)unused;
+    called('E');
     g_event_calls++;
     g_event_model = model;
     g_event_value = after;
 }
 _Bool func_00584B94(uint32_t flags, uint32_t id) {
-    if (flags != data_0070B728[0]) return 0;
+    called('F');
+    CHECK(flags != 0 && flags == data_0070B728[0]);   /* the game asks no missing flag object */
     g_flag_id = id;
     return g_flag;
 }
@@ -89,6 +93,7 @@ int main(void) {
         for (g_flag = 0; g_flag < 2; g_flag++) {
             NtSlot s = {.area = -1};
             g_slit_calls = g_event_calls = 0;
+            memset(g_order, 0, sizeof g_order);
             g_flag_id = 0;
             CHECK(slot_load(&s, i) == 0 && s.model == GPTR_OF(g_model));
             if (g_area->course == COURSE_FIELD_LIGHT)
@@ -100,6 +105,16 @@ int main(void) {
                       g_event_value == (uint32_t)g_flag);
             else
                 CHECK(g_event_calls == 0);
+            CHECK(!strcmp(g_order, g_area->course != COURSE_FIELD_LIGHT ? "" : event ? "SFE" : "S"));
+        }
+        if (event) {   /* no flag object yet: the event counts as not reached, as in the game's 005822A0 */
+            NtSlot s = {.area = -1};
+            g_flag = 1;
+            g_event_value = 1;
+            data_0070B728[0] = 0;
+            memset(g_order, 0, sizeof g_order);
+            CHECK(slot_load(&s, i) == 0 && !strcmp(g_order, "SE") && g_event_value == 0);
+            data_0070B728[0] = GPTR_OF(g_flags_obj);
         }
     }
     g_flag = 0;

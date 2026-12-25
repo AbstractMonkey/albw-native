@@ -448,7 +448,8 @@ static void slot_free(NtSlot *s, const char *why) {
  * the game's plain wall, and Ravio's shop sign on Link's House from the start. */
 static void show_event_meshes(const FieldArea *a, uint32_t model) {
     if (a->course == COURSE_FIELD_LIGHT) func_004D18B4((int)model);
-    if (a->event) func_001340A4(0, (int)model, func_00584B94(data_0070B728[0], (uint32_t)a->event));
+    if (a->event)   /* no event flags yet: not reached (the game's 005822A0) */
+        func_001340A4(0, (int)model, data_0070B728[0] && func_00584B94(data_0070B728[0], (uint32_t)a->event));
 }
 
 /* create area `ai`'s terrain model in slot s; 0 = ok */
