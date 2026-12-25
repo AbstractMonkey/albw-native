@@ -136,8 +136,8 @@ Linux list: `LC_ALL=C` + `LANG=es_ES.UTF-8` gives `es`; `LANG=de_DE` + `LANGUAGE
   as wide (`ui_round_rect_outline`), one horizontal and one vertical line. Inter has no globe, and four shapes need no
   font.
 - **Finger size with touch.** `UiMetrics.touch_px` (new) = `min(48 x display_scale, 12% of the window's short side)`
-  with touch, else 0. The scale is the uncapped one: the menu's own is capped at 1.2 on phones (`ui_layout.c:372`),
-  where X is 43 px on a 1080x2400 phone, 16 Android dp of the advised 48. The header row (X, button, search pill)
+  with touch, else 0. The scale is the uncapped one: `ui_compute_metrics` caps the menu's own at 1.2 (4.4 for phones),
+  where X was 43 px on a 1080x2400 phone, 16 Android dp of the advised 48. The header row (X, button, search pill)
   becomes at least `touch_px` high. The name is 0.30 of that height, down to 0.24 where the search pill would not fit
   otherwise. In the compact style the panel is at least 5.5 `touch_px` wide (a 1440 px phone needs it). On 1080x2400
   this gives 126 px, 48 Android dp, with the name at 37 px, 14 Android dp; the button and the pill fit on all
@@ -314,6 +314,41 @@ Where one column does not fit (landscape phone, short window), two columns, fill
 - **A row that waits for a key** ("Press key...") must let go of someone who cannot read it. The menu bug PR (section 7)
   does that: with a keyboard target the controller's cancel button ends the wait; **a mouse click ends it for either
   target and is used up by that,** so a click on the globe then does not also open the picker. The next one does. (A finger on a phone opens it at once: 4.2.)
+
+### 4.4 The menu's size on phones and tablets
+
+Built after PR 3, for question 2 of section 11. Android gives SDL a pixel density of 1 and its real density as the display's scale,
+which `ui_compute_metrics` caps at 1.2 (a rule for desktop windows). So every phone had 1.2 pixels per dp upright: row labels of
+7.5 sp and help of 6.4 sp on a Pixel 8 Pro at 1008x2244, where Android's own texts have 14 and at least 12.
+
+- **The rule** (`ui_metrics_phone`, after `ui_compute_metrics`): 1 dp of the menu is 1 sp of Android, so labels have 14 sp, values 13,
+  help and footer 12, times the menu size; but at most what the window has room for inside its safe area, 360x760 dp upright and
+  800x465 dp sideways, and never less than before. With that much every text of the eight languages is whole,
+  also beside a cut-out and at a font size of 1.3 (`menu_fit_test`; with 450 or 720 dp of height some were not), and five rows show or more.
+- **Android's font size is in it.** `ALBWActivity.albwTextSize` answers the pixels of 1 sp as they are now, density and font size
+  together; `ui_get_menu_metrics` asks once a second while the menu or the name box is drawn, so a change shows at once.
+  Without an answer the display's scale serves.
+- **Where:** the Esc menu, its picker and the name box, on Android only. What is drawn over the game's picture (toasts, the FPS
+  pill, the zoom line, the update notice, the shader card) keeps its size: long toasts would not fit. Desktop, with a touch
+  screen too, is as it was.
+- **Sideways** a phone gets two panes with rows of one line (46 dp) where 780 dp of width are free; of the higher rows of the narrow
+  style only about three would show. The place of the scrollbar stays free without one, so that the arrows do not
+  move when rows come and go.
+- **The menu size** (`ui_scale`, 80 to 150%) is unchanged and a chosen one stays. It multiplies as before until the room is used up:
+  on the Pixel 8 Pro above about 120% upright, and above 100% sideways, a higher value changes nothing.
+
+| Window (density) | labels before | now | rows before | now |
+|---|---|---|---|---|
+| Pixel 8 Pro, 1008x2077 (2.25) | 7.5 sp | 14.0 | 20 | 8 |
+| the same sideways, 2244x900 | 7.5 | 12.0 | 10 | 5.7 |
+| Pixel 8 Pro, 1344x2992 (3.0) | 5.6 | 14.0 | 30 | 9 |
+| Pixel 6 sideways, 2400x954 (2.625) | 6.6 | 10.9 | 10 | 5.7 |
+| small phone, 720x1504 (2.0) | 8.4 | 13.9 | 13 | 6 |
+| the same sideways, 1600x624 | 8.4 | 9.4 | 6 | 5.7 |
+| tablet, 2560x1600 (2.0) | 13.2 | 14.0 | 11 | 11 |
+
+*(computed with `ui_layout.c`; at a menu size of 100% and a font size of 1.0)*. Sideways a phone is too low for Android's 14 sp and five rows
+at once; the rows were put first.
 
 ## 5. Text and fonts
 
@@ -900,7 +935,9 @@ handheld, 800x480, 640x480 and the phones 1080x2400, 720x1600 (display scale 2.6
 - a note in the footer, at 100% and 150%: whole where the English one is;
 - notes in the detail card, toasts, badges and cards at 100%, with the examples of their comments and the longest button names (`fit-list`). Where the
   English does not fit either, the translation may take no more room than the English;
-- each is shorter than its `UI_*_BYTES`.
+- each is shorter than its `UI_*_BYTES`;
+- as Android, the sizes of 4.4 in more windows of phones, tablets and handhelds, some with a cut-out and a bar, at menu sizes of 80, 100, 125
+  and 150% and at font sizes of 1.0 and 1.3.
 
 - the name box: its title, note, buttons and legends, on the three pages, with no controller and with the longest button names, also at
   300x400 and at 800x288 with density 2, each at 150%.
@@ -1055,8 +1092,8 @@ Each has a default, so none stops the work.
 1. **Traditional Chinese systems (Taiwan, Hong Kong, Macau):** the next preferred language, else English (default;
    Android does the same), or Simplified Chinese, which some of these players read better than English? It is one line
    in `menu_lang_from_tag`.
-2. **Text and rows are small on phones** (the scale is capped at 1.2, `ui_layout.c:372`). The header row and the picker
-   get finger size here (4.1, 4.2). Shall the rest of the menu follow? Default: not here; a change of its own.
+2. **Text and rows are small on phones** (the scale is capped at 1.2). The header row and the picker
+   get finger size here (4.1, 4.2). Shall the rest of the menu follow? **Built** as a change of its own: 4.4.
 3. **A small globe on the title screen** for players who do not know that the menu exists? **A mouse alone cannot open the
    menu today,** so for someone with only a mouse in hand it is the only way in. **Decided by the owner on 2026-12-22:
    yes,** as a small PR of its own after PR 3:

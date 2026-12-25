@@ -653,6 +653,24 @@ static UI_DRAW_NOINLINE void ui_get_window_metrics(SDL_Window *w, int fb_w, int 
                        has_touch, g_gamescope, sl, st, sr, sb);
 }
 
+/* ... of the Esc menu and the name box: on Android their texts are as large as the system's. What is drawn over the game's
+ * picture (toasts, pills, cards) keeps the sizes above. */
+static UI_DRAW_NOINLINE void ui_get_menu_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
+    ui_get_window_metrics(w, fb_w, fb_h, out);
+#ifdef ALBW_ANDROID
+    extern int albw_text_size(void);
+    static uint64_t asked;
+    static float sp_px;
+    uint64_t now = plat_ticks_ns();
+    if (!asked || now - asked >= 1000000000ull) {   /* not for every picture; the player may change it while the menu is open */
+        int size = albw_text_size();
+        sp_px = size > 0 ? (float)size / 100.0f : SDL_GetWindowDisplayScale(w);
+        asked = now;
+    }
+    ui_metrics_phone(out, sp_px);
+#endif
+}
+
 /* ------------------------------------------------------------------ the menu's language: button and picker */
 /* a globe: a ring, an upright outline half as wide, two lines */
 static UI_DRAW_NOINLINE void ui_draw_globe(UiRect r, UiCol c) {

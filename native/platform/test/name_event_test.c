@@ -243,6 +243,9 @@ static void full_draw(void) {
     int touch = g_ui_touch_seen;
 #endif
     ui_compute_metrics(&m, full_w, full_h, 1.0f, full_ds, 100, touch, 0, 0, 0, 0, 0);
+#ifdef ALBW_ANDROID
+    ui_metrics_phone(&m, full_ds);
+#endif
     ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, 3);
     static int sec = -1, sel;
     if (sec != g_menu_cur || sel != g_menu_sel) g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
@@ -1015,6 +1018,7 @@ static void test_double_taps(void) {
         for (int lang = ML_AUTO; lang < ML_COUNT; lang++)
             for (int late = 0; late < 2; late++) {
                 open_menu(ML_EN, UI_SEC_CONTROLS, 5);
+                float scroll = g_menu_scroll_y;   /* on a phone the list is longer than its place */
                 tap(g_menu_hdr.lang);
                 later();
                 UiRect on = g_lang_box.entry[lang], track = g_menu_wl.rows[0].slider_track;
@@ -1025,7 +1029,7 @@ static void test_double_taps(void) {
                 now_ns += late ? 200000000ull : 50000000ull;
                 ev(F_MOVE(on)), ev(F_UP(on));
                 STATE(ON_BUTTON, 0, lang);
-                CHECK(!accepted && !slides && g_bind_wait < 0 && !g_menu_scroll_y && g_menu_cur == UI_SEC_CONTROLS);
+                CHECK(!accepted && !slides && g_bind_wait < 0 && g_menu_scroll_y == scroll && g_menu_cur == UI_SEC_CONTROLS);
                 UiHitResult r = ui_workspace_hit(&g_menu_wl, on.x + on.w / 2, on.y + on.h / 2);
                 later();
                 tap(on);   /* a tap of its own */

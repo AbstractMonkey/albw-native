@@ -963,12 +963,88 @@ static const struct { int w, h; float ds; int touch, handheld; } WINDOWS[] = {
     { 1600, 720, 2.0f, 1, 0 },
 };
 static UiWorkspaceLayout g_wl;
-static void window_layout(size_t k, int scale) {
+static void window_layout_as(size_t k, int scale, int in_menu) {   /* 0: a box over the game, not in the menu */
     UiMetrics m;
     ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scale, WINDOWS[k].touch, WINDOWS[k].handheld,
                        0, 0, 0, 0);
+    if (WINDOWS[k].touch && in_menu) ui_metrics_phone(&m, WINDOWS[k].ds);
     UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
+}
+static void window_layout(size_t k, int scale) { window_layout_as(k, scale, 1); }
+
+/* The menu on phones and tablets (ui_metrics_phone): its labels are as large as Android's texts (14 sp) upright, as large as
+ * five rows and two panes let them be sideways, and nothing is smaller than before. l, t, b: a cut-out's and a bar's side */
+static void test_phone_text_size(void) {
+    static const struct { int w, h; float ds; int l, t, b; float label, large; } P[] = {   /* label, large: dp at font size 1, 1.3 */
+        { 1008, 2077, 2.25f, 0, 0, 0, 14.0f, 17.0f },  { 2244, 1008, 2.25f, 0, 0, 0, 13.4f, 13.4f },   /* Pixel 8 Pro at 1008x2244 */
+        { 2244, 900, 2.25f, 0, 0, 0, 12.0f, 12.0f },   { 1008, 2077, 2.25f, 0, 108, 54, 14.0f, 15.6f },
+        { 1344, 2992, 3.0f, 0, 0, 0, 14.0f, 17.4f },   { 2992, 1344, 3.0f, 0, 0, 0, 13.4f, 13.4f },    /* ... at 1344x2992 */
+        { 1080, 2274, 2.625f, 0, 0, 0, 14.0f, 15.9f }, { 2400, 954, 2.625f, 0, 0, 0, 10.9f, 10.9f },   /* Pixel 6 */
+        { 1080, 2088, 2.75f, 0, 0, 0, 13.9f, 13.9f },  { 2220, 948, 2.75f, 0, 0, 0, 10.3f, 10.3f },    /* Pixel 3a */
+        { 720, 1504, 2.0f, 0, 0, 0, 13.8f, 13.8f },    { 1600, 720, 2.0f, 0, 0, 0, 10.8f, 10.8f },     /* a small one */
+        { 1600, 624, 2.0f, 0, 0, 0, 9.3f, 9.3f },      { 2244, 900, 2.25f, 108, 0, 54, 11.3f, 11.3f },
+        { 1600, 2560, 2.0f, 0, 0, 0, 14.0f, 18.1f },   { 2560, 1600, 2.0f, 0, 0, 0, 14.0f, 18.1f },    /* a tablet */
+        { 1920, 1080, 2.5f, 0, 0, 0, 13.0f, 13.0f },   { 1920, 960, 2.5f, 0, 0, 0, 11.5f, 11.5f },     /* a handheld */
+    };
+    for (size_t i = 0; i < sizeof P / sizeof *P; i++)
+        for (int font = 0; font < 2; font++) {
+            float sp = P[i].ds * (font ? 1.3f : 1.0f), want = font ? P[i].large : P[i].label, last = 0.0f, last_small = 0.0f;
+            for (int pct = 80; pct <= LAYOUT_UI_SCALE_MAX; pct += 5) {
+                UiMetrics was, m;
+                UiRowSpec s[10] = { 0 };
+                ui_compute_metrics(&was, P[i].w, P[i].h, 1.0f, P[i].ds, pct, 1, 0, P[i].l, P[i].t, 0, P[i].b);
+                m = was;
+                ui_metrics_phone(&m, sp);
+                /* the menu size works as before: never smaller than it was, never smaller for a larger one */
+                CHECK(m.scale >= was.scale && m.scale >= last && ui_small_px(&m) >= last_small - 0.01f);
+                CHECK(m.fb_w == was.fb_w && m.fb_h == was.fb_h && m.touch_px == was.touch_px);
+                CHECK(fabsf(m.dp_w * m.scale - (float)m.fb_w) < 0.1f && fabsf(m.dp_h * m.scale - (float)m.fb_h) < 0.1f);
+                last = m.scale, last_small = ui_small_px(&m);
+                if (pct != 100) continue;
+                m.tab_label_em = 4.0f;
+                for (int k = 0; k < 10; k++) s[k].enabled = 1;
+                ui_workspace_compute(&g_wl, &m, s, 10, 0.0f, 3);
+                float label = m.body_px / P[i].ds, rows = g_wl.body_clip.h / (g_wl.row_h + g_wl.row_gap), tab = ui_tab_px(&g_wl) / m.body_px;
+                int ok = label >= want - 0.05f && rows >= 5.0f && tab >= 0.85f;
+                if (!ok)
+                    fprintf(stderr, "phone %dx%d at density %.3f, insets %d %d %d, font size %.1f: labels %.1f dp of %.1f, sections %.2f of that, %.1f rows\n",
+                            P[i].w, P[i].h, P[i].ds, P[i].l, P[i].t, P[i].b, font ? 1.3 : 1.0, label, want, tab, rows);
+                CHECK(ok);
+            }
+        }
+    /* two panes only where there is the width for them, by what a cut-out leaves; a small or unknown window stays as it was */
+    static const struct { int w, h; float ds; int l, t, b, bp; } S[] = {
+        { 1008, 1000, 2.25f, 108, 0, 54, UI_BP_COMPACT },  { 1000, 1008, 2.25f, 0, 108, 54, UI_BP_HANDHELD },
+        { 2244, 1008, 2.25f, 108, 0, 54, UI_BP_HANDHELD }, { 1008, 2077, 2.25f, 0, 108, 54, UI_BP_COMPACT },
+        { 2560, 1600, 2.0f, 0, 0, 0, UI_BP_DESKTOP },      { 1600, 2560, 2.0f, 0, 0, 0, UI_BP_COMPACT },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        UiMetrics m;
+        ui_compute_metrics(&m, S[i].w, S[i].h, 1.0f, S[i].ds, 100, 1, 0, S[i].l, S[i].t, 0, S[i].b);
+        ui_metrics_phone(&m, S[i].ds);
+        if ((int)m.bp != S[i].bp) fprintf(stderr, "phone %dx%d: layout %d, want %d\n", S[i].w, S[i].h, (int)m.bp, S[i].bp);
+        CHECK((int)m.bp == S[i].bp);
+    }
+    static const struct { int w, h; float sp; } same[] = { { 1008, 2077, 0.0f }, { 1008, 2077, -1.0f }, { 640, 360, 2.0f }, { 400, 800, 1.0f }, { 1008, 500, 2.25f } };
+    for (size_t i = 0; i < sizeof same / sizeof *same; i++) {
+        UiMetrics was, m;
+        ui_compute_metrics(&was, same[i].w, same[i].h, 1.0f, 2.25f, 100, 1, 0, 0, 0, 0, 0);
+        m = was;
+        ui_metrics_phone(&m, same[i].sp);
+        CHECK(!memcmp(&m, &was, sizeof m));
+    }
+    /* desktop: as ever */
+    static const struct { int w, h; float pd, ds, scale; int bp; } D[] = {
+        { 1280, 720, 1.0f, 1.0f, 1.0f, UI_BP_DESKTOP },  { 1280, 720, 1.0f, 1.5f, 1.2f, UI_BP_DESKTOP }, { 1920, 1080, 1.0f, 1.0f, 1.40625f, UI_BP_DESKTOP },
+        { 1920, 1080, 1.0f, 2.25f, 1.40625f, UI_BP_DESKTOP }, { 3840, 2160, 2.0f, 2.0f, 2.4f, UI_BP_DESKTOP }, { 640, 480, 1.0f, 1.5f, 1.2f, UI_BP_COMPACT },
+        { 1000, 700, 1.0f, 2.0f, 1.2f, UI_BP_HANDHELD },
+    };
+    for (size_t i = 0; i < sizeof D / sizeof *D; i++) {
+        UiMetrics m;
+        ui_compute_metrics(&m, D[i].w, D[i].h, D[i].pd, D[i].ds, 100, 0, 0, 0, 0, 0, 0);
+        CHECK(fabsf(m.scale - D[i].scale) < 0.001f && (int)m.bp == D[i].bp && !m.phone);
+    }
 }
 
 /* The detail card's boxes (ui_detail_compute): stacked in order inside the card, only what the row has; a short card
@@ -1171,7 +1247,7 @@ static void test_slot_boxes(void) {
     for (size_t k = 0; k < sizeof WINDOWS / sizeof *WINDOWS; k++)
         for (int scale = 80; scale <= 150; scale += 10)
             for (int id = UI_BOX_TOAST; id <= UI_BOX_PREVIEW_NOTE; id++) {
-                window_layout(k, scale);
+                window_layout_as(k, scale, id >= UI_BOX_BADGE);
                 const UiMetrics *m = &g_wl.m;
                 UiRect win = { 0.0f, 0.0f, (float)m->fb_w, (float)m->fb_h }, in = win, badge = { 0 };
                 if (id >= UI_BOX_BADGE) {
@@ -1228,6 +1304,7 @@ static void test_loss_warning_fits(void) {
                     UiMetrics m;
                     if (k < n) ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scales[s], WINDOWS[k].touch, WINDOWS[k].handheld, 0, 0, 0, 0);
                     else ui_compute_metrics(&m, more[k - n].w, more[k - n].h, 1.0f, more[k - n].ds, scales[s], more[k - n].touch, 0, 0, 0, 0, 0);
+                    if (k < n ? WINDOWS[k].touch : more[k - n].touch) ui_metrics_phone(&m, k < n ? WINDOWS[k].ds : more[k - n].ds);
                     if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
                     UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
                     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
@@ -1324,6 +1401,7 @@ static float mid_y(UiRect r) { return r.y + r.h * 0.5f; }
 static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
     ui_compute_metrics(m, lang_views[v].w, lang_views[v].h, lang_views[v].ds >= 2 && !lang_views[v].phone ? lang_views[v].ds : 1.0f,
                        lang_views[v].ds, scale, touch, lang_views[v].handheld, 0, 0, 0, 0);
+    if (lang_views[v].phone) ui_metrics_phone(m, lang_views[v].ds);
 }
 static void test_language_button(void) {
     static const int scales[] = { 80, 100, 125, 150 };
@@ -1564,6 +1642,7 @@ int main(void) {
     test_name_entry_action_labels_fit();
     test_name_entry_latin_no_pad_matches_master();
     test_name_entry_legend_split_balanced();
+    test_phone_text_size();
     test_detail_card();
     test_too_long();
     test_value_boxes();

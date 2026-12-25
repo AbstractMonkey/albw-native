@@ -202,7 +202,7 @@ Since v0.4.0 the Esc menu is a scalable, responsive interface grouped into six s
 - **Display**: Fullscreen, Resolution (1x–8x), Widescreen, Zoom & Live Zoom Preview (`P`),
   Brightness, Contrast, Colour vision (Protanopia / Deuteranopia / Tritanopia), Filter, Integer
   scale, VSync (`Auto | On | Off`, single-clock 60 Hz pacing for high-refresh/VRR displays), Frame
-  rate (`60 Hz | 120 Hz`, [below](#120-hz-frame-rate-experimental)), Menu UI Scale, Pause menu layout.
+  rate (`60 Hz | 120 Hz`, [below](#120-hz-frame-rate-experimental)), Menu UI Scale (on Android on top of the phone's own font size), Pause menu layout.
   VSync `Auto` waits k refreshes per frame on a k x 60 Hz display (60, 120, 180, 240 Hz) and uses no
   vsync plus the 60 Hz pacer at other rates (144, 165 Hz). On Windows it waits at most one refresh: at
   120 / 180 / 240 Hz it runs like `On` (one refresh per swap plus the 60 Hz pacer), because a longer wait

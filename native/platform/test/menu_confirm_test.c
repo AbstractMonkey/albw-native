@@ -119,7 +119,7 @@ static void ui_text_sign(UiRect r, float pad, float px, UiCol c, const char *s) 
 static void ui_text_clipped_left(UiRect r, float pad, float px, UiCol c, const char *s) { (void)r, (void)pad, (void)px, (void)c; drawn(s); }
 static void ui_draw_wrapped_text(UiRect r, float px, UiCol c, const char *s, float gap) { (void)r, (void)px, (void)c, (void)gap; drawn(s); }
 static void ui_draw_live_preview(const UiWorkspaceLayout *wl, int zoom, const char *note, int paused) { (void)wl, (void)zoom, (void)note, (void)paused; }
-static void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
+static void ui_get_menu_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *out) {
     (void)w;
 #ifdef ALBW_ANDROID
     int touch = 1;
@@ -127,6 +127,9 @@ static void ui_get_window_metrics(SDL_Window *w, int fb_w, int fb_h, UiMetrics *
     int touch = 0;
 #endif
     ui_compute_metrics(out, fb_w, fb_h, 1.0f, display, 100, touch, 0, 0, 0, 0, 0);
+#ifdef ALBW_ANDROID
+    ui_metrics_phone(out, display);
+#endif
 }
 static void ui_osd_toast(const char *name, const char *value, int kind, int ms) { (void)name, (void)value, (void)kind, (void)ms; }
 int g_osd_count;

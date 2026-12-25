@@ -3807,7 +3807,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
         menu_describe_row(items[i], lbls[i], sizeof lbls[i], vals[i], sizeof vals[i], &specs[i]);
 
     UiMetrics m;
-    ui_get_window_metrics(menu_window(), ww, wh, &m);
+    ui_get_menu_metrics(menu_window(), ww, wh, &m);
     if (!g_layout_cfg.menu_centered && m.bp == UI_BP_DESKTOP)
         m.bp = UI_BP_HANDHELD; /* Compact style option selects cleaner 2-pane compact bar view */
     for (int s = 0; s < UI_SEC_COUNT; s++) m.tab_label_em = uid_maxf(m.tab_label_em, ui_text_width(TRV(UI_SEC_NAMES[s]), 1.0f));
@@ -4686,7 +4686,7 @@ static MENU_NOINLINE void ne_draw(int ww, int wh) {
     if (ww <= 0 || wh <= 0) return;
     SDL_Window *tw = menu_window();
     UiMetrics m;
-    ui_get_window_metrics(tw, ww, wh, &m);
+    ui_get_menu_metrics(tw, ww, wh, &m);
     InputMenuLabels L;
     uint32_t pad_id = input_active_pad(NULL, 0);   /* none: the legend keeps the keyboard's keys (round 2 R1) */
     input_menu_labels(pad_id, &L);
