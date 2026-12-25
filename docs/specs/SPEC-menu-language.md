@@ -1411,6 +1411,7 @@ would be beside letters of 13 dp, the box 1.8 times the letters' height. Both we
 the text too small and the globe a little. They grow no larger than the prompt's own (0.068 of its screen's height): so
 15 to 18 sp on an upright phone, 14 to 15 where a phone lying down shows both screens. With a controller an upright phone shows the button's "L3" too, in
 every language at that same size (PR 4 first made the name smaller for it, 14 to 16 sp in most languages, or left "L3" out).
+The name goes before the key: at a large menu size, or with integer scaling, a phone can lack the room for both, and "L3" is left out.
 Two sizes go before the prompt's limit: the 13 dp (0.30 of a finger) of before, and on Android the menu's rows (4.4), which the name is not below wherever there is room, also at a larger font size
 of the system. Where one of them is larger than the prompt, so is the name: by up to a tenth on phones (简体中文 upright in
 widescreen: 45 px beside 41), by more on nearly square windows and foldables, where it was so before.
