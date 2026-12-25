@@ -213,6 +213,9 @@ def check_text_size(menu, draw, android, java):
         f = re.search(r"static MENU_NOINLINE void " + fn + r"\(int ww, int wh\) \{.*?\n\}\n", menu, re.S)
         if not f or "ui_get_menu_metrics(" not in f.group(0) or "ui_get_window_metrics(" in f.group(0):
             bad.append(f"menu.c: {fn} does not take its sizes from ui_get_menu_metrics (small texts on phones)")
+    f = re.search(r"static MENU_NOINLINE void menu_title_globe\(.*?\n\}\n", menu, re.S)
+    if not f or not re.search(r"ui_get_menu_metrics\(.*, &rows\);\n +if \(rows\.phone\) v\.label_px = rows\.body_px;", f.group(0)):
+        bad.append("menu.c: menu_title_globe does not know the size of the menu's texts (its name smaller than those on phones)")
     f = re.search(r"void ui_get_menu_metrics\(.*?\n\}\n", draw, re.S)
     if not f or "albw_text_size()" not in f.group(0) or "ui_metrics_phone(" not in f.group(0):
         bad.append("ui_draw.c: ui_get_menu_metrics does not use Android's text size")

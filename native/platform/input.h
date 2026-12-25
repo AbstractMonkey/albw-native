@@ -257,6 +257,8 @@ void input_suppress_scancode_until_release(int scancode);
 /* Hide a controller's physical button from input_update() until its release there or the controller's removal (e.g.
  * zoom preview B/D-Pad); the same button on another controller works on. */
 void input_suppress_pad_button_until_release(uint32_t id, int button);
+/* Both, for every key and every controller's button that is down now. */
+void input_suppress_held(void);
 /* The left stick on any controller past the pause menu's threshold now: 1 up / down, 2 left / right, 3 both. */
 #define IN_MENU_STICK 20000
 int input_menu_stick(void);

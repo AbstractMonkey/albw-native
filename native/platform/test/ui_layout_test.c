@@ -11,6 +11,7 @@
 #include "layout.h"
 #include "menu_font.h"
 #include "menu_font_ar.h"
+#include "platform.h"
 #include "ui_layout.h"
 #include "../../runtime/savestate.h"   /* SS_NOTE_* */
 
@@ -1559,6 +1560,166 @@ static void test_language_row(void) {
     menu_lang_set(ML_EN);
 }
 
+/* the globe on the title screen (SPEC-menu-language 11, question 3): there in every window, screen mode and language, whole, clear
+ * of the title's texts, the prompt, the update notice and the FPS figure; its touch area clear of the prompt, and of the bottom
+ * screen (the game's touch screen) where there is room beside that. (With Android's on-screen controls: ui_reach_test) */
+static UiRect of_screen(const Layout *l, int s) {
+    return l->visible[s] ? (UiRect){ l->r[s].x, l->r[s].y, l->r[s].w, l->r[s].h } : (UiRect){ 0 };
+}
+/* the letters of the title's own prompt: the port's, or the game's on the bottom screen ("Press A": 18 px high at 1.5 times the
+ * 3DS's size) */
+static float title_prompt_px(const UiTitleView *v) {
+    if (!v->hint || v->top.w <= 0.0f) return 0.068f * (v->bottom.h > 0.0f ? v->bottom.h : v->top.h);
+    UiTitleHint h;
+    ui_title_hint_compute(&h, v->top, v->hint);
+    return h.px;
+}
+static void globe_check(const UiMetrics *m, const Layout *l, int single, int fps, int *seen) {
+    static const char *const keys[] = { NULL, "Esc", "L3", "Esc / L3" };
+    UiTitleView v = { .area = { 0, 0, (float)m->fb_w, (float)m->fb_h }, .top = of_screen(l, SCREEN_TOP), .bottom = of_screen(l, SCREEN_BOTTOM) };
+    if (single) v.hint = TR(CARD, "Press {A} or Enter");
+    float was = fmaxf(ui_dp_px(m, ui_text_dp(13.0f)), 0.30f * m->touch_px), prompt = title_prompt_px(&v);
+    static const char *const rate[] = { NULL, "8888.8 FPS", "8888.8 FPS | 888 Hz" };   /* ui_osd_fps_box, frame_rate 60 and 120 */
+    if (fps) v.fps = ui_fps_box(m, ui_text_width(rate[fps], ui_slot_px(UI_BOX_TOAST, m, v.area)));
+    for (int k = 0; k < 4; k++) {
+        const char *name = menu_lang_own_name(menu_lang_get());
+        UiTitleGlobe g;
+        int ok = ui_title_globe_compute(&g, m, &v, name, keys[k]);
+        CHECK(ok);
+        if (!ok) {
+            fprintf(stderr, "  no globe: %dx%d lang %d single %d scale %.2f touch %.0f\n", m->fb_w, m->fb_h, menu_lang_get(), single, m->scale, m->touch_px);
+            continue;
+        }
+        UiRect window = { m->safe_l, m->safe_t, (float)m->fb_w - m->safe_l - m->safe_r, (float)m->fb_h - m->safe_t - m->safe_b };
+        CHECK(rect_inside(g.box, g.hit) && rect_inside(g.hit, window));
+        CHECK(rect_inside(g.globe, g.box) && g.px >= 11.0f);
+        /* no larger than the prompt's letters, or than 13 dp (on Android also the menu's rows: ui_reach_test R10) */
+        CHECK(g.px <= fmaxf(prompt, was) + 0.01f && g.globe.w <= fmaxf(1.15f * 1.2f * was, g.px) + 0.01f);
+        if (g.name.w > 0.0f) CHECK(rect_inside(g.name, g.box) && rects_disjoint(g.globe, g.name) && ui_text_width(name, g.px) <= g.name.w + 0.5f);
+        else CHECK(v.bottom.w > 0.0f || (fps == 2 && m->fb_w <= 320));   /* alone, where only that stays beside the bottom screen,
+                                                                          * or beside the long FPS figure in the smallest windows */
+        CHECK(g.hit.w >= m->touch_px && g.hit.h >= m->touch_px);
+        if (g.key.w > 0.0f) CHECK(keys[k] && rect_inside(g.key, g.box) && rects_disjoint(g.key, g.name));
+        for (int i = 0; i < UI_TITLE_TEXTS; i++) CHECK(rects_disjoint(i < UI_TITLE_PROMPT ? g.box : g.hit, ui_title_text(&v, i)));
+        CHECK(rects_disjoint(g.box, v.fps));
+        int over = !rects_disjoint(g.hit, v.bottom);
+        for (int c = 0; over && c < 4; c++) {   /* then no corner is free for one of this size */
+            UiRect r = { c & 1 ? (float)m->fb_w - g.hit.w : 0.0f, c & 2 ? 0.0f : (float)m->fb_h - g.hit.h, g.hit.w, g.hit.h };
+            UiRect wide = { r.x - 0.13f * g.px, r.y - 0.13f * g.px, r.w + 0.26f * g.px, r.h + 0.26f * g.px };
+            int is_free = rects_disjoint(r, v.bottom) && rects_disjoint(wide, v.fps);
+            for (int i = 0; i < UI_TITLE_TEXTS; i++) is_free &= rects_disjoint(wide, ui_title_text(&v, i));
+            CHECK(!is_free);
+        }
+        /* above the copyright line only where no row beside it, the window's or the top screen's, is free for one of this size */
+        UiRect line = ui_title_text(&v, UI_TITLE_LINE);
+        int above = line.h > 0.0f && g.box.y > v.top.y + 0.5f * v.top.h && g.box.y + g.box.h <= line.y;
+        for (int c = 0; above && c < 4; c++) {
+            float low = c & 2 ? v.top.y + v.top.h : (float)m->fb_h, gap = 0.13f * g.px;
+            UiRect r = { c & 1 ? (float)m->fb_w - g.hit.w : 0.0f, low - g.hit.h, g.hit.w, g.hit.h };
+            UiRect wide = { r.x - gap, r.y - gap, r.w + 2.0f * gap, r.h + gap };
+            int is_free = r.y >= 0.0f && rects_disjoint(r, v.bottom) && rects_disjoint(wide, v.fps);
+            for (int i = 0; i < UI_TITLE_TEXTS; i++) is_free &= rects_disjoint(wide, ui_title_text(&v, i));
+            CHECK(!is_free);
+        }
+        seen[4] += above;
+        seen[2] += over, seen[3] += g.name.w <= 0.0f;
+        /* the notice, as wide as it gets, in this language */
+        char txt[UI_NOTE_BYTES];
+        ui_fmt(txt, sizeof txt, TRF(CARD, "Update %s is out - open the menu (Esc / L3) > Support"), "v0.10.29");
+        UiSlotBox b;
+        ui_slot_box(&b, UI_BOX_NOTICE, m, v.top, ui_text_width(txt, ui_slot_px(UI_BOX_NOTICE, m, v.top)));
+        int up = g.box.y < 0.5f * (float)m->fb_h;
+        /* (the smallest windows have no room for both in some languages: menu_title_globe waits there until it has gone) */
+        if (v.top.w > 0.0f && m->fb_h > 200 && m->fb_w > 400) CHECK(rects_disjoint(g.box, b.box));
+        seen[0] += up, seen[1] += keys[k] && g.key.w <= 0.0f;
+        if (m->fb_w >= 1280 && m->fb_h >= 720 && m->scale <= 1.5f) {
+            float beside = v.bottom.w > 0.0f ? fmaxf(v.bottom.x, (float)m->fb_w - v.bottom.x - v.bottom.w) : (float)m->fb_w;
+            CHECK(g.box.y > 0.4f * (float)m->fb_h && ((g.name.w > 0.0f && (!keys[k] || g.key.w > 0.0f)) || beside < 23.0f * ui_text_dp(13.0f) * m->scale));
+            if (beside > 31.0f * was) CHECK(g.px >= fminf((k < 3 ? 1.33f : 1.2f) * was, 0.99f * prompt) && g.globe.w > fminf(1.1f * 1.2f * was, g.px));
+        }
+    }
+}
+/* its size where there is room, in every language: the name a third larger than the 13 dp it had (17.5 px and more at 1280x720),
+ * the globe a little, the key's name there too; and in a window with little room beside the bottom screen as large as fits */
+static void test_title_globe_size(void) {
+    static const struct { int w, h, single; float least; } W[] = {
+        { 1280, 720, 0, 1.33f }, { 1280, 720, 1, 1.33f }, { 1920, 1080, 0, 1.33f }, { 1920, 1080, 1, 1.33f }, { 1024, 768, 1, 1.33f }, { 1024, 768, 0, 1.2f },
+    };
+    for (size_t w = 0; w < sizeof W / sizeof *W; w++)
+        for (int lang = ML_EN; lang < ML_COUNT; lang++) {
+            menu_lang_set(lang);
+            UiMetrics m;
+            ui_compute_metrics(&m, W[w].w, W[w].h, 1.0f, 1.0f, 100, 0, 0, 0, 0, 0, 0);
+            LayoutConfig c;
+            layout_defaults(&c);
+            c.single_screen = W[w].single;
+            Layout l;
+            layout_compute(&c, W[w].w, W[w].h, &l);
+            UiTitleView v = { .area = { 0, 0, (float)m.fb_w, (float)m.fb_h }, .top = of_screen(&l, SCREEN_TOP), .bottom = of_screen(&l, SCREEN_BOTTOM) };
+            if (W[w].single) v.hint = TR(CARD, "Press {A} or Enter");
+            UiTitleGlobe g;
+            const char *name = menu_lang_own_name(lang);
+            float was = ui_text_dp(13.0f) * m.scale, icon;
+            CHECK(ui_title_globe_compute(&g, &m, &v, name, "Esc") && g.name.w > 0.0f && g.key.w > 0.0f);
+            icon = g.globe.w / (1.2f * was);
+            int ok = g.px >= W[w].least * was && icon >= 1.10f && icon <= 1.15f && fabsf(g.globe.h - g.globe.w) < 0.01f;
+            if (!ok) fprintf(stderr, "  the title's globe at %dx%d, single %d, %s: letters %.1f px, %.2f times 13 dp (%.2f), globe %.2f\n",
+                             W[w].w, W[w].h, W[w].single, name, g.px, g.px / was, W[w].least, icon);
+            CHECK(ok);
+        }
+    /* a small PC window with both screens, little room beside the copyright line: with the key above it rather than smaller; but
+     * the full size stays beside it, also without the key */
+    for (int c = 0; c < 2; c++) {
+        menu_lang_set(c ? ML_IT : ML_ES);
+        UiMetrics m;
+        ui_compute_metrics(&m, 400, 480, 1.0f, 1.0f, 100, 0, 0, 0, 0, 0, 0);
+        UiTitleView v = { .area = { 0, 0, 400, 480 }, .top = { 0, 0, 400, 240 }, .bottom = { 40, 240, 320, 240 } };
+        UiTitleGlobe g;
+        UiRect line = ui_title_text(&v, UI_TITLE_LINE);
+        CHECK(ui_title_globe_compute(&g, &m, &v, menu_lang_own_name(menu_lang_get()), c ? "Esc / L3" : "Esc") && g.px > 1.25f * 13.0f);
+        CHECK(c ? g.key.w <= 0.0f && g.box.y + g.box.h > line.y : g.key.w > 0.0f && g.box.y + g.box.h <= line.y);
+    }
+    menu_lang_set(ML_EN);
+}
+static void test_title_globe(void) {
+    static const struct { int w, h; float ds; } W[] = {
+        { 320, 200, 1 }, { 320, 240, 1 }, { 320, 400, 1 }, { 400, 240, 1 }, { 400, 480, 1 }, { 800, 960, 1 }, { 640, 400, 1 }, { 640, 480, 1 }, { 800, 480, 1 }, { 1024, 768, 1 },
+        { 1280, 720, 1 }, { 1280, 800, 1 }, { 1280, 1440, 1 }, { 1920, 1080, 1 }, { 1920, 1080, 1.5f }, { 3440, 1440, 1 }, { 3840, 2160, 2 },
+    };
+    static const int scales[] = { 80, 100, 150 };
+    int seen[5] = { 0 };
+    for (size_t w = 0; w < sizeof W / sizeof *W; w++)
+        for (int k = 0; k < 3 * 2 * 2 * 3 * (ML_COUNT - 1); k++) {
+            int scale = scales[k % 3], touch = k / 3 % 2, wide = k / 6 % 2, fps = k / 12 % 3;
+            menu_lang_set(ML_EN + k / 36);
+            UiMetrics m;
+            ui_compute_metrics(&m, W[w].w, W[w].h, W[w].ds >= 2 ? W[w].ds : 1.0f, W[w].ds, scale, touch, 0, 0, 0, 0, 0);
+            LayoutConfig c;
+            layout_defaults(&c);
+            c.widescreen = wide;
+            layout_set_top_w(wide ? LAYOUT_WIDE_TOP_W : 400);
+            Layout l;
+            for (int p = 0; p < LAYOUT_PRESET_COUNT; p++)   /* both screens */
+                for (int swap = 0; swap < 2; swap++) {
+                    c.preset = p, c.swap = swap;
+                    layout_compute(&c, W[w].w, W[w].h, &l);
+                    globe_check(&m, &l, 0, fps, seen);
+                }
+            c.preset = LAYOUT_DEFAULT, c.swap = 0, c.single_screen = 1;   /* one screen, the bottom one after Tab */
+            for (c.show_bottom = 0; c.show_bottom < 2; c.show_bottom++) {
+                layout_compute(&c, W[w].w, W[w].h, &l);
+                globe_check(&m, &l, 1, fps, seen);
+            }
+            for (int s = SCREEN_TOP; s <= SCREEN_BOTTOM; s++) {   /* a window each */
+                layout_compute_single(&c, s, W[w].w, W[w].h, &l);
+                globe_check(&m, &l, 0, fps, seen);
+            }
+        }
+    layout_set_top_w(400);
+    menu_lang_set(ML_EN);
+    CHECK(seen[0] > 0 && seen[1] > 0 && seen[2] > 0 && seen[3] > 0 && seen[4] > 0);   /* the narrow windows the rules are for */
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -1587,6 +1748,8 @@ int main(void) {
     test_language_button();
     test_language_picker();
     test_language_row();
+    test_title_globe();
+    test_title_globe_size();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);

@@ -64,6 +64,21 @@ int albw_menu_context(int no_player)
     return no_player ? MENU_NO_PLAYER : MENU_FIELD;
 }
 
+/* The title screen, as the game has it: the task TaskFileSelect (its vtable, as its constructor 0029D43C sets it: the
+ * build's own data, whichever region's ROM is played) in the state cState_Wait of its StateMgr at +0xBC (the state: a byte at +0xC0). The states:
+ * 0 Stanby (black), 1 TriForce (the triangles fly in), 2 Wait ("Press A"; after about 45 s it fades out and the task goes, for
+ * the story's pictures), 3 LogoFadeOut, 4 FileSelect. 00520B48: a fade runs. All of it is the game's own memory, so it is
+ * right at once after a save state is loaded and after a return to the title. */
+extern const uint32_t DAT_0029d7d0;
+
+int albw_title_shown(void)
+{
+    uint32_t seq = data_00712468[0];
+    uint32_t task = seq ? WORD(seq, 0x28) : 0;
+    return task && WORD(task, 0) == DAT_0029d7d0 && BYTE(task, 0xC0) == 2 && data_00712450[0] &&
+           !func_00520B48(data_00712450[0]);
+}
+
 static int open_layout(uint32_t p)
 {
     return p && BYTE(p, 13) == 3 && BYTE(p, 14) == 3;

@@ -978,7 +978,9 @@ EOF
         "$TMP/vpad_test$m" || return 1
         # UI reachability baseline (docs/testing/UI-BASELINE.md): every key on-screen control reachable by touch
         # on phones / tablets / foldables, both orientations, every screen mode; known gaps listed in the test
-        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Inative/platform \
+        awk '/^static UiTitleGlobe g_title_globe;/ { p = 1 } p { print } p && /^static int title_globe_mouse\(/ { m = 1 }
+             m && /^}/ { exit }' native/platform/menu.c > "$TMP/title_globe_block.inc" || return 1
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -Inative/platform -I"$TMP" \
             native/platform/layout.c native/platform/ui_layout.c native/platform/test/ui_reach_test.c -lm -o "$TMP/ui_reach_test$m" || return 1
         "$TMP/ui_reach_test$m" > /dev/null || return 1
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -I"$TMP" \
@@ -1289,6 +1291,24 @@ suite_layout() {
             native/platform/layout.c native/platform/ui_layout.c native/platform/name_chars.c native/platform/test/name_event_test.c \
             -lm -o "$TMP/name_event_test$m" || return 1
         "$TMP/name_event_test$m" 2> "$TMP/name_event.log" || { cat "$TMP/name_event.log" >&2; return 1; }
+        # ... the title screen's globe is asked before anything else of plat_poll takes a press, and before it reads the mouse
+        # for the game's touch screen; the pictures draw it
+        awk '/^int plat_poll\(void\)/ { p = 1 } p && /^}/ { p = 0 }
+             p && /if \(title_globe_event\(&e\)\) continue;/ { g = NR } p && /if \(vpad_event\(&e\)\)/ { v = NR }
+             p && /if \(plat_layout_event\(&e\)\)/ { l = NR } p && /mb = SDL_GetMouseState/ { m = NR }
+             p && /if \(!title_globe_mouse\(.*mb &= ~SDL_BUTTON_LMASK;/ { b = NR } /^    menu_title_globe\(fbo, l\);/ { d = NR }
+             END { exit !(g && g < v && g < l && m && b == m + 1 && d) }' native/platform/platform.c \
+            || { echo "plat_poll / plat_composite_to do not serve the title screen's globe (menu.c title_globe_event)" >&2; return 1; }
+        # ... and the game is asked whether its title is shown once a frame, with the app core: after a state was loaded, before
+        # the pictures (frame_rate 120's second one, and those of the menu's loop, are drawn after the core is given up)
+        awk '/^void plat_end_frame\(void\)/ { p = 1 } p && /^}/ { p = 0 }
+             p && /albw_ss_frame_point\(\);/ { s = NR } p && /g_at_title = at_title\(\);/ { a = NR } p && /title_globe_frame\(\);/ { t = NR }
+             p && !c && /plat_composite\(/ { c = NR } p && /albw_sched_block_begin\(\);/ { b = NR }
+             /^static .*_composite\(.*{/ { f = 1 } f && /[^_]at_title\(\)/ { bad = 1 } /^}/ { f = 0 }
+             END { exit !(s && s < a && a < t && t < c && c < b && !bad) }' native/platform/platform.c \
+            && [[ $(cat native/platform/{menu,ui_draw,vpad,qol_plat,pause_view,platform}.c | grep -c 'albw_title_shown()') == 1 ]] \
+            && ! grep -q '[^_]at_title()' native/platform/menu.c \
+            || { echo "a picture reads the game's memory for its title, without the app core (plat_end_frame, title_globe_frame)" >&2; return 1; }
         # ... and as on Android: the touch bridge and the real vpad.c, the background pause too
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -Wno-unused-function -fno-strict-aliasing -DALBW_ANDROID \
             -Inative/platform -Inative/platform/test -I"$TMP" native/platform/layout.c native/platform/ui_layout.c \

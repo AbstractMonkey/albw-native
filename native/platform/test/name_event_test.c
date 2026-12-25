@@ -141,6 +141,10 @@ static void input_handle_event(const SDL_Event *e) {
 }
 static int opened_by_pad;
 static int input_menu_by_pad(void) { return opened_by_pad; }
+static int title, held_off;   /* the title screen waits for a press; times all that is held was kept from the game */
+static int no_core, reads_without_core;   /* the app core is given up: the menu's loop and what follows it (plat_end_frame) */
+int albw_title_shown(void) { reads_without_core += no_core; return title; }
+static void input_suppress_held(void) { held_off++; }
 static int input_menu_button(int which, int button) { (void)which; return button; }
 static void input_require_fresh_press(void) { fresh_press++; }
 static void input_capture_reset(void) { captured = 0; }
@@ -185,7 +189,8 @@ static void pace_to(uint64_t now, int percent) {
 /* ---- the menu: one row (menu_row) in every section, "Save state" if a test does not say another; a search for "-" finds
  * none. full: the sections of full_rows, in a window of full_w x full_h, with the boxes of ui_layout.c */
 enum { MI_SS_SAVE, MI_ZOOM, MI_ZOOM_PREVIEW, MI_LANG, MI_MENU_LANG, MI_BIND_BASE, MI_PLAIN = 100 };
-typedef enum { IN_ACTION_COUNT = 1 } InAction;
+typedef enum { IN_ACTION_COUNT = 1, IN_MENU, IN_QUIT } InAction;
+enum { IN_BIND_LEN = 96 };
 enum { IN_TOGGLE_ACTIONS = 1 };
 #define MENU_R3_GRACE_NS 250000000ull
 static int g_bind_pad, g_bind_wait, g_bind_click, g_confirm_mi = -1, g_menu_wl_valid, g_slider_drag_mi, g_scroll_drag;
@@ -263,7 +268,14 @@ static void menu_draw(int ww, int wh) {
     if (menu_row == MI_ZOOM) g_menu_wl.rows[0].slider_track = (UiRect){50, 40, 30, 20};
     g_menu_wl_valid = 1;
 }
-static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return 0; }
+static uint32_t active_pad;
+static uint32_t input_active_pad(char *name, size_t n) { (void)name, (void)n; return active_pad; }
+static const char *menu_binding, *quit_binding;   /* what opens the menu on the keyboard */
+static const char *pad_menu_binding, *pad_quit_binding;   /* ... on the active controller; NULL: it is gone */
+static int input_effective_binding(uint32_t id, InAction a, char *out, size_t n) {
+    const char *b = id ? (a == IN_MENU ? pad_menu_binding : pad_quit_binding) : a == IN_MENU ? menu_binding : quit_binding;
+    return b ? (snprintf(out, n, "%s", b), 0) : -1;
+}
 static int menu_collect_items(int sec, int *out, int max_n) {
     if (g_search_on && !strcmp(g_search_q, "-")) return 0;
     if (!full) { out[0] = menu_row; return 1; }
@@ -1200,6 +1212,294 @@ static void test_picker_fingers(void) {
 }
 #endif
 
+/* ---- the globe on the title screen: plat_poll gives each event to title_globe_event first, and opens the menu with menu_opened_by
+ * when it was pressed (menu_run_begin, the drawing: menu_run) */
+static int globe_ev(SDL_Event e) { return title_globe_event(&e); }
+static void globe_open(int by_menu_key) {
+    CHECK(!g_menu_open && (by_menu_key || g_globe_pressed));
+    title_globe_frame();
+    no_core = 1;
+    g_menu_cur = g_menu_sel = 0;
+    g_menu_open = 1;
+    menu_opened_by(0);
+    menu_run_begin();
+    menu_draw(0, 0);
+}
+/* the menu closed itself: what menu_run does then. At the title, however it closed, nothing that is held is the game's (each of
+ * them would start it): the keys, the controllers' buttons, the mouse's until it is let go or pressed anew */
+static void globe_closed(void) {
+    int before = held_off;
+    CHECK(!g_menu_open);
+    menu_run_end();
+    CHECK(!reads_without_core);
+    no_core = reads_without_core = 0;
+    CHECK(!g_globe_pressed && !g_lang_pick && held_off == before + title);
+    CHECK(title_globe_mouse(1) == !title && !title_globe_mouse(0) && title_globe_mouse(1) && !title_globe_mouse(0));
+}
+/* the press after the one that closed the menu with `by`: taken from the game only as the second half of its double click */
+static SDL_Event moved_by(SDL_Event e, float px, uint64_t ms) {
+#ifdef ALBW_ANDROID
+    e.type = SDL_EVENT_FINGER_DOWN;
+    e.tfinger.x += e.tfinger.x < 0.5f ? px / (float)full_w : -px / (float)full_w;
+#else
+    e.button.x += e.button.x < 640 ? px : -px;
+#endif
+    e.common.timestamp = now_ns + ms * 1000000ull;
+    return e;
+}
+static void test_press_after_close(void) {
+#ifdef ALBW_ANDROID
+    enum { NEAR = 40, FAR = 160 };
+    #define PRESSED(e) (!globe_ev(e))
+    #define CLOSE_KEY KEY(AC_BACK)
+#else
+    enum { NEAR = 5, FAR = 60 };
+    /* the game reads the button's state after the poll that has the event, also of the first poll after the menu */
+    #define PRESSED(e) (!globe_ev(e) && title_globe_mouse(1))
+    #define CLOSE_KEY KEY(ESCAPE)
+#endif
+    for (int k = 0; k < 9 * 2 * 2; k++) {
+        int by_x = k / 9 % 2;
+        title = k / 18 == 0;
+        later();
+        title_globe_frame();
+        globe_open(1);
+        later();
+        UiRect r = by_x ? g_menu_wl.close_btn : (UiRect){1, 1, 2, 2};
+        SDL_Event by = click(r);
+#ifdef ALBW_ANDROID
+        by = finger(SDL_EVENT_FINGER_UP, 1, r);
+        ev(F_DOWN(r));
+#endif
+        by.common.timestamp = now_ns;
+        SDL_Event next = moved_by(by, k % 9 == 2 || k % 9 == 3 ? FAR : NEAR, k % 9 == 4 ? 360 : 200);
+        if (k % 9 == 8) EV(CLOSE_KEY);   /* closed by a key, the finger or button only near by */
+        else ev(by);
+        CHECK(!g_menu_open);
+        if (k % 9 == 7) ev(next);                      /* the second half came in the poll that closed the menu */
+        globe_closed();
+        now_ns += 400000000ull;
+        switch (k % 9) {
+        case 0: CHECK(PRESSED(next) == !title); break;
+        case 1:                                        /* found late by a slow frame; and only one press is the second */
+            later();
+            CHECK(PRESSED(next) == !title && !title_globe_mouse(0) && PRESSED(next));
+            break;
+        case 5:
+            CHECK(PRESSED(moved_by(by, FAR, 0)) && !title_globe_mouse(0) && PRESSED(next));
+            break;
+        case 6: {                                      /* not the same button */
+            SDL_Event other = next;
+            other.button.which = by.button.which == SDL_TOUCH_MOUSEID ? 0 : SDL_TOUCH_MOUSEID;
+#ifdef ALBW_ANDROID
+            other = (SDL_Event)CLICK(r.x + r.w / 2, r.y + r.h / 2);
+#endif
+            CHECK(!globe_ev(other));
+            break;
+        }
+        default: CHECK(PRESSED(next)); break;          /* elsewhere, too late, after a key */
+        }
+        title_globe_mouse(0);
+    }
+#ifdef ALBW_ANDROID
+    /* the phone is turned while the menu is open: what is near goes by the window as it is now, also for the finger that closed
+     * the menu (420: where that was in the window as the globe was drawn last) */
+    for (int k = 0; k < 4; k++) {
+        view(k % 2 ? 1920 : 1080, k % 2 ? 1080 : 1920, 2.0f);
+        title = 1;
+        later();
+        title_globe_frame();
+        g_title_globe = (UiTitleGlobe){ .fb_w = full_w, .fb_h = full_h };
+        globe_open(1);
+        view(full_h, full_w, 2.0f);
+        menu_draw(0, 0);
+        later();
+        UiRect r = { 4, (float)full_h * 0.5f, 2, 2 };
+        ev(F_DOWN(r));
+        ev(finger(SDL_EVENT_FINGER_UP, 1, r));
+        CHECK(!g_menu_open);
+        globe_closed();
+        g_title_globe.fb_w = full_w, g_title_globe.fb_h = full_h;   /* drawn again */
+        r.y += k < 2 ? 20.0f : k == 2 ? 420.0f : -420.0f;
+        CHECK(PRESSED(finger(SDL_EVENT_FINGER_DOWN, 2, r)) == (k >= 2));
+        title_globe_mouse(0);
+    }
+    view(1280, 720, 1);
+#endif
+    #undef PRESSED
+    #undef CLOSE_KEY
+    /* a state that was loaded, or the title gone, by the frame after: nothing is taken any more */
+    title = 1;
+    later();
+    globe_open(1);
+    ev((SDL_Event)CLICK(2, 2));
+    globe_closed();
+    g_title_globe.hit = (UiRect){ 10, 690, 120, 24 };
+    title = 0;
+    title_globe_frame();
+    CHECK(g_title_globe.hit.w <= 0 && !globe_ev((SDL_Event)CLICK(2, 2)) && !globe_ev((SDL_Event)CLICK(20, 700)));
+    title_globe_mouse(0);
+}
+static void test_title_globe(void) {
+    static const UiRect at = { 10, 690, 120, 24 };
+    const SDL_Event on = click(at), beside_it = CLICK(at.x + at.w + 1, at.y);
+    g_layout_cfg.menu_language = ML_EN, g_menu_lang_env = -1;
+    menu_lang_apply(ML_EN);
+    g_menu_open = g_search_on = 0;
+    title = 1;
+    later();
+    /* not shown: nothing is its */
+    g_title_globe = (UiTitleGlobe){ .fb_w = full_w, .fb_h = full_h };
+    CHECK(!globe_ev(on) && !g_globe_pressed && title_globe_mouse(1));
+    /* shown: only the left button, on it, in the menu's window */
+    g_title_globe.box = g_title_globe.hit = at;
+    CHECK(!globe_ev(beside_it) && !g_globe_pressed && title_globe_mouse(1) && !title_globe_mouse(0));
+    CHECK(!globe_ev((SDL_Event)MOUSE(SDL_BUTTON_RIGHT, 20, 700)) && !globe_ev((SDL_Event)MOUSE_UP(SDL_BUTTON_LEFT, 20, 700)));
+    CHECK(!globe_ev((SDL_Event)KEY(RETURN)) && !globe_ev((SDL_Event)PAD(SOUTH)) && !g_globe_pressed);
+    SDL_Event other = on;
+    other.button.windowID = 2;
+    CHECK(!globe_ev(other) && !g_globe_pressed);
+
+    /* a click: the picker, over File; the game sees no button until it is let go and pressed again */
+    CHECK(globe_ev(on) && g_globe_pressed && !title_globe_mouse(1));
+    globe_open(0);
+    CHECK(g_lang_pick && g_menu_open && g_input_hint_kind == 0 && shown.foot && g_menu_cur == UI_SEC_FILE);
+    CHECK(!title_globe_mouse(1) && !title_globe_mouse(0) && title_globe_mouse(1));
+    /* the double click's second one chooses nothing */
+    now_ns += 100000000ull;
+    ev(click(g_lang_box.entry[ML_ZH]));
+    CHECK(g_lang_pick && menu_lang_get() == ML_EN);
+    /* left without a choice, each way: back at the title, in one step, and nothing of it is the game's */
+    for (int how = 0; how < 8; how++) {
+        if (how) {
+            later();
+            CHECK(globe_ev(on));
+            globe_open(0);
+        }
+        CHECK(!title_globe_mouse(0));
+        later();
+        switch (how) {
+        case 0: EV(KEY(ESCAPE)); break;
+        case 1: EV(PAD(EAST)); break;
+        case 2: EV(PAD(START)); break;
+        case 3: EV(PAD(BACK)); break;
+        case 4: EV(PAD(LEFT_STICK)); break;
+        case 5: ev(click(g_lang_box.close)); break;
+        case 6: ev(click(beside())); break;
+        case 7: EV(KEY(AC_BACK)); break;
+        }
+        globe_closed();
+        CHECK(menu_lang_get() == ML_EN && g_layout_cfg.menu_language == ML_EN);
+        /* at once: a click elsewhere is the game's (test_press_after_close), one on the globe opens it again */
+        CHECK(!globe_ev(beside_it) && title_globe_mouse(1) && !title_globe_mouse(0));
+        CHECK(globe_ev(on) && g_globe_pressed && !title_globe_mouse(1) && !title_globe_mouse(0));
+        g_globe_pressed = 0;
+    }
+    /* a choice: the menu stays, in that language, the focus on its button; from there everything is as after Esc */
+    CHECK(globe_ev(on));
+    globe_open(0);
+    later();
+    ev(click(g_lang_box.entry[ML_ZH]));
+    STATE(ON_BUTTON, 0, ML_ZH);
+    CHECK(g_menu_open && !g_globe_pressed);
+    later();
+    ev(click(g_menu_hdr.lang));
+    later();
+    EV(KEY(ESCAPE));
+    STATE(ON_BUTTON, 0, ML_ZH);
+    CHECK(g_menu_open);
+    EV(KEY(ESCAPE));
+    globe_closed();
+    /* the window closed over it */
+    later();
+    CHECK(globe_ev(on));
+    globe_open(0);
+    EV(CLOSE);
+    globe_closed();
+    CHECK(g_quit_req);
+    g_quit_req = 0;
+    /* Esc at the title: the menu as ever, no picker */
+    globe_open(1);
+    CHECK(g_menu_open && !g_lang_pick && !g_menu_lang_focus);
+    EV(KEY(ESCAPE));
+    globe_closed();
+    /* each way out of the menu itself, opened by its key or left open by a choice; in the game all is as ever */
+    for (int k = 0; k < 6 * 3; k++) {
+        int chosen = k / 6 == 1;
+        title = k / 6 < 2;
+        later();
+        if (chosen) CHECK(globe_ev(on));
+        globe_open(!chosen);
+        later();
+        if (chosen) ev(click(g_lang_box.entry[ML_EN]));
+        CHECK(g_menu_open && !g_lang_pick);
+        later();
+        switch (k % 6) {
+        case 0: EV(KEY(ESCAPE)); break;
+        case 1: EV(PAD(EAST)); break;
+        case 2: EV(PAD(START)); break;
+        case 3: EV(PAD(LEFT_STICK)); break;
+        case 4: ev(click(g_menu_wl.close_btn)); break;
+        case 5: EV(CLICK(2, 2)); break;   /* beside the menu */
+        }
+        globe_closed();
+    }
+    title = 1;
+    g_title_globe.hit = at;
+    /* after a finger no keys are named. (Desktop: SDL's click for it) */
+    later();
+    SDL_Event tapped = on;
+    tapped.button.which = SDL_TOUCH_MOUSEID;
+#ifdef ALBW_ANDROID
+    CHECK(!globe_ev((SDL_Event)FINGER_EV(DOWN, 7, 0.5f, 0.5f)));
+    tapped = (SDL_Event)FINGER_EV(DOWN, 7, 20.0f / (float)full_w, 700.0f / (float)full_h);
+    CHECK(!globe_ev((SDL_Event)FINGER_EV(MOTION, 7, 0.01f, 0.97f)) && !globe_ev((SDL_Event)FINGER_EV(UP, 7, 0.01f, 0.97f)));
+#endif
+    CHECK(globe_ev(tapped));
+    globe_open(0);
+    CHECK(g_lang_pick && g_input_hint_kind == 2 && !shown.foot);
+#ifdef ALBW_ANDROID   /* the finger that opened it is lifted over an entry: nothing; the game never had it */
+    CHECK(vp_nf == 0);
+    ev(finger(SDL_EVENT_FINGER_UP, 7, g_lang_box.entry[ML_FR]));
+    CHECK(g_lang_pick && g_menu_open && vp_nf == 0);
+    later();
+    tap(beside());
+    globe_closed();
+    tapped = finger(SDL_EVENT_FINGER_DOWN, 8, beside());
+    CHECK(globe_ev(tapped) && !g_globe_pressed && vp_nf == 0);   /* a double tap's second */
+#else
+    later();
+    EV(KEY(ESCAPE));
+    globe_closed();
+#endif
+    g_title_globe.hit = (UiRect){ 0 };
+    title = 0;
+    menu_lang_apply(ML_EN);
+}
+
+/* what it says beside the name: all that really opens the menu, also the key while a controller is only plugged in */
+static void test_globe_key(void) {
+    static const struct { const char *menu, *quit, *pad_menu, *pad_quit; int pad; const char *want; } K[] = {
+        { "F1", "Escape", "", "", 0, "Esc" }, { "Escape", "", "", "", 0, "Esc" }, { "F1", "Q, Escape", "", "", 0, "Esc" },
+        { "F1", "Escape&Q", "", "", 0, "" }, { "F1", "none", "", "", 0, "" }, { "", "", "", "", 0, "" }, { " , ", ",", "", "", 0, "" },
+        { "Escape2", "F2,Escape,Q", "", "", 0, "Esc" }, { "F1", "Escape", "leftstick", "", 0, "Esc" },
+        { "F1", "Escape", "guide, leftstick", "", 1, "Esc / L3" }, { "F1", "Escape", "guide", "leftstick", 1, "Esc / L3" },
+        { "F1", "Q", "leftstick", "", 1, "L3" }, { "F1", "Escape", "guide", "", 1, "Esc" }, { "F1", "Escape", "leftstick&start", "back", 1, "Esc" },
+        { "F1", "Escape", NULL, NULL, 1, "Esc" }, { "F1", "Q", "guide", "", 1, "" },
+    };
+    for (size_t i = 0; i < sizeof K / sizeof *K; i++) {
+        active_pad = K[i].pad ? 7 : 0, menu_binding = K[i].menu, quit_binding = K[i].quit;
+        pad_menu_binding = K[i].pad_menu, pad_quit_binding = K[i].pad_quit;
+        const char *k = menu_open_key(), *want = K[i].want;
+#ifdef ALBW_ANDROID
+        want = strstr(want, "L3") ? "L3" : "";   /* MENU is on the screen, or a controller is in use */
+#endif
+        CHECK(!strcmp(k ? k : "", want));
+        if (strcmp(k ? k : "", want)) fprintf(stderr, "  case %zu: %s\n", i, k ? k : "nothing");
+    }
+    active_pad = 0;
+}
+
 static void test_menu_language(void) {
     unsetenv("ALBW_LANGUAGE");
     setenv("ALBW_LAYOUT_CFG", cfg_file, 1);
@@ -1215,6 +1515,9 @@ static void test_menu_language(void) {
 #ifdef ALBW_ANDROID
     test_picker_fingers();
 #endif
+    test_title_globe();
+    test_press_after_close();
+    test_globe_key();
     full = 0;
     unlink(cfg_file);
 }

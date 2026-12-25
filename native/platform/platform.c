@@ -437,6 +437,10 @@ static __attribute__((noinline)) void ui_gl_reset(void);
 static __attribute__((noinline)) void menu_lang_apply(int lang);
 static __attribute__((noinline)) void menu_lang_start(void);
 static __attribute__((noinline)) void menu_opened_by(int tap);
+static __attribute__((noinline)) int title_globe_event(const SDL_Event *e);
+static int title_globe_mouse(int down);
+static __attribute__((noinline)) void title_globe_frame(void);
+static int g_globe_pressed, g_title_up;
 static void plat_qol_cursor_show(void);
 /* perf metrics (perf.c, #included after qol_plat.c) */
 static void perf_init(void);
@@ -1738,6 +1742,9 @@ __attribute__((weak)) int albw_menu_context(int no_player) {
     return no_player ? MENU_TITLE : MENU_FIELD;
 }
 
+/* sdk/menu_control.c: 1 while the title screen shows its logo and waits for a press, as the game itself has it */
+__attribute__((weak)) int albw_title_shown(void) { return 0; }
+
 /* sdk/menu_control.c: a cutscene, dialogue or other event is running, or there is no player. */
 __attribute__((weak)) int albw_menu_event(int context) { return context != MENU_FIELD; }
 __attribute__((weak)) int albw_menu_page(void) { return ALBW_PAGE_NONE; }
@@ -1755,6 +1762,7 @@ static int g_not_playing;   /* an event or the game's pause menu; set by plat_po
 static int at_title(void) {
     return albw_menu_context(player_missing()) == MENU_TITLE;
 }
+static int g_at_title;   /* the same for the pictures, read once a frame (plat_end_frame): some are drawn without the app core */
 
 /* 1 when single-screen mode is actually in effect (one screen shown at a time). Android portrait
  * touch controls draw both screens stacked (vpad.c), and a second display (Android s2_active /
@@ -1792,6 +1800,7 @@ static int g_title_prompt;     /* the bottom screen shows "Press A" */
 static long g_title_pending;   /* frame of the press that is waiting for the file list, 0 = none */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh);
 static __attribute__((noinline)) void menu_update_banner(GLuint fbo, const Layout *l);
+static __attribute__((noinline)) void menu_title_globe(GLuint fbo, const Layout *l);
 static __attribute__((noinline)) void ui_osd_toast(const char *name, const char *value, int kind, int duration_ms);
 static void ui_osd_on_off(const char *name, int on);
 static void menu_update_opened(void);   /* menu.c */
@@ -1810,7 +1819,7 @@ static __attribute__((noinline)) void title_composite(const Layout *l) {
     }
     g_title_hint_drawn = 0;
     Readback *rb = &g_rb[RB_TITLE];
-    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !g_at_title) {
         g_title_prompt = 0; g_title_pending = 0;
         rb_cancel(rb);
         return;
@@ -2099,7 +2108,7 @@ static void skip_composite(GLuint fbo, const Layout *l) {
         return;
     }
     Readback *rb = &g_rb[RB_SKIP];
-    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || at_title()) {
+    if (g_menu_overlay || !plat_single_screen_active() || g_layout_cfg.show_bottom || g_ss_front || !l->visible[SCREEN_TOP] || g_at_title) {
         g_skip_shown = 0;
         g_skip_seen = 0;
         rb_cancel(rb);
@@ -3077,6 +3086,7 @@ static void plat_ss_reset_ui(void) {
     rb_invalidate_all();
     pause_view_reset();   /* a still picture of the old scene */
     albw_menu_ss_loaded();   /* the held contact against the loaded game's pressed buttons (sdk/menu_control.c) */
+    g_title_up = g_at_title = 0;   /* the old game's; plat_end_frame asks the loaded one before the next picture */
     g_title_prompt = 0;
     g_title_pending = 0;
     g_title_rb_frame = 0;
@@ -3096,6 +3106,7 @@ int plat_poll(void) {
             e.type == SDL_EVENT_WINDOW_MINIMIZED || e.type == SDL_EVENT_WINDOW_RESTORED)
             plat_rumble_focus_sync();
         plat_qol_event(&e);   /* focus / background: pause, mute, toggles; controller light on hotplug */
+        if (title_globe_event(&e)) continue;   /* a click or a tap on the title screen's globe */
 #ifdef ALBW_ANDROID
         if (vpad_event(&e)) continue;   /* fingers: on-screen controls and the stylus */
 #endif
@@ -3125,7 +3136,7 @@ int plat_poll(void) {
 #else
     int menu_tap = 0;
 #endif
-    if (quit_ev || in.menu) {
+    if (quit_ev || in.menu || g_globe_pressed) {
         static int esc_quits = -1;
         if (esc_quits < 0) esc_quits = getenv("ALBW_ESC_QUITS") != NULL;
         if (esc_quits && quit_ev) return 0;
@@ -3134,7 +3145,7 @@ int plat_poll(void) {
         } else {
             g_menu_cur = 0;
             g_menu_sel = 0;
-            menu_update_opened();   /* the update toast is up: start at Support (SPEC-update-flow 5.2) */
+            if (!g_globe_pressed) menu_update_opened();   /* the update toast is up: start at Support (SPEC-update-flow 5.2) */
         }
         g_menu_open = 1;
         g_menu_note[0] = 0;
@@ -3171,6 +3182,7 @@ int plat_poll(void) {
     static int touching;
     float mx, my;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
+    if (!title_globe_mouse((mb & SDL_BUTTON_LMASK) != 0)) mb &= ~SDL_BUTTON_LMASK;
     int tx, ty, inside, pressed;
     if (g_separate) {
         SDL_Window *mw = SDL_GetMouseFocus();
@@ -3380,6 +3392,7 @@ static void plat_composite_to(GLuint fbo, const Layout *l) {
     pause_view_draw(fbo, l);
     title_composite(l); /* single-screen title: "Press A" on the top screen, file list switch */
     menu_update_banner(fbo, l);
+    menu_title_globe(fbo, l);   /* the title's way into the menu's languages */
     items_composite(fbo, l);   /* single-screen: equipped items in the top screen's corner */
     skip_composite(fbo, l);    /* single-screen: the opening's Skip button, without the black around it */
     if (fbo == 0 && !g_menu_open)
@@ -4139,6 +4152,8 @@ void plat_end_frame(void) {
             g_title_msg = until > 0 ? shown : NULL;
         }
     }
+    g_at_title = at_title();   /* game memory: here, with the app core, for all of this frame's pictures */
+    title_globe_frame();
     shot_maybe();
     prof_frame();
     SDL_Window *last;   /* presented after the block below starts: may wait for vsync */

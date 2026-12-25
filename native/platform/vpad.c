@@ -292,6 +292,20 @@ static int vpad_menu_event(const SDL_Event *e) {
     return 1;
 }
 
+/* the title screen's globe: clear of what a finger gets here (vp_hit). In portrait it stays beside the top screen's
+ * picture or in it: the bottom screen is the stylus's, the room below it the controls' */
+static void vpad_title_view(UiTitleView *v) {
+    if (!vp_shown) return;
+    if (vp_portrait && !s2_active()) v->area = (UiRect){ 0, v->top.y, (float)vp_ww, v->top.h };
+    for (int i = 0; i < vp_nbtn && v->ctl_n < UI_TITLE_CTL; i++) {
+        const VBtn *b = &vp_btn[i];
+        float s = (b->round ? b->w : fminf(b->w, b->h)) * 0.35f;
+        v->ctl[v->ctl_n++] = (UiRect){ b->x - b->w / 2 - s, b->y - b->h / 2 - s, b->w + 2 * s, b->h + 2 * s };
+    }
+    float r = vp_pr * 1.35f;
+    if (r > 0 && v->ctl_n < UI_TITLE_CTL) v->ctl[v->ctl_n++] = (UiRect){ vp_px - r, vp_py - r, 2 * r, 2 * r };
+}
+
 static uint32_t vpad_keys(void) {
     uint32_t k = 0;
     for (int i = 0; i < vp_nf; i++)

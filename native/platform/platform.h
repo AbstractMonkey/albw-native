@@ -50,6 +50,7 @@ enum { MENU_FIELD, MENU_BLOCKED, MENU_NO_PLAYER, MENU_TITLE };
  * which have no L / R page turn */
 enum { ALBW_PAGE_NONE, ALBW_PAGE_MAP, ALBW_PAGE_ITEMS, ALBW_PAGE_GEAR, ALBW_PAGE_OTHER };
 int albw_menu_context(int no_player);
+int albw_title_shown(void);                 /* the title screen waits for a press */
 int plat_poll(void);                        /* process events; 0 = quit requested */
 const PlatInput *plat_input(void);
 void plat_begin_screen(int screen);         /* bind that screen's render target + viewport */

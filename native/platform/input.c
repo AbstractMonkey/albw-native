@@ -1696,6 +1696,17 @@ void input_suppress_pad_button_until_release(uint32_t id, int button) {
     pthread_mutex_unlock(&in_mu);
 }
 
+void input_suppress_held(void) {
+    pthread_mutex_lock(&in_mu);
+    const bool *ks = in_key_state();
+    for (int sc = 1; ks && sc < SDL_SCANCODE_COUNT; sc++)
+        if (ks[sc]) in_suppressed.key[sc >> 6] |= 1ull << (sc & 63);
+    for (int i = 0; i < in_npads; i++)
+        for (int b = 0; b < 64 && b < SDL_GAMEPAD_BUTTON_COUNT; b++)
+            if (SDL_GetGamepadButton(in_pads[i].gp, (SDL_GamepadButton)b)) in_pads[i].hidden |= 1ull << b;
+    pthread_mutex_unlock(&in_mu);
+}
+
 int input_menu_by_pad(void) { return in_menu_by_pad; }
 
 int input_menu_stick(void) {

@@ -2876,6 +2876,98 @@ static void menu_lang_show(int on) {
 #endif
 }
 
+/* The globe on the title screen (SPEC-menu-language 11, question 3): the way into the menu for a mouse or a finger alone, and
+ * for who cannot read. A press on it opens the menu with the picker; that, left without a choice, closes the menu too. */
+static UiTitleGlobe g_title_globe;   /* as drawn last (menu_title_globe); empty: not shown */
+static int g_globe_pressed;       /* the menu opens or is open through it, and no language is chosen yet: 1 mouse, 2 finger */
+static int g_globe_mouse;         /* the left button is still down that pressed the globe, or was as the menu closed at the title */
+static int g_title_up;            /* the title waits for a press, by the game's memory as this frame began to be shown */
+
+/* the left button (1) or a finger (2) goes down, or a finger is lifted, in the menu's window: where, in its pixels; when that
+ * was made: a slow frame finds it late. how 0: the event is none of these */
+typedef struct { int how; float x, y; uint64_t ns; } MenuPress;
+static MenuPress g_close_press;   /* what closed the menu at the title, if that was one */
+static MENU_NOINLINE MenuPress menu_press(const SDL_Event *e) {
+    SDL_Window *mw = menu_window();
+    uint64_t t = e->common.timestamp, now = plat_ticks_ns();
+    MenuPress p = { .ns = t < now && t + 2000000000ull >= now ? t : now };
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT && e->button.windowID == SDL_GetWindowID(mw)) {
+        float pd = SDL_GetWindowPixelDensity(mw);
+        p.x = e->button.x * pd, p.y = e->button.y * pd;
+        p.how = e->button.which == SDL_TOUCH_MOUSEID ? 2 : 1;
+    }
+#ifdef ALBW_ANDROID   /* (elsewhere SDL makes a click of it) */
+    if (e->type == SDL_EVENT_FINGER_DOWN || e->type == SDL_EVENT_FINGER_UP) {
+        int globe = g_title_globe.fb_w > 0;   /* else the menu's: one of them has been drawn */
+        p.x = e->tfinger.x * (float)(globe ? g_title_globe.fb_w : g_menu_wl.m.fb_w);
+        p.y = e->tfinger.y * (float)(globe ? g_title_globe.fb_h : g_menu_wl.m.fb_h);
+        p.how = 2;
+    }
+#endif
+    return p;
+}
+
+/* plat_end_frame, once a frame, after a save state was loaded and before the pictures: the one place that asks the game whether
+ * the title is shown, as it needs the app core. The pictures and menu_run_end, which run without the core too, go by g_title_up */
+static MENU_NOINLINE void title_globe_frame(void) {
+    g_title_up = albw_title_shown();
+    if (g_title_up) return;
+    g_title_globe.hit = (UiRect){ 0 };
+    g_close_press.how = 0;
+}
+
+/* the second half of the double click or double tap whose first closed the menu: with the same button or a finger, soon, near it */
+static int menu_close_press_again(const MenuPress *p) {
+    const MenuPress *c = &g_close_press;
+    float reach = c->how == 2 ? uid_maxf(48.0f * g_menu_wl.m.scale, g_menu_wl.m.touch_px) : 8.0f * g_menu_wl.m.scale;
+    float dx = p->x - c->x, dy = p->y - c->y;
+    return c->how && p->how == c->how && p->ns < c->ns + 350000000ull && dx * dx + dy * dy <= reach * reach;
+}
+
+/* plat_poll: 1: the event was the globe's, and the game gets nothing of it. Acts as it goes down, as MENU does. The second
+ * press of a double click that closed the menu is nobody's either */
+static MENU_NOINLINE int title_globe_event(const SDL_Event *e) {
+    if (e->type == SDL_EVENT_FINGER_UP) return 0;
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT) g_globe_mouse = 0;   /* a new press */
+    MenuPress p = menu_press(e);
+    if (!p.how) return 0;
+    int again = menu_close_press_again(&p);
+    g_close_press.how = 0;
+    if (!again && !menu_in_rect(g_title_globe.hit, p.x, p.y)) return 0;
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) g_globe_mouse = 1;
+    if (!again) g_globe_pressed = p.how;
+    return 1;
+}
+
+/* the left button as the game sees it (it reads the state, not the events): not until the globe's press is over */
+static int title_globe_mouse(int down) {
+    if (!down) g_globe_mouse = 0;
+    return down && !g_globe_mouse;
+}
+
+/* the key and the active controller's button that open the menu: only the default ones have a short name. Both, as in the update
+ * notice: a controller that is plugged in need not be the one in the player's hands */
+static int binding_has(const char *b, const char *element) {
+    size_t n = strlen(element);
+    for (; *b; b += strcspn(b, ",")) {
+        while (*b == ',' || *b == ' ') b++;   /* (no strspn: the Windows loader does not provide it) */
+        if (!strncmp(b, element, n) && (!b[n] || b[n] == ',' || b[n] == ' ')) return 1;
+    }
+    return 0;
+}
+static MENU_NOINLINE const char *menu_open_key(void) {
+    uint32_t pad = input_active_pad(NULL, 0);
+    int esc = 0, l3 = 0;
+    char b[IN_BIND_LEN];
+    for (int a = IN_MENU; a <= IN_QUIT; a++) {
+#ifndef ALBW_ANDROID   /* (there the on-screen MENU, Back) */
+        if (!input_effective_binding(0, (InAction)a, b, sizeof b)) esc |= binding_has(b, "Escape");
+#endif
+        if (pad && !input_effective_binding(pad, (InAction)a, b, sizeof b)) l3 |= binding_has(b, "leftstick");
+    }
+    return esc && l3 ? "Esc / L3" : esc ? "Esc" : l3 ? "L3" : NULL;
+}
+
 /* from the button, else from the row in File: the focus is there again when the picker closes */
 static MENU_NOINLINE void menu_lang_open(int from_button) {
     menu_disarm_confirm();
@@ -2888,8 +2980,15 @@ static MENU_NOINLINE void menu_lang_open(int from_button) {
     menu_lang_show(1);
 }
 
+/* left without a choice: back to the menu, or to the title screen it was opened from */
+static MENU_NOINLINE void menu_lang_cancel(void) {
+    menu_lang_show(0);
+    if (g_globe_pressed) g_menu_open = 0;
+}
+
 static MENU_NOINLINE void menu_lang_pick(int setting) {
     int button = g_menu_lang_focus;
+    g_globe_pressed = 0;   /* the menu stays, in the language just chosen */
     menu_lang_show(0);
     if (g_search_on) menu_search_open(0);
     g_menu_lang_focus = button;
@@ -2901,7 +3000,7 @@ static MENU_NOINLINE void menu_lang_click(float mx, float my) {
     if (!g_lang_box_valid || menu_lang_click_early()) return;
     int at = ui_lang_picker_hit(&g_lang_box, mx, my);
     if (at >= 0) menu_lang_pick(at);
-    else if (at != UI_PICK_NONE) menu_lang_show(0);   /* X, or beside it */
+    else if (at != UI_PICK_NONE) menu_lang_cancel();   /* X, or beside it */
 }
 
 static void menu_lang_move(int dx, int dy) {
@@ -2950,7 +3049,7 @@ static MENU_NOINLINE int menu_lang_event(const SDL_Event *e) {
         if (k == SDLK_UP || k == SDLK_DOWN) menu_lang_move(0, k == SDLK_UP ? -1 : 1);
         else if (k == SDLK_LEFT || k == SDLK_RIGHT) menu_lang_move(k == SDLK_LEFT ? -1 : 1, 0);
         else if (e->key.repeat) break;
-        else if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) menu_lang_show(0);
+        else if (k == SDLK_ESCAPE || k == SDLK_AC_BACK) menu_lang_cancel();
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) menu_lang_pick(g_lang_sel);
         break;
     }
@@ -2966,7 +3065,7 @@ static MENU_NOINLINE int menu_lang_event(const SDL_Event *e) {
         case SDL_GAMEPAD_BUTTON_EAST:
         case SDL_GAMEPAD_BUTTON_START:
         case SDL_GAMEPAD_BUTTON_BACK:
-        case SDL_GAMEPAD_BUTTON_LEFT_STICK: menu_lang_show(0); break;
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK: menu_lang_cancel(); break;
         default: break;
         }
         break;
@@ -3340,7 +3439,7 @@ static MENU_NOINLINE int menu_closed_event(const SDL_Event *e) {
     return 1;
 }
 
-static MENU_NOINLINE void menu_event(const SDL_Event *e) {
+static MENU_NOINLINE void menu_open_event(const SDL_Event *e) {
 #ifdef ALBW_ANDROID
     vpad_follow(e);   /* a finger the game still holds */
 #endif
@@ -3720,6 +3819,15 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             plat_check_display_vsync();
         return;
     }
+}
+
+static MENU_NOINLINE void menu_event(const SDL_Event *e) {
+    int open = g_menu_open;
+    menu_open_event(e);
+    if (g_menu_open) return;
+    MenuPress p = menu_press(e);
+    if (open) g_close_press = p;   /* it closed the menu */
+    else if (p.how && e->type != SDL_EVENT_FINGER_UP) g_close_press.how = 0;   /* the second press came in the same poll: done */
 }
 /* ALBW_MENU_EVENT_BLOCK_END */
 
@@ -4154,13 +4262,17 @@ static MENU_NOINLINE void menu_run_begin(void) {
 #endif
     g_menu_stick_lock &= input_menu_stick();   /* a stick let go in the game; one held through the zoom preview made its move */
     g_menu_opened_ns = plat_ticks_ns();
-    g_menu_lang_focus = g_lang_pick = g_hover_lang = 0;
+    g_menu_lang_focus = g_lang_pick = g_hover_lang = g_close_press.how = 0;
+    if (g_globe_pressed) menu_lang_open(1);
+    g_title_globe.fb_w = 0;   /* from here to its next picture the menu's size counts: the phone may be turned (menu_press) */
     interp_note_cfg_event(INTERP_CFG_PAUSE);   /* paused: a retained frame is not interpolated across the menu */
 }
 
-/* plat_poll: MENU or QUIT opens the menu. Whose buttons it names until the first press in it; tap: the on-screen MENU button */
+/* plat_poll: MENU, QUIT or the title's globe opens the menu. Whose buttons it names until the first press in it; tap: the
+ * on-screen MENU button */
 static MENU_NOINLINE void menu_opened_by(int tap) {
-    if (input_menu_by_pad()) g_input_hint_kind = 1;
+    if (g_globe_pressed) g_input_hint_kind = g_globe_pressed == 2 ? 2 : 0;
+    else if (input_menu_by_pad()) g_input_hint_kind = 1;
 #ifdef ALBW_ANDROID
     else if (tap) g_input_hint_kind = 2;   /* (its Back is no keyboard: as before) */
 #else
@@ -4171,10 +4283,14 @@ static MENU_NOINLINE void menu_opened_by(int tap) {
 
 static MENU_NOINLINE void menu_run_end(void) {
     interp_note_cfg_event(INTERP_CFG_PAUSE);
-    g_lang_pick = 0;   /* the window closed over it */
+    g_lang_pick = g_globe_pressed = 0;   /* the window closed over it */
     g_slider_drag_mi = -1;   /* a drag the close cut short (L3 / B mid-drag) must not keep the cursor shown */
     g_scroll_drag = 0;
     input_require_fresh_press();   /* MENU still held from closing / bind capture: no instant re-open */
+    if (g_title_up) {   /* there any press starts the game: what closed the menu (B, A or Enter on Resume, a click) is not one */
+        input_suppress_held();
+        g_globe_mouse = 1;   /* (title_globe_mouse: until it is up, or pressed anew) */
+    } else g_close_press.how = 0;
 }
 
 static void menu_run(void) {
@@ -4236,6 +4352,11 @@ static void menu_run(void) {
 /* ALBW_MENU_EVENT_BLOCK_END */
 
 /* ------------------------------------------------------------------ Standalone Banner / Hint / Zoom Pills */
+static const char *title_hint_text(void) {
+    /* TR: on the title screen. {A} is the picture of the A button */
+    return TR(CARD, "Press {A} or Enter");
+}
+
 /* Authentic floating ALBW title prompt matched to the 3DS bottom-screen styling
  * (warm orange fill with dark-red outline, inline (A) button medallion, gentle pulse). */
 static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float rh) {
@@ -4254,43 +4375,19 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     UiCol med_bg = { 0.360f, 0.086f, 0.043f, alpha };
     UiCol med_fg = { 1.000f, 0.914f, 0.722f, alpha };
 
-    /* TR: on the title screen. {A} is the picture of the A button */
-    const char *text = TR(CARD, "Press {A} or Enter"), *at = strstr(text, "{A}");
-    const char *post = at ? at + 3 : "";
-    char pre[UI_LABEL_BYTES];   /* before the button, after it: without the spaces beside it */
-    int pre_n = at ? (int)(at - text) : (int)strlen(text);
-    while (pre_n && text[pre_n - 1] == ' ') pre_n--;
-    while (*post == ' ') post++;
-    ui_fmt(pre, sizeof pre, "%.*s", pre_n, text);
-
-    float cap_em = ui_font_cap_height_em();
-    UiSlotBox hint;
-    ui_slot_box(&hint, UI_BOX_HINT, &(UiMetrics){ .scale = 1.0f }, (UiRect){ rx, ry, rw, rh }, 0.0f);
-    float px = hint.px;
-    float pre_w = ui_text_width(pre, px);
-    float post_w = ui_text_width(post, px);
-    float gap = px * 0.34f;
-    float rad = cap_em * px * 0.64f;
-    float total_w = pre_w + gap + rad * 2.0f + gap + post_w;
-    if (total_w > hint.text.w && total_w > 1.0f) {
-        float fit = hint.text.w / total_w;
-        px = uid_maxf(12.0f, px * fit);
-        pre_w = ui_text_width(pre, px);
-        post_w = ui_text_width(post, px);
-        gap = px * 0.34f;
-        rad = cap_em * px * 0.64f;
-        total_w = pre_w + gap + rad * 2.0f + gap + post_w;
-    }
-
+    UiTitleHint h;
+    ui_title_hint_compute(&h, (UiRect){ rx, ry, rw, rh }, title_hint_text());
+    const char *pre = h.pre, *post = h.post;
+    float cap_em = ui_font_cap_height_em(), px = h.px, rad = h.rad;
     float sc = px / 24.0f;
-    float x0 = rx + (rw - total_w) * 0.5f;
-    float cap_cy = hint.text.y + hint.text.h * 0.5f;
+    float x0 = h.line.x;
+    float cap_cy = h.line.y + rad;
     float by = cap_cy + 0.5f * cap_em * px;
-    float med_cx = x0 + pre_w + gap + rad;
-    float pre_x = x0, post_x = med_cx + rad + gap;
+    float med_cx = x0 + h.pre_w + h.gap + rad;
+    float pre_x = x0, post_x = med_cx + rad + h.gap;
     if (ui_text_rtl()) {   /* what comes before the button stands right of it */
-        med_cx = x0 + post_w + gap + rad;
-        pre_x = med_cx + rad + gap;
+        med_cx = x0 + h.post_w + h.gap + rad;
+        pre_x = med_cx + rad + h.gap;
         post_x = x0;
     }
     float a_px = px * 0.76f;
@@ -4312,6 +4409,11 @@ static void menu_title_hint(int ww, int wh, float rx, float ry, float rw, float 
     ui_end();
 }
 
+static UiRect g_upd_notice;   /* the update toast in this picture; empty: none */
+static int globe_under(UiRect u) {
+    UiRect b = g_title_globe.box;
+    return b.x < u.x + u.w && u.x < b.x + b.w && b.y < u.y + u.h && u.y < b.y + b.h;
+}
 /* the title toast was drawn this recently (ns): opening the menu then lands on Support (menu_update_opened) */
 static uint64_t g_upd_toast_drawn_ns;
 
@@ -4363,6 +4465,7 @@ static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
     static int pic_seen, pic_wait;     /* the game has shown a picture / frames the toast has waited for one */
     static int drawn;                  /* the tick's first composite drew the toast (frame_rate 120: g_comp_repeat) */
     if (fbo != 0) return;
+    g_upd_notice = (UiRect){ 0 };
     if (g_comp_repeat) {   /* the second composite: what the first one drew - nothing read or counted again */
         if (!drawn || g_menu_open || !l->visible[SCREEN_TOP]) return;
         goto draw;
@@ -4386,7 +4489,7 @@ static MENU_NOINLINE void menu_update_banner(GLuint fbo, const Layout *l) {
     if (g_menu_open || !l->visible[SCREEN_TOP]) return;
     menu_update_sync();
     if (status_until_ns && plat_ticks_ns() < status_until_ns) return;   /* the same place on screen */
-    if (!at_title()) return;
+    if (!g_at_title) return;
     /* the toast and its 720 frames wait for the game's first picture: they ran out over the black boot before
        the title otherwise (the headless run). A readback that never answers lets it start after 1800 frames. */
     if (!pic_seen) {
@@ -4409,10 +4512,50 @@ draw:
     UiRect top = { l->r[SCREEN_TOP].x, l->r[SCREEN_TOP].y, l->r[SCREEN_TOP].w, l->r[SCREEN_TOP].h };
     UiSlotBox b;
     ui_slot_box(&b, UI_BOX_NOTICE, &m, top, ui_text_width(txt, ui_slot_px(UI_BOX_NOTICE, &m, top)));
+    g_upd_notice = b.box;
     if (!ui_begin(l->ww, l->wh)) return;
     ui_round_rect(b.box, b.box.h * 0.5f, ui_col_alpha(UI_COL_PANEL, 0.90f));
     ui_round_rect_outline(b.box, b.box.h * 0.5f, 1.0f * dp, UI_COL_GOLD);
     ui_slot_line(UI_BOX_NOTICE, &m, top, b.text, UI_COL_GOLD, txt);
+    ui_end();
+}
+
+#ifdef ALBW_ANDROID
+static void vpad_title_view(UiTitleView *v);   /* vpad.c */
+#endif
+/* the title screen's globe, in the menu's own window (not on a second display); not while a menu or the layout editor is open */
+static MENU_NOINLINE void menu_title_globe(GLuint fbo, const Layout *l) {
+    if (fbo != 0 || g_menu_open) return;
+    if (g_separate ? !l->visible[menu_window() == win ? SCREEN_TOP : SCREEN_BOTTOM] : l != &g_layout) return;
+    g_title_globe.hit = (UiRect){ 0 };
+    if (!g_title_up || g_layout_editing || g_zoom_preview_active) return;
+    UiTitleView v = { .area = { 0, 0, (float)l->ww, (float)l->wh } };
+    UiRect *at[2] = { &v.top, &v.bottom };
+    for (int s = SCREEN_TOP; s <= SCREEN_BOTTOM; s++)
+        if (l->visible[s]) *at[s] = (UiRect){ l->r[s].x, l->r[s].y, l->r[s].w, l->r[s].h };
+    if (plat_single_screen_active()) v.hint = title_hint_text();
+    v.fps = ui_osd_fps_box(l);
+#ifdef ALBW_ANDROID
+    vpad_title_view(&v);
+#endif
+    menu_gl_init();
+    UiMetrics m, rows;
+    SDL_Window *mw = menu_window();
+    ui_get_window_metrics(mw, l->ww, l->wh, &m);
+    ui_get_menu_metrics(mw, l->ww, l->wh, &rows);
+    if (rows.phone) v.label_px = rows.body_px;
+    const char *name = ui_lang_name(menu_lang_get()), *key = menu_open_key();
+    if (!ui_title_globe_compute(&g_title_globe, &m, &v, name, key)) return;
+    /* the smallest windows have no room for both: the notice first, for its 12 s, and a toast (as the last picture had it) */
+    if (globe_under(g_upd_notice) || globe_under(g_osd_toasts_box)) {
+        g_title_globe.hit = (UiRect){ 0 };
+        return;
+    }
+    float mx, my, pd = SDL_GetWindowPixelDensity(mw);
+    SDL_GetMouseState(&mx, &my);
+    int hover = SDL_GetMouseFocus() == mw && SDL_CursorVisible() && menu_in_rect(g_title_globe.hit, mx * pd, my * pd);
+    if (!ui_begin(l->ww, l->wh)) return;
+    ui_draw_title_globe(&g_title_globe, name, key, hover);
     ui_end();
 }
 
