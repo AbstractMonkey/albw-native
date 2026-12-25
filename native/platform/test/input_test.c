@@ -167,6 +167,23 @@ static void test_defaults_and_migration(void) {
     input_get_config(&c);
     CHECK(!strcmp(c.pad.bind[IN_MENU], "guide, leftstick"));
 
+    /* 2b. What the reload in the Esc menu tells apart: lines that cannot be read are left out, the rest counts; a file
+     * that cannot be read (a folder of its name: it opens, and the first read fails) changes nothing */
+    write_cfg(cfg_path, "[general]\nwalk_speed = 70\n[keyboard]\nJUMP = Q\nWALK = Q\n");
+    CHECK(input_load(cfg_path) == 2);
+    CHECK(strstr(input_last_error(), "line 4: unknown action \"JUMP\"") != NULL);
+    input_get_config(&c);
+    CHECK(c.walk_speed == 70 && !strcmp(c.key[IN_WALK], "Q"));
+    CHECK(remove(cfg_path) == 0 && mkdir(cfg_path, 0755) == 0);
+    CHECK(input_reload() == -1);
+    CHECK(strstr(input_last_error(), cfg_path) != NULL && strstr(input_last_error(), "line ") == NULL);
+    input_get_config(&c);
+    CHECK(c.walk_speed == 70 && !strcmp(c.key[IN_WALK], "Q"));
+    CHECK(rmdir(cfg_path) == 0);
+    CHECK(input_reload() == 1);   /* no file: the defaults */
+    input_get_config(&c);
+    CHECK(c.walk_speed == IN_WALK_DEFAULT && !strcmp(c.key[IN_WALK], "Left Shift"));
+
     /* 3. Legacy MENU = guide, leftstick&rightstick upgrades when leftstick is unused elsewhere */
     write_cfg(cfg_path,
               "[gamepad]\n"
@@ -380,9 +397,16 @@ static void test_l3_r3_and_suppression(void) {
     /* L3 alone opens pause menu on press edge without triggering R3 screen flip */
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = true;
     step_frame(&pi);
-    CHECK(pi.menu == 1 && pi.screen == 0);
+    CHECK(pi.menu == 1 && pi.screen == 0 && input_menu_by_pad());
     step_frame(&pi);
     CHECK(pi.menu == 0 && pi.screen == 0);   /* holding does not re-trigger */
+    /* F1 opens it as well, with L3 still held: the keyboard's press, that time */
+    memset(&ev, 0, sizeof ev);
+    ev.type = SDL_EVENT_KEY_DOWN;
+    ev.key.scancode = SDL_SCANCODE_F1;
+    input_handle_event(&ev);
+    step_frame(&pi);
+    CHECK(pi.menu == 1 && !input_menu_by_pad());
     g_pad_btn[SDL_GAMEPAD_BUTTON_LEFT_STICK] = false;
     step_frame(&pi);
     CHECK(pi.menu == 0 && pi.screen == 0);

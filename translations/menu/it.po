@@ -1,0 +1,3044 @@
+msgid ""
+msgstr ""
+"Language: it\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"X-Made-By: Claude Opus 5.6 (Anthropic)\n"
+"X-Checked-By: GPT-6.3 Astra (OpenAI); corrected by Claude Opus 5.6 (Anthropic)\n"
+"X-Native-Reviewer: none yet\n"
+
+#. value
+#. how the game's two screens are arranged in the window: the top one above the bottom one
+#: native/platform/layout.c
+msgid "Default (top above bottom)"
+msgstr "Verticale"
+
+#. value
+#. how the game's two screens are arranged in the window
+#: native/platform/layout.c
+msgid "Side by side"
+msgstr "Affiancati"
+
+#. value
+#. how the game's two screens are arranged in the window
+#: native/platform/layout.c
+msgid "Large top + small bottom"
+msgstr "Superiore grande"
+
+#. value
+#. how the game's two screens are arranged in the window: the bottom one lies over a corner of the top one
+#: native/platform/layout.c
+msgid "Picture in picture"
+msgstr "Picture in picture"
+
+#. value
+#: native/platform/layout.c
+msgid "Top screen only"
+msgstr "Solo superiore"
+
+#. value
+#: native/platform/layout.c
+msgid "Bottom screen only"
+msgstr "Solo inferiore"
+
+#. value
+#. how the game's two screens are arranged in the window: as the player dragged them
+#: native/platform/layout.c
+msgid "Custom"
+msgstr "Personalizzata"
+
+#. entry
+#. the first line of the list of languages: the program chooses the language itself; %s is the one it chose, in that language, e.g. "Deutsch"
+#: native/platform/menu.c
+#, c-format
+msgid "Auto: %s"
+msgstr "Auto: %s"
+
+#. label
+#. the language of this menu, not of the game's own texts; the program adds "(Menu language)" behind it
+#: native/platform/menu.c
+msgid "Menu language"
+msgstr "Lingua del menu"
+
+#. tab
+#. a section of this menu. The game itself: resume, save states, language, reset, quit; not a computer file
+#: native/platform/menu.c
+msgid "File"
+msgstr "Gioco"
+
+#. tab
+#. a section of this menu. The picture: scale, brightness, filters, menu size; must differ from "Screens"
+#: native/platform/menu.c
+msgid "Display"
+msgstr "Grafica"
+
+#. tab
+#. a section of this menu. The two screens of the 3DS, their windows and their arrangement
+#: native/platform/menu.c
+msgid "Screens"
+msgstr "Schermi"
+
+#. tab, toast
+#. a section of this menu. Keys, buttons, vibration; the volume too
+#: native/platform/menu.c
+msgid "Controls"
+msgstr "Comandi"
+
+#. tab
+#. a section of this menu. Updates, logs, bug report, about
+#: native/platform/menu.c
+msgid "Support"
+msgstr "Supporto"
+
+#. tab
+#. a section of this menu. Settings most players never need
+#: native/platform/menu.c
+msgid "Advanced"
+msgstr "Avanzate"
+
+#. label
+#: native/platform/menu.c
+msgid "D-Pad Up"
+msgstr "Pulsantiera su"
+
+#. label
+#: native/platform/menu.c
+msgid "D-Pad Down"
+msgstr "Pulsantiera giù"
+
+#. label
+#: native/platform/menu.c
+msgid "D-Pad Left"
+msgstr "Pulsantiera sinistra"
+
+#. label
+#: native/platform/menu.c
+msgid "D-Pad Right"
+msgstr "Pulsantiera destra"
+
+#. label
+#. the 3DS's round pad, which moves Link
+#: native/platform/menu.c
+msgid "Circle Pad Up"
+msgstr "Pad scorrevole su"
+
+#. label
+#. the 3DS's round pad, which moves Link
+#: native/platform/menu.c
+msgid "Circle Pad Down"
+msgstr "Pad scorrevole giù"
+
+#. label
+#. the 3DS's round pad, which moves Link
+#: native/platform/menu.c
+msgid "Circle Pad Left"
+msgstr "Pad scorrevole sinistra"
+
+#. label
+#. the 3DS's round pad, which moves Link
+#: native/platform/menu.c
+msgid "Circle Pad Right"
+msgstr "Pad scorrevole destra"
+
+#. label
+#. the small second stick of the New 3DS
+#: native/platform/menu.c
+msgid "C-Stick Up"
+msgstr "Stick C su"
+
+#. label
+#. the small second stick of the New 3DS
+#: native/platform/menu.c
+msgid "C-Stick Down"
+msgstr "Stick C giù"
+
+#. label
+#. the small second stick of the New 3DS
+#: native/platform/menu.c
+msgid "C-Stick Left"
+msgstr "Stick C sinistra"
+
+#. label
+#. the small second stick of the New 3DS
+#: native/platform/menu.c
+msgid "C-Stick Right"
+msgstr "Stick C destra"
+
+#. label
+#. the key or button that opens this menu (F1, a press of the left stick)
+#: native/platform/menu.c
+msgid "Input Menu"
+msgstr "Apri menu"
+
+#. label
+#. the key that opens this menu too (Esc)
+#: native/platform/menu.c
+msgid "Esc Menu"
+msgstr "Menu Esc"
+
+#. label
+#. the key or button that brings up the bottom screen, the game's menu, in single-screen mode
+#: native/platform/menu.c
+msgid "Bottom Menu"
+msgstr "Menu inferiore"
+
+#. label
+#. an action: Link walks slowly while its key is held
+#: native/platform/menu.c
+msgid "Walk"
+msgstr "Camminare"
+
+#. note
+#. %s is the reason, e.g. "the display does not run at 120 Hz"
+#: native/platform/menu.c
+#, c-format
+msgid "Saved; 120 Hz is off here: %s"
+msgstr "Salvato; qui i 120 Hz non sono attivi: %s"
+
+#. label
+#. %s is an action or a setting, e.g. "D-Pad Up"; the change is for the controller in use only
+#: native/platform/menu.c
+#, c-format
+msgid "%s (this controller)"
+msgstr "%s (questo controller)"
+
+#. label
+#. %s is an action or a setting, e.g. "D-Pad Up"; the change is for every controller
+#: native/platform/menu.c
+#, c-format
+msgid "%s (all controllers)"
+msgstr "%s (tutti i controller)"
+
+#. note
+#. %s is an action, e.g. "Walk". This controller had a button of its own for it; now the button that all controllers share does it again, which need not be the default one
+#: native/platform/menu.c
+#, c-format
+msgid "%s uses the shared binding again (saved)"
+msgstr "%s: torna l'assegnazione comune (salvato)"
+
+#. note
+#. %s is an action whose button is the default one again for all controllers without one of their own, e.g. "Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "%s reset (saved (all controllers))"
+msgstr "%s: assegnazione ripristinata (salvato, tutti i controller)"
+
+#. note
+#. %s is an action whose key or button is the default one again, e.g. "Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "%s reset (saved)"
+msgstr "%s: assegnazione ripristinata (salvato)"
+
+#. note
+#. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
+#: native/platform/menu.c
+#, c-format
+msgid "%s = %s (saved (this controller))"
+msgstr "%s = %s (salvato, questo controller)"
+
+#. note
+#. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
+#: native/platform/menu.c
+#, c-format
+msgid "%s = %s (saved (all controllers))"
+msgstr "%s = %s (salvato, tutti i controller)"
+
+#. note
+#. an action, e.g. "Walk", and its new key or button, e.g. "Left Shift"
+#: native/platform/menu.c
+#, c-format
+msgid "%s = %s (saved)"
+msgstr "%s = %s (salvato)"
+
+#. note
+#. %s is an action that no key or button does now, e.g. "Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "%s cleared (saved (this controller))"
+msgstr "%s: assegnazione rimossa (salvato, questo controller)"
+
+#. note
+#. %s is an action that no key or button does now, e.g. "Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "%s cleared (saved (all controllers))"
+msgstr "%s: assegnazione rimossa (salvato, tutti i controller)"
+
+#. note
+#. %s is an action that no key or button does now, e.g. "Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "%s cleared (saved)"
+msgstr "%s: assegnazione rimossa (salvato)"
+
+#. toast
+#. beside an action's name: it has no key or button now
+#: native/platform/menu.c
+msgid "Cleared"
+msgstr "Assegnazione rimossa"
+
+#. note
+#. %s is the reason, in English, e.g. "cannot write input.cfg"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot save: %s"
+msgstr "Impossibile salvare: %s"
+
+#. note
+#. this controller had bindings of its own; they are gone and it uses the ones that all controllers share
+#: native/platform/menu.c
+msgid "Own bindings removed; shared ones apply (saved)"
+msgstr "Assegnazioni proprie rimosse; ora valgono quelle comuni (salvato)"
+
+#. toast
+#. this controller's own ones; now it uses the ones that all controllers share
+#: native/platform/menu.c
+msgid "Own bindings removed"
+msgstr "Assegnazioni proprie rimosse"
+
+#. note
+#. the bindings that all controllers share are the defaults again; a controller that has its own keeps them
+#: native/platform/menu.c
+msgid "Shared bindings reset; controllers' own ones stay (saved)"
+msgstr "Assegnazioni comuni ripristinate; quelle proprie dei controller restano (salvato)"
+
+#. toast
+#. the bindings that all controllers share are the defaults again
+#: native/platform/menu.c
+msgid "Shared bindings reset"
+msgstr "Assegnazioni comuni ripristinate"
+
+#. note
+#: native/platform/menu.c
+msgid "Keyboard bindings restored to defaults (saved)"
+msgstr "Assegnazioni predefinite della tastiera ripristinate (salvato)"
+
+#. toast
+#. the keyboard's keys are the default ones again
+#: native/platform/menu.c
+msgid "Defaults restored"
+msgstr "Assegnazioni della tastiera ripristinate"
+
+#. note
+#. %s is the file with the keys and buttons, e.g. "~/.config/albw-port/input.cfg"
+#: native/platform/menu.c
+#, c-format
+msgid "Reloaded %s"
+msgstr "Ricaricato: %s"
+
+#. note
+#. there is no such file, so the default keys and buttons apply; %s is the file, e.g. "~/.config/albw-port/input.cfg"
+#: native/platform/menu.c
+#, c-format
+msgid "File not found, defaults used: %s"
+msgstr "File non trovato, assegnazioni predefinite in uso: %s"
+
+#. note
+#. the file with the keys and buttons was read, but some of its lines are wrong and were left out; %s says which ones, in English, e.g. "line 3: bad setting"
+#: native/platform/menu.c
+#, c-format
+msgid "Reloaded; skipped: %s"
+msgstr "Ricaricato; righe ignorate: %s"
+
+#. note
+#. the file cannot be read; the keys and buttons in use stay as they are; %s is the file, e.g. "~/.config/albw-port/input.cfg"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot read, nothing changed: %s"
+msgstr "Impossibile leggere, nulla è cambiato: %s"
+
+#. label
+#. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both. %s is the new version, e.g. "v0.8.0"
+#: native/platform/menu.c
+#, c-format
+msgid "Quit & update to %s?"
+msgstr "Uscire e aggiornare a %s?"
+
+#. label
+#. a question that waits for Confirm: end the game and install the update? Another line warns of the loss of progress, so keep this one short, but say both
+#: native/platform/menu.c
+msgid "Quit & update now?"
+msgstr "Uscire e aggiornare ora?"
+
+#. label
+#. %s is the new version, e.g. "v0.8.0"
+#: native/platform/menu.c
+#, c-format
+msgid "Update to %s now"
+msgstr "Aggiorna ora a %s"
+
+#. label
+#: native/platform/menu.c
+msgid "Update now"
+msgstr "Aggiorna ora"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot start the update: its request file cannot be written"
+msgstr "Impossibile avviare l'aggiornamento: il file di richiesta non può essere scritto"
+
+#. note
+#: native/platform/menu.c
+msgid "In-app update is not available for this release"
+msgstr "Questa versione non può essere installata dal gioco"
+
+#. note
+#: native/platform/menu.c
+msgid "No log file: started from a terminal (output is in console)"
+msgstr "Nessun file di log: gioco avviato da terminale (output nella console)"
+
+#. toast
+#. the log could not be copied: the game was started from a terminal and has no log file
+#: native/platform/menu.c
+msgid "Log Copy"
+msgstr "Copia del log"
+
+#. toast
+#. the log could not be copied: the game was started from a terminal and has no log file
+#: native/platform/menu.c
+msgid "No file (terminal)"
+msgstr "Nessun file (terminale)"
+
+#. note
+#. %s is a file, e.g. "~/.local/state/albw-port/last-run.log"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot read %s"
+msgstr "Impossibile leggere %s"
+
+#. note
+#: native/platform/menu.c
+#, c-format
+msgid "Log copied (%zu KB): paste into your GitHub issue"
+msgstr "Log copiato (%zu KB): incollalo nella tua segnalazione su GitHub"
+
+#. toast
+#: native/platform/menu.c
+msgid "Log Copied"
+msgstr "Log copiato"
+
+#. toast
+#: native/platform/menu.c
+msgid "In clipboard"
+msgstr "Negli appunti"
+
+#. note
+#. %s is the system's reason, in English, e.g. "Clipboard is not available"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot copy: %s"
+msgstr "Impossibile copiare: %s"
+
+#. note
+#. %s is the log file, e.g. "~/.local/state/albw-port/last-run.log"
+#: native/platform/menu.c
+#, c-format
+msgid "Logging active: %s"
+msgstr "Log su file già attivo: %s"
+
+#. note
+#. %s is a file, e.g. "~/.local/state/albw-port/last-run.log"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot write %s"
+msgstr "Impossibile scrivere in %s"
+
+#. note
+#. %s is the log file, e.g. "~/.local/state/albw-port/last-run.log"
+#: native/platform/menu.c
+#, c-format
+msgid "Logging to %s"
+msgstr "Log scritto in %s"
+
+#. toast
+#. the game now writes its log to a file
+#: native/platform/menu.c
+msgid "Logging"
+msgstr "Log su file"
+
+#. toast
+#. the game now writes its log to a file
+#: native/platform/menu.c
+msgid "Enabled"
+msgstr "Attivo"
+
+#. note
+#: native/platform/menu.c
+msgid "No log file: started from a terminal"
+msgstr "Nessun file di log: gioco avviato da terminale"
+
+#. note
+#. %s is a folder, e.g. "~/.local/state/albw-port"
+#: native/platform/menu.c
+#, c-format
+msgid "Cannot open folder: %s"
+msgstr "Impossibile aprire la cartella: %s"
+
+#. note
+#. only some of the game's saves could be replaced by another save folder's; save-backup is a folder, %s the one in it with the saves from before, e.g. "1766500000"
+#: native/platform/menu.c
+#, c-format
+msgid "Only some saves were replaced; the old ones are in save-backup/%s"
+msgstr "Solo alcuni salvataggi sono stati sostituiti; i vecchi sono in save-backup/%s"
+
+#. note
+#. %s is the name of a save set, e.g. "any-percent"
+#: native/platform/menu.c
+#, c-format
+msgid "Set %s has no Save_*.bin files"
+msgstr "Il set %s non contiene file Save_*.bin"
+
+#. note
+#: native/platform/menu.c
+msgid "Backup failed: save files left unchanged"
+msgstr "Copia di backup non riuscita: file di salvataggio invariati"
+
+#. note
+#. a save set is a folder of practice saves; %s is where they go, e.g. "~/.local/share/albw-port/save-sets"
+#: native/platform/menu.c
+#, c-format
+msgid "No save sets: add folders to %s"
+msgstr "Nessun set di salvataggi: aggiungi cartelle in %s"
+
+#. note
+#. the distance of the camera (the row "Camera zoom out"); Preview is the small picture of the game at the right
+#: native/platform/menu.c
+#, c-format
+msgid "Camera zoom %d%% saved. Press P or click Preview to test it in-game"
+msgstr "Distanza della telecamera salvata (%d%%). Premi P o clicca sull'anteprima per provarla nel gioco."
+
+#. toast
+#. how far away the camera is, in percent
+#. how far away the camera is, as in "Camera zoom out"
+#: native/platform/menu.c native/platform/platform.c
+msgid "Camera zoom"
+msgstr "Distanza telecamera"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save rumble sustain setting"
+msgstr "Impossibile salvare la vibrazione continua"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save volume setting"
+msgstr "Impossibile salvare il volume"
+
+#. note
+#: native/platform/menu.c
+msgid "Shader loading saved; applies on next launch"
+msgstr "Preparazione degli shader salvata; attiva dal prossimo avvio"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save low-HP rumble setting"
+msgstr "Impossibile salvare la vibrazione con pochi cuori"
+
+#. pill
+#. between the names of a list
+#: native/platform/menu.c
+msgid ", "
+msgstr ", "
+
+#. value, toast
+#: native/platform/menu.c native/platform/qol.c native/platform/ui_draw.c
+msgid "Off"
+msgstr "No"
+
+#. value, toast
+#: native/platform/menu.c native/platform/ui_draw.c
+msgid "On"
+msgstr "Sì"
+
+#. value
+#: native/platform/menu.c
+msgid "Auto"
+msgstr "Auto"
+
+#. value (context: vibration)
+#. strength of the controller's vibration
+#: native/platform/menu.c
+msgctxt "vibration"
+msgid "Low"
+msgstr "Bassa"
+
+#. value (context: vibration)
+#. strength of the controller's vibration
+#: native/platform/menu.c
+msgctxt "vibration"
+msgid "Medium"
+msgstr "Media"
+
+#. value (context: vibration)
+#. strength of the controller's vibration
+#: native/platform/menu.c
+msgctxt "vibration"
+msgid "High"
+msgstr "Alta"
+
+#. value
+#. where the FPS number shows: in a small box over the picture
+#: native/platform/menu.c
+msgid "Overlay"
+msgstr "Riquadro"
+
+#. value (context: show fps)
+#. where the FPS number shows: in the window's title
+#: native/platform/menu.c
+msgctxt "show fps"
+msgid "Title"
+msgstr "Titolo"
+
+#. value
+#. the game's language is the system's
+#: native/platform/menu.c
+msgid "System"
+msgstr "Sistema"
+
+#. value
+#. how the picture is made larger: with soft edges
+#: native/platform/menu.c
+msgid "Smooth"
+msgstr "Morbido"
+
+#. value
+#. how the picture is made larger: with sharp pixels
+#: native/platform/menu.c
+msgid "Crisp"
+msgstr "Nitido"
+
+#. value
+#. this menu with its sections at the side, as large as the window allows
+#: native/platform/menu.c
+msgid "Workspace"
+msgstr "Estesa"
+
+#. value
+#. this menu with its sections in a bar on top
+#: native/platform/menu.c
+msgid "Compact"
+msgstr "Compatta"
+
+#. value, toast
+#. a window for each of the two 3DS screens
+#. a window for each of the two screens
+#: native/platform/menu.c native/platform/platform.c
+msgid "Two windows"
+msgstr "Due finestre"
+
+#. value, toast
+#. both 3DS screens in one window
+#. both screens in one window
+#: native/platform/menu.c native/platform/platform.c
+msgid "Joined"
+msgstr "Finestra unica"
+
+#. value
+#. the Tab key, or a press of the right stick
+#: native/platform/menu.c
+msgid "Tab / right stick"
+msgstr "TAB / levetta destra"
+
+#. value, toast
+#. both windows are open
+#: native/platform/menu.c native/platform/platform.c
+msgid "Both"
+msgstr "Entrambe"
+
+#. value, toast
+#. only the top screen's window is open
+#: native/platform/menu.c native/platform/platform.c
+msgid "Top only"
+msgstr "Solo superiore"
+
+#. value, toast
+#. only the bottom screen's window is open
+#: native/platform/menu.c native/platform/platform.c
+msgid "Bottom only"
+msgstr "Solo inferiore"
+
+#. value
+#. the 3DS screen that lies in front
+#: native/platform/menu.c
+msgid "Top"
+msgstr "Superiore"
+
+#. value
+#. the 3DS screen that lies in front
+#: native/platform/menu.c
+msgid "Bottom"
+msgstr "Inferiore"
+
+#. value, toast
+#. the two 3DS screens have changed places
+#: native/platform/menu.c native/platform/platform.c
+msgid "Swapped"
+msgstr "Invertiti"
+
+#. value, toast
+#. the two 3DS screens are in their usual places
+#: native/platform/menu.c native/platform/platform.c
+msgid "Default"
+msgstr "Predefinito"
+
+#. value
+#. the sound goes to the device that the operating system uses
+#: native/platform/menu.c
+msgid "System default"
+msgstr "Di sistema"
+
+#. value
+#. the game looks for an update each time it starts
+#: native/platform/menu.c
+msgid "Every launch"
+msgstr "A ogni avvio"
+
+#. value
+#. when the shaders are prepared: all of them, before the game starts
+#: native/platform/menu.c
+msgid "At startup"
+msgstr "All'avvio"
+
+#. value
+#. when the shaders are prepared: each one while the game is played, when it is first needed
+#: native/platform/menu.c
+msgid "In game"
+msgstr "In gioco"
+
+#. value
+#. the effect is not drawn
+#: native/platform/menu.c
+msgid "Off (Hidden)"
+msgstr "No (effetto nascosto)"
+
+#. pill
+#. %s is a key or controller button, e.g. "Left Shift". "hold": by default the action works only while the key is held; this one is set so that one press turns it on and the next one off
+#: native/platform/menu.c
+#, c-format
+msgid "Default: %s, hold"
+msgstr "Predefinito: %s, tieni premuto"
+
+#. pill
+#. %s is a value as the row shows it, or a key or controller button, e.g. "At startup"
+#: native/platform/menu.c
+#, c-format
+msgid "Default: %s"
+msgstr "Predefinito: %s"
+
+#. pill
+#. after "Default:": the two 3DS screens are in their usual places
+#: native/platform/menu.c
+msgid "Not swapped"
+msgstr "Non invertiti"
+
+#. note
+#: native/platform/menu.c
+msgid "Language locked by ALBW_LANGUAGE"
+msgstr "Lingua bloccata da ALBW_LANGUAGE"
+
+#. toast
+#. a setting has its default value again
+#: native/platform/menu.c
+msgid "Reset Default"
+msgstr "Valore predefinito"
+
+#. toast
+#. a setting has its default value again
+#: native/platform/menu.c
+msgid "Restored"
+msgstr "Ripristinato"
+
+#. note
+#: native/platform/menu.c
+msgid "Setting restored to default"
+msgstr "Impostazione riportata al valore predefinito"
+
+#. help
+#. %s is a controller button, e.g. "A". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
+#: native/platform/menu.c
+#, c-format
+msgid "Hold for a slow walk (Walk speed). Enter / %s binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
+msgstr "Tieni premuto per camminare piano (\"Velocità di camminata\"). INVIO / %s: assegna. T / clic sulla levetta destra: alterna a ogni pressione (una mantiene l'azione, l'altra la termina)."
+
+#. help
+#. the %s are controller buttons, e.g. "A" and e.g. "X". Hold-to-toggle: the first press starts the action and keeps it on, the second ends it
+#: native/platform/menu.c
+#, c-format
+msgid "Enter / %s binds; Delete clears; Backspace / %s restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
+msgstr "INVIO / %s: assegna; CANC: rimuovi; BACKSPACE / %s: ripristina. T / clic sulla levetta destra: alterna a ogni pressione (una mantiene l'azione, l'altra la termina)."
+
+#. help
+#. the %s are controller buttons, e.g. "A" and e.g. "X"
+#: native/platform/menu.c
+#, c-format
+msgid "Press Enter / %s or click to bind a new key or button. Delete clears; Backspace / %s restores default."
+msgstr "Premi INVIO / %s o clicca per assegnare un nuovo tasto o pulsante. CANC: rimuovi; BACKSPACE / %s: ripristina."
+
+#. help
+#: native/platform/menu.c
+msgid "Close the menu and go back to the game."
+msgstr "Chiude il menu e riprende il gioco."
+
+#. help
+#: native/platform/menu.c
+msgid "Select which of the 10 save-state slots Save and Load operate on."
+msgstr "Sceglie quale dei 10 slot usare per salvare e caricare gli stati."
+
+#. help
+#. the whole state of the game, not a picture of it
+#: native/platform/menu.c
+msgid "Save an instant snapshot of game state to the active slot (shortcut F6)."
+msgstr "Salva lo stato attuale del gioco nello slot attivo (tasto F6)."
+
+#. help
+#. the whole state of the game, not a picture of it
+#: native/platform/menu.c
+msgid "Restore the saved snapshot from the active slot (shortcut F7)."
+msgstr "Riporta il gioco allo stato salvato nello slot attivo (tasto F7)."
+
+#. help
+#: native/platform/menu.c
+msgid "Select a speedrun or practice save-set folder from save-sets/."
+msgstr "Sceglie in save-sets/ una cartella di salvataggi per speedrun o allenamento."
+
+#. help
+#. a save set is a folder with save files of the game; a set need not have all of them. The backup is made only if the game's files are not the same as the set's
+#: native/platform/menu.c
+msgid "Replace the game's save files with the chosen folder's and restart. If they differ, the old ones are copied to save-backup/ first. Files the folder lacks stay."
+msgstr "Sostituisce i salvataggi del gioco con quelli della cartella scelta e riavvia. Se sono diversi, prima copia i vecchi in save-backup/. I file che mancano nella cartella restano invariati."
+
+#. help
+#: native/platform/menu.c
+msgid "Language of this menu. Auto: the game language if you chose one, else the language of your computer or phone. Changes at once."
+msgstr "Lingua di questo menu. Auto: la lingua del gioco se ne hai scelta una, altrimenti quella del computer o del telefono. Cambia subito."
+
+#. help
+#: native/platform/menu.c
+msgid "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copy the translation files here, then restart."
+msgstr "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/portuguese: copia qui i file della traduzione, poi riavvia il gioco."
+
+#. help
+#: native/platform/menu.c
+msgid "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/chinese: copy the translation files here, then restart."
+msgstr "Android/data/io.github.spacestate1.albwnative/files/.local/share/albw-port/chinese: copia qui i file della traduzione, poi riavvia il gioco."
+
+#. help
+#: native/platform/menu.c
+msgid "Needs the translation files in the portuguese folder (see README). Restart to apply."
+msgstr "Richiede i file della traduzione nella cartella portuguese (vedi README). Riavvia il gioco per applicare la modifica."
+
+#. help
+#: native/platform/menu.c
+msgid "Needs the translation files in the chinese folder (see README). Restart to apply."
+msgstr "Richiede i file della traduzione nella cartella chinese (vedi README). Riavvia il gioco per applicare la modifica."
+
+#. help
+#: native/platform/menu.c
+msgid "Use < and > to choose a language. Restart to apply. Unsaved progress will be lost."
+msgstr "Scegli una lingua con < e >. Riavvia il gioco per applicare la modifica. I progressi non salvati andranno persi."
+
+#. help
+#: native/platform/menu.c
+msgid "Reload input.cfg from disk after manual edits."
+msgstr "Ricarica input.cfg dal disco dopo modifiche a mano."
+
+#. help
+#: native/platform/menu.c
+msgid "Restart the game cleanly from boot. Unsaved game progress is lost."
+msgstr "Chiude e riavvia il gioco. I progressi non salvati andranno persi."
+
+#. help
+#: native/platform/menu.c
+msgid "Close ALBW. Unsaved game progress is lost."
+msgstr "Chiude ALBW. I progressi non salvati andranno persi."
+
+#. help
+#: native/platform/menu.c
+msgid "Nintendo uses A on the right. Xbox uses A below. Labels follows the controller. Custom bindings stay in place."
+msgstr "Nintendo: A a destra. Xbox: A in basso. Del controller: segue le lettere sui pulsanti. Le assegnazioni personalizzate restano."
+
+#. help
+#: native/platform/menu.c
+msgid "Switch between keyboard keys and controller buttons."
+msgstr "Passa dalla tastiera ai pulsanti del controller e viceversa."
+
+#. help
+#: native/platform/menu.c
+msgid "Controller vibration intensity preset (Off, Low, Medium, High)."
+msgstr "Intensità della vibrazione del controller (No, Bassa, Media, Alta)."
+
+#. help
+#. how strong the long, steady vibrations are, and the quiet ones in the background such as the heartbeat
+#: native/platform/menu.c
+msgid "Continuous tremor and ambient rumble scaling (0% to 100%)."
+msgstr "Intensità delle vibrazioni continue e di quelle di sottofondo, come il battito del cuore (dallo 0% al 100%)."
+
+#. help
+#. two short pulses each time, as a heart beats
+#: native/platform/menu.c
+msgid "Gentle double-heartbeat pulse when Link has low hearts."
+msgstr "Lieve vibrazione a doppio battito quando a Link restano pochi cuori."
+
+#. help
+#. a controller can have bindings of its own; without them it uses the ones that all controllers share, which the player can change too. Two different resets: the first removes the own ones, the second makes the shared ones the defaults again
+#: native/platform/menu.c
+msgid "Keyboard: restore the default bindings. Controller: remove its own bindings, so that it uses the shared ones; if it has none, reset the shared ones to default."
+msgstr "Tastiera: ripristina le assegnazioni predefinite. Controller: rimuove le assegnazioni proprie, così valgono quelle comuni; se non ne ha, riporta quelle comuni ai valori predefiniti."
+
+#. help
+#: native/platform/menu.c
+msgid "On-screen buttons for touchscreens. Auto hides them when a controller is used."
+msgstr "Pulsanti sullo schermo per i touch screen. Auto li nasconde quando usi un controller."
+
+#. help
+#: native/platform/menu.c
+msgid "Display the 3DS bottom screen on a connected external display."
+msgstr "Mostra lo schermo inferiore del 3DS su un secondo display, integrato o collegato."
+
+#. help
+#: native/platform/menu.c
+msgid "Use separate OS windows per 3DS screen or one joined window (shortcut F5)."
+msgstr "Usa una finestra per ogni schermo del 3DS o una finestra unica (tasto F5)."
+
+#. help
+#: native/platform/menu.c
+msgid "Toggle fullscreen mode on the primary display (F11 or Alt+Enter)."
+msgstr "Attiva/disattiva lo schermo intero sul monitor principale (F11 o Alt+INVIO)."
+
+#. help
+#: native/platform/menu.c
+msgid "Read replacement PNGs from your Azahar texture folder after restarting the game."
+msgstr "Dopo il riavvio del gioco, usa i PNG sostitutivi della tua cartella texture di Azahar."
+
+#. help
+#: native/platform/menu.c
+msgid "Internal 3D rendering scale (1x = 400x240 native). Higher values sharpen 3D geometry."
+msgstr "Risoluzione interna del 3D (1x = 400x240, nativa). Con valori più alti il 3D è più nitido."
+
+#. help
+#: native/platform/menu.c
+msgid "Focus on one 3DS screen (F9). Tab / Right-Stick opens the bottom menu."
+msgstr "Mostra un solo schermo del 3DS (F9). TAB o un clic sulla levetta destra apre il menu inferiore."
+
+#. help
+#: native/platform/menu.c
+msgid "Start: opens Items and pauses, Select opens the Pause menu. Tab: Tab or right-stick click opens the bottom menu."
+msgstr "Start: apre Strumenti e mette in pausa; Select apre il menu Pausa. TAB / levetta destra: TAB o un clic sulla levetta destra apre il menu inferiore."
+
+#. help
+#: native/platform/menu.c
+msgid "Draw X / Y / B equipped item buttons cleanly in the top screen corner in single-screen mode."
+msgstr "A schermo singolo, mostra gli strumenti assegnati a X / Y / B in un angolo dello schermo superiore."
+
+#. help
+#: native/platform/menu.c
+msgid "Render top screen at true 16:9 widescreen field of view without stretching (F10)."
+msgstr "Mostra lo schermo superiore in vero 16:9, con più campo visivo e senza deformarlo (F10)."
+
+#. help
+#: native/platform/menu.c
+msgid "Pull the camera back further (100% = original). Press P or click Live Preview to preview in-game."
+msgstr "Allontana la telecamera (100% = distanza originale). Premi P o clicca sull'anteprima per provarla nel gioco."
+
+#. help
+#: native/platform/menu.c
+msgid "Close the menu for a while to see and adjust the camera zoom in-game."
+msgstr "Chiude per un momento il menu per provare e regolare la distanza della telecamera nel gioco."
+
+#. help
+#: native/platform/menu.c
+msgid "Choose which 3DS screen windows remain visible (F2)."
+msgstr "Sceglie quali finestre degli schermi del 3DS restano visibili (F2)."
+
+#. help
+#: native/platform/menu.c
+msgid "Joined-window arrangement preset (F2)."
+msgstr "Disposizione degli schermi nella finestra unica (F2)."
+
+#. help
+#. the row "Front screen": in the custom arrangement the two 3DS screens can overlap
+#: native/platform/menu.c
+msgid "Choose which 3DS screen is in front where the two overlap (F4)."
+msgstr "Sceglie quale schermo del 3DS sta davanti dove i due si sovrappongono (F4)."
+
+#. help
+#. the row "Swap screens"
+#: native/platform/menu.c
+msgid "Swap positions of the Top and Bottom 3DS screens (F4)."
+msgstr "Inverte la posizione degli schermi superiore e inferiore del 3DS (F4)."
+
+#. help
+#: native/platform/menu.c
+msgid "Smooth (bilinear) scaling vs Crisp (nearest-neighbor) pixel edges."
+msgstr "Morbido: ingrandimento bilineare. Nitido: pixel dai bordi netti (nearest-neighbor)."
+
+#. help
+#: native/platform/menu.c
+msgid "Adjust output picture brightness (50% to 150%; default 100%)."
+msgstr "Regola la luminosità dell'immagine (dal 50% al 150%; predefinito 100%)."
+
+#. help
+#: native/platform/menu.c
+msgid "Adjust output picture contrast (50% to 150%; default 100%)."
+msgstr "Regola il contrasto dell'immagine (dal 50% al 150%; predefinito 100%)."
+
+#. help
+#: native/platform/menu.c
+msgid "Snap screen sizes to integer multiples of 3DS native resolution."
+msgstr "Ingrandisce gli schermi solo per multipli interi della risoluzione nativa del 3DS."
+
+#. help
+#: native/platform/menu.c
+msgid "Synchronize presentation with display refresh. Auto locks on 60/120/240 Hz displays."
+msgstr "Sincronizza le immagini con l'aggiornamento dello schermo. Auto si attiva sugli schermi a 60/120/240 Hz."
+
+#. help
+#: native/platform/menu.c
+msgid "120 Hz: on a 120 Hz display with VSync, an in-between picture is shown between game frames, so the camera, characters and objects move smoother. Particles still update at 60 Hz; the game itself always runs at 60."
+msgstr "120 Hz: su un monitor a 120 Hz con VSync, mostra un'immagine intermedia tra i fotogrammi del gioco, così telecamera, personaggi e oggetti si muovono in modo più fluido. Le particelle restano a 60 Hz; il gioco gira sempre a 60."
+
+#. help
+#: native/platform/menu.c
+msgid "Size of this menu (80% to 150%)."
+msgstr "Dimensioni di questo menu (dall'80% al 150%)."
+
+#. help
+#: native/platform/menu.c
+msgid "Workspace: the sections at the side. Compact: the sections in a bar on top."
+msgstr "Estesa: le sezioni a lato. Compatta: le sezioni in una barra in alto."
+
+#. help
+#: native/platform/menu.c
+msgid "At startup: prepare all shaders before the game starts, so that play does not stutter. In game: prepare each one when it is first needed. Takes effect at the next start."
+msgstr "All'avvio: prepara tutti gli shader prima che il gioco inizi, per evitare scatti. In gioco: prepara ciascuno quando serve la prima volta. Attivo dal prossimo avvio."
+
+#. help
+#: native/platform/menu.c
+msgid "Copy GPU metadata and the tail of the log file to clipboard for issue reports."
+msgstr "Copia negli appunti i dati della GPU e la fine del file di log, per le segnalazioni di bug."
+
+#. help
+#: native/platform/menu.c
+msgid "Open the directory containing log files."
+msgstr "Apre la cartella dei file di log."
+
+#. help
+#: native/platform/menu.c
+msgid "Save a bug-report folder: report.txt (versions, GPU, changed settings; your user name and home folder removed), the logs and screenshots. Nothing is uploaded."
+msgstr "Salva una cartella con report.txt (versioni, GPU, impostazioni modificate; senza il tuo nome utente e la cartella home), i log e gli screenshot. Niente viene inviato online."
+
+#. help
+#: native/platform/menu.c
+msgid "Colour-vision correction (daltonization after Machado et al. 2009): shifts the colours you cannot tell apart into ones you can, keeping brightness and greys."
+msgstr "Correzione per il daltonismo (secondo Machado et al. 2009): cambia i colori che non distingui in altri che distingui, senza alterare luminosità e grigi."
+
+#. help
+#: native/platform/menu.c
+msgid "Master volume of the game's sound (0% to 100%)."
+msgstr "Volume generale dell'audio del gioco (dallo 0% al 100%)."
+
+#. help
+#: native/platform/menu.c
+msgid "Playback device. System default follows the operating system's choice; switches at once."
+msgstr "Dispositivo di riproduzione. \"Di sistema\" segue la scelta del sistema operativo; il cambio è immediato."
+
+#. help
+#. how fast Link walks, as if the Circle Pad were pushed only so far
+#: native/platform/menu.c
+msgid "Circle-pad speed while the Walk key (Left Shift) is held (30% to 90%)."
+msgstr "Velocità di Link mentre tieni premuto il tasto Camminare (MAIUSC sinistro), dal 30% al 90%."
+
+#. help
+#: native/platform/menu.c
+msgid "Controller light bar: dim blue at rest, red flash on hit, amber breathing at low health (DualSense, DualShock 4 and others)."
+msgstr "Luce del controller: blu tenue a riposo, lampo rosso quando Link subisce danni, luce ambra che pulsa con pochi cuori (DualSense, DualShock 4 e altri)."
+
+#. help
+#: native/platform/menu.c
+msgid "Pause the game while another program has focus or the window is minimized."
+msgstr "Mette in pausa il gioco quando è attivo un altro programma o la finestra è ridotta a icona."
+
+#. help
+#: native/platform/menu.c
+msgid "Silence the game while another program has focus or the window is minimized."
+msgstr "Silenzia il gioco quando è attivo un altro programma o la finestra è ridotta a icona."
+
+#. help
+#: native/platform/menu.c
+msgid "Keep reading controllers while another program has focus."
+msgstr "I controller funzionano anche quando è attivo un altro programma."
+
+#. help
+#: native/platform/menu.c
+msgid "File path where stderr diagnostics are written during this session."
+msgstr "File in cui viene scritta la diagnostica (stderr) di questa sessione."
+
+#. help
+#: native/platform/menu.c
+msgid "Application build version."
+msgstr "Versione dell'applicazione."
+
+#. help
+#: native/platform/menu.c
+msgid "Compilation timestamp."
+msgstr "Data di compilazione."
+
+#. help
+#: native/platform/menu.c
+msgid "Open the ALBW native port repository on GitHub."
+msgstr "Apre su GitHub la pagina di questo port nativo di ALBW."
+
+#. help
+#: native/platform/menu.c
+msgid "Quit, download the update, check its SHA-256, install it and restart; the previous version is kept as a backup and comes back if the update does not start."
+msgstr "Esce, scarica l'aggiornamento, ne verifica lo SHA-256, lo installa e riavvia; la versione precedente resta come copia di backup e viene ripristinata se l'aggiornamento non si avvia."
+
+#. help
+#. "source build": the player made this copy from the source code
+#: native/platform/menu.c
+msgid "Open the release page to download the update (this copy cannot update itself, for example a source build or a folder it cannot write to)."
+msgstr "Apre la pagina da cui scaricare l'aggiornamento. Questa copia non può aggiornarsi da sola, ad esempio perché è compilata dai sorgenti o è in una cartella non scrivibile."
+
+#. help
+#: native/platform/menu.c
+msgid "Hide the title-screen update notice for 24 hours. The update stays here in Support."
+msgstr "Nasconde per 24 ore l'avviso nella schermata del titolo. L'aggiornamento resta qui in Supporto."
+
+#. help
+#: native/platform/menu.c
+msgid "Hide the title-screen notice for this version; a newer one shows it again. The update stays here in Support."
+msgstr "Nasconde l'avviso di questa versione nella schermata del titolo; tornerà con una più recente. L'aggiornamento resta qui in Supporto."
+
+#. help
+#: native/platform/menu.c
+msgid "Result of the last update check; Enter opens the release notes on GitHub."
+msgstr "Esito dell'ultimo controllo degli aggiornamenti; INVIO apre le note di rilascio su GitHub."
+
+#. help
+#: native/platform/menu.c
+msgid "Ask GitHub for a newer release each time the game starts. The request carries the game version, and the tag of GitHub's last answer (ETag) when that answer can be reused; GitHub also sees your IP address."
+msgstr "A ogni avvio chiede a GitHub se c'è una versione più recente. La richiesta contiene la versione del gioco e il tag dell'ultima risposta di GitHub (ETag), se riutilizzabile; GitHub vede anche il tuo indirizzo IP."
+
+#. help
+#: native/platform/menu.c
+msgid "Developer tool: choose destination course area."
+msgstr "Strumento per sviluppatori: sceglie l'area di destinazione."
+
+#. help
+#: native/platform/menu.c
+msgid "Developer tool: choose destination room index."
+msgstr "Strumento per sviluppatori: sceglie la stanza di destinazione."
+
+#. help
+#: native/platform/menu.c
+msgid "Developer tool: warp immediately to the selected area and room."
+msgstr "Strumento per sviluppatori: teletrasporta subito nell'area e nella stanza scelte."
+
+#. help
+#: native/platform/menu.c
+msgid "Developer tool: pick an actor loaded in the current room."
+msgstr "Strumento per sviluppatori: sceglie un nemico caricato nella stanza attuale."
+
+#. help
+#: native/platform/menu.c
+msgid "Developer tool: spawn the selected actor next to Link."
+msgstr "Strumento per sviluppatori: genera il nemico scelto accanto a Link."
+
+#. help
+#: native/platform/menu.c
+msgid "Begin writing stderr diagnostics to last-run.log if launched from terminal."
+msgstr "Inizia a scrivere la diagnostica (stderr) in last-run.log se il gioco è stato avviato da terminale."
+
+#. help
+#: native/platform/menu.c
+msgid "Toggle 3DS particle effects rendering on/off."
+msgstr "Attiva/disattiva gli effetti di particelle del 3DS."
+
+#. help
+#: native/platform/menu.c
+msgid "Toggle 3DS distance fog rendering on/off."
+msgstr "Attiva/disattiva la nebbia in lontananza del 3DS."
+
+#. help
+#: native/platform/menu.c
+msgid "Display live FPS either as a translucent HUD Overlay pill, in Window Title, or Off."
+msgstr "Mostra gli FPS: Riquadro traslucido sull'immagine, Titolo della finestra o No."
+
+#. help
+#: native/platform/menu.c
+msgid "Speed of the game (default 100%)."
+msgstr "Velocità di gioco (predefinito 100%)."
+
+#. value
+#. %s is the date of the save state, e.g. "2026-12-22 14:05"
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: %s"
+msgstr "Slot %d: %s"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: empty"
+msgstr "Slot %d: vuoto"
+
+#. value
+#. a save-state slot cannot be used: the path of the folder with the save states is too long
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: path too long"
+msgstr "%d: percorso troppo lungo"
+
+#. value
+#: native/platform/menu.c
+#, c-format
+msgid "Slot %d: Unavailable"
+msgstr "%d: non disponibile"
+
+#. legend
+#. with a finger, on the screen
+#: native/platform/menu.c
+msgid "Tap"
+msgstr "Tocca"
+
+#. legend
+#. the key
+#: native/platform/menu.c
+msgid "Enter"
+msgstr "INVIO"
+
+#. legend
+#. goes to this row in the menu's section File; %s is what to press, e.g. "Enter"
+#: native/platform/menu.c
+#, c-format
+msgid "%s: show in File"
+msgstr "%s: mostra in Gioco"
+
+#. legend
+#. %s is what to press, e.g. "Left / Right"
+#: native/platform/menu.c
+#, c-format
+msgid "%s: change slot"
+msgstr "%s: cambia slot"
+
+#. legend
+#. %s is what to press, e.g. "Left / Right"
+#: native/platform/menu.c
+msgid "D-pad Left / Right"
+msgstr "Pulsantiera sinistra / destra"
+
+#. legend
+#. the arrow keys
+#: native/platform/menu.c
+msgid "Left / Right"
+msgstr "Sinistra / Destra"
+
+#. legend
+#. makes a save state; the one that is in this slot now is lost: say that first, because the end can be cut off; %s is what to press, e.g. "Enter"
+#: native/platform/menu.c
+#, c-format
+msgid "%s: replace this state"
+msgstr "%s: sovrascrivi questo stato"
+
+#. legend
+#. makes a save state in this slot; %s is what to press, e.g. "Enter"
+#: native/platform/menu.c
+#, c-format
+msgid "%s: save here"
+msgstr "%s: salva qui"
+
+#. legend
+#. loads the save state in this slot; %s is what to press, e.g. "Enter"
+#: native/platform/menu.c
+#, c-format
+msgid "%s: load this state"
+msgstr "%s: carica questo stato"
+
+#. legend
+#: native/platform/menu.c
+msgid "Nothing to load"
+msgstr "Niente da caricare"
+
+#. legend
+#. the %s are the controller buttons for Restart and Cancel, e.g. "A" and e.g. "B"
+#: native/platform/menu.c
+#, c-format
+msgid "%s Restart   |   %s Cancel"
+msgstr "%s: riavvia   |   %s: annulla"
+
+#. legend
+#. the %s are the controller buttons for Confirm and Cancel, e.g. "A" and e.g. "B"
+#: native/platform/menu.c
+#, c-format
+msgid "%s Confirm   |   %s Cancel"
+msgstr "%s: conferma   |   %s: annulla"
+
+#. legend
+#. keys and what they do: restart the game, or not
+#: native/platform/menu.c
+msgid "Enter Restart   |   Esc Cancel"
+msgstr "INVIO: riavvia   |   Esc: annulla"
+
+#. legend
+#. keys and what they do: say yes to a question, or no
+#: native/platform/menu.c
+msgid "Enter Confirm   |   Esc Cancel"
+msgstr "INVIO: conferma   |   Esc: annulla"
+
+#. value
+#. the row waits for a button of the controller
+#: native/platform/menu.c
+msgid "Press button..."
+msgstr "Premi un pulsante…"
+
+#. value
+#. the row waits for a key of the keyboard
+#: native/platform/menu.c
+msgid "Press key..."
+msgstr "Premi un tasto…"
+
+#. value
+#. no key or button does this action
+#: native/platform/menu.c
+msgid "Unbound"
+msgstr "Non assegnato"
+
+#. value
+#. %s is a key or controller button, e.g. "Left Shift"; "toggle": the first press starts the action and keeps it on, the second ends it (Hold-to-toggle)
+#: native/platform/menu.c
+#, c-format
+msgid "%s (toggle)"
+msgstr "%s (alterna)"
+
+#. label
+#. the distance of the camera: 100% is the game's own, more is farther away
+#: native/platform/menu.c
+msgid "Camera zoom out"
+msgstr "Distanza telecamera"
+
+#. label
+#: native/platform/menu.c
+msgid "Brightness"
+msgstr "Luminosità"
+
+#. label
+#: native/platform/menu.c
+msgid "Contrast"
+msgstr "Contrasto"
+
+#. label
+#. the size of this menu
+#: native/platform/menu.c
+msgid "Menu UI scale"
+msgstr "Dimensioni del menu"
+
+#. label
+#: native/platform/menu.c
+msgid "Master volume"
+msgstr "Volume generale"
+
+#. label
+#. how fast Link walks while the Walk key is held
+#: native/platform/menu.c
+msgid "Walk speed"
+msgstr "Velocità di camminata"
+
+#. label
+#. strength of the controller's long, steady vibration (earthquakes and the like)
+#: native/platform/menu.c
+msgid "Rumble sustain"
+msgstr "Vibrazione continua"
+
+#. label
+#. closes this menu and goes back to the game
+#: native/platform/menu.c
+msgid "Resume game"
+msgstr "Riprendi il gioco"
+
+#. value
+#. closes this menu and goes back to the game
+#: native/platform/menu.c
+msgid "Resume"
+msgstr "Riprendi"
+
+#. label
+#. which of the 10 places for save states is used; a save state is a snapshot, not the game's own save
+#: native/platform/menu.c
+msgid "Save state slot"
+msgstr "Slot degli stati"
+
+#. label
+#. an action: make a save state; F6 is its key
+#: native/platform/menu.c
+msgid "Save state (F6)"
+msgstr "Salva stato (F6)"
+
+#. value, toast
+#: native/platform/menu.c native/platform/platform.c
+#, c-format
+msgid "Slot %d"
+msgstr "Slot %d"
+
+#. label
+#. an action: go back to a save state; F7 is its key
+#: native/platform/menu.c
+msgid "Load state (F7)"
+msgstr "Carica stato (F7)"
+
+#. value
+#. the save-state slot holds nothing
+#: native/platform/menu.c
+msgid "Empty"
+msgstr "Vuoto"
+
+#. label
+#. which save set: a folder with saves of the game to practise with
+#: native/platform/menu.c
+msgid "Save folder"
+msgstr "Cartella salvataggi"
+
+#. value (context: save folder)
+#. there is no folder to choose
+#: native/platform/menu.c
+msgctxt "save folder"
+msgid "None"
+msgstr "Nessuna"
+
+#. label
+#. a question that waits for Confirm: replace the game's saves by those of the chosen folder, and restart? Another line warns of the loss of progress, so keep this one short, but say both
+#: native/platform/menu.c
+msgid "Replace saves & restart?"
+msgstr "Sostituire i salvataggi e riavviare?"
+
+#. label
+#. an action: replace the game's saves by those of the chosen folder
+#: native/platform/menu.c
+msgid "Switch save folder"
+msgstr "Sostituisci i salvataggi"
+
+#. value
+#: native/platform/menu.c
+msgid "Apply"
+msgstr "Applica"
+
+#. value
+#. %s is a language, by its own name, that this copy of the game does not have, so that it plays in English, e.g. "Deutsch"
+#: native/platform/menu.c
+#, c-format
+msgid "%s (USA ROM: English)"
+msgstr "%s (ROM USA: inglese)"
+
+#. label
+#. the language of the game's own texts, not of this menu
+#: native/platform/menu.c
+msgid "Game language"
+msgstr "Lingua del gioco"
+
+#. label
+#. a question that waits for Confirm: start the program again from the beginning?
+#: native/platform/menu.c
+msgid "Restart from boot now?"
+msgstr "Riavviare il gioco ora?"
+
+#. label
+#. an action: the program starts again from the beginning; nothing is erased
+#: native/platform/menu.c
+msgid "Reset game"
+msgstr "Riavvia il gioco"
+
+#. value, button
+#: native/platform/menu.c
+msgid "Restart"
+msgstr "Riavvia"
+
+#. label
+#. ALBW is this program's name; the question waits for Confirm
+#: native/platform/menu.c
+msgid "Quit ALBW now?"
+msgstr "Uscire da ALBW ora?"
+
+#. label
+#. an action: ends the program
+#: native/platform/menu.c
+msgid "Quit game"
+msgstr "Esci dal gioco"
+
+#. value
+#: native/platform/menu.c
+msgid "Quit"
+msgstr "Esci"
+
+#. label
+#. where A, B, X and Y are on the controller
+#: native/platform/menu.c
+msgid "Button layout"
+msgstr "Disposizione pulsanti"
+
+#. value
+#. as the letters printed on the controller's own buttons say
+#: native/platform/menu.c
+msgid "Labels"
+msgstr "Del controller"
+
+#. label
+#. whose keys or buttons the rows below show and change: the keyboard's or the controller's
+#: native/platform/menu.c
+msgid "Target device"
+msgstr "Dispositivo da configurare"
+
+#. value
+#: native/platform/menu.c
+msgid "Keyboard"
+msgstr "Tastiera"
+
+#. value
+#: native/platform/menu.c
+msgid "No controller"
+msgstr "Nessun controller"
+
+#. value
+#. a controller whose name is not known
+#: native/platform/menu.c
+msgid "Controller"
+msgstr "Controller"
+
+#. label
+#. input.cfg is the file with the keys and buttons
+#: native/platform/menu.c
+msgid "Reload input.cfg"
+msgstr "Ricarica input.cfg"
+
+#. value
+#: native/platform/menu.c
+msgid "Reload"
+msgstr "Ricarica"
+
+#. label
+#: native/platform/menu.c
+msgid "Rumble strength"
+msgstr "Intensità vibrazione"
+
+#. label
+#. the controller vibrates like a heartbeat when Link has few hearts left
+#: native/platform/menu.c
+msgid "Low-HP heartbeat rumble"
+msgstr "Vibrazione con pochi cuori"
+
+#. label, toast
+#. changes the picture's colours for players who confuse some of them
+#: native/platform/menu.c
+msgid "Color vision"
+msgstr "Daltonismo"
+
+#. label
+#: native/platform/menu.c
+msgid "Audio device"
+msgstr "Dispositivo audio"
+
+#. label
+#. the controller's light shows how many hearts Link has left
+#: native/platform/menu.c
+msgid "Controller light health"
+msgstr "Luce del controller in base ai cuori"
+
+#. label
+#. the game stops while another program has the focus
+#: native/platform/menu.c
+msgid "Pause in background"
+msgstr "Pausa in background"
+
+#. label
+#. the game's sound is off while another program has the focus
+#: native/platform/menu.c
+msgid "Mute in background"
+msgstr "Silenzia in background"
+
+#. label
+#. the controller still plays the game while another program has the focus
+#: native/platform/menu.c
+msgid "Controllers in background"
+msgstr "Controller in background"
+
+#. label
+#. an action, for the keyboard or the controllers: a controller that has bindings of its own loses only those and uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
+#: native/platform/menu.c
+msgid "Reset controls to default"
+msgstr "Ripristina assegnazioni"
+
+#. label
+#. a question that waits for Confirm. A binding is the key or button of an action
+#: native/platform/menu.c
+msgid "Reset keyboard bindings?"
+msgstr "Ripristinare le assegnazioni della tastiera?"
+
+#. label
+#. a question that waits for Confirm: remove the bindings that only this controller has? It then uses the ones that all controllers share, which need not be the defaults: do not write "defaults"
+#: native/platform/menu.c
+msgid "Remove controller's own bindings?"
+msgstr "Rimuovere le assegnazioni proprie del controller?"
+
+#. label
+#. a question that waits for Confirm: make the bindings that all controllers share the defaults again? A controller that has its own keeps them: do not write "of all controllers"
+#: native/platform/menu.c
+msgid "Reset shared controller bindings?"
+msgstr "Ripristinare le assegnazioni comuni ai controller?"
+
+#. value
+#. an action: back to the defaults
+#: native/platform/menu.c
+msgid "Reset"
+msgstr "Ripristina"
+
+#. label
+#: native/platform/menu.c
+msgid "Window mode (F5)"
+msgstr "Finestre (F5)"
+
+#. label
+#: native/platform/menu.c
+msgid "Fullscreen (F11)"
+msgstr "Schermo intero (F11)"
+
+#. label
+#. Azahar is another program's name: replacement pictures from its folder
+#: native/platform/menu.c
+msgid "Azahar textures"
+msgstr "Texture di Azahar"
+
+#. value
+#: native/platform/menu.c
+msgid "Choose folder"
+msgstr "Scegli cartella"
+
+#. label
+#. the resolution the 3D picture is drawn at: 1x is the 3DS's own
+#: native/platform/menu.c
+msgid "Internal 3D scale"
+msgstr "Risoluzione interna 3D"
+
+#. label
+#: native/platform/menu.c
+msgid "Widescreen 16:9 (F10)"
+msgstr "Formato panoramico 16:9 (F10)"
+
+#. label
+#: native/platform/menu.c
+msgid "Texture filter"
+msgstr "Filtro texture"
+
+#. label
+#. the picture is made larger by whole numbers only: 2x, 3x, 4x
+#: native/platform/menu.c
+msgid "Integer scale"
+msgstr "Scala intera"
+
+#. label
+#: native/platform/menu.c
+msgid "Frame rate"
+msgstr "Frequenza fotogrammi"
+
+#. value
+#. 120 Hz is chosen, but the game shows 60 at the moment, because 120 was not reached
+#: native/platform/menu.c
+msgid "120 Hz (60 for now)"
+msgstr "120 Hz (per ora 60)"
+
+#. value
+#. 120 Hz is chosen, but cannot be used here
+#: native/platform/menu.c
+msgid "120 Hz (inactive)"
+msgstr "120 Hz (non attivi)"
+
+#. label
+#. how this menu is arranged
+#: native/platform/menu.c
+msgid "Pause menu layout"
+msgstr "Disposizione del menu"
+
+#. label
+#. only one of the two 3DS screens is shown
+#: native/platform/menu.c
+msgid "Single-screen mode (F9)"
+msgstr "Schermo singolo (F9)"
+
+#. label
+#. which button opens the game's Items page in single-screen mode; the value beside it is that button
+#: native/platform/menu.c
+msgid "Open Items with"
+msgstr "Apri Strumenti con"
+
+#. label
+#. the items on X, Y and B are shown in a corner of the picture
+#: native/platform/menu.c
+msgid "Corner X/Y/B HUD items"
+msgstr "Strumenti X/Y/B nell'angolo"
+
+#. label
+#. each 3DS screen has a window: which of them are shown
+#: native/platform/menu.c
+msgid "Visible windows (F2)"
+msgstr "Finestre visibili (F2)"
+
+#. label
+#. how the two 3DS screens are arranged in one window
+#: native/platform/menu.c
+msgid "Screen layout (F2)"
+msgstr "Disposizione schermi (F2)"
+
+#. label
+#. which of the two 3DS screens lies in front where they overlap
+#: native/platform/menu.c
+msgid "Front screen (F4)"
+msgstr "Schermo davanti (F4)"
+
+#. label
+#. the two 3DS screens change places
+#: native/platform/menu.c
+msgid "Swap screens (F4)"
+msgstr "Inverti schermi (F4)"
+
+#. label
+#. buttons drawn on the touchscreen
+#: native/platform/menu.c
+msgid "On-screen controls"
+msgstr "Comandi su schermo"
+
+#. label
+#. the 3DS's bottom screen on another display beside the main one
+#: native/platform/menu.c
+msgid "Second display"
+msgstr "Secondo display"
+
+#. label
+#. move and size the two 3DS screens freely in the window
+#: native/platform/menu.c
+msgid "Edit custom screen layout (F3)"
+msgstr "Modifica disposizione schermi (F3)"
+
+#. value
+#. an action
+#: native/platform/menu.c
+msgid "Open"
+msgstr "Apri"
+
+#. label
+#. see the camera's distance in the game, without this menu
+#: native/platform/menu.c
+msgid "Preview zoom in-game"
+msgstr "Prova la telecamera nel gioco"
+
+#. value
+#: native/platform/menu.c
+msgid "Preview"
+msgstr "Anteprima"
+
+#. value
+#: native/platform/menu.c
+msgid "Install"
+msgstr "Installa"
+
+#. label
+#. opens the web page of the update; %s is the new version, e.g. "v0.8.0"
+#: native/platform/menu.c
+#, c-format
+msgid "Get %s from GitHub"
+msgstr "Scarica %s da GitHub"
+
+#. label
+#: native/platform/menu.c
+msgid "Get the update from GitHub"
+msgstr "Scarica l'aggiornamento da GitHub"
+
+#. label
+#. the notice of an update stays away for 24 hours
+#: native/platform/menu.c
+msgid "Remind me later"
+msgstr "Ricordamelo più tardi"
+
+#. label
+#. the player wants no notice of this update; %s is its version, e.g. "v0.8.0"
+#: native/platform/menu.c
+#, c-format
+msgid "Skipped %s (no notice)"
+msgstr "%s saltata (nessun avviso)"
+
+#. label
+#: native/platform/menu.c
+msgid "Skipped this version (no notice)"
+msgstr "Versione saltata (nessun avviso)"
+
+#. value
+#. do not skip that version any more: its notice comes back
+#: native/platform/menu.c
+msgid "Undo"
+msgstr "Non saltare"
+
+#. label
+#. no notice of this update any more; %s is its version, e.g. "v0.8.0"
+#: native/platform/menu.c
+#, c-format
+msgid "Skip %s"
+msgstr "Salta %s"
+
+#. label
+#: native/platform/menu.c
+msgid "Skip this version"
+msgstr "Salta questa versione"
+
+#. value
+#: native/platform/menu.c
+msgid "Skip"
+msgstr "Salta"
+
+#. label
+#: native/platform/menu.c
+msgid "Update status"
+msgstr "Stato aggiornamenti"
+
+#. label
+#. a setting, not an action: whether the game looks for an update by itself
+#: native/platform/menu.c
+msgid "Auto check for updates"
+msgstr "Controllo automatico aggiornamenti"
+
+#. value
+#. switched off from outside, by the environment variable ALBW_NO_UPDATE_CHECK
+#: native/platform/menu.c
+msgid "Env Off"
+msgstr "No (forzato)"
+
+#. label
+#. the log, a text file that helps to find errors, goes to the clipboard
+#: native/platform/menu.c
+msgid "Copy diagnostic log"
+msgstr "Copia log diagnostico"
+
+#. value
+#. the log, a text file that helps to find errors, goes to the clipboard
+#: native/platform/menu.c
+msgid "Copy"
+msgstr "Copia"
+
+#. label
+#: native/platform/menu.c
+msgid "Open log folder"
+msgstr "Apri cartella dei log"
+
+#. label
+#: native/platform/menu.c
+msgid "Create bug report"
+msgstr "Crea segnalazione di bug"
+
+#. value (context: bug report)
+#. an action: write the report to a folder; nothing is sent
+#: native/platform/menu.c
+msgctxt "bug report"
+msgid "Save"
+msgstr "Salva"
+
+#. label
+#. where the log of this run of the game is
+#: native/platform/menu.c
+msgid "Session log file"
+msgstr "File di log della sessione"
+
+#. value
+#. there is no log file: the log appears in the terminal
+#: native/platform/menu.c
+msgid "Console only"
+msgstr "Solo console"
+
+#. label
+#. the version of this program
+#: native/platform/menu.c
+msgid "Port version"
+msgstr "Versione del port"
+
+#. label
+#. the day on which this version was compiled, not the day it was released; a date stands beside it
+#: native/platform/menu.c
+msgid "Built"
+msgstr "Compilato il"
+
+#. label
+#: native/platform/menu.c
+msgid "Project website"
+msgstr "Sito del progetto"
+
+#. label
+#. when the shaders (small programs that draw the picture) are prepared
+#: native/platform/menu.c
+msgid "Prewarm shaders"
+msgstr "Prepara gli shader"
+
+#. label
+#. the number of pictures per second
+#: native/platform/menu.c
+msgid "Show FPS"
+msgstr "Mostra FPS"
+
+#. label
+#. the speed of the game; never "emulation": this program is no emulator
+#: native/platform/menu.c
+msgid "Emulation speed"
+msgstr "Velocità di gioco"
+
+#. value
+#. the game's speed: as fast as the computer can
+#: native/platform/menu.c
+msgid "Unlimited"
+msgstr "Illimitata"
+
+#. label
+#: native/platform/menu.c
+msgid "Diagnostic log file"
+msgstr "File di log diagnostico"
+
+#. value
+#. an action: start writing the log to a file
+#: native/platform/menu.c
+msgid "Enable"
+msgstr "Attiva"
+
+#. label
+#. small effects such as sparks, smoke and leaves. EFT stays as it is
+#: native/platform/menu.c
+msgid "Particles (EFT)"
+msgstr "Particelle (EFT)"
+
+#. label
+#: native/platform/menu.c
+msgid "Distance fog"
+msgstr "Nebbia"
+
+#. label
+#. a tool for developers: the area of the game that Link is moved to
+#: native/platform/menu.c
+msgid "Warp area"
+msgstr "Area teletrasporto"
+
+#. label
+#. the number of the room in that area
+#: native/platform/menu.c
+msgid "Warp room"
+msgstr "Stanza teletrasporto"
+
+#. label
+#. moves Link to the chosen area and room
+#: native/platform/menu.c
+msgid "Warp now"
+msgstr "Teletrasporta ora"
+
+#. value
+#. an action: do it
+#: native/platform/menu.c
+msgid "Go"
+msgstr "Vai"
+
+#. label
+#. a tool for developers: which enemy the row below puts next to Link
+#: native/platform/menu.c
+msgid "Spawn enemy"
+msgstr "Nemico da generare"
+
+#. value
+#. there is no enemy in this room
+#: native/platform/menu.c
+msgid "None loaded"
+msgstr "Nessuno caricato"
+
+#. value
+#. what the player must do first: start a game
+#: native/platform/menu.c
+msgid "Start game"
+msgstr "Avvia una partita"
+
+#. label
+#. puts the enemy chosen above into the game
+#: native/platform/menu.c
+msgid "Spawn next to Link"
+msgstr "Genera accanto a Link"
+
+#. value
+#: native/platform/menu.c
+msgid "Spawn"
+msgstr "Genera"
+
+#. button
+#: native/platform/menu.c
+msgid "Confirm"
+msgstr "Conferma"
+
+#. button
+#: native/platform/menu.c native/platform/ui_layout.h
+msgid "Cancel"
+msgstr "Annulla"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save language. Game unchanged."
+msgstr "Impossibile salvare la lingua. Gioco invariato."
+
+#. note
+#. another controller is in use than the one the question was about; no binding was changed
+#: native/platform/menu.c
+msgid "Controller changed: nothing reset"
+msgstr "Controller cambiato: assegnazioni invariate"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot open the Android folder picker"
+msgstr "Impossibile aprire il selettore di cartelle di Android"
+
+#. note
+#. where A, B, X and Y are; a button that the player bound by hand stays as it is
+#: native/platform/menu.c
+msgid "Layout saved (this controller). Custom button bindings take priority."
+msgstr "Disposizione salvata (questo controller). Le assegnazioni personalizzate hanno la precedenza."
+
+#. note
+#. where A, B, X and Y are; a button that the player bound by hand stays as it is
+#: native/platform/menu.c
+msgid "Layout saved (all controllers). Custom button bindings take priority."
+msgstr "Disposizione salvata (tutti i controller). Le assegnazioni personalizzate hanno la precedenza."
+
+#. note
+#. where A, B, X and Y are; a button that the player bound by hand stays as it is
+#: native/platform/menu.c
+msgid "Layout saved. Custom button bindings take priority."
+msgstr "Disposizione salvata. Le assegnazioni personalizzate hanno la precedenza."
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save rumble setting"
+msgstr "Impossibile salvare la vibrazione"
+
+#. note
+#: native/platform/menu.c
+msgid "Saved; ALBW_RUMBLE overrides it this run"
+msgstr "Salvato; in questa sessione prevale ALBW_RUMBLE"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save color vision setting"
+msgstr "Impossibile salvare l'impostazione del daltonismo"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot open that device: no sound"
+msgstr "Impossibile aprire il dispositivo: nessun suono"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save audio device"
+msgstr "Impossibile salvare il dispositivo audio"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save controller light setting"
+msgstr "Impossibile salvare la luce del controller"
+
+#. note
+#: native/platform/menu.c
+msgid "Saved; vsync stays off this run (--no-vsync)"
+msgstr "Salvato; in questa sessione VSync resta disattivato (--no-vsync)"
+
+#. note
+#. %s is where the save sets go, e.g. "~/.local/share/albw-port/save-sets"
+#: native/platform/menu.c
+#, c-format
+msgid "Put set folders in %s"
+msgstr "Metti le cartelle dei set in %s"
+
+#. note
+#: native/platform/menu.c
+msgid "Opened GitHub Releases"
+msgstr "Pagina delle versioni aperta su GitHub"
+
+#. note
+#: native/platform/menu.c
+msgid "The update notice is hidden for 24 hours"
+msgstr "Avviso di aggiornamento nascosto per 24 ore"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save the reminder"
+msgstr "Impossibile salvare il promemoria"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save the choice"
+msgstr "Impossibile salvare la scelta"
+
+#. note
+#: native/platform/menu.c
+msgid "No notice for this version; a newer one shows it again"
+msgstr "Nessun avviso per questa versione; tornerà con una più recente"
+
+#. note
+#: native/platform/menu.c
+msgid "Skip undone; Remind me later still hides the notice"
+msgstr "Versione non più saltata; \"Ricordamelo più tardi\" nasconde ancora l'avviso"
+
+#. note
+#: native/platform/menu.c
+msgid "The update notice is back"
+msgstr "L'avviso di aggiornamento è di nuovo attivo"
+
+#. note
+#: native/platform/menu.c
+msgid "Cannot save update setting"
+msgstr "Impossibile salvare l'impostazione degli aggiornamenti"
+
+#. note
+#: native/platform/menu.c
+msgid "Saved; ALBW_NO_UPDATE_CHECK overrides this run"
+msgstr "Salvato; in questa sessione prevale ALBW_NO_UPDATE_CHECK"
+
+#. note
+#: native/platform/menu.c
+msgid "Update check on every launch enabled"
+msgstr "Controllo degli aggiornamenti a ogni avvio attivato"
+
+#. note
+#: native/platform/menu.c
+msgid "Update checks disabled"
+msgstr "Controllo degli aggiornamenti disattivato"
+
+#. note
+#: native/platform/menu.c
+msgid "Save states are unavailable here"
+msgstr "Qui non è possibile salvare o caricare stati"
+
+#. note
+#: native/platform/menu.c
+#, c-format
+msgid "Save slot %d is empty"
+msgstr "Lo slot %d è vuoto"
+
+#. note
+#: native/platform/menu.c
+msgid "Start a game first"
+msgstr "Prima avvia una partita"
+
+#. note
+#: native/platform/menu.c
+msgid "No enemy loaded in this room"
+msgstr "Nessun nemico caricato in questa stanza"
+
+#. note
+#. %s is an enemy's name in English, e.g. "EnemySoldier"
+#: native/platform/menu.c
+#, c-format
+msgid "%s is not loaded here"
+msgstr "%s non è caricato qui"
+
+#. note
+#: native/platform/menu.c
+msgid "Particles disabled"
+msgstr "Particelle disattivate"
+
+#. note
+#: native/platform/menu.c
+msgid "Particles enabled"
+msgstr "Particelle attivate"
+
+#. note
+#: native/platform/menu.c
+msgid "Fog disabled"
+msgstr "Nebbia disattivata"
+
+#. note
+#: native/platform/menu.c
+msgid "Fog enabled"
+msgstr "Nebbia attivata"
+
+#. note
+#. %s is an action, e.g. "Esc Menu"; hold-to-toggle: the first press starts it, the second ends it
+#: native/platform/menu.c
+#, c-format
+msgid "%s cannot be hold-to-toggle"
+msgstr "%s: \"Alterna a ogni pressione\" non disponibile"
+
+#. note
+#. %s is an action, e.g. "Walk": the first press starts it and keeps it on, the second ends it
+#: native/platform/menu.c
+#, c-format
+msgid "%s: press to hold, press again to let go (saved)"
+msgstr "%s: la prima pressione mantiene l'azione, la seconda la termina (salvato)"
+
+#. note
+#. %s is an action, e.g. "Walk": it works as long as its key or button is down
+#: native/platform/menu.c
+#, c-format
+msgid "%s: held while pressed (saved)"
+msgstr "%s: funziona finché tieni premuto (salvato)"
+
+#. toast
+#. beside an action's name: the first press starts the action and keeps it on, the second ends it
+#: native/platform/menu.c
+msgid "Hold-to-toggle"
+msgstr "Alterna a ogni pressione"
+
+#. toast
+#. beside an action's name: it works as long as its key or button is down
+#: native/platform/menu.c
+msgid "Hold"
+msgstr "Tieni premuto"
+
+#. note
+#: native/platform/menu.c
+msgid "Press a controller button or cancel with Back"
+msgstr "Premi un pulsante del controller o annulla con Indietro"
+
+#. note
+#: native/platform/menu.c
+msgid "Press a controller button or cancel with Esc"
+msgstr "Premi un pulsante del controller o annulla con Esc"
+
+#. note
+#: native/platform/menu.c
+msgid "The menu language could not be saved. It lasts until you close the game."
+msgstr "Impossibile salvare la lingua del menu. Resta attiva fino alla chiusura del gioco."
+
+#. legend
+#. buttons and what they do: move, other section, press the row, close this menu; the %s are two controller buttons, e.g. "A" and e.g. "B"
+#: native/platform/menu.c
+#, c-format
+msgid "D-Pad Nav   |   LB/RB Tab   |   %s Act   |   %s/Start/L3 Close"
+msgstr "Pulsantiera: scorri   |   LB/RB: sezioni   |   %s: conferma   |   %s/Start/L3: chiudi"
+
+#. legend
+#. "Zoom" and "Reset": the distance of the camera; the %s are three controller buttons, e.g. "Y", e.g. "X" and e.g. "B"
+#: native/platform/menu.c
+#, c-format
+msgid "Left/Right Zoom   |   %s Preview In-Game   |   %s Reset 100%%   |   %s Close"
+msgstr "Sinistra/Destra: distanza   |   %s: prova nel gioco   |   %s: torna a 100%%   |   %s: chiudi"
+
+#. legend
+#. buttons and what they do: move and change a value, other section, press the row, back to its default, close this menu; the %s are three controller buttons, e.g. "A", e.g. "X" and e.g. "B"
+#: native/platform/menu.c
+#, c-format
+msgid "D-Pad Nav / Adjust   |   LB/RB Sections   |   %s Activate   |   %s Reset Default   |   %s/Start/L3 Close"
+msgstr "Pulsantiera: scorri / regola   |   LB/RB: sezioni   |   %s: conferma   |   %s: ripristina   |   %s/Start/L3: chiudi"
+
+#. button
+#: native/platform/menu.c
+msgid "Type to search"
+msgstr "Scrivi per cercare"
+
+#. button
+#. button that starts a search in this menu; / is its key
+#: native/platform/menu.c
+msgid "Search  /"
+msgstr "Cerca  /"
+
+#. tab
+#. in place of the section's name while a search is on
+#: native/platform/menu.c
+msgid "Search"
+msgstr "Cerca"
+
+#. legend
+#. under a small picture of the game: how far away the camera is; the P key, or a click on the picture, shows it in the game
+#: native/platform/menu.c
+#, c-format
+msgid "Camera zoom %d%% · P / click: in-game"
+msgstr "Telecamera %d%% · P / clic: prova nel gioco"
+
+#. legend
+#. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
+#: native/platform/menu.c
+msgid "Single-screen: Bottom shown (click to flip)"
+msgstr "Schermo singolo: inferiore (clic per cambiare)"
+
+#. legend
+#. single-screen mode: which 3DS screen is shown; a click on the picture changes to the other one
+#: native/platform/menu.c
+msgid "Single-screen: Top shown (click to flip)"
+msgstr "Schermo singolo: superiore (clic per cambiare)"
+
+#. legend
+#. under the picture of the game, which stands still while this menu is open
+#: native/platform/menu.c
+msgid "Paused at current game frame"
+msgstr "In pausa su questo fotogramma"
+
+#. pill
+#. this key OR controller button also does other actions; %s is their list, e.g. "D-Pad Up, Walk"
+#: native/platform/menu.c
+#, c-format
+msgid "Shared key with: %s"
+msgstr "Usato anche da: %s"
+
+#. legend
+#: native/platform/menu.c
+msgid "Unsaved progress will be lost!"
+msgstr "I progressi non salvati andranno persi!"
+
+#. legend
+#. "Remove controller's own bindings?", shorter, where there is no room for it
+#: native/platform/menu.c
+msgid "Remove own bindings?"
+msgstr "Rimuovere le assegnazioni proprie?"
+
+#. legend
+#. "Reset shared controller bindings?", shorter, where there is no room for it
+#: native/platform/menu.c
+msgid "Reset shared bindings?"
+msgstr "Ripristinare le assegnazioni comuni?"
+
+#. legend
+#: native/platform/menu.c
+msgid "Tap Section / Item   |   Drag Sliders   |   Swipe List   |   Back Close"
+msgstr "Tocca sezione / voce   |   Trascina cursori   |   Scorri elenco   |   Indietro: chiudi"
+
+#. legend
+#. keys and what they do; Tab is a key
+#: native/platform/menu.c
+msgid "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close"
+msgstr "Su/Giù: scorri   |   Sinistra/Destra: regola   |   TAB: sezioni   |   INVIO: conferma   |   BACKSPACE: ripristina   |   Esc: chiudi"
+
+#. legend
+#. X is the button at the top right
+#: native/platform/menu.c
+msgid "Tap Section / Item   |   Swipe List   |   X Close"
+msgstr "Tocca sezione / voce   |   Scorri elenco   |   X: chiudi"
+
+#. legend
+#. keys and what they do; Tab is a key, Act: press the row
+#: native/platform/menu.c
+msgid "Up/Down   |   Tab   |   Enter Act   |   Esc Close"
+msgstr "Su/Giù   |   TAB   |   INVIO: conferma   |   Esc: chiudi"
+
+#. legend
+#. keys and what they do; "Zoom": the distance of the camera
+#: native/platform/menu.c
+msgid "Left/Right Zoom   |   P / Click Preview: Live In-Game   |   Backspace Reset   |   Esc Close"
+msgstr "Sinistra/Destra: distanza   |   P / clic sull'anteprima: prova nel gioco   |   BACKSPACE: ripristina   |   Esc: chiudi"
+
+#. card
+#. on the title screen. {A} is the picture of the A button
+#: native/platform/menu.c
+msgid "Press {A} or Enter"
+msgstr "Premi {A} o INVIO"
+
+#. toast
+#. a noun: the program has a new version
+#: native/platform/menu.c
+msgid "Update"
+msgstr "Aggiornamento"
+
+#. toast
+#. an update did not work, and the old version is back
+#: native/platform/menu.c
+msgid "Update problem"
+msgstr "Aggiornamento non riuscito"
+
+#. note
+#. why 120 pictures a second are not possible, after "Saved; 120 Hz is off here:": this version cannot make them
+#: native/platform/pacing.h
+msgid "no frame interpolation here"
+msgstr "interpolazione dei fotogrammi non disponibile"
+
+#. note
+#. why 120 pictures a second are not possible: ALBW_PACING_LEGACY is set, an old way to time the pictures
+#: native/platform/pacing.h
+msgid "legacy pacing"
+msgstr "vecchia temporizzazione attiva"
+
+#. note
+#. why 120 pictures a second are not possible: the setting VSync is off
+#: native/platform/pacing.h
+msgid "vsync off"
+msgstr "VSync disattivato"
+
+#. note
+#. why 120 pictures a second are not possible: the display is set to another refresh rate now; perhaps it can do 120 Hz
+#: native/platform/pacing.h
+msgid "the display does not run at 120 Hz"
+msgstr "il monitor non è impostato a 120 Hz"
+
+#. note
+#. why 120 pictures a second are not possible: the graphics driver does not wait for each refresh of the display
+#: native/platform/pacing.h
+msgid "swap interval 1 refused"
+msgstr "il driver grafico non attende ogni aggiornamento del monitor"
+
+#. note
+#. why 120 pictures a second are not possible
+#: native/platform/pacing.h
+msgid "the top screen's window does not wait for vsync"
+msgstr "la finestra dello schermo superiore non attende il VSync"
+
+#. pause
+#: native/platform/pause_view.c
+msgid "Y / B: Close"
+msgstr "Y / B: chiudi"
+
+#. pause
+#. the game's buttons and what they do: A puts the chosen item on the Y button, X puts it on the X button, Y describes it, L and R go to the page before or after, B closes. Four spaces between the parts
+#: native/platform/pause_view.c
+msgid "A: Set to Y    X: Set to X    Y: Info    L / R: Page    B: Close"
+msgstr "A: metti su Y    X: metti su X    Y: info    L / R: pagina    B: chiudi"
+
+#. pause
+#. as the line with "X: Set to X", without it
+#: native/platform/pause_view.c
+msgid "A: Set to Y    Y: Info    L / R: Page    B: Close"
+msgstr "A: metti su Y    Y: info    L / R: pagina    B: chiudi"
+
+#. pause
+#: native/platform/pause_view.c
+msgid "Y: Info    L / R: Page    B: Close"
+msgstr "Y: info    L / R: pagina    B: chiudi"
+
+#. pause
+#: native/platform/pause_view.c
+msgid "A: Select    L / R: Page    B: Close"
+msgstr "A: scegli    L / R: pagina    B: chiudi"
+
+#. pause
+#: native/platform/pause_view.c
+msgid "A: Select    B: Close"
+msgstr "A: scegli    B: chiudi"
+
+#. toast
+#: native/platform/platform.c
+msgid "Fullscreen"
+msgstr "Schermo intero"
+
+#. toast
+#. the windows in which the game shows its two screens, not Microsoft Windows
+#: native/platform/platform.c
+msgid "Windows"
+msgstr "Finestre"
+
+#. toast
+#. one window that shows one of the two screens at a time
+#: native/platform/platform.c
+msgid "Single"
+msgstr "Schermo singolo"
+
+#. toast
+#. the slot that Save state and Load state use
+#: native/platform/platform.c
+msgid "Save Slot"
+msgstr "Slot degli stati"
+
+#. toast
+#. pictures of the top and the bottom screen
+#: native/platform/platform.c
+msgid "Saved top & bottom"
+msgstr "Salvati entrambi gli schermi"
+
+#. toast
+#. a picture of the top screen
+#: native/platform/platform.c
+msgid "Saved top only"
+msgstr "Salvato solo lo schermo superiore"
+
+#. toast
+#. a picture of the bottom screen
+#: native/platform/platform.c
+msgid "Saved bottom only"
+msgstr "Salvato solo lo schermo inferiore"
+
+#. toast
+#: native/platform/platform.c
+msgid "Save failed"
+msgstr "Non salvato"
+
+#. toast
+#: native/platform/platform.c
+msgid "Screenshot"
+msgstr "Screenshot"
+
+#. toast
+#: native/platform/platform.c
+msgid "Widescreen"
+msgstr "Formato panoramico"
+
+#. toast
+#: native/platform/platform.c
+msgid "16:9 On"
+msgstr "Sì, 16:9"
+
+#. toast
+#: native/platform/platform.c
+msgid "4:3 Off"
+msgstr "No, 4:3"
+
+#. toast
+#. single-screen mode: one of the game's two screens at a time
+#: native/platform/platform.c
+msgid "Single-Screen"
+msgstr "Schermo singolo"
+
+#. toast
+#. how the game's two screens are arranged in the window
+#: native/platform/platform.c
+msgid "Layout"
+msgstr "Disposizione schermi"
+
+#. toast
+#. in it the player moves the game's two screens in the window
+#: native/platform/platform.c
+msgid "Layout Editor"
+msgstr "Modifica disposizione"
+
+#. toast
+#. the player can now drag the screens with the mouse
+#: native/platform/platform.c
+msgid "On (drag screens)"
+msgstr "Sì (trascina gli schermi)"
+
+#. toast
+#: native/platform/platform.c native/platform/qol_plat.c
+msgid "Saved"
+msgstr "Salvato"
+
+#. toast
+#: native/platform/platform.c
+msgid "Swap Screens"
+msgstr "Inverti schermi"
+
+#. toast
+#. this works only with both screens in one window; F5 does that
+#: native/platform/platform.c
+msgid "Join windows first (F5)"
+msgstr "Prima passa a \"Finestra unica\" (F5)"
+
+#. toast
+#. the bottom screen lies in front of the top one
+#: native/platform/platform.c
+msgid "Bottom front"
+msgstr "Inferiore davanti"
+
+#. toast
+#. the top screen lies in front of the bottom one
+#: native/platform/platform.c
+msgid "Top front"
+msgstr "Superiore davanti"
+
+#. value
+#. a kind of colour blindness (red)
+#: native/platform/qol.c
+msgid "Protanopia"
+msgstr "Protanopia"
+
+#. value
+#. a kind of colour blindness (green)
+#: native/platform/qol.c
+msgid "Deuteranopia"
+msgstr "Deuteranopia"
+
+#. value
+#. a kind of colour blindness (blue)
+#: native/platform/qol.c
+msgid "Tritanopia"
+msgstr "Tritanopia"
+
+#. note
+#. %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports", the second %s the reason in English, e.g. "Permission denied"
+#: native/platform/qol_plat.c
+#, c-format
+msgid "Cannot create %s: %s"
+msgstr "Impossibile creare %s: %s"
+
+#. toast
+#: native/platform/qol_plat.c
+msgid "Bug Report"
+msgstr "Segnalazione di bug"
+
+#. toast
+#: native/platform/qol_plat.c
+msgid "Failed"
+msgstr "Errore"
+
+#. note
+#. the bug report; %s is a folder, e.g. "/home/anna/.local/state/albw-port/bug-reports"
+#: native/platform/qol_plat.c
+#, c-format
+msgid "Cannot write the report in %s"
+msgstr "Impossibile scrivere la segnalazione in %s"
+
+#. note
+#. the bug report is saved in the folder %s, e.g. "~/.local/state/albw-port/bug-reports/2026-12-22"; the player adds it to a new issue on that web page
+#: native/platform/qol_plat.c
+#, c-format
+msgid "Saved %s: attach it at github.com/spacestate1/albw-native/issues/new"
+msgstr "Segnalazione salvata in %s: allegala su github.com/spacestate1/albw-native/issues/new"
+
+#. badge
+#. the save-state slot, in capitals; %s is its date, e.g. "2026-12-22 14:05"
+#: native/platform/qol_plat.c
+#, c-format
+msgid "SLOT %d · %s"
+msgstr "SLOT %d · %s"
+
+#. badge
+#: native/platform/qol_plat.c
+#, c-format
+msgid "SLOT %d"
+msgstr "SLOT %d"
+
+#. badge
+#: native/platform/qol_plat.c
+msgid "Empty slot"
+msgstr "Slot vuoto"
+
+#. badge
+#: native/platform/qol_plat.c
+msgid "Unreadable save state"
+msgstr "Stato illeggibile"
+
+#. badge
+#. the save state's file is being read
+#: native/platform/qol_plat.c
+msgid "Checking…"
+msgstr "Verifica…"
+
+#. badge
+#. there is no picture of this save state
+#: native/platform/qol_plat.c
+msgid "No picture"
+msgstr "Nessuna immagine"
+
+#. badge
+#. the game has not drawn this screen yet
+#: native/platform/ui_draw.c
+msgid "No frame"
+msgstr "Nessun fotogramma"
+
+#. badge
+#. over a small picture of the game as it looks now, in capitals
+#: native/platform/ui_draw.c
+msgid "LIVE PREVIEW"
+msgstr "ANTEPRIMA"
+
+#. badge
+#. a window for each of the game's two screens
+#: native/platform/ui_draw.c
+msgid "Dual Windows"
+msgstr "Due finestre"
+
+#. badge
+#. the game waits while the menu is open
+#: native/platform/ui_draw.c
+msgid "Paused"
+msgstr "In pausa"
+
+#. toast
+#. the name of the message a save or load of a save state gives
+#: native/platform/ui_draw.c
+msgid "Save State"
+msgstr "Stato"
+
+#. legend
+#. the player tries how far away the camera is, with the left and right keys; Esc or %s goes back to the menu, e.g. "B"
+#: native/platform/ui_draw.c
+#, c-format
+msgid "Camera zoom: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"
+msgstr "Distanza telecamera: %d%%   |   Sinistra/Destra: regola   |   Esc / %s: torna al menu"
+
+#. card
+#. shaders (small programs for the graphics card) are prepared before the game starts
+#: native/platform/ui_draw.c
+msgid "Warming Graphics Shaders"
+msgstr "Preparazione degli shader grafici"
+
+#. card
+#. this is done once, at the first start, so that play does not stutter
+#: native/platform/ui_draw.c
+msgid "First run compiles shaders once for stutter-free play"
+msgstr "Solo al primo avvio, per evitare scatti durante il gioco"
+
+#. value
+#. a number and the percent sign, e.g. of a volume
+#: native/platform/ui_layout.c
+#, c-format
+msgid "%d%%"
+msgstr "%d%%"
+
+#. value
+#. when a save state was made
+#: native/platform/ui_layout.c
+msgid "unknown date"
+msgstr "data sconosciuta"
+
+#. value
+#. a save state made by another version of this program, which can be an older or a newer one; %s is its date, e.g. "2026-12-22 14:05"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "%s (other build)"
+msgstr "%s (altra versione)"
+
+#. toast
+#. a save state was made; %d is its slot, %s its size, e.g. "95 MB"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Saved state %d (%s)"
+msgstr "Stato %d salvato (%s)"
+
+#. toast
+#. a save state was made, but it can be loaded only until the game is closed; say that first, because the end can be cut off. %d is its slot, %s its size, e.g. "95 MB"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "This run only: state %d saved (%s)"
+msgstr "Solo per questa sessione: stato %d salvato (%s)"
+
+#. toast
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Loaded state %d"
+msgstr "Stato %d caricato"
+
+#. toast
+#. a save state could not be made; %d is its slot, %s the reason in English, e.g. "cannot write state"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Save state %d failed: %s"
+msgstr "Stato %d non salvato: %s"
+
+#. toast
+#. no save state can be made until the game is started again; %d is the slot, %s the reason in English, e.g. "range table overflow (1 dropped, limit 256)"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Cannot save state %d: %s"
+msgstr "Impossibile salvare lo stato %d: %s"
+
+#. toast
+#. %d is the save-state slot, which holds nothing
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Cannot load state %d: empty"
+msgstr "Impossibile caricare: lo slot %d è vuoto"
+
+#. toast
+#. %d is the save-state slot, %s the reason in English, e.g. "damaged state (renderer)"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Cannot load state %d: %s"
+msgstr "Impossibile caricare lo stato %d: %s"
+
+#. toast
+#. a save state cannot be made at this moment, a little later it can; %d is its slot, %s the reason in English, e.g. "thread 3 is busy: file"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Cannot save state %d now: %s"
+msgstr "Impossibile salvare ora lo stato %d: %s"
+
+#. toast
+#. a save state cannot be loaded at this moment, a little later it can; %d is its slot, %s the reason in English, e.g. "thread 3 is busy: file"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Cannot load state %d now: %s"
+msgstr "Impossibile caricare ora lo stato %d: %s"
+
+#. toast
+#. %s is the reason in English, e.g. "out of memory"
+#: native/platform/ui_layout.c
+#, c-format
+msgid "Save states unavailable: %s"
+msgstr "Stati non disponibili: %s"
+
+#. name
+#. title of the box in which the player types a name
+#: native/platform/ui_layout.h
+msgid "Enter Name"
+msgstr "Inserisci il nome"
+
+#. name
+#. a name in Arabic letters is seen only while the game's language is Arabic
+#: native/platform/ui_layout.h
+msgid "Arabic names show only in Arabic"
+msgstr "Nomi in arabo visibili solo con il gioco in arabo"
+
+#. name
+#. the same, shorter: a name in Arabic letters is seen only while the game's language is Arabic
+#: native/platform/ui_layout.h
+msgid "Shown only in Arabic"
+msgstr "Solo con il gioco in arabo"
+
+#. button
+#. button that types a space
+#: native/platform/ui_layout.h
+msgid "Space"
+msgstr "Spazio"
+
+#. button
+#. button that deletes the last letter
+#: native/platform/ui_layout.h
+msgid "Delete"
+msgstr "Elimina"
+
+#. button
+#: native/platform/ui_layout.h
+msgid "OK"
+msgstr "OK"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B"; Pad: on a controller
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Enter OK / Esc Cancel   |   Pad: Up/Down letter, Right/%s add, Left/%s del, Start OK"
+msgstr "INVIO OK / Esc Annulla   |   Controller: Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, Start OK"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B"
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Enter OK / Esc Cancel  |  Up/Down letter, Right/%s add, Left/%s del, Start OK"
+msgstr "INVIO OK / Esc Annulla  |  Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, Start OK"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B"
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Up/Down letter, Right/%s add, Left/%s del, Start OK"
+msgstr "Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, Start OK"
+
+#. name
+#. the keys: type the name, Enter is OK, Esc is Cancel
+#: native/platform/ui_layout.h
+msgid "Type name / Enter OK / Esc Cancel"
+msgstr "Scrivi il nome / INVIO OK / Esc Annulla"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B", the third %s the one that changes between Arabic and Latin letters, as Tab does, e.g. "Y"; Pad: on a controller
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Tab Letters   |   Pad: Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+msgstr "TAB Alfabeto   |   Controller: Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, %s Alfabeto, Start OK"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y"
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Tab Letters  |  Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+msgstr "TAB Alfabeto  |  Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, %s Alfabeto, Start OK"
+
+#. name
+#. Up/Down chooses a letter; %s is the button that adds it, e.g. "A", the second %s the one that deletes, e.g. "B", the third %s the one that changes between Arabic and Latin letters, e.g. "Y"
+#: native/platform/ui_layout.h
+#, c-format
+msgid "Up/Down letter, Right/%s add, Left/%s del, %s Letters, Start OK"
+msgstr "Su/Giù lettera, Destra/%s aggiungi, Sinistra/%s elimina, %s Alfabeto, Start OK"
+
+#. name
+#. the keys: Enter is OK, Esc is Cancel, Tab changes between Arabic and Latin letters
+#: native/platform/ui_layout.h
+msgid "Enter OK / Esc Cancel / Tab Letters"
+msgstr "INVIO OK / Esc Annulla / TAB Alfabeto"
+
+#. note
+#: native/platform/update_ui.c
+msgid "Refused to open an unexpected address"
+msgstr "Indirizzo imprevisto: non aperto"
+
+#. note
+#: native/platform/update_ui.c
+msgid "Cannot open the browser: github.com/spacestate1/albw-native/releases"
+msgstr "Impossibile aprire il browser: github.com/spacestate1/albw-native/releases"
+
+#. toast
+#. the game was updated; %s is the new version, e.g. "v0.8.0", the second %s the folder with the old one, e.g. "backup-0.7.0/"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Updated to %s (backup in %s)"
+msgstr "Aggiornato a %s (copia di backup in %s)"
+
+#. toast
+#. the game was updated; %s is the new version, e.g. "v0.8.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Updated to %s"
+msgstr "Aggiornato a %s"
+
+#. toast
+#. the update did not work and the old version is back; %s is that version, e.g. "v0.7.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Rolled back to %s"
+msgstr "Ripristinata la versione %s"
+
+#. toast
+#. %s is the new version, which did not start, e.g. "v0.8.0"; the second %s the old one, which runs now, e.g. "v0.7.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Update to %s failed to start - went back to %s"
+msgstr "%s non si è avviata: ripristinata la versione %s"
+
+#. value
+#. beside "Update status": the game did not look for an update, because "Auto check for updates" is off
+#: native/platform/update_ui.c
+msgid "Not checked (off)"
+msgstr "Controllo disattivato"
+
+#. value
+#. beside "Update status": a new version can be had; %s is the version, e.g. "v0.8.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "%s available"
+msgstr "%s disponibile"
+
+#. value
+#. beside "Update status": the game has not looked for an update yet
+#: native/platform/update_ui.c
+msgid "Not checked yet"
+msgstr "Non controllato"
+
+#. value
+#. beside "Update status": %s is the newest version there is, e.g. "v0.8.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Latest: %s"
+msgstr "Ultima: %s"
+
+#. value
+#. beside "Update status": no newer version than the one that runs; %s is the newest one, e.g. "v0.8.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Up to date (%s)"
+msgstr "Aggiornato (%s)"
+
+#. card
+#. a new version can be had: open the menu, section Support. L3 is a press of the left stick; %s is the version, e.g. "v0.8.0"
+#: native/platform/update_ui.c
+#, c-format
+msgid "Update %s is out - open the menu (Esc / L3) > Support"
+msgstr "È uscito l'aggiornamento %s - apri il menu (Esc / L3) > Supporto"
+
+#~ msgid "English"
+#~ msgstr "Inglese"
+
+#~ msgid "French"
+#~ msgstr "Francese"
+
+#~ msgid "German"
+#~ msgstr "Tedesco"
+
+#~ msgid "Italian"
+#~ msgstr "Italiano"
+
+#~ msgid "Spanish"
+#~ msgstr "Spagnolo"
+
+#~ msgid "Arabic"
+#~ msgstr "Arabo"
+
+#~ msgid "Portuguese"
+#~ msgstr "Portoghese"
+
+#~ msgid "Chinese"
+#~ msgstr "Cinese"
+
+#~ msgid "%s reset (saved (this controller))"
+#~ msgstr "%s: predefinito ripristinato (salvato, questo controller)"
+
+#~ msgid "Quit & install %s? (unsaved progress is lost)"
+#~ msgstr "Installare %s? Perdi i progressi non salvati"
+
+#~ msgid "Quit & install the update? (unsaved progress is lost)"
+#~ msgstr "Aggiornare? Perdi i progressi non salvati"
+
+#~ msgid "Cannot initiate update handoff (token write failed)"
+#~ msgstr "Impossibile avviare l'aggiornamento (scrittura del token non riuscita)"
+
+#~ msgid "Zoom %d%% saved. Press P or click Preview to test live in-game"
+#~ msgstr "Distanza %d%% salvata. Premi P o clicca su Anteprima per provarla nel gioco"
+
+#~ msgid "Zoom"
+#~ msgstr "Distanza telecamera"
+
+#~ msgid "Hold for a slow walk (Walk speed). Enter / A binds. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
+#~ msgstr "Tieni premuto per camminare piano (Velocità camminata). INVIO / A assegna. T / clic levetta destra: alterna a ogni pressione (una attiva, la successiva termina)."
+
+#~ msgid "Enter / A binds; Delete clears; Backspace / X restores default. T / right-stick click: hold-to-toggle (one press holds it, the next lets go)."
+#~ msgstr "INVIO / A assegna; CANC rimuove; BACKSPACE / X ripristina il predefinito. T / clic levetta destra: alterna a ogni pressione (una attiva, la successiva termina)."
+
+#~ msgid "Press Enter / A or click to bind a new key or button. Delete clears; Backspace / X restores default."
+#~ msgstr "Premi INVIO / A o clicca per assegnare un nuovo tasto o pulsante. CANC rimuove; BACKSPACE / X ripristina il predefinito."
+
+#~ msgid "Back up current save files, apply the selected save set, and restart."
+#~ msgstr "Fa una copia di backup dei salvataggi attuali, li sostituisce con il set scelto e riavvia il gioco."
+
+#~ msgid "Close the application safely."
+#~ msgstr "Chiude correttamente l'applicazione."
+
+#~ msgid "Keyboard: restore its default bindings. Controller: clear this controller's own bindings if it has any, else restore the bindings shared by all controllers."
+#~ msgstr "Tastiera: ripristina le assegnazioni predefinite. Controller: rimuove le assegnazioni proprie di questo controller, se ne ha; altrimenti ripristina quelle comuni a tutti i controller."
+
+#~ msgid "Temporarily close the menu to preview and adjust zoom live in-game."
+#~ msgstr "Chiude per un momento il menu per provare e regolare la distanza nel gioco."
+
+#~ msgid "Slot %d: folder name too long"
+#~ msgstr "Slot %d: nome troppo lungo"
+
+#~ msgid "Apply save set & restart?"
+#~ msgstr "Sostituire i salvataggi e riavviare?"
+
+#~ msgid "Reset this controller's bindings?"
+#~ msgstr "Rimuovere assegnazioni di questo controller?"
+
+#~ msgid "Reset bindings for all controllers?"
+#~ msgstr "Ripristinare predefiniti di tutti i controller?"
+
+#~ msgid "This controller's bindings reset (saved)"
+#~ msgstr "Assegnazioni di questo controller rimosse (salvato)"
+
+#~ msgid "Bindings reset for all controllers (saved)"
+#~ msgstr "Predefiniti di tutti i controller ripristinati (salvato)"
+
+#~ msgid "Cannot read %s (defaults kept)"
+#~ msgstr "Impossibile leggere %s (restano i valori predefiniti)"
+
+#~ msgid "Unsaved progress will be lost!   %s Restart   %s Cancel"
+#~ msgstr "I progressi non salvati andranno persi!   %s: riavvia   %s: annulla"
+
+#~ msgid "Zoom %d%% · P / click Preview: in-game"
+#~ msgstr "Distanza %d%% · P / clic su Anteprima: prova nel gioco"
+
+#~ msgid "Unsaved progress will be lost!   Enter Restart   Esc Cancel"
+#~ msgstr "I progressi non salvati andranno persi!   INVIO: riavvia   Esc: annulla"
+
+#~ msgid "Reset (keyboard)?"
+#~ msgstr "Ripristinare predefiniti (tastiera)?"
+
+#~ msgid "Reset (this controller)?"
+#~ msgstr "Rimuovere assegnazioni (questo controller)?"
+
+#~ msgid "Reset (all controllers)?"
+#~ msgstr "Ripristinare predefiniti (tutti i controller)?"
+
+#~ msgid "not a 120 Hz display"
+#~ msgstr "il monitor non è a 120 Hz"
+
+#~ msgid "%s: save here (replaces this slot)"
+#~ msgstr "%s: salva qui (sovrascrive questo slot)"
+
+#~ msgid "Zoom Preview: %d %%   |   Left/Right Adjust   |   Esc / %s Return to Menu"
+#~ msgstr "Prova distanza: %d%%   |   Sinistra/Destra: regola   |   Esc / %s: torna al menu"
+
+#~ msgid "%s (older build)"
+#~ msgstr "%s (versione precedente)"
+
+#~ msgid "Saved state %d (%s) - this run only"
+#~ msgstr "Stato %d salvato (%s) - solo per questa sessione"
+
+#~ msgid "Updates: not checked (off)"
+#~ msgstr "Controllo disattivato"
+
+#~ msgid "%s available (Enter: release notes)"
+#~ msgstr "%s disponibile (INVIO: note)"
+
+#~ msgid "Not checked yet (Enter: releases)"
+#~ msgstr "Non controllato (INVIO: versioni)"
+
+#~ msgid "Latest release: %s (Enter: open)"
+#~ msgstr "Ultima: %s (INVIO: apri)"
+
+#~ msgid "Up to date (latest %s)"
+#~ msgstr "Aggiornato (ultima: %s)"

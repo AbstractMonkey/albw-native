@@ -150,7 +150,7 @@ static int test_unpack(int atlas, uint8_t *plane, int bytes) { return !bad_data 
 #undef ui_atlas_unpack
 
 static char g_menu_note[8], g_menu_note_live[8];
-static int g_osd_count, g_menu_wl_valid;
+static int g_osd_count, g_menu_wl_valid, g_menu_ensured_sec;
 #include "menu_lang_block.inc"
 
 /* ---- */
@@ -329,6 +329,23 @@ static void test_wrapped_name(void) {
     menu_lang_apply(ML_EN);
 }
 
+/* "Paused" stays at the right of the preview card, its badge at the left, in an Arabic menu too */
+static void test_at_right(void) {
+    static const char *const s[2] = { "Paused", "\xd8\xa5\xd9\x8a\xd9\x82\xd8\xa7\xd9\x81 \xd9\x85\xd8\xa4\xd9\x82\xd8\xaa" };
+    for (int ar = 0; ar < 2; ar++) {
+        begin_picture(ar ? "at the right, Arabic" : "at the right");
+        menu_lang_apply(ar ? ML_AR : ML_EN);
+        CHECK(ui_begin(640, 480), "drawing");
+        pic.n = 0;
+        ui_text_at_right((UiRect){ 100, 20, 300, 20 }, 14, (UiCol){ 1, 1, 1, 1 }, s[ar]);
+        ui_end();
+        float right = 0, left = 640;
+        for (int i = 0; i < pic.n; i++) right = fmaxf(right, pic.v[i][0]), left = fminf(left, pic.v[i][0]);
+        CHECK(pic.n && right > 390 && right < 410 && left > 250, "from %.0f to %.0f in a box from 100 to 400", left, right);
+    }
+    menu_lang_apply(ML_EN);
+}
+
 int main(void) {
     static const int which[2] = { UI_ATLAS_ZH, UI_ATLAS_AR };
     ctx = current = &gl;
@@ -372,11 +389,12 @@ int main(void) {
     for (size_t i = 0; i < sizeof langs / sizeof *langs; i++) {
         begin("menu_lang_apply");
         strcpy(g_menu_note, "x"); strcpy(g_menu_note_live, "x");
-        g_osd_count = g_menu_wl_valid = 1;
+        g_osd_count = g_menu_wl_valid = g_menu_ensured_sec = 1;
         menu_lang_apply(langs[i].lang);
         CHECK(menu_lang_get() == langs[i].lang && ui_text_rtl() == (langs[i].lang == ML_AR), "language %d", langs[i].lang);
         CHECK(!!g_ui_script[UI_ATLAS_ZH].tex == langs[i].zh && !!g_ui_script[UI_ATLAS_AR].tex == langs[i].ar, "language %d: its own atlas and no other", langs[i].lang);
         CHECK(!g_menu_note[0] && !g_menu_note_live[0] && !g_osd_count && !g_menu_wl_valid, "texts of the old language");
+        CHECK(g_menu_ensured_sec == -1, "the selected row, higher now, is not brought into view");
         CHECK(same_state(), "the GL state");
         int atlas;
         CHECK(ui_glyph(0x53D6, &atlas)->cp == 0x53D6 && atlas == UI_ATLAS_ZH && g_ui_script[UI_ATLAS_ZH].tex, "the other atlas when a text needs it");
@@ -389,6 +407,7 @@ int main(void) {
     test_draw();
     test_wrapped();
     test_wrapped_name();
+    test_at_right();
     if (g_fail) return 1;
     printf("menu_atlas_test: ok (%d-bit)\n", (int)sizeof(void *) * 8);
     return 0;

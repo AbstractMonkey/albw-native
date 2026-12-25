@@ -1,6 +1,6 @@
 /* The three font headers tools/gen_menu_font.py makes: every character listed once, its box inside the atlas, apart from
  * the others and with something drawn in it, the packed atlas exactly as large as the header says; and the characters each
- * must have. Which ones the Chinese translation needs is menu_text_test's business. */
+ * must have: also every one of every translated text (menu_lang_data.h), Arabic after its shaping (arabic/ui_line.h). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +9,7 @@
 #include "menu_font_ar.h"
 #include "menu_font_zh.h"
 #include "ui_layout.h"
+#include "menu_lang_data.h"   /* after menu_lang.h */
 
 static int g_fail;
 #define CHECK(c, ...) do { if (!(c)) { g_fail++; if (g_fail <= 20) { fprintf(stderr, "FAIL %d: ", __LINE__); \
@@ -86,6 +87,37 @@ static void check(const Font *f) {
     free(a);
 }
 
+/* what a text is drawn with: no character falls back to '?' */
+static void drawn(int lang, const char *text) {
+    uint16_t v[1024];
+    for (const char *s = text; *s; s += *s == '\n') {
+        int n = ui_text_visual(s, -1, v, LEN(v)), atlas;
+        CHECK(n < 512, "%s: a line longer than ui_text_visual takes: \"%s\"", menu_lang_key(lang), text);
+        for (int i = 0; i < n; i++)
+            CHECK(ui_glyph(v[i], &atlas)->cp == v[i], "%s: no U+%04X, in \"%s\"", menu_lang_key(lang), (unsigned)v[i], text);
+        while (*s && *s != '\n') {
+            uint32_t cp = ui_utf8_next(&s);
+            if (!n) CHECK(ui_glyph(cp, &atlas)->cp == cp, "%s: no U+%04X, in \"%s\"", menu_lang_key(lang), (unsigned)cp, text);
+        }
+    }
+}
+
+static void translations(void) {
+    static const char *const own[] = {"English", "Français", "Deutsch", "Italiano", "Español", "العربية", "Português (Brasil)", "简体中文"};
+    for (int l = ML_FR; l < ML_COUNT; l++) {
+        menu_lang_set(l);
+        ui_text_set_rtl(l == ML_AR);
+        for (int i = 0; i < MENU_LANG_TEXTS; i++) {
+            uint32_t at = menu_lang_text_at[l][i];
+            CHECK(at, "%s: not translated: \"%s\"", menu_lang_key(l), menu_lang_keys + menu_lang_key_at[i]);
+            drawn(l, menu_lang_text + at);
+        }
+        for (int i = 0; i < LEN(own); i++) drawn(l, own[i]);   /* the language picker */
+    }
+    menu_lang_set(ML_EN);
+    ui_text_set_rtl(0);
+}
+
 int main(void) {
     const Font *la = &fonts[0], *zh = &fonts[1], *ar = &fonts[2];
     for (int i = 0; i < LEN(fonts); i++) check(&fonts[i]);
@@ -110,6 +142,8 @@ int main(void) {
     must_have(zh, "简体中文，。、：；！？（）");   /* the language picker's entry, STYLE-GUIDE.md's marks */
     must_have(ar, "،؛؟");
     for (uint32_t cp = 0xFE80; cp <= 0xFEFC; cp++) CHECK(has(ar, cp), "menu_font_ar.h: no U+%04X", (unsigned)cp);
+
+    translations();
 
     if (g_fail) { fprintf(stderr, "menu_font_test: %d check(s) failed\n", g_fail); return 1; }
     printf("menu_font_test: ok (%d, %d and %d characters; %d-bit)\n", la->n, zh->n, ar->n, (int)(sizeof(void *) * 8));

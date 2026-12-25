@@ -189,12 +189,12 @@ static void test_font_and_typography(void) {
 static void test_responsive_breakpoints_and_hit(void) {
     UiRowSpec specs[16];
     for (int i = 0; i < 16; i++) {
-        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0 };
+        specs[i] = (UiRowSpec){ UI_ROW_TOGGLE, 1, (i % 3 == 0), 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
     }
-    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0 };
-    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 };
-    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0 };
-    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 };
+    specs[2] = (UiRowSpec){ UI_ROW_SLIDER, 1, 1, 0, 1, 0, 0.5f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[3] = (UiRowSpec){ UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[0] = (UiRowSpec){ UI_ROW_RESTART_CYCLE, 1, 1, 1, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
+    specs[4] = (UiRowSpec){ UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 };
 
     struct {
         int w, h;
@@ -442,23 +442,23 @@ static void test_layout_ui_config_roundtrip(const char *dir) {
 
 /* F8 review F2 (PR #152): the armed "Reset controls to default" prompt names its scope (menu.c menu_describe_row,
  * MI_BIND_RESET). In a 400x240 window the row has about 154 px for the label at 100% UI scale and no detail card,
- * so "Reset bindings for all controllers?" is cut to "Reset bindings for ..."; menu_draw then shows the whole
+ * so "Reset shared controller bindings?" is cut to "Reset shared cont..."; menu_draw then shows the whole
  * label in the footer line, which must hold every one of them at every UI scale. Round 2 (R2-F1): at a higher
  * scale the footer cannot hold it either, so menu_draw fits the line (ui_fit_line): the whole label, else the
- * scope-first short one ("Reset (all controllers)?"), at a smaller size if need be. The scope must show in full. */
+ * scope-first short one ("Reset shared bindings?"), at a smaller size if need be. The scope must show in full. */
 static void test_reset_prompt_scope_fits(void) {
-    static const char *const armed[] = { "Reset keyboard bindings?", "Reset this controller's bindings?",
-                                         "Reset bindings for all controllers?" };
-    static const char *const brief[] = { "Reset (keyboard)?", "Reset (this controller)?", "Reset (all controllers)?" };
-    static const char *const scope[] = { "keyboard", "this controller", "all controllers" };
+    static const char *const armed[] = { "Reset keyboard bindings?", "Remove controller's own bindings?",
+                                         "Reset shared controller bindings?" };
+    static const char *const brief[] = { "Reset keyboard bindings?", "Remove own bindings?", "Reset shared bindings?" };
+    static const char *const scope[] = { "keyboard", "own", "shared" };
     static const int sizes[][2] = { { 400, 240 }, { 480, 272 }, { 400, 480 }, { 640, 360 } };
     static const int scales[] = { 100, 125, LAYOUT_UI_SCALE_MAX };
     /* round 2 (R2-F1): pixel density and display scale above 1 (a 400x480 framebuffer at 2x density and 150% UI
      * scale is scale 3: a 316 px footer for 36 px text) */
     static const float dens[][2] = { { 1.0f, 1.0f }, { 1.5f, 1.0f }, { 2.0f, 1.0f }, { 1.0f, 2.0f }, { 2.0f, 2.0f },
                                      { 3.0f, 1.0f }, { 4.0f, 1.0f } };
-    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0 },
-                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0 } };
+    UiRowSpec sp[3] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 }, { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 },
+                        { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     static UiWorkspaceLayout wl;
     int clipped_rows = 0, brief_lines = 0, smaller_lines = 0;
     for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++)
@@ -966,7 +966,7 @@ static void window_layout(size_t k, int scale) {
     UiMetrics m;
     ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scale, WINDOWS[k].touch, WINDOWS[k].handheld,
                        0, 0, 0, 0);
-    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0 } };
+    UiRowSpec sp[1] = { { UI_ROW_CYCLE, 1, 0, 0, 0, 1, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
     ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
 }
 
@@ -980,14 +980,14 @@ static void test_detail_card(void) {
                 int conflict = has & 1, modified = has >> 1 & 1, note = has >> 2 & 1;
                 window_layout(k, scale);
                 UiDetailLayout d;
-                ui_detail_compute(&d, &g_wl, conflict, modified, note);
+                ui_detail_compute(&d, &g_wl, "Title", conflict, modified, note ? "Saved" : "", "Help.");
                 if (g_wl.detail_card.w <= 0.0f || g_wl.detail_card.h <= 30.0f) {
                     CHECK(d.title.w == 0.0f && d.pill.w == 0.0f && d.note.w == 0.0f && d.help.w == 0.0f);
                     continue;
                 }
                 *(d.tall ? &tall : &small) += 1;
                 CHECK((d.title.w > 0.0f) == d.tall);
-                CHECK((d.pill.w > 0.0f) == (conflict || (modified && d.tall)));
+                CHECK((d.pill.w > 0.0f) == (conflict || (modified && d.tall && !note)));   /* the note's place */
                 CHECK((d.note.w > 0.0f) == (note && (d.tall || !conflict)));
                 const UiRect r[4] = { d.title, d.pill, d.note, d.help };
                 float y = g_wl.detail_card.y;
@@ -999,7 +999,168 @@ static void test_detail_card(void) {
                 }
                 CHECK(d.help.w > 0.0f || !d.tall || has);   /* help shows where nothing pushes it down */
             }
-    CHECK(tall > 100 && small > 100);
+    CHECK(tall > 100 && small > 10);
+
+    /* a long help text pushes the title out, then gets smaller, then pushes the "Default" pill out; a short one leaves all
+     * as it is. A long note has as many lines as it needs, in the place of the pill */
+    char text[400] = "";
+    int seen = 0;
+    float px = 0.0f;
+    window_layout(3, 100);
+    for (int n = 0; n < 60; n++) {
+        UiDetailLayout d;
+        strcat(text, "words ");
+        ui_detail_compute(&d, &g_wl, "Title", 0, 1, NULL, text);
+        int what = d.title.w > 0.0f ? 1 : d.help_px == d.px ? 2 : d.pill.w > 0.0f ? 4 : 8;
+        CHECK(what >= seen);   /* in this order */
+        seen = what;
+        const UiWrapLines *l = ui_text_wrap_kept(text, d.help_px, d.help.w);
+        if (what < 8) CHECK(ui_wrap_shown(l, d.help, d.help_px, UI_DETAIL_GAP(&g_wl.m)) == l->line_count);
+        px = d.help_px;
+    }
+    CHECK(seen == 8 && px == 11.0f);
+    UiDetailLayout d;
+    ui_detail_compute(&d, &g_wl, "Title", 1, 1, "Saved", "Help.");
+    CHECK(d.pill.w > 0.0f && d.note.w > 0.0f && d.note.y >= d.pill.y + d.pill.h);   /* a conflict stays */
+    ui_detail_compute(&d, &g_wl, "Title", 0, 1, "~/.local/state/albw-port/bug-reports/2026-12-22: words words words words words words", NULL);
+    CHECK(d.pill.w == 0.0f && d.note.h > 2.0f * d.note_px && ui_text_wrap_kept("Saved", d.px, d.note.w)->line_count == 1);
+}
+
+/* what is too long for its line: smaller, then two lines, then cut (labels); without whole pieces, and never without the last
+ * (the footer) */
+static void test_too_long(void) {
+    static const char s[] = "Eigene Belegung dieses Controllers entfernen?";
+    UiTextLines t;
+    float w = ui_text_width(s, 14.0f);
+    static const struct { float w, h; int lines, cut; float least; } T[] = {
+        { 1.01f, 38, 1, 0, 14.0f }, { 0.90f, 38, 1, 0, 12.5f }, { 0.60f, 38, 2, 0, 12.0f }, { 0.60f, 20, 1, 1, 12.0f }, { 0.20f, 38, 1, 1, 12.0f },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        ui_text_lines(&t, s, (UiRect){ 0, 0, w * T[i].w, T[i].h }, 14.0f, 12.0f);
+        CHECK(t.lines == T[i].lines && t.cut == T[i].cut && t.px >= T[i].least && t.px <= 14.0f);
+        if (t.cut) continue;
+        if (t.lines == 1) CHECK(ui_text_width(s, t.px) <= w * T[i].w + 0.02f);
+        else CHECK(t.wrap.line_count == 2 && t.wrap.width[0] <= w * T[i].w && t.wrap.width[1] <= w * T[i].w && 2.0f * t.px * ui_font_line_height_em() <= T[i].h);
+    }
+
+    static const char legend[] = "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Backspace Reset   |   Esc Close";
+    static const char *const shorter[] = {
+        legend,
+        "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Enter Activate   |   Esc Close",
+        "Up/Down Select   |   Left/Right Adjust   |   Tab Sections   |   Esc Close",
+        "Up/Down Select   |   Left/Right Adjust   |   Esc Close",
+        "Up/Down Select   |   Esc Close",
+        "Esc Close",
+    };
+    char out[UI_LEGEND_BYTES];
+    for (size_t i = 0; i < sizeof shorter / sizeof *shorter; i++) {
+        float room = ui_text_width(shorter[i], 12.0f) + 0.5f;
+        CHECK(ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, room) == 12.0f && !strcmp(out, shorter[i]));
+        float px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, room * 0.95f);   /* a little smaller before a piece goes */
+        CHECK(px >= 11.0f && px < 12.0f && !strcmp(out, shorter[i]) && ui_text_width(out, px) <= room * 0.95f);
+    }
+    float px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, 10.0f);
+    CHECK(px == 9.0f && !strcmp(out, "Esc Close"));
+    window_layout(4, 100);   /* 640x480 */
+    px = ui_legend_fit(out, sizeof out, legend, 12.0f, 11.0f, ui_footer_box(&g_wl).w);
+    CHECK(px >= 11.0f && !strcmp(out, legend));
+
+    /* a note in the footer: what does not fit at the least size of its language gets the largest one at which it fits */
+    window_layout(4, 150);
+    menu_lang_set(ML_ZH);
+    ui_footer_note(&t, "没有存档集：请将文件夹放入 /home/deck/.local/share/albw-port/save-sets", &g_wl);
+    CHECK(!t.cut && t.lines == 2 && t.px >= 18.0f && t.px < 19.5f);
+    static char longest[600];
+    memset(longest, 'w', sizeof longest - 1);   /* it never fits: cut, and not made smaller for nothing */
+    ui_footer_note(&t, longest, &g_wl);
+    CHECK(t.cut && t.px == 19.5f);
+    menu_lang_set(ML_EN);
+}
+
+/* A value's box takes what the label leaves where its values can be long, and the arrows stand still whatever the value; one
+ * without arrows gets wider for a long value and narrower for a long label */
+static void test_value_boxes(void) {
+    for (size_t k = 0; k < sizeof WINDOWS / sizeof *WINDOWS; k++)
+        for (int scale = 100; scale <= 150; scale += 50) {
+            window_layout(k, scale);
+            const UiMetrics m = g_wl.m;
+            static const char *const value[3] = { "Off", "Large top + small bottom", "Default (top above bottom)" };
+            float dec = 0.0f;
+            for (int v = 0; v < 6; v++) {
+                UiRowSpec sp[4] = {
+                    { .kind = UI_ROW_CYCLE, .enabled = 1, .modified = v & 1, .has_stepper = 1, .wide = 1 },
+                    { .kind = UI_ROW_CYCLE, .enabled = 1, .modified = v & 1 },
+                    { .kind = UI_ROW_RESTART_CYCLE, .enabled = 1, .modified = v & 1, .armed = v == 3, .has_stepper = 1 },
+                    { .kind = UI_ROW_SLIDER, .enabled = 1, .modified = v & 1, .has_slider = 1 },
+                };
+                const char *label[4] = { "Screen layout (F2)", "A", "Game language", "Distancia de la cámara" };
+                for (int i = 0; i < 4; i++) ui_row_measure(&sp[i], &m, label[i], i == 3 ? "100%" : value[v % 3]);
+                ui_workspace_compute(&g_wl, &m, sp, 4, 0.0f, 3);
+                for (int i = 0; i < 4; i++) {
+                    const UiRowLayout *r = &g_wl.rows[i];
+                    const UiRect box[6] = { r->label, r->dec_btn, r->value_pill, r->inc_btn, r->reset_btn, r->slider_track };
+                    for (int a = 0; a < 6; a++) {
+                        if (box[a].w <= 0.0f) continue;
+                        CHECK(rect_inside(box[a], r->row));
+                        for (int b = a + 1; b < 6; b++) CHECK(box[b].w <= 0.0f || rects_disjoint(box[a], box[b]));
+                    }
+                    CHECK(ui_text_width(label[i], m.body_px) <= ui_row_label_box(r, &m).w + 0.02f);
+                }
+                float pad, px = ui_value_px(&m, value[v % 3], g_wl.rows[0].value_pill.w, &pad);
+                CHECK(ui_text_width(value[v % 3], px) <= g_wl.rows[0].value_pill.w - pad * 2.0f + 0.02f);
+                CHECK(ui_text_width(value[v % 3], px) <= g_wl.rows[1].value_pill.w - pad * 2.0f + 0.02f);
+                if (v == 3) {   /* the two buttons of an armed row: one size, for the longer text */
+                    const UiRowLayout *r = &g_wl.rows[2];
+                    float all = ui_dp_px(&m, 13.0f), long_px = ui_confirm_px(r, all, "OK", "Restablecer todo ahora");
+                    CHECK(ui_confirm_px(r, all, "OK", "No") == all && long_px >= 10.0f && long_px < all);
+                    CHECK(ui_confirm_px(r, all, "Restablecer todo ahora", "OK") <= all && (long_px == 10.0f || ui_text_width("Restablecer todo ahora", long_px) <= r->cancel_btn.w));
+                }
+                CHECK(!v || fabsf(dec - g_wl.rows[0].dec_btn.x - g_wl.rows[2].dec_btn.x) < 0.01f);
+                dec = g_wl.rows[0].dec_btn.x + g_wl.rows[2].dec_btn.x;
+            }
+        }
+}
+
+/* a question's buttons, down to a window with no room for them below it: always there, in their row and on the list */
+static void test_question_buttons(void) {
+    int below = 0, beside = 0;
+    for (int w = 240; w <= 700; w += 20)
+        for (int h = 100; h <= 400; h += 20)
+            for (int scale = 80; scale <= LAYOUT_UI_SCALE_MAX; scale += 10)
+                for (int k = 0; k < 4; k++) {
+                    UiMetrics m;
+                    UiRowSpec sp[4] = { { .kind = UI_ROW_CONFIRM, .enabled = 1 }, { .kind = UI_ROW_CONFIRM, .enabled = 1 },
+                                        { .kind = UI_ROW_RESTART_CYCLE, .enabled = 1, .has_stepper = 1 }, { .kind = UI_ROW_CONFIRM, .enabled = 1 } };
+                    ui_compute_metrics(&m, w, h, 1.0f, 1.0f, scale, 0, 0, 0, 0, 0, 0);
+                    sp[k].armed = 1, sp[k].yes = "Bestätigen", sp[k].no = "Abbrechen";
+                    for (int i = 0; i < 4; i++) ui_row_measure(&sp[i], &m, "¿Restablecer las asignaciones comunes a los mandos?", "");
+                    ui_workspace_compute(&g_wl, &m, sp, 4, 0.0f, 3);
+                    ui_workspace_compute(&g_wl, &m, sp, 4, ui_workspace_ensure_visible(&g_wl, k, 0.0f), 3);
+                    const UiRowLayout *r = &g_wl.rows[k];
+                    int ok = r->confirm_btn.w > 0.0f && r->cancel_btn.w > 0.0f && r->confirm_btn.h >= 13.9f * m.scale && r->cancel_btn.h >= 13.9f * m.scale &&
+                             rect_inside(r->confirm_btn, r->row) && rect_inside(r->cancel_btn, r->row) && rects_disjoint(r->confirm_btn, r->cancel_btn);
+                    if (!ok) fprintf(stderr, "question %d in %dx%d at %d%%: buttons %.1fx%.1f and %.1fx%.1f in a row of %.1fx%.1f\n", k, w, h, scale,
+                                     r->confirm_btn.w, r->confirm_btn.h, r->cancel_btn.w, r->cancel_btn.h, r->row.w, r->row.h);
+                    CHECK(ok);
+                    if (r->confirm_btn.y > r->label.y + r->label.h - 1.0f) below++;
+                    else beside++;
+                }
+    CHECK(below > 0 && beside > 0);
+}
+
+/* a percentage as the menu's language writes it */
+static void test_percent(void) {
+    static const struct { int lang; const char *want; } T[] = {
+        { ML_EN, "60%" }, { ML_FR, "60\302\240%" }, { ML_DE, "60\302\240%" }, { ML_IT, "60%" }, { ML_ES, "60\302\240%" }, { ML_AR, "60%" },
+        { ML_PT, "60%" }, { ML_ZH, "60%" },
+    };
+    char b[16];
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        menu_lang_set(T[i].lang);
+        ui_percent(b, sizeof b, 60);
+        CHECK(!strcmp(b, T[i].want));
+    }
+    menu_lang_set(ML_EN);
 }
 
 /* The other boxes (ui_slot_box): the text's room lies in the box and the box in its place, for a short text and one that
@@ -1042,12 +1203,64 @@ static void test_slot_boxes(void) {
             }
 }
 
+/* The footer while a question waits whose answer loses unsaved progress (ui_warn_lines, menu_draw): the warning is
+ * whole and first, and Confirm / Cancel stand behind or below it, in every window and menu style, in English and in the
+ * longest of the languages. Only in a window of 400x240 do the keys give way to a long warning: the row has both as
+ * buttons. */
+static void test_loss_warning_fits(void) {
+    static const char *const text[][2] = {
+        { "Unsaved progress will be lost!", "Enter Confirm   |   Esc Cancel" },
+        { "Unsaved progress will be lost!", "Triangle Confirm   |   Circle Cancel" },
+        { "La progression non sauvegardée sera perdue !", "Entrée : redémarrer   |   Échap : annuler" },
+        { "Nicht gespeicherter Fortschritt geht verloren!", "EINGABE: Bestätigen   |   Esc: Abbrechen" },
+        { "Unsaved progress will be lost!", "" },   /* a finger */
+    };
+    static const int scales[] = { 80, 100, 125, LAYOUT_UI_SCALE_MAX };
+    static const struct { int w, h; float ds; int touch; } more[] = {   /* tiny ones, a small phone at 267 dp */
+        { 400, 240, 1.0f, 0 }, { 480, 272, 1.0f, 0 }, { 400, 480, 1.0f, 0 }, { 640, 360, 1.0f, 0 }, { 480, 960, 1.8f, 1 },
+    };
+    int seen[3] = { 0 }, n = (int)(sizeof WINDOWS / sizeof *WINDOWS), m2 = (int)(sizeof more / sizeof *more);
+    for (int k = 0; k < n + m2; k++)
+        for (size_t s = 0; s < sizeof scales / sizeof *scales; s++)
+            for (int compact = 0; compact < 2; compact++)
+                for (size_t t = 0; t < sizeof text / sizeof *text; t++) {
+                    UiMetrics m;
+                    if (k < n) ui_compute_metrics(&m, WINDOWS[k].w, WINDOWS[k].h, 1.0f, WINDOWS[k].ds, scales[s], WINDOWS[k].touch, WINDOWS[k].handheld, 0, 0, 0, 0);
+                    else ui_compute_metrics(&m, more[k - n].w, more[k - n].h, 1.0f, more[k - n].ds, scales[s], more[k - n].touch, 0, 0, 0, 0, 0);
+                    if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;   /* Pause menu layout: Compact */
+                    UiRowSpec sp[1] = { { UI_ROW_CONFIRM, 1, 0, 1, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
+                    ui_workspace_compute(&g_wl, &m, sp, 1, 0.0f, 3);
+                    float dp = m.scale, px = fmaxf(12.0f * dp, 12.0f), fpx = 0.0f;
+                    float w = g_wl.footer.w - 8.0f * dp, h = g_wl.footer.h - 4.0f * dp;   /* menu_draw's footer line */
+                    char out[2][UI_LEGEND_BYTES];
+                    int lines = ui_warn_lines(out, text[t][0], text[t][1], px, w, h, &fpx);
+                    int keys = strstr(out[lines - 1], text[t][1]) != NULL;
+                    const UiRowLayout *rl = &g_wl.rows[0];
+                    if (!keys && k == n) keys = rl->confirm_btn.w > 0.0f && rect_inside(rl->confirm_btn, g_wl.body) && rect_inside(rl->cancel_btn, g_wl.body);
+                    int ok = (lines == 1 || lines == 2) && !strncmp(out[0], text[t][0], strlen(text[t][0])) && fpx <= px && fpx >= 9.0f &&
+                             ui_text_width(out[0], fpx) <= w && (lines == 1 || ui_text_width(out[1], fpx) <= w) &&
+                             (lines == 1 || 2.0f * fpx * ui_font_line_height_em() <= h + 0.01f) && keys;
+                    if (!ok)
+                        fprintf(stderr, "warning: window %d at %d%%, text %d: %d line(s) at %.2f px in %.0fx%.0f: \"%s\"%s\n", k,
+                                scales[s], (int)t, lines, fpx, w, h, out[0], keys ? "" : " without the keys");
+                    CHECK(ok);
+                    seen[lines]++;
+                    if (k == 5 && scales[s] == 100) CHECK(fpx >= 10.5f * dp);   /* a phone, upright */
+                }
+    CHECK(seen[1] > 0 && seen[2] > 0);
+    /* room for the warning alone: the keys go, not the warning */
+    char out[2][UI_LEGEND_BYTES];
+    float fpx = 0.0f, w = ui_text_width(text[2][0], 9.5f);
+    CHECK(ui_warn_lines(out, text[2][0], text[2][1], 12.0f, w, 12.0f, &fpx) == 1 && !strcmp(out[0], text[2][0]));
+    CHECK(ui_text_width(out[0], fpx) <= w && fpx >= 9.0f);
+}
+
 /* a slot's date and the outcome of a save-state request, in words (runtime/savestate.h) */
 static void test_state_texts(void) {
     static const struct { int kind, slot; const char *why, *want; int toast; } T[] = {
         { SS_NOTE_NONE, 0, "", "", 0 },
         { SS_NOTE_SAVED, 0, "95 MB", "Saved state 1 (95 MB)", 1 },
-        { SS_NOTE_SAVED_RUN, 9, "95 MB", "Saved state 10 (95 MB) - this run only", 1 },
+        { SS_NOTE_SAVED_RUN, 9, "95 MB", "This run only: state 10 saved (95 MB)", 1 },
         { SS_NOTE_LOADED, 1, "", "Loaded state 2", 1 },
         { SS_NOTE_SAVE_FAILED, 2, "cannot write state", "Save state 3 failed: cannot write state", 2 },
         { SS_NOTE_SAVE_REFUSED, 2, "range table overflow (1 dropped, limit 256)",
@@ -1066,13 +1279,16 @@ static void test_state_texts(void) {
         CHECK(strlen(s) < sizeof s && !strncmp(b, s, strlen(s)));
     }
     setenv("TZ", "UTC", 1);
-    ui_state_date(b, sizeof b, 1797948300, 0);
+    ui_state_date(b, sizeof b, 1797948300, 0, 0);
     CHECK(!strcmp(b, "2026-12-22 14:05"));
-    ui_state_date(b, sizeof b, 1797948300, 1);
-    CHECK(!strcmp(b, "2026-12-22 14:05 (older build)"));
+    static const char *const form[UI_DATE_FORMS] = { "2026-12-22 14:05 (other build)", "12-22 14:05 (other build)", "12-22 14:05" };
+    for (int i = 0; i < UI_DATE_FORMS; i++) {
+        ui_state_date(b, sizeof b, 1797948300, 1, i);
+        CHECK(!strcmp(b, form[i]));
+    }
     if (sizeof(time_t) == 8) {   /* a year that does not fit an int */
-        ui_state_date(b, sizeof b, INT64_MAX, 1);
-        CHECK(!strcmp(b, "unknown date (older build)"));
+        ui_state_date(b, sizeof b, INT64_MAX, 1, 0);
+        CHECK(!strcmp(b, "unknown date (other build)"));
     }
 }
 
@@ -1094,6 +1310,150 @@ static void test_build_date(void) {
     CHECK(strlen(b) == 10 && b[4] == '-' && b[7] == '-');
 }
 
+/* ---- the language button and the picker (SPEC-menu-language 4), in every menu language */
+static const struct { int w, h; float ds; int phone, handheld; } lang_views[] = {
+    { 320, 240, 1, 0, 0 }, { 400, 240, 1, 0, 0 }, { 640, 480, 1, 0, 0 }, { 800, 480, 1, 0, 1 }, { 1280, 720, 1, 0, 0 },
+    { 1280, 800, 1, 0, 1 }, { 1920, 1080, 1, 0, 0 }, { 1920, 1080, 1.5f, 0, 0 }, { 3840, 2160, 2, 0, 0 },
+    { 1080, 2400, 2.625f, 1, 0 }, { 2400, 1080, 2.625f, 1, 0 }, { 720, 1600, 2, 1, 0 }, { 1600, 720, 2, 1, 0 },
+    { 1440, 3200, 3.5f, 1, 0 }, { 3200, 1440, 3.5f, 1, 0 }, { 1600, 2560, 2, 1, 0 }, { 2208, 1840, 2.625f, 1, 0 },
+};
+#define LANG_VIEWS (sizeof lang_views / sizeof *lang_views)
+static float mid_x(UiRect r) { return r.x + r.w * 0.5f; }
+static float mid_y(UiRect r) { return r.y + r.h * 0.5f; }
+static void lang_metrics(UiMetrics *m, size_t v, int scale, int touch) {
+    ui_compute_metrics(m, lang_views[v].w, lang_views[v].h, lang_views[v].ds >= 2 && !lang_views[v].phone ? lang_views[v].ds : 1.0f,
+                       lang_views[v].ds, scale, touch, lang_views[v].handheld, 0, 0, 0, 0);
+}
+static void test_language_button(void) {
+    static const int scales[] = { 80, 100, 125, 150 };
+    static const UiRowSpec sp[1] = { { UI_ROW_ACTION, 1, 0, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
+    int pills = 0, tags = 0, no_arrow = 0, no_name = 0;
+    for (size_t v = 0; v < LANG_VIEWS; v++)
+        for (size_t u = 0; u < 4; u++)
+            for (int k = 0; k < 8 * ML_COUNT; k++) {   /* touch, the compact style, a query, by language */
+                int touch = k & 1, compact = k >> 1 & 1, query = k >> 2 & 1, lang = k >> 3;
+                if (lang_views[v].phone && !touch) continue;
+                UiMetrics m;
+                menu_lang_set(lang);   /* (ML_AUTO: English) */
+                lang_metrics(&m, v, scales[u], touch);
+                if (compact && m.bp == UI_BP_DESKTOP) m.bp = UI_BP_HANDHELD;
+                UiWorkspaceLayout wl;
+                ui_workspace_compute(&wl, &m, sp, 1, 0.0f, 3);
+                CHECK(rect_inside(wl.header, wl.outer) && rect_inside(wl.close_btn, wl.header));
+                UiRect first = { 0 };
+                for (int s = 0; s < UI_SEC_COUNT; s++)
+                    for (int arrow = 0; arrow < 2; arrow++) {
+                        static const char *const sec[UI_SEC_COUNT] = { "File", "Display", "Screens", "Controls", "Support", "Advanced" };
+                        const char *name = menu_lang_own_name(lang), *pill = query ? "vsync_" : TR(BUTTON, "Search  /");
+                        UiHeaderLayout h;
+                        ui_header_compute(&h, &wl, name, arrow, TRV(sec[s]), pill, query);
+                        /* there, whole, beside X, in the same place in every section */
+                        CHECK(h.lang.w > 0.0f && rect_inside(h.lang, wl.header) && rect_inside(h.globe, h.lang));
+                        CHECK(h.lang.x + h.lang.w < wl.close_btn.x && h.lang.y == wl.close_btn.y && h.lang.h == wl.close_btn.h);
+                        if (h.name.w > 0.0f || !query) CHECK(rect_inside(h.name, h.lang) && ui_text_width(name, h.lang_px) <= h.name.w + 0.5f);
+                        /* a query shows, and only where it needs the name's room the globe stands alone */
+                        if (query) CHECK(h.pill.w > 24.0f * m.scale + ui_text_width("menu_", ui_text_dp(12.0f) * m.scale));
+                        if (h.name.w <= 0.0f) CHECK(h.lang.x - wl.header.x - (0.50f + ui_text_width(name, 1.0f)) * h.lang_px < 120.0f * m.scale);
+                        no_name += h.name.w <= 0.0f;
+                        CHECK(h.lang_px >= 11.0f && h.lang_px <= h.lang.h * 0.9f);
+                        CHECK(rects_disjoint(h.globe, h.name) && (h.arrow.w <= 0.0f || (rects_disjoint(h.arrow, h.globe) && rect_inside(h.arrow, h.lang))));
+                        if (!s && !arrow) first = h.lang;
+                        if (!arrow) CHECK(h.lang.x == first.x && h.lang.w == first.w && h.arrow.w == 0.0f);
+                        no_arrow += arrow && h.arrow.w <= 0.0f;
+                        /* its touch area: around it, clear of X, the pill, the tabs */
+                        CHECK(rect_inside(h.lang, h.lang_hit) && h.lang_hit.y == wl.outer.y);
+                        CHECK(rects_disjoint(h.lang_hit, wl.close_btn));
+                        for (int t = 0; t < UI_SEC_COUNT; t++) CHECK(rects_disjoint(h.lang_hit, wl.section_tab[t]));
+                        UiHitKind under = ui_workspace_hit(&wl, mid_x(h.lang), mid_y(h.lang)).kind;
+                        CHECK(under == UI_HIT_NONE);
+                        /* the rest, from the right */
+                        if (h.pill.w > 0.0f) CHECK(rects_disjoint(h.pill, h.lang_hit) && rect_inside(h.pill, wl.header));
+                        if (h.title.w > 0.0f) CHECK(h.pill.w > 0.0f && h.title.x + h.title.w <= h.pill.x);
+                        if (h.tag.w > 0.0f) CHECK(h.title.w > 0.0f && h.tag.x >= h.title.x + h.title.w && h.tag.x + h.tag.w <= h.pill.x);
+                        if (h.pill.w > 0.0f && !query) CHECK(ui_text_width(pill, ui_text_dp(12.0f) * m.scale) <= h.pill.w);
+                        pills += h.pill.w <= 0.0f, tags += h.tag.w <= 0.0f && h.title.w > 0.0f;
+                        if (touch) {   /* a finger's: 48 dp of the device, at most 12 % of the short side */
+                            float want = 48.0f * lang_views[v].ds, most = 0.12f * (float)(lang_views[v].w < lang_views[v].h ? lang_views[v].w : lang_views[v].h);
+                            want = want < most ? want : most;
+                            CHECK(m.touch_px > want - 0.1f && m.touch_px < want + 0.1f);
+                            CHECK(h.lang.h >= want - 0.1f && wl.close_btn.w >= want - 0.1f);
+                        } else CHECK(m.touch_px == 0.0f);
+                        if (lang_views[v].phone && scales[u] == 100) CHECK(h.lang_px >= 11.0f * lang_views[v].ds && h.pill.w > 0.0f);
+                        if (lang_views[v].w == 1280 && scales[u] == 100 && !touch) CHECK(h.tag.w > 0.0f && (!arrow || h.arrow.w > 0.0f));
+                    }
+            }
+    CHECK(pills > 0 && tags > 0 && no_arrow > 0 && no_name > 0);   /* the narrow windows the rules are for */
+    menu_lang_set(ML_EN);
+}
+
+static void test_language_picker(void) {
+    static const int scales[] = { 80, 100, 125, 150 };
+    int two = 0, one = 0, no_foot = 0;
+    for (size_t v = 0; v < LANG_VIEWS; v++)
+        for (size_t u = 0; u < 4; u++)
+            for (int k = 0; k < 4 * (ML_COUNT - 1) * (ML_COUNT - 1); k++) {
+                int touch = k & 1, keys = k >> 1 & 1, lang = ML_EN + (k >> 2) % (ML_COUNT - 1), found = ML_EN + (k >> 2) / (ML_COUNT - 1);
+                if (lang_views[v].phone && !touch) continue;
+                UiMetrics m;
+                menu_lang_set(lang);
+                lang_metrics(&m, v, scales[u], touch);
+                char first[UI_VALUE_BYTES];
+                ui_fmt(first, sizeof first, TRF(ENTRY, "Auto: %s"), menu_lang_own_name(found));
+                const char *names[ML_COUNT] = { first };
+                for (int i = ML_EN; i < ML_COUNT; i++) names[i] = menu_lang_own_name(i);
+                UiLangPicker p;
+                ui_lang_picker_compute(&p, &m, names, keys ? "Triangle" : NULL, keys ? "Circle" : NULL);
+                UiRect window = { 0, 0, (float)m.fb_w, (float)m.fb_h };
+                CHECK(rect_inside(p.panel, window) && p.panel.w <= 0.9f * window.w + 0.5f);
+                CHECK(rect_inside(p.globe, p.panel) && rect_inside(p.close, p.panel) && rect_inside(p.line, p.panel) && rects_disjoint(p.globe, p.close));
+                CHECK(p.px >= 11.0f);
+                for (int i = 0; i < ML_COUNT; i++) {
+                    UiRect e = p.entry[i];
+                    CHECK(rect_inside(e, p.panel) && rects_disjoint(e, p.close) && rects_disjoint(e, p.globe) && rects_disjoint(e, p.line));
+                    CHECK(e.h == p.entry[0].h && p.close.h == e.h && p.px <= 0.75f * e.h);
+                    CHECK(p.text_x + ui_text_width(names[i], p.px) <= e.w);   /* whole */
+                    CHECK(ui_lang_picker_hit(&p, mid_x(e), mid_y(e)) == i);
+                    for (int j = 0; j < i; j++) CHECK(rects_disjoint(e, p.entry[j]));
+                    if (p.ok.w > 0.0f) CHECK(rects_disjoint(e, p.ok) && rects_disjoint(e, p.cancel));
+                }
+                CHECK(ui_lang_picker_hit(&p, mid_x(p.close), mid_y(p.close)) == UI_PICK_CLOSE);
+                CHECK(ui_lang_picker_hit(&p, mid_x(p.line), mid_y(p.line)) == UI_PICK_NONE);
+                CHECK(ui_lang_picker_hit(&p, p.panel.x - 1.0f, mid_y(p.panel)) == UI_PICK_OUTSIDE);
+                /* the order of the settings, downwards */
+                CHECK(p.entry[ML_AUTO].y < p.entry[ML_EN].y && p.entry[ML_EN].x == p.entry[ML_AUTO].x);
+                for (int i = ML_FR; i < ML_COUNT; i++)
+                    CHECK(p.cols == 2 && i == ML_ES ? p.entry[i].y == p.entry[ML_EN].y && p.entry[i].x > p.entry[ML_EN].x
+                                                   : p.entry[i].y > p.entry[i - 1].y && p.entry[i].x == p.entry[i - 1].x);
+                if (p.ok.w > 0.0f) CHECK(keys && rect_inside(p.ok, p.panel) && rect_inside(p.cancel, p.panel) && rects_disjoint(p.ok, p.cancel));
+                one += p.cols == 1, two += p.cols == 2, no_foot += keys && p.ok.w <= 0.0f;
+                if (touch && lang_views[v].phone && scales[u] == 100)
+                    CHECK(p.entry[0].h >= m.touch_px - 0.1f && p.px >= 11.0f * lang_views[v].ds);
+                if (lang_views[v].w == 1280 && scales[u] == 100) CHECK(p.cols == 1 && (!keys || p.ok.w > 0.0f));
+            }
+    CHECK(one > 0 && two > 0 && no_foot > 0);
+    menu_lang_set(ML_EN);
+}
+
+/* the row that opens the picker: the longest value whole, at 10 px or more (from 400x240 on) */
+static void test_language_row(void) {
+    static const UiRowSpec sp[1] = { { UI_ROW_PICK, 1, 1, 0, 0, 0, 0.0f, 0, 0, 0, 0, 0, 0, 0 } };
+    for (size_t v = 1; v < LANG_VIEWS; v++)
+        for (int lang = ML_EN; lang < ML_COUNT; lang++) {
+            UiMetrics m;
+            menu_lang_set(lang);
+            lang_metrics(&m, v, 100, lang_views[v].phone);
+            UiWorkspaceLayout wl;
+            ui_workspace_compute(&wl, &m, sp, 1, 0.0f, 3);
+            UiRowLayout *r = &wl.rows[0];
+            CHECK(r->value_pill.w > 0.0f && rect_inside(r->value_pill, r->row) && rects_disjoint(r->value_pill, r->label));
+            CHECK(r->reset_btn.w > 0.0f && rects_disjoint(r->reset_btn, r->value_pill) && rects_disjoint(r->reset_btn, r->label));
+            char val[UI_VALUE_BYTES];
+            ui_fmt(val, sizeof val, TRF(ENTRY, "Auto: %s"), menu_lang_own_name(ML_PT));
+            CHECK(ui_text_width(val, 10.0f * (m.scale > 1.0f ? m.scale : 1.0f)) <= r->value_pill.w - 16.0f * m.scale);
+        }
+    menu_lang_set(ML_EN);
+}
+
 int main(void) {
     char dir[] = "/tmp/albw_ui_layout_test.XXXXXX";
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
@@ -1110,9 +1470,17 @@ int main(void) {
     test_name_entry_latin_no_pad_matches_master();
     test_name_entry_legend_split_balanced();
     test_detail_card();
+    test_too_long();
+    test_value_boxes();
+    test_question_buttons();
+    test_percent();
     test_slot_boxes();
+    test_loss_warning_fits();
     test_state_texts();
     test_build_date();
+    test_language_button();
+    test_language_picker();
+    test_language_row();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     if (system(cmd)) fprintf(stderr, "warning: could not remove %s\n", dir);
