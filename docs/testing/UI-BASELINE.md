@@ -40,7 +40,7 @@ checked by hand, using the checklist in section 5.
 **While a finger holds A, B, X or Y (Android; `vpad_test.c`):** the four buttons keep their place when the screen
 mode changes in the same window size, for example when another finger opens SCREEN, so the finger does not press
 a neighbour. They take the new mode's place when the last such finger is up. A rotation or resize lays them out
-anew.
+anew. Until then a button, mostly Y, can lie partly on the bottom screen; a new finger there is the stylus.
 
 ## 2. Android on-screen controls (automated: `ui_reach_test.c`)
 
