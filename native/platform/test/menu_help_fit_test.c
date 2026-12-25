@@ -56,6 +56,7 @@ int main(int argc, char **argv) {
                 UiMetrics m;
                 ui_compute_metrics(&m, screens[s].w, screens[s].h, screens[s].pd, screens[s].ds, scales[k],
                                    1, 0, 0, 0, 0, 0);
+                if (screens[s].pd == 1.0f) ui_metrics_phone(&m, screens[s].ds);   /* as every Android window is */
                 UiRowSpec sp[8];
                 memset(sp, 0, sizeof sp);
                 for (int i = 0; i < 8; i++) sp[i].enabled = 1;

@@ -3,6 +3,7 @@ package io.github.spacestate1.albwnative;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Display;
 import android.view.Surface;
 import org.libsdl.app.SDLActivity;
@@ -12,6 +13,7 @@ import org.libsdl.app.SDLActivity;
  *    game (libmain.so) at its fixed address;
  *  - albwRestart (menu: File > Reset game, native/platform/platform.c): RestartActivity, in a process
  *    of its own, ends this process and starts the game again;
+ *  - albwTextSize: how large Android's texts are now, for the menu's (native/platform/ui_draw.c);
  *  - the bottom screen on a second display (SecondScreen; native/platform/screen2.c): the game calls
  *    albwSecondScreen with layout.cfg's mode after registering the two natives below (libmain.so is not
  *    loaded by Java, so they cannot be found by name). Only integers cross: the game is hard-float.
@@ -25,6 +27,12 @@ public class ALBWActivity extends SDLActivity {
     public void albwChooseTextures() { textures.choose(); }
     public int albwPrepareTextures() { return textures.prepare(); }
     public int albwOpenTexture(String name) { return textures.open(name); }
+
+    /* the pixels of 1 sp times 100, by the display's density and the player's font size; asked of a text of 14 sp, as large as
+     * the menu's rows: Android 14 enlarges small texts more than large ones */
+    public int albwTextSize() {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, getResources().getDisplayMetrics()) * 100f / 14f);
+    }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {

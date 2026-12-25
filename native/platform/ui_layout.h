@@ -50,6 +50,7 @@ typedef struct {
     float safe_l, safe_t, safe_r, safe_b; /* safe area insets in px */
     UiBreakpoint bp;
     int has_touch;
+    int phone;            /* sized by ui_metrics_phone */
     float tab_label_em;   /* the widest section name at 1 px, set by the caller of ui_workspace_compute; 0: not known */
     float touch_px;       /* finger size for the header and the language picker (48 dp of the device); 0 without touch */
 } UiMetrics;
@@ -366,6 +367,10 @@ void ui_compute_metrics(UiMetrics *m, int fb_w, int fb_h,
                         float pixel_density, float display_scale,
                         int ui_scale_pct, int has_touch, int is_handheld,
                         int safe_l, int safe_t, int safe_r, int safe_b);
+
+/* ... and then the menu's own on Android (ui_draw.c ui_get_menu_metrics): sp_px: pixels of 1 sp, the player's font size in it;
+ * 0 or less: not known, nothing changes */
+void ui_metrics_phone(UiMetrics *m, float sp_px);
 
 void ui_workspace_compute(UiWorkspaceLayout *wl, const UiMetrics *m,
                           const UiRowSpec *specs, int row_count,
