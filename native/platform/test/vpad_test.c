@@ -192,6 +192,207 @@ static int tap_screen(uint32_t *keys, int *menu) {
     return tap(vp_btn[s].x, vp_btn[s].y, keys, menu);
 }
 
+/* the modes a held A B X Y button is taken through in one window size: single-screen with the top screen up, the
+ * bottom one, the bottom menu open, a second display, and two screens */
+enum { M_TOP, M_BOTTOM, M_MENU, M_S2, M_TWO, M_COUNT };
+static void set_mode(int m) {
+    g_layout_cfg.single_screen = m != M_TWO;
+    g_layout_cfg.show_bottom = m == M_BOTTOM;
+    t_overlay = m == M_MENU;
+    t_s2 = m == M_S2;
+    plat_layout_update();
+}
+static void face_places(float p[8]) {
+    static const char *const names[] = {"A", "B", "X", "Y"};
+    for (int i = 0; i < 4; i++) {
+        int b = find_btn(names[i]);
+        CHECK(b >= 0);
+        p[2 * i] = b < 0 ? 0 : vp_btn[b].x, p[2 * i + 1] = b < 0 ? 0 : vp_btn[b].y;
+    }
+}
+static int same_places(const float a[8], const float b[8]) {
+    for (int i = 0; i < 8; i++)
+        if (fabsf(a[i] - b[i]) > 0.01f) return 0;
+    return 1;
+}
+/* the A B X Y buttons as vpad_draw draws them: a lit one lies under (x, y) */
+static int lit_under(float x, float y) {
+    float idle = 1e9f;
+    vpad_draw();
+    for (int i = 2; i < t_ncircle; i++) idle = fminf(idle, t_circle[i].a);   /* 0, 1: the circle pad and its knob */
+    for (int i = 2; i < t_ncircle; i++)
+        if (t_circle[i].a > idle && hypotf(x - t_circle[i].x, y - t_circle[i].y) <= t_circle[i].r) return 1;
+    return 0;
+}
+
+/* a finger that holds A, B, X or Y keeps it when the mode changes under it (another finger opens SCREEN): the
+ * next movement of a pixel does not press a neighbour, the button is drawn where it is touched, slides go where
+ * they went, and the diamond takes the new mode's place once no finger holds one of the four */
+static void check_face_held(int ww, int wh) {
+    static const char *const names[] = {"A", "B", "X", "Y"};
+    float fresh[M_COUNT][8], now[8];
+    setup(ww, wh, 1, 0);
+    for (int m = 0; m < M_COUNT; m++) set_mode(m), face_places(fresh[m]);
+    for (int m = 0; m < M_COUNT; m++)
+        for (int to = 0; to < M_COUNT; to++) {
+            if (to == m) continue;
+            for (int n = 0; n < 4; n++) {
+                int bad = 0;
+                for (int k = 0; k < 16; k++) {   /* just inside the drawn edge, all round */
+                    setup(ww, wh, 1, 0);
+                    set_mode(m);
+                    const VBtn b = vp_btn[find_btn(names[n])];
+                    float dx = cosf(k * 0.3927f), dy = sinf(k * 0.3927f), x = b.x + dx * b.w * 0.49f, y = b.y + dy * b.w * 0.49f;
+                    if (x >= ww - 1 || vp_hit(x, y, 1) != find_btn(names[n])) continue;   /* cut off, or the stylus */
+                    SDL_FingerID id = t_finger++;
+                    finger(SDL_EVENT_FINGER_DOWN, id, x, y);
+                    set_mode(to);
+                    bad |= vpad_keys() != b.key || !lit_under(x, y);
+                    finger(SDL_EVENT_FINGER_MOTION, id, x - dx, y - dy);   /* a pixel, towards its middle */
+                    bad |= vpad_keys() != b.key;
+                    for (int o = 0; o < vp_nbtn; o++)   /* the other controls' centres are still theirs */
+                        bad |= !vp_btn[o].round && vp_hit(vp_btn[o].x, vp_btn[o].y, 1) != o;
+                    finger(SDL_EVENT_FINGER_MOTION, id, x, y);
+                    set_mode(m);   /* ... and back */
+                    finger(SDL_EVENT_FINGER_MOTION, id, x - dx, y - dy);   /* a pixel, towards its middle */
+                    bad |= vpad_keys() != b.key;
+                    set_mode(to);
+                    finger(SDL_EVENT_FINGER_UP, id, x, y);
+                    plat_layout_update();
+                    face_places(now);
+                    bad |= !same_places(now, fresh[to]);
+                }
+                if (bad) {
+                    fprintf(stderr, "vpad_test: [%s]: %s held from mode %d to mode %d does not stay\n", t_case, names[n], m, to);
+                    failures++;
+                }
+            }
+        }
+}
+
+/* the same with several fingers, a cancelled one, the stylus, a resize, and the controls hidden meanwhile */
+static void check_face_fingers(void) {
+    float top[8], menu[8], now[8];
+    snprintf(t_case, sizeof t_case, "16:9 held A B X Y, several fingers");
+    setup(1920, 1080, 1, 0);
+    face_places(top);
+    set_mode(M_MENU);
+    face_places(menu);
+    CHECK(!same_places(top, menu));   /* else this checks nothing */
+    set_mode(M_TOP);
+    finger(SDL_EVENT_FINGER_DOWN, 901, 1802, 638);   /* inside A, near B */
+    CHECK(vpad_keys() == KEY_A);
+    uint32_t keys;
+    int m;
+    CHECK(tap_screen(&keys, &m) == 1);   /* SCREEN: the bottom menu opens */
+    set_mode(M_MENU);
+    finger(SDL_EVENT_FINGER_MOTION, 901, 1801, 638);
+    CHECK(vpad_keys() == KEY_A);
+    finger(SDL_EVENT_FINGER_MOTION, 901, top[2], top[3]);   /* the slide to B, and on to Y */
+    CHECK(vpad_keys() == KEY_B);
+    finger(SDL_EVENT_FINGER_MOTION, 901, top[6], top[7]);
+    CHECK(vpad_keys() == KEY_Y);
+    /* a new finger on the bottom screen is the stylus, wherever the diamond is */
+    const LayoutRect *bt = &g_layout.r[SCREEN_BOTTOM];
+    int tx, ty;
+    finger(SDL_EVENT_FINGER_DOWN, 902, bt->x + bt->w - 1, top[7]);
+    CHECK(vpad_touch(&tx, &ty) == 1 && tx > 300 && vpad_keys() == KEY_Y);
+    /* a second one on X, where it is drawn: the diamond stays until both are gone, one lifted and one cancelled */
+    finger(SDL_EVENT_FINGER_DOWN, 903, top[4], top[5]);
+    CHECK(vpad_keys() == (KEY_Y | KEY_X));
+    finger(SDL_EVENT_FINGER_UP, 901, top[6], top[7]);
+    plat_layout_update();
+    face_places(now);
+    CHECK(vpad_keys() == KEY_X && same_places(now, top));
+    finger(SDL_EVENT_FINGER_CANCELED, 903, top[4], top[5]);
+    plat_layout_update();
+    face_places(now);
+    CHECK(vpad_keys() == 0 && same_places(now, menu));   /* the stylus alone does not hold it */
+    CHECK(vpad_touch(&tx, &ty) == 1);
+    finger(SDL_EVENT_FINGER_UP, 902, 0, 0);
+    /* a finger on another control does not hold it */
+    int r = find_btn("R");
+    finger(SDL_EVENT_FINGER_DOWN, 904, vp_btn[r].x, vp_btn[r].y);
+    set_mode(M_TOP);
+    face_places(now);
+    CHECK(vpad_keys() == KEY_R && same_places(now, top));
+    finger(SDL_EVENT_FINGER_UP, 904, 0, 0);
+    /* another window size (a resize, a rotation): laid out anew, the button still held */
+    static const int size[][2] = {{2400, 1080}, {1080, 1920}};
+    for (int i = 0; i < 2; i++) {
+        float want[8];
+        setup(size[i][0], size[i][1], 1, 0);
+        face_places(want);
+        setup(1920, 1080, 1, 0);
+        finger(SDL_EVENT_FINGER_DOWN, 905, 1802, 638);
+        t_ww = size[i][0], t_wh = size[i][1];
+        plat_layout_update();
+        face_places(now);
+        CHECK(vpad_keys() == KEY_A && same_places(now, want));
+        finger(SDL_EVENT_FINGER_UP, 905, 0, 0);
+    }
+    /* the controls switched off, or hidden by a controller, while A is held: let go, and back at the mode's place */
+    for (int how = 0; how < 2; how++) {
+        setup(1920, 1080, 1, 0);
+        finger(SDL_EVENT_FINGER_DOWN, 906, 1802, 638);
+        g_layout_cfg.touch_controls = how ? LAYOUT_TOUCH_AUTO : LAYOUT_TOUCH_OFF;
+        t_pads = how;
+        set_mode(M_MENU);
+        CHECK(vp_nbtn == 0 && vpad_keys() == 0);
+        finger(SDL_EVENT_FINGER_MOTION, 906, 1801, 638);
+        g_layout_cfg.touch_controls = LAYOUT_TOUCH_ON;
+        plat_layout_update();
+        face_places(now);
+        CHECK(vpad_keys() == 0 && same_places(now, menu));
+        finger(SDL_EVENT_FINGER_UP, 906, 0, 0);
+    }
+}
+
+/* a finger touching down anywhere in A, B, X or Y (its forgiving edge too) gets a button, not the stylus */
+static int face_clear(void) {
+    for (int i = 0; i < vp_nbtn; i++) {
+        const VBtn *b = &vp_btn[i];
+        if (!b->round) continue;
+        for (float y = floorf(b->y - b->w * 0.85f); y <= b->y + b->w * 0.85f; y++)
+            for (float x = floorf(b->x - b->w * 0.85f); x <= b->x + b->w * 0.85f; x++)
+                if (hypotf(x - b->x, y - b->y) < b->w * 0.85f && vp_hit(x, y, 1) == VP_STYLUS) return 0;
+    }
+    return 1;
+}
+
+/* a Custom layout with the bottom screen near the diamond's corners: the diamond is moved in, so that A is whole,
+ * exactly when no button's touch area comes onto the bottom screen there */
+static void check_face_custom(void) {
+    static const struct { float x, y, w, h; int moved; const char *what; } bt[] = {
+        {1220, 210, 320, 240, 1, "up and left, between X and Y"},
+        {1220, 280, 320, 240, 0, "the same, 70 lower: on Y's touch area"},
+        {1220, 740, 320, 240, 1, "down and left, between B and Y"},
+        {1220, 670, 320, 240, 0, "the same, 70 higher: on Y's touch area"},
+        {1460, 660, 80, 60, 0, "a small one inside the diamond's corner, on Y's and B's"},
+        {1300, 480, 320, 240, 0, "over Y"},
+        {1580, 0, 320, 240, 1, "above X"},
+    };
+    for (size_t n = 0; n < sizeof bt / sizeof bt[0]; n++) {
+        snprintf(t_case, sizeof t_case, "1920x1080 Custom, bottom screen %s", bt[n].what);
+        setup(1920, 1080, 0, 0);
+        g_layout_cfg.preset = LAYOUT_CUSTOM;
+        g_layout_cfg.custom[SCREEN_TOP] = (LayoutRect){0, 0, 1, 1};
+        g_layout_cfg.custom[SCREEN_BOTTOM] = (LayoutRect){bt[n].x / 1920, bt[n].y / 1080, bt[n].w / 1920, bt[n].h / 1080};
+        plat_layout_update();
+        int a = find_btn("A");
+        CHECK(a >= 0);
+        if (a < 0) continue;
+        int moved = vp_btn[a].x + vp_btn[a].w / 2 <= 1920;
+        CHECK(moved == bt[n].moved);
+        if (moved) CHECK(face_clear());
+        else {   /* moved in, it would not be clear */
+            for (int i = 0; i < vp_nbtn; i++)
+                if (vp_btn[i].round) vp_btn[i].x -= 28;
+            CHECK(!face_clear());
+        }
+    }
+}
+
 int main(void) {
     /* landscape phones (16:9, 19.5:9, 20:9, also at low resolutions) and tablets (4:3, 16:10) */
     static const struct { int w, h; const char *name; } sizes[] = {
@@ -304,6 +505,34 @@ int main(void) {
         CHECK(vp_nbtn == 0);
         unsetenv("ALBW_VPAD");
     }
+    /* every button whole in the window of a 20:9 phone (2244x1008) with its bars and camera cut-out taken off,
+     * where a side bar is too narrow for the A B X Y diamond. Not at every size: ui_reach_test's known gap K3 */
+    static const char *const whole[] = {"top screen up", "bottom screen up", "bottom menu open", "second display", "Top only"};
+    for (int st = 0; st < 5; st++) {
+        snprintf(t_case, sizeof t_case, "2131x891 %s%s", st < 4 ? "single-screen, " : "", whole[st]);
+        setup(2131, 891, st < 4, st == 1);
+        t_overlay = st == 2;
+        t_s2 = st == 3;
+        if (st == 4) g_layout_cfg.preset = LAYOUT_TOP_ONLY;
+        plat_layout_update();
+        CHECK(vp_nbtn >= 9);
+        for (int i = 0; i < vp_nbtn; i++) {
+            UiRect r = btn_rect(&vp_btn[i]);
+            if (r.x >= 0 && r.y >= 0 && r.x + r.w <= t_ww && r.y + r.h <= t_wh) continue;
+            fprintf(stderr, "vpad_test: [%s]: %s is cut off by the window's edge (%.1f,%.1f %.1fx%.1f)\n", t_case,
+                    vp_btn[i].label, r.x, r.y, r.w, r.h);
+            failures++;
+        }
+    }
+    /* A B X Y held while the mode changes, landscape and portrait */
+    for (size_t n = 0; n < sizeof sizes / sizeof sizes[0]; n++)
+        for (int turn = 0; turn < 2; turn++) {
+            int ww = turn ? sizes[n].h : sizes[n].w, wh = turn ? sizes[n].w : sizes[n].h;
+            snprintf(t_case, sizeof t_case, "%s %dx%d held A B X Y", sizes[n].name, ww, wh);
+            check_face_held(ww, wh);
+        }
+    check_face_fingers();
+    check_face_custom();
     /* portrait: both screens stacked under the controls' area overrides single-screen mode */
     static const int portrait[][2] = {{1080, 1920}, {1080, 2400}, {1536, 2048}};
     for (size_t n = 0; n < sizeof portrait / sizeof portrait[0]; n++) {

@@ -2,5 +2,7 @@
 <resources>
     <style name="AppTheme" parent="android:Theme.NoTitleBar.Fullscreen">
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <!-- shown beside the camera cut-out, where the game's surface does not reach -->
+        <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

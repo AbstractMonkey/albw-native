@@ -59,14 +59,17 @@ static void menu_touch_slider_tap_norm(float nx, float ny) { (void)nx; (void)ny;
 static void menu_touch_scroll_px(float dy) { (void)dy; }
 static void menu_touch_click_norm(float nx, float ny, int secondary) { (void)nx; (void)ny; (void)secondary; }
 #endif
-/* drawing (text metrics: the real ui_layout.c): the rounded boxes vpad_draw fills (their fill alpha) and the
- * labels it writes (their size) */
+/* drawing (text metrics: the real ui_layout.c): the rounded boxes and circles vpad_draw fills (their fill alpha)
+ * and the labels it writes (their size) */
 static struct { UiRect r; float a; } t_box[32];
+static struct { float x, y, r, a; } t_circle[32];
 static struct { char s[16]; float px; } t_text[32];
-static int t_nbox, t_ntext;
-static int ui_begin(int w, int h) { (void)w; (void)h; t_nbox = t_ntext = 0; return 1; }
+static int t_nbox, t_ncircle, t_ntext;
+static int ui_begin(int w, int h) { (void)w; (void)h; t_nbox = t_ncircle = t_ntext = 0; return 1; }
 static void ui_end(void) {}
-static void ui_circle(float cx, float cy, float r, UiCol c) { (void)cx; (void)cy; (void)r; (void)c; }
+static void ui_circle(float cx, float cy, float r, UiCol c) {
+    if (t_ncircle < 32) t_circle[t_ncircle].x = cx, t_circle[t_ncircle].y = cy, t_circle[t_ncircle].r = r, t_circle[t_ncircle++].a = c.a;
+}
 static void ui_circle_ring(float cx, float cy, float r, float w, UiCol c) { (void)cx; (void)cy; (void)r; (void)w; (void)c; }
 static void ui_round_rect(UiRect r, float rad, UiCol c) {
     (void)rad;

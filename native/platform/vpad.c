@@ -58,8 +58,17 @@ static void vp_add(float cx, float cy, float w, float h, uint32_t key, const cha
     vp_add_act(cx, cy, w, h, key, label, round, VP_GAME);
 }
 
-/* the A B X Y diamond around (cx, cy): r = button radius, d = distance from the centre */
-static void vp_face(float cx, float cy, float r, float d) {
+/* a finger holds A, B, X or Y (the only round buttons) */
+static int vp_face_held(void) {
+    for (int i = 0; i < vp_nf; i++)
+        if (vp_f[i].what >= 0 && vp_f[i].what < vp_nbtn && vp_btn[vp_f[i].what].round) return 1;
+    return 0;
+}
+
+/* the A B X Y diamond around (cx, cy): r = button radius, d = distance from the centre. keep: at the place it has now
+ * (vp_btn[3..6] in every layout, not yet written over) */
+static void vp_face(float cx, float cy, float r, float d, int keep) {
+    if (keep) { vp_nbtn += 4; return; }
     vp_add(cx + d, cy, 2 * r, 2 * r, KEY_A, "A", 1);
     vp_add(cx, cy + d, 2 * r, 2 * r, KEY_B, "B", 1);
     vp_add(cx, cy - d, 2 * r, 2 * r, KEY_X, "X", 1);
@@ -68,12 +77,15 @@ static void vp_face(float cx, float cy, float r, float d) {
 
 /* the screens' layout and the controls' places for a ww x wh window; replaces *l in portrait */
 static void vpad_layout(int ww, int wh, Layout *l) {
-    vp_ww = ww, vp_wh = wh;
-    vp_nbtn = 0;
-    vp_pr = 0;
     int show = vp_enabled();
     if (show != vp_shown) vp_nf = 0;   /* shown / hidden: fingers on controls that went away */
     vp_shown = show;
+    /* another mode in the same window (SCREEN opened by a second finger) does not move the diamond from under a finger
+     * that holds one of its buttons: the next movement would press a neighbour. It moves when the last one is up */
+    int keep = ww == vp_ww && wh == vp_wh && vp_face_held();
+    vp_ww = ww, vp_wh = wh;
+    vp_nbtn = 0;
+    vp_pr = 0;
     if (!show) return;
     vp_portrait = wh > ww;
     if (vp_portrait && !s2_active()) {   /* (bottom screen on a second display: the window keeps the top one) */
@@ -94,7 +106,7 @@ static void vpad_layout(int ww, int wh, Layout *l) {
         vp_add(0.15f * w, y0 + 0.08f * h, 0.24f * w, 0.09f * h, KEY_L, "L", 0);
         vp_add(0.85f * w, y0 + 0.08f * h, 0.24f * w, 0.09f * h, KEY_R, "R", 0);
         vp_px = 0.27f * w, vp_py = y0 + 0.50f * h, vp_pr = 0.15f * s;
-        vp_face(0.73f * w, y0 + 0.50f * h, 0.068f * s, 0.12f * s);
+        vp_face(0.73f * w, y0 + 0.50f * h, 0.068f * s, 0.12f * s, keep);
         vp_add(0.40f * w, y0 + 0.88f * h, 0.15f * w, 0.06f * h, KEY_SELECT, "SELECT", 0);
         vp_add(0.60f * w, y0 + 0.88f * h, 0.15f * w, 0.06f * h, KEY_START, "START", 0);
         return;
@@ -113,7 +125,19 @@ static void vpad_layout(int ww, int wh, Layout *l) {
     vp_add_act(side * 0.5f, 0.22f * h, side * 0.45f, 0.08f * h, 0, "MENU", 0, VP_MENU);
     vp_add(w - side * 0.5f, 0.10f * h, side * 0.75f, 0.10f * h, KEY_R, "R", 0);
     vp_px = side * 0.5f, vp_py = 0.55f * h, vp_pr = 0.30f * s;
-    vp_face(w - side * 0.5f, 0.55f * h, 0.13f * s, 0.23f * s);
+    float r = 0.13f * s, d = 0.23f * s, fx = w - side * 0.5f, fy = 0.55f * h;
+    vp_face(fx, fy, r, d, keep);
+    /* the diamond can be wider than its side bar: moved in then, so that A is whole, unless a button's touch area
+     * (1.7 r: vp_hit's forgiving edge) would come onto the bottom screen, where a finger is the stylus. By whole steps
+     * of 4 pixels, ui_reach_test's grid: the touch areas it counts for the other buttons do not shrink */
+    float in = ceilf((fx + d + r - w) / 4) * 4;
+    const LayoutRect *b = &l->r[SCREEN_BOTTOM];
+    int move = !keep && in > 0;
+    for (int i = vp_nbtn - 4; i < vp_nbtn && move && l->visible[SCREEN_BOTTOM]; i++) {
+        float x = vp_btn[i].x - in, y = vp_btn[i].y;   /* to the nearest point of the bottom screen */
+        move = hypotf(x - fmaxf(b->x, fminf(x, b->x + b->w)), y - fmaxf(b->y, fminf(y, b->y + b->h))) >= 1.7f * r;
+    }
+    for (int i = vp_nbtn - 4; i < vp_nbtn && move; i++) vp_btn[i].x -= in;
     vp_add(side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_SELECT, "SELECT", 0);
     vp_add(w - side * 0.5f, 0.92f * h, side * 0.6f, 0.08f * h, KEY_START, "START", 0);
     /* single-screen mode: SCREEN under R (as MENU is under L), sized like Select / Start. Start no longer

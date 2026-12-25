@@ -38,6 +38,11 @@ checked by hand, using the checklist in section 5.
 - There is no SCREEN button, because both screens are already up.
 - With the controls hidden (Off, or Auto with a controller), single-screen mode stays in effect.
 
+**While a finger holds A, B, X or Y (Android; `vpad_test.c`):** the four buttons keep their place when the screen
+mode changes in the same window size, for example when another finger opens SCREEN, so the finger does not press
+a neighbour. They take the new mode's place when the last such finger is up. A rotation or resize lays them out
+anew. Until then a button, mostly Y, can lie partly on the bottom screen; a new finger there is the stylus.
+
 ## 2. Android on-screen controls (automated: `ui_reach_test.c`)
 
 ### 2.1 What is covered
@@ -78,7 +83,7 @@ the test passed.
 |---|---|---|---|
 | K1 | Landscape with the Side by side, Large top, Picture-in-picture or Bottom only presets: the screens fill the width, so some controls sit over the bottom screen and cannot be pressed. Depending on the preset and size, any of them can be: the face buttons, L, R, SELECT, START, MENU or the circle pad. The Back gesture still opens the Esc menu. Only findings where the bottom screen takes the finger count as K1. | 699 | before #133 |
 | K2 | Foldable inner screen, portrait: the SELECT and START touch areas are about 10% short of the R5 minimum. | 68 | before #133 |
-| K3 | Wherever the side bar is narrower than the A B X Y diamond (16:9 and wider phones, tablets, single-screen, and portrait with a second display), A is drawn up to 18% of its width past the right edge (R4). The part inside the window still presses it. Moving or shrinking the diamond to fit costs other buttons touch area (PR #145 review). | 522 | before #133 |
+| K3 | Landscape, where the side bar is narrower than the A B X Y diamond and moving the diamond in would put the touch area of one of its buttons on the bottom screen: A is drawn up to 18% of its width past the right edge (R4). The part inside the window still presses it. It happens with Side by side, Large top, Picture-in-picture and Bottom only on nearly every shape, with the default and Custom layouts on square, 16:10, 5:3 and 16:9 windows, and in single-screen mode with the bottom screen or the bottom menu up on 16:9 and squarer windows. Shrinking the diamond to fit costs other buttons touch area (PR #145 review). Everywhere else (Top only, the top screen up, a second display, a bottom screen clear of the four touch areas) the diamond is moved in and A is whole. | 257 | before #133 |
 
 The test fails on any finding outside this list, and when a gap has more findings than its count: a change
 that moves more controls into a gap fails. It also fails when a known gap, or any rule, preset or control it

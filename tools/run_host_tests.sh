@@ -423,6 +423,14 @@ if handled != sum(want.values()):
                      f"missing: {[f for f, v in want.items() if not handled & v]}\n")
     sys.exit(1)
 
+# Beside a camera cut-out Android keeps the game's surface clear and shows the window background: the theme's own is
+# a grey-blue gradient
+theme = [s for s in ET.parse("packaging/android/res/values/styles.xml").getroot() if s.get("name") == "AppTheme"][0]
+bg = [i.text for i in theme if i.get("name") == "android:windowBackground"]
+if bg != ["@android:color/black"]:
+    sys.stderr.write(f"styles.xml: AppTheme's android:windowBackground is {bg}, expected ['@android:color/black']\n")
+    sys.exit(1)
+
 # Verify build_apk.sh version derivation and manifest rewrite logic on temporary copies
 repo_ver = open("VERSION", encoding="utf-8").read().strip()
 repo_parts = (repo_ver.split("-")[0].split("+")[0].split(".") + ["0", "0", "0"])[:3]
