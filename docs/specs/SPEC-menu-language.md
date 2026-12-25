@@ -1406,8 +1406,8 @@ come after about 45 s without a press and are the game's own task as play is, ha
 loaded, and after the return from the story, it is there; with the European and the American ROM. The game is asked once a frame,
 while its app core is held (`title_globe_frame`, after a state was loaded); every picture and `menu_run_end` go by that answer.
 
-**Size.** The name has 18 dp (17.9 px at 1280x720, 25.2 at 1920x1080), with touch 0.41 of a finger (20 sp), the globe 1.35 times what it
-would be beside letters of 13 dp, the box 1.8 times the letters' height. Both were smaller at first (13 dp, 0.30 of a finger); the owner found
+**Size.** The name has 18 dp (17.9 px at 1280x720, 25.2 at 1920x1080), with touch 0.41 of a finger (20 sp), the globe is about 1.15 times
+as wide as it was beside letters of 13 dp, the box 1.8 times the letters' height. Both were smaller at first (13 dp, 0.30 of a finger); the owner found
 the text too small and the globe a little. They grow no larger than the prompt's own (0.068 of its screen's height): so
 15 to 18 sp on an upright phone, 14 to 15 where a phone lying down shows both screens. With a controller an upright phone shows the button's "L3" too, in
 every language at that same size (PR 4 first made the name smaller for it, 14 to 16 sp in most languages, or left "L3" out).
