@@ -404,6 +404,25 @@ if vc != "1" or vn != "@VERSION@":
     sys.stderr.write(f"AndroidManifest.xml template expected versionCode='1', versionName='@VERSION@', got {vc!r}, {vn!r}\n")
     sys.exit(1)
 
+# A configuration change the game's activity does not take itself makes Android relaunch it, and SDL then ends the
+# process: progress since the last save is lost. Every change must be listed (values: ActivityInfo.CONFIG_*).
+want = {"mcc": 0x1, "mnc": 0x2, "locale": 0x4, "touchscreen": 0x8, "keyboard": 0x10, "keyboardHidden": 0x20,
+        "navigation": 0x40, "orientation": 0x80, "screenLayout": 0x100, "uiMode": 0x200, "screenSize": 0x400,
+        "smallestScreenSize": 0x800, "density": 0x1000, "layoutDirection": 0x2000, "colorMode": 0x4000,
+        "grammaticalGender": 0x8000, "fontWeightAdjustment": 0x10000000, "fontScale": 0x40000000,
+        "assetsPaths": 0x80000000}
+game = [a for a in root.iter("activity") if a.get(ns + "name", "").endswith(".ALBWActivity")][0]
+listed = game.get(ns + "configChanges", "")
+if listed.startswith("@integer/"):
+    ints = ET.parse("packaging/android/res/values/integers.xml").getroot()
+    handled = int([i.text for i in ints if i.get("name") == listed[len("@integer/"):]][0], 0)
+else:
+    handled = sum(want[f] for f in listed.split("|"))
+if handled != sum(want.values()):
+    sys.stderr.write(f"AndroidManifest.xml: ALBWActivity's configChanges {listed!r} is {handled:#x}, expected {sum(want.values()):#x}; "
+                     f"missing: {[f for f, v in want.items() if not handled & v]}\n")
+    sys.exit(1)
+
 # Verify build_apk.sh version derivation and manifest rewrite logic on temporary copies
 repo_ver = open("VERSION", encoding="utf-8").read().strip()
 repo_parts = (repo_ver.split("-")[0].split("+")[0].split(".") + ["0", "0", "0"])[:3]
@@ -589,6 +608,11 @@ suite_render_standalone() {
                 -o "$TMP/pmem_slot_test" || return 1
             "$TMP/pmem_slot_test" || return 1
         fi
+        # a terrain copy shows the fissure / event meshes the game's own model shows. -no-pie: game pointers are
+        # 32 bits; slot_load's log lines go to stderr, shown only when a check fails
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -fms-extensions -no-pie -Inative/include \
+            native/runtime/test/neighbour_flags_test.c native/assets/bch.c native/assets/texture.c -lm -o "$TMP/neighbour_flags_test$m" || return 1
+        "$TMP/neighbour_flags_test$m" 2>"$TMP/neighbour_flags.err" || { grep -v '^neighbours: ' "$TMP/neighbour_flags.err"; return 1; }
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/spec_key.c native/render/test/spec_key_test.c -lm -o "$TMP/spec_key_test$m" || return 1
         "$TMP/spec_key_test$m" || return 1
