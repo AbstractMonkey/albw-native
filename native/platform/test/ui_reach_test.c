@@ -65,7 +65,7 @@ static const struct {
      "stylus (Back still opens the menu)"},
     {"R5", 0, NULL, "fold inner", "SELECT START", 68, 0x59cd5e564e0cdde4ull,
      "K2: foldable inner screen, portrait: SELECT / START a little short"},
-    {"R4", 1, "side_by_side large_top pip bottom_only default custom single", NULL, "A", 258, 0x0ea39b7dde86e6edull,
+    {"R4", 1, "side_by_side large_top pip bottom_only default custom single", NULL, "A", 257, 0x6934ec93b27c25a0ull,
      "K3: landscape, side bars narrower than the face-button diamond, where moving it in would put a button's touch "
      "area on the bottom screen: A is up to 18% of its width past the right edge, and the part inside still presses it"},
 };
@@ -196,7 +196,7 @@ static float reach(int i, float x, float y, float dx, float dy, int stylus) {
 #define AREA_STEP 4
 #define NCTL (sizeof expect / sizeof expect[0] + 1)
 static const struct { const char *label; long long area; int none; } area_pin[NCTL] = {
-    {"L", 3563754, 12},      {"R", 3744998, 12},     {"A", 2136620, 54},    {"B", 2278354, 73},
+    {"L", 3563754, 12},      {"R", 3744998, 12},     {"A", 2136734, 54},    {"B", 2278354, 73},
     {"X", 2439270, 54},      {"Y", 2257456, 72},     {"SELECT", 2112413, 12}, {"START", 2096463, 19},
     {"MENU", 1693944, 48},   {"SCREEN", 216548, 0},  {"circle pad", 8824090, 74},
 };

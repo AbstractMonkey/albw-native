@@ -348,6 +348,51 @@ static void check_face_fingers(void) {
     }
 }
 
+/* a finger touching down anywhere in A, B, X or Y (its forgiving edge too) gets a button, not the stylus */
+static int face_clear(void) {
+    for (int i = 0; i < vp_nbtn; i++) {
+        const VBtn *b = &vp_btn[i];
+        if (!b->round) continue;
+        for (float y = floorf(b->y - b->w * 0.85f); y <= b->y + b->w * 0.85f; y++)
+            for (float x = floorf(b->x - b->w * 0.85f); x <= b->x + b->w * 0.85f; x++)
+                if (hypotf(x - b->x, y - b->y) < b->w * 0.85f && vp_hit(x, y, 1) == VP_STYLUS) return 0;
+    }
+    return 1;
+}
+
+/* a Custom layout with the bottom screen near the diamond's corners: the diamond is moved in, so that A is whole,
+ * exactly when no button's touch area comes onto the bottom screen there */
+static void check_face_custom(void) {
+    static const struct { float x, y, w, h; int moved; const char *what; } bt[] = {
+        {1220, 210, 320, 240, 1, "up and left, between X and Y"},
+        {1220, 280, 320, 240, 0, "the same, 70 lower: on Y's touch area"},
+        {1220, 740, 320, 240, 1, "down and left, between B and Y"},
+        {1220, 670, 320, 240, 0, "the same, 70 higher: on Y's touch area"},
+        {1460, 660, 80, 60, 0, "a small one inside the diamond's corner, on Y's and B's"},
+        {1300, 480, 320, 240, 0, "over Y"},
+        {1580, 0, 320, 240, 1, "above X"},
+    };
+    for (size_t n = 0; n < sizeof bt / sizeof bt[0]; n++) {
+        snprintf(t_case, sizeof t_case, "1920x1080 Custom, bottom screen %s", bt[n].what);
+        setup(1920, 1080, 0, 0);
+        g_layout_cfg.preset = LAYOUT_CUSTOM;
+        g_layout_cfg.custom[SCREEN_TOP] = (LayoutRect){0, 0, 1, 1};
+        g_layout_cfg.custom[SCREEN_BOTTOM] = (LayoutRect){bt[n].x / 1920, bt[n].y / 1080, bt[n].w / 1920, bt[n].h / 1080};
+        plat_layout_update();
+        int a = find_btn("A");
+        CHECK(a >= 0);
+        if (a < 0) continue;
+        int moved = vp_btn[a].x + vp_btn[a].w / 2 <= 1920;
+        CHECK(moved == bt[n].moved);
+        if (moved) CHECK(face_clear());
+        else {   /* moved in, it would not be clear */
+            for (int i = 0; i < vp_nbtn; i++)
+                if (vp_btn[i].round) vp_btn[i].x -= 28;
+            CHECK(!face_clear());
+        }
+    }
+}
+
 int main(void) {
     /* landscape phones (16:9, 19.5:9, 20:9, also at low resolutions) and tablets (4:3, 16:10) */
     static const struct { int w, h; const char *name; } sizes[] = {
@@ -487,6 +532,7 @@ int main(void) {
             check_face_held(ww, wh);
         }
     check_face_fingers();
+    check_face_custom();
     /* portrait: both screens stacked under the controls' area overrides single-screen mode */
     static const int portrait[][2] = {{1080, 1920}, {1080, 2400}, {1536, 2048}};
     for (size_t n = 0; n < sizeof portrait / sizeof portrait[0]; n++) {
