@@ -197,6 +197,7 @@ static uint64_t g_menu_opened_ns, g_input_ns;
 static int g_input_other;
 static char g_search_q[64];
 static UiWorkspaceLayout g_menu_wl;
+static int g_menu_wl_items[UI_MAX_VISIBLE_ROWS];
 static UiHeaderLayout g_menu_hdr;
 static int menu_row, saves, found, slides, binds;
 static int full, full_w, full_h, accepted;   /* accepted: the last plain row that was activated */
@@ -225,13 +226,14 @@ static void menu_update_sync(void) {}
 /* 100 x 100 pixels: the menu with the row in its middle, a slider in the row's right half for MI_ZOOM */
 static int menu_collect_items(int sec, int *out, int max_n);
 static void menu_lang_draw(const UiMetrics *m);
+static void menu_view_check(const UiMetrics *m);
 static int picker_open(void);
 static void full_draw(void) {
     UiMetrics m;
     static UiRowSpec specs[UI_MAX_VISIBLE_ROWS];
     int items[UI_MAX_VISIBLE_ROWS], n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     for (int i = 0; i < n; i++)
-        specs[i] = (UiRowSpec){ .kind = items[i] == MI_MENU_LANG ? UI_ROW_PICK : items[i] == MI_ZOOM ? UI_ROW_SLIDER : UI_ROW_ACTION, .enabled = 1, .has_slider = items[i] == MI_ZOOM };
+        g_menu_wl_items[i] = items[i], specs[i] = (UiRowSpec){ .kind = items[i] == MI_MENU_LANG ? UI_ROW_PICK : items[i] == MI_ZOOM ? UI_ROW_SLIDER : UI_ROW_ACTION, .enabled = 1, .has_slider = items[i] == MI_ZOOM };
 #ifdef ALBW_ANDROID
     int touch = 1;
 #else
@@ -241,6 +243,7 @@ static void full_draw(void) {
 #ifdef ALBW_ANDROID
     ui_metrics_phone(&m, full_ds);
 #endif
+    menu_view_check(&m);
     ui_workspace_compute(&g_menu_wl, &m, specs, n, g_menu_scroll_y, 3);
     static int sec = -1, sel;
     if (sec != g_menu_cur || sel != g_menu_sel) g_menu_scroll_y = ui_workspace_ensure_visible(&g_menu_wl, g_menu_sel, g_menu_scroll_y);
@@ -255,6 +258,7 @@ static void menu_draw(int ww, int wh) {
     if (full) { full_draw(); return; }
     g_menu_wl = (UiWorkspaceLayout){.m = {.fb_w = 100, .fb_h = 100}, .outer = {10, 10, 80, 80}, .body_clip = {10, 10, 80, 80}, .row_count = 1};
     g_menu_wl.rows[0].active = 1;
+    g_menu_wl_items[0] = menu_row;
     g_menu_wl.rows[0].row = (UiRect){20, 40, 60, 20};
     if (menu_row == MI_ZOOM) g_menu_wl.rows[0].slider_track = (UiRect){50, 40, 30, 20};
     g_menu_wl_valid = 1;
@@ -289,6 +293,7 @@ static void menu_accept(int mi, int dir) { menu_activate(mi, dir); }
 static int zoom = 50;
 static int *slider_ptr(int i, int *lo, int *hi, int *step) { *lo = 0, *hi = 100, *step = 1; return i == MI_ZOOM ? &zoom : NULL; }
 static void menu_slider_set(int i, int v) { (void)i; zoom = v, slides++; }
+static float uid_maxf(float a, float b) { return a > b ? a : b; }
 static float uid_clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static int input_capture(char *out, size_t n, uint32_t *id) {
     int r = captured;
@@ -1137,7 +1142,7 @@ static void test_picker_fingers(void) {
         EV(KEY(RETURN));
         later();
         STATE(ON_BUTTON, 1, ML_FR);
-        g_lang_down = ML_FR;
+        g_touch_down = (MenuTouch){MENU_TOUCH_PICKER, ML_FR, 0};
         ev(F_MOVE(fr)), ev(F_UP(fr));
         STATE(ON_BUTTON, 1, ML_FR);
         tap(g_lang_box.entry[ML_ZH]);

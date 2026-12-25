@@ -200,15 +200,16 @@ static int vpad_screen_tap(void) {
     return t;
 }
 
-/* the open menu: tap-on-release, vertical swipe scrolling, and immediate horizontal slider drag */
+/* the open menu: tap-on-release, vertical swipe scrolling, and immediate horizontal slider drag. A menu in another window or
+ * text size ends all three (menu.c menu_let_go) */
 static SDL_FingerID vp_m_fid;
-static int vp_m_active, vp_m_slider_row = -1, vp_m_scrolling;
+static int vp_m_active, vp_m_slider = -1, vp_m_scrolling;   /* vp_m_slider: whose slider (MI_*): its row can move */
 static uint64_t vp_m_down_ns;   /* when it went down: a tap's time */
 static float vp_m_start_x, vp_m_start_y, vp_m_last_y;
 
 static void vpad_menu_reset(void) {
     vp_m_active = 0;
-    vp_m_slider_row = -1;
+    vp_m_slider = -1;
     vp_m_scrolling = 0;
 }
 
@@ -228,21 +229,20 @@ static int vpad_menu_event(const SDL_Event *e) {
             vp_m_start_x = x;
             vp_m_start_y = y;
             vp_m_last_y = y;
-            vp_m_slider_row = -1;
+            vp_m_slider = -1;
             vp_m_scrolling = 0;
             int item = -1;
-            UiHitResult hr = menu_touch_hit_norm(x, y, &item);
-            if (hr.kind == UI_HIT_ROW_SLIDER && hr.index >= 0) {
-                vp_m_slider_row = hr.index;
-                menu_touch_slider_norm(hr.index, x);
+            if (menu_touch_hit_norm(x, y, &item).kind == UI_HIT_ROW_SLIDER) {
+                vp_m_slider = item;
+                menu_touch_slider_norm(item, x);
             }
         }
         return 1;
     }
     if (!vp_m_active || e->tfinger.fingerID != vp_m_fid) return 1;
     if (e->type == SDL_EVENT_FINGER_MOTION) {
-        if (vp_m_slider_row >= 0) {
-            menu_touch_slider_norm(vp_m_slider_row, x);
+        if (vp_m_slider >= 0) {
+            menu_touch_slider_norm(vp_m_slider, x);
         } else {
             float dy = y - vp_m_start_y;
             float ady = dy < 0.0f ? -dy : dy;
@@ -259,7 +259,7 @@ static int vpad_menu_event(const SDL_Event *e) {
         return 1;
     }
     /* SDL_EVENT_FINGER_UP */
-    if (vp_m_slider_row < 0 && !vp_m_scrolling) {
+    if (vp_m_slider < 0 && !vp_m_scrolling) {
         g_input_ns = vp_m_down_ns;
         menu_touch_click_norm(x, y, 0);
     }

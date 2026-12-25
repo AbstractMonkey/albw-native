@@ -85,6 +85,7 @@ static int g_confirm_other;           /* such a key would have answered the ques
 static int g_hover_row = -1;
 static int g_hover_sec = -1;
 static float g_menu_scroll_y;
+static UiRect g_confirm_at;           /* the Confirm button of the question in the last picture that asked one */
 static int g_slider_drag_mi = -1;
 static int g_scroll_drag;
 static uint64_t g_menu_opened_ns;               /* menu_run_begin(): when the menu opened */
@@ -95,6 +96,7 @@ static int g_input_hint_kind = 2; /* 0 = keyboard, 1 = gamepad, 2 = touch */
 static int g_input_hint_kind;     /* 0 = keyboard, 1 = gamepad, 2 = touch */
 #endif
 static UiWorkspaceLayout g_menu_wl;
+static int g_menu_wl_items[UI_MAX_VISIBLE_ROWS];   /* whose its rows are */
 static int g_menu_wl_valid;
 static int g_menu_ensured_sec = -1;
 static int g_menu_ensured_sel = -1;
@@ -2640,6 +2642,14 @@ static int menu_confirm_visible(int ww, int wh) {
            menu_in_view(rl->confirm_btn, rl->confirm_btn.w * 0.5f, rl->confirm_btn.h * 0.75f, ww, wh);
 }
 
+/* the picture asks the question with its buttons in another place than the last one did (the text size, a turned phone): a
+ * press on its way there was aimed at the old picture, so its time starts again */
+static void menu_confirm_moved(void) {
+    UiRect b = g_menu_wl.rows[g_menu_sel].confirm_btn, a = g_confirm_at;
+    if (b.x != a.x || b.y != a.y || b.w != a.w || b.h != a.h) g_confirm_shown_ns = 0;
+    g_confirm_at = b;
+}
+
 /* The menu's window has had its swap (swapped: SDL's answer). The question in the picture is seen from now on, if the
  * picture has got there; if not, its time starts again. A swap that has not worked once since the menu opened may only
  * say so (a driver's wrong answer): then the question is taken for seen 2 s later, or from the first swap that works */
@@ -2728,6 +2738,38 @@ static MENU_NOINLINE void menu_switch(int d) {
     g_menu_sel = 0;
     g_menu_lang_focus = 0;
     g_menu_scroll_y = 0.0f;
+}
+
+/* The item of a row as it is drawn. -1: none, or the list has changed since: the press was aimed at a row that another one
+ * has replaced */
+static int menu_row_item(int row, const int *items, int n) {
+    return row >= 0 && row < n && row < g_menu_wl.row_count && g_menu_wl_items[row] == items[row] ? items[row] : -1;
+}
+
+/* a held slider follows the pointer, wherever its row has gone; not in another section */
+static MENU_NOINLINE void menu_slider_drag(int mi, float mx) {
+    int lo, hi, step;
+    for (int r = 0; r < g_menu_wl.row_count; r++) {
+        UiRect tr = g_menu_wl.rows[r].slider_track;
+        if (g_menu_wl_items[r] != mi || tr.w <= 0.0f) continue;
+        if (slider_ptr(mi, &lo, &hi, &step)) menu_slider_set(mi, lo + (int)((float)(hi - lo) * uid_clampf((mx - tr.x) / tr.w, 0.0f, 1.0f) + 0.5f));
+        return;
+    }
+}
+
+/* What is held, a finger or the mouse button, does nothing any more until it is let go: the window or the text size is another
+ * one, and with it what is under that place, or which value. (Not for the menu size: its slider is dragged) */
+static void menu_let_go(void) {
+    g_slider_drag_mi = -1;
+    g_scroll_drag = 0;
+#ifdef ALBW_ANDROID
+    vpad_menu_reset();
+#endif
+}
+/* before each picture (m: its sizes) */
+static MENU_NOINLINE void menu_view_check(const UiMetrics *m) {
+    const UiMetrics *was = &g_menu_wl.m;
+    if (m->fb_w != was->fb_w || m->fb_h != was->fb_h || uid_maxf(m->scale_100 - was->scale_100, was->scale_100 - m->scale_100) > 0.001f) menu_let_go();
 }
 
 static int menu_in_rect(UiRect r, float mx, float my) { return mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h; }
@@ -2913,43 +2955,46 @@ static MENU_NOINLINE int menu_lang_button_event(const SDL_Event *e) {
 
 /* ------------------------------------------------------------------ Touch Bridge (used by vpad.c) */
 #ifdef ALBW_ANDROID
-static int g_lang_down;   /* what of the picker the finger went down on (ui_lang_picker_hit) */
-static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *out_item) {
-    UiHitResult r = { UI_HIT_NONE, -1, 0.0f };
-    if (out_item) *out_item = -1;
-    if (g_lang_pick) {   /* asked as the finger goes down; nothing of the menu is under it */
-        g_lang_down = g_lang_box_valid ? ui_lang_picker_hit(&g_lang_box, nx * (float)g_menu_wl.m.fb_w, ny * (float)g_menu_wl.m.fb_h)
-                                       : UI_PICK_NONE;
-        return r;
+/* What a tap at a place would do: the kind of thing under it, whose it is, and what it does now. A tap is one only where the
+ * finger is lifted over the same as it went down on, however the menu has changed meanwhile (menu_touch_click_norm) */
+typedef struct { int kind, id, now; } MenuTouch;
+enum { MENU_TOUCH_LANG = UI_HIT_BODY + 1, MENU_TOUCH_SEARCH, MENU_TOUCH_RESULT, MENU_TOUCH_PICKER };
+static MenuTouch g_touch_down;   /* what the finger went down on */
+static MENU_NOINLINE MenuTouch menu_touch_at(float mx, float my, const UiHitResult *hr) {
+    MenuTouch t = { UI_HIT_NONE, -1, 0 };
+    if (g_lang_pick) {   /* nothing of the menu is under it */
+        t.kind = MENU_TOUCH_PICKER, t.id = g_lang_box_valid ? ui_lang_picker_hit(&g_lang_box, mx, my) : UI_PICK_NONE;
+        return t;
     }
-    if (!g_menu_wl_valid) return r;
-    float mx = nx * (float)g_menu_wl.m.fb_w;
-    float my = ny * (float)g_menu_wl.m.fb_h;
-    r = ui_workspace_hit(&g_menu_wl, mx, my);
-    if (g_search_on && r.kind == UI_HIT_ROW_SLIDER) r.kind = UI_HIT_ROW;   /* search results jump, never drag */
-    if (out_item && r.index >= 0) {
+    if (!g_menu_wl_valid) return t;
+    if (menu_hit_lang(mx, my)) t.kind = MENU_TOUCH_LANG;
+    else if (menu_hit_search_pill(mx, my)) t.kind = MENU_TOUCH_SEARCH, t.now = g_search_on;
+    else if (hr->kind >= UI_HIT_ROW && hr->kind <= UI_HIT_ROW_CANCEL) {
         int items[UI_MAX_VISIBLE_ROWS];
         int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
-        if (r.index < n) *out_item = items[r.index];
-    }
+        t.id = menu_row_item(hr->index, items, n);
+        if (t.id < 0) return t;
+        t.kind = g_search_on ? MENU_TOUCH_RESULT : hr->kind == UI_HIT_ROW_VALUE ? UI_HIT_ROW : (int)hr->kind;
+        t.now = g_confirm_mi == t.id;   /* a row asks its question, or its words do nothing */
+    } else if (hr->kind == UI_HIT_PREVIEW) {   /* the zoom's, else the screen's; the card's does nothing */
+        t.kind = hr->kind, t.now = g_slot_preview_shown ? 1 : g_menu_cur == UI_SEC_DISPLAY ? 2 + g_menu_sel : 0;
+    } else t.kind = hr->kind, t.id = hr->index;
+    return t;
+}
+
+/* a finger goes down. A slider's row: it follows the finger from now on (out_item), and there is no tap */
+static MENU_NOINLINE UiHitResult menu_touch_hit_norm(float nx, float ny, int *out_item) {
+    float mx = nx * (float)g_menu_wl.m.fb_w;
+    float my = ny * (float)g_menu_wl.m.fb_h;
+    UiHitResult r = ui_workspace_hit(&g_menu_wl, mx, my);
+    g_touch_down = menu_touch_at(mx, my, &r);
+    r.kind = g_touch_down.kind == UI_HIT_ROW_SLIDER ? UI_HIT_ROW_SLIDER : UI_HIT_NONE;
+    if (out_item) *out_item = r.kind == UI_HIT_ROW_SLIDER ? g_touch_down.id : -1;
     return r;
 }
 
-static MENU_NOINLINE void menu_touch_slider_norm(int row_idx, float nx) {
-    if (!g_menu_wl_valid || row_idx < 0 || row_idx >= g_menu_wl.row_count) return;
-    int items[UI_MAX_VISIBLE_ROWS];
-    int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
-    if (row_idx >= n) return;
-    int mi = items[row_idx];
-    UiRect tr = g_menu_wl.rows[row_idx].slider_track;
-    if (tr.w <= 0.0f) return;
-    float mx = nx * (float)g_menu_wl.m.fb_w;
-    float t = uid_clampf((mx - tr.x) / tr.w, 0.0f, 1.0f);
-    int lo, hi, step;
-    if (slider_ptr(mi, &lo, &hi, &step)) {
-        int val = lo + (int)((float)(hi - lo) * t + 0.5f);
-        menu_slider_set(mi, val);
-    }
+static MENU_NOINLINE void menu_touch_slider_norm(int mi, float nx) {
+    if (g_menu_wl_valid) menu_slider_drag(mi, nx * (float)g_menu_wl.m.fb_w);
 }
 
 static MENU_NOINLINE void menu_touch_scroll_px(float dy_norm) {
@@ -2962,11 +3007,13 @@ static MENU_NOINLINE void menu_touch_scroll_px(float dy_norm) {
 static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secondary) {
     float mx = nx * (float)g_menu_wl.m.fb_w;
     float my = ny * (float)g_menu_wl.m.fb_h;
+    UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
+    MenuTouch t = menu_touch_at(mx, my, &hr);
+    if (t.kind == UI_HIT_NONE || t.kind != g_touch_down.kind || t.id != g_touch_down.id || t.now != g_touch_down.now) return;
     if (g_lang_pick) {
-        if (g_lang_box_valid && ui_lang_picker_hit(&g_lang_box, mx, my) == g_lang_down) menu_lang_click(mx, my);
+        menu_lang_click(mx, my);
         return;
     }
-    if (!g_menu_wl_valid) return;
     if (menu_hit_lang(mx, my)) {
         menu_lang_open(1);
         return;
@@ -2976,7 +3023,6 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
         else menu_search_pad();
         return;
     }
-    UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
     int items[UI_MAX_VISIBLE_ROWS];
     int n = menu_collect_items(g_menu_cur, items, UI_MAX_VISIBLE_ROWS);
     if (g_search_on && hr.index >= 0 && hr.index < n && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) {
@@ -3007,10 +3053,6 @@ static MENU_NOINLINE void menu_touch_click_norm(float nx, float ny, int is_secon
         break;
     case UI_HIT_ROW_INC:
         if (hr.index >= 0 && hr.index < n) { g_menu_sel = hr.index; menu_activate(items[hr.index], 1); }
-        break;
-    case UI_HIT_ROW_SLIDER:
-        g_menu_sel = hr.index;
-        menu_touch_slider_norm(hr.index, nx);
         break;
     case UI_HIT_ROW_VALUE:
     case UI_HIT_ROW:
@@ -3173,7 +3215,7 @@ static MENU_NOINLINE int menu_search_event(const SDL_Event *e, const int *items,
         }
         UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
         if (hr.index >= 0 && hr.index < n && hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) {
-            if (e->button.button == SDL_BUTTON_LEFT) menu_search_jump(items[hr.index]);
+            if (e->button.button == SDL_BUTTON_LEFT && menu_row_item(hr.index, items, n) >= 0) menu_search_jump(items[hr.index]);
             return 1;
         }
         return 0;
@@ -3466,16 +3508,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
         {
             float mx = e->motion.x * pd, my = e->motion.y * pd;
             if (g_slider_drag_mi >= 0) {
-                for (int r = 0; r < g_menu_wl.row_count && r < n; r++) {
-                    if (items[r] == g_slider_drag_mi && g_menu_wl.rows[r].slider_track.w > 0.0f) {
-                        UiRect tr = g_menu_wl.rows[r].slider_track;
-                        float t = uid_clampf((mx - tr.x) / tr.w, 0.0f, 1.0f);
-                        int lo, hi, step;
-                        if (slider_ptr(g_slider_drag_mi, &lo, &hi, &step))
-                            menu_slider_set(g_slider_drag_mi, lo + (int)((float)(hi - lo) * t + 0.5f));
-                        break;
-                    }
-                }
+                menu_slider_drag(g_slider_drag_mi, mx);
                 return;
             }
             if (g_scroll_drag && g_menu_wl.scrollbar_track.h > 0.0f) {
@@ -3508,7 +3541,10 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
                 return;
             }
             UiHitResult hr = ui_workspace_hit(&g_menu_wl, mx, my);
-            if (hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) g_menu_lang_focus = 0;
+            if (hr.kind >= UI_HIT_ROW && hr.kind <= UI_HIT_ROW_CANCEL) {
+                if (menu_row_item(hr.index, items, n) < 0) return;
+                g_menu_lang_focus = 0;
+            }
             switch (hr.kind) {
             case UI_HIT_OUTSIDE:
             case UI_HIT_CLOSE:
@@ -3583,6 +3619,7 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             plat_window_geom_event(e->window.windowID);
             if (!g_separate) plat_layout_update();
+            if (e->type != SDL_EVENT_WINDOW_MOVED) menu_let_go();   /* what comes in this poll is for the new window already */
         }
         if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
             plat_check_display_vsync();
@@ -3718,7 +3755,9 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     else if (g_layout_cfg.preset == LAYOUT_BOTTOM_ONLY) prev_mask = 2;
     if (plat_widescreen_effective()) prev_mask |= UI_PREVIEW_WIDESCREEN;
 
+    menu_view_check(&m);
     menu_place_rows(&m, specs, n, prev_mask);
+    memcpy(g_menu_wl_items, items, (size_t)n * sizeof *items);
 
     float dp = m.scale;
     float body_px = m.body_px;
@@ -4007,6 +4046,7 @@ static MENU_NOINLINE void menu_draw(int ww, int wh) {
     if (g_lang_pick) menu_lang_draw(&m);
     ui_end();
     g_confirm_drawn = g_confirm_mi < 0 ? 0 : 1 + menu_confirm_visible(ww, wh);
+    if (g_confirm_drawn) menu_confirm_moved();
     plat_qol_menu_drawn(g_menu_wl.m.fb_w, g_menu_wl.m.fb_h);   /* ALBW_QOL_SCRIPT (debug) */
 }
 
