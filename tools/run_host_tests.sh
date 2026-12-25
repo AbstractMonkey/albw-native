@@ -589,6 +589,11 @@ suite_render_standalone() {
                 -o "$TMP/pmem_slot_test" || return 1
             "$TMP/pmem_slot_test" || return 1
         fi
+        # a terrain copy shows the fissure / event meshes the game's own model shows. -no-pie: game pointers are
+        # 32 bits; slot_load's log lines go to stderr, shown only when a check fails
+        clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing -fms-extensions -no-pie -Inative/include \
+            native/runtime/test/neighbour_flags_test.c native/assets/bch.c native/assets/texture.c -lm -o "$TMP/neighbour_flags_test$m" || return 1
+        "$TMP/neighbour_flags_test$m" 2>"$TMP/neighbour_flags.err" || { grep -v '^neighbours: ' "$TMP/neighbour_flags.err"; return 1; }
         clang -m"$m" -std=gnu11 -O1 -Wall -Wextra -Werror -fno-strict-aliasing \
             native/render/spec_key.c native/render/test/spec_key_test.c -lm -o "$TMP/spec_key_test$m" || return 1
         "$TMP/spec_key_test$m" || return 1

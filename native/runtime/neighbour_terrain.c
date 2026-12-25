@@ -34,7 +34,10 @@
  *   5. place: model+0x80 (3x4 local matrix) = translation to the area's centre, +0x164 |=
  *      0x40000000 (matrix changed), 004CEAF0 (world matrix). A terrain model's matrix is a
  *      plain translation (measured on FieldLight24/25 terrain) to the course position + the
- *      stage file's offset of the model (field_areas.h x / z, the centre of its square).
+ *      stage file's offset of the model (field_areas.h x / z, the centre of its square);
+ *   6. meshes: a model starts with every mesh shown; MapField's constructor then hides the
+ *      fissures that are not open yet (004D18B4) and one half of the before / after pairs
+ *      (001340A4) by event flags, and so does show_event_meshes.
  *
  * Removal: model destructor (vtable slot 0, 004D0A60: unlinks it from the scene list, the
  * render list and the list-draw registry), resource deleting destructor (vtable +0xC,
@@ -105,6 +108,10 @@ int func_0023387C(void *res, void *heap);         /* BCH resource set-up */
 uint32_t func_00533400(void *res, route_safestr *name); /* model resource by name */
 uint32_t func_002C2D00(void *arg);                /* ModelFactory::create */
 void func_004CEAF0(int model);                    /* model: world matrix from +0x80 */
+void func_004D18B4(int model);                    /* shows slit_on* or slit_off* meshes (data_00709C38) */
+void func_001340A4(uint32_t unused, int model, uint32_t after); /* shows after* or before* meshes */
+_Bool func_00584B94(uint32_t flags, uint32_t id); /* is event flag `id` set */
+extern uint32_t data_0070B728[];                  /* -> the event flags */
 
 typedef void (*vfn_do_create)(void *self, void *data, uint32_t size, void *heap);
 typedef void (*vfn_self)(void *self);
@@ -435,6 +442,15 @@ static void slot_free(NtSlot *s, const char *why) {
     s->area = -1;
 }
 
+/* Show the meshes the game's own model of the area shows, as MapField's constructor does (004D1E9C).
+ * Fissures (event flag 510, kept by the scene start in data_00709C38) only in Hyrule: the game never
+ * hides Lorule's slit_on* meshes. Without this a copy drew the stones of every closed fissure through
+ * the game's plain wall, and Ravio's shop sign on Link's House from the start. */
+static void show_event_meshes(const FieldArea *a, uint32_t model) {
+    if (a->course == COURSE_FIELD_LIGHT) func_004D18B4((int)model);
+    if (a->event) func_001340A4(0, (int)model, func_00584B94(data_0070B728[0], (uint32_t)a->event));
+}
+
 /* create area `ai`'s terrain model in slot s; 0 = ok */
 /* At normal zoom preserve the overlap strip, including shoreline and
  * water triangles which span the seam. Zoomed-out tiles still need clipping. */
@@ -510,6 +526,7 @@ static int slot_load(NtSlot *s, int ai) {
         l[11] = a->z;
         RF(m, M_FLAGS, uint32_t) |= M_FLAG_DIRTY;
         func_004CEAF0((int)model);
+        show_event_meshes(a, model);
     }
     func_0010983C(heap_mgr(), prev);
     free(bch);
