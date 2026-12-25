@@ -1677,6 +1677,20 @@ static void test_held_button(void) {
     size(1280, 420);
     RUN(MI_VOLUME, EVENTS(CLICK(top), FRAME_VIEW(10, 1280, 440, 1.0f), DRAG(top.x, bar.y + bar.h * 0.6f), FRAME(10)));
     CHECK(g_menu_scroll_y < bar.h * 0.1f);
+    /* separate windows: the other one gets another size, whose place and pixels are not the menu's; the scroll bar too */
+    g_separate = 1, win_bottom = &window2;
+    size(1280, 720);
+    static const int types[] = {SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED};
+    for (int k = 0; k < 4; k++) {
+        const SDL_Event sized = {.type = types[k & 1], .window = {k < 2 ? 2 : 1}};
+        dragged = run_from(&cfg, MI_CONTRAST, EVENTS(CLICK(left), sized, DRAG(rx, y)));
+        if ((dragged.cfg.contrast > held.cfg.contrast) != (k < 2)) FAIL("window %d has another size: the menu's slider goes from %d to %d", k < 2 ? 2 : 1, held.cfg.contrast, dragged.cfg.contrast);
+        size(1280, 420);
+        RUN(MI_VOLUME, EVENTS(CLICK(top), sized, DRAG(top.x, bar.y + bar.h * 0.6f), FRAME(10)));
+        CHECK((g_menu_scroll_y > bar.h * 0.1f) == (k < 2));
+        size(1280, 720);
+    }
+    g_separate = 0, win_bottom = NULL;
     /* the menu's own size by its slider: the button holds it while everything moves */
     size(1280, 720);
     RUN(MI_UI_SCALE, NULL, 0);

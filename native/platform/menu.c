@@ -3693,7 +3693,8 @@ static MENU_NOINLINE void menu_event(const SDL_Event *e) {
             e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
             plat_window_geom_event(e->window.windowID);
             if (!g_separate) plat_layout_update();
-            if (e->type != SDL_EVENT_WINDOW_MOVED) menu_let_go();   /* what comes in this poll is for the new window already */
+            /* what comes in this poll is for the new window already; the other window of two is not the menu's */
+            if (e->type != SDL_EVENT_WINDOW_MOVED && (!mwid || e->window.windowID == mwid)) menu_let_go();
         }
         if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED)
             plat_check_display_vsync();
