@@ -1757,6 +1757,27 @@ static void test_save_sets(void) {
     CHECK(restarts == 1 && LIVE("a0", "a1", "common"));
 }
 
+/* A low window and a large menu: the question's row is as high as the list. The list stands still then, or the question's time
+ * would begin again with each picture */
+static void test_low_window(void) {
+    static const struct { int w, h; float ds; int scale, lang, mi; } at_low[] = {
+        {640, 278, 1.25f, 150, ML_EN, MI_QUIT}, {640, 270, 1.25f, 145, ML_EN, MI_RESET}, {640, 228, 1.25f, 150, ML_EN, MI_RESET},
+        {1280, 256, 1.25f, 150, ML_FR, MI_QUIT}, {1920, 276, 1.5f, 150, ML_DE, MI_QUIT}, {1280, 240, 1.0f, 150, ML_EN, MI_QUIT}};
+    LayoutConfig keep = g_layout_cfg;
+    for (size_t i = 0; i < sizeof at_low / sizeof *at_low; i++) {
+        int mi = at_low[i].mi;
+        g_layout_cfg.ui_scale = at_low[i].scale;
+        menu_lang_set(at_low[i].lang);
+        view((float)at_low[i].w, (float)at_low[i].h, at_low[i].ds);
+        RUN(mi, EVENTS(KEY(RETURN), FRAME(100), FRAME(100), FRAME(100), FRAME(100), FRAME(100), KEY(RETURN)));
+        if (acted(mi) != 1) FAIL("%dx%d at %.2f, menu size %d%%: the answer to row %d did nothing", at_low[i].w, at_low[i].h,
+                                 (double)at_low[i].ds, at_low[i].scale, mi);
+    }
+    g_layout_cfg = keep;
+    menu_lang_set(ML_EN);
+    view(1280, 720, 1.0f);
+}
+
 int main(void) {
     signal(SIGXFSZ, SIG_IGN);
     snprintf(dir, sizeof dir, "/tmp/menu_confirm_test.XXXXXX");
@@ -1784,6 +1805,7 @@ int main(void) {
     test_held_button();
 #endif
     test_moved_question();
+    test_low_window();
     test_new_sizes();
     test_save_sets();
     char cmd[100];

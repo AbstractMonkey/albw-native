@@ -300,6 +300,13 @@ static void test_responsive_breakpoints_and_hit(void) {
             float sy3 = ui_workspace_ensure_visible(&wl, 3, 0.0f);
             UiWorkspaceLayout wl3;
             ui_workspace_compute(&wl3, &m, specs, 16, sy3, 3);
+            CHECK(ui_workspace_ensure_visible(&wl3, 3, wl3.scroll_y) == wl3.scroll_y);
+            UiWorkspaceLayout low = wl3;   /* a list lower than the row */
+            low.body_clip.h = low.rows[3].row.h * 0.9f, low.max_scroll_y += wl3.body_clip.h;
+            float sy4 = ui_workspace_ensure_visible(&low, 3, 0.0f), by = low.scroll_y - sy4;
+            low.scroll_y = sy4;
+            for (int j = 0; j < low.row_count; ++j) low.rows[j].row.y += by;
+            CHECK(ui_workspace_ensure_visible(&low, 3, sy4) == sy4);
             const UiRowLayout *cr3 = &wl3.rows[3];
             CHECK(cr3->active && rect_inside(cr3->row, wl3.body_clip));
             CHECK(ui_workspace_hit(&wl3, cr3->confirm_btn.x + 4, cr3->confirm_btn.y + 4).kind == UI_HIT_ROW_CONFIRM);

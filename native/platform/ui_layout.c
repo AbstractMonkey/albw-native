@@ -1799,10 +1799,11 @@ UI_NOINLINE float ui_workspace_ensure_visible(const UiWorkspaceLayout *wl, int r
     float bpad = (wl->m.dp_h < 320.0f ? 4.0f : 8.0f) * wl->m.scale;
     float row_top = wl->rows[row_idx].row.y - wl->body_clip.y + wl->scroll_y;
     float row_bot = row_top + wl->rows[row_idx].row.h + bpad;
-    if (row_top - bpad < scroll_y)
-        scroll_y = ui_maxf(0.0f, row_top - bpad);
-    else if (row_bot > scroll_y + wl->body_clip.h)
-        scroll_y = row_bot - wl->body_clip.h;
+    /* a row that is too high for the list with its margins: its middle. The answer is the same for the scroll it gives, but for
+     * the rounding: the list stands still, and a question in it can be read and answered */
+    float top = row_top - bpad, low = row_bot - wl->body_clip.h;
+    float want = low > top ? (top + low) * 0.5f : ui_clampf(scroll_y, low, top);
+    if (want < scroll_y - 0.05f || want > scroll_y + 0.05f) scroll_y = want;
     return ui_clampf(scroll_y, 0.0f, wl->max_scroll_y);
 }
 
