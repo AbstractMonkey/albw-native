@@ -1409,8 +1409,9 @@ while its app core is held (`title_globe_frame`, after a state was loaded); ever
 **Size.** The name has 18 dp (17.9 px at 1280x720, 25.2 at 1920x1080), with touch 0.41 of a finger (20 sp), the globe 1.35 times what it
 would be beside letters of 13 dp, the box 1.8 times the letters' height. Both were smaller at first (13 dp, 0.30 of a finger); the owner found
 the text too small and the globe a little. They grow no larger than the prompt's own (0.068 of its screen's height): so
-17 to 18 sp on an upright phone, 14 where a phone lying down shows both screens. Two sizes go before that limit: the 13 dp (0.30 of a
-finger) of before, and on Android the menu's rows (4.4), which the name is not below wherever there is room, also at a larger font size
+15 to 18 sp on an upright phone, 14 to 15 where a phone lying down shows both screens. With a controller the button's "L3" goes before
+larger letters: there an upright phone keeps the name at 14 to 16 sp in most languages, or shows it large without "L3".
+Two sizes go before the prompt's limit: the 13 dp (0.30 of a finger) of before, and on Android the menu's rows (4.4), which the name is not below wherever there is room, also at a larger font size
 of the system. Where one of them is larger than the prompt, so is the name: by up to a tenth on phones (简体中文 upright in
 widescreen: 45 px beside 41), by more on nearly square windows and foldables, where it was so before.
 
