@@ -1158,6 +1158,69 @@ static void test_moved_question(void) {
     display = 1.0f, size(1280, 720);
 }
 
+/* new sizes (the text size, the menu size, a turned phone): the selected row stays in view if it was, and the list about where
+ * it was; nothing brings the selection back that a finger or the wheel has scrolled away */
+static int first_row(void) {
+    UiRect c = g_menu_wl.body_clip;
+    for (int i = 0; i < g_menu_wl.row_count; i++) if (g_menu_wl.rows[i].row.y + g_menu_wl.rows[i].row.h > c.y + 1.0f) return i;
+    return -1;
+}
+static int sel_in_view(void) {
+    UiRect r = g_menu_wl.rows[g_menu_sel].row, c = g_menu_wl.body_clip;
+    return r.y >= c.y - 0.5f && r.y + r.h <= c.y + c.h + 0.5f;
+}
+static void test_new_sizes(void) {
+#ifdef ALBW_ANDROID
+    static const View v[][2] = {{{1008, 2077, 1.91f}, {1008, 2077, 2.25f}}, {{1008, 2077, 2.25f}, {1008, 2077, 1.91f}}, {{1008, 2077, 2.25f}, {2244, 900, 2.25f}},
+                                {{2244, 900, 2.25f}, {1008, 2077, 2.25f}}, {{2400, 954, 2.625f}, {2400, 700, 2.625f}}};
+#else
+    static const View v[][2] = {{{1280, 720, 1.0f}, {1280, 420, 1.0f}}, {{1280, 420, 1.0f}, {1280, 720, 1.0f}}, {{640, 480, 1.0f}, {640, 480, 1.5f}},
+                                {{1920, 1080, 1.0f}, {800, 480, 1.0f}}, {{800, 480, 1.0f}, {640, 700, 1.0f}}};
+#endif
+    static const int rows[] = {MI_UI_SCALE, MI_STYLE, MI_CONTRAST, MI_RES, MI_BIND_RESET, MI_QUIT, MI_BIND_BASE + 20};
+    for (int k = 0; k < 5; k++)
+        for (int i = 0; i < 7; i++) {
+            set_view(v[k][0]);
+            RUN(rows[i], NULL, 0);
+            CHECK(sel_in_view());
+            RUN(rows[i], EVENTS(FRAME(10), VIEW(10, v[k][1]), FRAME(10)));
+            if (!sel_in_view()) FAIL("sizes %d, row %d: the selected row is at %.0f..%.0f, the list from %.0f to %.0f", k, rows[i],
+                                     (double)g_menu_wl.rows[g_menu_sel].row.y, (double)(g_menu_wl.rows[g_menu_sel].row.y + g_menu_wl.rows[g_menu_sel].row.h),
+                                     (double)g_menu_wl.body_clip.y, (double)(g_menu_wl.body_clip.y + g_menu_wl.body_clip.h));
+        }
+    /* the menu size changed by its own row */
+    for (int i = 0; i < 2; i++) {
+        set_view(v[0][0]);
+        g_layout_cfg.ui_scale = i ? 150 : 80;
+        SDL_Event e[30];
+        for (int s = 0; s < 14; s++) e[2 * s] = i ? (SDL_Event)KEY(LEFT) : (SDL_Event)KEY(RIGHT), e[2 * s + 1] = (SDL_Event)FRAME(10);
+        RUN(MI_UI_SCALE, e, 28);
+        CHECK(g_layout_cfg.ui_scale == (i ? 80 : 150) && sel_in_view());
+    }
+    g_layout_cfg.ui_scale = 100;
+    /* scrolled away from the selected first row by a finger or the wheel: there it stays, also when the sizes change */
+    for (int k = 0; k < 5; k++) {
+        set_view(v[k][0]);
+        RUN(MI_VOLUME, NULL, 0);
+        UiRect c = g_menu_wl.body_clip, a = {c.x + 20.0f, c.y + c.h * 0.95f, 0, 0}, b = {c.x + 20.0f, c.y + c.h * 0.05f, 0, 0};
+#ifdef ALBW_ANDROID
+#define SWIPE FINGER(DOWN, a), FINGER(MOTION, b), FINGER(UP, b)
+#else
+        (void)a, (void)b;
+#define SWIPE WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f), WHEEL(-1.0f)
+#endif
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10)));
+        float scroll = g_menu_scroll_y;
+        int top = first_row();
+        CHECK(top >= 2 && !sel_in_view());
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10), FRAME(400), FRAME(1000), FRAME(1000)));
+        CHECK(g_menu_scroll_y == scroll);
+        RUN(MI_VOLUME, EVENTS(SWIPE, FRAME(10), SWIPE, FRAME(10), VIEW(10, v[k][1]), FRAME(10)));
+        if (first_row() < top - 1 || (first_row() > top + 1)) FAIL("sizes %d: the list began with row %d, now with row %d", k, top, first_row());
+    }
+    display = 1.0f, size(1280, 720);
+}
+
 #ifdef ALBW_ANDROID
 static SDL_Event finger_at(int type, float nx, float ny) { return (SDL_Event){.type = type, .tfinger = {.x = nx, .y = ny}}; }
 /* what is under a point of the picture as it is: the item, and what a tap does there */
@@ -1721,6 +1784,7 @@ int main(void) {
     test_held_button();
 #endif
     test_moved_question();
+    test_new_sizes();
     test_save_sets();
     char cmd[100];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
